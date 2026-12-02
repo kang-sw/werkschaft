@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 )
 
 type workerSwapProxy struct {
@@ -87,7 +88,7 @@ for line in sys.stdin:
 	h.opts.Alive = nil
 
 	holderOpts := wsholder.Options{Dir: filepath.Join(home, "holders"), Python: python}
-	newManager := func() *wsholder.Manager { return wsholder.New(holderOpts) }
+	newManager := func() *wsholdertest.Host { return wsholdertest.New(holderOpts) }
 	proxy := &workerSwapProxy{}
 	var daemon *wsdashboard.Daemon
 	t.Cleanup(func() {
@@ -106,7 +107,7 @@ for line in sys.stdin:
 	start := func(port int) {
 		t.Helper()
 		manager := newManager()
-		h.opts.Holders = recoveryPythonHost{ManagerHost: ManagerHost{manager}, python: python, script: script}
+		h.opts.Holders = recoveryPythonHost{Host: manager, python: python, script: script}
 		h.runner = NewRunner(h.opts)
 		var err error
 		daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{

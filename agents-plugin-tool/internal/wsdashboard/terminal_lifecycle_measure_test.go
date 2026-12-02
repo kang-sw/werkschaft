@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -107,7 +108,7 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 	}
 	dir, python := termHoldersDir(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	m := wsholder.New(wsholder.Options{Dir: dir, Python: python, OnExit: func(_ wsholder.Descriptor, _ wsholder.Exit) error {
+	m := wsholdertest.New(wsholder.Options{Dir: dir, Python: python, OnExit: func(_ wsholder.Descriptor, _ wsholder.Exit) error {
 		select {
 		case <-entered:
 		default:
@@ -124,7 +125,7 @@ func TestTerminalLifecycleLaunchBehindRealReap(t *testing.T) {
 			close(release)
 		}
 	}()
-	ts := newTerminals(frozenLegacyTerminalHost{m}, io.Discard)
+	ts := newTerminals(m, io.Discard)
 	m.AddSink(ts)
 	ts.firstScan()
 	create := func() (TerminalInfo, error) { return ts.create("livesession", t.TempDir(), termTestShell(), 14, 80) }
@@ -202,9 +203,9 @@ func TestTerminalLifecycleNaturalReapContention(t *testing.T) {
 		t.Skip("current opt-in reap measurement")
 	}
 	dir, python := termHoldersDir(t)
-	m := wsholder.New(wsholder.Options{Dir: dir, Python: python})
+	m := wsholdertest.New(wsholder.Options{Dir: dir, Python: python})
 	defer m.Close()
-	h := &terminalMeasureStopHost{frozenLegacyTerminalHost: frozenLegacyTerminalHost{m}, entered: make(chan struct{}), finished: make(chan time.Duration, 1)}
+	h := &terminalMeasureStopHost{frozenLegacyTerminalHost: m, entered: make(chan struct{}), finished: make(chan time.Duration, 1)}
 	ts := newTerminals(h, io.Discard)
 	m.AddSink(ts)
 	ts.firstScan()

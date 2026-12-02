@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 )
 
 // allowSessions is a HostedSessions that runs every call at once.
@@ -183,15 +184,15 @@ func TestHostedExecSurvivesAnOldDaemonAndReopens(t *testing.T) {
 	state := t.TempDir()
 	holdersDir := filepath.Join(state, wsholder.DirName)
 	exits := filepath.Join(state, hostedExecExitsName)
-	open := func() (*execjob.Hosted, *wsholder.Manager, *hostedExecLink) {
+	open := func() (*execjob.Hosted, *wsholdertest.Host, *hostedExecLink) {
 		link := &hostedExecLink{}
-		m := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
+		m := wsholdertest.New(wsholder.Options{Dir: holdersDir, Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
 		m.AddSink(link)
 		store, err := execjob.OpenHostedStore(filepath.Join(state, hostedExecStoreName))
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: allowSessions{}, ExitDir: exits, Window: 100 * time.Millisecond})
+		h, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: allowSessions{}, ExitDir: exits, Window: 100 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +262,7 @@ func TestHostedExecSurvivesAnOldDaemonAndReopens(t *testing.T) {
 // holders directory of state, with real session holders.
 type hostedExecDaemon struct {
 	hosted   *execjob.Hosted
-	holders  *wsholder.Manager
+	holders  *wsholdertest.Host
 	sessions *recordingSessions
 }
 
@@ -290,7 +291,7 @@ func openHostedExecDaemonWith(t *testing.T, state string, window time.Duration, 
 		t.Fatalf("python3: %v", err)
 	}
 	link := &hostedExecLink{}
-	m := wsholder.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
+	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
 	m.AddSink(link)
 	// The manager scans, and attaches, before the jobs bind: as in the
 	// daemon, where the first scan runs inside StartDaemon.
@@ -300,7 +301,7 @@ func openHostedExecDaemonWith(t *testing.T, state string, window time.Duration, 
 		t.Fatal(err)
 	}
 	sessions, _ := owner.(*recordingSessions)
-	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: owner, ExitDir: filepath.Join(state, hostedExecExitsName), Window: window})
+	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: owner, ExitDir: filepath.Join(state, hostedExecExitsName), Window: window})
 	if err != nil {
 		t.Fatal(err)
 	}

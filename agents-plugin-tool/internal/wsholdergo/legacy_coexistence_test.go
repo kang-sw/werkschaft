@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	legacy "github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -59,9 +60,9 @@ func pythonFixture(t *testing.T) string {
 	}
 	return python
 }
-func legacyManager(t *testing.T, dir, python string, sink *legacyEvents) *legacy.Manager {
+func legacyManager(t *testing.T, dir, python string, sink *legacyEvents) *wsholdertest.Host {
 	t.Helper()
-	m := legacy.New(legacy.Options{Dir: dir, Python: python, Sink: sink})
+	m := wsholdertest.New(legacy.Options{Dir: dir, Python: python, Sink: sink})
 	t.Cleanup(func() {
 		clients := []*legacy.Client{}
 		for _, v := range m.List().Holders {
@@ -84,7 +85,7 @@ func cleanupLegacy(t *testing.T, dir, python string) {
 		t.Errorf("legacy cleanup remaining=%+v", result.Remaining)
 	}
 }
-func legacyLaunch(t *testing.T, m *legacy.Manager) (string, *legacy.Client) {
+func legacyLaunch(t *testing.T, m *wsholdertest.Host) (string, *legacy.Client) {
 	t.Helper()
 	id, err := m.Launch(nil)
 	if err != nil {

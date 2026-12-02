@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -79,43 +80,11 @@ func newTermGoHub(t *testing.T, legacyDir string, ringBytes int, transports ...*
 	return hub
 }
 
-// frozenLegacyTerminalHost is test-only compatibility for historical Python
-// launch/reap fixtures. Production consumers always use holderhub's dispatch.
-type frozenLegacyTerminalHost struct{ *wsholder.Manager }
-
-func (h frozenLegacyTerminalHost) Spawn(id string, s wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
-	c := h.Client(id)
-	if c == nil {
-		return wsholder.ChildStatus{}, wsholder.ErrDetached
-	}
-	return c.Spawn(s)
-}
-func (h frozenLegacyTerminalHost) Input(id string, b []byte, eof bool) error {
-	c := h.Client(id)
-	if c == nil {
-		return wsholder.ErrDetached
-	}
-	return c.Input(b, eof)
-}
-func (h frozenLegacyTerminalHost) ReplayFrom(id string, n uint64) error {
-	c := h.Client(id)
-	if c == nil {
-		return wsholder.ErrDetached
-	}
-	_, _, err := c.Replay(n)
-	return err
-}
-func (h frozenLegacyTerminalHost) Resize(id string, r, c int) error {
-	conn := h.Client(id)
-	if conn == nil {
-		return wsholder.ErrDetached
-	}
-	return conn.Resize(r, c)
-}
+type frozenLegacyTerminalHost = *wsholdertest.Host
 
 func startFrozenLegacyTermFixture(t *testing.T, dir, python string, ringBytes int) *termFixture {
 	t.Helper()
-	manager := frozenLegacyTerminalHost{wsholder.New(wsholder.Options{Dir: dir, Python: python, RingBytes: ringBytes})}
+	manager := wsholdertest.New(wsholder.Options{Dir: dir, Python: python, RingBytes: ringBytes})
 	f := startPageFixture(t, withHolders(manager), func(o *DaemonOptions) { o.terminalShell = termTestShell })
 	return &termFixture{pageFixture: f, manager: manager}
 }
@@ -158,7 +127,7 @@ func frozenLegacyPiOrphan(t *testing.T, dir, python string) string {
 	defer legacy.Close()
 	legacy.Scan()
 	shell := terminalNativeShell(t)
-	if _, err = (frozenLegacyTerminalHost{legacy}).Spawn(id, wsholder.SpawnSpec{Argv: shell.Argv, Env: shell.Env, Mode: "pty", Rows: 24, Cols: 80}); err != nil {
+	if _, err = legacy.Client(id).Spawn(wsholder.SpawnSpec{Argv: shell.Argv, Env: shell.Env, Mode: "pty", Rows: 24, Cols: 80}); err != nil {
 		t.Fatal(err)
 	}
 	return id

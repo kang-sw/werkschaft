@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -176,7 +177,7 @@ func TestChildSurvivesADaemonRestart(t *testing.T) {
 	dir := testHoldersDir(t)
 	first := newCollector()
 	m1 := testManager(t, dir, first)
-	id, err := m1.Launch(json.RawMessage(`{"kind":"test","label":"ticker"}`))
+	id, err := m1.historicalLaunch(json.RawMessage(`{"kind":"test","label":"ticker"}`))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -285,7 +286,7 @@ func TestChildSurvivesADaemonRestart(t *testing.T) {
 func launchWithChild(t *testing.T, dir string) (Descriptor, ChildStatus) {
 	t.Helper()
 	m := testManager(t, dir, nil)
-	id, err := m.Launch(nil)
+	id, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -344,11 +345,24 @@ func unattachable(t *testing.T, dir string, desc Descriptor, cause Cause) {
 	case CauseToken:
 		rewriteDescriptor(t, dir, desc.ID, map[string]any{"token": "not-the-token"})
 	case CauseProtocol:
-		// A daemon two versions ahead of the holder no longer speaks its
-		// protocol.
-		old := protocolVersion
-		protocolVersion = old + 2
-		t.Cleanup(func() { protocolVersion = old })
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = fmt.Fprintln(c, `{"hello":"ws-holder","protocol":999}`)
+				_ = c.Close()
+			}
+		}()
+		t.Cleanup(func() { _ = ln.Close(); <-done })
+		rewriteDescriptor(t, dir, desc.ID, map[string]any{"port": ln.Addr().(*net.TCPAddr).Port})
 	}
 }
 
@@ -591,7 +605,7 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 			return python, nil
 		}
 	})
-	id, err := m.Launch(nil)
+	id, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch with no configured interpreter: %v", err)
 	}
@@ -606,7 +620,7 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 		o.Python = ""
 		o.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	})
-	_, err = none.Launch(json.RawMessage(`{"label":"lost"}`))
+	_, err = none.historicalLaunch(json.RawMessage(`{"label":"lost"}`))
 	if err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") {
 		t.Fatalf("Launch with no interpreter at all = %v, want an error naming %s and python3", err, PythonEnv)
 	}
@@ -622,7 +636,7 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 func TestFailedStartsAreListed(t *testing.T) {
 	dir := testHoldersDir(t)
 	missing := testManager(t, dir, nil, func(o *Options) { o.Python = filepath.Join(dir, "no-such-python") })
-	if _, err := missing.Launch(nil); err == nil {
+	if _, err := missing.historicalLaunch(nil); err == nil {
 		t.Fatal("Launch with a missing interpreter succeeded")
 	}
 	if got := missing.List().Failures; len(got) != 1 || !strings.Contains(got[0].Message, "no-such-python") {
@@ -631,7 +645,7 @@ func TestFailedStartsAreListed(t *testing.T) {
 
 	early := testManager(t, dir, nil, func(o *Options) { o.holderArgs = []string{"--no-such-option"} })
 	for range maxFailures + 2 {
-		if _, err := early.Launch(nil); err == nil || !strings.Contains(err.Error(), "ended before it registered") {
+		if _, err := early.historicalLaunch(nil); err == nil || !strings.Contains(err.Error(), "ended before it registered") {
 			t.Fatalf("Launch of a holder that exits at once = %v, want it reported as ended before it registered", err)
 		}
 	}
@@ -667,7 +681,7 @@ func TestRefusedBreakawayStartsAHolderMarkedNotRestartSafe(t *testing.T) {
 			return startDetached(exe, args, cwd, false)
 		}
 	})
-	id, err := m.Launch(nil)
+	id, err := m.historicalLaunch(nil)
 	if err != nil {
 		t.Fatalf("Launch after a refused breakaway: %v", err)
 	}
@@ -692,7 +706,7 @@ func TestRefusedBreakawayStartsAHolderMarkedNotRestartSafe(t *testing.T) {
 				return startDetached(exe, args, cwd, false)
 			}
 		})
-		id, err = plain.Launch(nil)
+		id, err = plain.historicalLaunch(nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -732,7 +746,7 @@ func TestLaunchRingBytes(t *testing.T) {
 				},
 			})
 			t.Cleanup(m.Close)
-			if _, err := m.LaunchWith(LaunchSpec{RingBytes: tc.spec, RingCeilingBytes: tc.ceiling}); err == nil {
+			if _, err := m.historicalLaunchWith(LaunchSpec{RingBytes: tc.spec, RingCeilingBytes: tc.ceiling}); err == nil {
 				t.Fatal("LaunchWith with a failing start succeeded")
 			}
 			ring, ceiling := "", ""
@@ -773,7 +787,7 @@ func TestLaunchRingSkip(t *testing.T) {
 			},
 		})
 		t.Cleanup(m.Close)
-		if _, err := m.LaunchWith(LaunchSpec{RingSkip: want}); err == nil {
+		if _, err := m.historicalLaunchWith(LaunchSpec{RingSkip: want}); err == nil {
 			t.Fatal("LaunchWith with a failing start succeeded")
 		}
 		skip, flagged := "", false
@@ -802,7 +816,7 @@ func TestLaunchRingPulse(t *testing.T) {
 			},
 		})
 		t.Cleanup(m.Close)
-		if _, err := m.LaunchWith(LaunchSpec{RingPulse: want}); err == nil {
+		if _, err := m.historicalLaunchWith(LaunchSpec{RingPulse: want}); err == nil {
 			t.Fatal("LaunchWith with a failing start succeeded")
 		}
 		pulse, flagged := "", false
@@ -818,25 +832,29 @@ func TestLaunchRingPulse(t *testing.T) {
 }
 
 // TestAttachSpeaksTheHoldersOlderProtocol pins version tolerance from the
-// daemon's side: a daemon one version ahead still attaches to the holder,
+// daemon's side: arbitrary advertised version jumps still attach to v1,
 // speaking the holder's version.
 func TestAttachSpeaksTheHoldersOlderProtocol(t *testing.T) {
 	dir := testHoldersDir(t)
 	desc, _ := launchWithChild(t, dir)
 	old := protocolVersion
-	protocolVersion = old + 1
-	t.Cleanup(func() { protocolVersion = old })
+	for _, version := range []int{2, 3, 50, 999} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			protocolVersion = version
+			defer func() { protocolVersion = old }()
 
-	client, info, err := Attach(context.Background(), desc, nil)
-	if err != nil {
-		t.Fatalf("Attach from a daemon one version ahead: %v", err)
-	}
-	defer client.Close()
-	if info.Protocol != old || desc.Protocol != old {
-		t.Fatalf("spoken protocol = %d (descriptor %d), want the holder's %d", info.Protocol, desc.Protocol, old)
-	}
-	if status, err := client.Status(); err != nil || status.Child.State != "running" {
-		t.Fatalf("Status over the older protocol = %+v, %v", status, err)
+			client, info, err := Attach(context.Background(), desc, nil)
+			if err != nil {
+				t.Fatalf("Attach from a daemon one version ahead: %v", err)
+			}
+			defer client.Close()
+			if info.Protocol != old || desc.Protocol != old {
+				t.Fatalf("spoken protocol = %d (descriptor %d), want the holder's %d", info.Protocol, desc.Protocol, old)
+			}
+			if status, err := client.Status(); err != nil || status.Child.State != "running" {
+				t.Fatalf("Status over the older protocol = %+v, %v", status, err)
+			}
+		})
 	}
 }
 
@@ -846,7 +864,7 @@ func TestAttachSpeaksTheHoldersOlderProtocol(t *testing.T) {
 // runs, and a freshly staged one stay.
 func TestStagedScriptsNoLiveHolderRunsArePrunedAtStart(t *testing.T) {
 	dir := testHoldersDir(t)
-	current, err := StageScript(dir)
+	current, err := historicalStageScript(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +930,7 @@ func TestStagedScriptsNoLiveHolderRunsArePrunedAtStart(t *testing.T) {
 // rather than rewritten, and a damaged copy is replaced.
 func TestScriptIsStagedUnderItsContentHash(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), DirName)
-	path, err := StageScript(dir)
+	path, err := historicalStageScript(dir)
 	if err != nil {
 		t.Fatalf("StageScript: %v", err)
 	}
@@ -928,7 +946,7 @@ func TestScriptIsStagedUnderItsContentHash(t *testing.T) {
 	if err := os.Chtimes(path, long, long); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := StageScript(dir); err != nil || again != path {
+	if again, err := historicalStageScript(dir); err != nil || again != path {
 		t.Fatalf("second StageScript = %s, %v", again, err)
 	}
 	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(long) {
@@ -937,7 +955,7 @@ func TestScriptIsStagedUnderItsContentHash(t *testing.T) {
 	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StageScript(dir); err != nil {
+	if _, err := historicalStageScript(dir); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, script) {
@@ -957,7 +975,7 @@ func TestAConsumersReplayIsNoLoss(t *testing.T) {
 	m := testManager(t, dir, given, func(o *Options) { o.RingBytes = 512 })
 	sink := newCollector()
 	m.AddSink(sink)
-	id, err := m.Launch(json.RawMessage(`{"kind":"test"}`))
+	id, err := m.historicalLaunch(json.RawMessage(`{"kind":"test"}`))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -1032,7 +1050,7 @@ func TestSpawnHTTP2CaptureFiltersStderr(t *testing.T) {
 	dir := testHoldersDir(t)
 	sink := newCollector()
 	m := testManager(t, dir, sink)
-	id, err := m.Launch(json.RawMessage(`{"kind":"test"}`))
+	id, err := m.historicalLaunch(json.RawMessage(`{"kind":"test"}`))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -1084,7 +1102,7 @@ func TestCaptureNoteWritesThroughTheHolderCapture(t *testing.T) {
 	m := testManager(t, dir, sink)
 	child := "import sys\nprint('ready', flush=True)\nsys.stdin.read()\n"
 	for _, withCapture := range []bool{true, false} {
-		id, err := m.Launch(json.RawMessage(`{"kind":"test"}`))
+		id, err := m.historicalLaunch(json.RawMessage(`{"kind":"test"}`))
 		if err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
@@ -1157,7 +1175,7 @@ func TestLaunchThatFailsToAttachReturnsTheHolderID(t *testing.T) {
 		},
 	})
 	t.Cleanup(m.Close)
-	id, err := m.LaunchWith(LaunchSpec{})
+	id, err := m.historicalLaunchWith(LaunchSpec{})
 	if err == nil {
 		t.Fatal("LaunchWith with a holder that does not answer succeeded")
 	}

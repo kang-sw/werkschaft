@@ -17,16 +17,17 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 )
 
 type recoveryPythonHost struct {
-	ManagerHost
+	*wsholdertest.Host
 	python, script string
 }
 
 func (h recoveryPythonHost) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
 	spec.Argv = append([]string{h.python, "-I", "-u", h.script}, spec.Argv[1:]...)
-	return h.ManagerHost.Spawn(id, spec)
+	return h.Host.Spawn(id, spec)
 }
 
 // Some Linux test hosts do not reap orphaned holders. This predates worker
