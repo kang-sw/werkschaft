@@ -76,30 +76,26 @@ const [base] = process.argv.slice(2);
     await f.waitForFunction(() => document.querySelector('#look-diagram[data-loading] > .spin') &&
       window.pageSockets.some(socket => socket.url.includes('/events') && socket.readyState === 1));
     assert.equal(await f.locator('#look-anchor').textContent(), 'board swap content');
-    stage = 'board and rail burst';
-    // Deliver eight updates per region in one task through the real stream
-    // handlers. Every baseline advances; the final board and rail must land.
-    const delivered = await f.evaluate(() => {
+    stage = 'session board burst';
+    assert.equal(await f.locator('#r-rail').count(), 0, 'session frames leave the rail to their shell');
+    // Eight board updates in one task through the real session stream. The
+    // shell-owned rail is exercised separately below, in its actual document.
+    const boardDelivered = await f.evaluate(() => {
       const socket = window.pageSockets.filter(socket => socket.url.includes('/events') && socket.readyState === 1).pop();
-      const board = document.querySelector('[data-region="board"]'), rail = document.querySelector('[data-region="rail"]');
-      const boardHTML = board.innerHTML, railHTML = rail.innerHTML;
+      const board = document.getElementById('r-board');
+      if (!board) throw Error('session frame has no board region');
+      const boardHTML = board.innerHTML;
       for (let i = 0; i < 8; i++) {
         const b = document.createElement('template'); b.innerHTML = boardHTML;
         b.content.querySelector('section.topic').setAttribute('data-th', 'look-' + i);
         b.content.querySelector('#look-anchor').textContent = 'board burst ' + i;
-        const r = document.createElement('template'); r.innerHTML = railHTML;
-        const row = r.content.querySelector('.rs');
-        if (!row) throw Error('fixture has no rail row');
-        const marker = document.createElement('span'); marker.id = 'look-rail'; marker.textContent = 'rail burst ' + i;
-        row.append(marker);
-        for (const [name, html] of [['board', b.innerHTML], ['rail', r.innerHTML]])
-          socket.onmessage({ data: JSON.stringify({ event: 'region', data: { name, hash: 'look-' + name + '-' + i, html } }) });
+        socket.onmessage({ data: JSON.stringify({ event: 'region', data: { name: 'board', hash: 'look-board-' + i, html: b.innerHTML } }) });
       }
-      return 16;
+      return 8;
     });
-    assert.equal(delivered, 16);
+    assert.equal(boardDelivered, 8);
     await f.waitForFunction(() => document.querySelector('#look-anchor')?.textContent === 'board burst 7' &&
-      document.querySelector('#look-rail')?.textContent === 'rail burst 7' && document.querySelector('#look-diagram[data-loading] > .spin'));
+      document.querySelector('#look-diagram[data-loading] > .spin'));
     // Start after the burst has mounted the final nodes. Sample actual frame
     // geometry while loading and across the real renderer's asynchronous fill.
     await f.evaluate(() => {
@@ -135,11 +131,35 @@ const [base] = process.argv.slice(2);
       assert.ok(Math.abs(sample.scroll - loading.scroll) <= 1, 'board scroll position does not jump during deferred fill');
       assert.ok(Math.abs(sample.height - loading.height) <= 1, 'reserved diagram box stays stable');
     }
+    stage = 'shell rail burst';
+    const shell = await context.newPage();
+    shell.on('pageerror', error => errors.push(error.message));
+    await shell.goto(base + '/s/livepeer');
+    await shell.waitForFunction(() => document.getElementById('r-rail') &&
+      window.pageSockets.some(socket => socket.url.includes('/rail/events') && socket.readyState === 1));
+    const railDelivered = await shell.evaluate(() => {
+      const rail = document.getElementById('r-rail');
+      if (!rail) throw Error('shell has no rail region');
+      const socket = window.pageSockets.filter(socket => socket.url.includes('/rail/events') && socket.readyState === 1).pop();
+      const railHTML = rail.innerHTML;
+      for (let i = 0; i < 8; i++) {
+        const r = document.createElement('template'); r.innerHTML = railHTML;
+        const row = r.content.querySelector('.rs[data-rid]');
+        if (!row) throw Error('shell fixture has no rail row');
+        const marker = document.createElement('span'); marker.id = 'look-rail'; marker.textContent = 'rail burst ' + i;
+        row.append(marker);
+        socket.onmessage({ data: JSON.stringify({ event: 'region', data: { name: 'rail', hash: 'look-rail-' + i, html: r.innerHTML } }) });
+      }
+      return 8;
+    });
+    assert.equal(railDelivered, 8);
+    await shell.waitForFunction(() => document.querySelector('#r-rail #look-rail')?.textContent === 'rail burst 7');
+    assert.equal(boardDelivered + railDelivered, 16);
     assert.equal(await f.locator('#look-anchor').textContent(), 'board burst 7');
-    assert.equal(await f.locator('#look-rail').textContent(), 'rail burst 7');
+    assert.equal(await shell.locator('#r-rail #look-rail').textContent(), 'rail burst 7');
     assert.deepEqual(routeErrors, []);
     assert.deepEqual(errors, []);
-    console.log('PASS Phase1 LOOK: swap + 16 region messages retain final board/rail content; real Mermaid spinner -> SVG with reserved box, visible marker and board scroll stable across ' + samples.length + ' frames');
+    console.log('PASS Phase1 LOOK: swapped frame keeps final board after 8 messages; actual shell keeps final rail after 8 messages; real Mermaid spinner -> SVG with reserved box, visible marker and board scroll stable across ' + samples.length + ' frames');
   } catch (error) {
     console.error('Phase1 LOOK failed during ' + stage + (routeErrors.length ? '\nfragment route errors:\n' + routeErrors.join('\n') : ''));
     throw error;
