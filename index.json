@@ -516,7 +516,17 @@
       }
     },
     "261202-feat-electron-unified-titlebar": {
-      "registered_at": "2026-12-02T04:36:02Z"
+      "registered_at": "2026-12-02T04:36:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-02T05:52:22Z",
+        "impl": {
+          "branch": "impl/develop/siren-xerox-doily"
+        }
+      }
     },
     "261202-feat-ws-dashboard-loaf-swap-stream-perf": {
       "registered_at": "2026-12-02T02:38:23Z",
