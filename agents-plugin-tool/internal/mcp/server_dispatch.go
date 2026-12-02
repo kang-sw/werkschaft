@@ -492,6 +492,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleMailboxSend(req.ID, params.Arguments)
 	case "mailbox.recv":
 		return s.handleMailboxRecv(req.ID, params.Arguments)
+	case "mailbox.workspace_peers":
+		return s.handleMailboxWorkspacePeers(req.ID, params.Arguments)
 	case "mailbox.lookup_peers":
 		return s.handleMailboxLookupPeers(req.ID, params.Arguments)
 	case "mailbox.history":
