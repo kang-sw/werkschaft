@@ -497,7 +497,17 @@
       "registered_at": "2026-12-01T08:42:42Z"
     },
     "261202-feat-companion-rail-window-modes": {
-      "registered_at": "2026-12-02T09:08:48Z"
+      "registered_at": "2026-12-02T09:08:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-02T11:02:05Z",
+        "impl": {
+          "branch": "impl/develop/companion-rail-modes-ready"
+        }
+      }
     },
     "261202-feat-electron-unified-titlebar": {
       "registered_at": "2026-12-02T04:36:02Z",
