@@ -20,6 +20,7 @@ import { mergeCtx, runSequence, SMOKE_CLOCK_MS, SMOKE_SEQUENCE, summarizeIntent,
 import type { CtxPatch, SequenceReport, SequenceStep, SimEngine } from "./sm-smoke.ts";
 import { clockAtHour, parseCustomEvent, presetEvent, SIM_TICK_MS } from "./sm-presets.ts";
 import type { SimPreset, SimReason } from "./sm-presets.ts";
+import type { IntentPlayer } from "./sm-stage-player.ts";
 
 type Rec = { [key: string]: unknown };
 
@@ -42,7 +43,12 @@ export type SimDeps = {
   /** The built-in scenario table (window.WsCompanionBuiltins.scenarios). */
   builtins(): BuiltinScenarioTable;
   catalogOf(manifest: Rec, table: BuiltinScenarioTable): SimCatalog;
+  /** Plays intents on the 3D stage; absent, the simulator only reports them. */
+  player?: Pick<IntentPlayer, "play" | "stop">;
 };
+
+/** What is playing on the stage: one intent (row set when it is a sequence row), or the sequence walk. */
+export type SimPlayback = { mode: "idle" | "intent" | "sequence"; row: number | null; step: number; total: number };
 
 /**
  * liveRev reads the workspace's current pack rev (clip saves and clip-v2 SSE
@@ -73,6 +79,7 @@ export type SimView = {
   last: SimLast | null;
   rejection: SimReason | null;
   sequence: SequenceReport | null;
+  playback: SimPlayback;
   busy: boolean;
   /** The ctx the next call sees, after buildContext. */
   ctx: StateMachineContext;
@@ -88,7 +95,15 @@ export type SimSession = {
   preset(preset: SimPreset): Promise<void>;
   custom(text: string): Promise<void>;
   retry(): Promise<void>;
+  /**
+   * Resets the engine to a clean state, dry-runs steps, then walks the rows
+   * that produced an intent on the stage (not awaited: the report resolves first).
+   */
   sequence(steps?: readonly SequenceStep[]): Promise<SequenceReport | null>;
+  /** Replays one sequence row's intent on the stage; false when the row has none. */
+  playRow(index: number): boolean;
+  /** Cancels whatever the simulator is playing on the stage. */
+  stopPlayback(): void;
   view(): SimView;
   onChange(listener: (view: SimView) => void): () => void;
   dispose(): void;
@@ -146,7 +161,9 @@ async function responseError(response: Response): Promise<string> {
   return "HTTP " + response.status;
 }
 
-const freshCtx = (): Rec => ({
+const IDLE_PLAYBACK: SimPlayback = { mode: "idle", row: null, step: 0, total: 0 };
+
+const freshCtx =(): Rec => ({
   lead: { phase: "idle", openAsks: 0, runningSubagents: 0, inactive: false, lastToolKind: "none" },
   rail: { pendingApprovals: 0, failures: 0, completions: 0, activeSessions: 1 },
   ui: { composerTyping: false, scrollVelocity: 0, windowMode: "docked", hover: "none" },
@@ -173,6 +190,8 @@ export function createSimSession(deps: SimDeps): SimSession {
   let last: SimLast | null = null;
   let rejection: SimReason | null = null;
   let sequenceReport: SequenceReport | null = null;
+  let playback: SimPlayback = { ...IDLE_PLAYBACK };
+  let playGen = 0;
   let busy = 0;
   let work: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(view: SimView) => void>();
@@ -185,8 +204,47 @@ export function createSimSession(deps: SimDeps): SimSession {
   function view(): SimView {
     return {
       pack, hasScript, etag: loadedEtag, state: host?.state() ?? { status: "idle" }, log: [...log], last, rejection,
-      sequence: sequenceReport, busy: busy > 0, ctx: buildContext(rawCtx()),
+      sequence: sequenceReport, playback: { ...playback }, busy: busy > 0, ctx: buildContext(rawCtx()),
     };
+  }
+
+  /** Cancels stage playback and clears the playback state; every new run starts here. */
+  function cancelPlayback(): void {
+    playGen++;
+    deps.player?.stop();
+    if (playback.mode !== "idle") {
+      playback = { ...IDLE_PLAYBACK };
+      changed();
+    }
+  }
+
+  function playIntent(intent: CompanionIntent, row: number | null): void {
+    if (!deps.player) return;
+    cancelPlayback();
+    const gen = playGen;
+    playback = { mode: "intent", row, step: row ?? 0, total: row === null ? 1 : sequenceReport?.rows.length ?? 1 };
+    changed();
+    void deps.player.play(intent).then(() => {
+      if (gen !== playGen) return;
+      playback = { ...IDLE_PLAYBACK };
+      changed();
+    });
+  }
+
+  /** Walks the rows that have an intent, one at a time, until done or cancelled. */
+  async function playRows(report: SequenceReport, gen: number): Promise<void> {
+    const player = deps.player;
+    if (!player || gen !== playGen) return;
+    const rows = report.rows.filter(row => row.intent);
+    for (const [at, row] of rows.entries()) {
+      if (gen !== playGen) return;
+      playback = { mode: "sequence", row: row.index, step: at + 1, total: rows.length };
+      changed();
+      await player.play(row.intent!);
+    }
+    if (gen !== playGen) return;
+    playback = { ...IDLE_PLAYBACK };
+    changed();
   }
 
   function changed(): void {
@@ -343,9 +401,22 @@ export function createSimSession(deps: SimDeps): SimSession {
     last = { source, intent: result.intent, durationMs: result.durationMs, warnings: result.warnings, fallback: result.fallback };
     if (result.intent) {
       note("intent", "js.companion.rig_studio.author.sim.log_intent", source, result.durationMs.toFixed(2), summarizeIntent(result.intent));
+      playIntent(result.intent, null);
     }
     else if (result.fallback) note("fallback", "js.companion.rig_studio.author.sim.log_no_opinion", source);
     for (const warning of result.warnings) noteText("warning", warning);
+  }
+
+  /** A fresh worker generation for a script, a new engine for a script-less pack. */
+  async function resetEngine(): Promise<void> {
+    if (!pack) return;
+    if (builtin) {
+      builtin = builtinSimEngine(table, pack.id, loadedEtag);
+      return;
+    }
+    if (!host) return;
+    const state = await host.retry();
+    if (state.status === "fallback") note("fallback", "js.companion.rig_studio.author.sim.log_fallback", state.reason);
   }
 
   function patch(extra?: CtxPatch): void {
@@ -354,6 +425,7 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   const session: SimSession = {
     pack(info) {
+      cancelPlayback();
       const gen = ++generation;
       pack = info ? { ...info } : null;
       hasScript = null;
@@ -444,6 +516,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     preset(preset) {
+      cancelPlayback();
       return queue(async () => {
         rejection = null;
         patch(preset.ctx);
@@ -459,6 +532,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     custom(text) {
+      cancelPlayback();
       return queue(async () => {
         const checked = parseCustomEvent(text, deps.now());
         if (!checked.ok) {
@@ -482,18 +556,36 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     sequence(steps = SMOKE_SEQUENCE) {
+      cancelPlayback();
+      const play = playGen;
       return queue(async () => {
-        const target = engine();
-        if (!target || !pack) return null;
+        if (!engine() || !pack) return null;
         const gen = generation;
+        // Cooldowns live in the script's module state and the sequence stamps
+        // virtual times: a preset's real clock or an earlier run would
+        // suppress intents, so every run starts from a fresh engine.
+        await resetEngine();
+        const target = engine();
+        if (!target || gen !== generation) return null;
         const report = await runSequence(target, steps, { catalog, ui: { clockMs: SMOKE_CLOCK_MS } });
         if (gen !== generation) return null;
         sequenceReport = report;
         if (report.ok) note("info", "js.companion.rig_studio.author.sim.log_smoke_ok", String(report.rows.length));
         else note("error", "js.companion.rig_studio.author.sim.log_smoke_failed", report.errors.join("; "));
+        // The walk starts after the queue frees; a click since this run began wins.
+        if (play === playGen) queueMicrotask(() => void playRows(report, play));
         return report;
       });
     },
+
+    playRow(index) {
+      const intent = sequenceReport?.rows.find(row => row.index === index)?.intent;
+      if (!intent || !deps.player) return false;
+      playIntent(intent, index);
+      return true;
+    },
+
+    stopPlayback: cancelPlayback,
 
     view,
 
@@ -503,6 +595,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     dispose() {
+      cancelPlayback();
       generation++;
       dropHost();
       builtin = null;

@@ -12,7 +12,8 @@ import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
-import { mountStudioSimulator } from "./sm-panel.ts";
+import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
+import { createIntentPlayer } from "./sm-stage-player.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
@@ -35,7 +36,18 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const baselines = new Map<string, ClipV2Document>();
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
-  const simulator = mountStudioSimulator();
+  // The simulator's intents play on the Studio's own 3D stage by selecting and
+  // starting the clip a beat names (pack clip, else std library).
+  const player = createIntentPlayer({
+    resolve: names => names.find(name => state.items.get(name)?.kind === "clip-v2" || state.boot.stdRefs?.includes(name)) ?? null,
+    async start(key) {
+      if (state.items.get(key)?.kind === "clip-v2") await S.selectClip(key); else await previewStd(key);
+      state.playTime = state.v2Total = 0; S.setPlaying(true);
+    },
+    halt: () => S.setPlaying(false),
+    after(ms, fn) { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); },
+  });
+  const simulator = mountStudioSimulator({ ...browserSimDeps(), player });
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
@@ -428,7 +440,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
   byId("studioChatCollapse").addEventListener("click", () => byId("studioApp").classList.toggle("rsa-chat-collapsed"));
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-layout]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightLayout = button.dataset.studioLayout; });
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-tab]")) button.addEventListener("click", () => { byId("studioApp").dataset.rightTab = button.dataset.studioTab; });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-studio-tab]")) button.addEventListener("click", () => { simulator.stop(); byId("studioApp").dataset.rightTab = button.dataset.studioTab; });
   const resize = byId("studioChatResize");
   resize.addEventListener("pointerdown", event => {
     resize.setPointerCapture(event.pointerId);
