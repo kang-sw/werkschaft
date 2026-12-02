@@ -64,6 +64,12 @@ func TestSessionSwapBrowser(t *testing.T) {
 	})
 }
 
+// TestPhase1ProgressiveLookBrowser observes the real deferred diagram's loading
+// placeholder and fill, and final content after a swapped session's region burst.
+func TestPhase1ProgressiveLookBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/phase1-progressive-look.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+}
+
 // TestSwapForcedLayoutsBrowser checks in Chromium, from a trace, how many
 // layouts a session swap forces: the boot's geometry reads run in one read
 // phase (dashboard-layout-phase.js), not one per write, and the count stays
