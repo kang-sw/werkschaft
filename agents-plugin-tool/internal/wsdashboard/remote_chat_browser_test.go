@@ -18,6 +18,7 @@ func TestRemoteChatShellBrowser(t *testing.T) {
 	if name, _ := remoteChatAsset(); name == "" {
 		t.Skip("frontend build has not run")
 	}
+	preserveRemoteBrowserCache(t)
 	base, _ := railDragFixture(t, "discuss", "mainlead", "cirow", "sosterm", "execfour", "execfive", "execone", "exectwo", "execthree")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
