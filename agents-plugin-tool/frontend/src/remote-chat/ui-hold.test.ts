@@ -81,3 +81,18 @@ test("shared dashboard and site styles show a static translucent reduced-motion 
   assert.match(reduced, /animation:none!important/);
   assert.match(reduced, /transition:none!important/);
 });
+
+test("active hold consumes Escape before the drawer; idle, composing and consumed Escape pass through", () => {
+  const clock = new Clock(); const btn = new Button();
+  const destroy = attachHoldConfirm(btn as unknown as HTMLButtonElement, () => {}, { clock });
+  const idle = event("keydown", { key: "Escape" }); btn.dispatchEvent(idle); assert.equal(idle.defaultPrevented, false);
+  btn.dispatchEvent(event("keydown", { key: "Enter" }));
+  const composing = event("keydown", { key: "Escape", isComposing: true });
+  btn.dispatchEvent(composing); assert.equal(btn.held, true); assert.equal(composing.defaultPrevented, false);
+  const consumed = event("keydown", { key: "Escape" }); consumed.preventDefault(); btn.dispatchEvent(consumed); assert.equal(btn.held, true);
+  let stopped = false;
+  const escape = event("keydown", { key: "Escape" }); escape.stopPropagation = () => { stopped = true; };
+  btn.dispatchEvent(escape);
+  assert.equal(btn.held, false); assert.equal(escape.defaultPrevented, true); assert.equal(stopped, true);
+  assert.equal(clock.jobs.size, 0); destroy();
+});

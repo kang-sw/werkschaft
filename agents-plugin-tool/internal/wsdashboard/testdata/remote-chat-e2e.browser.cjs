@@ -179,24 +179,30 @@ async function backup(page) {
     await pc.evaluate(() => { window.acceptanceRoot = document.querySelector('.rc-root'); });
     const geometry = await pc.evaluate(() => {
       document.documentElement.dataset.desktopTitlebar = '1';
+      window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail: { inset: 138 } }));
       document.querySelector('.dwrap > .top').style.setProperty('--sh-right-w', '140px');
       const slot = document.querySelector('#slot-top-right'), btn = document.querySelector('#rc-trigger-btn');
       return { slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
+        captionClearance: innerWidth - btn.getBoundingClientRect().right,
         drag: getComputedStyle(btn).webkitAppRegion, clearance: slot.getBoundingClientRect().right - btn.getBoundingClientRect().right };
     });
     const triggerBox = await pc.locator('#rc-trigger-btn').boundingBox();
     let handlesChecked = 0;
     for (const frame of pc.frames().filter(f => f !== pc.mainFrame())) {
-      const handles = frame.locator('#tkhandles');
-      if (!await handles.count()) continue;
-      const box = await handles.boundingBox();
-      if (!box || !box.width || !box.height) continue;
-      handlesChecked++;
-      assert.ok(triggerBox.x + triggerBox.width <= box.x || box.x + box.width <= triggerBox.x ||
-        triggerBox.y + triggerBox.height <= box.y || box.y + box.height <= triggerBox.y, 'real tracker handles do not overlap the remote trigger');
+      await frame.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--desktop-caption-inset').trim() === '138px');
+      for (const selector of ['.dr-handle', '.tk-handles']) {
+        for (const handles of await frame.locator(selector).all()) {
+          const box = await handles.boundingBox();
+          if (!box || !box.width || !box.height) continue;
+          handlesChecked++;
+          assert.ok(box.x + box.width <= triggerBox.x - 6, selector + ' sits left of rightmost trigger with a gap');
+          assert.equal(await handles.evaluate(el => el.contains(el.ownerDocument.elementFromPoint(el.getBoundingClientRect().x + 4, el.getBoundingClientRect().y + 4))), true, selector + ' hit testing');
+        }
+      }
     }
     assert.ok(handlesChecked > 0, 'real iframe tracker handles were checked');
-    assert.equal(geometry.slot, 'none'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(geometry.clearance >= 146);
+    assert.ok(geometry.captionClearance >= 138, 'trigger clears native caption controls');
+    assert.equal(geometry.slot, 'none'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(Math.abs(geometry.clearance) < 1);
     await pc.locator('#rc-trigger-btn').click(); assert.equal(await pc.locator('#rc-drawer').isVisible(), false);
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
@@ -549,6 +555,6 @@ async function backup(page) {
       await context.close();
     }
     console.log('PASS live acceptance and dark/light desktop/mobile visual captures');
-    await mobileContext.close(); await desktop.close();
+    await desktop.close();
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

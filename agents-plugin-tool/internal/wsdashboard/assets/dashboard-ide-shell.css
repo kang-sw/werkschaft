@@ -8,6 +8,7 @@
   --d-stage-bg: #f4f4f1;
   --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
   --botbar-h: 26px;
+  --rc-trigger-inset: 0px;
   --rail-w: 280px;
   --rail-gap: 8px;
   --rail-eff-w: var(--rail-w);
@@ -16,6 +17,7 @@
   --well-right: 6px;
   --well-radius: 12px;
 }
+:root[data-frame] { --rc-trigger-inset: 34px; }
 :root:not([data-theme="light"]) {
   --d-shell-bg: #111216;
   --d-stage-bg: #16181d;
@@ -246,7 +248,7 @@
   height: var(--toph, 36px);
   min-height: var(--toph, 36px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(var(--sh-right-w, 0px), 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(calc(var(--sh-right-w, 0px) + 34px), 1fr);
   align-items: center;
   column-gap: 10px;
   background: transparent;
@@ -275,7 +277,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding-right: calc(var(--sh-right-w, 0px) + 6px);
+  padding-right: 0;
   box-sizing: border-box;
   grid-column: 3;
   justify-self: end;
@@ -550,28 +552,7 @@
 :root[data-frame] .dr-fold.search {
   display: none;
 }
-:root[data-frame] .dr-handle {
-  top: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--wb-fg) 5%, transparent);
-  box-shadow: none;
-  font-size: 11.5px;
-  font-weight: 600;
-  gap: 5px;
-}
-:root[data-frame] .dr-handle::before {
-  display: none;
-}
-:root[data-frame] .dr-handle:hover {
-  background: var(--wb-wash);
-  color: var(--wb-fg);
-}
-:root[data-frame] .dr-handle > .i {
-  width: 14px;
-  height: 14px;
-}
+
 :root[data-frame] .dr-fold {
   top: 5px;
   height: 26px;
@@ -589,10 +570,7 @@
   width: 14px;
   height: 14px;
 }
-:root[data-frame] .tk .tk-handles {
-  top: 5px;
-  gap: 5px;
-}
+
 :root[data-frame] .tk .tk-handle {
   height: 26px;
   padding: 0 8px;
@@ -826,7 +804,7 @@
 :root[data-shell][data-desktop-titlebar] .top-right { position: relative; -webkit-app-region: drag; }
 :root[data-shell][data-desktop-titlebar] .top-right::after {
   content: ""; position: absolute; right: 0; top: 0; bottom: 0;
-  width: var(--sh-right-w, 0px); -webkit-app-region: no-drag;
+  width: calc(var(--sh-right-w, 0px) + 34px); -webkit-app-region: no-drag;
 }
 :root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top,
 :root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top * { -webkit-app-region: no-drag; }

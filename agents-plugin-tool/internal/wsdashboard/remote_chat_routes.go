@@ -40,7 +40,7 @@ func (p remoteSessionDirectory) ListSessions() []wsremote.SessionDirectoryEntry 
 	entries := []wsremote.SessionDirectoryEntry{}
 	if p.d.index != nil {
 		for _, s := range p.d.index.Sessions() {
-			if !s.Hidden {
+			if p.eligible(s) {
 				entries = append(entries, p.entry(s))
 			}
 		}
@@ -50,11 +50,24 @@ func (p remoteSessionDirectory) ListSessions() []wsremote.SessionDirectoryEntry 
 
 func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectoryEntry, bool) {
 	if p.d.index != nil {
-		if s, ok := p.d.index.Session(id); ok && !s.Hidden {
+		if s, ok := p.d.index.Session(id); ok && p.eligible(s) {
 			return p.entry(s), true
 		}
 	}
 	return wsremote.SessionDirectoryEntry{}, false
+}
+
+// eligible keeps every directory consumer on the same top-level address book.
+// All checks use RAM projections; stopped hosted conversations remain addressable.
+func (p remoteSessionDirectory) eligible(s Session) bool {
+	if s.Hidden || s.Unlisted ||
+		s.Lifecycle == SessionArchived || s.Lifecycle == SessionPendingDeletion {
+		return false
+	}
+	if !s.Hosted && (s.EndedAt != "" || !s.Live) {
+		return false
+	}
+	return !sessionIsChild(s, p.d.cardBound, p.d.agents)
 }
 
 func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry {

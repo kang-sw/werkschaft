@@ -45,7 +45,9 @@ export function attachHoldConfirm(btn: HTMLButtonElement, onConfirm: () => void,
   for (const type of ["pointerup", "pointerleave", "pointercancel", "blur"]) btn.addEventListener(type, state.cancel, { signal });
   btn.addEventListener("keydown", (event) => {
     if ((event.key === " " || event.key === "Enter") && !event.repeat && !btn.disabled) { event.preventDefault(); state.begin(); }
-    if (event.key === "Escape") state.cancel();
+    if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented && state.holding) {
+      event.preventDefault(); event.stopPropagation(); state.cancel();
+    }
   }, { signal });
   btn.addEventListener("keyup", (event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); state.cancel(); } }, { signal });
   doc.addEventListener("visibilitychange", () => { if (doc.hidden) state.cancel(); }, { signal });

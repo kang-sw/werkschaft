@@ -616,3 +616,24 @@ test("push subscription sync and unsubscribe tolerate disconnected hosts and rea
   assert.equal(f.remote.sent.length, 0);
   assert.equal(f.local.sent.length, 0);
 });
+
+test("startup drops stale local contacts while retaining remote offline contacts until their snapshot", async (t) => {
+  const f = await fixture();
+  f.broker.close();
+  const broker = new RemoteChatBroker({ store: f.store, clock: f.clock });
+  t.after(() => broker.close());
+  await broker.ready;
+  assert.deepEqual(broker.listContacts().map((c) => [c.host_id, c.session_reply_id]), [["remote", "c"]]);
+  assert.deepEqual((await f.store.listContacts()).map((c) => [c.host_id, c.session_reply_id]), [["remote", "c"]]);
+  await broker.addAdapter(f.local);
+  await broker.addAdapter(f.remote);
+  const ts = new Date(f.clock.now()).toISOString();
+  await f.local.emit({ v: 1, type: "directory_snapshot", entries: [entry("fresh")], ts });
+  assert.deepEqual(broker.listContacts().filter((c) => c.host_id === "local").map((c) => c.session_reply_id), ["fresh"]);
+  await broker.reloadFromStore();
+  assert.ok(broker.listContacts().some((c) => c.session_reply_id === "fresh"));
+  assert.ok(broker.listContacts().some((c) => c.session_reply_id === "c"));
+  await f.remote.emit({ v: 1, type: "directory_snapshot", entries: [], ts });
+  assert.equal(broker.listContacts().some((c) => c.host_id === "remote"), false);
+  assert.equal((await f.store.listContacts()).some((c) => c.host_id === "remote"), false);
+});

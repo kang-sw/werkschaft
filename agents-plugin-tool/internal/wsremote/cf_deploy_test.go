@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -168,6 +169,9 @@ func cfTestSetup(t *testing.T, authStatus int) (*CFDeployRunner, *cfTestStore, *
 		return server.Client().Transport.RoundTrip(copyReq)
 	})}
 	runner := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: t.TempDir(), Commands: commands, HTTPClient: client})
+	now := time.Unix(0, 0)
+	runner.opts.Now = func() time.Time { return now }
+	runner.opts.Sleep = func(ctx context.Context, d time.Duration) error { now = now.Add(d); return ctx.Err() }
 	t.Cleanup(func() { runner.Close() })
 	return runner, store, commands, &checked
 }
@@ -201,6 +205,9 @@ func TestCFDeployHappyAndSecretIsolation(t *testing.T) {
 	r.opts.OnProgress = func(s CFDeployStatus) {
 		progressMu.Lock()
 		progress = append(progress, s)
+		if (s.Step != DeployOAuth || s.State != DeployRunning) && s.OAuthURL != "" {
+			t.Error("OAuth URL survived OAuth step")
+		}
 		progressMu.Unlock()
 	}
 	connected := make(chan struct{})
@@ -220,8 +227,8 @@ func TestCFDeployHappyAndSecretIsolation(t *testing.T) {
 	if status.WorkerName != worker || status.WorkerURL != "https://"+worker+".example.workers.dev" {
 		t.Fatalf("wrong worker: %+v", status)
 	}
-	if status.OAuthURL != "https://dash.cloudflare.com/oauth2/auth?state=fallback-state" {
-		t.Fatalf("missing OAuth fallback: %+v", status)
+	if status.OAuthURL != "" {
+		t.Fatalf("stale OAuth fallback: %+v", status)
 	}
 	cfg := store.ServeConfig()
 	raw, err := base64.RawURLEncoding.DecodeString(cfg.HostToken)
@@ -292,7 +299,7 @@ func TestCFDeployAuthFailureRetainsActiveConfig(t *testing.T) {
 	connected := false
 	r.opts.OnConnect = func(context.Context, ServeConfig) error { connected = true; return nil }
 	status := cfTestStart(t, r, "")
-	if status.State != DeployFailed || status.Error.Code != DeployErrorFailed || status.Step != DeployVerify || checked.Load() != 1 {
+	if status.State != DeployFailed || status.Error.Code != DeployErrorFailed || status.Step != DeployVerify || checked.Load() != 12 {
 		t.Fatalf("unexpected auth failure: %+v", status)
 	}
 	after := store.ServeConfig()
@@ -579,5 +586,83 @@ func TestCFCommandCancellationKillsProcessTree(t *testing.T) {
 	}
 	if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("grandchild socket stayed open after cancellation")
+	}
+}
+
+func TestCFDeployPropagation(t *testing.T) {
+	for _, mode := range []string{"transient", "exhaustion", "network", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			r, store, _, _ := cfTestSetup(t, http.StatusOK)
+			var attempts int
+			var delays []time.Duration
+			sleep := r.opts.Sleep
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.opts.Sleep = func(ctx context.Context, d time.Duration) error {
+				delays = append(delays, d)
+				if mode == "cancel" {
+					cancel()
+					return ctx.Err()
+				}
+				return sleep(ctx, d)
+			}
+			r.opts.HTTPClient = &http.Client{Transport: cfTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+				status, body := 200, `{"status":"ok","protocol":"ws-remote-relay/v1"}`
+				if strings.Contains(req.URL.Path, "/slots") {
+					attempts++
+					if mode == "network" || mode == "cancel" {
+						return nil, errors.New("TLS/DNS Bearer private-token")
+					}
+					if mode == "exhaustion" || attempts == 1 {
+						status, body = 503, `{"error":{"code":"unconfigured","message":"Bearer private-token","detail":{"Authorization":"secret"}}}`
+					}
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})}
+			message := r.verifyPropagation(ctx, "https://relay.example.workers.dev", "host_test", "private-token")
+			if mode == "transient" {
+				if message != "" || attempts != 2 || fmt.Sprint(delays) != "[1s]" {
+					t.Fatalf("attempts=%d delays=%v message=%s", attempts, delays, message)
+				}
+				return
+			}
+			if mode == "cancel" {
+				if attempts != 1 {
+					t.Fatalf("attempts=%d", attempts)
+				}
+			} else {
+				if attempts != 12 || fmt.Sprint(delays) != "[1s 2s 3s 4s 5s 5s 5s 5s 5s 5s 5s]" {
+					t.Fatalf("attempts=%d delays=%v", attempts, delays)
+				}
+			}
+			if mode == "exhaustion" && !strings.Contains(message, "health 200 ok; auth 503 unconfigured") {
+				t.Fatal(message)
+			}
+			if mode != "exhaustion" && !strings.Contains(message, "network_or_protocol_error") {
+				t.Fatal(message)
+			}
+			for _, private := range []string{"Bearer", "private-token", "Authorization"} {
+				if strings.Contains(message, private) {
+					t.Fatal("unsafe diagnostic")
+				}
+			}
+			if store.promotions != 0 {
+				t.Fatal("promoted failed verification")
+			}
+		})
+	}
+}
+
+func TestCFDeployOAuthURLLifecycle(t *testing.T) {
+	for _, state := range []DeployState{DeployRunning, DeploySucceeded, DeployFailed, DeployCancelled} {
+		for _, step := range []DeployStep{DeployWorker, DeploySecret, DeployVerify, DeployConnect, DeployOAuth} {
+			r := NewCFDeployRunner(CFDeployOptions{})
+			r.status = CFDeployStatus{State: DeployRunning, Step: DeployOAuth, OAuthURL: "https://dash.cloudflare.com/oauth"}
+			r.progress(func(s *CFDeployStatus) { s.State, s.Step = state, step })
+			want := state == DeployRunning && step == DeployOAuth
+			if (r.Status().OAuthURL != "") != want {
+				t.Fatalf("OAuth URL at %s/%s", state, step)
+			}
+		}
 	}
 }

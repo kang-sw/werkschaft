@@ -51,3 +51,37 @@ for (const [asset, prefix] of [['dashboard-remote-chat.js', 'rc'], ['dashboard-s
     });
   }
 }
+
+function functionSource(asset, name) {
+  const source = fs.readFileSync(path.join(__dirname, '../assets', asset), 'utf8');
+  return source.slice(source.indexOf('  function ' + name + '('), source.indexOf('\n  }', source.indexOf('  function ' + name + '(')) + 4);
+}
+const escapeSource = functionSource('dashboard-remote-chat.js', 'rcEscape');
+const shellEscapeSource = functionSource('dashboard-shell-bridge.js', 'shEscape');
+test('Escape closes visible drawer regardless of focus, then rail; modal takes precedence', () => {
+  const actions = [];
+  let modal = null;
+  const context = { doc: { querySelector: () => modal }, rcDrawer: { hidden: false },
+    rcSetOpen(open) { actions.push('drawer'); context.rcDrawer.hidden = !open; },
+    railShown: () => true, railOpen: () => actions.push('rail'),
+    KeyboardEvent: function(type, options) { return { type, ...options }; } };
+  vm.createContext(context); vm.runInContext(escapeSource + shellEscapeSource, context);
+  modal = { requestClose() { actions.push('modal'); modal = null; } };
+  vm.runInContext('shEscape()', context);
+  assert.deepEqual(actions, ['modal']); assert.equal(context.rcDrawer.hidden, false);
+  vm.runInContext('shEscape(); shEscape()', context);
+  assert.deepEqual(actions, ['modal', 'drawer', 'rail']);
+  modal = { dispatchEvent(event) { assert.equal(event.key, 'Escape'); actions.push('custom modal'); } };
+  vm.runInContext('shEscape()', context);
+  assert.equal(actions.at(-1), 'custom modal');
+});
+test('drawer keydown ignores composing and consumed Escape', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-remote-chat.js'), 'utf8');
+  const handler = source.match(/doc\.addEventListener\("keydown", function \(event\) \{[\s\S]*?\n[ ]{2,4}\}\);/)[0];
+  let listener, count = 0;
+  vm.runInNewContext(handler, { doc: { addEventListener: (_, fn) => { listener = fn; } }, rcEscape() { count++; return true; } });
+  for (const flags of [{ isComposing: true }, { defaultPrevented: true }]) listener({ key: 'Escape', ...flags });
+  assert.equal(count, 0);
+  const event = { key: 'Escape', preventDefault() { this.defaultPrevented = true; } };
+  listener(event); assert.equal(count, 1); assert.equal(event.defaultPrevented, true);
+});

@@ -230,9 +230,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	}
 	reads := &sessionReads{page: page}
 	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Now: r.clock(), Version: r.version}
-	if r.cardBound != nil && r.cardBound(replyID) {
-		in.IsChild = true
-	}
+	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
 	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
 	if hasSessionMeta {
 		if meta, found := metaHost.SessionMeta(replyID); found {

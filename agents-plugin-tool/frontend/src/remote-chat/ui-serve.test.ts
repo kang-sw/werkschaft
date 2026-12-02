@@ -217,3 +217,25 @@ test("pairing QR counts down five minutes then hides QR, URI and copy; reissue r
   assert.equal(qr.children.length, 1);
   assert.deepEqual([qr.hidden, uri.hidden, copy.hidden], [false, false, false]);
 });
+
+test("OAuth links and copy stay hidden outside running OAuth even with a stale HTTPS URL", async (t) => {
+  const f = serveFixture(t);
+  const oauth_url = "https://dash.cloudflare.com/oauth?token=stale";
+  const statuses: CFDeployStatus[] = [
+    ...(["preflight", "deploy", "secret", "verify", "connect", ""] as const).map((step) => ({
+      job_id: "job", state: "running" as const, step, oauth_url,
+    })),
+    ...(["idle", "failed", "cancelled", "succeeded"] as const).map((state) => ({
+      job_id: "job", state, step: "oauth" as const, oauth_url,
+    })),
+  ];
+  for (const status of statuses) {
+    f.progress({ job_id: "job", state: "running", step: "oauth", oauth_url });
+    assert.equal(f.find("a").hidden, false);
+    assert.equal(f.button("로그인 URL 복사").hidden, false);
+    f.progress(status);
+    assert.equal(f.find("a").hidden, true, status.state + "/" + status.step + " link");
+    assert.equal(f.button("로그인 URL 복사").hidden, true, status.state + "/" + status.step + " copy");
+  }
+  await f.flush();
+});

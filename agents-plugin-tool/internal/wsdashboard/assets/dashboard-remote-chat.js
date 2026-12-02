@@ -128,6 +128,11 @@
       toast(wsT(enabled ? "js.remote.rail.enabled" : "js.remote.rail.disabled"));
     }).catch(rcReport).finally(function () { remoteBindingBusy.delete(id); });
   }
+  function rcEscape() {
+    if (!rcDrawer || rcDrawer.hidden || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;
+    rcSetOpen(false);
+    return true;
+  }
   function rcEditableTarget(target) {
     return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
       || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
@@ -139,14 +144,13 @@
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
         if (rcEditableTarget(event.target) || rcEditableTarget(doc.activeElement)) return;
         event.preventDefault(); rcToggle();
-      } else if (event.key === "Escape" && !rcDrawer.hidden && rcDrawer.contains(doc.activeElement)
-        && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
-        event.preventDefault(); rcSetOpen(false);
+      } else if (event.key === "Escape" && rcEscape()) {
+        event.preventDefault();
       }
     });
     // Initial marks do not load IndexedDB, crypto, or a WebSocket.
     var rcInitialRevision = remoteBindingRevision;
-    fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {
+    if (doc.getElementById("rc-trigger-wrap")?.dataset.remoteBridge === "1") fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {
       if (!response.ok) throw new Error("Directory request refused");
       return response.json();
     }).then(function (body) {

@@ -87,10 +87,10 @@ export class RemoteChatBroker {
     this.maxWaitMs = Math.min(15000, Math.max(0, options.maxWaitMs ?? 15000));
     this.maxHops = Math.max(1, Math.floor(options.maxHops ?? 4));
     this.newId = options.newId ?? (() => crypto.randomUUID());
-    this.ready = this.restore();
+    this.ready = this.restore(true);
   }
 
-  private async restore(): Promise<void> {
+  private async restore(clearLocalContacts = false): Promise<void> {
     const [hosts, contacts, conversations] = await Promise.all([
       this.store.listHosts(), this.store.listContacts(), this.store.listConversations(),
     ]);
@@ -98,7 +98,16 @@ export class RemoteChatBroker {
     this.contacts.clear();
     this.conversations.clear();
     hosts.forEach((h) => this.hosts.set(h.host_id, h));
-    contacts.forEach((c) => this.contacts.set(contactKey(c.host_id, c.session_reply_id), c));
+    const localHosts = new Set(hosts.filter((h) => h.is_local).map((h) => h.host_id));
+    for (const contact of contacts) {
+      // The desktop daemon supplies a fresh directory; persisted local rows may
+      // belong to sessions that ended while this drawer was closed.
+      if (clearLocalContacts && localHosts.has(contact.host_id)) {
+        await this.store.deleteContact(contact.host_id, contact.session_reply_id);
+      } else {
+        this.contacts.set(contactKey(contact.host_id, contact.session_reply_id), contact);
+      }
+    }
     conversations.forEach((c) => this.conversations.set(c.conv_id, c));
   }
 
