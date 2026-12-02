@@ -82,6 +82,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/config/tier-routing", d.handleTierRouting)
 	mux.HandleFunc("/api/config/tier-routing/preview", d.handleTierRouting)
 	mux.HandleFunc(DaemonBridgeReplyPath, d.handleDaemonBridgeReply)
+	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
+	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)
 	d.registerCompanionPackRoutes(mux)
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
 	mux.HandleFunc(worktreeParallelModeRoute, d.handleWorktreeParallelMode)

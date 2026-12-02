@@ -195,6 +195,7 @@ type AgentRecordParent struct {
 // and never serialized onto HTTP responses.
 type AgentRecordSnapshot struct {
 	ReplyID            string             `json:"reply_id,omitempty"`
+	Label              string             `json:"label,omitempty"`
 	WSKey              string             `json:"-"`
 	Profile            string             `json:"profile,omitempty"`
 	ResolvedDefinition json.RawMessage    `json:"resolved_definition,omitempty"`

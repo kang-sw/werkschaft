@@ -192,6 +192,10 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 	forbidden := []string{
 		DaemonBridgeReplyPath,
 		DaemonBridgeReplyPath + "/extra",
+		DaemonGrantsPath,
+		DaemonGrantsPath + "/",
+		DaemonGrantsRevokePath,
+		"/API/Daemon/Grants/revoke",
 		"/settings",
 		"/settings/",
 		"/Settings",
