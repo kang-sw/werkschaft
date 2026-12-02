@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -82,6 +83,14 @@ type AgentMCPTokenHost interface {
 // An empty reason means the token resolved.
 type AgentMCPTokenDiagnostics interface {
 	ResolveMCPTokenWithReason(token string) (hello ProxyHello, void <-chan struct{}, reason string)
+}
+
+// agentMCPTokenContextResolver is an optional extension of AgentMCPTokenHost
+// (implemented by wsagent.Runner) that honors request cancellation, reports
+// non-secret recovery-wait correlation metadata, and distinguishes transient
+// recovery unavailability (503) from permanent auth refusal (401).
+type agentMCPTokenContextResolver interface {
+	ResolveMCPTokenContext(ctx context.Context, token string) (hello ProxyHello, void <-chan struct{}, reason string, recoveryAttemptID string, transient bool)
 }
 
 // AgentMCPCallHost is an optional AgentMCPTokenHost that counts the tool

@@ -62,6 +62,10 @@ var mcpRejoinWait = 8 * time.Second
 // and its wait for startup recovery to settle.
 var mcpAfterMiss func()
 
+// mcpAfterStartWait is a test hook: it runs once a token enters its bounded
+// wait for process start readiness (t.ready).
+var mcpAfterStartWait func()
+
 // mcpPendingRecovery tracks one persisted session token scheduled for startup
 // reattach until restoration succeeds, fails, or the startup recovery pass ends.
 type mcpPendingRecovery struct {
@@ -450,6 +454,27 @@ func (r *Runner) clearPendingMCPRecovery(replyID string) {
 	r.mu.Unlock()
 }
 
+func (r *Runner) removePendingMCPRecoveryEntryLocked(token string, p *mcpPendingRecovery) {
+	delete(r.mcpPending, token)
+	if r.mcpPendingByID[p.replyID] == token {
+		delete(r.mcpPendingByID, p.replyID)
+	}
+	// Clear wait-miss correlation for failed/discarded tokens immediately; an
+	// active token installed right before this call keeps its miss entry so
+	// restoreWorkerMCP can log it via takeMCPWaitMiss.
+	if r.mcpTokens[token] == nil && r.mcpWaitMisses != nil {
+		delete(r.mcpWaitMisses, sha256.Sum256([]byte(token)))
+	}
+	close(p.done)
+	if len(r.mcpPending) == 0 {
+		r.mcpPending = nil
+		r.mcpPendingByID = nil
+		if len(r.mcpWaitMisses) == 0 {
+			r.mcpWaitMisses = nil
+		}
+	}
+}
+
 func (r *Runner) clearPendingMCPRecoveryByIDLocked(replyID string) {
 	token, ok := r.mcpPendingByID[replyID]
 	if !ok {
@@ -457,8 +482,7 @@ func (r *Runner) clearPendingMCPRecoveryByIDLocked(replyID string) {
 	}
 	delete(r.mcpPendingByID, replyID)
 	if p := r.mcpPending[token]; p != nil && p.replyID == replyID {
-		delete(r.mcpPending, token)
-		close(p.done)
+		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
 }
 
@@ -470,21 +494,17 @@ func (r *Runner) clearPendingMCPRecoveryLocked(replyID, token string) {
 		return
 	}
 	if p := r.mcpPending[token]; p != nil {
-		delete(r.mcpPending, token)
-		if r.mcpPendingByID[p.replyID] == token {
-			delete(r.mcpPendingByID, p.replyID)
-		}
-		close(p.done)
+		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
 }
 
 func (r *Runner) clearAllPendingMCPRecoveryLocked() {
 	for token, p := range r.mcpPending {
-		delete(r.mcpPending, token)
-		close(p.done)
+		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
 	r.mcpPending = nil
 	r.mcpPendingByID = nil
+	r.mcpWaitMisses = nil
 }
 
 // ResolveMCPToken resolves a live session token to its process's hello and
@@ -612,6 +632,9 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	case <-ctx.Done():
 		return wsdashboard.ProxyHello{}, nil, "request canceled", recoveryAttemptID, true
 	default:
+		if mcpAfterStartWait != nil {
+			mcpAfterStartWait()
+		}
 		timer := time.NewTimer(mcpStartWait)
 		select {
 		case <-t.ready:
@@ -691,6 +714,9 @@ func (r *Runner) takeMCPWaitMiss(token string) bool {
 	digest := sha256.Sum256([]byte(token))
 	_, missed := r.mcpWaitMisses[digest]
 	delete(r.mcpWaitMisses, digest)
+	if len(r.mcpWaitMisses) == 0 {
+		r.mcpWaitMisses = nil
+	}
 	return missed
 }
 
@@ -710,11 +736,7 @@ func (r *Runner) finishMCPRejoinWithActive(keep map[string]bool) {
 		if keep[p.replyID] {
 			continue
 		}
-		delete(r.mcpPending, token)
-		if r.mcpPendingByID[p.replyID] == token {
-			delete(r.mcpPendingByID, p.replyID)
-		}
-		close(p.done)
+		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
 	if len(r.mcpPending) == 0 {
 		r.mcpPending = nil

@@ -132,6 +132,13 @@ func (d *Daemon) holderParents(holders []wsholder.Info) map[string]string {
 	return out
 }
 
+// isDefiniteUnknownHolder reports whether err is a confirmed-absent
+// ErrUnknownHolder rather than ErrUnknownHolderIncomplete (stale connection or
+// incomplete census).
+func isDefiniteUnknownHolder(err error) bool {
+	return errors.Is(err, wsholder.ErrUnknownHolder) && !errors.Is(err, wsholder.ErrUnknownHolderIncomplete)
+}
+
 // handleHolders serves GET /holders, GET /holders/metrics
 // (holders_metrics.go), and POST /holders/<id>/stop.
 func (d *Daemon) handleHolders(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +199,7 @@ func (d *Daemon) handleHolders(w http.ResponseWriter, r *http.Request) {
 			d.terminals.sync()
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, wsholder.ErrUnknownHolder), errors.Is(err, ErrUnknownDurableSession):
+	case isDefiniteUnknownHolder(err), errors.Is(err, ErrUnknownDurableSession):
 		http.NotFound(w, r)
 	default:
 		http.Error(w, err.Error(), http.StatusConflict)

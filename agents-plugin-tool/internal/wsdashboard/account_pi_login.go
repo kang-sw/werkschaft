@@ -60,11 +60,12 @@ type piLoginController struct {
 	// finalMu -> mu -> attempt.mu.
 	finalMu sync.Mutex
 
-	mu       sync.Mutex
-	closed   bool
-	starting bool
-	active   *piLoginAttempt
-	state    piLoginStatus
+	mu          sync.Mutex
+	closed      bool
+	starting    bool
+	active      *piLoginAttempt
+	state       piLoginStatus
+	pendingStop []*piLoginAttempt // guarded by finalMu
 }
 
 type piLoginAttempt struct {
@@ -79,6 +80,9 @@ type piLoginAttempt struct {
 	host            TerminalHost
 
 	opMu sync.Mutex
+
+	stopMu        sync.Mutex
+	holderStopped bool // guarded by stopMu
 
 	mu        sync.Mutex
 	viewers   map[*termViewer]struct{}
@@ -147,9 +151,56 @@ func (c *piLoginController) activeByAttempt(attempt string) *piLoginAttempt {
 	return nil
 }
 
+func (att *piLoginAttempt) stopHolder() error {
+	if att.host == nil || att.holderID == "" {
+		return nil
+	}
+	att.stopMu.Lock()
+	defer att.stopMu.Unlock()
+	if att.holderStopped {
+		return nil
+	}
+	err := att.host.Stop(att.holderID)
+	if err == nil || isDefiniteUnknownHolder(err) {
+		att.holderStopped = true
+		return nil
+	}
+	return err
+}
+
+func (att *piLoginAttempt) isHolderStopped() bool {
+	att.stopMu.Lock()
+	defer att.stopMu.Unlock()
+	return att.holderStopped
+}
+
+func (c *piLoginController) retryPendingStopsLocked() {
+	if len(c.pendingStop) == 0 {
+		return
+	}
+	kept := c.pendingStop[:0]
+	for _, att := range c.pendingStop {
+		if err := att.stopHolder(); err != nil {
+			if c.daemon != nil && c.daemon.log != nil {
+				fmt.Fprintf(c.daemon.log, "dashboard: retry stop pi-login holder %s: %v\n", att.holderID, err)
+			}
+			kept = append(kept, att)
+		}
+	}
+	c.pendingStop = kept
+}
+
+func (c *piLoginController) retryPendingStops() {
+	c.finalMu.Lock()
+	defer c.finalMu.Unlock()
+	c.retryPendingStopsLocked()
+}
+
 func (c *piLoginController) stop() {
 	c.finalMu.Lock()
 	defer c.finalMu.Unlock()
+
+	c.retryPendingStopsLocked()
 
 	c.mu.Lock()
 	c.closed = true
@@ -196,7 +247,7 @@ func (d *Daemon) sweepOrphanPiLoginHolders() {
 		if json.Unmarshal(h.Session, &meta) != nil || meta.Kind != piLoginHolderKind {
 			continue
 		}
-		if err := d.holders.Stop(h.ID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := d.holders.Stop(h.ID); err != nil && !isDefiniteUnknownHolder(err) {
 			fmt.Fprintf(d.log, "dashboard: sweep orphan pi-login holder %s: %v\n", h.ID, err)
 		} else {
 			fmt.Fprintf(d.log, "dashboard: swept orphan pi-login holder %s\n", h.ID)
@@ -399,6 +450,7 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	}
 
 	c := &d.piLogin
+	c.retryPendingStops()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -803,8 +855,29 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 	att.stopTimersAndEnd()
 
 	if att.host != nil && att.holderID != "" {
-		if err := att.host.Stop(att.holderID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
-			fmt.Fprintf(d.log, "dashboard: stop pi-login holder %s: %v\n", att.holderID, err)
+		const maxStopAttempts = 3
+		stopped := false
+		for attempt := 0; attempt < maxStopAttempts; attempt++ {
+			err := att.stopHolder()
+			if err == nil {
+				stopped = true
+				break
+			}
+			if d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: stop pi-login holder %s (attempt %d): %v\n", att.holderID, attempt+1, err)
+			}
+			if attempt+1 < maxStopAttempts {
+				wait := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+				select {
+				case <-d.stop:
+					wait.Stop()
+					attempt = maxStopAttempts
+				case <-wait.C:
+				}
+			}
+		}
+		if !stopped {
+			c.pendingStop = append(c.pendingStop, att)
 		}
 	}
 	if att.releaseTempDeny != nil {

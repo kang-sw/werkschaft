@@ -20,6 +20,7 @@ type reapTestHost struct {
 	info     *wsholder.Info
 	calls    int
 	failures int
+	stopFn   func(id string, call int) error
 	entered  chan struct{}
 	release  chan struct{}
 }
@@ -32,16 +33,27 @@ func (h *reapTestHost) List() wsholder.Listing {
 	}
 	return wsholder.Listing{Holders: []wsholder.Info{*h.info}}
 }
-func (h *reapTestHost) Stop(string) error {
+func (h *reapTestHost) Stop(id string) error {
 	h.mu.Lock()
 	h.calls++
 	n := h.calls
+	fn := h.stopFn
 	h.mu.Unlock()
 	if h.entered != nil {
 		h.entered <- struct{}{}
 	}
 	if h.release != nil {
 		<-h.release
+	}
+	if fn != nil {
+		err := fn(id, n)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		h.info = nil
+		h.mu.Unlock()
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -263,4 +275,140 @@ func TestTerminalFailedExplicitCloseKeepsRunningViewUsable(t *testing.T) {
 	if term.join(0) == nil {
 		t.Fatal("failed close sealed a running shell")
 	}
+}
+
+func TestTerminalStopDefiniteUnknownHolderMarksStopped(t *testing.T) {
+	t.Run("stop", func(t *testing.T) {
+		_, term, host := reapFixture(t)
+		host.stopFn = func(string, int) error { return wsholder.ErrUnknownHolder }
+		if err := term.stop(); err != nil {
+			t.Fatalf("definite ErrUnknownHolder returned error: %v", err)
+		}
+		if host.count() != 1 {
+			t.Fatalf("Stop calls = %d, want 1", host.count())
+		}
+		if err := term.stop(); err != nil {
+			t.Fatalf("repeat stop returned error: %v", err)
+		}
+		if host.count() != 1 {
+			t.Fatalf("repeat stop re-called host.Stop: %d", host.count())
+		}
+	})
+
+	t.Run("close", func(t *testing.T) {
+		ts, term, host := reapFixture(t)
+		host.stopFn = func(string, int) error { return wsholder.ErrUnknownHolder }
+		v := term.join(0)
+		known, err := ts.close(term.id)
+		if !known || err != nil {
+			t.Fatalf("close = (%v, %v), want (true, nil)", known, err)
+		}
+		frames := reapFrames(t, v)
+		if len(frames) == 0 || frames[len(frames)-1].T != "closed" {
+			t.Fatalf("expected closed frame after definite ErrUnknownHolder, got %+v", frames)
+		}
+	})
+
+	t.Run("reap", func(t *testing.T) {
+		ts, term, host := reapFixture(t)
+		host.stopFn = func(string, int) error {
+			host.mu.Lock()
+			host.info = nil
+			host.mu.Unlock()
+			return wsholder.ErrUnknownHolder
+		}
+		term.event(wsholder.Event{Event: "exit", Seq: 1})
+		reapEventually(t, func() bool { return len(ts.list()) == 0 })
+		if host.count() != 1 {
+			t.Fatalf("reap Stop calls = %d, want 1", host.count())
+		}
+		term.stopMu.Lock()
+		stopped := term.stopped
+		term.stopMu.Unlock()
+		if !stopped {
+			t.Fatal("definite ErrUnknownHolder reap did not mark terminal stopped")
+		}
+	})
+}
+
+func TestTerminalStopIncompleteUnknownHolderPreservesRetryableState(t *testing.T) {
+	t.Run("close_retries_after_incomplete", func(t *testing.T) {
+		ts, term, host := reapFixture(t)
+		host.stopFn = func(_ string, call int) error {
+			if call == 1 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return nil
+		}
+		v := term.join(0)
+		known, err := ts.close(term.id)
+		if !known || !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) {
+			t.Fatalf("first close = (%v, %v), want (true, ErrUnknownHolderIncomplete)", known, err)
+		}
+		term.stopMu.Lock()
+		stopped := term.stopped
+		term.stopMu.Unlock()
+		if stopped {
+			t.Fatal("ErrUnknownHolderIncomplete falsely marked terminal stopped")
+		}
+		frames := reapFrames(t, v)
+		if len(frames) != 1 || frames[0].T != "hello" {
+			t.Fatalf("incomplete close dismissed running view: %+v", frames)
+		}
+		if term.join(0) == nil {
+			t.Fatal("incomplete close sealed a retryable terminal")
+		}
+		known, err = ts.close(term.id)
+		if !known || err != nil {
+			t.Fatalf("retry close = (%v, %v), want (true, nil)", known, err)
+		}
+		if host.count() != 2 {
+			t.Fatalf("Stop calls = %d, want 2", host.count())
+		}
+	})
+
+	t.Run("reap_retries_after_incomplete", func(t *testing.T) {
+		ts, term, host := reapFixture(t)
+		host.stopFn = func(_ string, call int) error {
+			if call == 1 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return nil
+		}
+		term.event(wsholder.Event{Event: "exit", Seq: 1})
+		reapEventually(t, func() bool { return len(ts.list()) == 0 })
+		if host.count() != 2 {
+			t.Fatalf("reap Stop calls = %d, want 2", host.count())
+		}
+		term.stopMu.Lock()
+		stopped := term.stopped
+		term.stopMu.Unlock()
+		if !stopped {
+			t.Fatal("expected terminal marked stopped after retry succeeded")
+		}
+	})
+
+	t.Run("reap_exhausted_incomplete_preserves_retryable_stop", func(t *testing.T) {
+		_, term, host := reapFixture(t)
+		host.stopFn = func(_ string, call int) error {
+			if call <= 3 {
+				return wsholder.ErrUnknownHolderIncomplete
+			}
+			return nil
+		}
+		term.event(wsholder.Event{Event: "exit", Seq: 1})
+		reapEventually(t, func() bool { return host.count() == 3 })
+		term.stopMu.Lock()
+		stopped := term.stopped
+		term.stopMu.Unlock()
+		if stopped {
+			t.Fatal("exhausted ErrUnknownHolderIncomplete reap falsely marked stopped")
+		}
+		if err := term.stop(); err != nil {
+			t.Fatalf("explicit retry after incomplete reap failed: %v", err)
+		}
+		if host.count() != 4 {
+			t.Fatalf("Stop calls = %d, want 4", host.count())
+		}
+	})
 }

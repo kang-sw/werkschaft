@@ -43,14 +43,6 @@ const (
 	HeaderProxyRecoveryAttemptID = "X-WS-Recovery-Attempt-ID"
 )
 
-// agentMCPTokenContextResolver is an optional extension of AgentMCPTokenHost
-// (implemented by wsagent.Runner) that honors request cancellation, reports
-// non-secret recovery-wait correlation metadata, and distinguishes transient
-// recovery unavailability (503) from permanent auth refusal (401).
-type agentMCPTokenContextResolver interface {
-	ResolveMCPTokenContext(ctx context.Context, token string) (hello ProxyHello, void <-chan struct{}, reason string, recoveryAttemptID string, transient bool)
-}
-
 func newProxyRequestID() string {
 	raw := make([]byte, 8)
 	if _, err := rand.Read(raw); err != nil {
@@ -107,6 +99,12 @@ func (d *Daemon) refuseProxyHTTP(w http.ResponseWriter, reason string) {
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }
 
+func (d *Daemon) unavailableProxyHTTP(w http.ResponseWriter, reason string) {
+	fmt.Fprintf(d.log, "dashboard: %s 503: %s\n", ProxyHTTPPath, reason)
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+}
+
 // handleProxyHTTP is the HTTP hosting route.
 func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	if !loopbackPeer(r.RemoteAddr) {
@@ -152,38 +150,29 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
+	corr := ""
 	if recoveryAttemptID != "" {
 		requestID := newProxyRequestID()
 		w.Header().Set(HeaderProxyRequestID, requestID)
 		w.Header().Set(HeaderProxyRecoveryAttemptID, recoveryAttemptID)
-		if reason != "" {
-			if r.Context().Err() != nil && transient {
-				fmt.Fprintf(d.log, "dashboard: %s recovery-wait canceled: reason=%s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
-				return
-			}
-			if transient {
-				fmt.Fprintf(d.log, "dashboard: %s 503: %s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			fmt.Fprintf(d.log, "dashboard: %s 401: %s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		fmt.Fprintf(d.log, "dashboard: %s recovery-wait resolved: request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, requestID, recoveryAttemptID)
-	} else if reason != "" {
+		corr = fmt.Sprintf(" request_id=%s recovery_attempt_id=%s", requestID, recoveryAttemptID)
+	}
+	if reason != "" {
 		if r.Context().Err() != nil && transient {
+			if corr != "" {
+				fmt.Fprintf(d.log, "dashboard: %s recovery-wait canceled: reason=%s%s\n", ProxyHTTPPath, reason, corr)
+			}
 			return
 		}
 		if transient {
-			fmt.Fprintf(d.log, "dashboard: %s 503: %s\n", ProxyHTTPPath, reason)
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			d.unavailableProxyHTTP(w, reason+corr)
 			return
 		}
-		d.refuseProxyHTTP(w, reason)
+		d.refuseProxyHTTP(w, reason+corr)
 		return
+	}
+	if corr != "" {
+		fmt.Fprintf(d.log, "dashboard: %s recovery-wait resolved:%s\n", ProxyHTTPPath, corr)
 	}
 	if r.Method != http.MethodPost {
 		// A client asks GET for a server stream and DELETE at exit; this

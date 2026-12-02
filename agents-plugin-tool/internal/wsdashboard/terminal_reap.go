@@ -1,11 +1,8 @@
 package wsdashboard
 
 import (
-	"errors"
 	"fmt"
 	"time"
-
-	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
 // A viewer gets this long to replay and write the final records. This bounds
@@ -106,7 +103,7 @@ func (t *terminal) stop() error {
 		return nil
 	}
 	err := t.host.Stop(t.id)
-	if err == nil || errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err == nil || isDefiniteUnknownHolder(err) {
 		t.stopped = true
 		return nil
 	}
