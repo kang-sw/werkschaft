@@ -701,6 +701,10 @@ func TestCompanionMemoryHTTPRoutesAndGuards(t *testing.T) {
 	if got := getSoul(); got.PersonaSource != CompanionPersonaSourceUser || got.PersonaInherited || !strings.HasPrefix(got.Persona, "# Mine") {
 		t.Fatalf("customized soul = %+v", got)
 	}
+	if got := getSoul(); got.LaunchSheetBytes != len(formatCompanionLaunchSheet(ParseCharacteristicSheet(got.Persona))) ||
+		got.LaunchSheetBytes <= 0 || got.LaunchSheetBytes == len(got.Persona) {
+		t.Fatalf("launchSheetBytes = %d, want the formatted sheet size (raw persona is %d bytes)", got.LaunchSheetBytes, len(got.Persona))
+	}
 	if w = postJSON(companionSoulRoute, `{"action":"reset","target":"profile.md"}`, companionTestOrigin); w.Code != http.StatusBadRequest {
 		t.Fatalf("profile reset = %d, want 400", w.Code)
 	}
