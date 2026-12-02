@@ -40,31 +40,6 @@ func (g *TierGraph) validateBundleName(name string) error {
 // routed through before the split.
 var legacyTierGroupParent = map[string]string{"orchestrate": "implement", "design": "implement", "critique": "review"}
 
-// reaches reports whether node from reaches node to over node edges of any
-// selector, by the target selection traversal and cycle analysis share.
-func (g *TierGraph) reaches(from, to string) bool {
-	seen := map[string]bool{}
-	var visit func(string) bool
-	visit = func(name string) bool {
-		node := g.nodes[name]
-		if node == nil || seen[name] {
-			return false
-		}
-		seen[name] = true
-		for _, selector := range sortedKeys(node.pointers) {
-			target, err := parseTierTarget(node.pointers[selector])
-			if err != nil || target.kind != tierTargetNode || g.targetsBundle(target, node.packagedAt(selector)) || g.nodes[target.name] == nil {
-				continue
-			}
-			if target.name == to || visit(target.name) {
-				return true
-			}
-		}
-		return false
-	}
-	return visit(from)
-}
-
 // walkFailures lists the node:size walks that fail validation's walk (hop
 // limit, bad pointer), ignoring a missing target, as validate does.
 func (g *TierGraph) walkFailures() map[string]bool {
