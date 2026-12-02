@@ -89,7 +89,7 @@
   // binds or mounts frames. Exact whole-row windows and unknown-height waits
   // remain unchanged; 32 tiny rows cost one layout, not 32 layouts.
   var sliceEpoch = 0, sliceRaf = 0, sliceTimer = 0, sliceResetTimer = 0, sliceParseUsed = false, activeSnap = null;
-  var hydrateQueue = [], progressQueue = [], sliceWatches = new Set(), lastTopicHeights = new Map();
+  var hydrateQueue = [], progressQueue = [], sliceWatches = new Set(), retryTimers = new Set(), lastTopicHeights = new Map();
   function isSlicePaused() {
     var root = document.documentElement;
     return !!(document.hidden || (root && root.hasAttribute && root.hasAttribute('data-animation-paused')));
@@ -100,6 +100,8 @@
     if (sliceRaf && window.cancelAnimationFrame) window.cancelAnimationFrame(sliceRaf);
     if (sliceTimer) window.clearTimeout(sliceTimer);
     if (sliceResetTimer) window.clearTimeout(sliceResetTimer);
+    retryTimers.forEach(function (id) { window.clearTimeout(id); });
+    retryTimers.clear();
     sliceRaf = 0; sliceTimer = 0; sliceResetTimer = 0;
   }
   function topicNode(h) { return (h && h.closest && h.closest('section.topic')) || h; }
@@ -114,21 +116,6 @@
     var s = kit.seen && kit.seen(topic);
     if (s) return !!s.visible;
     return true;
-  }
-  function removeDeferredHost(slot) {
-    if (slot && slot._wbDeferredWatch) slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
-    var host = slot && slot._wbDeferredHost;
-    if (!host) return;
-    host.removeAttribute('data-loading');
-    if (!slot._wbDeferredOwned) { slot._wbDeferredHost = null; return; }
-    slot._wbDeferredHost = null;
-    if (host.isConnected !== false) {
-      var kept = kit.keep(host);
-      host.remove();
-      kept.apply();
-    } else if (host.parentNode) {
-      host.remove();
-    }
   }
   function kickSlices() {
     if (isSlicePaused()) return;
@@ -274,7 +261,7 @@
           if (pending) rows.push(pending);
           while (rows.length < 32 && op.height < WINDOW_PX) {
             var row = take(op.gap, op.direction);
-            if (!row) break;
+            if (!row) { if (op.gap && !lazy(op.gap)) item.touched.add(op.gap); break; }
             rows.push(row); item.touched.add(op.gap);
           }
           item.pending = pending;
@@ -317,19 +304,19 @@
       }
     } finally {
       items.forEach(function (item) { item.touched.forEach(refresh); });
+      items.forEach(function (item) {
+        if (item.op.done && item.h._wbHistoryReserved) {
+          var live = item.h.querySelector('.history-live');
+          if (live) live.style.minHeight = '';
+          item.h._wbHistoryReserved = false;
+        }
+      });
       items.forEach(function (item) { if (item.changed) admitted(item.h); item.op.busy = false; });
       items.forEach(function (item) { item.kept.apply(); });
       items.forEach(function (item) { if (item.changed && item.op.pin) item.op.pin.apply(); });
       items.forEach(function (item) {
         if (item.op.done && !item.op.loaded && !item.h._wbHistoryFilling && item.h._wbFillWatch && !item.h.querySelector('.history-gap[data-lazy]')) {
           item.h._wbFillWatch = dropWatch(item.h._wbFillWatch);
-        }
-        if (item.op.done && item.h._wbHistoryReserved) {
-          var live = item.h.querySelector('.history-live');
-          var rk = item.h.isConnected !== false ? kit.keep(item.h) : null;
-          if (live) live.style.minHeight = '';
-          item.h._wbHistoryReserved = false;
-          if (rk) rk.apply();
         }
       });
       if (deferredRounds.length) queueProgress(deferredRounds);
@@ -481,16 +468,21 @@
     marked.forEach(function (n) { n.setAttribute('data-loading', '1'); });
     function clearLoading(force) {
       marked.forEach(function (n) { n.removeAttribute('data-loading'); });
+      var resetList = [], kept = new Map();
       sections.forEach(function (s) {
         var h = s.querySelector && s.querySelector('.wb-history');
-        if (!h || !h._wbHistoryReserved) return;
-        if (!force && (h._wbHistoryPending && h._wbHistoryPending.length || h._wbHistoryFilling)) return;
+        if (!h || !h._wbHistoryReserved || h.isConnected === false) return;
+        if (!force && ((h._wbHistoryPending && h._wbHistoryPending.length) || h._wbHistoryFilling)) return;
+        resetList.push(h);
+        var scroller = kit.keep(h, { capture: false }).scroller;
+        if (!kept.has(scroller)) kept.set(scroller, kit.keep(h));
+      });
+      resetList.forEach(function (h) {
         var live = h.querySelector('.history-live');
-        var rk = h.isConnected !== false ? kit.keep(h) : null;
         if (live) live.style.minHeight = '';
         h._wbHistoryReserved = false;
-        if (rk) rk.apply();
       });
+      kept.forEach(function (k) { k.apply(); });
     }
     return req.promise.then(function (topics) {
       if (epoch !== sliceEpoch) { clearLoading(true); return 0; }
@@ -540,51 +532,64 @@
     return filled;
   }
   function fillTopic(section, full) { return fillRoots([section], full); }
-  function applyTopicTemplate(root, t, getDetachedRoots) {
-    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return 0;
-    if (root && root !== document && root.isConnected === false) return 0;
+  function collectTargets(root, name, getDetachedRoots) {
+    var scope = root || document;
+    var skip = function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); };
+    var sections = named(scope.querySelectorAll('section.topic[data-topic]'), 'data-topic', name).filter(skip);
+    if (scope.matches && scope.matches('section.topic') && scope.getAttribute('data-topic') === name && skip(scope)) sections.unshift(scope);
+    var deferred = named(scope.querySelectorAll('template[data-history-topic][data-lazy]'), 'data-history-topic', name);
+    var detached = getDetachedRoots && getDetachedRoots(name);
+    return { sections: sections, deferred: deferred, getDetachedRoots: getDetachedRoots, hasDetached: !!(detached && detached.some(lazyIn)) };
+  }
+  function liveTargets(targets, name) {
+    var sections = targets.sections.filter(function (s) { return s.isConnected !== false && lazyIn(s); });
+    var deferred = targets.deferred.filter(function (slot) { return slot.isConnected !== false && lazy(slot); });
+    var detached = targets.getDetachedRoots && targets.getDetachedRoots(name);
+    var needDetached = !!(detached && detached.some(lazyIn));
+    if (!sections.length && !deferred.length && !needDetached) return null;
+    return { sections: sections, deferred: deferred, detached: needDetached ? detached : null };
+  }
+  function applyTopicTemplate(t, targets, epoch) {
+    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string' || epoch !== sliceEpoch) return 0;
+    var live = liveTargets(targets, t.name);
+    if (!live) return 0;
     var parsed = document.createElement('template');
     parsed.innerHTML = t.html;
     var full = parsed.content.querySelector('section.topic');
     if (!full) return 0;
-    var scope = root || document, filled = 0;
-    var sections = named(scope.querySelectorAll('section.topic[data-topic]'), 'data-topic', t.name);
-    if (scope.matches && scope.matches('section.topic') && scope.getAttribute('data-topic') === t.name) sections.unshift(scope);
-    sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
-    var detached = getDetachedRoots && getDetachedRoots(t.name);
-    var deferred = named(scope.querySelectorAll('template[data-history-topic][data-lazy]'), 'data-history-topic', t.name);
-    deferred.forEach(function (slot) {
+    var filled = 0, detached = live.detached;
+    live.deferred.forEach(function (slot) {
       slot.content.appendChild(document.importNode(full, true));
       slot.removeAttribute('data-lazy');
-      removeDeferredHost(slot);
       filled++;
     });
-    sections.forEach(function (section, i) {
-      var source = i < sections.length - 1 || (detached && detached.length) ? full.cloneNode(true) : full;
+    if (live.deferred.length) removeDeferredHosts(live.deferred);
+    live.sections.forEach(function (section, i) {
+      var source = i < live.sections.length - 1 || (detached && detached.length) ? full.cloneNode(true) : full;
       var n = fillTopic(section, source);
       if (!n) return;
       histories(section).forEach(admitted);
       filled += n;
     });
-    if (detached && detached.some(lazyIn)) filled += fillRoots(detached, full);
+    if (detached) filled += fillRoots(detached, full);
     return filled;
   }
   function hydrateOneTopic(root, t, getDetachedRoots) {
     if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return Promise.resolve(0);
-    var valid = function () { return !root || root === document || root.isConnected !== false; };
-    if (!valid()) return Promise.resolve(0);
+    var epoch = sliceEpoch, targets = collectTargets(root, t.name, getDetachedRoots);
+    if (!targets.sections.length && !targets.deferred.length && !targets.hasDetached) return Promise.resolve(0);
+    var valid = function () { return epoch === sliceEpoch && !!liveTargets(targets, t.name); };
     if (!sliceParseUsed && !hydrateQueue.length && !isSlicePaused()) {
       sliceParseUsed = true;
-      var count = applyTopicTemplate(root, t, getDetachedRoots);
+      var count = applyTopicTemplate(t, targets, epoch);
       resetSliceFlagLater(sliceEpoch);
       return Promise.resolve(count);
     }
-    var epoch = sliceEpoch;
     return new Promise(function (resolve, reject) {
       hydrateQueue.push({
         epoch: epoch,
         valid: valid,
-        run: function () { return applyTopicTemplate(root, t, getDetachedRoots); },
+        run: function () { return applyTopicTemplate(t, targets, epoch); },
         resolve: resolve,
         reject: reject
       });

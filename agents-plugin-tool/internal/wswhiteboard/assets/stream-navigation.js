@@ -9,7 +9,7 @@
       var fragment = deferred.content.cloneNode(true), topic = fragment.querySelector('.topic');
       deferred.parentElement.insertBefore(fragment, deferred);
       if (beforeGeometry) beforeGeometry(topic);
-      removeDeferredHost(deferred);
+      removeDeferredHosts([deferred]);
       deferred.remove(); init(topic); admitted(topic);
       return materialize(root, id, beforeGeometry);
     }
@@ -241,6 +241,34 @@
     }
     h._wbHistoryFilling = false;
   }
+  function removeDeferredHosts(slots) {
+    var owned = [], kept = new Map();
+    (slots || []).forEach(function (slot) {
+      if (slot && slot._wbDeferredWatch) slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
+      var host = slot && slot._wbDeferredHost;
+      if (!host) return;
+      host.removeAttribute('data-loading');
+      slot._wbDeferredHost = null;
+      if (!slot._wbDeferredOwned) return;
+      if (host.isConnected !== false) {
+        owned.push(host);
+        var scroller = kit.keep(host, { capture: false }).scroller;
+        if (!kept.has(scroller)) kept.set(scroller, kit.keep(host));
+      } else if (host.parentNode) {
+        host.remove();
+      }
+    });
+    owned.forEach(function (host) { host.remove(); });
+    kept.forEach(function (k) { k.apply(); });
+  }
+  function scheduleRetry(fn, epoch) {
+    if (typeof window.setTimeout !== 'function') return;
+    var id = window.setTimeout(function () {
+      retryTimers.delete(id);
+      if (epoch === sliceEpoch) fn();
+    }, 2000);
+    retryTimers.add(id);
+  }
   function deferredHost(slot) {
     if (slot._wbDeferredHost && slot._wbDeferredHost.isConnected !== false) return slot._wbDeferredHost;
     var name = slot.getAttribute('data-history-topic') || '';
@@ -265,40 +293,50 @@
     slot._wbDeferredOwned = true;
     return host;
   }
+  function watchSlot(slot) {
+    if (!slot || slot._wbDeferredDone || slot._wbDeferredBusy || slot._wbDeferredWatch || slot.isConnected === false || !lazy(slot)) return;
+    var host = deferredHost(slot);
+    if (!host) return;
+    slot._wbDeferredWatch = watchHandle(kit.watch(host, { margin: '800px', onChange: function (r) {
+      if (!r.visible || !slot._wbDeferredWatch) return;
+      if (slot._wbDeferredDone || slot._wbDeferredBusy || slot.isConnected === false || !lazy(slot)) {
+        slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
+        return;
+      }
+      slot._wbDeferredBusy = true;
+      slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
+      var epoch = sliceEpoch, name = slot.getAttribute('data-history-topic') || '';
+      if (slot._wbDeferredOwned) host.setAttribute('data-loading', '1');
+      fetchNames([name]).promise.then(function (topics) {
+        if (epoch !== sliceEpoch || slot.isConnected === false) return 0;
+        if (!lazy(slot)) {
+          slot._wbDeferredDone = true;
+          if (slot._wbDeferredOwned) removeDeferredHosts([slot]);
+          else host.removeAttribute('data-loading');
+          return 0;
+        }
+        return hydrateWith(slot.parentElement || document, topics.filter(function (t) { return t && t.name === name; }));
+      }).then(function (filled) {
+        slot._wbDeferredBusy = false;
+        if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
+        if (epoch !== sliceEpoch || slot.isConnected === false) return;
+        if (filled > 0 || !lazy(slot)) { slot._wbDeferredDone = true; return; }
+        scheduleRetry(function () { watchSlot(slot); }, epoch);
+      }, function () {
+        slot._wbDeferredBusy = false;
+        if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
+        if (epoch === sliceEpoch && slot.isConnected !== false && lazy(slot)) {
+          scheduleRetry(function () { watchSlot(slot); }, epoch);
+        }
+      });
+    } }));
+  }
   function watchDeferred(root) {
     Array.from((root || document).querySelectorAll('.wb-topic-placeholder')).forEach(function (ph) {
       var next = ph.nextElementSibling, name = ph.getAttribute('data-history-placeholder');
       if (!next || !next.matches('template[data-history-topic][data-lazy]') || next.getAttribute('data-history-topic') !== name) ph.remove();
     });
-    Array.from((root || document).querySelectorAll('template[data-history-topic][data-lazy]')).forEach(function (slot) {
-      if (slot._wbDeferredDone || slot._wbDeferredWatch) return;
-      var host = deferredHost(slot);
-      if (!host) return;
-      slot._wbDeferredWatch = watchHandle(kit.watch(host, { margin: '800px', onChange: function (r) {
-        if (!r.visible || !slot._wbDeferredWatch) return;
-        if (slot._wbDeferredDone || slot.isConnected === false || !lazy(slot)) {
-          slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
-          return;
-        }
-        slot._wbDeferredDone = true;
-        slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
-        var epoch = sliceEpoch, name = slot.getAttribute('data-history-topic') || '';
-        if (slot._wbDeferredOwned) host.setAttribute('data-loading', '1');
-        fetchNames([name]).promise.then(function (topics) {
-          if (epoch !== sliceEpoch || slot.isConnected === false) return 0;
-          if (!lazy(slot)) {
-            if (slot._wbDeferredOwned) removeDeferredHost(slot);
-            else host.removeAttribute('data-loading');
-            return 0;
-          }
-          return hydrateWith(slot.parentElement || document, topics.filter(function (t) { return t && t.name === name; }));
-        }).then(function () {
-          if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
-        }, function () {
-          if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
-        });
-      } }));
-    });
+    Array.from((root || document).querySelectorAll('template[data-history-topic][data-lazy]')).forEach(watchSlot);
   }
   // fillLater fetches the history of h's topic when the topic comes within
   // 800px of the view (or reveals/reaches deferred placeholders), then lets

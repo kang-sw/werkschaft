@@ -386,6 +386,7 @@ function createStreamWorld(options = {}) {
     const minH = parseFloat(el.style.minHeight) || 0;
     if (el._baseHeight !== undefined) return Math.max(minH, el._baseHeight);
     if (el.matches(".timeline-row")) return Math.max(minH, +(el.getAttribute("data-height") || 40));
+    if (el.matches(".wb-entry") && !el.children.length) return Math.max(minH, +(el.getAttribute("data-height") || (el.parentElement && el.parentElement.getAttribute("data-height")) || 40));
     if (el.matches(".wb-topic-placeholder")) return Math.max(minH, +(el.getAttribute("data-height") || 44));
     if (el.matches(".history-gap")) return Math.max(minH, 28);
     if (el.matches(".tophead")) return Math.max(minH, 40);
@@ -562,7 +563,7 @@ function createStreamWorld(options = {}) {
       if (i >= 0) l.splice(i, 1);
     },
     wbHistoryFetch(query) {
-      return new Promise((resolve) => fetchRequests.push({ query, resolve }));
+      return new Promise((resolve, reject) => fetchRequests.push({ query, resolve, reject }));
     },
     console,
     Map,
@@ -892,4 +893,261 @@ test("5. session reset and teardown cancel queued slices cleanly with no stale w
   w2.setPaused(false);
   await w2.runAllSlices();
   assert.equal(w2.stats().rowInsertions.slow || 0, 0, "reset cancels paused slices cleanly with zero stale writes");
+});
+
+test("6. in-place session swap (resetSessionDoc wiring + retained #r-board same-named topic) blocks stale queued writes", async () => {
+  // 6a: Real dashboard-session-reset.js resetSession()/resetSessionDoc() wiring calls wbHistory.reset()
+  const w1 = createStreamWorld({ viewportHeight: 2000 });
+  const resetSrc = readAssetSource("wsdashboard", "dashboard-session-reset.js");
+  const resetFnStart = resetSrc.indexOf("  function resetSession()");
+  const resetFnEnd = resetSrc.indexOf("  function resetSessionCommands()");
+  const docFnStart = resetSrc.indexOf("  function resetSessionDoc()");
+  const docFnEnd = resetSrc.indexOf("  function resetSessionComposer()");
+  assert.ok(resetFnStart >= 0 && resetFnEnd > resetFnStart && docFnStart >= 0 && docFnEnd > docFnStart, "dashboard-session-reset functions must exist");
+
+  const sessionResetSandbox = {
+    window: w1.sandbox,
+    sessionEpoch: 0,
+    sessionResetHooks: [],
+    topicNear: {},
+    q: () => [],
+    $: () => null,
+    sessionDispose: () => {},
+    sessionRun: () => {},
+    resetSessionComposer: () => {},
+    resetSessionCommands: () => {},
+    resetSessionState: () => {},
+    cancelAnimationFrame: () => {},
+  };
+  vm.createContext(sessionResetSandbox);
+  vm.runInContext(
+    resetSrc.slice(resetFnStart, resetFnEnd) + "\n" + resetSrc.slice(docFnStart, docFnEnd),
+    sessionResetSandbox,
+    { filename: "dashboard-session-reset.js" }
+  );
+
+  w1.board.appendChild(w1.parseHTML(makeTopic("t1", { lazy: true, gapRows: 4, rowHeight: 300 }) + makeTopic("t2", { lazy: true, gapRows: 4, rowHeight: 300 })));
+  w1.sandbox.wbHistory.init(w1.board);
+  w1.deliverObservers();
+  await w1.flushMicrotasks();
+  w1.fetchRequests[0].resolve([
+    { name: "t1", html: makeTopic("t1", { lazy: false, gapRows: 4, rowHeight: 300 }) },
+    { name: "t2", html: makeTopic("t2", { lazy: false, gapRows: 4, rowHeight: 300 }) },
+  ]);
+  await w1.flushMicrotasks();
+
+  // Trigger real resetSession() from dashboard-session-reset.js, then swap Session B same-named t2 onto retained #r-board.
+  sessionResetSandbox.resetSession();
+  assert.equal(sessionResetSandbox.sessionEpoch, 1, "resetSession ran cleanly");
+  w1.board.children.slice().forEach((c) => c.remove());
+  w1.board.appendChild(w1.parseHTML(makeTopic("t2", { lazy: true, gapRows: 2, rowHeight: 200 })));
+  const bHistAfterReset = w1.board.querySelector('.wb-history[data-history="t2"]');
+  bHistAfterReset.setAttribute("data-sentinel", "sessionB");
+  w1.resetCounters();
+
+  await w1.runAllSlices();
+  assert.equal(bHistAfterReset.getAttribute("data-sentinel"), "sessionB", "Session B node untouched");
+  assert.ok(bHistAfterReset.querySelector(".history-gap[data-lazy]"), "Session B t2 stays lazy; Session A hydration must not land");
+  assert.equal(w1.stats().rowInsertions.t2 || 0, 0, "zero Session A rows inserted into Session B t2");
+
+  // 6b: Defense-in-depth without explicit reset — retained #r-board swapped with same-named topic t2
+  const w2 = createStreamWorld({ viewportHeight: 2000 });
+  w2.board.appendChild(w2.parseHTML(["t1", "t2", "t3"].map((n) => makeTopic(n, { lazy: true, gapRows: 4, rowHeight: 300 })).join("")));
+  w2.sandbox.wbHistory.init(w2.board);
+  w2.deliverObservers();
+  await w2.flushMicrotasks();
+  w2.fetchRequests[0].resolve(["t1", "t2", "t3"].map((n) => ({ name: n, html: makeTopic(n, { lazy: false, gapRows: 4, rowHeight: 300 }) })));
+  await w2.flushMicrotasks();
+
+  const parsesAfterSlice1 = w2.stats().totalParses;
+  assert.equal(parsesAfterSlice1, 1, "only t1 parsed in initial hydrate slice");
+
+  // Swap Session B onto retained w2.board WITHOUT calling wbHistory.reset()
+  w2.board.children.slice().forEach((c) => c.remove());
+  w2.board.appendChild(w2.parseHTML(makeTopic("t2", { lazy: true, gapRows: 3, rowHeight: 200 })));
+  const bNode = w2.board.querySelector('.wb-history[data-history="t2"]');
+  bNode.setAttribute("data-sentinel", "sessionB-unreset");
+  w2.resetCounters();
+
+  await w2.runAllSlices();
+  assert.equal(w2.stats().totalParses, 0, "disconnected Session A targets are skipped before template parsing");
+  assert.equal(bNode.getAttribute("data-sentinel"), "sessionB-unreset", "Session B node must not be replaced by Session A queued hydration");
+  assert.ok(bNode.querySelector(".history-gap[data-lazy]"), "Session B lazy gap must remain untouched");
+  assert.equal(w2.stats().rowInsertions.t2 || 0, 0, "zero stale Session A row insertions into Session B t2");
+});
+
+test("7. multiple minHeight-reserved histories clear reservations in one batched layout boundary", async () => {
+  function runReservedBatch(topicCount) {
+    const w = createStreamWorld({ viewportHeight: 5000 });
+    const parts = [];
+    for (let i = 1; i <= topicCount; i++) {
+      // Reserved minHeight=400 on .history-live, actual content=1 gap row (60px) + anchor (50px) = 110px
+      const raw = makeTopic(`m${i}`, { lazy: false, gapRows: 1, rowHeight: 60, anchorHeight: 50, bodyHeight: 80 });
+      parts.push(raw.replace('<div class="history-live">', '<div class="history-live" style="min-height:400px">'));
+    }
+    w.board.appendChild(w.parseHTML(parts.join("")));
+    for (const h of w.board.querySelectorAll(".wb-history")) h._wbHistoryReserved = true;
+    w.resetCounters();
+    w.beginTask();
+    w.sandbox.wbHistory.init(w.board);
+    return { w, stats: w.stats() };
+  }
+
+  const single = runReservedBatch(1);
+  const six = runReservedBatch(6);
+
+  for (let i = 1; i <= 6; i++) {
+    const live = six.w.board.querySelector(`.topic[data-topic="m${i}"] .history-live`);
+    assert.equal(live.style.minHeight, "", `m${i} minHeight reservation must be cleared`);
+    assert.equal(six.stats.rowInsertions[`m${i}`], 1, `m${i} should insert its gap row`);
+  }
+  assert.equal(
+    six.stats.layoutsForced,
+    single.stats.layoutsForced,
+    `clearing ${6} reserved histories must not add per-topic layout read/write cycles (single=${single.stats.layoutsForced}, six=${six.stats.layoutsForced})`
+  );
+  assert.ok(six.stats.layoutsForced <= 3, `batched reservation cleanup must stay O(1) <=3 layouts total (got ${six.stats.layoutsForced})`);
+
+  // Also check hydrateSections.clearLoading with multiple reserved lazy sections in one batch
+  const wHyd = createStreamWorld({ viewportHeight: 5000 });
+  const names = ["h1", "h2", "h3", "h4", "h5"];
+  const hydHtml = names.map((n) => makeTopic(n, { lazy: true, gapRows: 2, rowHeight: 50, bodyHeight: 60 })
+    .replace('<div class="history-live">', '<div class="history-live" style="min-height:500px">')).join("");
+  wHyd.board.appendChild(wHyd.parseHTML(hydHtml));
+  for (const h of wHyd.board.querySelectorAll(".wb-history")) h._wbHistoryReserved = true;
+  wHyd.sandbox.wbHistory.init(wHyd.board);
+  wHyd.deliverObservers();
+  await wHyd.flushMicrotasks();
+  assert.equal(wHyd.fetchRequests.length, 1);
+  wHyd.resetCounters();
+  wHyd.beginTask();
+  wHyd.fetchRequests[0].resolve(names.map((n) => ({
+    name: n,
+    html: makeTopic(n, { lazy: false, gapRows: 1, rowHeight: 50, bodyHeight: 60 }),
+  })));
+  await wHyd.flushMicrotasks();
+  const clearBefore = wHyd.stats().layoutsForced;
+  await wHyd.runAllSlices();
+  const clearAfter = wHyd.stats().layoutsForced;
+  for (const n of names) {
+    assert.equal(wHyd.board.querySelector(`.topic[data-topic="${n}"] .history-live`).style.minHeight, "", `${n} minHeight cleared after hydration`);
+  }
+  // 4 deferred topics across 4 slices + clearLoading (~2 layouts per slice: readyHeight + apply)
+  assert.ok(clearAfter - clearBefore <= 9, `batched hydrate slices + clearLoading across 5 sections must stay <=9 layouts (delta=${clearAfter - clearBefore})`);
+});
+
+test("8. scrollTop compensates for growth and minHeight shrink above the reading anchor", async () => {
+  // 8a: Topics above reading anchor shrink when oversized minHeight reservation clears
+  const wShrink = createStreamWorld({ viewportHeight: 600 });
+  const above1 = makeTopic("above1", { lazy: false, gapRows: 1, rowHeight: 40, anchorHeight: 50, bodyHeight: 50 })
+    .replace('<div class="history-live">', '<div class="history-live" style="min-height:350px">');
+  const above2 = makeTopic("above2", { lazy: false, gapRows: 1, rowHeight: 40, anchorHeight: 50, bodyHeight: 50 })
+    .replace('<div class="history-live">', '<div class="history-live" style="min-height:350px">');
+  const reader = makeTopic("reader", { lazy: false, gapRows: 0, rowHeight: 40, anchorHeight: 80, bodyHeight: 200 });
+  wShrink.board.appendChild(wShrink.parseHTML(above1 + above2 + reader));
+  for (const name of ["above1", "above2"]) {
+    wShrink.board.querySelector(`.wb-history[data-history="${name}"]`)._wbHistoryReserved = true;
+  }
+
+  const anchorRow = wShrink.board.querySelector("#reader-anchor");
+  const initialAnchorDocTop = anchorRow.getBoundingClientRect().top;
+  const startScroll = initialAnchorDocTop - 160;
+  wShrink.bcol._scrollTop = startScroll;
+  const rectBefore = anchorRow.getBoundingClientRect().top;
+
+  wShrink.resetCounters();
+  wShrink.sandbox.wbHistory.init(wShrink.board);
+  wShrink.deliverObservers();
+  await wShrink.runAllSlices();
+
+  const rectAfter = anchorRow.getBoundingClientRect().top;
+  assert.equal(wShrink.board.querySelector('.topic[data-topic="above1"] .history-live').style.minHeight, "", "above1 reservation cleared");
+  assert.equal(wShrink.board.querySelector('.topic[data-topic="above2"] .history-live').style.minHeight, "", "above2 reservation cleared");
+  assert.ok(wShrink.bcol.scrollTop < startScroll, `scrollTop must decrease when above reservations shrink (before=${startScroll}, after=${wShrink.bcol.scrollTop})`);
+  assert.ok(wShrink.stats().scrollWrites >= 1, "kit.keep must adjust scrollTop");
+  assert.ok(Math.abs(rectAfter - rectBefore) < 1, `reading anchor viewport position preserved after shrink (before=${rectBefore}, after=${rectAfter})`);
+
+  // 8b: Topics above reading anchor grow when historical rows are revealed
+  const wGrow = createStreamWorld({ viewportHeight: 600 });
+  const growAbove = makeTopic("grow1", { lazy: false, gapRows: 4, rowHeight: 120, anchorHeight: 50, bodyHeight: 100 });
+  const growReader = makeTopic("reader2", { lazy: false, gapRows: 0, rowHeight: 40, anchorHeight: 80, bodyHeight: 500 });
+  wGrow.board.appendChild(wGrow.parseHTML(growAbove + growReader));
+
+  const growAnchor = wGrow.board.querySelector("#reader2-anchor");
+  const growStartScroll = growAnchor.getBoundingClientRect().top - 160;
+  wGrow.bcol._scrollTop = growStartScroll;
+  const growRectBefore = growAnchor.getBoundingClientRect().top;
+
+  wGrow.resetCounters();
+  wGrow.sandbox.wbHistory.init(wGrow.board);
+  wGrow.deliverObservers();
+  await wGrow.runAllSlices();
+
+  const growRectAfter = growAnchor.getBoundingClientRect().top;
+  assert.ok(wGrow.bcol.scrollTop > growStartScroll, `scrollTop must increase when above rows grow (before=${growStartScroll}, after=${wGrow.bcol.scrollTop})`);
+  assert.ok(Math.abs(growRectAfter - growRectBefore) < 1, `reading anchor viewport position preserved after growth (before=${growRectBefore}, after=${growRectAfter})`);
+});
+
+test("9. deferred prefetch empty response or network error recovers cleanly after bounded cooldown", async () => {
+  const w = createStreamWorld({ viewportHeight: 600 });
+  const vis = makeTopic("vis", { lazy: false, gapRows: 0, anchorHeight: 50, bodyHeight: 1800 });
+  const deferred = `<template data-history-topic="trailing_retry" data-lazy data-height="220"></template>`;
+  w.board.appendChild(w.parseHTML(vis + deferred));
+  w.sandbox.wbHistory.init(w.board);
+  await w.runAllSlices();
+
+  const tpl = w.board.querySelector('template[data-history-topic="trailing_retry"]');
+  const placeholder = w.board.querySelector('.wb-topic-placeholder[data-history-placeholder="trailing_retry"]');
+  assert.ok(tpl && placeholder, "deferred slot and placeholder rendered");
+
+  const targetTop = Math.max(0, placeholder.getBoundingClientRect().top + w.bcol.scrollTop - 600 - 400);
+  w.scrollTo(targetTop);
+  await w.flushMicrotasks();
+  assert.equal(w.fetchRequests.length, 1, "first fetch starts when placeholder enters band");
+  assert.equal(placeholder.getAttribute("data-loading"), "1");
+
+  // 9a: Empty response keeps slot lazy, clears loading indicator, and does NOT tight-loop
+  w.fetchRequests[0].resolve([]);
+  await w.flushMicrotasks();
+  assert.equal(placeholder.getAttribute("data-loading"), null, "data-loading cleared after empty fetch");
+  assert.equal(tpl.hasAttribute("data-lazy"), true, "slot remains lazy after empty fetch");
+  assert.equal(w.fetchRequests.length, 1, "no immediate tight-loop retry");
+
+  // Delivering observers before cooldown does NOT re-fetch immediately
+  w.deliverObservers();
+  await w.flushMicrotasks();
+  assert.equal(w.fetchRequests.length, 1, "cooldown prevents re-fetch before 2000ms retry timer");
+
+  // Drain bounded 2000ms retry timer -> re-arms watch; IO delivery triggers retry #2
+  await w.runAllSlices();
+  assert.ok(w.stats().watchedTags.includes("DIV"), "placeholder host re-registered with IntersectionObserver after cooldown");
+  w.deliverObservers();
+  await w.flushMicrotasks();
+  assert.equal(w.fetchRequests.length, 2, "deferred slot retries after cooldown following empty response");
+  assert.equal(placeholder.getAttribute("data-loading"), "1");
+
+  // 9b: Fetch rejection recovers similarly after cooldown and then hydrates on retry #3
+  w.fetchRequests[1].reject(new Error("transient failure"));
+  await w.flushMicrotasks();
+  assert.equal(placeholder.getAttribute("data-loading"), null, "data-loading cleared after rejected fetch");
+  assert.equal(tpl.hasAttribute("data-lazy"), true, "slot remains lazy after rejected fetch");
+  assert.equal(w.fetchRequests.length, 2, "no immediate tight-loop after rejection");
+
+  await w.runAllSlices();
+  w.deliverObservers();
+  await w.flushMicrotasks();
+  assert.equal(w.fetchRequests.length, 3, "deferred slot retries after cooldown following fetch rejection");
+
+  w.fetchRequests[2].resolve([{
+    name: "trailing_retry",
+    html: makeTopic("trailing_retry", { lazy: false, gapRows: 3, rowHeight: 200, bodyHeight: 100 }),
+  }]);
+  await w.flushMicrotasks();
+  await w.runAllSlices();
+
+  assert.equal(tpl.hasAttribute("data-lazy"), false, "deferred slot unmarked lazy once hydrated");
+  assert.ok(tpl.content.querySelector('section.topic[data-topic="trailing_retry"]'), "hydrated section populated on retry");
+  w.scrollTo(targetTop + 150);
+  await w.flushMicrotasks();
+  assert.equal(w.fetchRequests.length, 3, "no further fetches after successful retry hydration");
 });
