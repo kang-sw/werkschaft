@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -62,6 +63,20 @@ type PlaybookCredential struct {
 type AgentPlaybook struct {
 	Role string
 	Bind func(key string) string
+}
+
+// PlaybookNoMailboxMarker carries the playbook's opt-out through inline and
+// file renders. The existing persisted system prompt retains it across restarts;
+// older runners ignore this Markdown comment (T0).
+const PlaybookNoMailboxMarker = "<!-- ws:playbook mailbox=false -->"
+
+func playbookProfile(p Profile, system string) Profile {
+	if slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker) {
+		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
+			return strings.HasPrefix(name, "mailbox.")
+		})
+	}
+	return p
 }
 
 // AgentPlaybookRenderer resolves the route from playbook metadata, then renders
