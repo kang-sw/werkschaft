@@ -416,6 +416,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.agentStarting.Store(false)
 	}
 	cleanupBeforePublish := func() {
+		close(d.stop)
 		if d.planUsage != nil {
 			d.planUsage.close(context.Background())
 		}
@@ -435,6 +436,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			metaStore = nil
 			d.meta = nil
 		}
+		d.closeCompanionMemory()
+		d.companionPresence.cancel()
+		d.closeCompanionMessengerRing()
 		_ = listener.Close()
 	}
 	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {

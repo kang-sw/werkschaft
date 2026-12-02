@@ -36,7 +36,7 @@ func TestShellSearchButtonClick(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	js := mustAsset(t, "dashboard.js")
+	js := strings.ReplaceAll(mustAsset(t, "dashboard.js"), "\r\n", "\n")
 	search := regexp.MustCompile(`(?s)\n  function shSearch\(\) \{.*?\n  \}\n`).FindString(js)
 	click := regexp.MustCompile(`(?s)    if \(shTop\) shTop.addEventListener\("click", function \(e\) \{.*?\n    \}\);`).FindString(js)
 	if search == "" || click == "" {

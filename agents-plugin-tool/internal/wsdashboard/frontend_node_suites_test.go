@@ -25,3 +25,11 @@ func TestFrontendViewportFirstSwitchContracts(t *testing.T) {
 
 	runNodeTestSuite(t, "frontend-viewport-first-switch.test.js")
 }
+
+func TestFrontendLoafPhase2Contracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "frontend-loaf-phase2.test.js")
+}

@@ -246,24 +246,25 @@ func TestStreamsOfOnePageShareOneRender(t *testing.T) {
 	}
 	b := openStream(t, f.base+"/s/livesession/events")
 	quiet(t, b)
-	dark := openStreamWith(t, f.base+"/s/livesession/events", themeCookie+"=dark")
-	if got := quiet(t, dark); !hasRegion(got, regionBoard) {
-		t.Fatalf("the dark stream got %v, want every region", regionNames(got))
+	light := openStreamWith(t, f.base+"/s/livesession/events", themeCookie+"=light")
+	if got := quiet(t, light); !hasRegion(got, regionBoard) {
+		t.Fatalf("the light stream got %v, want every region", regionNames(got))
 	}
 
 	// ThemeFrames pins a frame's document to the theme this way.
 	darkFrame := `data-srcdoc="` + template.HTMLEscapeString(`<!DOCTYPE html><html data-theme="dark">`)
+	lightFrame := `data-srcdoc="` + template.HTMLEscapeString(`<!DOCTYPE html><html data-theme="light">`)
 	renders := f.d.stats.SessionRenders.Load()
 	f.change(t, "livesession", f.project, "shared change", 4)
 	for _, s := range []<-chan sseEvent{a, b} {
 		ev := waitRegionHolding(t, s, regionBoard, "shared change")
-		if strings.Contains(ev.HTML, darkFrame) {
-			t.Errorf("a default-theme stream got dark frames")
+		if !strings.Contains(ev.HTML, darkFrame) || strings.Contains(ev.HTML, lightFrame) {
+			t.Errorf("a default-theme stream did not get dark frames:\n%.400s", ev.HTML)
 		}
 	}
-	ev := waitRegionHolding(t, dark, regionBoard, "shared change")
-	if !strings.Contains(ev.HTML, darkFrame) {
-		t.Errorf("the dark stream's frames are not dark:\n%.400s", ev.HTML)
+	ev := waitRegionHolding(t, light, regionBoard, "shared change")
+	if !strings.Contains(ev.HTML, lightFrame) || strings.Contains(ev.HTML, darkFrame) {
+		t.Errorf("the light stream's frames are not light:\n%.400s", ev.HTML)
 	}
 	for _, ev := range quiet(t, filtered) {
 		if ev.Name != regionEntries && ev.Name != regionConvLive {
@@ -271,8 +272,8 @@ func TestStreamsOfOnePageShareOneRender(t *testing.T) {
 		}
 	}
 	time.Sleep(settle)
-	// One render for the default theme, which three streams share, and one
-	// for the dark one.
+	// One render for the default dark theme, which three streams share, and
+	// one for the light one.
 	if got := f.d.stats.SessionRenders.Load() - renders; got != 2 {
 		t.Errorf("the change took %d renders, want 2", got)
 	}

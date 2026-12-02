@@ -14,9 +14,10 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	norm := strings.ReplaceAll(string(board), "\r\n", "\n")
 	src := ""
 	for _, name := range names {
-		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(string(board))
+		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(norm)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
 		}

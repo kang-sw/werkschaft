@@ -17,16 +17,16 @@ function readAssetSource(pkg, name) {
     'wswhiteboard/stream.js': ['render.go', 'pageStreamFiles'],
   };
   const declaration = declarations[pkg + '/' + name];
-  if (!declaration) return fs.readFileSync(path.join(root, 'assets', name), 'utf8');
+  if (!declaration) return fs.readFileSync(path.join(root, 'assets', name), 'utf8').replace(/\r\n/g, '\n');
   const [file, variable] = declaration;
-  const go = fs.readFileSync(path.join(root, file), 'utf8');
+  const go = fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
   const match = go.match(new RegExp('var ' + variable + ' = \\[\\]string\\{([^}]*)\\}'));
   if (!match) throw new Error(file + ' has no explicit ' + variable + ' string list');
   const entries = [...match[1].matchAll(/"([^"\\]+)"\s*,/g)];
   if (!entries.length || match[1].replace(/"([^"\\]+)"\s*,/g, '').trim()) {
     throw new Error(file + ' has an unsupported ' + variable + ' string list');
   }
-  return entries.map(entry => fs.readFileSync(path.join(root, 'assets', entry[1]), 'utf8')).join('');
+  return entries.map(entry => fs.readFileSync(path.join(root, 'assets', entry[1]), 'utf8').replace(/\r\n/g, '\n')).join('');
 }
 
 module.exports = { readAssetSource };

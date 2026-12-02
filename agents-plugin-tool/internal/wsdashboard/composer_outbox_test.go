@@ -109,7 +109,7 @@ func TestComposerOutboxLeavesOnDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := mustAsset(t, "dashboard.js")
+	src := strings.ReplaceAll(mustAsset(t, "dashboard.js"), "\r\n", "\n")
 	notes := regexp.MustCompile(`(?s)\n  function noteWarn\(text\) \{[^\n]*\n  function noteOk\(text\) \{[^\n]*\n`).FindString(src)
 	if notes == "" {
 		t.Fatal("dashboard.js holds no noteWarn / noteOk pair")
@@ -257,7 +257,7 @@ func TestComposerOutboxCancel(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := mustAsset(t, "dashboard.js")
+	src := strings.ReplaceAll(mustAsset(t, "dashboard.js"), "\r\n", "\n")
 	notes := regexp.MustCompile(`(?s)\n  function noteWarn\(text\) \{[^\n]*\n  function noteOk\(text\) \{[^\n]*\n`).FindString(src)
 	if notes == "" {
 		t.Fatal("dashboard.js holds no noteWarn / noteOk pair")

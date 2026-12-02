@@ -11,6 +11,7 @@ import (
 // from its declaration to its closing brace at the same indent.
 func composerFunc(t *testing.T, src, name string) string {
 	t.Helper()
+	src = strings.ReplaceAll(src, "\r\n", "\n")
 	block := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(src)
 	if block == "" {
 		t.Fatalf("dashboard.js holds no function %s", name)
@@ -34,12 +35,15 @@ var imgTrash = typeof imgTrash !== "undefined" ? imgTrash : {};
 function inlineEditor() { return null; }
 function inlineRows() { return []; }
 var cexecSend = typeof cexecSend !== "undefined" ? cexecSend : function () { return false; };
+var cancelComposerFlush = typeof cancelComposerFlush !== "undefined" ? cancelComposerFlush : function () {};
+var pumpComposerFlush = typeof pumpComposerFlush !== "undefined" ? pumpComposerFlush : function () {};
 `
 
 // composerSendSource is sendMessage with the outbox section it hands each
 // message send to, behind outboxDefaults.
 func composerSendSource(t *testing.T, src string) string {
 	t.Helper()
+	src = strings.ReplaceAll(src, "\r\n", "\n")
 	outbox := regexp.MustCompile(`(?s)\n  // --- outbox .*?\n  function outboxSync\(\) \{.*?\n  \}\n`).FindString(src)
 	if outbox == "" {
 		t.Fatal("dashboard.js holds no outbox section ending in outboxSync")
@@ -91,7 +95,7 @@ func TestComposerOutcomesToast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(data)
+	src := strings.ReplaceAll(string(data), "\r\n", "\n")
 	notes := regexp.MustCompile(`(?s)\n  function noteWarn\(text\) \{[^\n]*\n  function noteOk\(text\) \{[^\n]*\n`).FindString(src)
 	if notes == "" {
 		t.Fatal("dashboard.js holds no noteWarn / noteOk pair")
