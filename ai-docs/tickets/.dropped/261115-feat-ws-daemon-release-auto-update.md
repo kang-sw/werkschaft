@@ -4,6 +4,7 @@ related:
   261115-feat-werkschaft-electron-shell: "prerequisite: the update runs in the Electron shell main process (its Phase 1 shell must exist). That ticket carries the shell daemon rule (never replace or stop a daemon) that this ticket gives one user-approved exception"
   261113-feat-werkschaft-thin-tauri-shell: "Decision 2 (daemon ownership, 'revisit when the app self-updates') is the decision this ticket revisits"
   261112-research-ws-ade-desktop-shell-and-rename: "Daemon ownership section records the same policy and its minor-lockout concern"
+dropped: 2026-12-02
 ---
 
 # Electron shell: user-approved daemon update from GitHub releases
@@ -269,3 +270,8 @@ plugin-update steps, and cancel leaves the daemon untouched), no toast on a
 `-dev` daemon, and the dashboard renderer
 still exposing no `window.require`/`process`/preload API; light and dark
 screenshots.
+
+
+## Resolution (2026-12-02)
+
+This pre-Tauri Electron update design is superseded by the shipped Electron runtime manager and shell updater implementation on develop. Owner references: (2032)=a, (2033)=ok.
