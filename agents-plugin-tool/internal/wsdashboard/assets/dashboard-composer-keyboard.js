@@ -85,6 +85,12 @@
       if (e.key !== "Shift") tabOut = false;
       if (e.key !== "Enter") return;
       var mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        allowLineBreak = false;
+        if (!e.repeat) sendAndSteerAll();
+        return;
+      }
       var effMode = typeof effectiveInputMode === "function" ? effectiveInputMode() : inputMode;
       var isSend = effMode === "enter" ? !e.shiftKey && !e.altKey : mod;
       // Ignore auto-repeated Enter/send-chord keydowns (e.g. holding Enter right
