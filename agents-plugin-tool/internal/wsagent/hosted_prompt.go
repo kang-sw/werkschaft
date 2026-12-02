@@ -85,7 +85,9 @@ func (r *Runner) subagentSteer(rec Record) string {
 	return fmt.Sprintf("Never use the native `%s` tool. ", tool) + hostedSpawnSteer
 }
 
-const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
+const hostedMailboxSteer = " Continue a hosted child with ws `mailbox.send`."
+
+const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path." + hostedMailboxSteer
 
 // nativeFirstSteer is the delegation line of a PreferNativeSubagent lead
 // (agy): its native subagent tool (named only when the catalog names it)

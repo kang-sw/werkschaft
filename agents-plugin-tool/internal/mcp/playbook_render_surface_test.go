@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -762,7 +763,7 @@ func TestRenderShippedExploreForAgentSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := string(body)
-	if !strings.HasPrefix(rendered, "# Explore Worker\n\nYou are ") {
+	if !strings.HasPrefix(strings.TrimPrefix(rendered, wsagent.PlaybookNoMailboxMarker+"\n"), "# Explore Worker\n\nYou are ") {
 		t.Fatalf("rendered explore is not addressed to the spawned worker:\n%s", rendered)
 	}
 	assertExploreWorkerContract(t, rendered)
