@@ -492,6 +492,9 @@
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
     },
+    "261202-feat-companion-3d-scene-views-and-scroll": {
+      "registered_at": "2026-12-02T02:04:05Z"
+    },
     "261202-feat-daemon-control-timed-approval": {
       "registered_at": "2026-12-02T01:04:41Z",
       "lease": {
