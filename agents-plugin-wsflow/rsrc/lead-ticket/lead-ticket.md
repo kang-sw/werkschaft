@@ -189,9 +189,8 @@ Handler loop:
    <!-- ws:hosted-only:end -->
 
    For native delegation or the hosted fallback, call
-   `{{.McpNamespace}}/playbook.render(name: "ticket-handler", session_key:
-   <your key>)`. For `revise`, pass `root_override: <worktree>` and
-   `tier_override`, and pass the same `worktree` on a hosted spawn. Use its
+   `{{.McpNamespace}}/playbook.render(name: "ticket-handler[:<size>]", session_key:
+   <your key>)`. For `revise`, pass `root_override: <worktree>`, and pass the same `worktree` on a hosted spawn. Use its
    path and tier through {{.SpawnIdiom}}. A native prompt starts with
    `Read <rendered-path> as your system prompt.`
 

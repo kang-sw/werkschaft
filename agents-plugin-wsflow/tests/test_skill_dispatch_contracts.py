@@ -76,17 +76,17 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertEqual(rows[0], ["Tier · scale", "Worker playbook", "Retry on `next: retry`"])
         self.assertEqual(rows[2:], [
             ["medium · bounded", "`ticket-worker`",
-             "`ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated`"],
-            ["large · bounded", "`ticket-worker`, `tier_override: large`",
-             "`ticket-worker-elevated`, `tier_override: xlarge`"],
+             "`ticket-worker:large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated`"],
+            ["large · bounded", "`ticket-worker:large`",
+             "`ticket-worker-elevated:xlarge`"],
             ["medium/large · large", "`ticket-worker-elevated`",
-             "`ticket-worker-elevated`, `tier_override: xlarge`"],
-            ["xlarge · any", "`ticket-worker-elevated`, `tier_override: xlarge`",
+             "`ticket-worker-elevated:xlarge`"],
+            ["xlarge · any", "`ticket-worker-elevated:xlarge`",
              "none (goes to user)"],
         ])
         self.assertIn("once per ticket run across all retries", lead)
-        self.assertIn("Append the row's `tier_override` as `:<size>`", lead)
-        self.assertIn("plus the row's `tier_override`", lead)
+        self.assertIn("`ticket-worker:design:<size>`", lead)
+        self.assertNotIn("tier_override", lead)
         rubric = (RSRC_DIR / "risk-rubric.md").read_text(encoding="utf-8")
         for anchor in ("Scale (independent of tier)", "2+ remaining phases",
                        "without a `### Result`", "multiple independently verifiable seams",
@@ -97,7 +97,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
         for anchor in ("Direct code edits\n   are strictly limited", "small interface/contract/type",
                        "tiny single-file / integration-glue fixes", "one at a time",
-                       "tier_override: <size>", "the tier and bindings the render returns",
+                       "delegate-implementer:<size>", "delegate-implementer:design:<size>", "the tier and bindings the render returns",
                        "`recommended-tier:` passed as returned",
                        "Multi-file implementation, tests, and mechanical",
                        "hard or non-decomposable part goes to a\n   `large` leaf"):
@@ -106,7 +106,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertNotIn(banned, elevated)
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
         mutation = lead.split("- Repository mutation", 1)[1].split("- Anything else", 1)[0]
-        for anchor in ("tier_override: <size>", "`recommended-tier:` passed as returned",
+        for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>", "`recommended-tier:` passed as returned",
                        "`recommended-model:` / `recommended-reasoning-effort:`"):
             self.assertIn(anchor, mutation)
 
@@ -147,9 +147,9 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertIn("context: {plan_stem:", lead)
         self.assertIn("write the brief into that file\n  before spawning", lead)
         self.assertIn('playbook: "delegate-report:<size>"', lead)
-        self.assertIn("tier_override: <size>", lead)
+        self.assertIn('playbook.render(name: "delegate-report:<size>"', lead)
         elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
-        self.assertIn('playbook.render(name: "delegate-implementer"', elevated)
+        self.assertIn('playbook.render(name: "delegate-implementer:<size>"', elevated)
         self.assertNotIn('playbook: "delegate-implementer', elevated)
 
     def test_lead_skill_surface_is_collapsed(self):

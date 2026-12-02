@@ -46,8 +46,8 @@ Classify the request before delegating:
    <!-- ws:hosted-only:end -->
 
    For native delegation or the hosted fallback, call
-   `{{.McpNamespace}}/playbook.render(name: "mockup-writer",
-   session_key: <your key>)` with `tier_override` when chosen and use its
+   `{{.McpNamespace}}/playbook.render(name: "mockup-writer[:<size>]",
+   session_key: <your key>)` and use its
    path and tier through {{.SpawnIdiom}}. A native prompt starts with
    `Read <rendered-path> as your system prompt.`
 

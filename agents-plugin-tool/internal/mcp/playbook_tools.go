@@ -28,7 +28,7 @@ func printPlaybook(s *Server, rsrcRoot fs.FS, name string, callerContext map[str
 // printPlaybookForCaller is printPlaybook for the caller holding callerKey
 // and selecting profile (see renderPlaybookBodyForCaller).
 func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, workflowLang string, overrideLookup overrideLookupFn) (string, string, error) {
-	// playbook.read exposes no tier_override arg — always "" (frontmatter tier).
+	// playbook.read takes no tier spec — always "" (frontmatter tier).
 	body, recommendedTier, err := renderPlaybookBodyForCaller(s, callerKey, profile, rsrcRoot, name, callerContext, configOpts, "", "", workflowLang, overrideLookup, "", true)
 	if err != nil {
 		return "", "", err
@@ -81,6 +81,13 @@ func renderPlaybook(s *Server, rsrcRoot fs.FS, worktreeRoot, name string, caller
 // caller's session key and profile its playbook profile (see
 // renderPlaybookBodyForCaller).
 func renderPlaybookWithPlan(s *Server, callerKey, profile string, rsrcRoot fs.FS, worktreeRoot, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, planStem string) (promptPath string, planPath string, recommendedTier string, err error) {
+	return renderPlaybookWithPlanGrouped(s, callerKey, profile, rsrcRoot, worktreeRoot, name, "", callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, planStem)
+}
+
+// renderPlaybookWithPlanGrouped is renderPlaybookWithPlan with an explicit tier
+// group. name must be the pure stem: it keys the loader, the wsflow context
+// bridge, and the tmp file name, and a ':' in a file name is invalid on Windows.
+func renderPlaybookWithPlanGrouped(s *Server, callerKey, profile string, rsrcRoot fs.FS, worktreeRoot, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, planStem string) (promptPath string, planPath string, recommendedTier string, err error) {
 	templateContext := callerContext
 	var renderContext map[string]string
 	if s.noAgentMode() && wsflowRenderEligibleStems[name] && len(callerContext) > 0 {
@@ -93,7 +100,7 @@ func renderPlaybookWithPlan(s *Server, callerKey, profile string, rsrcRoot fs.FS
 		}
 		templateContext, renderContext = splitDeclaredRenderContext(callerContext, declared)
 	}
-	body, recommendedTier, err := renderPlaybookBodyForCaller(s, callerKey, profile, rsrcRoot, name, templateContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, false)
+	body, recommendedTier, err := renderPlaybookBodyGrouped(s, callerKey, profile, rsrcRoot, name, group, templateContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, false)
 	if err != nil {
 		return "", "", "", err
 	}

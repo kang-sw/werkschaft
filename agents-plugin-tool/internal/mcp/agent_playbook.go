@@ -85,7 +85,7 @@ func agentPlaybookToolDefinition(key, format map[string]string) map[string]any {
 			"type": "object",
 			"properties": map[string]any{
 				"session_key": key,
-				"playbook":    stringProperty("Playbook stem or stem:size (small, medium, large, xlarge). Tier-less playbooks require a size."),
+				"playbook":    stringProperty("<stem>[:<group>][:<size>]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size."),
 				"prompt":      stringProperty("Child's first message."),
 				"authority":   stringProperty("read-only (default), workdir-write or full; capped at your own level."),
 				"cwd":         stringProperty("Working directory, absolute or relative to the session's root. Excludes worktree."),
@@ -112,6 +112,31 @@ func RenderAgentPlaybook(env []string, render HostedRender, caller wsagent.Agent
 type inlinePlaybookRender struct {
 	resolve func(string) (string, error)
 	role    string
+	group   string // explicit tier group from the spec; "" keeps the playbook's role
+}
+
+// groupRecommendedTier is roleRecommendedTier with an explicit tier group: a
+// group replaces the playbook's role node, so the tier is <group>:<size>.
+// Without a group, or for a caller that does not delegate through the daemon,
+// it is exactly roleRecommendedTier.
+func groupRecommendedTier(daemonAgents bool, group, role, size string) string {
+	group, size = strings.TrimSpace(group), strings.TrimSpace(size)
+	if group == "" || !daemonAgents || size == "" {
+		return roleRecommendedTier(daemonAgents, role, size)
+	}
+	return group + ":" + size
+}
+
+// requirePlaybookSize refuses an explicit group on a playbook that declares no
+// default size and was given none.
+func requirePlaybookSize(name, group, size string) error {
+	if size == "" {
+		if group != "" {
+			return fmt.Errorf("playbook %q declares no tier; a size is required: pass %s:%s:<size>", name, name, group)
+		}
+		return fmt.Errorf("playbook %q declares no tier; pass %s:<size>", name, name)
+	}
+	return nil
 }
 
 func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
@@ -141,7 +166,7 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 		// This command is executed by the child, so it must use the child key.
 		context = map[string]string{"MailboxWaitCommand": mailboxWaitCommandGeneric}
 	}
-	inline := inlinePlaybookRender{resolve: resolve}
+	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,
 		caller.Config, "", "", lang.Value, overrides, ref.Size, false, &inline)
 	if err != nil {
@@ -172,10 +197,10 @@ func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load
 		if size == "" {
 			size = strings.TrimSpace(pb.Meta.Tier)
 		}
-		if size == "" {
-			return pb, "", "", fmt.Errorf("playbook %q declares no tier; pass %s:<size>", name, name)
+		if err := requirePlaybookSize(name, r.group, size); err != nil {
+			return pb, "", "", err
 		}
-		tier := roleRecommendedTier(true, pb.Meta.TierRole, size)
+		tier := groupRecommendedTier(true, r.group, pb.Meta.TierRole, size)
 		if tier == lastTier {
 			break
 		}

@@ -115,8 +115,8 @@ On a capability miss use the bundled launch fallback in
 
 For native delegation or the hosted fallback, use
 `{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` and launch
-with its path and tier through {{.SpawnIdiom}}. Use `tier_override` for a
-chosen size. A native prompt starts with `Read <rendered-path> as your system prompt.`
+with its path and tier through {{.SpawnIdiom}}. Write a chosen size as
+`<stem>:<size>` in `name`. A native prompt starts with `Read <rendered-path> as your system prompt.`
 
 1. Ground (`promote`: every actionable member; `epic-review`: the epic):
    - Spawn `ticket-fact-populator` once per ticket, with

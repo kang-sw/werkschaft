@@ -49,9 +49,12 @@ Runs between **Route** and **Review** in the Worker Protocol below:
 3. **Run leaves one at a time** on your single warm worktree, never in
    parallel (prevents concurrent seam-write races and keeps warm-incremental
    builds). Render `delegate-implementer` via
-   `{{.McpNamespace}}/playbook.render(name: "delegate-implementer",
-   session_key: <your key>, tier_override: <size>)`, choosing `small`,
-   `medium`, or `large` by leaf difficulty. Spawn by {{.SpawnIdiom}} using
+   `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>",
+   session_key: <your key>)`, choosing `small`, `medium`, or `large` by leaf
+   difficulty. A leaf whose primary deliverable is UI, visual, or interactive
+   behavior (including a mixed leaf where that behavior dominates) renders
+   `delegate-implementer:design:<size>`; logic, backend, and data leaves keep
+   the default group. Spawn by {{.SpawnIdiom}} using
    the rendered path and the tier and bindings the render returns:
    `recommended-tier:` passed as returned, plus `recommended-model:` /
    `recommended-reasoning-effort:` where the spawn idiom takes a model.

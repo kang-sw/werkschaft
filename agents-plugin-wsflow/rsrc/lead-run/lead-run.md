@@ -82,10 +82,10 @@ verdict line. The worker implements and verifies; you edit no source.
 
    | Tier · scale | Worker playbook | Retry on `next: retry` |
    |---|---|---|
-   | medium · bounded | `ticket-worker` | `ticket-worker`, `tier_override: large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
-   | large · bounded | `ticket-worker`, `tier_override: large` | `ticket-worker-elevated`, `tier_override: xlarge` |
-   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated`, `tier_override: xlarge` |
-   | xlarge · any | `ticket-worker-elevated`, `tier_override: xlarge` | none (goes to user) |
+   | medium · bounded | `ticket-worker` | `ticket-worker:large`; context/scope overload in `blocker` / `retry_context` → `ticket-worker-elevated` |
+   | large · bounded | `ticket-worker:large` | `ticket-worker-elevated:xlarge` |
+   | medium/large · large | `ticket-worker-elevated` | `ticket-worker-elevated:xlarge` |
+   | xlarge · any | `ticket-worker-elevated:xlarge` | none (goes to user) |
 
 3. `{{.McpNamespace}}/tickets.acquire(ticket_stem: "<stem>")` from the base
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
@@ -95,15 +95,19 @@ verdict line. The worker implements and verifies; you edit no source.
 
    <!-- ws:hosted-only:start -->
    For hosted delegation when current discovery advertises the tool, call
-   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<row's playbook>",
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<row's playbook key>",
    session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
-   Append the row's `tier_override` as `:<size>` to the playbook key. On a
-   capability miss use the workflow manual's bundled launch fallback.
+   The row's playbook key already carries any size. When the ticket's primary
+   deliverable is UI, visual, or interactive behavior (a mixed ticket counts
+   when that behavior dominates), insert the `design` group:
+   `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>`.
+   Pure logic, backend, and data tickets keep the default `implement` group.
+   On a capability miss use the workflow manual's bundled launch fallback.
    <!-- ws:hosted-only:end -->
 
    For native delegation or the hosted fallback, call
-   `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, plus the row's `tier_override`. Pass
+   `{{.McpNamespace}}/playbook.render(name: <row's playbook key>, session_key:
+   <your key>)`. Pass
    the path and returned tier through {{.SpawnIdiom}}. A native prompt
    starts with `Read <rendered-path> as your system prompt.`
 
