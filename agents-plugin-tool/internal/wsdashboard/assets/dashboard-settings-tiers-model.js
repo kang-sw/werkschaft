@@ -32,19 +32,25 @@
   function same(a, b) { return JSON.stringify(canon(a)) === JSON.stringify(canon(b)); }
   function sh(size) { return size === "*" ? "*" : (SHORT[size] || size); }
 
-  // A pointer is <node>:<size|*>, <harness>.<size|*>, a bundle name, or "".
-  function decode(pointer) {
+  // A colon target can be a node or a bundle. Both share one namespace.
+  function decode(pointer, view) {
     if (!pointer) return { kind: "none", name: "", size: "*" };
+    const dynamic = /^@(caller|lead)\.(\*|small|medium|large|xlarge)$/.exec(pointer);
+    if (dynamic) return { kind: dynamic[1], name: "@" + dynamic[1], size: dynamic[2] };
     let i = pointer.indexOf(":");
-    if (i >= 0) return { kind: "node", name: pointer.slice(0, i), size: pointer.slice(i + 1) };
+    if (i >= 0) {
+      const name = pointer.slice(0, i);
+      return { kind: findBundle(view, name) ? "bundle" : "node", name: name, size: pointer.slice(i + 1) };
+    }
     i = pointer.indexOf(".");
     if (i >= 0) return { kind: "harness", name: pointer.slice(0, i), size: pointer.slice(i + 1) };
     return { kind: "bundle", name: pointer, size: "" };
   }
   function encode(target) {
+    if (target.kind === "caller" || target.kind === "lead") return "@" + target.kind + "." + (target.size || "*");
     if (target.kind === "node") return target.name + ":" + (target.size || "*");
     if (target.kind === "harness") return target.name + "." + (target.size || "*");
-    return target.kind === "bundle" ? target.name : "";
+    return target.kind === "bundle" ? target.name + (target.size ? ":" + target.size : "") : "";
   }
 
   // ---- the routing value being edited
@@ -96,11 +102,17 @@
 
   // ---- lookups in the daemon's description
   function findNode(view, name) { return view && view.nodes.find(function (n) { return n.name === name; }); }
-  function findBundle(view, name) { return view && view.bundles.find(function (b) { return b.name === name; }); }
+  function findBundle(view, name) { return view && view.bundles?.find(function (b) { return b.name === name; }); }
+  function bundleTarget(bundle) { return bundle.name + (bundle.slots ? ":*" : ""); }
+  function findGlobalBundle(view, name) {
+    return view && (view.global_bundles || view.bundles).find(function (b) { return b.name === name; });
+  }
   function refFrom(ref) { return String(ref).split(" ")[0]; }
   function refSel(ref) { return String(ref).split(" ")[1] || "*"; }
   function refsText(refs) { return refs.map(function (r) { return refSel(r) === "*" ? refFrom(r) : refFrom(r) + "·" + sh(refSel(r)); }).join(", "); }
   function edgeTargetId(edge) {
+    if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind;
+    if (edge.dangling) return "missing:" + edge.to;
     if (edge.kind === "node") return "n:" + edge.to;
     if (edge.kind === "harness") return "h:" + edge.to;
     return edge.kind === "bundle" ? "b:" + edge.to : "caller";
@@ -109,6 +121,7 @@
   // exception, a pointer to a bundle, the user's own pointer, or a default.
   function edgeClass(node, edge) {
     if (edge.kind === "caller") return "fall";
+    if (edge.kind === "@caller" || edge.kind === "@lead") return "explicit-" + edge.kind.slice(1) + (edge.selector !== "*" ? " exc" : "");
     if (edge.selector !== "*") return "exc";
     if (edge.kind === "bundle") return "bundle";
     return node.overrides && Object.prototype.hasOwnProperty.call(node.overrides, edge.selector) ? "user" : "default";
@@ -165,13 +178,18 @@
   }
   // evalDrop is what dropping a dragged source (a node, or a bare size of the
   // project) on a zone would store, and whether it is allowed. Zones are
-  // node:<name>, harness:<h>:<size|*>, bundle:<name>, and caller.
+  // node:<name>, harness:<h>:<size|*>, bundle:<name>, caller (clear),
+  // and @caller / @lead (explicit). A source may carry a size selector.
   function evalDrop(view, src, zone, callerHarness) {
     const p = zone.split(":"), kind = p[0];
     let pointer = "", text = "";
-    if (kind === "node") pointer = p[1] + ":*";
+    if (kind === "@caller" || kind === "@lead") pointer = kind + "." + (p[1] || "*");
+    else if (kind === "node") pointer = p[1] + ":*";
     else if (kind === "harness") pointer = p[1] + "." + p[2];
-    else if (kind === "bundle") pointer = p[1];
+    else if (kind === "bundle") {
+      const bundle = findBundle(view, p[1]);
+      pointer = p[2] ? p[1] + ":" + p[2] : bundle ? bundleTarget(bundle) : p[1];
+    }
     if (kind === "caller") text = tr("js.settings.tier_routing.drop.caller", callerHarness + ".*");
     else if (kind === "harness") text = tr(p[2] === "*" ? "js.settings.tier_routing.drop.keep_size" : "js.settings.tier_routing.drop.pin_size", pointer);
     else if (kind === "node") {
@@ -183,12 +201,13 @@
       if (kind === "node") return { ok: false, reason: tr("js.settings.tier_routing.drop.bare_node"), ptr: pointer, text: text };
       return { ok: true, ptr: pointer, text: text };
     }
-    if (kind === "node") return Object.assign({ ptr: pointer, text: text }, nodeTargetCheck(view, src.name, p[1], "*"));
+    if (kind === "node") return Object.assign({ ptr: pointer, text: text }, nodeTargetCheck(view, src.name, p[1], src.selector || "*"));
     if (kind === "caller") {
-      // A stored value cannot say "no pointer", so a packaged default stays.
+      // Clearing restores packaged defaults; override those explicitly.
       const from = findNode(view, src.name);
-      if (from && from.kind !== "user" && from.defaults && from.defaults["*"]) {
-        return { ok: false, reason: tr("js.settings.tier_routing.default_was", from.defaults["*"]), ptr: "", text: text };
+      if (from && from.kind !== "user" && from.defaults && from.defaults[src.selector || "*"]) {
+        pointer = "@caller.*";
+        text = pointer;
       }
     }
     return { ok: true, ptr: pointer, text: text };
@@ -196,7 +215,7 @@
 
   // ---- layout: columns by depth (deepest left), terminals on the right
   function terminalIds(view) {
-    const ids = ["caller"], used = {};
+    const ids = ["caller", "@caller", "@lead"], used = {};
     view.nodes.forEach(function (n) { n.edges.forEach(function (e) { if (e.kind === "harness") used[e.to] = true; }); });
     (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (d.kind === "harness") used[d.name] = true; });
     const extra = Object.keys(used).filter(function (h) { return used[h] && PALETTE.indexOf(h) < 0; });
@@ -230,13 +249,18 @@
   // ---- traces: the routes a hovered node or bare row follows
   function termId(route) {
     if (route.bundle) return "b:" + route.bundle;
-    return route.caller_fallthrough ? "caller" : "h:" + route.harness;
+    const dynamic = (route.hops || []).find(function (hop) { return hop.via === "@caller" || hop.via === "@lead"; });
+    return dynamic ? dynamic.via : route.caller_fallthrough ? "caller" : "h:" + route.harness;
   }
   function routesFor(view, focus) {
     if (!focus || !view) return [];
     if (focus.type === "bare") {
       const row = (view.bare || []).find(function (b) { return b.size === focus.size; });
       return row ? [Object.assign({ bareSize: focus.size }, row.route)] : [];
+    }
+    if (focus.type === "bundle") {
+      const bundle = focus.legacy ? findBundle(view, focus.name) : findGlobalBundle(view, focus.name);
+      return bundle?.routes || (bundle?.route ? [bundle.route] : []);
     }
     const node = findNode(view, focus.name);
     if (!node) return [];
@@ -285,10 +309,14 @@
         if (hop.via === "fallthrough") {
           lit.ids["bare:" + hop.to] = true;
           if (key) lit.keys[key + ">caller"] = true;
-        } else if (hop.via === "caller") {
+        } else if (hop.via === "caller" || hop.via === "caller_sink") {
           lit.ids.caller = true;
+        } else if (hop.via === "@caller" || hop.via === "@lead") {
+          lit.ids[hop.via] = true;
+          if (key) { lit.keys[key + ">" + hop.via] = true; lit.ids["n:" + key] = true; }
+          else lit.ids["bare:" + hop.from] = true;
         } else if (key) {
-          const to = decode(hop.to), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
+          const to = decode(hop.to, view), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
           lit.keys[key + ">" + id] = true;
           lit.ids["n:" + key] = true;
           lit.ids[id] = true;
@@ -303,7 +331,7 @@
   }
   // usage counts, per terminal, the pointers that end there.
   function usage(view) {
-    const u = { caller: 0, harness: {}, bundle: {} };
+    const u = { caller: 0, "@caller": 0, "@lead": 0, harness: {}, bundle: {} };
     function addH(h, sel) {
       u.harness[h] = u.harness[h] || { total: 0 };
       u.harness[h][sel] = (u.harness[h][sel] || 0) + 1;
@@ -312,13 +340,15 @@
     view.nodes.forEach(function (n) {
       n.edges.forEach(function (e) {
         if (e.kind === "caller") u.caller++;
+        else if (e.kind === "@caller" || e.kind === "@lead") u[e.kind]++;
         else if (e.kind === "harness") addH(e.to, e.size === "*" ? "*" : e.size);
         else if (e.kind === "bundle") u.bundle[e.to] = (u.bundle[e.to] || 0) + 1;
       });
     });
     (view.bare || []).forEach(function (b) {
-      const d = decode(b.pointer);
-      if (d.kind === "harness") addH(d.name, d.size === "*" ? "*" : d.size);
+      const d = decode(b.pointer, view);
+      if (d.kind === "caller" || d.kind === "lead") u["@" + d.kind]++;
+      else if (d.kind === "harness") addH(d.name, d.size === "*" ? "*" : d.size);
       else if (d.kind === "bundle") u.bundle[d.name] = (u.bundle[d.name] || 0) + 1;
     });
     return u;
@@ -331,7 +361,7 @@
     SIZES: SIZES, SHORT: SHORT, MAX_HOPS: MAX_HOPS, PALETTE: PALETTE, RESERVED_TIERS: RESERVED_TIERS, SLUG: SLUG,
     clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
-    findNode: findNode, findBundle: findBundle, refFrom: refFrom, refSel: refSel, refsText: refsText,
+    findNode: findNode, findBundle: findBundle, findGlobalBundle: findGlobalBundle, bundleTarget: bundleTarget, refFrom: refFrom, refSel: refSel, refsText: refsText,
     edgeTargetId: edgeTargetId, edgeClass: edgeClass,
     nodeTargetCheck: nodeTargetCheck, evalDrop: evalDrop, layout: layout,
     routesFor: routesFor, litFor: litFor, usage: usage, termId: termId, bindText: bindText

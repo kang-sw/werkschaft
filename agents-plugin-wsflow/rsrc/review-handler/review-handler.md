@@ -1,4 +1,5 @@
 ---
+description: Coordinate independent reviewers and consolidate their findings.
 kind: render
 delegates: true
 role: worker
@@ -19,16 +20,26 @@ nothing; the lead commits the ledger and carries every decision.
 - Task block: scenario, range, config path, authority, block ticket, release
   gate mode, and any accepted finding IDs with their dispositions.
 - Retry: prior findings artifact and prior reviewed SHA.
-- `<your key>`: the spawn key in your system prompt, the session key of every
-  call (without one, the key spliced into this prompt serves every call).
+- `<your key>`: use the key and key-use instructions in your credential block.
 
 ## Reviewers
 
-Spawn each by {{.SpawnIdiom}} at the tier
-`{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` returns,
-with the prompt `Read <rendered-path> as your system prompt.` plus the range,
-the config path or the defaults below, and the authority. On every retry,
-pass the prior findings artifact and reviewed SHA. Spawns may run in parallel.
+Give each reviewer the range, config path or defaults below, and the ticket
+or inline contract to review against. On every retry, pass the prior findings
+artifact and reviewed SHA. Spawns may run in parallel.
+
+<!-- ws:hosted-only:start -->
+When current discovery advertises the tool, launch each hosted reviewer with
+`{{.McpNamespace}}/agent.spawn_playbook(playbook: "<wrapper>",
+session_key: <your key>, authority: "read-only", prompt: <inputs>)`.
+On a capability miss use the
+bundled launch fallback in `{{.McpNamespace}}/playbook.read(name: "lead-workflow-manual")`.
+<!-- ws:hosted-only:end -->
+
+For native delegation or the hosted fallback, use
+`{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` and launch
+with its path and tier through {{.SpawnIdiom}}. A native prompt starts with
+`Read <rendered-path> as your system prompt.`
 
 - A reviewer spawn refused as above your tier → report `blocked`, naming the
   tier needed. Never downgrade the reviewer; this also covers a tier routing

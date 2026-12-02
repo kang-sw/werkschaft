@@ -73,6 +73,7 @@ function entryPoints() {
 // Drops generated modules whose source is gone; PLACEHOLDER stays tracked.
 function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
+  keep.add("textfile-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -109,12 +110,23 @@ const options = {
   write: !args.has("--check"),
 };
 
+// The legacy dashboard consumes the same typed helpers before its classic bundle.
+// Keep this separate so the dashboard's execution mode and source offsets stay intact.
+const classicOptions = {
+  ...options,
+  entryPoints: { "textfile-classic": path.join(srcDir, "textfile.ts") },
+  format: "iife",
+  globalName: "window.WsTextFile",
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
   pruneStale(entries);
   const ctx = await esbuild.context(options);
+  const classic = await esbuild.context(classicOptions);
   await ctx.watch();
+  await classic.watch();
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
   if (options.write) {
@@ -122,6 +134,7 @@ if (args.has("--watch")) {
     pruneStale(entries);
   }
   await esbuild.build(options);
+  await esbuild.build(classicOptions);
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length} module(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + 1} bundle(s) in ${ms}ms`);
 }

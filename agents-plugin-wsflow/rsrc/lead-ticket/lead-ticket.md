@@ -17,8 +17,10 @@ becomes a guess at run time.
 - `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once per
   session.
 - New ticket: `{{.McpNamespace}}/tickets.template(type: <category>)`.
-  Checklists: `{{.McpNamespace}}/tickets.checklist(type, phase)`, satisfied
-  against the written text.
+  Checklists: use `{{.McpNamespace}}/tickets.checklist(type: <category>, phase: "content")`
+  for written-content checks, or `{{.McpNamespace}}/tickets.checklist(type: <category>,
+  phase: "intent")` for conversation-fidelity checks; satisfy each against the
+  written text.
 - The target ticket, and only the graph tickets (parent, `related:`) whose
   decisions constrain it.
 
@@ -172,21 +174,30 @@ When:
 Handler loop:
 1. Settle any open queue first; the handler takes tickets with no
    `## Open Decision Queue` section.
-2. `{{.McpNamespace}}/playbook.render(name: "ticket-handler", session_key:
-   <your key>)`; for `revise`, pass `root_override: <worktree>` for the
-   stopped worker's worktree and `tier_override` one tier above the worker's
-   (xlarge stays xlarge), the tier the handler gives its design reviewer. Pass
-   the path on without reading it. Spawn at the tier the render returns
-   ({{.SpawnIdiom}}). When the spawn goes through `{{.McpNamespace}}/agent.spawn`
-   and the handler was rendered with `root_override`, pass `worktree:` the same
-   path, so the handler's spawn key and its rendered key share one checkout; a
-   native subagent dispatch keeps the render-root binding alone:
-   `Read <rendered-path> as your system prompt.` plus the task block:
-   operation (`promote`, `epic-review`, or `revise`), the stems, and the
+2. Spawn a ticket handler. For `revise`, use the stopped worker's worktree
+   and one tier above the worker's (xlarge stays xlarge), the tier the
+   handler gives its design reviewer.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ticket-handler",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   For `revise`, append `:<size>` and pass `worktree: <worktree>`.
+   On a capability miss use the workflow manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: "ticket-handler", session_key:
+   <your key>)`. For `revise`, pass `root_override: <worktree>` and
+   `tier_override`, and pass the same `worktree` on a hosted spawn. Use its
+   path and tier through {{.SpawnIdiom}}. A native prompt starts with
+   `Read <rendered-path> as your system prompt.`
+
+   The task block carries the operation (`promote`, `epic-review`, or `revise`), the stems, and the
    branch to commit on (`revise`: the worker's impl branch); `revise` adds the
    worker's `proposed_resolution:` verbatim and the worker's tier.
    A host whose subagents cannot call the handler's tools or spawn above
-   their own tier → read the rendered prompt and perform it
+   their own tier → render the handler and perform it
    yourself; its `decisions` and `ask` items go straight to the user.
 3. Act on each report by its `status`:
    - `decisions`: the handler wrote its items into the tickets' queue
@@ -226,9 +237,8 @@ Handler loop:
   checkout moved). The handler commits its own work.
 - Root occupied by a worker (`HEAD` on `impl/*`): no ticket write there.
   Author and commit in the sparse worktree the workflow manual's `### Git`
-  describes, and render the handler with `root_override: <worktree>` for that
-  worktree, and when spawning it through `{{.McpNamespace}}/agent.spawn` pass
-  `worktree:` the same path. Exception: `revise` writes the stopped worker's
+  describes, and launch the handler in that worktree using the `revise`
+  dispatch above. Exception: `revise` writes the stopped worker's
   ticket on its impl branch, which the worker resumes from.
 - Suggest the next action: a child ticket for an epic;
   `{{.SkillNamespace}}:lead-run` for a ticket now in `ready/`.

@@ -41,9 +41,9 @@
 
 ---
 
-Werkschaft (`ws`) is a local workbench for AI coding agents: a workflow, the
-plugin packages that carry it into AI coding hosts, and the native runtime
-behind them. A **lead** session talks with you, settles decisions, and
+Werkschaft is a local desktop workbench for AI coding agents. It bundles
+the `ws` runtime and `wsflow` workflow so you can manage projects, sessions,
+and reviews in one GUI. A **lead** session talks with you, settles decisions, and
 captures work as tickets; **workers** execute those tickets, **independent
 reviewers** check the result, and the lead carries it to merge and release.
 
@@ -64,93 +64,64 @@ reviewers** check the result, and the lead carries it to merge and release.
 
 ## Supported Harnesses & Platforms
 
-| Harness | Desktop App | CLI Plugin (`ws` / `wsflow`) |
+| Harness | Desktop App | CLI Plugin (`wsflow`) |
 |---|:---:|:---:|
 | **Claude Code** | ✅ | ✅ marketplace / install script |
 | **Codex CLI** | ✅ | ✅ `.agents/plugins/` |
 | **Antigravity** (`agy`) | ✅ | — (driven by the `ws` runtime) |
 | **Pi** | ✅ | — (driven by the `ws` runtime) |
 
-| Platform | Availability |
-|---|---|
-| macOS (Apple Silicon) | ✅ Desktop App |
-| Windows x64 | ✅ Desktop App |
-| Linux x64 / arm64 | Native `ws-mcp` runtime only (desktop app not yet available) |
+## Install the Desktop App
 
-## Install
+**[Choose a desktop download →](https://kang-sw.github.io/werkschaft/#download)**
 
-**→ [Download from the official website](https://kang-sw.github.io/werkschaft/#download)**
-— it detects your OS, gives copyable install commands, and shows live
-SHA-256 digests for every asset. All builds are also on
-[GitHub Releases](https://github.com/kang-sw/werkschaft/releases/latest).
-The desktop app bundles the local `ws-mcp` daemon and the `wsflow` workflow
-package, so on macOS and Windows there is nothing else to install — just
-bring your own AI CLI subscriptions.
+The download page shows formats available in the same
+[GitHub Latest release](https://github.com/kang-sw/werkschaft/releases/latest),
+including file sizes and SHA-256 digests. The app bundles the local daemon and
+workflow package. Bring your existing AI CLI installations and subscriptions.
 
-| Platform | Asset | Notes |
+| Platform | First install | Other formats |
 |---|---|---|
-| macOS (Apple Silicon) | `Werkschaft-darwin-arm64.app.tar.gz` | Unsigned and not notarized. Homebrew Cask planned, not yet published. |
-| Windows x64 | `Werkschaft-win32-x64-setup.exe` · `Werkschaft-win32-x64.msi` | Published unsigned while free OSS code signing via SignPath is in enrollment. |
-| Linux x64 / arm64 | `ws-mcp-linux-amd64` · `ws-mcp-linux-arm64` | Native `ws-mcp` runtime only; no Linux desktop app yet. |
+| Windows x64 | `Werkschaft-win32-x64-setup.exe` (recommended) | `Werkschaft-win32-x64-portable.zip`, `Werkschaft-win32-x64.msi` |
+| macOS Apple Silicon | `Werkschaft-darwin-arm64.dmg` | `.app.tar.gz` is reserved for in-app updates |
+| Linux x64 | `Werkschaft-linux-x64.AppImage` | — |
 
-<details>
-<summary><strong>macOS: unsigned install &amp; checksum verification</strong></summary>
+**Current availability:** Latest `v0.54.2` includes Windows setup and MSI.
+The DMG, portable ZIP, and AppImage are not published in that release; the
+website marks them unavailable until Latest includes them. Linux ARM64 and
+Intel Macs have no desktop package in this download set.
 
-Extract into `/Applications`, then clear the quarantine attribute (or use
-**System Settings → Privacy & Security → Open Anyway**):
+- **Windows:** run the setup installer and open Werkschaft from the Start menu.
+  MSI is an alternative installer. When available, extract the portable ZIP
+  before running its executable; its default data is shared with installed
+  Werkschaft. Create `portable-data/` next to the portable executable to opt
+  into self-contained data. An explicit `WS_CACHE_HOME` takes precedence for
+  the runtime cache.
+- **macOS:** when the DMG is available, open it and drag Werkschaft into
+  Applications. Current builds are unsigned and not notarized; Gatekeeper may
+  block first launch. After verifying the digest, use **System Settings →
+  Privacy & Security → Open Anyway**.
+- **Linux:** when the AppImage is available, allow it to execute in file
+  properties and open it.
 
-```sh
-tar -xzf Werkschaft-darwin-arm64.app.tar.gz -C /Applications
-xattr -dr com.apple.quarantine /Applications/Werkschaft.app
+Windows builds are currently unsigned, so SmartScreen may warn on first
+launch. Before opening a download, compare its SHA-256 with the digest on the
+download page or the asset in that same GitHub release:
+
+```powershell
+Get-FileHash .\Werkschaft-win32-x64-setup.exe -Algorithm SHA256
 ```
 
-Verify the desktop archive by computing its digest and comparing it with the
-SHA-256 shown on the download page, the release page, or in
-`werkschaft-tauri-update.json`:
-
 ```sh
-shasum -a 256 Werkschaft-darwin-arm64.app.tar.gz
+shasum -a 256 Werkschaft-darwin-arm64.dmg    # macOS, when published
+sha256sum Werkschaft-linux-x64.AppImage      # Linux, when published
 ```
 
-`SHA256SUMS` covers the native `ws-mcp` binaries only:
-
-```sh
-shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
-sha256sum -c --ignore-missing SHA256SUMS        # Linux
-```
-
-See [Verifying downloads](SECURITY.md#verifying-downloads).
-
-</details>
-
-<details>
-<summary><strong>CLI Plugin (<code>ws</code> / <code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
-
-`ws` is the full plugin; `wsflow` is the same product with conservative
-defaults (optional Claude Code features off until you turn them on).
-
-**Claude Code** — via the GitHub marketplace:
-
-```sh
-claude plugin marketplace add kang-sw/werkschaft
-claude plugin install ws@kang-sw-devenv
-```
-
-Or from a local clone:
-
-```sh
-./scripts/install-claude-plugin.sh                         # macOS / Linux
-pwsh -NoProfile -File scripts\install-claude-plugin.ps1    # Windows
-```
-
-[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) also
-lists `wsflow` for manual installation.
-
-**Codex** — install from the repository marketplace entries under
-[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose both
-`ws` and `wsflow`.
-
-</details>
+`Werkschaft-SHA256SUMS`, when published, covers desktop payloads, their `.sig`
+files, and the updater feed. `v0.54.2` does not include this checksum list;
+use the published per-asset digests. The separate native-runtime `SHA256SUMS`
+is not a desktop checksum list. See
+[Verifying downloads](SECURITY.md#verifying-downloads).
 
 ## How It Works (`wsflow`)
 
@@ -185,18 +156,24 @@ Full concepts and architecture diagrams:
 > own providers under your accounts), enabling an optional external service,
 > or checking GitHub Releases for updates.
 >
-> Windows builds are being enrolled in free OSS code signing via
-> [SignPath.io](https://about.signpath.io), with a certificate from the
-> [SignPath Foundation](https://signpath.org); until then
-> they are published unsigned. Full policy, build integrity, and
-> vulnerability reporting: **[`SECURITY.md`](SECURITY.md)**.
+> Read [SECURITY.md](SECURITY.md) for the privacy policy and vulnerability
+> reporting instructions.
+
+### Code Signing Policy
+
+Windows builds are unsigned while SignPath Foundation enrollment is pending;
+macOS builds are unsigned and not notarized. Signing approval has not been
+confirmed. Our [Code Signing Policy](SECURITY.md#code-signing-policy) describes
+the current status and the intended Windows signing process under the
+[official SignPath Foundation requirements](https://signpath.org/terms).
+Updater Minisign signatures verify update integrity separately from Windows
+Authenticode or Apple Developer ID signing.
 
 ## Repository Layout
 
 ```
-agents-plugin/         ws plugin package
-agents-plugin-wsflow/  wsflow plugin package (conservative defaults)
-agents-plugin-tool/    Go ws-mcp runtime and tooling, Tauri desktop app (desktop/),
+agents-plugin-wsflow/   canonical wsflow plugin package (conservative defaults)
+agents-plugin-tool/    Go ws-mcp runtime and tooling, Electron desktop app (desktop/),
                        and TypeScript dashboard frontend (frontend/)
 ai-docs/               tickets, manuals, references, and repo notes
 scripts/               repository helper scripts
@@ -213,21 +190,54 @@ directory, `manuals/` for procedures, `ref/` for static references,
 
 | Path | Package |
 |---|---|
-| [`agents-plugin/`](agents-plugin/) | `ws` plugin: workflow skills, hooks, and MCP wiring |
-| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: the same product with conservative defaults |
-| [`agents-plugin-tool/`](agents-plugin-tool/) | Go source of the native `ws-mcp` runtime and tooling, plus the Tauri desktop app ([`desktop/`](agents-plugin-tool/desktop/)) and TypeScript dashboard frontend ([`frontend/`](agents-plugin-tool/frontend/)) |
+| [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: workflow skills, hooks, shared resources, and MCP wiring with conservative defaults |
+| [`agents-plugin-tool/`](agents-plugin-tool/) | Go source of the native `ws-mcp` runtime and tooling, plus the Electron desktop app ([`desktop/`](agents-plugin-tool/desktop/)) and TypeScript dashboard frontend ([`frontend/`](agents-plugin-tool/frontend/)) |
+
+## Advanced: CLI and Plugin Installation
+
+The GUI app is the primary installation path. Standalone plugin and native
+runtime installation remain available for terminal-based workflows.
+
+<details>
+<summary><strong>CLI Plugin (<code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
+
+`wsflow` provides workflow skills with conservative defaults. Standalone CLI
+installs are agentless; agent spawning and exec are available in hosted
+Werkschaft sessions. Optional Claude Code features can be enabled through
+lead-tune or `~/.ws/config.json`.
+
+**Claude Code** — via the GitHub marketplace:
+
+```sh
+claude plugin marketplace add kang-sw/werkschaft
+claude plugin install wsflow@kang-sw-devenv
+```
+
+Or from a local clone:
+
+```sh
+./scripts/install-claude-plugin.sh                         # macOS / Linux
+pwsh -NoProfile -File scripts\install-claude-plugin.ps1    # Windows
+```
+
+The installers migrate their previous ws registration to wsflow. For marketplace
+installs, see the migration steps in [the changelog](CHANGELOG.md#unreleased).
+
+**Codex** — install from the repository marketplace entries under
+[`.agents/plugins/`](.agents/plugins/marketplace.json), which expose `wsflow`.
+
+</details>
+
+Native `ws-mcp` binaries for additional architectures are listed in
+[GitHub Releases](https://github.com/kang-sw/werkschaft/releases/latest).
+For manual runtime setup, see the
+[conceptual guide](https://kang-sw.github.io/werkschaft/docs.html).
 
 ## Contributing
 
-All code in this repository is authored by AI agents. Human-authored code is
-not accepted.
-
-Contributions follow the workflow described in
-[`ai-docs/WORKFLOW.md`](ai-docs/WORKFLOW.md) and the project's
-[`AGENTS.md`](AGENTS.md). Every change must have a corresponding ticket under
-`ai-docs/tickets/` before implementation begins. A lead session settles the
-design, a worker agent implements, and an independent reviewer checks the
-result.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, feature requests,
+local checks, and pull requests. Repository code is authored by AI agents;
+contributions follow the ticket workflow in [AGENTS.md](AGENTS.md).
 
 ## License
 

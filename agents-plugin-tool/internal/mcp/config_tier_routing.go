@@ -20,6 +20,19 @@ func tierRoutingValueSchema() map[string]any {
 	for _, size := range wsconfig.TierSizes {
 		selectors[size] = map[string]any{"type": "string"}
 	}
+	slot := map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []string{"harness", "model"},
+		"properties": map[string]any{
+			"harness":  map[string]any{"type": "string"},
+			"provider": map[string]any{"type": "string", "description": "Optional werk provider (openrouter, openai, or local/<name>)."},
+			"model":    map[string]any{"type": "string"}, "effort": map[string]any{"type": "string"},
+		},
+	}
+	slots := map[string]any{}
+	for _, size := range wsconfig.TierSizes {
+		slots[size] = slot
+	}
 	return map[string]any{
 		"$schema":              "https://json-schema.org/draft/2020-12/schema",
 		"type":                 "object",
@@ -37,24 +50,19 @@ func tierRoutingValueSchema() map[string]any {
 			},
 			"bundles": map[string]any{
 				"type":        "object",
-				"description": "Named harness | model | effort terminals, keyed by your own lowercase slug. A node points to a bundle by its bare name.",
-				"additionalProperties": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"required":             []string{"harness", "model"},
-					"properties": map[string]any{
-						"harness":  map[string]any{"type": "string", "description": "A harness name such as claude or codex."},
-						"provider": map[string]any{"type": "string", "description": "Optional werk provider (openrouter, openai, or local/<name>); absent defaults to openrouter for werk and is refused for other harnesses."},
-						"model":    map[string]any{"type": "string"},
-						"effort":   map[string]any{"type": "string"},
-					},
-				},
-				"bare": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"description":          "Project scope only. Re-points a bare size (a spawn's tier \"large\") off the caller's harness: keyed by small, medium, large, xlarge, or * (every size not listed); valued <harness>.<size|*> or a bundle name, never a node. An explicit <harness>.<size> is not re-pointed.",
-					"properties":           selectors,
-				},
+				"description": "Global named bundles. Pointers may use a bare name, name:* or name:<size>.",
+				"additionalProperties": map[string]any{"oneOf": []any{slot, map[string]any{
+					"type": "object", "additionalProperties": false, "required": []string{"slots"},
+					"properties": map[string]any{"slots": map[string]any{
+						"type": "object", "additionalProperties": false, "minProperties": 1, "properties": slots,
+					}},
+				}}},
+			},
+			"bare": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"description":          "Project scope only. Re-points a bare size (a spawn's tier \"large\") off the caller's harness: keyed by small, medium, large, xlarge, or * (every size not listed); valued <harness>.<size|*>, @caller.<size|*>, @lead.<size|*>, or a bundle name, never a node. An explicit <harness>.<size> is not re-pointed.",
+				"properties":           selectors,
 			},
 		},
 	}
@@ -116,14 +124,33 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 			if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
 				return nil, err
 			}
-			graph, err := s.tierRoutingGraph(routing, opts)
+			if scope == wsconfig.ScopeGlobal {
+				graph, err := s.tierRoutingGraph(routing, opts)
+				if err != nil {
+					return nil, err
+				}
+				if err := graph.Err(); err != nil {
+					return nil, err
+				}
+			}
+			return routing, nil
+		},
+		checkWrite: func(parsed any, scope wsconfig.Scope) (wsconfig.StructuredPrecondition, error) {
+			if scope != wsconfig.ScopeProject {
+				return nil, nil
+			}
+			root, err := s.rsrcRoot()
 			if err != nil {
 				return nil, err
 			}
-			if err := graph.Err(); err != nil {
+			roles, err := packagedTierRoles(root)
+			if err != nil {
 				return nil, err
 			}
-			return routing, nil
+			harnesses := wsagent.TierHarnesses(s.agentBackends()...)
+			return func(current wsconfig.Config) error {
+				return wsconfig.CheckProjectTierRoutingWrite(opts, parsed.(wsconfig.TierRouting), roles, harnesses, current)
+			}, nil
 		},
 		note: func(reset bool) string {
 			if reset {
@@ -153,7 +180,6 @@ func (s *Server) tierWriteTraceLines() string {
 	var tokens []string
 	for _, name := range sortedKeys(routing.Bundles) {
 		named[name] = true
-		tokens = append(tokens, name)
 	}
 	for _, name := range sortedKeys(routing.Nodes) {
 		named[name] = true
@@ -177,7 +203,7 @@ func (s *Server) tierWriteTraceLines() string {
 		return false
 	}
 	var b strings.Builder
-	for _, line := range tierRouteTraces(graph, s.playbookHarness(), tokens, touches) {
+	for _, line := range tierRouteTraces(graph, s.playbookHarness(), tokens, touches, s.tierLeadHarness(s.playbookHarness())) {
 		fmt.Fprintf(&b, "trace: %s\n", line)
 	}
 	return b.String()
@@ -200,14 +226,14 @@ func tierTokenNode(token string) string {
 
 // tierListedTokens is every bundle and route token agent.tiers lists.
 func tierListedTokens(graph *wsconfig.TierGraph) []string {
-	return append(append(sortedKeys(graph.Bundles()), graph.BareTokens()...), graph.RouteTokens()...)
+	return append(append(graph.BundleTokens(), graph.BareTokens()...), graph.RouteTokens()...)
 }
 
 // tierRouteTraces resolves tokens for harness, once each, keeping those
 // keep accepts (nil keeps all): the trace, or the token and why it does not
 // resolve. A session whose harness is not known yet shows the caller slot
 // as <caller>.<size>.
-func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string, keep func(wsconfig.TierResolution) bool) []string {
+func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string, keep func(wsconfig.TierResolution) bool, leadHarnesses ...string) []string {
 	if strings.TrimSpace(harness) == "" {
 		harness = "<caller>"
 	}
@@ -218,7 +244,7 @@ func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string,
 			continue
 		}
 		seen[token] = true
-		res, err := graph.Resolve(token, harness)
+		res, err := graph.Resolve(token, harness, leadHarnesses...)
 		if err != nil {
 			out = append(out, token+": "+err.Error())
 			continue
@@ -249,11 +275,15 @@ func (s *Server) tierCollisionLines() string {
 // stored value that fails to parse or validate surfaces as the knob's error
 // rather than failing the whole listing.
 func tierRoutingTuningKnob(rsrcRoot fs.FS, configOpts wsconfig.Options, harness string, registries ...map[string]wsagent.BackendRegistration) (configKeyEntry, tuningKnob) {
+	return tierRoutingTuningKnobForLead(rsrcRoot, configOpts, harness, "", registries...)
+}
+
+func tierRoutingTuningKnobForLead(rsrcRoot fs.FS, configOpts wsconfig.Options, harness, leadHarness string, registries ...map[string]wsagent.BackendRegistration) (configKeyEntry, tuningKnob) {
 	entry := registryEntryByKey(wsconfig.ItemAgentTierRouting)
 	knob := tuningKnob{
 		ID:          entry.Key,
 		Kind:        "tier_routing",
-		Description: "How a tier name reaches a harness, model, and effort when agent.spawn launches a child. Every tier name is a node with one default pointer and optional per-size exceptions: a playbook role such as ticket-worker:large points to a group (explore, implement, or review), which points to the bare size, which resolves to that slot on the caller's harness. A pointer target is <node>:<size|*>, <harness>.<size|*>, or a bundle name; * carries the requested size through and a size pins it. The value is one object (value_schema): nodes overrides pointers or defines your own nodes, and bundles defines named harness/model/effort terminals. An override replaces only its own selector of the packaged default. A write is refused, and nothing is stored, when a name is reserved, a target is unknown, a node reaches itself at any size, or a path needs more than 8 hops. An agent.tier_aliases entry keeps exact-name precedence; each overlap is listed as a collision after a write. Reset removes the whole value from the selected scope. Scope is global (default) or project: a project value replaces the global one as a whole in that project, with no merging, and resetting it lets the global value (or the packaged defaults) apply again. A project value may also carry bare (small, medium, large, xlarge, or * pointing to <harness>.<size|*> or a bundle; global scope refuses it), which re-points a bare size such as large off the caller's harness; an explicit <harness>.<size> is never re-pointed. current lists the routing in effect (scope names the file it comes from; shadowed_global is set when a project value hides a stored global one), every node's effective pointers, and the resolution trace of every bundle and route on your harness; a write echoes the traces of the routes it touches. Never session or repo scoped.",
+		Description: "How a tier name reaches a harness, model, and effort when agent.spawn launches a child. Every tier name is a node with one default pointer and optional per-size exceptions: a playbook role such as ticket-worker:large points to a group (explore, implement, or review), which points to the bare size, which resolves to that slot on the caller's harness. A pointer target is <node>:<size|*>, <harness>.<size|*>, @caller.<size|*>, @lead.<size|*>, or a bundle name; @caller uses the immediate caller harness and @lead the root lead harness (defaulting to caller), both bypassing project bare re-points; * carries the requested size through and a size pins it. The value is one object (value_schema): nodes overrides pointers or defines your own nodes, and bundles defines Global named harness/model/effort terminals, either one model for every size or a slots map by size. A missing slot uses the caller harness at that size. An override replaces only its own selector of the packaged default. A write is refused, and nothing is stored, when a name is reserved, a target is unknown, a node reaches itself at any size, or a path needs more than 8 hops. An agent.tier_aliases entry keeps exact-name precedence; each overlap is listed as a collision after a write. Reset removes the whole value from the selected scope. Scope is global (default) or project: a project value replaces global routes and can point to global bundles. Project nodes and stored legacy bundles shadow same-named global bundles. Resetting the project value restores the global routes. A project value may also carry bare (small, medium, large, xlarge, or * pointing to <harness>.<size|*> or a bundle; global scope refuses it), which re-points a bare size such as large off the caller's harness; an explicit <harness>.<size> is never re-pointed. current lists the routing in effect (scope names the file it comes from; shadowed_global is set when a project value hides a stored global one), every node's effective pointers, and the resolution trace of every bundle and route on your harness; a write echoes the traces of the routes it touches. Never session or repo scoped.",
 		Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
 		Reset: &tuningWriter{
 			Tool:           entry.ResetTool,
@@ -280,7 +310,7 @@ func tierRoutingTuningKnob(rsrcRoot fs.FS, configOpts wsconfig.Options, harness 
 	if err := graph.Err(); err != nil {
 		knob.Error = err.Error()
 	} else {
-		current.Traces = tierRouteTraces(graph, harness, tierListedTokens(graph), nil)
+		current.Traces = tierRouteTraces(graph, harness, tierListedTokens(graph), nil, leadHarness)
 		knob.Current = current
 	}
 	return entry, knob

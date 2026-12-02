@@ -76,4 +76,34 @@ func TestRecordMarshalJSONAlwaysEmitsVisible(t *testing.T) {
 	if round["visible"] != false {
 		t.Fatalf("Marshal output %s has visible=%v, want false", out, round["visible"])
 	}
+	if _, ok := round["expose_to_workers"]; !ok {
+		t.Fatalf("Marshal output %s missing explicit \"expose_to_workers\" key", out)
+	}
+	if round["expose_to_workers"] != false {
+		t.Fatalf("Marshal output %s has expose_to_workers=%v, want false", out, round["expose_to_workers"])
+	}
+}
+
+func TestRecordUnmarshalJSONExposeToWorkers(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "missing", raw: `{"key":"k","value":"v","priority":1,"written_at":"t"}`, want: false},
+		{name: "null", raw: `{"key":"k","value":"v","priority":1,"written_at":"t","expose_to_workers":null}`, want: false},
+		{name: "false", raw: `{"key":"k","value":"v","priority":1,"written_at":"t","expose_to_workers":false}`, want: false},
+		{name: "true", raw: `{"key":"k","value":"v","priority":1,"written_at":"t","expose_to_workers":true}`, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var rec Record
+			if err := json.Unmarshal([]byte(tc.raw), &rec); err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			if rec.ExposeToWorkers != tc.want {
+				t.Fatalf("ExposeToWorkers = %v, want %v", rec.ExposeToWorkers, tc.want)
+			}
+		})
+	}
 }

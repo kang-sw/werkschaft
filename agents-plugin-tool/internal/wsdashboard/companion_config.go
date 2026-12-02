@@ -19,22 +19,24 @@ const (
 	// CompanionLevelKey is the three-state companion activation (off |
 	// messenger | avatar); CompanionEnabledKey and CompanionModeKey are its
 	// deprecated aliases (companion_legacy.go).
-	CompanionLevelKey          = "dashboard.companion_level"
-	CompanionEnabledKey        = "dashboard.companion_enabled"
-	CompanionDirectorKey       = "dashboard.companion_director"
-	CompanionPackKey           = "dashboard.companion_pack"
-	CompanionStageSceneKey     = "dashboard.companion_stage_scene"
-	CompanionPresetKey         = "dashboard.companion_preset"
-	CompanionOutfitKey         = "dashboard.companion_outfit"
-	CompanionHairKey           = "dashboard.companion_hair"
-	CompanionEyesKey           = "dashboard.companion_eyes"
-	CompanionAttachmentsKey    = "dashboard.companion_attachments"
-	CompanionPaletteKey        = "dashboard.companion_palette"
-	CompanionAgentCooldownKey  = "dashboard.companion_agent_cooldown_seconds"
-	CompanionAgentHourlyCapKey = "dashboard.companion_agent_hourly_cap"
-	CompanionSourcesKey        = "dashboard.companion_sources"
-	CompanionSoulKey           = "dashboard.companion_soul"
-	CompanionSoulDirKey        = "dashboard.companion_soul_dir"
+	CompanionLevelKey             = "dashboard.companion_level"
+	CompanionEnabledKey           = "dashboard.companion_enabled"
+	CompanionDirectorKey          = "dashboard.companion_director"
+	CompanionPackKey              = "dashboard.companion_pack"
+	CompanionStageSceneTodKey     = "dashboard.companion_stage_scene_tod"
+	CompanionStageSceneQualityKey = "dashboard.companion_stage_scene_quality"
+	CompanionStageSceneKey        = "dashboard.companion_stage_scene"
+	CompanionPresetKey            = "dashboard.companion_preset"
+	CompanionOutfitKey            = "dashboard.companion_outfit"
+	CompanionHairKey              = "dashboard.companion_hair"
+	CompanionEyesKey              = "dashboard.companion_eyes"
+	CompanionAttachmentsKey       = "dashboard.companion_attachments"
+	CompanionPaletteKey           = "dashboard.companion_palette"
+	CompanionAgentCooldownKey     = "dashboard.companion_agent_cooldown_seconds"
+	CompanionAgentHourlyCapKey    = "dashboard.companion_agent_hourly_cap"
+	CompanionSourcesKey           = "dashboard.companion_sources"
+	CompanionSoulKey              = "dashboard.companion_soul"
+	CompanionSoulDirKey           = "dashboard.companion_soul_dir"
 	// CompanionBodyTierKey and CompanionWorkTierKey pick the agent tier for
 	// the Lightweight (body) and Work companion sessions. The runtime reads
 	// them at each launch from the global value only (the keys are
@@ -70,7 +72,7 @@ func CompanionLevelValid(raw string) (string, bool) {
 
 func IsCompanionConfigKey(key string) bool {
 	switch key {
-	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey,
+	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey, CompanionStageSceneTodKey, CompanionStageSceneQualityKey,
 		CompanionOutfitKey, CompanionHairKey, CompanionEyesKey, CompanionAttachmentsKey, CompanionPaletteKey,
 		CompanionAgentCooldownKey, CompanionAgentHourlyCapKey, CompanionSourcesKey,
 		CompanionSoulKey, CompanionSoulDirKey:
@@ -120,6 +122,8 @@ type CompanionConfig struct {
 	Pack                 string `json:"pack"`
 	Preset               string `json:"preset"`
 	StageScene           string `json:"stageScene"`
+	StageSceneTod        string `json:"stageSceneTod"`
+	StageSceneQuality    string `json:"stageSceneQuality"`
 	Outfit               string `json:"outfit"`
 	Hair                 string `json:"hair"`
 	Eyes                 string `json:"eyes"`
@@ -193,7 +197,7 @@ func (s *companionState) current() companionConfigSnapshot {
 	if snapshot := s.snapshot.Load(); snapshot != nil {
 		return *snapshot
 	}
-	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
+	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
 }
 
 // refreshCompanion reads the persisted global layer after a write or at daemon

@@ -20,6 +20,8 @@ func isCompactionTuneKey(key string) bool {
 		return true
 	}
 	switch key {
+	case "agents.tier", wsconfig.ItemAgentTierRouting, wsconfig.ItemAgentTierAliases:
+		return true
 	// Retained name check: these are the harness-bucketed compaction config keys a
 	// user's config may hold; registration data does not rename a stored key
 	// (TestCompactionConfigGetTuneAndLegacy).
@@ -51,6 +53,15 @@ func compactionLeadModeEntry() configKeyEntry {
 			{Name: "value", Description: "Hosted lead compaction mode: native (harness-native compaction) or ws (ws-managed checkpoint and session rotation).", Enum: compactionLeadModeEnum},
 		},
 	}
+}
+
+func compactionSummaryModeEntry() configKeyEntry {
+	e := compactionLeadModeEntry()
+	e.Key = wsconfig.ItemCompactionSummaryMode
+	e.ValueFields = []tuningField{
+		{Name: "value", Description: "Compaction summary source: self (the hosted agent) or pooled (the dedicated pooled summarizer).", Enum: []string{wsconfig.CompactionSummarySelf, wsconfig.CompactionSummaryPooled}},
+	}
+	return e
 }
 
 func compactionWorkerModeEntry() configKeyEntry {

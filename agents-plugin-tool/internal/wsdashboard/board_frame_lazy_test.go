@@ -31,7 +31,7 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 // the few selectors the functions under test use. An iframe records whether
 // it was connected when its sandbox and srcdoc were set, and one connected
 // with no srcdoc commits about:blank at once (blank).
-const frameDOM = `
+const frameDOM = boardFrameClientDependencies + `
 var bad = [];
 function check(what, ok) { if (!ok) bad.push(what); }
 var queue = [], SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
@@ -317,7 +317,8 @@ func TestBoardFrameHeightsBatch(t *testing.T) {
 	if listener == "" {
 		t.Fatal("dashboard.js holds no frame message listener")
 	}
-	runNode(t, "frame height batch", `
+	runNode(t, "frame height batch", boardFrameClientDependencies+`
+var doc = {};
 var bad = [];
 function check(what, ok) { if (!ok) bad.push(what); }
 var raf = [], queries = 0, themes = 0, shHidden = false;
@@ -341,13 +342,14 @@ Frame.prototype.closest = function () { return null; };
 Frame.prototype.getBoundingClientRect = function () { bad.push("a height message read layout"); return { height: 0 }; };
 Frame.prototype.animate = function (keys) { this.anims.push(keys.map(function (k) { return k.height; }).join(">")); };
 function boardQ(sel) { if (sel === "iframe.doc-frame") queries++; return frames.slice(); }
+function q(sel) { return boardQ(sel); }
 function inBoard(f) { return frames.indexOf(f) >= 0; }
 var frameWins = new Map(), frameSizes = new Map(), frameSizeFrame = 0, frameMessage;
 var board = { contains: function (f) { return frames.indexOf(f) >= 0; } }, keeps = [], applied = 0;
 function region(name) { return name === "board" ? board : null; }
 var window = { wbHistory: { keep: function (n, opt) {
   if (!(opt && opt.capture === false)) keeps.push(frames.slice(7, 10).map(function (f) { return f.style.height; }).join());
-  return {scroller:n.scroller,apply:function(){applied++;}};
+  return {scroller:n.scroller,apply:function(){applied++;},end:function(){}};
 } }, addEventListener: function (t, fn) { if (t === "message") frameMessage = fn; } };
 `+src+listener+`
 for (var i = 0; i < 20; i++) frames.push(new Frame("entry:e" + i));

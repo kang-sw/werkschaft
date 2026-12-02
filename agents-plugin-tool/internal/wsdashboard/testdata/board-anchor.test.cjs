@@ -154,7 +154,7 @@ function world(spec, opt = {}) {
       (function w(n) { n.children.forEach(ch => { if (parts.some(p => simple(ch, p))) out.push(ch); w(ch); }); })(box);
       return out;
     },
-    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {},
+    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {},
     shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
     virtualExemptSet: new Set(), virtualExemptDirty: new Set(), virtualNearSet: new Set(), virtualInitialized: false, virtualLastBounded: false,
     virtualDescribeNode: n => ({ isTopic: n && n.tagName === 'SECTION', collapsed: false }),

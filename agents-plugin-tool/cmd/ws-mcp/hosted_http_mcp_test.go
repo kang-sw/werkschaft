@@ -42,7 +42,7 @@ func (a *httpTokenAgents) ResolveMCPToken(token string) (wsdashboard.ProxyHello,
 // Claude Code sends before it initializes; another token, or none, gets
 // nothing.
 func TestHostedWorkerOverHTTPSeesOnlyItsProfile(t *testing.T) {
-	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	rsrc, err := filepath.Abs(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if err != nil {
 		t.Fatal(err)
 	}

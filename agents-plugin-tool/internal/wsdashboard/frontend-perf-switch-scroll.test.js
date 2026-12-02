@@ -490,14 +490,14 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   ctx.doc = ctx.document;
   vm.createContext(ctx);
   const snippet = [
-    'var overviewOn = false, floatQueue = null, toolbar = $("btoolbar"), col = $("bcol"), board = region("board"), root = document.documentElement;',
+    'var opt = {}, overviewOn = false, floatQueue = null, toolbar = $("btoolbar"), col = $("bcol"), board = region("board"), root = document.documentElement;',
     extractFunc(cardsSrc, 'floatToolbar'),
     'floatToolbar();',
     'var triggerOverview = function (on) { overviewOn = !!on; if (floatQueue) floatQueue(); };',
   ].join('\n');
   vm.runInContext(snippet, ctx);
 
-  // Drain initial boot rAF if queued.
+  // Drain boot rAF.
   while (rafs.length) rafs.shift()();
   rectReads = 0;
 
@@ -797,6 +797,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
       },
     },
     q: (sel, el) => (el || htmlRoot).querySelectorAll(sel),
+    convoFramesSync() {}, convoFrameSwap() {},
     frameNear: () => true,
   };
   vm.createContext(fCtx);
@@ -811,7 +812,6 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
   assert.equal(createdIframes, 0, 'zero doc-frame iframes created while shStaged');
   assert.equal(boardEl.children[0].tagName, 'DIV', 'placeholder remains unmounted while shStaged');
 
-  // Once shell delivers shown:true -> shUnstage() runs and mountFramesPaced mounts the iframe.
   fCtx.shUnstage();
   assert.equal(fCtx.shHolding(), false, 'shUnstage clears staged state');
   assert.equal(stagedCallbacksRan, 1, 'shUnstage flushes deferred callbacks');

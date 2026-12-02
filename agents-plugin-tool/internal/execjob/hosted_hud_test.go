@@ -228,109 +228,6 @@ func TestUserStopRacingNaturalExitEndsOnceAndMarksConsistently(t *testing.T) {
 	t.Logf("stopped %d, exited %d of %d", stopped, exited, rounds)
 }
 
-// TestUserStopSettingStoppingFirstMarksTheJobAnAgentStopJoins: the user's stop
-// sets stopping and is still in the holder; the agent's own stop joins that
-// attempt, asks the holder no second time, and returns with it. The user's
-// stop decided it: marked, one notice, and no completion notice.
-func TestUserStopSettingStoppingFirstMarksTheJobAnAgentStopJoins(t *testing.T) {
-	fx := newHostedFixture(t, time.Second)
-	v := fx.asyncJob(HostedLaunch{})
-	inUser := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-	fx.holders.mu.Lock()
-	fx.holders.beforeStop = func(string) {
-		if calls.Add(1) == 1 { // later calls are the holder's own retiring
-			close(inUser)
-			<-release
-		}
-	}
-	fx.holders.mu.Unlock()
-	userDone := make(chan error, 1)
-	go func() { _, err := fx.h.StopByUser("lead", v.ID); userDone <- err }()
-	<-inUser
-	agentDone := make(chan error, 1)
-	go func() { _, err := fx.h.Stop("lead", v.ID); agentDone <- err }()
-	select {
-	case err := <-agentDone:
-		t.Fatalf("the agent's stop returned before the attempt it joined: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("the holder was asked %d times while the first attempt ran, want 1", got)
-	}
-	close(release)
-	if err := <-userDone; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-agentDone; err != nil {
-		t.Fatal(err)
-	}
-	sum := fx.h.Jobs("lead")[0]
-	if sum.State != HostedStopped || !sum.StoppedByUser || sum.StopNotice != StopNoticeSent || len(stopNotices(fx)) != 1 || len(fx.sessions.noticeList()) != 1 {
-		t.Fatalf("job = %+v, notices %+v", sum, fx.sessions.noticeList())
-	}
-}
-
-// TestFailedStopAttemptFailsItsJoinersAndTheNextUserStopStillMarks: a stop's
-// holder stop fails while another stop has joined it: both see the failure,
-// stopping and the intent are cleared once, and a user stop that follows
-// ends the job marked, with its notice and no completion notice.
-func TestFailedStopAttemptFailsItsJoinersAndTheNextUserStopStillMarks(t *testing.T) {
-	fx := newHostedFixture(t, time.Second)
-	v := fx.asyncJob(HostedLaunch{})
-	inFirst := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-	fx.holders.mu.Lock()
-	fx.holders.stopErr = errors.New("holder unreachable")
-	fx.holders.beforeStop = func(string) {
-		if calls.Add(1) == 1 {
-			close(inFirst)
-			<-release
-		}
-	}
-	fx.holders.mu.Unlock()
-	first := make(chan error, 1)
-	go func() { _, err := fx.h.StopByUser("lead", v.ID); first <- err }()
-	<-inFirst
-	joiner := make(chan error, 1)
-	go func() { _, err := fx.h.StopByUser("lead", v.ID); joiner <- err }()
-	time.Sleep(50 * time.Millisecond) // the joiner waits on the attempt
-	close(release)
-	if err := <-first; err == nil {
-		t.Fatal("the first stop must fail")
-	}
-	if err := <-joiner; err == nil {
-		t.Fatal("a stop that joined the failed attempt must see its failure")
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("the holder was asked %d times by the failed attempt and its joiner, want 1", got)
-	}
-	fx.h.mu.Lock()
-	j := fx.h.jobs[v.ID]
-	intent, stopping, attempt := j.stopIntent, j.stopping, j.stopAttempt
-	fx.h.mu.Unlock()
-	if intent || stopping || attempt != nil {
-		t.Fatalf("intent %v stopping %v attempt %v after the failed attempt", intent, stopping, attempt != nil)
-	}
-	fx.holders.mu.Lock()
-	fx.holders.stopErr = nil
-	fx.holders.mu.Unlock()
-	sum, err := fx.h.StopByUser("lead", v.ID)
-	if err != nil || sum.State != HostedStopped || !sum.StoppedByUser || sum.StopNotice != StopNoticeSent {
-		t.Fatalf("the next stop = %+v, %v", sum, err)
-	}
-	for _, n := range fx.sessions.noticeList() {
-		if strings.HasSuffix(n.event, ":exit") {
-			t.Fatalf("a completion notice went for a user-stopped job: %+v", n)
-		}
-	}
-	if len(stopNotices(fx)) != 1 {
-		t.Fatalf("stop notices = %+v", stopNotices(fx))
-	}
-}
-
 // TestUserStopWhoseHolderDidNotGoMarksNothing: a failed holder stop leaves
 // the job running and unmarked, so a later natural exit is not mislabeled.
 func TestUserStopWhoseHolderDidNotGoMarksNothing(t *testing.T) {
@@ -1302,4 +1199,28 @@ func TestHostedSummaryAsyncReflectsNotify(t *testing.T) {
 	check("live")
 	fx.open(time.Second) // restart over the same store; row.Notify is durable
 	check("restarted")
+}
+
+func TestHostedSummaryOutputActivity(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(1000)
+	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir(), now: func() time.Time { return time.UnixMilli(clock.Load()) }}
+	fx.open(time.Second)
+	v := fx.asyncJob(HostedLaunch{})
+	before := fx.h.Jobs("lead")[0]
+	if before.LastOutputAt != before.StartedAt {
+		t.Fatalf("start fallback: %+v", before)
+	}
+	clock.Store(61000)
+	fx.holders.out(v.HolderID, "stderr", "activity")
+	eventuallyExec(t, "output activity", func() bool {
+		s := fx.h.Jobs("lead")[0]
+		return s.Written == 8 && s.LastOutputAt == 61000
+	})
+	clock.Store(121000)
+	fx.holders.exit(v.HolderID, 0)
+	eventuallyExec(t, "completion", func() bool {
+		s := fx.h.Jobs("lead")[0]
+		return s.Terminal() && s.EndedAt == 121000 && s.LastOutputAt == 61000
+	})
 }

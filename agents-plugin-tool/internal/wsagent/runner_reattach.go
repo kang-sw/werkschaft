@@ -66,6 +66,9 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			if c.requeueSteered() && !c.closed && !c.quitting {
+				c.signalInbox()
+			}
 			c.settleQuotaInFlightAfterReplay()
 			// No replay will fold the recovery file's evidence: fold it
 			// now (rows it showed running end unknown at its write time)
@@ -226,7 +229,7 @@ func (c *conv) replayDone(lost bool) {
 			}
 			c.settleTurn(status, c.replayTurnError, c.turnMark)
 		}
-		c.unsteer()
+		c.unsteer(true)
 		c.releaseHeld()
 	}
 	if lost {
@@ -274,6 +277,7 @@ func (c *conv) replayDone(lost bool) {
 		return
 	}
 	if !c.turn {
+		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
@@ -334,7 +338,7 @@ func (c *conv) probeWorkerRecovery() {
 				return
 			}
 			for _, text := range taken {
-				c.steerTaken(text)
+				c.steerTaken(text, false)
 			}
 			// The idle RPC state and saved messages replace acknowledgements
 			// lost from the bounded ring; unsteer clears any untaken queue.

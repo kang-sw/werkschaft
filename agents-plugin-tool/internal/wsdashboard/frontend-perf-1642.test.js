@@ -245,7 +245,7 @@ test('#2 overview filter avoids duplicate relayout and cards countTopics guards 
     galEl,
     cards: [],
     toolbar,
-    stateFilter: 'all',
+    opt: {}, stateFilter: 'all',
     filterValues,
     toolbarFit: { width: 0, actsWidth: 0, contentSig: '', probing: false, modes: ['', 'compact', 'dropdown', 'tight'] },
     stateUI: {

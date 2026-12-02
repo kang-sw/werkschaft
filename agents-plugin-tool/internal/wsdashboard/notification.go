@@ -44,7 +44,7 @@ func (d *Daemon) NotifySessionChange(stateDir string, body NudgeBody) (int, bool
 func (d *Daemon) invalidateInboxNames(replyID string) {
 	if d.dir != "" && ValidReplyID(replyID) {
 		inbox := wsinbox.Dir(SessionDir(d.dir, replyID))
-		wsinbox.InvalidateNames(inbox, wsinbox.DrainedDir(inbox))
+		wsinbox.InvalidateNames(inbox, wsinbox.DrainedDir(inbox), wsinbox.ClaimDir(inbox))
 		return
 	}
 	wsinbox.InvalidateNames()

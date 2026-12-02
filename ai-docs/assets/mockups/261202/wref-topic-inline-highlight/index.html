@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>&lt;ws:wref topic="..."/&gt; 인라인 하이라이트 리디자인 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <svg width="0" height="0" class="mk-svg-defs" aria-hidden="true">
+    <symbol id="i-wref-q" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6"/>
+      <path d="M6.2 6.1a1.9 1.9 0 0 1 3.6.7c0 1.1-1.3 1.3-1.8 2v.6"/>
+      <circle cx="8" cy="11.7" r=".55" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-wref-p" viewBox="0 0 16 16">
+      <rect x="2.3" y="2.5" width="11.4" height="11" rx="2"/>
+      <path d="M2.3 6.3h11.4M7.2 6.3v7.2"/>
+    </symbol>
+    <symbol id="i-wref-topic" viewBox="0 0 16 16">
+      <path d="M2.7 8.4V3.7a1 1 0 0 1 1-1h4.7l4.9 4.9-4.7 4.7-5.9-3.9z"/>
+      <circle cx="5.7" cy="5.7" r=".85" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-wref-e" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.8"/>
+      <path d="M8 4.6v3.6l2.3 1.4"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="3.1"/>
+      <path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16">
+      <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7z"/>
+    </symbol>
+    <symbol id="i-compare" viewBox="0 0 16 16">
+      <rect x="1.8" y="3" width="3.5" height="10" rx="1"/>
+      <rect x="6.25" y="3" width="3.5" height="10" rx="1"/>
+      <rect x="10.7" y="3" width="3.5" height="10" rx="1"/>
+    </symbol>
+    <symbol id="i-bot" viewBox="0 0 16 16">
+      <rect x="3" y="4.8" width="10" height="8" rx="2"/>
+      <path d="M8 2.2v2.6M6 8.6h.01M10 8.6h.01M6.2 10.9h3.6"/>
+    </symbol>
+    <symbol id="i-arrow-ne" viewBox="0 0 16 16">
+      <path d="M5 11L11 5M6.2 5H11v4.8"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 16 16">
+      <path d="M3.5 8.4l2.8 2.8 6.2-6.4"/>
+    </symbol>
+  </svg>
+
+  <div class="mk-shell">
+    <header class="mk-topbar">
+      <div class="mk-top-row">
+        <div class="mk-title-block">
+          <div class="mk-title-line">
+            <h1 class="mk-title">
+              <code>&lt;ws:wref topic="..."/&gt;</code> 인라인 하이라이트 리디자인
+            </h1>
+            <span class="mk-badge">display: inline · CJK 줄바꿈 대응</span>
+          </div>
+          <p class="mk-subtitle">
+            고정 폭 말줄임 칩(<code>inline-flex</code> + <code>ellipsis</code>)을 <code>display: inline</code> 텍스트 하이라이트로 전환해 문장 리듬과 좁은 테이블 셀 가독성을 동시에 확보합니다. <code>q</code>·<code>p</code> 짧은 숫자 칩은 기존 필 스타일을 유지합니다.
+          </p>
+        </div>
+
+        <button type="button" class="mk-theme-btn" id="themeToggle" aria-pressed="true" title="다크 / 라이트 테마 전환">
+          <svg class="i icon-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+          <svg class="i icon-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+          <span id="themeLabel">다크 테마</span>
+        </button>
+      </div>
+
+      <div class="mk-controls-row">
+        <div class="mk-seg" role="tablist" aria-label="인라인 하이라이트 디자인 선택">
+          <button type="button" class="mk-seg-btn" role="tab" data-variant="a" aria-selected="true">
+            <span class="mk-seg-key">A</span> 소프트 형광 하이라이트
+          </button>
+          <button type="button" class="mk-seg-btn" role="tab" data-variant="b" aria-selected="false">
+            <span class="mk-seg-key">B</span> 잔잔한 틴트 + 미세 밑줄
+          </button>
+          <button type="button" class="mk-seg-btn" role="tab" data-variant="c" aria-selected="false">
+            <span class="mk-seg-key">C</span> 형광펜 마커 하이라이트
+          </button>
+          <button type="button" class="mk-seg-btn" role="tab" data-variant="d" aria-selected="false">
+            <span class="mk-seg-key">D</span> 미니멀 틴트 + 호버 강조
+          </button>
+          <button type="button" class="mk-seg-btn is-compare" role="tab" data-variant="compare" aria-selected="false">
+            <svg class="i" aria-hidden="true"><use href="#i-compare"/></svg> 한눈에 비교 (A~D)
+          </button>
+        </div>
+
+        <div class="mk-tools-group">
+          <div class="mk-width-ctrl" title="컨테이너 폭을 실시간으로 조절해 줄바꿈과 테이블 셀 배치를 확인합니다.">
+            <span class="mk-ctrl-lbl">컨테이너 폭</span>
+            <input type="range" id="widthSlider" min="300" max="680" step="10" value="480" aria-label="미리보기 컨테이너 폭 조절 (300px~680px)">
+            <span class="mk-width-val" id="widthValue">480px</span>
+            <div class="mk-presets" aria-label="폭 프리셋">
+              <button type="button" class="mk-preset-btn" data-width="340">340</button>
+              <button type="button" class="mk-preset-btn is-active" data-width="480">480</button>
+              <button type="button" class="mk-preset-btn" data-width="640">640</button>
+            </div>
+          </div>
+
+          <button type="button" class="mk-before-toggle" id="beforeToggle" aria-pressed="true">
+            <span class="mk-switch-dot" aria-hidden="true"></span>
+            <span>Before(현재 칩) 비교</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="mk-variant-banner" id="variantBanner">
+        <span class="mk-vb-tag" id="vbTag">안 A</span>
+        <span class="mk-vb-desc" id="vbDesc"></span>
+        <code class="mk-vb-css" id="vbCss"></code>
+      </div>
+    </header>
+
+    <main class="mk-main" id="mkMain">
+      <!-- Rendered dynamically by app.js -->
+    </main>
+  </div>
+
+  <!-- Interactive hover summary card (previewing pairing with wref-hover-and-syntax) -->
+  <aside class="wref-pop" id="wrefPopover" role="dialog" aria-label="참조 대상 호버 요약" hidden>
+    <div class="wref-pop-head">
+      <span class="wref-pop-kind" id="popKind">토픽</span>
+      <code class="wref-pop-syntax" id="popSyntax">&lt;ws:wref topic="..."/&gt;</code>
+      <span class="wref-pop-status" id="popStatus">진행 중</span>
+    </div>
+    <div class="wref-pop-title" id="popTitle">대상 제목</div>
+    <div class="wref-pop-meta" id="popMeta" hidden>
+      <span class="wref-pop-meta-lbl" id="popMetaLbl">연결 패널</span>
+      <code id="popMetaVal">state</code>
+    </div>
+    <p class="wref-pop-summary" id="popSummary"></p>
+    <div class="wref-pop-foot">
+      <span class="wref-pop-anchor" id="popAnchor">#topic-...</span>
+      <span class="wref-pop-hint">클릭 시 대상 위치로 이동</span>
+    </div>
+  </aside>
+
+  <!-- Click feedback toast -->
+  <div class="mk-toast" id="mkToast" role="status" aria-live="polite" hidden>
+    <span class="mk-toast-dot" aria-hidden="true"></span>
+    <span id="mkToastText"></span>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

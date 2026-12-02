@@ -22,6 +22,9 @@
   //   opts.actions   [{ label, run }]: buttons under the text; a click
   //                  closes the toast, then runs that action
   //   opts.dismiss   label of a corner close button (its aria-label)
+  //   opts.onDismiss runs after that close button closes the toast (not on
+  //                  any other close)
+  //   opts.onClose   runs once on any close, before onDismiss or an action
   if (window.WsToast) return;
   var doc = document, MAX = 3, DURATION = { info: 4000, warn: 6000, notice: 8000, summary: 8000 };
   var box = null, live = []; // live: the shown toasts' close functions, oldest first
@@ -67,7 +70,7 @@
       x.className = "wst-x";
       x.setAttribute("aria-label", String(opts.dismiss));
       x.textContent = "\u00d7";
-      x.addEventListener("click", function () { close(); });
+      x.addEventListener("click", function () { close(); if (typeof opts.onDismiss === "function") opts.onDismiss(); });
       el.classList.add("wst-closable");
       el.appendChild(x);
     }
@@ -79,6 +82,7 @@
       clearTimeout(timer);
       live.splice(live.indexOf(close), 1);
       if (el.parentNode) el.parentNode.removeChild(el);
+      if (typeof opts.onClose === "function") opts.onClose();
     }
     function run() {
       if (opts.sticky) return;

@@ -37,6 +37,12 @@ type ChildKeyStore interface {
 	MintChild(root, parentKey string) (string, error)
 }
 
+// PlaybookChildKeyStore mints the launch credential with the eligible playbook role.
+type PlaybookChildKeyStore interface {
+	MintPlaybookChild(root, parentKey, role string) (string, PlaybookCredential, error)
+	EnsurePlaybookChild(root, key string, credential PlaybookCredential) error
+}
+
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
 // session (Profile.Lead); ws-mcp's key store implements it.
 type LeadKeyStore interface {
@@ -132,6 +138,10 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// ParentHarness reads an external CLI lead's harness from the daemon's
+	// in-memory session index. It must not read session files.
+	ParentHarness func(replyID string) string
+
 	// LoadProviderConfig refreshes the daemon's in-memory provider settings.
 	// It runs before session recovery and after a global configuration change.
 	LoadProviderConfig func(wsconfig.Options) error
@@ -142,6 +152,8 @@ type Options struct {
 	Dir      string
 	Backends map[string]BackendRegistration
 	Keys     KeyStore
+	// RenderAgentPlaybook handles token-forwarded requests in the daemon.
+	RenderAgentPlaybook AgentPlaybookRenderer
 	// Config is the base of each profile resolution; RepoRoot is replaced by
 	// the conversation's working root.
 	Config wsconfig.Options
@@ -173,6 +185,12 @@ type Options struct {
 	// daemon supplies the function; nil, or an error, leaves the prompt
 	// with the key sentence alone.
 	LeadManual func(backend, dir, key string) (string, error)
+	// WorkerNotes renders the "# Worker Notes" block appended to every
+	// non-lead agent.spawn child's instructions (composeInstructions),
+	// resolved against the child record's Root. Nil, or an empty return,
+	// appends nothing; an error is logged and degrades without failing the
+	// spawn.
+	WorkerNotes func(root string) (string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)
@@ -291,6 +309,11 @@ type Options struct {
 	// companion session or of a child spawned by a companion session (used to
 	// renew sliding lease/delegation deadlines). Must not block on the runner.
 	OnCompanionActivity func(role, replyID, wsKey string)
+	// OnCompanionFilesWritten runs only after a file-write tool batch completes.
+	// Callbacks must return without waiting for filesystem work.
+	OnCompanionFilesWritten func(role, replyID, wsKey string)
+	// CompanionStudioContext reads current model-only context from RAM.
+	CompanionStudioContext func(replyID string) string
 	// OnCompanionClose, when not nil, is called when a companion-role
 	// conversation closes or its backend process exits unexpectedly
 	// (reason: "close" or "crash"). Must not block on the runner.
@@ -377,7 +400,7 @@ type Options struct {
 	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
-	removeRetiredPiArchive func(string) error // archive removal fault in tests
+	removeRetiredPiArchive      func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
 }
@@ -415,14 +438,20 @@ type Runner struct {
 	fixedProfile *ResolvedProfile
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
 	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
-	supervisor     SupervisorWiring
-	supervisorDiff func(ctx context.Context, dir string) string
+	compactionSummary CompactionSummaryWiring
+	supervisor        SupervisorWiring
+	supervisorDiff    func(ctx context.Context, dir string) string
 
 	mu            sync.Mutex
 	convs         map[string]*conv
 	closed        map[string]Record
 	childrenIndex map[ParentRef]map[string]bool // mu; parent identity is immutable
 	pendingSpawns map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+
+	collectionMu      sync.Mutex
+	collections       map[string]*spawnCollection
+	collectionMembers map[string]*collectionMember
+	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map
@@ -549,7 +578,7 @@ type Runner struct {
 	// loopback base URL (SetEndpoint), tokens the capability tokens of
 	// the running processes by token, and tokenOf by conversation id.
 	endpoint string
-	tokens   map[string]string
+	tokens   map[string]workerToken
 	tokenOf  map[string]string
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.

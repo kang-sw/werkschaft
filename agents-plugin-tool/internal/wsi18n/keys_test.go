@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // The key sweep: every key a template, script, or Go call site names must be
@@ -31,7 +33,7 @@ var (
 
 // sourceRoots are the directories whose templates, scripts, and Go files the
 // sweep reads, relative to this package.
-var sourceRoots = []string{"../wsdashboard", "../wswhiteboard", "../mcp"}
+var sourceRoots = []string{"../wsdashboard", "../wswhiteboard", "../mcp", "../../frontend/src"}
 
 func usedKeys(t *testing.T) (keys, plural map[string]string) {
 	t.Helper()
@@ -50,6 +52,11 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 			case ".tmpl":
 				res = []*regexp.Regexp{tmplKey, tmplKeyNested}
 			case ".js":
+				res = []*regexp.Regexp{jsKey}
+			case ".ts":
+				if strings.HasSuffix(name, ".test.ts") {
+					return nil
+				}
 				res = []*regexp.Regexp{jsKey}
 			case ".json":
 				if name != "dashboard-settings-catalog.json" {
@@ -84,6 +91,14 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 		delete(keys, base)
 		keys[base+".one"] = path
 		keys[base+".other"] = path
+	}
+	// Role descriptions are addressed dynamically by the tier graph.
+	roles, err := wsrsrc.TierRoles(os.DirFS("../../../agents-plugin-wsflow/rsrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range roles {
+		keys["js.tiers.playbook."+role.Role+".description"] = "tier-routing role " + role.Role
 	}
 	return keys, plural
 }

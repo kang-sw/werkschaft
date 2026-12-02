@@ -1,68 +1,51 @@
 package wsrsrc
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
 
-// ---------------------------------------------------------------------------
-// agents-plugin/skills/manifest.json — independent parallel manifest
-// ---------------------------------------------------------------------------
-//
-// This is a separate, independent mechanism from the rsrc manifest: it hashes
-// the agents-plugin/skills/ tree (SKILL.md entry-skill files with no
-// kind:/delegates: frontmatter semantics, no harness overlays, no includes),
-// reusing the same GenerateManifest/WriteManifest primitives. It is not an
-// extension of the rsrc manifest schema and has no relationship to
-// wsrsrc.Validate, which assumes rsrc-specific per-playbook structure
-// (required <name>/<name>.md base file) that the skills tree does not follow.
-
 func skillsRootForTest() string {
-	return filepath.Join("..", "..", "..", "agents-plugin", "skills")
+	return filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills")
 }
 
-// TestSkillsManifestDriftIsVisible fails if agents-plugin/skills/manifest.json
-// is stale relative to the committed skills tree. This is the CI drift gate,
-// parallel to TestValidateRealTree for the rsrc tree.
-func TestSkillsManifestDriftIsVisible(t *testing.T) {
+// The retained source has curated skills without a tracked manifest. The
+// desktop stager synthesizes the same schema and normalized hashes in memory;
+// checking its actual output keeps that consumer contract covered without
+// regenerating a source artifact that the package deliberately does not ship.
+func TestStagedSkillsManifestMatchesCanonicalTree(t *testing.T) {
 	root := skillsRootForTest()
-
+	if _, err := os.Stat(filepath.Join(root, "manifest.json")); !os.IsNotExist(err) {
+		t.Fatalf("canonical skills must have no generated source manifest: %v", err)
+	}
 	want, err := GenerateManifest(root)
 	if err != nil {
-		t.Fatalf("GenerateManifest(%s): %v", root, err)
+		t.Fatal(err)
 	}
-
-	got, err := ReadManifest(root)
+	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Fatalf("ReadManifest(%s): %v", root, err)
+		t.Skip("python3 is required for the desktop staging contract")
 	}
-
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("agents-plugin/skills/manifest.json is stale; regenerate with:\n"+
-			"  cd agents-plugin-tool && WSRSRC_REGEN_SKILLS=1 go test ./internal/wsrsrc/... -run TestGenerateRealSkillsManifest -v\n"+
-			"got:  %+v\nwant: %+v", got, want)
-	}
-}
-
-// TestGenerateRealSkillsManifest regenerates agents-plugin/skills/manifest.json
-// from the current tree. Run with WSRSRC_REGEN_SKILLS=1 to update after editing
-// skill files. Uses a distinct env var from the rsrc regen test (WSRSRC_REGEN)
-// so a single flag never accidentally regenerates both manifests at once.
-//
-//	cd agents-plugin-tool && WSRSRC_REGEN_SKILLS=1 go test ./internal/wsrsrc/... -run TestGenerateRealSkillsManifest -v
-func TestGenerateRealSkillsManifest(t *testing.T) {
-	if os.Getenv("WSRSRC_REGEN_SKILLS") == "" {
-		t.Skip("set WSRSRC_REGEN_SKILLS=1 to regenerate agents-plugin/skills/manifest.json")
-	}
-	root := skillsRootForTest()
-	m, err := GenerateManifest(root)
+	cmd := exec.Command(python, "-c", `import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("stage_workflow", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+sys.stdout.buffer.write(module.package_files(pathlib.Path(sys.argv[2]))["skills/manifest.json"])
+`, filepath.Join("..", "..", "desktop", "scripts", "stage-workflow-package.py"), filepath.Dir(root))
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("GenerateManifest: %v", err)
+		t.Fatalf("desktop skills manifest: %v\n%s", err, output)
 	}
-	if err := WriteManifest(root, m); err != nil {
-		t.Fatalf("WriteManifest: %v", err)
+	var got Manifest
+	if err := json.Unmarshal(output, &got); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("regenerated %s/manifest.json with %d files", root, len(m.Files))
+	if len(want.Files) == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("staged skills manifest differs from canonical tree:\ngot %+v\nwant %+v", got, want)
+	}
 }

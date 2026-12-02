@@ -127,6 +127,19 @@ func dashboardCommand(args []string) {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)
 			}
 		},
+		onFilesWritten: func(role, replyID, wsKey string) {
+			if rt := companionRT.Load(); rt != nil {
+				rt.OnCompanionFilesWritten(role, replyID, wsKey)
+			}
+		},
+		studioContext: func(replyID string) string {
+			if rt := companionRT.Load(); rt != nil {
+				if d := rt.liveDaemon(); d != nil {
+					return d.CompanionStudioContext(replyID)
+				}
+			}
+			return ""
+		},
 		onActivity: func(role, replyID, wsKey string) {
 			if rt := companionRT.Load(); rt != nil {
 				rt.OnCompanionActivity(role, replyID, wsKey)
@@ -197,8 +210,19 @@ func dashboardCommand(args []string) {
 	} else {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
+	var host *proxyHost
+	parentHarness := func(replyID string) string {
+		if host != nil {
+			if d := host.live.Load(); d != nil && d.Index() != nil {
+				if parent, ok := d.Index().Session(replyID); ok {
+					return parent.Harness
+				}
+			}
+		}
+		return ""
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -210,9 +234,15 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:    poolBackends,
-		ScratchRoot: companionScratchRoot(dir, logw),
+		Backends:           poolBackends,
+		ResolveAccountSlot: agents.ResolveEphemeralAccountSlot,
+		ScratchRoot:        companionScratchRoot(dir, logw),
 	})
+	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
+		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
+	} else {
+		agents.SetCompactionSummary(wsagent.CompactionSummaryWiring{Pool: ephemeralPool, Stage: stage})
+	}
 	var closePoolOnce sync.Once
 	closePool := func() {
 		closePoolOnce.Do(func() {
@@ -224,20 +254,13 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host := &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
-		Pool:   ephemeralPool,
-		Policy: wsagent.ConfigSupervisorPolicy,
-		Stages: mcp.PackagedSupervisorStages,
-		ParentHarness: func(replyID string) string {
-			if d := host.live.Load(); d != nil && d.Index() != nil {
-				if parent, ok := d.Index().Session(replyID); ok {
-					return parent.Harness
-				}
-			}
-			return ""
-		},
+		Pool:          ephemeralPool,
+		Policy:        wsagent.ConfigSupervisorPolicy,
+		Stages:        mcp.PackagedSupervisorStages,
+		ParentHarness: parentHarness,
 	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
@@ -323,6 +346,7 @@ func dashboardCommand(args []string) {
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
+		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			hiredFn := d.RecordHired
@@ -413,6 +437,7 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionMessengerClosed(companion.OnMessengerClosed)
 	daemon.SetCompanionAgents(companion.AgentsReadback)
 	daemon.SetCompanionBrain(companion.BrainEndpoint)
+	daemon.SetCompanionStudioSession(companion.StudioSession)
 	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
 	daemon.SetCompanionPersonaChanged(companion.OnPersonaChanged)
 	companion.Start()
@@ -557,7 +582,101 @@ func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.Compa
 		},
 		Prompt:  req.Prompt,
 		Timeout: req.Timeout,
+		Attribution: wsagent.EphemeralAttribution{
+			Role:    req.Role,
+			Tier:    req.Tier,
+			Session: req.Session,
+		},
 	})
+}
+
+// ephemeralCallLogAdapter bridges *wsagent.EphemeralCallLog to wsdashboard's
+// EphemeralCallLogSource interface (wsdashboard cannot import wsagent).
+type ephemeralCallLogAdapter struct {
+	log *wsagent.EphemeralCallLog
+}
+
+func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallList {
+	src := a.log.List(session)
+	calls := make([]wsdashboard.EphemeralCallSummary, len(src.Calls))
+	for i, c := range src.Calls {
+		calls[i] = adaptEphemeralSummary(c)
+	}
+	return wsdashboard.EphemeralCallList{
+		Rev:           src.Rev,
+		Capacity:      src.Capacity,
+		OnCount:       src.OnCount,
+		ErrCount:      src.ErrCount,
+		TotalRecorded: src.TotalRecorded,
+		EvictedCount:  src.EvictedCount,
+		Calls:         calls,
+	}
+}
+
+func (a ephemeralCallLogAdapter) Get(id string) (wsdashboard.EphemeralCallDetail, bool) {
+	src, ok := a.log.Get(id)
+	if !ok {
+		return wsdashboard.EphemeralCallDetail{}, false
+	}
+	return wsdashboard.EphemeralCallDetail{
+		EphemeralCallSummary: adaptEphemeralSummary(src.EphemeralCallSummary),
+		SystemPrompt:         adaptEphemeralBody(src.SystemPrompt),
+		Prompt:               adaptEphemeralBody(src.Prompt),
+		Output:               adaptEphemeralBody(src.Output),
+		Error:                adaptEphemeralBody(src.Error),
+	}, true
+}
+
+func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wake <-chan struct{}) {
+	return a.log.Status()
+}
+
+func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {
+	var usage *wsdashboard.EphemeralCallUsage
+	if c.Usage != nil {
+		u := wsdashboard.EphemeralCallUsage{
+			Input:      c.Usage.Input,
+			Output:     c.Usage.Output,
+			CacheRead:  c.Usage.CacheRead,
+			CacheWrite: c.Usage.CacheWrite,
+		}
+		usage = &u
+	}
+	return wsdashboard.EphemeralCallSummary{
+		ID:        c.ID,
+		Seq:       c.Seq,
+		Status:    string(c.Status),
+		Role:      c.Role,
+		Tier:      c.Tier,
+		Session:   c.Session,
+		Harness:   c.Harness,
+		Model:     c.Model,
+		Effort:    c.Effort,
+		Mode:      c.Mode,
+		CreatedAt: c.CreatedAt,
+		StartedAt: c.StartedAt,
+		EndedAt:   c.EndedAt,
+		Usage:     usage,
+		ErrorCode: c.ErrorCode,
+		Flags: wsdashboard.EphemeralCallFlags{
+			Redacted:  c.Flags.Redacted,
+			Truncated: c.Flags.Truncated,
+			Rejected:  c.Flags.Rejected,
+		},
+	}
+}
+
+func adaptEphemeralBody(b *wsagent.EphemeralCallBody) *wsdashboard.EphemeralCallBody {
+	if b == nil {
+		return nil
+	}
+	cp := wsdashboard.EphemeralCallBody{
+		Text:          b.Text,
+		OriginalBytes: b.OriginalBytes,
+		Truncated:     b.Truncated,
+		Redactions:    b.Redactions,
+	}
+	return &cp
 }
 
 // lateFunc is a callback bound after the code that calls it is built; a
@@ -698,124 +817,6 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *
 	holders.AddSink(execLink)
 	return holders
 }
-
-// newAgentRunner is the daemon's agent runner: the registered backends,
-// ws-mcp's key store for conversation keys, and the plugin's Python launcher
-// for the ws-mcp it attaches to a conversation whose profile allows ws tools.
-// trackerChanged runs after a conversation's successful tracker write;
-// agyActivity runs after a hosted agy turn settles. labels resolves the
-// sender legend of the mail the runner delivers; nil shows none.
-func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store) *wsagent.Runner {
-	return newAgentRunnerWithHired(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, nil, holders, boards, labels, credentials, nil)
-}
-
-type companionRunnerHooks struct {
-	onTurnEnd  func(role, replyID, wsKey, status, errText string)
-	onActivity func(role, replyID, wsKey string)
-	onClose    func(role, replyID, wsKey, reason string)
-}
-
-func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
-}
-
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
-	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
-	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
-	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
-		modelWaitSeconds = 0
-	}
-	keys := mcp.NewAgentKeyStore(boards)
-	if piRuntime == nil {
-		piRuntime = wspiruntime.NewManager(wspiruntime.Options{})
-	}
-	backends := wsagent.WithPiRuntime(wsagent.BuiltinBackendRegistrations(), piRuntime)
-	var loadProviderConfig func(wsconfig.Options) error
-	if credentials != nil {
-		backends = wsagent.WithProviderCredentials(backends, credentials, credentialStatus(credentials))
-		loadProviderConfig = credentials.LoadLocalEndpoints
-	}
-	if onWerkUsage != nil {
-		backends = wsagent.WithWerkUsageReporter(backends, onWerkUsage)
-	}
-	mail := mcp.NewLeadMailbox(dir).WithLabels(labels)
-	var runner *wsagent.Runner
-	runner = wsagent.NewRunner(wsagent.Options{
-		LoadProviderConfig:         loadProviderConfig,
-		AccountSlots:               accountSlots,
-		PiRuntime:                  piRuntime,
-		Dir:                        dir,
-		DaemonVersion:              version,
-		AgyModelWaitTimeoutSeconds: &modelWaitSeconds,
-		AgyModelWaitRetries:        &modelWaitRetries,
-		Backends:                   backends,
-		Keys:                       keys,
-		// A lead session's process runs under a session holder with a lead
-		// key of its own.
-		Holders:  wsagent.ManagerHost{Manager: holders},
-		LeadKeys: keys,
-		// The daemon, not the session's own mailbox wait, delivers a lead
-		// session's mail, each submission with its sender legend.
-		Mail:       mail,
-		MailLegend: mail.Legend,
-		// A waiting child holds no loop: its record stays and a send or its
-		// mail rehydrates it (the idle-child I/O storm fix).
-		ParkIdleChildren: true,
-		WSMCP: func(root string) (wsagent.MCPCommand, error) {
-			return agentMCPCommand(root, version)
-		},
-		DaemonMCP: agentDaemonMCP,
-		// A hosted lead's launch appends its workflow manual to its prompt,
-		// and a lead without ws skills runs the package's lead playbooks as
-		// dashboard commands whose turn carries the playbook body.
-		LeadManual: func(backend, dir, key string) (string, error) {
-			return renderLeadManual(hostedRender(backends[backend], boards, runner), dir, key)
-		},
-		LeadSessionState: keys.RenderHostedSessionState,
-		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
-			return renderHostedRestoreBundle(hostedRender(backends[backend], boards, runner), dir, key, cause, children)
-		},
-		PlaybookCommands: hostedPlaybookCommands,
-		ExpandCommand: func(backend, dir, key, name string) (string, error) {
-			return renderLeadPlaybook(hostedRender(backends[backend], boards, runner), dir, key, name)
-		},
-		Log:                 logw,
-		TrackerChanged:      trackerChanged,
-		AgyActivity:         agyActivity,
-		QuotaResetAt:        quotaResetAt,
-		QuotaResetAtForSlot: quotaResetAtForSlot,
-		WhiteboardRevision:  boards.Revision,
-		OnHired:             onHired,
-		OnTokenUsage:        onTokenUsage,
-		OnCompanionTurnEnd:  companion.onTurnEnd,
-		OnCompanionActivity: companion.onActivity,
-		OnCompanionClose:    companion.onClose,
-		Report:              mcp.AgentTurnReporter(logw),
-		// A worker supervisor alert for an external lead is mail of its own,
-		// never a turn report.
-		SupervisorAlert: mcp.SupervisorAlertPoster(logw),
-		// A spawned child's turn report names the pooled worktrees it
-		// acquired and still holds, from memory when it holds none.
-		WorktreeNudge: mcp.ChildWorktreeNudge,
-		// agent.spawn routes role tiers through the packaged playbook
-		// roles' agent.tier_routing graph.
-		TierRoles: mcp.PackagedTierRoles,
-		// A message that cannot wake its sleeping agent stays queued; its
-		// sender hears why once.
-		WakeRefused:       mcp.AgentWakeRefused(logw),
-		WakeUndeliverable: mcp.AgentWakeUndeliverable(logw),
-		// A message for an agent whose worktree was released after it was
-		// bound there never reaches it; its sender hears why.
-		CheckoutReleased: mcp.AgentCheckoutReleased(logw),
-	})
-	return runner
-}
-
-// dashboardSpawner starts a detached daemon process with the given ws-mcp
-// arguments.
-type dashboardSpawner func(args []string) error
-
-type dashboardPreparer func(args []string) (func(bool) error, error)
 
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {
 	spawn := func(args []string) error {

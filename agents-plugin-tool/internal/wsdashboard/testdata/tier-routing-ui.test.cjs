@@ -1,12 +1,5 @@
 'use strict';
 
-// DOM-level checks for the Tier Routing editor (agent.tier_routing):
-// - Role per-size overrides show "Inherit default (*)" (never "Caller (no pointer)")
-// - Nodes whose * has no pointer show "Caller (no pointer)" and caller hints
-// - Builtin read-only view exposes "+ Group" + Global/Project jump affordances
-// - Creating custom Level 1 groups supports initial target ({} or <harness>.*)
-//   and keeps T0-compatible JSON while rejecting legacy tier spellings
-// - Level 2 roles attach to custom Level 1 groups cleanly via Inspector & DnD
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -88,7 +81,29 @@ function matchSelector(node, selector) {
 }
 
 function makeFakeDoc() {
+  let activeElement = null;
   function makeNode(tag) {
+    const setConnected = (node, connected) => {
+      if (!node || typeof node !== 'object') return;
+      node.isConnected = connected;
+      for (const child of node.children || []) setConnected(child, connected);
+    };
+    const detachChildren = () => {
+      for (const child of el.children) {
+        if (child.parentNode === el) child.parentNode = null;
+        setConnected(child, false);
+      }
+      el.children = [];
+    };
+    const add = (child, front = false) => {
+      if (!child) return;
+      if (typeof child === 'string') child = {tagName:'#TEXT', textContent:child, children:[], parentNode:el};
+      else if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(c => c !== child);
+      child.parentNode = el;
+      setConnected(child, el.isConnected);
+      if (front) el.children.unshift(child);
+      else el.children.push(child);
+    };
     const el = {
       tagName: tag.toUpperCase(),
       _className: '',
@@ -112,7 +127,7 @@ function makeFakeDoc() {
         return el.children.map(c => c.textContent).join('');
       },
       set textContent(v) {
-        el.children = [];
+        detachChildren();
         el._text = v === undefined || v === null ? '' : String(v);
       },
       get value() { return el._value; },
@@ -126,7 +141,7 @@ function makeFakeDoc() {
       remove() {
         if (el.parentNode) el.parentNode.children = el.parentNode.children.filter(c => c !== el);
         el.parentNode = null;
-        el.isConnected = false;
+        setConnected(el, false);
       },
       classList: {
         add(...cls) {
@@ -160,31 +175,17 @@ function makeFakeDoc() {
       removeAttribute(k) { delete el.attrs[k]; },
       hasAttribute(k) { return Object.prototype.hasOwnProperty.call(el.attrs, k); },
       append(...nodes) {
-        for (const child of nodes) {
-          if (child === null || child === undefined) continue;
-          if (typeof child === 'string') {
-            el.children.push({ tagName: '#TEXT', textContent: child, children: [], className: '', dataset: {}, attrs: {}, parentNode: el });
-          } else {
-            child.parentNode = el;
-            el.children.push(child);
-          }
-        }
+        nodes.forEach(child => add(child));
         if (el.tagName === 'SELECT' && !el._value) {
           const first = el.options[0];
           if (first) el._value = first.value;
         }
       },
       prepend(...nodes) {
-        for (let i = nodes.length - 1; i >= 0; i--) {
-          const child = nodes[i];
-          if (child) {
-            child.parentNode = el;
-            el.children.unshift(child);
-          }
-        }
+        for (let i = nodes.length - 1; i >= 0; i--) add(nodes[i], true);
       },
       replaceChildren(...nodes) {
-        el.children = [];
+        detachChildren();
         el._text = '';
         el.append(...nodes);
       },
@@ -227,13 +228,15 @@ function makeFakeDoc() {
         return out;
       },
       querySelector(selector) { return el.querySelectorAll(selector)[0] || null; },
-      focus() {}
+      focus() { activeElement = el; }
     };
     return el;
   }
   const doc = {
+    get activeElement() { return activeElement; },
     body: makeNode('body'),
     documentElement: makeNode('html'),
+    querySelector(selector) { return this.body.querySelector(selector); },
     createElement: makeNode,
     createElementNS: (_, tag) => makeNode(tag),
     listeners: {},
@@ -244,7 +247,7 @@ function makeFakeDoc() {
   return { doc, makeNode };
 }
 
-function buildView(routing, scope = 'global', callerHarness = 'claude') {
+function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness) {
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -280,7 +283,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     };
   }
   const bundles = Object.entries((routing && routing.bundles) || {}).map(([name, b]) => ({
-    name, harness: b.harness, model: b.model, effort: b.effort || '', inbound: [], route: { token: name, harness: b.harness, model: b.model }
+    name, ...b, inbound: [], route: { token: name, harness: b.harness, model: b.model }
   }));
 
   function resolve(name, size) {
@@ -299,6 +302,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
           token: name + ':' + size, size, resolved: curSize,
           harness: callerHarness, model: 'claude-sonnet', caller_fallthrough: true, hops
         };
+      }
+      if (ptr.startsWith('@')) {
+        const [target, sz] = ptr.split('.');
+        const next = sz === '*' ? curSize : sz, h = target === '@caller' ? callerHarness : leadHarness;
+        hops.push({from: cur + ':' + curSize, to: h + '.' + next, via: target});
+        return {token:name + ':' + size, size, resolved:next, harness:h, model:h + '-model', hops};
       }
       if (ptr.includes(':')) {
         const [to, sz] = ptr.split(':');
@@ -328,7 +337,10 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     for (const sel of ptrKeys) {
       const t = n.pointers[sel];
       if (!t) continue;
-      if (t.includes(':')) {
+      if (t.startsWith('@')) {
+        const [kind, sz] = t.split('.');
+        edges.push({selector:sel, target:t, kind, to:kind === '@caller' ? callerHarness : leadHarness, size:sz});
+      } else if (t.includes(':')) {
         const [to, sz] = t.split(':');
         edges.push({ selector: sel, target: t, kind: 'node', to, size: sz });
       } else if (t.includes('.')) {
@@ -359,6 +371,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     inherits: scope === 'project' && !(routing && Object.keys(routing).length),
     bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(s => ({ size: s, pointer: '', effective: '', route: { token: s, size: s, harness: callerHarness, caller_fallthrough: true } })) : undefined,
     harness: callerHarness,
+    lead_harness: leadHarness,
     harnesses: ['claude', 'codex', 'agy', 'werk'],
     sizes: ['small', 'medium', 'large', 'xlarge'],
     max_hops: 8,
@@ -370,12 +383,14 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, failScope } = {}) {
+async function mountEditor({ descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
   const requests = [];
   const previews = [];
+  const scopeRequests = [];
+  const leadRequests = [];
   const mutationObservers = [];
   const win = {
     wsT: trFrom(table),
@@ -409,20 +424,28 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
       if (url.startsWith('/api/config/tier-routing?')) {
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
+        scopeRequests.push(sc);
         if (sc === failScope) {
           assert.equal(sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'intent cleared before fetch');
           throw new Error('injected load failure');
         }
         const requested = u.searchParams.get('harness');
         requests.push(requested);
+        leadRequests.push(u.searchParams.get("lead_harness"));
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
-        return { ok: true, status: 200, json: async () => buildView(stored, sc, h) };
+        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h);
+        v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
+        if (sc === 'project' && !storedProject) {
+          v.stored = undefined;
+          v.inherits = true;
+        }
+        return { ok: true, status: 200, json: async () => v };
       }
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
         previews.push(body);
-        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude') };
+        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude') };
       }
       throw new Error('unexpected fetch: ' + url);
     }
@@ -446,12 +469,14 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,
-    openScope
+    openScope,
+    openTransfer
   });
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests,
+  return { card, win, doc, sessionStorage, previews, requests, scopeRequests, leadRequests,
+    replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
 
@@ -470,7 +495,6 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
       table,
       storedGlobal: { nodes: { review: { '*': 'codex.*' }, 'my-group': {} } }
     });
-    // Select role ticket-impl (default * -> implement:*)
     selectNode(card, 'ticket-impl');
     const excSel = card.querySelector('[data-exception="small"] select');
     const opts = excSel.options.map(o => ({ value: o.value, text: o.textContent }));
@@ -479,13 +503,11 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
     assert.equal(opts[0].text, wantFollow, `${label}: inherit option reads as ${wantFollow}`);
     assert.ok(!opts.some(o => o.text.includes(wantCaller)), `${label}: role per-size options never advertise Caller (no pointer)`);
 
-    // Level 1 groups optgroup uses localized "Level 1 groups" label and marks custom group
     const optgroups = card.querySelector('[data-tier-inspector] .prow optgroup');
     assert.equal(optgroups.label, table['js.settings.tier_routing.group.nodes']);
     const myGroupOpt = opts.find(o => o.value === 'node:my-group');
     assert.ok(myGroupOpt && myGroupOpt.text.includes(table['js.settings.tier_routing.kind.user']));
 
-    // Select custom group my-group ({} with no * pointer): genuinely falls through to Caller
     selectNode(card, 'my-group');
     const primaryOpts = card.querySelector('[data-tier-inspector] .prow select').options.map(o => ({ value: o.value, text: o.textContent }));
     assert.ok(primaryOpts.some(o => o.value === 'none:' && o.text.includes(wantCaller)), `${label}: primary * slot keeps Caller (no pointer)`);
@@ -495,6 +517,23 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
     assert.equal(groupExcOpts[0].text, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
     assert.ok(card.querySelector('.tr-caller-hint'), `${label}: caller hint renders when * has no pointer`);
   }
+});
+
+test('toolbar cache preserves unchanged buttons and restores focused replacements', async () => {
+  const { card, doc } = await mountEditor();
+  const caller = card.querySelector('[data-tier-caller="claude"]');
+  caller.focus();
+  caller.click();
+  await tick();
+  assert.equal(card.querySelector('[data-tier-caller="claude"]'), caller);
+
+  const old = card.querySelector('[data-tier-lead="codex"]');
+  old.focus();
+  old.click();
+  await tick();
+  const replacement = card.querySelector('[data-tier-lead="codex"]');
+  assert.notEqual(replacement, old);
+  assert.equal(doc.activeElement, replacement);
 });
 
 test('adding a * pointer to a custom Level 1 group switches its per-size label to Inherit default (*)', async () => {
@@ -542,7 +581,6 @@ test('Builtin read-only view exposes + Group and Global/Project switches and ope
   const savedSeed = ro.sessionStorage.dump();
   assert.equal(savedSeed['ws.settings.tierNewGroup'], 'global');
 
-  // Now mount the destination Global editor with that sessionStorage key
   const dest = await mountEditor({ scope: 'global', editable: true, sessionStorageSeed: savedSeed });
   assert.ok(dest.card.querySelector('.grp-form input'), '+ Group form opens automatically after jumping from Builtin');
   assert.equal(dest.sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'pending flag is consumed once');
@@ -619,7 +657,6 @@ test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.na
 test('custom Level 1 group creation supports Caller {} and harness targets, rejects legacy tier names, and lets Level 2 roles attach with T0 JSON', async () => {
   const { card, previews } = await mountEditor({ scope: 'global', editable: true });
 
-  // Open + Group form
   card.querySelector('.tr-add-group').click();
   const form = card.querySelector('.grp-form');
   const input = form.querySelector('input');
@@ -628,13 +665,11 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   assert.equal(targetSel.value, '');
   assert.match(hint.textContent, /Saves \{\}/);
 
-  // Reserved legacy tier spelling is rejected inline
   input.value = 'small';
   form.dispatchEvent({ type: 'submit', bubbles: true });
   assert.match(form.querySelector('.grp-err').textContent, /reserved tier size name/);
   assert.equal(previews.length, 0);
 
-  // Create Caller-passthrough custom group {}
   input.value = 'l1-caller';
   form.dispatchEvent({ type: 'submit', bubbles: true });
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -645,7 +680,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   assert.equal(callerNodeCard.querySelector('.tag.mine').textContent, 'custom group');
   assert.equal(callerNodeCard.querySelector('.tag.caller-pill').textContent, '→ Caller');
 
-  // Create harness-pointed custom group codex.*
   card.querySelector('.tr-add-group').click();
   const form2 = card.querySelector('.grp-form');
   form2.querySelector('input').value = 'l1-codex';
@@ -660,7 +694,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   });
   assert.equal(card.querySelector('[data-node="l1-codex"] .tag.caller-pill'), null, 'pointed group omits caller pill');
 
-  // Attach Level 2 role ticket-impl to l1-caller:* via Inspector dropdown
   selectNode(card, 'ticket-impl');
   const rolePrimary = card.querySelector('[data-tier-inspector] .prow select');
   rolePrimary.value = 'node:l1-caller';
@@ -675,7 +708,6 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
       'ticket-impl': { '*': 'l1-caller:*' }
     }
   });
-  // Verify strict T0: no caller.* and no empty string targets anywhere
   const serialized = JSON.stringify(savedDraft);
   assert.ok(!serialized.includes('caller.'), 'no non-T0 caller.* target');
   assert.ok(!serialized.includes('""'), 'no non-T0 empty string target');
@@ -746,6 +778,27 @@ test('node hover patches classes without rebuilding cards or measuring layout', 
   assert.equal(card.querySelector('[data-node="implement"]'), group);
 });
 
+test('Project pointers can pin a Global bundle without copying its definition', async () => {
+  const { card, previews } = await mountEditor({
+    scope: 'project',
+    storedGlobal: { bundles: { 'cost-saver': { slots: { small: { harness: 'claude', model: 'haiku' } } } } }
+  });
+  const matrix = card.querySelector('[data-bundle-matrix="global"]');
+  assert.ok(matrix.textContent.includes('Read-only'));
+  assert.equal(matrix.querySelectorAll('.bm-cell.is-sink').length, 3);
+  assert.ok(card.querySelector('[data-id="h:pi-rpc"]'));
+  selectNode(card, 'review');
+  const [target, size] = card.querySelectorAll('[data-tier-inspector] .prow select');
+  target.value = 'bundle:cost-saver';
+  target.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(size.disabled, false);
+  assert.equal(previews.at(-1).value.nodes.review['*'], 'cost-saver:*');
+  assert.equal(previews.at(-1).value.bundles, undefined);
+  size.value = 'large';
+  size.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(previews.at(-1).value.nodes.review['*'], 'cost-saver:large');
+});
+
 for (const sessionHarness of ['claude', 'codex', 'agy', 'werk', 'pi-rpc', '']) {
   test('session caller priority and manual persistence: ' + sessionHarness, async () => {
     const callerState = {};
@@ -791,13 +844,13 @@ for (const width of [1440, 800]) {
       assert.equal(card.querySelector('.has-insp'), null, 'no reserved inspector column');
       assert.equal(card.querySelector('.tool-bar .grp-form'), null, 'creation never uses inline toolbar');
       assert.equal(doc.listeners.pointerdown.length, 1);
-      assert.equal(win.listeners.resize.length, 1);
-      assert.equal(win.listeners.scroll.length, 1);
+      assert.equal(win.listeners.resize.length, 2);
+      assert.equal(win.listeners.scroll.length, 2);
       pop.querySelector('.close').click();
       assert.equal(card.querySelector('[data-tier-inspector]'), null);
       assert.equal(doc.listeners.pointerdown.length, 0);
-      assert.equal(win.listeners.resize.length, 0);
-      assert.equal(win.listeners.scroll.length, 0);
+      assert.equal(win.listeners.resize.length, 1);
+      assert.equal(win.listeners.scroll.length, 1);
     }
   });
 }
@@ -894,4 +947,246 @@ test('supervisor roles use localized stage titles with stable inspectable slugs'
       assert.ok(primary.options.some(o => o.value === 'none:'), name + ' can return to Caller');
     }
   }
+});
+
+test('transfer shortcut opens shared Export dialog with routing and fixed tiers', async () => {
+  const opened = [];
+  const {card} = await mountEditor({openTransfer: (...args) => opened.push(args)});
+  const shortcut = card.querySelector('[data-tier-transfer]');
+  assert.ok(shortcut);
+  shortcut.click();
+  assert.equal(opened[0][0], 'export');
+  assert.deepEqual(Array.from(opened[0][1]), ['tier_routing', 'fixed_tiers']);
+  assert.equal(opened[0][2], shortcut);
+});
+
+test('transfer refresh rereads both graph scopes and preserves dirty edits with a conflict', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  f.card.querySelector('[data-tier-lead="codex"]').click();
+  await new Promise(r => setImmediate(r));
+  const baseline = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), false);
+  assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
+  selectNode(f.card, 'review');
+  const primary = f.card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'lead:@lead';
+  primary.dispatchEvent({type: 'change', bubbles: true});
+  await new Promise(r => setImmediate(r));
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  const count = f.scopeRequests.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), true);
+  assert.deepEqual(f.scopeRequests.slice(count).sort(), ['global', 'project']);
+  assert.equal(f.previews.at(-1).value.nodes.review['*'], '@lead.*', 'local draft survives imported stored graph');
+  assert.equal(f.previews.at(-1).lead_harness, 'codex');
+  assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
+});
+
+test('transfer refresh preserves unfinished inspector input before it becomes a graph edit', async () => {
+  const f = await mountEditor();
+  f.card.querySelector('.tr-add-group').click();
+  const name = f.card.querySelector('[data-tier-inspector] input');
+  assert.ok(name);
+  name.value = 'unfinished-group';
+  f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
+  assert.equal(await f.card.wsRefreshAfterTransfer(true), true);
+  assert.equal(f.card.querySelector('[data-tier-inspector] input'), name);
+  assert.equal(name.value, 'unfinished-group');
+  assert.deepEqual(f.scopeRequests.slice(-2).sort(), ['global', 'project']);
+});
+
+test('transfer controls and dialog preserve the inspector and own their keyboard events', async () => {
+  const {card, doc, win} = await mountEditor({openTransfer() {}});
+  card.querySelector('.tr-add-group').click();
+  const pop = card.querySelector('[data-tier-inspector]');
+  const input = pop.querySelector('input');
+  input.value = 'unfinished-draft';
+  const toolbar = card.querySelector('[data-tier-transfer]');
+  const header = doc.createElement('button');
+  header.dataset.settingsTransfer = 'import';
+  doc.body.append(header);
+  const dialog = doc.createElement('dialog');
+  dialog.className = 'settings-transfer';
+  dialog.setAttribute("open", "");
+  const control = doc.createElement('button');
+  dialog.append(control);
+  doc.body.append(dialog);
+  for (const target of [toolbar, header, control]) {
+    doc.dispatchEvent({type: 'pointerdown', target});
+    assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+    assert.equal(input.value, 'unfinished-draft');
+  }
+  let intercepted = false;
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: control,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  win.dispatchEvent({type: 'keydown', key: 'Escape', target: doc.body,
+    preventDefault() { intercepted = true; }, stopPropagation() { intercepted = true; }});
+  assert.equal(intercepted, false, 'native transfer dialog receives Escape even when disabling Apply moved focus to body');
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+});
+
+const tick = () => new Promise(r => setImmediate(r));
+test('all node kinds and exception controls offer explicit caller/lead, keep sizes, and show bare hint', async () => {
+  for (const name of ['review', 'ticket-impl', 'caller', 'lead']) {
+    const {card, previews} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
+    selectNode(card, name);
+    for (const row of card.querySelectorAll('[data-tier-inspector] .prow')) {
+      const [target, size] = row.querySelectorAll('select');
+      for (const kind of ['caller','lead']) {
+        assert.ok(target.options.some(o => o.value === kind + ':@' + kind));
+      }
+      assert.deepEqual(size.options.map(o => o.value), ['*','small','medium','large','xlarge']);
+    }
+    assert.match(card.querySelector('.tr-explicit-hint').textContent, /skip project bare/);
+    const target = card.querySelector('[data-tier-inspector] .prow select');
+    target.value = 'lead:@lead';
+    target.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name]['*'], '@lead.*');
+    const size = card.querySelectorAll('[data-tier-inspector] .prow select')[1];
+    size.value = 'large';
+    size.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name]['*'], '@lead.large');
+    const exc = card.querySelector('[data-exception="small"] select');
+    exc.value = 'caller:@caller';
+    exc.dispatchEvent({type:'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes[name].small, '@caller.*');
+    assert.match(card.querySelector('[data-node="' + name + '"] .ovs').textContent, /@caller/);
+  }
+});
+test('root-lead simulator sends GET and dirty POST with distinct harness and draws independent terminals/traces', async () => {
+  const {card, win, previews, leadRequests} = await mountEditor({storedGlobal:{nodes:{
+    caller:{'*':'@caller.*'},lead:{'*':'@lead.large'}, review:{}
+  }}});
+  card.querySelector('[data-tier-lead="codex"]').click();
+  await tick();
+  assert.equal(leadRequests.at(-1), 'codex');
+  assert.equal(card.querySelector('[data-id="@lead"] .tsub').textContent, 'codex.*');
+  assert.equal(card.querySelector('[data-id="@caller"] .tsub').textContent, 'claude.*');
+  assert.equal(win.localStorage.getItem('ws.settings.tierLead'), 'codex');
+  selectNode(card, 'lead');
+  assert.ok(card.querySelector('[data-via="@lead"]').textContent.includes('codex.large'));
+  assert.ok(card.querySelector('.wire.explicit-lead'));
+  const target = card.querySelector('[data-tier-inspector] .prow select');
+  target.value = 'caller:@caller';
+  target.dispatchEvent({type:'change'});
+  await tick();
+  assert.equal(previews.at(-1).lead_harness, 'codex');
+  assert.equal(previews.at(-1).harness, 'claude');
+  assert.equal(previews.at(-1).value.nodes.caller['*'], '@caller.*');
+  assert.ok(Object.hasOwn(previews.at(-1).value.nodes, 'lead'));
+});
+test('bare controls offer both dynamic targets at every size and explain clearing', async () => {
+  const {card,previews} = await mountEditor({scope:'project'});
+  for (const row of card.querySelectorAll('[data-bare]')) {
+    for (const kind of ['caller','lead']) for (const size of ['*','small','medium','large','xlarge']) {
+      assert.ok(row.querySelector('select').options.some(o => o.value === '@' + kind + '.' + size));
+    }
+  }
+  assert.match(card.querySelector('.bare .tr-explicit-hint').textContent, /Clearing/);
+  const select = card.querySelector('[data-bare="large"] select');
+  select.value = '@lead.small';
+  select.dispatchEvent({type:'change'});
+  await tick();
+  assert.equal(previews.at(-1).value.bare.large, '@lead.small');
+});
+test('caller/lead names remain valid for groups and bundles while sigil names are refused', async () => {
+  for (const name of ['caller','lead']) {
+    const {card,previews} = await mountEditor();
+    card.querySelector('.tr-add-group').click();
+    const form = card.querySelector('.grp-form');
+    form.querySelector('input').value = '@' + name;
+    form.dispatchEvent({type:'submit'});
+    assert.equal(previews.length, 0);
+    form.querySelector('input').value = name;
+    form.dispatchEvent({type:'submit'});
+    await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(previews.at(-1).value.nodes[name])), {});
+    const bundles = await mountEditor({storedGlobal:{bundles:{[name]:{harness:'claude',model:'opus'}}}});
+    bundles.card.querySelector('[data-bundle="' + name + '"]').click();
+    assert.equal(bundles.card.querySelector('[data-tier-inspector] input').value, name);
+  }
+});
+
+test('playbook help localizes shared hover and inspector text, positions once and suppresses ports/click/drag', async () => {
+  const key = 'js.tiers.playbook.ticket-impl.description';
+  const {card, win, doc} = await mountEditor({descriptions: {'ticket-impl': 'English fallback'},
+    table: {...enTable, [key]: 'Localized description'}});
+  let role = card.querySelector('[data-node="ticket-impl"]');
+  const tip = card.querySelector('.playbook-tip');
+  let reads = 0;
+  role.getBoundingClientRect = () => { reads++; return {left: 40, top: 100, bottom: 140}; };
+  tip.getBoundingClientRect = () => { reads++; return {height: 60}; };
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false);
+  assert.match(tip.textContent, /ticket-impl/);
+  assert.equal(tip.querySelector('.sz').textContent, 'L');
+  assert.equal(tip.querySelector('p').textContent, 'Localized description');
+  assert.equal(tip.style.left, '48px');
+  assert.equal(tip.style.top, '148px');
+  role.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.equal(reads, 2, 'repeat hover neither rebuilds nor measures');
+  role.querySelector('[data-port]').dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'direct transition to port hides immediately');
+  win.innerHeight = 180;
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.style.top, '32px', 'flips above near viewport bottom');
+  role.dispatchEvent({type: 'pointerdown', button: 0, clientX: 50, clientY: 110, bubbles: true});
+  assert.equal(tip.hidden, true);
+  doc.elementFromPoint = () => null;
+  win.dispatchEvent({type: 'pointermove', clientX: 70, clientY: 130, target: role, preventDefault() {}});
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'drag suppresses re-entry');
+  win.dispatchEvent({type: 'pointercancel'});
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  role.click();
+  assert.equal(tip.hidden, true);
+  role.dispatchEvent({type: 'keydown', key: 'Enter', bubbles: true});
+  const panel = card.querySelector('aside.insp');
+  assert.equal(panel.children[1].className, 'playbook-description', 'directly after inspector header');
+  assert.equal(panel.children[1].textContent, 'Localized description');
+  card.querySelector('[data-node="implement"]').dispatchEvent({type: 'keydown', key: 'Enter', bubbles: true});
+  assert.equal(card.querySelector('.playbook-description'), null, 'group has no playbook block');
+});
+
+test('optional playbook descriptions fall back safely and render text literally', async () => {
+  for (const description of [undefined, '', '   ', 42, '<b>English fallback</b>']) {
+    const {card, win, doc} = await mountEditor({editable: false, descriptions: {'ticket-impl': description},
+      table: {}});
+    const role = card.querySelector('[data-node="ticket-impl"]');
+    role.dispatchEvent({type: 'mouseover', bubbles: true});
+    const tip = card.querySelector('.playbook-tip');
+    const valid = typeof description === 'string' && !!description.trim();
+    assert.equal(tip.hidden, !valid);
+    if (valid) assert.equal(tip.querySelector('p').textContent, description);
+    role.click();
+    assert.equal(card.querySelector('.playbook-description')?.textContent, valid ? description : undefined);
+    win.dispatchEvent({type: 'pagehide'});
+  }
+});
+
+test('click dismissal survives boundary events through empty graph until physical pointer departure', async () => {
+  const {card, win} = await mountEditor({editable: false, descriptions: {'ticket-impl': 'Description'}});
+  const original = card.querySelector('[data-node="ticket-impl"]');
+  const tip = card.querySelector('.playbook-tip');
+  original.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false);
+  original.click();
+  const replacement = card.querySelector('[data-node="ticket-impl"]');
+  assert.notEqual(replacement, original);
+  const body = card.querySelector('.body');
+  body.dispatchEvent({type: 'mouseleave'});
+  for (const target of [body, replacement]) for (const type of ['pointerover', 'mouseover']) {
+    target.dispatchEvent({type, bubbles: true});
+    assert.equal(tip.hidden, true, 'redraw boundary events must not clear dismissal');
+  }
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 0, clientY: 0});
+  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'unchanged pointer coordinates preserve dismissal');
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 10, clientY: 10});
+  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false, 'physical departure then re-entry restores help');
+  win.dispatchEvent({type: 'pagehide'});
+  assert.equal(win.listeners.pointermove.length, 0, 'global movement listener is disposed');
 });

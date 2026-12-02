@@ -232,7 +232,7 @@ func BuildCheckpoint(in CheckpointInput) string {
 			break
 		}
 	}
-	if in.Lead || hasProse {
+	if hasProse {
 		fmt.Fprintf(&out, "\n<%s>\n## %s\n", proseTag, proseHeading)
 		for i, field := range ProseFields() {
 			body := ""
@@ -240,10 +240,9 @@ func BuildCheckpoint(in CheckpointInput) string {
 				body = strings.TrimSpace(in.Prose[i])
 			}
 			if body == "" {
-				body = "(none)"
-			} else {
-				body = EscapeFramingCloseTags(body)
+				continue
 			}
+			body = EscapeFramingCloseTags(Scrub(body, in.Secrets...))
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)

@@ -172,14 +172,31 @@ func TestCompanionRigStudioBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
-	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
-		SchemaVersion: 1,
-		Adapter:       "pi",
-		UpdatedAt:     time.Now().UnixMilli(),
-		HeartbeatMs:   30000,
-		Lead:          wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
-	})
+	for _, replyID := range []string{"livesession", "studiovrm0"} {
+		if replyID != "livesession" {
+			register(t, f.dir, replyID, f.project, time.Now())
+			f.src.setPage(replyID, PageContent{Seq: 1})
+		}
+		if err := os.MkdirAll(filepath.Join(f.dir, "sessions", replyID), 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeSnapshot(t, f.dir, replyID, &wslive.Snapshot{
+			SchemaVersion: 1,
+			Adapter:       "pi",
+			UpdatedAt:     time.Now().UnixMilli(),
+			HeartbeatMs:   30000,
+			Lead:          wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		})
+	}
 	f.d.Index().Refresh()
+	waitFor(t, "Studio VRM0 session registration", func() bool { _, ok := f.d.Index().Session("studiovrm0"); return ok })
+	f.d.SetCompanionStudioSession(func(packID, _ string) (CompanionStudioSession, error) {
+		replyID := "livesession"
+		if packID == vrm0ID {
+			replyID = "studiovrm0"
+		}
+		return CompanionStudioSession{ReplyID: replyID, SessionKey: "legacy-browser-" + packID}, nil
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

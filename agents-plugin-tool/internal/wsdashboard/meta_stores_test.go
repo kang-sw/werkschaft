@@ -359,13 +359,13 @@ func TestMetaStoresLabelsAckHiringAndDeleteSession(t *testing.T) {
 		t.Fatalf("InterruptedAt = %d, want %d", gotAck.InterruptedAt, tInt.UnixMilli())
 	}
 	// Stale CAS read must not overwrite.
-	d.commitAnswerCheck(sess, sessDir, inbox, ackCheckRecord{Through: 0, InterruptedAt: 0}, tInt.Add(time.Minute).UnixMilli(), nil)
+	d.commitAnswerCheck(sess, sessDir, inbox, ackCheckRecord{Through: 0, InterruptedAt: 0}, tInt.Add(time.Minute).UnixMilli(), nil, QueuedInboxState{})
 	if afterStale := d.readAckCheck(rid, sessDir); afterStale.Through != 0 {
 		t.Fatalf("stale CAS unexpectedly wrote Through=%d", afterStale.Through)
 	}
 	// Matching CAS read updates Through.
 	wantThrough := tInt.Add(2 * time.Minute).UnixMilli()
-	d.commitAnswerCheck(sess, sessDir, inbox, gotAck, wantThrough, nil)
+	d.commitAnswerCheck(sess, sessDir, inbox, gotAck, wantThrough, nil, QueuedInboxState{})
 	if afterCAS := d.readAckCheck(rid, sessDir); afterCAS.Through != wantThrough {
 		t.Fatalf("CAS Through = %d, want %d", afterCAS.Through, wantThrough)
 	}

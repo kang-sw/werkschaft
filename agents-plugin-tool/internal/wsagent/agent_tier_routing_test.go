@@ -249,7 +249,7 @@ func TestAgentTiersRoutingSection(t *testing.T) {
 	// An invalid graph is reported, not fatal to the listing.
 	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"nosuch:*"}}}`)
 	got, err = h.runner.AgentTiers(h.leadCaller())
-	if err != nil || got.Routing == nil || !strings.Contains(got.Routing.Error, `unknown node "nosuch"`) || len(got.Native) == 0 {
+	if err != nil || got.Routing == nil || !strings.Contains(got.Routing.Error, `unknown node or bundle "nosuch"`) || len(got.Native) == 0 {
 		t.Fatalf("invalid graph listing = %+v, %v", got, err)
 	}
 }
@@ -332,7 +332,7 @@ func TestRoleTierAgainstThePreFeatureResolver(t *testing.T) {
 // ws package declares in its playbook frontmatter.
 func shippedRoutingHarness(t *testing.T) (*harness, []wsrsrc.PlaybookTierRole) {
 	t.Helper()
-	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin", "rsrc")))
+	declared, err := wsrsrc.TierRoles(os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")))
 	if err != nil || len(declared) == 0 {
 		t.Fatalf("shipped tier roles = %v, %v", declared, err)
 	}

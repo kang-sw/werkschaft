@@ -101,7 +101,7 @@ func TestWorkflowPreferSubagentResetRestoresBuiltin(t *testing.T) {
 
 func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 	useLeadProfile(t)
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 	t.Setenv("WS_SKILLS_ROOT", filepath.Join(t.TempDir(), "missing-skills"))
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
@@ -170,7 +170,7 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 
 func TestWorkflowPreferSubagentWorkflowManualClaudeGetsInvocationHint(t *testing.T) {
 	useLeadProfile(t)
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	useResourceFixture(t, rsrcRoot)
 	t.Setenv("WS_SKILLS_ROOT", filepath.Join(t.TempDir(), "missing-skills"))
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))

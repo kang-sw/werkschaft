@@ -8,7 +8,7 @@ import (
 
 // Exercise harness composition and the render-time wait-command variable.
 func TestLeadUseMailboxArmTheWaitHarnessComposition(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	root := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	for _, harness := range []string{"", "claude", "codex", "pi"} {
 		t.Run("harness="+harness, func(t *testing.T) {
 			pb, err := Load(root, "lead-use-mailbox", harness, "", nil)

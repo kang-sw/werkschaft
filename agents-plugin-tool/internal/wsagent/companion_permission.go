@@ -18,8 +18,9 @@ import (
 // internal/mcp names CompanionRoleBody / CompanionRoleWork; wsagent does not
 // import that package).
 const (
-	companionRoleBody = "companion-body"
-	companionRoleWork = "companion-work"
+	companionRoleBody      = "companion-body"
+	companionRoleWork      = "companion-work"
+	companionRoleRigStudio = "rig-studio"
 )
 
 // companionReadOnlyKinds are the harness-reported tool categories (ACP
@@ -68,6 +69,8 @@ func companionApprovalAllows(rec Record, a ApprovalRequest) bool {
 		return false
 	}
 	switch rec.CompanionRole {
+	case companionRoleRigStudio:
+		return rigStudioApprovalAllows(rec, a)
 	case companionRoleBody:
 		return isWSMCPTool(a.Tool) || slices.Contains(companionReadOnlyKinds, strings.ToLower(strings.TrimSpace(a.Kind)))
 	case companionRoleWork:

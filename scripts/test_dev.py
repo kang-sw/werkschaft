@@ -31,6 +31,19 @@ class SeedPackageTest(unittest.TestCase):
         self.built.write_bytes(b"binary")
         self.launcher.write_runtime_metadata(self.built, {"version": "1.2.9-dev", "source_commit": "dev"})
 
+    def test_checkout_launcher_contract_and_seeding_use_only_wsflow(self):
+        package = dev.REPO / "agents-plugin-wsflow"
+        self.assertEqual(dev.LAUNCHER, package / "bin/ws-mcp-launcher.py")
+        self.assertEqual(dev.RUNTIME_CONTRACT, package / "runtime.json")
+        self.assertEqual(dev.DAEMON_PACKAGE, package)
+        self.assertEqual(Path(self.launcher.__file__), dev.LAUNCHER)
+        with mock.patch.object(dev, "REPO", self.root), \
+             mock.patch.object(dev, "seed_package", return_value="seeded") as seed, \
+             mock.patch("builtins.print"):
+            dev.seed_packages(self.launcher, self.built)
+        seed.assert_called_once_with(self.launcher, self.root / "agents-plugin-wsflow", self.built)
+        self.assertFalse((self.root / "agents-plugin").exists())
+
     def write_marker(self):
         (self.plugin / ".local-devenv-runtime").write_text(json.dumps({
             "schema_version": 1,

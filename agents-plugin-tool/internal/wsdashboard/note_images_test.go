@@ -12,6 +12,7 @@ import (
 // and one topic note; and the page's board input listener, which a note's
 // input event runs (syncChips, then syncMarkers and followImgs).
 const noteImagesDOM = `
+var window = { WsTextFile: require(require("node:path").resolve("../../frontend/src/textfile.ts")) };
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function El(tag, cls) {

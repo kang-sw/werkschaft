@@ -44,6 +44,24 @@
   // never uses a claimed entry/topic locator to attribute a selection.
   function post(m) { m.docKey = docKey; window.parent.postMessage(m, "*"); }
 
+  function refPreview(ev) {
+    var ref = ev.target && ev.target.closest && ev.target.closest("a.wbref[data-wb-nav]");
+    if (!ref) return;
+    var rect = ref.getBoundingClientRect();
+    post({ wbDoc: "ref-preview", target: ref.getAttribute("data-wb-nav"),
+      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } });
+  }
+  function refHide(ev) {
+    var ref = ev.target && ev.target.closest && ev.target.closest("a.wbref[data-wb-nav]");
+    if (ref && !(ev.relatedTarget && ref.contains(ev.relatedTarget))) post({ wbDoc: "ref-hide", target: ref.getAttribute("data-wb-nav") });
+  }
+  d.addEventListener("mouseover", refPreview);
+  d.addEventListener("mouseout", refHide);
+  d.addEventListener("focusin", refPreview);
+  d.addEventListener("focusout", refHide);
+  d.addEventListener("pointerleave", function () { post({ wbDoc: "ref-hide" }); });
+  d.addEventListener("keydown", function (ev) { if (ev.key === "Escape") post({ wbDoc: "ref-hide" }); });
+
   var last = -1;
   function size() {
     var h = Math.ceil(body.getBoundingClientRect().height);
@@ -230,8 +248,14 @@
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
     if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
-    else if (e.data.wbDoc === "size") { last = -1; size(); askRelays(); }
-    else if (e.data.wbDoc === "theme") theme(e.data.theme);
+    else if (e.data.wbDoc === "size") {
+      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      last = -1; size(); askRelays();
+    }
+    else if (e.data.wbDoc === "theme") {
+      if (typeof e.data.maximized === "boolean") d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
+      theme(e.data.theme);
+    }
     else if (e.data.wbDoc === "img") relayed(e.data);
     else if (e.data.wbDoc === "unsel" && window.getSelection) window.getSelection().removeAllRanges();
     else if (e.data.wbDoc === "find") post({ wbDoc: "find-res", seq: e.data.seq, count: runFind(e.data.query) });

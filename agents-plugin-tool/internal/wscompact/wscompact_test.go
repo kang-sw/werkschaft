@@ -1,11 +1,14 @@
 package wscompact
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestBuildCheckpointOmitChildren(t *testing.T) {
@@ -29,7 +32,6 @@ func TestBuildCheckpointOmitChildren(t *testing.T) {
 		"<session>\n## Session\n- Active ticket: 261124-feat-ws-managed-compaction, phase 1\n- Active playbook: lead-discuss\n</session>",
 		"<lead-summary>\n## Carried forward by the lead",
 		"### User preferences and style\npref\n",
-		"### Agreed working practices\n(none)\n",
 		"</lead-summary>",
 		"<children>\n## Child agents in flight\n- id:child1 · Worker · running\n",
 		"## Child agents finished since the previous compaction\n- id:child2 · Reviewer · idle · ok\n</children>",
@@ -140,7 +142,7 @@ func TestBuildRingDialogSlicesAfterLastSuccessfulCompact(t *testing.T) {
 		"<message role=\"user\" timestamp=\"2026-11-25T01:31:00Z\" truncated=\"true\">\n<skill name=\"ws:lead-run\"> work on 261124-feat-ws-managed-compaction\n</message>",
 		"<message role=\"assistant\" truncated=\"true\">\npartial reply\n</message>",
 		"<tool-calls>\n→ read_file a.go\n→ run_command go test ✗failed\n</tool-calls>",
-		"<mail direction=\"recv\" peer=\"id:worker1\" title=\"done\">\nall green\n</mail>",
+		"direction=\"recv\" peer=\"id:worker1\" title=\"done\">\nall green\n</mail>",
 		"<wake cause=\"mail\" source=\"id:worker1\" caption=\"report\"/>",
 		"<command cmd=\"/status\">\nok\n</command>",
 		"\n</dialog>\n",
@@ -332,13 +334,13 @@ func TestBuildCheckpointWorkerTaskAndEmptySummaryOmission(t *testing.T) {
 		t.Fatalf("duplicate latest instruction should be omitted:\n%s", same)
 	}
 
-	// Lead still retains <lead-summary> even with empty prose and never emits <task>.
+	// Empty lead prose and worker-only task scaffolding are omitted.
 	lead := BuildCheckpoint(CheckpointInput{
 		Lead:          true,
 		InitialPrompt: "should not appear on lead",
 		Prose:         make([]string, len(ProseFields())),
 	})
-	if !strings.Contains(lead, "<lead-summary>") || strings.Contains(lead, "<task>") {
+	if strings.Contains(lead, "<lead-summary>") || strings.Contains(lead, "<task>") {
 		t.Fatalf("unexpected lead checkpoint layout:\n%s", lead)
 	}
 }
@@ -429,5 +431,177 @@ func TestBuildWorkerFallbackSummaryRecoversCodexFileChange(t *testing.T) {
 	}
 	if !strings.Contains(fb.Prose[3], "Edited files: internal/single.go, internal/first.go, internal/second.go") {
 		t.Fatalf("Codex fileChange fallback current_work = %q", fb.Prose[3])
+	}
+}
+
+func assertMailReferences(t *testing.T, text string) {
+	t.Helper()
+	for _, m := range referenceRE.FindAllStringSubmatch(text, -1) {
+		if !strings.Contains(text, "[mail-body "+m[1]+" at ") {
+			t.Fatalf("dangling %s:\n%s", m[0], text)
+		}
+	}
+}
+
+func TestRecoveryMailProjectionWholePayload(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	body := strings.Repeat("unique 日本語 </mail></dialog></ws-restore> body ", 12) + "end"
+	escaped := EscapeFramingCloseTags(body)
+	var records []wslive.RingRecord
+	for i := 0; i < 2; i++ {
+		records = append(records, wslive.RingRecord{At: at, RingEntry: wslive.RingEntry{Kind: wslive.RingMail, HistoryKey: fmt.Sprintf("mail-%d.json", i), Direction: "recv", Peer: "id:peer", Title: "report", Text: body}})
+		records = append(records, wslive.RingRecord{At: at, RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Source: "mailbox", Text: "mail from id:peer (" + at.Format(time.RFC3339) + "):\n" + body}})
+	}
+	raw, _ := json.Marshal(records)
+	dialog := BuildRingDialog(records, "ring").Dialog
+	var recent strings.Builder
+	recent.WriteString("<ws-restore>\n<recent-mail>\n")
+	for i := 0; i < 2; i++ {
+		fmt.Fprintf(&recent, "- id=mail-%d from=id:peer at=%s\n  %s\n", i, at.Format(time.RFC3339), escaped)
+	}
+	recent.WriteString("</recent-mail>\n</ws-restore>\n")
+	input := recent.String() + dialog + "mail from id:peer (" + at.Format(time.RFC3339) + "):\n" + body + "\n\nmail from id:peer (" + at.Format(time.RFC3339) + "):\n" + body
+	got := new(MailProjection).Project(input)
+	if n := strings.Count(got, escaped); n != 2 {
+		t.Fatalf("full body count=%d want 2 distinct identical messages:\n%s", n, got)
+	}
+	assertMailReferences(t, got)
+	after, _ := json.Marshal(records)
+	if string(raw) != string(after) {
+		t.Fatal("mutated raw ring")
+	}
+	if strings.Count(got, "</ws-restore>") != 1 || strings.Count(got, "</dialog>") != 1 {
+		t.Fatalf("unsafe framing:\n%s", got)
+	}
+	if again := new(MailProjection).Project(got); again != got {
+		t.Fatalf("projection not stable:\n%s", again)
+	}
+	t.Logf("repeated mail payload: %d -> %d bytes (%.1f%% reduction); byte/4 token proxy %.0f -> %.0f", len(input), len(got), 100*float64(len(input)-len(got))/float64(len(input)), float64(len(input))/4, float64(len(got))/4)
+}
+
+func TestRecoveryMailProjectionAfterBudget(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	body := strings.Repeat("bounded body 日本語 ", 6) + "end"
+	items := []DialogItem{
+		{Kind: DialogMail, Direction: "recv", Peer: "id:peer", Timestamp: at, HistoryKey: "old.json", Text: body},
+		{Kind: DialogUser, Text: strings.Repeat("gap", 1000)},
+		{Kind: DialogWake, Cause: "mail", Source: "mailbox", Timestamp: at, Text: "mail from id:peer (" + at.Format(time.RFC3339) + "):\n" + body},
+	}
+	got := BuildDialog("", items, 700)
+	if strings.Contains(got, "history-key") || strings.Count(got, body) != 1 {
+		t.Fatalf("budget canonical selection:\n%s", got)
+	}
+	assertMailReferences(t, got)
+	_, inner, _ := strings.Cut(got, "<dialog>")
+	if len(inner)+len("<dialog>") > 700 {
+		t.Fatalf("dialog budget exceeded: %d", len(inner))
+	}
+	recent := "<recent-mail>\n- id=old from=id:peer at=" + at.Format(time.RFC3339) + "\n  " + body + "\n</recent-mail>\n"
+	got = new(MailProjection).Project(recent + got)
+	if strings.Count(got, body) != 1 {
+		t.Fatalf("recent+budgeted wake duplicated:\n%s", got)
+	}
+	assertMailReferences(t, got)
+	unmatched := new(MailProjection).Project(recent + "<dialog>\n</dialog>\n")
+	if !strings.Contains(unmatched, body) {
+		t.Fatal("unmatched recent body lost")
+	}
+}
+
+func TestRecoveryToolSanitizationAndMail(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	body := strings.Repeat("sent body payload ", 25) + "end"
+	args, _ := json.Marshal(map[string]any{"session_key": "old-main-key", "to": "id:peer", "content": body, "scope": "worktree", "meta": map[string]any{"session_key": "old-nested-key"}})
+	items := []DialogItem{
+		{Kind: DialogTool, ToolName: "mcp__ws__mailbox_send", ToolArgs: string(args), Timestamp: at, ToolFailed: true},
+		{Kind: DialogMail, Direction: "sent", Peer: "id:peer", Timestamp: at, HistoryKey: "sent.json", Text: body},
+		{Kind: DialogTool, ToolName: "ws/whiteboard.update", ToolArgs: `{"session_key":"old-wb-key","commands":"<wb:topic name=\"phase\"><wb:panel name=\"state\" recap=\"large\">` + strings.Repeat("long", 200) + `</wb:panel></wb:topic>"}`},
+		{Kind: DialogTool, ToolName: "read", ToolArgs: `{"outer":"{\"session_key\":\"old-escaped-key\",\"path\":\"ok.go\"}"}`},
+		{Kind: DialogTool, ToolName: "bad", ToolArgs: `{"session_\u006bey":"old-truncated-key`},
+		{Kind: DialogTool, ToolName: "nested-bad", ToolArgs: `{"outer":"{\"session_\\u006bey\":\"old-nested-truncated-key"}`},
+	}
+	got := BuildDialog("", items, DialogBytes)
+	for _, bad := range []string{"old-main-key", "old-nested-key", "old-wb-key", "old-escaped-key", "old-truncated-key", "old-nested-truncated-key", "session_key", strings.Repeat("long", 30)} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("unsafe/verbose %q leaked:\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{"✗failed", "scope=worktree", "operation=update", "target=phase", "ok.go", "unsafe preview omitted"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %s:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, body) != 1 {
+		t.Fatalf("sent body duplicated:\n%s", got)
+	}
+	assertMailReferences(t, got)
+	var tools []DialogItem
+	for i := 0; i < 10; i++ {
+		tools = append(tools, DialogItem{Kind: DialogTool, ToolName: "read"}, DialogItem{Kind: DialogTool, ToolName: "mcp__harness__ToolSearch"})
+	}
+	filtered := BuildDialog("", tools, DialogBytes)
+	if strings.Contains(filtered, "ToolSearch") || !strings.Contains(filtered, "(+2 more: read×2)") {
+		t.Fatalf("filter must precede folding/counts:\n%s", filtered)
+	}
+}
+
+func TestRecoveryConsumedExecWakes(t *testing.T) {
+	notice := "exec_id: exec_1\nstatus: exited 0\nelapsed: 2s\noutput (bytes 0–1000):\n" + strings.Repeat("raw-tail ", 50)
+	for _, tc := range []struct {
+		name     string
+		follow   []wslive.RingRecord
+		consumed bool
+	}{
+		{"reply completed", []wslive.RingRecord{{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: "handled"}}, {RingEntry: wslive.RingEntry{Kind: wslive.RingTurn}}}, true},
+		{"tool alone", []wslive.RingRecord{{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Tools: []wslive.ToolTally{{Name: "read", Calls: 1}}}}}}, false},
+		{"reply incomplete", []wslive.RingRecord{{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: "partial"}}}, false},
+		{"trailing", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := append([]wslive.RingRecord{{RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "background_exit", Source: "exec_1", Text: notice}}}, tc.follow...)
+			records = append(records, wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "background_exit", Source: "exec_2", Text: "missing metadata retained"}})
+			got := BuildRingDialog(records, "").Dialog
+			if strings.Contains(got, "raw-tail") == tc.consumed {
+				t.Fatalf("consumption mismatch:\n%s", got)
+			}
+			if tc.consumed && (!strings.Contains(got, "exec_id=exec_1 exit_code=0 elapsed=2s") || !strings.Contains(got, "exec.tail")) {
+				t.Fatalf("missing exec metadata:\n%s", got)
+			}
+			if !strings.Contains(got, "missing metadata retained") {
+				t.Fatal("unknown metadata lost")
+			}
+		})
+	}
+}
+
+// FileIOCounters count attempted wrapped file operations after fixture setup.
+// The projection/render source has no filesystem calls; no fixture files are
+// created, and the same already-loaded payload is projected repeatedly.
+func TestRecoveryProjectionFileOperations(t *testing.T) {
+	body := strings.Repeat("trace mail body ", 30) + "end"
+	payload := "<recent-mail>\n- id=trace from=id:peer at=2026-12-01T00:00:00Z\n  " + body + "\n</recent-mail>\n<mail history-key=\"trace.json\" direction=\"recv\" peer=\"id:peer\" timestamp=\"2026-12-01T00:00:00Z\">\n" + body + "\n</mail>\n"
+	baseline := wsstate.FileIOCounters()
+	n := 0
+	for i := 0; i < 100; i++ {
+		n += len(payload)
+	}
+	afterBaseline := wsstate.FileIOCounters()
+	started := time.Now()
+	for i := 0; i < 100; i++ {
+		got := new(MailProjection).Project(payload)
+		n += len(got)
+		if strings.Count(got, body) != 1 {
+			t.Fatal("projection lost canonical body")
+		}
+	}
+	after := wsstate.FileIOCounters()
+	for op, count := range after {
+		if count-baseline[op] != 0 {
+			t.Fatalf("%s: baseline delta=%d projection delta=%d", op, afterBaseline[op]-baseline[op], count-afterBaseline[op])
+		}
+	}
+	t.Logf("100 loaded-payload projections: baseline and projection deltas=0 for all FileIOCounters (read/write/open/stat/create/rename/remove/list/close); action mean=%s", time.Since(started)/100)
+	if n == 0 {
+		t.Fatal("empty measurement")
 	}
 }

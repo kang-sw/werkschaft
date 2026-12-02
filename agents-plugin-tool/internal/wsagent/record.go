@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -28,6 +27,10 @@ const recordSchemaVersion = 1
 // needs after a daemon restart. Field names are an on-disk format. The file
 // is private to the user (it holds the ws session key).
 type Record struct {
+	// RootLeadHarness preserves the session tree's root harness even after
+	// an intermediate parent expires. Additive top-level recovery state (T0).
+	RootLeadHarness string `json:"root_lead_harness,omitempty"`
+
 	SchemaVersion int    `json:"schema_version"`
 	ReplyID       string `json:"reply_id"`
 	Profile       string `json:"profile"`
@@ -44,11 +47,10 @@ type Record struct {
 	Model     string `json:"model,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Effort    string `json:"effort,omitempty"`
-	// WSKey is the conversation's ws session key; it never leaves this file,
-	// the composed instruction file, and the child processes.
-	WSKey string `json:"ws_session_key"`
-	// Listed lists the conversation in the dashboard session index (the
-	// profile's list_in_index when the conversation last started).
+	// WSKey stays in private records, instructions, and child processes.
+	WSKey              string              `json:"ws_session_key"`
+	PlaybookCredential *PlaybookCredential `json:"playbook_credential,omitempty"`
+	// Listed is the launch profile's list_in_index.
 	Listed    bool   `json:"listed,omitempty"`
 	CreatedAt string `json:"created_at"`
 	// CreatedUnixNano is the creation instant at nanosecond precision, which
@@ -388,28 +390,6 @@ const (
 type ParentRef struct {
 	Kind    string `json:"kind"`
 	ReplyID string `json:"reply_id"`
-}
-
-// QueuedInput is one drained dashboard input waiting for its turn: a
-// message's text, or a slash command.
-type QueuedInput struct {
-	Operator bool             `json:"operator,omitempty"`
-	Text     string           `json:"text,omitempty"`
-	Command  *wsinbox.Command `json:"command,omitempty"`
-	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
-	// its <ws:exec> envelope, which the live ring shows as a background_exit
-	// wake, not as the user's text. An older binary ignores the field and
-	// shows the notice as it did before.
-	Exec bool `json:"exec,omitempty"`
-	// WhiteboardFirst carries Entry.WhiteboardFirst through the queue, so a
-	// retried turn composes the same directive. An older binary ignores it.
-	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
-	// User marks a message the user typed (userOriginEntry), the only kind
-	// that clears the lead's sticky WhiteboardOnly when it is sent without the
-	// toggle. An older binary ignores it.
-	User bool `json:"user,omitempty"`
-	// After is the send coverage before this input's drain.
-	After uint64 `json:"after,omitempty"`
 }
 
 // workDir is the directory the conversation's process runs in.

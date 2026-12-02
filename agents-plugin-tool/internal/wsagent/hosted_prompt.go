@@ -82,8 +82,10 @@ func (r *Runner) subagentSteer(rec Record) string {
 	if tool == "" {
 		return ""
 	}
-	return fmt.Sprintf("Never use the native `%s` tool. Start a subagent only with the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool.", tool)
+	return fmt.Sprintf("Never use the native `%s` tool. ", tool) + hostedSpawnSteer
 }
+
+const hostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
 
 // nativeFirstSteer is the delegation line of a PreferNativeSubagent lead
 // (agy): its native subagent tool (named only when the catalog names it)
@@ -98,9 +100,9 @@ func nativeFirstSteer(tool string) string {
 		native = "your native `" + tool + "` tool"
 	}
 	return "Use " + native + " for exploration and research that needs no ws tools; it runs at your harness's default model, so when a question needs a specific tier, use a read-only ws `agent.spawn` subagent at an external-harness tier instead. " +
-		"Run rendered ws playbooks and any work that needs ws tools through the ws `agent.spawn` tool, and continue it with the ws `mailbox.send` tool. " +
+		hostedSpawnSteer + " " +
 		"Pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed. An agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier. " +
-		"A native subagent is one-shot: ask a follow-up of a new one; `mailbox.send` continues only agents started with `agent.spawn`."
+		"A native subagent is one-shot: ask a follow-up of a new one; `mailbox.send` continues hosted children."
 }
 
 // leadSpawnOnlySteer is the delegation line of a PreferNativeSubagent-capable
@@ -117,7 +119,7 @@ func leadSpawnOnlySteer(tool string, avoidSameHarness bool) string {
 	if avoidSameHarness {
 		tierRule = "Pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed. An agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier."
 	}
-	return prohibition + " Run all exploration, research, rendered ws playbooks, and subagent work through the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool. " + tierRule
+	return prohibition + " " + hostedSpawnSteer + " " + tierRule
 }
 
 // playbookCommands is the lead playbook command list a hosted lead of

@@ -205,6 +205,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		files:           newFileListCache(),
 		support:         opts.Support,
 		holders:         opts.Holders,
+		ephemeralCalls:  opts.EphemeralCalls,
 		hireNow:         opts.hireNow,
 		auth:            localhostAuth{now: opts.authNow},
 		clipboard:       opts.clipboard,
@@ -349,6 +350,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	if opts.Sessions != nil {
 		d.source = agentSessions{inner: opts.Sessions, dir: opts.Dir, now: time.Now, snaps: d.snapshots, hosted: d.live.hasOwner, onNonHostedRead: d.reconcileNonHostedOnRead}
+		d.pages().bindBoardAgents()
 		if ms, ok := d.source.(BoardMockupSource); ok {
 			ms.SetMockupEvictor(d.getMockupLRU().EvictBoard)
 		}

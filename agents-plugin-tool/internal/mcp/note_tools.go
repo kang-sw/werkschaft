@@ -244,9 +244,31 @@ func noteRecordsArg(toolName string, args map[string]any) ([]wsnote.Record, erro
 		if err != nil {
 			return nil, fmt.Errorf("%s: notes[%d].%s", toolName, i, err.Error())
 		}
-		out = append(out, wsnote.Record{Key: key, Value: value, Priority: priority, WrittenAt: now})
+		exposeToWorkers, err := noteExposeToWorkersValue(obj)
+		if err != nil {
+			return nil, fmt.Errorf("%s: notes[%d].%s", toolName, i, err.Error())
+		}
+		out = append(out, wsnote.Record{
+			Key:             key,
+			Value:           value,
+			Priority:        priority,
+			WrittenAt:       now,
+			ExposeToWorkers: exposeToWorkers,
+		})
 	}
 	return out, nil
+}
+
+func noteExposeToWorkersValue(obj map[string]any) (bool, error) {
+	raw, present := obj["expose_to_workers"]
+	if !present {
+		return false, nil
+	}
+	v, ok := raw.(bool)
+	if !ok {
+		return false, fmt.Errorf("expose_to_workers must be a boolean")
+	}
+	return v, nil
 }
 
 func notePriorityValue(raw any) (int, error) {
@@ -592,7 +614,11 @@ func formatNoteSearch(records []wsnote.Record) string {
 	}
 	var b strings.Builder
 	for _, rec := range records {
-		fmt.Fprintf(&b, "%s (priority %d, %s): %s\n", rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		if rec.ExposeToWorkers {
+			fmt.Fprintf(&b, "[workers] %s (priority %d, %s): %s\n", rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		} else {
+			fmt.Fprintf(&b, "%s (priority %d, %s): %s\n", rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		}
 	}
 	return b.String()
 }
@@ -609,7 +635,11 @@ func formatNoteSearchTagged(records []taggedNoteRecord) string {
 	}
 	var b strings.Builder
 	for _, rec := range records {
-		fmt.Fprintf(&b, "[%s] %s (priority %d, %s): %s\n", rec.Layer, rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		if rec.ExposeToWorkers {
+			fmt.Fprintf(&b, "[%s] [workers] %s (priority %d, %s): %s\n", rec.Layer, rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		} else {
+			fmt.Fprintf(&b, "[%s] %s (priority %d, %s): %s\n", rec.Layer, rec.Key, rec.Priority, rec.WrittenAt, rec.Value)
+		}
 	}
 	return b.String()
 }

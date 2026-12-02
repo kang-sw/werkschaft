@@ -24,7 +24,7 @@ func setupMailboxTestEnv(t *testing.T) {
 	t.Setenv("WS_MAILBOX_AUTO", "")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 }
 
 // mailboxLogin binds a lead session_key to an existing root via ws.ferrule,

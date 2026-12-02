@@ -806,11 +806,11 @@
     f.contentWindow.postMessage(message, "*");
   }
   function postTheme(f) {
-    postDoc(f, { wbDoc: "theme", theme: root.getAttribute("data-theme") || "" });
+    postDoc(f, { wbDoc: "theme", theme: root.getAttribute("data-theme") || "", maximized: !!f.closest("[data-max]") });
   }
   markTheme();
 
-  // --- board answers --------------------------------------------------------
+  // Board answers.
   // A board swap replaces the answer form; picks, notes, and checked
   // acknowledgements carry over by item number to the items still on the new
   // board, and the whiteboard form script rebuilds the reply line from them.

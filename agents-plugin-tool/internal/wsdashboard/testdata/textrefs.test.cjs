@@ -424,6 +424,7 @@ function buildComposerFixture() {
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-images.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-textrefs.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-delivery.js'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-restore.js'), ctx);
   const actSrc = readAssetSource('wsdashboard', 'dashboard-actions.js');
   const actEnd = actSrc.indexOf('  // --- link actions:');

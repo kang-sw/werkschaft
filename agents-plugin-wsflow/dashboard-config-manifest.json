@@ -100,11 +100,38 @@
         "city",
         "cloud",
         "forest",
-        "earth"
+        "earth",
+        "colosseum",
+        "moraine"
       ],
       "default": "off",
       "default_scope": "global",
       "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
+    },
+    {
+      "key": "dashboard.companion_stage_scene_tod",
+      "type": "enum",
+      "enum": [
+        "auto",
+        "day",
+        "golden",
+        "blue"
+      ],
+      "default": "auto",
+      "default_scope": "global",
+      "description": "Time of day for Colosseum and Moraine scenes: auto follows local time, day selects daylight, golden selects golden hour, and blue selects blue hour. Only the global value applies."
+    },
+    {
+      "key": "dashboard.companion_stage_scene_quality",
+      "type": "enum",
+      "enum": [
+        "low",
+        "balanced",
+        "high"
+      ],
+      "default": "balanced",
+      "default_scope": "global",
+      "description": "Rendering quality for Colosseum and Moraine scenes: low, balanced, or high. Only the global value applies."
     },
     {
       "key": "dashboard.companion_mode",

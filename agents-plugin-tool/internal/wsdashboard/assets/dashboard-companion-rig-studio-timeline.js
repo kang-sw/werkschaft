@@ -137,7 +137,7 @@
   }
 
   function syncUndoButtons() {
-    const busy = state.saving || !state.packInfo || !ui.errorSec.hidden;
+    const busy = !state.packInfo || !ui.errorSec.hidden;
     if (ui.btnUndo) ui.btnUndo.disabled = busy || !history.canUndo();
     if (ui.btnRedo) ui.btnRedo.disabled = busy || !history.canRedo();
   }
@@ -185,7 +185,7 @@
 
   function customActionsList() {
     const out = [];
-    for (const it of state.items.values()) if (!it.isSentinel) out.push(it);
+    for (const it of state.items.values()) if (!it.isSentinel && !it.stdRef) out.push(it);
     return out;
   }
 
@@ -198,7 +198,7 @@
     ui.saveCnt.hidden = dirtyCount === 0;
     const item = getSelectedItem();
     ui.btnExport.disabled = isReadOnlyClip(item) || !item || item.kind !== "clip" || !item.clip;
-    ui.btnImport.disabled = !state.packInfo;
+    ui.btnImport.disabled = !C.rigStudio.isPackAuthorable(state.packInfo).ok;
 
     const preview = formatActionsPreview(customActionsList());
     ui.tabBadge.textContent = String(preview.exposedCount);
@@ -312,10 +312,12 @@
     const item = getSelectedItem();
     const stage = S.stage;
     if (!item || !stage) return;
-    if (isReadOnlyClip(item) && item.v2Asset) {
+    if ((item.kind === "clip-v2" || isClipV2(item.clip)) && item.v2Asset) {
       stage.applyClipV2(item.v2Asset, state.v2Total, dt);
+      S.author?.pose();
       return;
     }
+    stage.setAuthorGizmo?.(null);
     if (item.kind === "vrma") {
       stage.setClipEditable?.(false);
       return;
@@ -384,10 +386,11 @@
       frag.appendChild(btn);
     }
 
-    const actions = customActionsList();
+    const actions = customActionsList().sort((a, b) => Number(b.kind === "clip-v2") - Number(a.kind === "clip-v2"));
+    const actionFrag = document.createDocumentFragment();
     const cLbl = el("div", "rs-sec-lbl spaced");
     cLbl.append(el("span", "", tr("js.companion.rig_studio.custom_actions")), el("small", "", String(actions.length)));
-    frag.appendChild(cLbl);
+    actionFrag.appendChild(cLbl);
 
     for (const it of actions) {
       const btn = el("button", "rs-clip-row" + (state.selectedKey === it.key ? " cur" : ""));
@@ -405,16 +408,18 @@
         it.expose_to_agent ? tr("js.companion.rig_studio.tag.exposed") : tr("js.companion.rig_studio.tag.private")));
       btn.append(el("span", "rs-cr-dot " + dotCls), main, end);
       btn.addEventListener("click", () => selectClip(it.key));
-      frag.appendChild(btn);
+      actionFrag.appendChild(btn);
     }
 
     const addBtn = el("button", "rs-add-row", "+ " + tr("js.companion.rig_studio.new_clip"));
     addBtn.type = "button";
     addBtn.id = "btnNewClip";
+    addBtn.disabled = !C.rigStudio.isPackAuthorable(state.packInfo).ok;
     addBtn.addEventListener("click", createNewActionClip);
     frag.appendChild(addBtn);
 
-    ui.railScroll.replaceChildren(frag);
+    if (actions.some(item => item.kind === "clip-v2")) ui.railScroll.replaceChildren(actionFrag, frag);
+    else ui.railScroll.replaceChildren(frag, actionFrag);
     const exposedN = actions.filter(a => a.expose_to_agent).length;
     ui.railFootL.textContent = tr("js.companion.rig_studio.rail_foot_clips", actions.length + sentOverrides);
     ui.railFootR.textContent = tr("js.companion.rig_studio.rail_foot_exposed", exposedN);
@@ -549,6 +554,8 @@
         if (gen !== selectGen) return;
         if (!isClipV2(asset.document)) throw new Error(CLIP_V2_NOTICE);
         item.v2Asset = asset;
+        item.clip = asset.document;
+        history.recordSavedItem(item);
       } catch (err) {
         if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
       } finally {
@@ -610,6 +617,7 @@
     S.renderExpoStrip?.();
     syncTopBar();
     evaluateCurrentPose();
+    S.author?.selection();
   }
 
   function setPlaying(flag) {
@@ -621,13 +629,14 @@
   }
 
   function canPlay(item) {
-    if (isReadOnlyClip(item)) return !!item.v2Asset;
+    if (item?.kind === "clip-v2" || isClipV2(item?.clip)) return !!item.v2Asset;
     return item?.kind === "vrma" || (item?.kind === "clip" && !!item.clip);
   }
 
   function renderTimeline() {
     const item = getSelectedItem();
-    const readOnly = isReadOnlyClip(item);
+    const readOnly = item?.kind === "clip-v2" || isClipV2(item?.clip);
+    ui.pEase.hidden = ui.btnSnap.hidden = readOnly;
     const isEditableClip = !readOnly && item?.kind === "clip" && !!item.clip;
     const dur = clipDuration(item);
     ui.btnPlay.disabled = readOnly ? !canPlay(item) : !item || (item.kind !== "clip" && item.kind !== "vrma");
@@ -660,7 +669,9 @@
 
     // Keyframe cards
     ui.lane.replaceChildren();
-    if (readOnly) {
+    if (readOnly && S.author) {
+      S.author.timeline();
+    } else if (readOnly) {
       const notice = el("span", "rs-note", CLIP_V2_NOTICE);
       notice.setAttribute("role", "status");
       ui.lane.appendChild(notice);
@@ -721,7 +732,8 @@
   }
 
   function updateTimelineTimeReadout(dur) {
-    const d = isReadOnlyClip(getSelectedItem()) ? dur : Math.max(0.1, Number(dur) || 1.4);
+    S.author?.time();
+    const d = getSelectedItem()?.kind === "clip-v2" ? dur : Math.max(0.1, Number(dur) || 1.4);
     ensureTimelineTimeNodes();
     const curStr = state.playTime.toFixed(2);
     if (curStr !== lastTimeCurStr) {
@@ -817,7 +829,7 @@
     ui.inspHead.replaceChildren();
     if (!item) return;
     ui.inspHead.appendChild(el("span", "rs-ck", item.key));
-    const kindLbl = isReadOnlyClip(item) ? "Clip v2" : item.isSentinel
+    const kindLbl = item.kind === "clip-v2" || isClipV2(item.clip) ? ".clip2.json" : item.isSentinel
       ? (item.kind === "builtin" ? tr("js.companion.rig_studio.badge.builtin") : tr("js.companion.rig_studio.badge.sentinel_override"))
       : (item.kind === "vrma" ? ".vrma" : ".clip.json");
     ui.inspHead.appendChild(el("span", "rs-badge " + (item.kind === "vrma" ? "info" : "ok"), kindLbl));

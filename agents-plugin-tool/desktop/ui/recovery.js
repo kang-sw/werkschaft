@@ -19,22 +19,19 @@
 
   // ---- Native actions -----------------------------------------------------
 
-  const post = (message) => {
+  // electron/local-preload.cjs exposes `werkschaftLocal` on this page only.
+  const local = () => window.werkschaftLocal || null;
+  const post = (act) => {
     try {
-      const windows = window.chrome?.webview;
-      if (windows && typeof windows.postMessage === 'function') {
-        windows.postMessage(message);
-        return;
-      }
-      const mac = window.webkit?.messageHandlers?.werkschaftRecovery;
-      if (mac && typeof mac.postMessage === 'function') mac.postMessage(message);
+      const api = local();
+      if (api && typeof api.action === 'function') api.action(act);
     } catch (_) { /* no transport: the buttons do nothing */ }
   };
 
   document.addEventListener('click', (event) => {
     const button = event.target instanceof Element ? event.target.closest('[data-act]') : null;
     if (!button || navigator.userActivation?.isActive === false) return;
-    post('werkschaft:recovery:' + button.dataset.act);
+    post(button.dataset.act);
   });
 
   window.__werkschaftRecoveryNotice = (message) => {
@@ -317,4 +314,12 @@
 
   renderMain();
   renderUpdate();
+
+  // The shell pushes the recorded failure and notices through the preload,
+  // which replays the latest of each to these late registrations.
+  const api = local();
+  if (api) {
+    if (typeof api.onNotice === 'function') api.onNotice(window.__werkschaftRecoveryNotice);
+    if (typeof api.onRecovery === 'function') api.onRecovery(window.__werkschaftRecovery);
+  }
 })();

@@ -44,7 +44,7 @@ func composerSendSource(t *testing.T, src string) string {
 	if outbox == "" {
 		t.Fatal("dashboard.js holds no outbox section ending in outboxSync")
 	}
-	return outboxDefaults + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "sendMessage") + outbox + `
+	return outboxDefaults + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "sendMessage") + composerFunc(t, src, "sendMessageNow") + composerFunc(t, src, "heldAct") + composerFunc(t, src, "outboxBubble") + outbox + `
 // Most send fixtures use a detached textarea with no composer row.
 if (!ctext.closest) ctext.closest = function () { return null; };
 persistOutbox = function (done) { done(true); };

@@ -91,6 +91,20 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			// that is not installed still validates.
 			rule.Type = "object"
 			rule.Editable, rule.ProjectStored = true, true
+			rule.CheckObject = func(opts wsconfig.Options, scope wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+				if scope != wsconfig.ScopeProject {
+					return nil
+				}
+				routing, err := wsconfig.ParseTierRouting(raw)
+				if err != nil {
+					return err
+				}
+				roles, err := packagedTierRoles(rsrc)
+				if err != nil {
+					return err
+				}
+				return wsconfig.CheckProjectTierRoutingWrite(opts, routing, roles, wsagent.TierHarnesses(), current)
+			}
 			rule.NormalizeObject = func(value any, scope wsconfig.Scope) (json.RawMessage, error) {
 				if _, ok := value.(map[string]any); !ok || !wsconfig.TierRoutingScope(scope) {
 					return nil, wsconfigservice.ErrInvalid
@@ -106,12 +120,14 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
 					return nil, err
 				}
-				roles, err := packagedTierRoles(rsrc)
-				if err != nil {
-					return nil, err
-				}
-				if err := wsconfig.NewTierGraph(roles, routing, nil, wsagent.TierHarnesses()).Err(); err != nil {
-					return nil, err
+				if scope == wsconfig.ScopeGlobal {
+					roles, err := packagedTierRoles(rsrc)
+					if err != nil {
+						return nil, err
+					}
+					if err := wsconfig.NewTierGraph(roles, routing, nil, wsagent.TierHarnesses()).Err(); err != nil {
+						return nil, err
+					}
 				}
 				return json.Marshal(routing)
 			}
@@ -223,8 +239,8 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 	}
 	// The graph view reads the backend's options at call time, the same
 	// config the snapshot and writes use.
-	backend.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error) {
-		return dashboardTierRoutingScopedView(rsrc, opts, scope, draft, harness, available, registries...)
+	backend.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error) {
+		return dashboardTierRoutingScopedViewForLead(rsrc, opts, scope, draft, harness, leadHarness, available, registries...)
 	}
 	return backend, nil
 }
@@ -286,8 +302,10 @@ func dashboardCompanionConfig(catalog *wsconfigservice.Catalog, opts wsconfig.Op
 	return wsdashboard.CompanionConfig{
 		Level: level, Enabled: level != wsdashboard.CompanionLevelOff, Director: text(wsdashboard.CompanionDirectorKey),
 		Pack: text(wsdashboard.CompanionPackKey), Preset: text(wsdashboard.CompanionPresetKey),
-		StageScene: text(wsdashboard.CompanionStageSceneKey),
-		Outfit:     text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
+		StageScene:        text(wsdashboard.CompanionStageSceneKey),
+		StageSceneTod:     text(wsdashboard.CompanionStageSceneTodKey),
+		StageSceneQuality: text(wsdashboard.CompanionStageSceneQualityKey),
+		Outfit:            text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
 		Attachments: text(wsdashboard.CompanionAttachmentsKey), Palette: text(wsdashboard.CompanionPaletteKey),
 		AgentCooldownSeconds: number(wsdashboard.CompanionAgentCooldownKey),
 		AgentHourlyCap:       number(wsdashboard.CompanionAgentHourlyCapKey),

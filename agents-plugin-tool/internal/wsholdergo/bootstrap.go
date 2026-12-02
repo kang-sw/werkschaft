@@ -1,0 +1,139 @@
+package wsholdergo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+)
+
+// startBootstrapTransaction always drops the launcher's child-side copies.
+// Failure additionally closes every parent pipe after all launch attempts.
+func startBootstrapTransaction(start func() error, childEnds, allEnds func()) error {
+	err := start()
+	childEnds()
+	if err != nil {
+		allEnds()
+	}
+	return err
+}
+
+func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error) {
+	readyRead, readyWrite, err := os.Pipe()
+	if err != nil {
+		return Record{}, err
+	}
+	controlRead, controlWrite, err := os.Pipe()
+	if err != nil {
+		readyRead.Close()
+		readyWrite.Close()
+		return Record{}, err
+	}
+	var childClosed, parentClosed sync.Once
+	closeChild := func() { childClosed.Do(func() { readyWrite.Close(); controlRead.Close() }) }
+	closeControl := sync.OnceFunc(func() { controlWrite.Close() })
+	closeAll := func() {
+		closeChild()
+		parentClosed.Do(func() { readyRead.Close(); closeControl() })
+	}
+	defer closeAll()
+	idle := o.IdleGrace
+	if idle == 0 {
+		idle = DefaultIdleGrace
+	}
+	unconsumed := o.UnconsumedGrace
+	if unconsumed == 0 {
+		unconsumed = max(DefaultUnconsumedGrace, idle)
+	}
+	// The CLI takes a cache ROOT, not its holders-go child directory.
+	args := []string{"holder", "serve", "--kind=core", "--cache-dir=" + filepath.Dir(dir), "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	newCommand := func() *exec.Cmd {
+		cmd := exec.Command(o.Executable.Path, args...)
+		// Caller-owned *os.File handles survive a failed Start: os/exec only
+		// closes descriptors it creates. Do not use Cmd.StdinPipe/StdoutPipe
+		// here: Start closes those on failure, invalidating a fallback.
+		cmd.Stdin = controlRead
+		cmd.Stdout = readyWrite
+		cmd.Env = append(os.Environ(), bootstrapEnvironment+"=stdio-v1", bootstrapExpectedHash+"="+o.Executable.Hash)
+		return cmd
+	}
+	var cmd *exec.Cmd
+	if err = startBootstrapTransaction(func() error {
+		o.Observe.emit("process", "start_service")
+		cmd, err = startServiceCommand(newCommand)
+		return err
+	}, closeChild, closeAll); err != nil {
+		return Record{}, err
+	}
+	// Exactly one waiter owns this process, including every startup failure.
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	joined := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(joined); closeControl() })
+	defer func() {
+		if !stop() {
+			<-joined
+		}
+	}()
+	var r Record
+	err = json.NewDecoder(io.LimitReader(readyRead, 64<<10)).Decode(&r)
+	if err == nil {
+		err = r.Validate("")
+	}
+	if err == nil {
+		// Publication won, even when cancellation raced readiness. Leave the
+		// detached service intact; the caller handles hash mismatch or cancel.
+		return r, nil
+	}
+	closeControl()
+	// EOF is startup cancellation. The service reconciles it with publication
+	// under its publication mutex before closing readiness. A valid published
+	// record may survive a crash between rename and readiness; never kill it.
+	select {
+	case <-exited:
+	case <-ctx.Done():
+		// A conforming service self-aborts before publication on pipe EOF.
+		// Join its waiter instead of guessing from a transient missing record.
+		<-exited
+	}
+	if ctx.Err() != nil {
+		return Record{}, ctx.Err()
+	}
+	return Record{}, errors.New("holder startup ended without valid private readiness")
+}
+
+// CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, with breakaway on the first
+// attempt. Some containing Jobs deny breakaway; their services remain usable
+// but publish restart_safe=false after checking their actual ownership.
+const windowsServiceFlags uint32 = 0x08000200
+const windowsBreakawayFlag uint32 = 0x01000000
+
+// The factory must return a fresh command for each attempt. Even a failed
+// os/exec Start consumes command state; retrying that command is invalid.
+func startWindowsServiceWith(newCommand func() *exec.Cmd, start func(*exec.Cmd, uint32) error, accessDenied func(error) bool) (*exec.Cmd, error) {
+	cmd := newCommand()
+	err := start(cmd, windowsServiceFlags|windowsBreakawayFlag)
+	if err != nil && accessDenied(err) {
+		cmd = newCommand()
+		err = start(cmd, windowsServiceFlags)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cmd, nil
+}
+
+func checkWindowsServiceOwnership(inJob func() (bool, error), detachConsole func() error) (bool, error) {
+	owned, err := inJob()
+	if err != nil {
+		return false, refusal("startup_ownership", err.Error())
+	}
+	if err := detachConsole(); err != nil {
+		return false, refusal("startup_ownership", err.Error())
+	}
+	return !owned, nil
+}

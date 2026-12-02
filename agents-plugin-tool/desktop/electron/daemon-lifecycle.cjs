@@ -1,0 +1,136 @@
+'use strict';
+// daemon.rs NativeLifecycle: the real file system, HTTP and starter behind
+// daemon-connect.cjs's connectWith/fallBack steps.
+const fs = require('node:fs');
+const path = require('node:path');
+const pkg = require('./daemon-package.cjs');
+const lkg = require('./lkg.cjs');
+const { discoverAt, delay } = require('./daemon-endpoint.cjs');
+const { launchCandidate, emptyLaunch } = require('./daemon-launch.cjs');
+const { createDiagnostics } = require('./diagnostics.cjs');
+const { versionCore, sameCore } = require('./daemon-version.cjs');
+
+const SETTLE_MS = 15 * 1000;
+const SETTLE_POLL_MS = 200;
+
+function canonical(dir) {
+  try { return fs.realpathSync.native(dir); } catch { return dir; }
+}
+
+class NativeLifecycle {
+  // options: { cache, resourcesDir, development, userData, stages (LkgStore), selectFn: () => candidate,
+  //   python: () => Promise<boolean>, platform, env, spawn, fetch, timers, now, log, logPath, excludeSha: Set }
+  constructor(options) {
+    Object.assign(this, options);
+    this.io = { fetch: options.fetch, timers: options.timers, now: options.now };
+    this.dashboard = path.join(options.cache, 'dashboard');
+    this.excludeSha = options.excludeSha || new Set();
+    this.lastLaunched = null; // the candidate whose starter ran last
+  }
+
+  stagesDir() { return this.stages.stages; }
+
+  async discover() {
+    try { return await discoverAt(this.cache, this.io); } catch { return null; }
+  }
+
+  select() { return this.selectFn(); }
+
+  bundledVersion() {
+    const root = this.development || path.join(this.resourcesDir, 'daemon');
+    return pkg.declaredVersion(root, this.platform);
+  }
+
+  stage(candidate) {
+    if (!this.userData) throw new Error('Could not locate user data');
+    if (!this.resourcesDir) throw new Error('Could not locate app resources');
+    return pkg.stage(candidate, this.userData, pkg.packageBoundary(this.resourcesDir, this.platform), this.platform);
+  }
+
+  discard(staged) { if (staged && typeof staged.discard === 'function') staged.discard(); }
+
+  pythonAvailable() { return this.python(); }
+
+  stillHealthy(daemon) { return daemon.isHealthy(); }
+
+  stageRef(staged) {
+    const candidate = staged.candidate;
+    if (!candidate.stageName || !candidate.binarySha256) return null;
+    return { name: candidate.stageName, version: candidate.version, binarySha256: candidate.binarySha256, candidate };
+  }
+
+  // The stage is kept once a starter process exists, even if that start later
+  // fails: the process may already run from it. A refused spawn drops it.
+  async launch(staged, identity, replace) {
+    let launch;
+    try {
+      launch = await launchCandidate({
+        candidate: staged.candidate, cache: this.cache, identity, replace, platform: this.platform, env: this.env,
+        spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), log: this.log,
+      });
+    } catch { launch = emptyLaunch(); }
+    if (!staged.kept) staged.discard();
+    else this.lastLaunched = staged.candidate;
+    return launch;
+  }
+
+  async settle() {
+    const deadline = this.now() + SETTLE_MS;
+    for (;;) {
+      const daemon = await this.discover();
+      if (daemon || this.now() >= deadline) return daemon;
+      await delay(this.timers, SETTLE_POLL_MS);
+    }
+  }
+
+  // Whether `daemon` is the stage's own process: its version and the
+  // singleton's last-running-executable digest both match the stage.
+  became(daemon, stage) {
+    if (!sameCore(versionCore(daemon.version), stage.version)) return false;
+    const sha = lkg.runningSha(this.dashboard);
+    return !!sha && sha === String(stage.binarySha256).toLowerCase();
+  }
+
+  record(stage, daemon) {
+    try {
+      if (this.stages.record({ stage: stage.name, version: daemon.version, binary_sha256: stage.binarySha256 })) {
+        this.log(`Recorded stage ${stage.name} (v${daemon.version}) as last known good`);
+      }
+    } catch (error) { this.log(`Could not record the last known good stage: ${error.message}`); }
+  }
+
+  floor() { return lkg.Floor.read(this.dashboard); }
+
+  recorded() { return this.stages.entries().filter(entry => !this.excludeSha.has(entry.binary_sha256.toLowerCase())); }
+
+  reopen(entry) {
+    const stages = this.stagesDir();
+    if (!stages) throw new pkg.DaemonPackageError('Unavailable', 'Could not locate user data');
+    return pkg.reopen(path.join(canonical(stages), entry.stage), entry.binary_sha256, this.platform);
+  }
+
+  async launchKept(candidate) {
+    try {
+      const launch = await launchCandidate({
+        candidate, cache: this.cache, identity: null, replace: false, platform: this.platform, env: this.env,
+        spawn: this.spawn, timers: this.timers, now: this.now, log: this.log,
+      });
+      if (launch.spawned) this.lastLaunched = candidate;
+      return launch;
+    } catch { return emptyLaunch(); }
+  }
+
+  collect(launched, running) {
+    this.stages.collect({
+      runningSha: lkg.runningSha(this.dashboard),
+      runningVersion: running ? running.version : null,
+      launched,
+    });
+  }
+
+  diagnostics(reason) {
+    return createDiagnostics(reason, { logPath: this.logPath || null, env: this.env, platform: this.platform });
+  }
+}
+
+module.exports = { NativeLifecycle, SETTLE_MS, SETTLE_POLL_MS, canonical };

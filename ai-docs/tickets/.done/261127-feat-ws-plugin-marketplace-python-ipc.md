@@ -26,8 +26,8 @@ adapters, and no safe local cache/webhook ingress for external integrations.
 In addition, two Windows Python prerequisites need remediation before relying on
 Python-hosted extensions on Windows workstations:
 
-- `agents-plugin-tool/desktop/src/python.rs` currently hardcodes
-  `#[cfg(target_os = "windows")] pub fn available() -> bool { true }` instead
+- `agents-plugin-tool/desktop/electron/identity.cjs` currently hardcodes
+  `pythonAvailable` returning `Promise.resolve(true)` on Windows instead
   of performing real interpreter discovery/liveness checks (unlike macOS).
 - `agents-plugin-tool/internal/wsholder/manager_launch.go` checks only
   `lookPath("python3")`, lacking a `py -3` launcher fallback on Windows.
@@ -48,7 +48,7 @@ hooks owned by `261112-research-ws-daemon-extension-protocol-chat-adapter`.*
     host injecting `PYTHONUTF8=1` and `PYTHONUNBUFFERED=1`. Also support
     language-neutral `runtime: "exec"` with an explicit `command` argv array
     guarded by `trustConsent` so Go, Node, or compiled adapters can use the
-    exact same protocol. Fix Windows `desktop/src/python.rs` real availability
+    exact same protocol. Fix Windows `desktop/electron/identity.cjs` real availability
     detection and add `py -3` fallback in `wsholder/manager_launch.go` as Phase
     1 prerequisites.
   - **Rejected:** Shipping a bundled embedded CPython distribution inside every
@@ -636,7 +636,7 @@ wire method.
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | agents-plugin-tool/desktop/src/python.rs, internal/wsholder/manager_launch.go, internal/wsdashboard/companion_pack_{fetch,zip,install,sources,store}.go, internal/wsnetguard/guard.go, internal/wscred/, new extension host, SQLite cache, ingress routes and Extensions UI |
+| scope.span | multi-file | agents-plugin-tool/desktop/electron/identity.cjs, internal/wsholder/manager_launch.go, internal/wsdashboard/companion_pack_{fetch,zip,install,sources,store}.go, internal/wsnetguard/guard.go, internal/wscred/, new extension host, SQLite cache, ingress routes and Extensions UI |
 | scope.surface | cross-module | new ws-ext/v1 and ws-extension-marketplace/v1 contracts, /api/ext/<id>/* routes, wscred entries and dashboard UI cross wsdashboard, wscred, wsholder, wsnetguard, desktop and frontend assets |
 | scope.new_public_symbol | yes | ws-ext/v1 method surface, ws-extension-marketplace/v1 policy flags, /api/ext/<id>/webhook/* and /api/ext/<id>/oauth/callback routes |
 | scope.new_type_contract | yes | extension manifest runtime block, JSON-RPC payload shapes and error taxonomy, generalized .ws-install.json receipt |
@@ -653,7 +653,7 @@ wire method.
 ### Phase 1: Windows Python Detection & Generalized `ws-extension-marketplace/v1` Installer
 
 1. **Windows Python prerequisites:**
-   - Replace the hardcoded `true` stub in `agents-plugin-tool/desktop/src/python.rs`
+   - Replace the hardcoded `true` stub in `agents-plugin-tool/desktop/electron/identity.cjs`
      with real bounded interpreter detection (supporting `WS_MCP_HOLDER_PYTHON`,
      `python3`, `python`, and `py -3`).
    - Add `py -3` launcher fallback in `agents-plugin-tool/internal/wsholder/manager_launch.go`

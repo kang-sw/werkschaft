@@ -5,17 +5,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
 
 // composeInstructions writes the instruction file a process appends to the
 // harness's own system prompt: agent.spawn's system prompt, the profile's
-// instruction file or builtin text and, when the profile allows ws tools,
-// the conversation's ws session key and direct parent's reply address,
-// followed by steer, the native-subagent line (Runner.subagentSteer; "" for
-// none). It returns "" when there is nothing to append.
-func composeInstructions(dir string, rec Record, p Profile, system, steer string) (string, error) {
+// instruction file or builtin text, workerNotes (when non-empty, for every
+// profile), and, when the profile allows ws tools, the conversation's ws
+// session key and direct parent's reply address, followed by steer, the
+// native-subagent line (Runner.subagentSteer; "" for none), and the checkout
+// manuals summary index when present. It returns "" when there is nothing to append.
+func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string) (string, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
@@ -29,6 +32,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, steer string
 		}
 		parts = append(parts, strings.TrimSpace(string(raw)))
 	}
+	if text := strings.TrimSpace(workerNotes); text != "" {
+		parts = append(parts, text)
+	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
 		if rec.Parent != nil {
@@ -38,6 +44,20 @@ func composeInstructions(dir string, rec Record, p Profile, system, steer string
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	// Snapshot the child's checkout once per instruction build, never per turn.
+	// ManualsList opens/stat/reads/closes one directory and reads each markdown
+	// file once; this adds no persisted state or lead workflow rendering.
+	if manuals, err := wsdoc.ManualsList(rec.Root); err == nil && len(manuals) > 0 {
+		var index strings.Builder
+		index.WriteString("# Manuals")
+		for _, manual := range manuals {
+			fmt.Fprintf(&index, "\n- %s", manual.Path)
+			if !strings.HasSuffix(manual.Path, ".local.md") && manual.Summary != "" {
+				fmt.Fprintf(&index, " — %s", strings.Join(strings.Fields(manual.Summary), " "))
+			}
+		}
+		parts = append(parts, index.String())
 	}
 	if len(parts) == 0 {
 		return "", nil
@@ -143,6 +163,28 @@ func (c *conv) leadManual(rec Record) string {
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: workflow manual not rendered, the lead's prompt carries its key alone: %v\n", rec.ReplyID, err)
 		return ""
+	}
+	return text
+}
+
+// permanentWhiteboardGuidance checks the rendered content, never the harness or
+// current knob. A custom/empty manual retains the restore fallback.
+func permanentWhiteboardGuidance(manual string) bool {
+	return strings.Contains(manual, "### Whiteboard\n") &&
+		strings.Contains(manual, "<wb:topic") && strings.Contains(manual, "<wb:panel")
+}
+
+// workerNotes renders the worker-visible notes block for rec's root
+// (Options.WorkerNotes). Any error is logged and never fails the spawn;
+// partial text returned alongside an error is kept so surviving layers still
+// reach the child.
+func (c *conv) workerNotes(rec Record) string {
+	if c.r.opts.WorkerNotes == nil {
+		return ""
+	}
+	text, err := c.r.opts.WorkerNotes(rec.Root)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: worker notes degraded: %v\n", rec.ReplyID, err)
 	}
 	return text
 }

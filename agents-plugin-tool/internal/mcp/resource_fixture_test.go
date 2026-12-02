@@ -9,11 +9,11 @@ import (
 )
 
 // useResourceFixture gives synthetic authoring trees an explicit daemon-owned
-// checkout. Keep both packages available for namespace-specific render tests.
+// checkout. All caller namespaces resolve this one retained source.
 func useResourceFixture(t *testing.T, root string) {
 	t.Helper()
 	checkout := t.TempDir()
-	for _, pkg := range []string{"agents-plugin", "agents-plugin-wsflow"} {
+	for _, pkg := range []string{"agents-plugin-wsflow"} {
 		if err := os.CopyFS(filepath.Join(checkout, pkg, "rsrc"), os.DirFS(root)); err != nil {
 			t.Fatal(err)
 		}
@@ -23,7 +23,7 @@ func useResourceFixture(t *testing.T, root string) {
 
 func TestServerBuildOwnedPackageSelectionIgnoresConnectionRoots(t *testing.T) {
 	checkout := t.TempDir()
-	for pkg, identity := range map[string]string{"agents-plugin": "ws", "agents-plugin-wsflow": "wsflow"} {
+	for pkg, identity := range map[string]string{"agents-plugin-wsflow": "wsflow"} {
 		for _, tree := range []string{"rsrc", "skills"} {
 			mustWrite(t, checkout, filepath.Join(pkg, tree, "identity.txt"), identity+"/"+tree)
 		}
@@ -32,7 +32,7 @@ func TestServerBuildOwnedPackageSelectionIgnoresConnectionRoots(t *testing.T) {
 	stale := t.TempDir()
 	mustWrite(t, stale, "identity.txt", "stale installed bytes")
 	var servers []*Server
-	for _, namespace := range []string{"wsflow", "", "custom"} {
+	for _, namespace := range []string{"wsflow", "ws", "", "custom"} {
 		s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Diag: io.Discard, Env: []string{
 			"WS_MCP_NAMESPACE=" + namespace,
 			"WS_RSRC_ROOT=" + stale,
@@ -43,13 +43,10 @@ func TestServerBuildOwnedPackageSelectionIgnoresConnectionRoots(t *testing.T) {
 		servers = append(servers, s)
 	}
 	// Alternate callers twice: a wsflow hello or a malicious hello dev
-	// override cannot redirect either the default package or another caller.
+	// override cannot redirect the retained package or another caller.
 	for range 2 {
 		for i, s := range servers {
-			want := "ws"
-			if i == 0 {
-				want = "wsflow"
-			}
+			want := "wsflow"
 			for _, tree := range []string{"rsrc", "skills"} {
 				root, err := s.rsrcRoot()
 				if tree == "skills" {

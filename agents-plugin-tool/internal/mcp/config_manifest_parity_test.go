@@ -3,18 +3,12 @@ package mcp
 import (
 	"encoding/json"
 	"os"
-	"reflect"
 	"strconv"
-	"strings"
 	"testing"
 )
 
-// The ws and wsflow packages ship one Claude mod and differ only in each
-// knob's default, so their manifests must declare the same keys with every
-// other field identical. These tests make drift between the two visible.
-
-// readManifestJSON decodes a shipped manifest into generic JSON, so a field
-// the loader adds later is compared without being named here.
+// readManifestJSON decodes a shipped manifest into generic JSON so synthetic
+// fixtures preserve fields without naming each one here.
 func readManifestJSON(t *testing.T, path string) map[string]any {
 	t.Helper()
 	body, err := os.ReadFile(path)
@@ -45,85 +39,30 @@ func manifestKeyObjects(t *testing.T, path string, manifest map[string]any) []ma
 	return out
 }
 
-// TestShippedClaudeManifestsDifferOnlyInDefaults: both packages' manifests
-// load, share schema_version, namespace, and the ordered key set, and every
-// key's fields other than default are identical. A key whose default differs
-// between the packages must not mention a default in its shared description.
-func TestShippedClaudeManifestsDifferOnlyInDefaults(t *testing.T) {
-	for _, path := range []string{claudeManifestPath, wsflowClaudeManifestPath} {
-		if declared := loadDeclaredConfig(path); len(declared.rejected) != 0 || len(declared.keys) == 0 {
-			t.Fatalf("%s: rejected %v, %d keys", path, declared.rejected, len(declared.keys))
-		}
-	}
-	ws := readManifestJSON(t, claudeManifestPath)
-	wsflow := readManifestJSON(t, wsflowClaudeManifestPath)
-	for _, field := range []string{"schema_version", "namespace"} {
-		if !reflect.DeepEqual(ws[field], wsflow[field]) {
-			t.Fatalf("%s differs: ws %v, wsflow %v", field, ws[field], wsflow[field])
-		}
-	}
-	wsKeys := manifestKeyObjects(t, claudeManifestPath, ws)
-	wsflowKeys := manifestKeyObjects(t, wsflowClaudeManifestPath, wsflow)
-	names := func(keys []map[string]any) []any {
-		out := make([]any, len(keys))
-		for i, k := range keys {
-			out[i] = k["key"]
-		}
-		return out
-	}
-	if !reflect.DeepEqual(names(wsKeys), names(wsflowKeys)) {
-		t.Fatalf("key sets differ:\nws     %v\nwsflow %v", names(wsKeys), names(wsflowKeys))
-	}
-	for i := range wsKeys {
-		a, b := wsKeys[i], wsflowKeys[i]
-		name := a["key"]
-		defaultsDiffer := !reflect.DeepEqual(a["default"], b["default"])
-		strip := func(obj map[string]any) map[string]any {
-			out := make(map[string]any, len(obj))
-			for k, v := range obj {
-				if k != "default" {
-					out[k] = v
-				}
-			}
-			return out
-		}
-		if !reflect.DeepEqual(strip(a), strip(b)) {
-			t.Errorf("%v: fields other than default differ:\nws     %v\nwsflow %v", name, strip(a), strip(b))
-		}
-		if desc, _ := a["description"].(string); defaultsDiffer && strings.Contains(strings.ToLower(desc), "default") {
-			t.Errorf("%v: defaults differ between packages, so its shared description must not mention a default: %q", name, desc)
-		}
-	}
-}
-
-// claudePackageDefaults is each package's built-in value for the
-// package-differing Claude knobs: ws is the opinionated distribution, wsflow
-// the conservative one, except manual injection and the dashboard feed,
-// which are on in both.
+// claudePackageDefaults pins the retained package's conservative defaults.
 var claudePackageDefaults = []struct {
-	key    string
-	ws     any
-	wsflow any
+	key   string
+	value any
+	optIn string
+	tuned any
 }{
-	{"claude.compaction_advisory_enabled", true, false},
-	{"claude.manual_injection_enabled", true, true},
-	{"claude.mailbox_drain", "direct", "notice"},
-	{"claude.display_summary_enabled", false, false},
-	{"claude.status_band_enabled", true, false},
-	{"claude.mcp_watchdog_enabled", true, false},
-	{"claude.dashboard_enabled", true, true},
+	{"claude.compaction_advisory_enabled", false, "true", true},
+	{"claude.manual_injection_enabled", true, "false", false},
+	{"claude.mailbox_drain", "notice", "direct", "direct"},
+	{"claude.display_summary_enabled", false, "true", true},
+	{"claude.status_band_enabled", false, "true", true},
+	{"claude.mcp_watchdog_enabled", false, "true", true},
+	{"claude.dashboard_enabled", true, "false", false},
 }
 
-// TestShippedClaudePackageDefaults pins each package's knob defaults, both as
+// TestShippedClaudePackageDefaults pins the shipped knob defaults, both as
 // loaded and as a keyless config.get answers them on an untuned server.
 func TestShippedClaudePackageDefaults(t *testing.T) {
 	for _, pkg := range []struct {
 		name string
 		path string
-		pick func(i int) any
 	}{
-		{"ws", claudeManifestPath, func(i int) any { return claudePackageDefaults[i].ws }},
-		{"wsflow", wsflowClaudeManifestPath, func(i int) any { return claudePackageDefaults[i].wsflow }},
+		{"wsflow", claudeManifestPath},
 	} {
 		t.Run(pkg.name, func(t *testing.T) {
 			declared := loadDeclaredConfig(pkg.path)
@@ -133,12 +72,18 @@ func TestShippedClaudePackageDefaults(t *testing.T) {
 				if !ok {
 					t.Fatalf("%s does not declare %s", pkg.path, want.key)
 				}
-				if key.DefaultValue != pkg.pick(i) {
-					t.Errorf("%s default = %v, want %v", want.key, key.DefaultValue, pkg.pick(i))
+				if key.DefaultValue != want.value {
+					t.Errorf("%s default = %v, want %v", want.key, key.DefaultValue, want.value)
 				}
 				got := configGetJSON(t, server, 931000+i, map[string]any{"key": want.key})
-				if got.Value != pkg.pick(i) || got.Scope != "builtin" {
-					t.Errorf("config.get(%s) = %+v, want %v from builtin", want.key, got, pkg.pick(i))
+				if got.Value != want.value || got.Scope != "builtin" {
+					t.Errorf("config.get(%s) = %+v, want %v from builtin", want.key, got, want.value)
+				}
+				if resp := keyedCall(t, server, 931010+i, sessionKey, "config.tune", map[string]any{"key": want.key, "value": want.optIn}); toolIsError(t, resp) {
+					t.Fatalf("config.tune(%s=%s) = %s", want.key, want.optIn, resp)
+				}
+				if got := configGetJSON(t, server, 931020+i, map[string]any{"key": want.key}); got.Value != want.tuned || got.Scope != "project" {
+					t.Errorf("config.get(%s) after tune = %+v, want %v from project", want.key, got, want.tuned)
 				}
 			}
 			// The drain is an enum: a value outside direct and notice is refused.
@@ -152,12 +97,12 @@ func TestShippedClaudePackageDefaults(t *testing.T) {
 	}
 }
 
-// TestShippedClaudeWatchdogInterval pins the watchdog interval: the same
-// positive-integer default of 10 minutes in both packages, as loaded and as a
+// TestShippedClaudeWatchdogInterval pins the watchdog interval: a
+// positive-integer default of 10 minutes, as loaded and as a
 // keyless config.get answers it, and a tune below 1 refused.
 func TestShippedClaudeWatchdogInterval(t *testing.T) {
 	const key = "claude.mcp_watchdog_interval_minutes"
-	for _, path := range []string{claudeManifestPath, wsflowClaudeManifestPath} {
+	for _, path := range []string{claudeManifestPath} {
 		t.Run(path, func(t *testing.T) {
 			declared := loadDeclaredConfig(path)
 			k, ok := declared.lookup(key)
@@ -181,15 +126,14 @@ func TestShippedClaudeWatchdogInterval(t *testing.T) {
 	}
 }
 
-// TestShippedAgyStallCutoffConfig pins the two agy stall knobs: both
-// packages default the log-confirmed cutoff on and the HTTP/2 frame trace
-// off, both are booleans, and a non-boolean tune is refused.
+// TestShippedAgyStallCutoffConfig pins the log-confirmed cutoff on and HTTP/2
+// frame trace off. Both are booleans, and a non-boolean tune is refused.
 func TestShippedAgyStallCutoffConfig(t *testing.T) {
 	defaults := map[string]bool{"agy.stall_log_check": true, "agy.http2_frame_trace": false}
 	for _, pkg := range []struct {
 		name string
 		path string
-	}{{"ws", agyManifestPath}, {"wsflow", wsflowAgyManifestPath}} {
+	}{{"wsflow", agyManifestPath}} {
 		t.Run(pkg.name, func(t *testing.T) {
 			declared := loadDeclaredConfig(pkg.path)
 			if len(declared.rejected) != 0 {
@@ -223,23 +167,17 @@ func TestShippedAgyStallCutoffConfig(t *testing.T) {
 }
 
 // TestShippedAgyModelWaitConfig pins the package-local agy watchdog manifest:
-// ws enables a 120-second wait, wsflow keeps it off, both default to three
-// automatic continue attempts, and both keys are non-negative integers.
+// waiting stays off, retries default to three, and both keys are
+// non-negative integers with explicit opt-in available through config.tune.
 func TestShippedAgyModelWaitConfig(t *testing.T) {
-	defaults := map[string]map[string]int64{
-		"ws": {
-			"agy.model_wait_timeout_seconds": 120,
-			"agy.model_wait_retries":         3,
-		},
-		"wsflow": {
-			"agy.model_wait_timeout_seconds": 0,
-			"agy.model_wait_retries":         3,
-		},
+	defaults := map[string]int64{
+		"agy.model_wait_timeout_seconds": 0,
+		"agy.model_wait_retries":         3,
 	}
 	for _, pkg := range []struct {
 		name string
 		path string
-	}{{"ws", agyManifestPath}, {"wsflow", wsflowAgyManifestPath}} {
+	}{{"wsflow", agyManifestPath}} {
 		t.Run(pkg.name, func(t *testing.T) {
 			declared := loadDeclaredConfig(pkg.path)
 			if len(declared.rejected) != 0 {
@@ -247,7 +185,7 @@ func TestShippedAgyModelWaitConfig(t *testing.T) {
 			}
 			server, _, sessionKey := manifestServer(t, pkg.path)
 			callID := 933000
-			for key, want := range defaults[pkg.name] {
+			for key, want := range defaults {
 				k, ok := declared.lookup(key)
 				if !ok {
 					t.Fatalf("%s does not declare %s", pkg.path, key)
@@ -267,23 +205,15 @@ func TestShippedAgyModelWaitConfig(t *testing.T) {
 					t.Fatalf("config.tune(%s=0) = %s", key, resp)
 				}
 				callID++
+				if resp := keyedCall(t, server, callID, sessionKey, "config.tune", map[string]any{"key": key, "value": "120"}); toolIsError(t, resp) {
+					t.Fatalf("config.tune(%s=120) = %s", key, resp)
+				}
+				callID++
+				if got := configGetJSON(t, server, callID, map[string]any{"key": key}); got.Value != float64(120) || got.Scope != "project" {
+					t.Fatalf("config.get(%s) after tune = %+v", key, got)
+				}
+				callID++
 			}
 		})
-	}
-
-	ws := readManifestJSON(t, agyManifestPath)
-	wsflow := readManifestJSON(t, wsflowAgyManifestPath)
-	wsKeys := manifestKeyObjects(t, agyManifestPath, ws)
-	wsflowKeys := manifestKeyObjects(t, wsflowAgyManifestPath, wsflow)
-	if len(wsKeys) != len(wsflowKeys) {
-		t.Fatalf("agy manifest key counts differ: ws %d, wsflow %d", len(wsKeys), len(wsflowKeys))
-	}
-	for i := range wsKeys {
-		wsKey, wsflowKey := wsKeys[i], wsflowKeys[i]
-		delete(wsKey, "default")
-		delete(wsflowKey, "default")
-		if !reflect.DeepEqual(wsKey, wsflowKey) {
-			t.Fatalf("agy manifest key %d fields other than default differ:\nws     %v\nwsflow %v", i, wsKey, wsflowKey)
-		}
 	}
 }

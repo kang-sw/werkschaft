@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspackage"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeStream is one holder connection: what it carries (the holder's
@@ -27,6 +28,7 @@ import (
 // other, as the real client's single reader delivers it. An answer
 // therefore waits behind every record sent before it.
 type fakeStream struct {
+	t    testing.TB
 	mu   sync.Mutex
 	cond *sync.Cond
 	q    []func()
@@ -35,8 +37,8 @@ type fakeStream struct {
 	done chan struct{}
 }
 
-func newFakeStream() *fakeStream {
-	s := &fakeStream{done: make(chan struct{})}
+func newFakeStream(t testing.TB) *fakeStream {
+	s := &fakeStream{t: t, done: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	go func() {
 		defer close(s.done)
@@ -74,11 +76,16 @@ func (s *fakeStream) push(fn func()) {
 func (s *fakeStream) drain() {
 	sent := make(chan struct{})
 	s.push(func() { close(sent) })
-	select {
-	case <-sent:
-	case <-s.done:
-	case <-time.After(5 * time.Second):
-	}
+	wstestutil.WaitFor(s.t, 0, "fake holder stream to drain", func() (bool, string) {
+		select {
+		case <-sent:
+			return true, "records delivered"
+		case <-s.done:
+			return true, "stream stopped"
+		default:
+			return false, "delivery pending"
+		}
+	})
 }
 
 func (s *fakeStream) kill() {
@@ -118,6 +125,7 @@ type fakeHolder struct {
 // which a new runner's Scan attaches again and each holder replays its
 // whole ring.
 type fakeHolders struct {
+	t       testing.TB
 	mu      sync.Mutex
 	sinks   []wsholder.Sink
 	holders map[string]*fakeHolder
@@ -130,8 +138,10 @@ type fakeHolders struct {
 	next int
 	// callTimeout bounds a call's wait for its answer; timeouts counts the
 	// calls that ran into it.
-	callTimeout time.Duration
-	timeouts    int
+	callTimeout  time.Duration
+	callScale    time.Duration
+	callDeadline time.Time
+	timeouts     int
 	// spawnErr fails Spawn and stopErr Stop (the holder stays); statusErr
 	// fails Status, so a rejoin's replay never learns where it ends.
 	spawnErr, stopErr, statusErr error
@@ -173,8 +183,21 @@ type fakeHolders struct {
 	onInput func(id string, data []byte, eof bool)
 }
 
-func newFakeHolders() *fakeHolders {
-	return &fakeHolders{holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
+func newFakeHolders(t testing.TB) *fakeHolders {
+	// Capture test metadata here: call runs on runner goroutines.
+	scale := time.Duration(1)
+	switch strings.ToLower(os.Getenv("CI")) {
+	case "", "false", "0":
+	default:
+		scale = 3
+	}
+	var deadline time.Time
+	if dt, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
+		if d, available := dt.Deadline(); available {
+			deadline = d.Add(-100 * time.Millisecond)
+		}
+	}
+	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
 }
 
 // failInputs makes the next n inputs of type kind fail (failInput).
@@ -320,18 +343,57 @@ func (f *fakeHolders) call(id, name string) error {
 		return wsholder.ErrDetached
 	}
 	done := make(chan struct{})
-	h.stream.push(func() { close(done) })
+	stream := h.stream
+	stream.push(func() { close(done) })
 	wait := f.callTimeout
+	if wait <= 0 {
+		wait = 5 * time.Second
+	}
+	wait *= f.callScale
+	if !f.callDeadline.IsZero() {
+		wait = min(wait, time.Until(f.callDeadline))
+	}
 	f.mu.Unlock()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	select {
 	case <-done:
 		return nil
-	case <-time.After(wait):
+	case <-stream.done:
+		// Stop discards queued callbacks, including this acknowledgement.
+		// A disconnected holder answers with an error, never a timeout.
+		return wsholder.ErrDetached
+	case <-timer.C:
 		f.mu.Lock()
 		f.timeouts++
 		f.mu.Unlock()
 		return fmt.Errorf("holder: %s was not answered within %s", name, wait)
 	}
+}
+
+// A dead stream drops queued acknowledgements. Calls must observe its closure
+// even when Stop wins before the acknowledgement can be queued.
+func TestFakeHolderCallOnStoppedStream(t *testing.T) {
+	stream := newFakeStream(t)
+	t.Cleanup(func() { stream.kill(); <-stream.done })
+	stream.kill()
+	wstestutil.WaitSignal(t, "fake holder stream stopped", stream.done)
+	f := &fakeHolders{holders: map[string]*fakeHolder{
+		"stopped": {attached: true, stream: stream},
+	}, callScale: 1}
+	result := make(chan error, 1)
+	go func() { result <- f.call("stopped", "input") }()
+	wstestutil.Wait(t, "stopped holder call returns detached", func() (bool, string) {
+		select {
+		case err := <-result:
+			if !errors.Is(err, wsholder.ErrDetached) {
+				t.Fatalf("stopped holder call: %v", err)
+			}
+			return true, "detached"
+		default:
+			return false, "acknowledgement discarded; waiting for stream closure"
+		}
+	})
 }
 
 func (f *fakeHolders) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
@@ -591,7 +653,7 @@ func (f *fakeHolders) exit(id string, code int) {
 // newStreamLocked makes a holder's delivery stream and remembers it for
 // drain, killed or not.
 func (f *fakeHolders) newStreamLocked() *fakeStream {
-	s := newFakeStream()
+	s := newFakeStream(f.t)
 	f.streams = append(f.streams, s)
 	return s
 }
@@ -931,7 +993,7 @@ var leadDaemonEnv = []string{
 
 func newLeadHarness(t *testing.T) *leadHarness {
 	t.Helper()
-	h := &leadHarness{t: t, dir: t.TempDir(), root: t.TempDir(), holders: newFakeHolders(), keys: &fakeLeadKeys{}, mail: newFakeMail(), log: &logBuffer{}}
+	h := &leadHarness{t: t, dir: t.TempDir(), root: t.TempDir(), holders: newFakeHolders(t), keys: &fakeLeadKeys{}, mail: newFakeMail(), log: &logBuffer{}}
 	// The backends' commands name no real file. On Windows harnessCommand
 	// resolves even a set command through lookPath (to find a .cmd shim to
 	// unwrap), which a missing file fails; the holders are fakes, so
@@ -1068,11 +1130,7 @@ func (h *leadHarness) gateScan() (entered <-chan struct{}, release func()) {
 // wait fails the test unless ch is closed within a few seconds.
 func wait(t *testing.T, what string, ch <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
+	wstestutil.WaitSignal(t, what, ch)
 }
 
 // restart ends the daemon (its conversations' processes run on under
@@ -1301,13 +1359,6 @@ func (h *leadHarness) runLead(text string) (id, holder string) {
 	holder = h.holder(id)
 	eventually(h.t, "the first message", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes(text)) })
 	return id, holder
-}
-
-// idle waits for the conversation to run no turn.
-func (h *leadHarness) idle(id string) {
-	h.t.Helper()
-	eventually(h.t, "the turn to end", func() bool { return h.state(id).Status == StatusIdle })
-	h.quiesce(id)
 }
 
 // globalProfile writes a profile into the user's (global) config.

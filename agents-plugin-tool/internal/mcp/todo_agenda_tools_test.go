@@ -757,7 +757,7 @@ func TestRenderSessionStateAgendaSizeNoteThreshold(t *testing.T) {
 	at := sessionRecord{Agenda: map[string]json.RawMessage{
 		"a": sizedBlob(4000),
 		"b": sizedBlob(4192),
-	}}
+	}, Todos: []todoItem{{Key: "next", Title: "Next task", Status: todoPending}}}
 	want := "note: agenda totals 8192 bytes (threshold 8192); clear stale blobs with agenda.clear (key, or all: true)."
 	first := renderSessionState(at)
 	if !strings.Contains(first, "\n"+want+"\n") {
@@ -768,7 +768,7 @@ func TestRenderSessionStateAgendaSizeNoteThreshold(t *testing.T) {
 	if lastBlob := strings.Index(first, "### agenda: b"); lastBlob < 0 || lastBlob > noteIdx {
 		t.Fatalf("size note must follow the agenda blobs:\n%s", first)
 	}
-	if todos := strings.Index(first, "### Todos"); todos < noteIdx {
+	if todos := strings.Index(first, "### Todos"); todos < 0 || todos < noteIdx {
 		t.Fatalf("size note must precede ### Todos:\n%s", first)
 	}
 	// Stateless: every render over the threshold repeats the note.

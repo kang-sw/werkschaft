@@ -3,33 +3,35 @@ package mcp
 
 import (
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"io/fs"
 	"os"
 	"strings"
-)
 
-func renderProductModePlaybookBody(body string, noAgent bool) string {
-	return selectProductModeBlocks(body, noAgent)
-}
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
+)
 
 const (
 	fullOnlyStart   = "<!-- ws:full-only:start -->"
 	fullOnlyEnd     = "<!-- ws:full-only:end -->"
 	wsflowOnlyStart = "<!-- ws:wsflow-only:start -->"
 	wsflowOnlyEnd   = "<!-- ws:wsflow-only:end -->"
+	hostedOnlyStart = "<!-- ws:hosted-only:start -->"
+	hostedOnlyEnd   = "<!-- ws:hosted-only:end -->"
+	nativeOnlyStart = "<!-- ws:native-only:start -->"
+	nativeOnlyEnd   = "<!-- ws:native-only:end -->"
 )
 
-// selectProductModeBlocks removes marker comments and keeps only the sections
-// that apply to the current product mode. The source rsrc remains shared; the
-// rendered playbook is the product-specific contract. noAgent selects the
-// agentless (wsflow) product mode.
-func selectProductModeBlocks(body string, noAgent bool) string {
+// selectPlaybookBlocks selects sections for the product and delegation surface.
+// Hosted sections still check live discovery because older binaries may read
+// these resources from a dev checkout, and a forwarder may target an old daemon.
+func selectPlaybookBlocks(body string, noAgent, daemonAgents bool) string {
 	lines := strings.Split(body, "\n")
 	filtered := make([]string, 0, len(lines))
 	fullOnly := false
 	wsflowOnly := false
+	hostedOnly := false
+	nativeOnly := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
@@ -45,8 +47,20 @@ func selectProductModeBlocks(body string, noAgent bool) string {
 		case wsflowOnlyEnd:
 			wsflowOnly = false
 			continue
+		case hostedOnlyStart:
+			hostedOnly = true
+			continue
+		case hostedOnlyEnd:
+			hostedOnly = false
+			continue
+		case nativeOnlyStart:
+			nativeOnly = true
+			continue
+		case nativeOnlyEnd:
+			nativeOnly = false
+			continue
 		}
-		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) {
+		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) || (hostedOnly && !daemonAgents) || (nativeOnly && daemonAgents) {
 			continue
 		}
 		filtered = append(filtered, line)
@@ -107,7 +121,7 @@ func renderPlaybookBody(s *Server, rsrcRoot fs.FS, name string, callerContext ma
 // caller runs itself (playbook.read, workflow_manual), as opposed to a
 // prompt rendered for another process (playbook.render): only that text
 // takes a PreferNativeSubagent lead's native-first wording.
-func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool) (string, string, error) {
+func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
 	descriptor, err := s.connectionDescriptorWithError()
 	if err != nil {
 		return "", "", err
@@ -131,7 +145,6 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 			}
 		}
 	}
-	terminology := playbookTerminology(harness, daemonAgents, s.runtimeNamespace())
 	// A PreferNativeSubagent lead resolves its live subagent delegation policy
 	// (native-first vs prompt-only spawn-only, and same-harness avoidance) per
 	// render, but only in text it executes itself: a rendered delegate runs
@@ -139,25 +152,30 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	policy := s.leadSubagentPolicy(descriptor, callerKey)
 	leadPolicyActive := selfExecuted && daemonAgents && policy.Active
 	nativeFirst := leadPolicyActive && policy.PreferNativeSubagent
+
+	// Load without substitution so that the MCP layer can inject its reserved
+	// namespace variables. Inline rendering also resolves the launch route.
+	load := func(target string) (wsrsrc.LoadedPlaybook, error) {
+		if daemonAgents && name == workflowManualPlaybookName {
+			target = ""
+		}
+		return wsrsrc.LoadFS(rsrcRoot, name, target, profile, nil)
+	}
+	var inlineSize string
+	var pb wsrsrc.LoadedPlaybook
+	if len(inline) == 0 {
+		pb, err = load(harness)
+	} else {
+		pb, harness, inlineSize, err = inline[0].loadPlaybook(name, harness, tierOverride, load)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	terminology := playbookTerminology(harness, daemonAgents, s.runtimeNamespace())
 	if nativeFirst {
 		terminology = nativeFirstTerminology(s.runtimeNamespace())
 	} else if leadPolicyActive {
 		terminology = spawnOnlyTerminology(s.runtimeNamespace(), policy.NativeSubagentTool, policy.AvoidSameHarnessSpawn)
-	}
-
-	// The workflow manual's harness overlay maps a render onto that
-	// harness's own spawn tool; a caller delegating through agent.spawn reads
-	// the base binding instead. Every other overlay keeps the harness.
-	loadHarness := harness
-	if daemonAgents && name == workflowManualPlaybookName {
-		loadHarness = ""
-	}
-
-	// Load once with nil vars so the MCP playbook layer can add reserved
-	// namespace variables without teaching product-mode semantics to wsrsrc.
-	pb, err := wsrsrc.LoadFS(rsrcRoot, name, loadHarness, profile, nil)
-	if err != nil {
-		return "", "", err
 	}
 	if pb.Meta.Kind == wsrsrc.KindInternal {
 		// A daemon-internal resource (a supervisor stage role) is no playbook.
@@ -175,6 +193,9 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	recommendedTier, err := resolveEffectiveTier(pb.Meta.Tier, tierOverride, harness, configOpts)
 	if err != nil {
 		return "", "", err
+	}
+	if inlineSize != "" {
+		recommendedTier = inlineSize
 	}
 
 	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
@@ -195,7 +216,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	if pb.Meta.Delegates {
 		spawnedWith := ""
 		if nativeFirst {
-			spawnedWith = s.runtimeNamespace() + "/agent.spawn"
+			spawnedWith = s.runtimeNamespace() + "/agent.spawn` or `" + s.runtimeNamespace() + "/agent.spawn_playbook"
 		}
 		body += delegationTip(terminology, spawnedWith)
 	}
@@ -227,11 +248,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 			if daemonAgents && strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == "worker" {
 				keyUse = "Your system prompt's spawn key is your session key for every ws call; use this lead-scoped key only for a lead-only tool the spawn key is refused (for example `tickets.sage_stamp`)."
 			}
-			credBlock := "---\n" +
-				"**Your ws session_key: `" + childKey + "`**\n" +
-				keyUse + " You are already authenticated; do not attempt to mint, log in, or escalate session credentials.\n" +
-				"---\n\n"
-			body = credBlock + body
+			body = playbookCredential(childKey, keyUse) + body
 		}
 	}
 
@@ -250,7 +267,14 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	// A daemon-agent caller is recommended the playbook's role tier, which
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
-	return renderProductModePlaybookBody(body, s.noAgentMode()), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
+	return selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
+}
+
+func playbookCredential(key, use string) string {
+	return "---\n" +
+		"**Your ws session_key: `" + key + "`**\n" +
+		use + " You are already authenticated; do not attempt to mint, log in, or escalate session credentials.\n" +
+		"---\n\n"
 }
 
 func substitutePlaybookVars(body string, declared []string, vars map[string]string) (string, error) {

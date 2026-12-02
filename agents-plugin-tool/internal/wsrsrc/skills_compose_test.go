@@ -1,59 +1,9 @@
 package wsrsrc
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
-
-// composedSkills is the curated, bounded mapping of build-time skill-body
-// splices. Like substitutionMirroredSkills this is not a blanket mechanism —
-// adding an entry requires updating ai-docs/manuals/wsflow-mirroring.md in the
-// same change.
-// Currently empty: the sole entry (lead-prefer-subagent spliced into
-// lead-drain-ready-queue) died with that skill, so the on-disk drift guard and
-// regen entrypoint below are vacuous until the mapping gains an entry again.
-// ComposeSkillBody's own behavior is therefore covered by the synthetic
-// fixtures in TestComposeSkillBodyInsertsThenReplacesRegion and
-// TestComposeSkillBodyRejectsMissingAnchor, which do not depend on the
-// mapping.
-var composedSkills = []SkillSplice{}
-
-// composeSplice reads the on-disk source body for splice and returns the
-// composed form of the given target text.
-func composeSplice(t *testing.T, splice SkillSplice, target string) string {
-	t.Helper()
-	sourceBody, err := LoadSkillBody(fullSkillsRoot(), splice.Source)
-	if err != nil {
-		t.Fatalf("load splice source %s: %v", splice.Source, err)
-	}
-	composed, err := ComposeSkillBody(target, splice, sourceBody)
-	if err != nil {
-		t.Fatalf("compose %s: %v", splice.Target, err)
-	}
-	return composed
-}
-
-// TestComposedSkillsUpToDate is the drift guard for build-time skill
-// composition: the committed full-ws SKILL.md of each splice target must equal
-// the freshly composed output. It runs before the wsflow substitution mirror
-// in the regen order, so a stale target here also means a stale wsflow copy.
-func TestComposedSkillsUpToDate(t *testing.T) {
-	for _, splice := range composedSkills {
-		targetPath := filepath.Join(fullSkillsRoot(), splice.Target, "SKILL.md")
-		got, err := os.ReadFile(targetPath)
-		if err != nil {
-			t.Fatalf("read splice target %s: %v", targetPath, err)
-		}
-		want := composeSplice(t, splice, string(got))
-		if string(got) != want {
-			t.Fatalf("composed skill %s has drifted from its splice sources.\n"+
-				"Regenerate with: WS_REGEN_COMPOSED_SKILLS=1 go test ./internal/wsrsrc -count=1 -run TestRegenerateComposedSkills",
-				splice.Target)
-		}
-	}
-}
 
 // TestComposeSkillBodyInsertsThenReplacesRegion covers the whole happy path on
 // a synthetic target, independent of the curated mapping: first generation
@@ -123,29 +73,39 @@ func TestComposeSkillBodyRejectsMissingAnchor(t *testing.T) {
 	}
 }
 
-// TestRegenerateComposedSkills rewrites each splice target's committed
-// SKILL.md from its splice sources. It is a no-op unless
-// WS_REGEN_COMPOSED_SKILLS=1, so an ordinary test run never mutates the source
-// tree. Uses a distinct env var from WS_REGEN_WSFLOW_SKILLS (wsflow mirror
-// regen), WS_REGEN_WSFLOW_RSRC (rsrc mirror regen), and WSRSRC_REGEN_SKILLS
-// (manifest regen) so a single flag never regenerates an unrelated surface.
-//
-// Run this BEFORE the wsflow skills mirror regen: the mirror derives from the
-// composed full-ws source.
-func TestRegenerateComposedSkills(t *testing.T) {
-	if os.Getenv("WS_REGEN_COMPOSED_SKILLS") != "1" {
-		t.Skip("set WS_REGEN_COMPOSED_SKILLS=1 to regenerate composed skill bodies")
+// Composition preserves its source body verbatim; package namespace policy
+// belongs to rendering, not the generic concatenation boundary.
+func TestComposeSkillBodyPreservesSourceText(t *testing.T) {
+	splice := SkillSplice{Target: "fixture", Source: "source", Title: "Source", AnchorHeading: "## Anchor"}
+	const body = "Use ws.example, lead-write-code, and <!-- ws:full-only: --> verbatim."
+	got, err := ComposeSkillBody("# Fixture\n\n## Anchor\n", splice, body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, splice := range composedSkills {
-		targetPath := filepath.Join(fullSkillsRoot(), splice.Target, "SKILL.md")
-		raw, err := os.ReadFile(targetPath)
-		if err != nil {
-			t.Fatalf("read splice target %s: %v", targetPath, err)
-		}
-		out := composeSplice(t, splice, string(raw))
-		if err := os.WriteFile(targetPath, []byte(out), 0o644); err != nil {
-			t.Fatalf("write %s: %v", targetPath, err)
-		}
+	if !strings.Contains(got, "\n"+body+"\n</playbook>") {
+		t.Fatalf("source body changed: %s", got)
 	}
-	t.Logf("regenerated %d composed skill(s)", len(composedSkills))
+}
+
+func TestComposeSkillBodyRejectsMalformedRegions(t *testing.T) {
+	splice := SkillSplice{Target: "fixture", Source: "source", Title: "Source", AnchorHeading: "## Anchor"}
+	for name, target := range map[string]string{
+		"duplicate":        "<playbook name=\"source\">a</playbook>\n<playbook name=\"source\">b</playbook>",
+		"unclosed":         "<playbook name=\"source\">a",
+		"duplicate anchor": "\n## Anchor\ntext\n## Anchor\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ComposeSkillBody(target, splice, "body"); err == nil {
+				t.Fatal("expected malformed target to fail")
+			}
+		})
+	}
+}
+
+func TestWrapForConcatenationEscapesAttributes(t *testing.T) {
+	got := WrapForConcatenation("a\"&", "<Title>", "body\n\n")
+	const want = "<playbook name=\"a&#34;&amp;\" title=\"&lt;Title&gt;\">\nbody\n</playbook>"
+	if got != want {
+		t.Fatalf("boundary = %q, want %q", got, want)
+	}
 }

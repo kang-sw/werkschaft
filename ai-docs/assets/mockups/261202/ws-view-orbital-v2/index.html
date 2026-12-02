@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werkschaft &lt;ws:view&gt; v2 통합 신시안 — 전자의 오비탈 운동</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="studio-topbar">
+      <div class="studio-topbar-inner">
+        <div class="studio-brand">
+          <span class="studio-logo-dot" aria-hidden="true"></span>
+          <span class="studio-brand-title">Werkschaft &lt;ws:view&gt; v2</span>
+          <span class="studio-brand-sub">scannable · dyslexia-first</span>
+        </div>
+
+        <div class="studio-controls">
+          <div class="seg-track" id="view-seg" role="tablist" aria-label="보기 모드 전환">
+            <button type="button" role="tab" class="seg-btn" data-view="synthesis" data-active="true" aria-selected="true">
+              통합 신시안 (v2)
+            </button>
+            <button type="button" role="tab" class="seg-btn" data-view="compare" aria-selected="false">
+              원문 비교 (줄글 vs 개조식)
+            </button>
+          </div>
+
+          <div class="seg-track" id="width-seg" role="group" aria-label="컨테이너 폭 시뮬레이터">
+            <button type="button" class="seg-btn is-blue" data-width="880" data-active="true">
+              <span>화이트보드</span><span class="seg-px">880px</span>
+            </button>
+            <button type="button" class="seg-btn is-blue" data-width="480">
+              <span>채팅</span><span class="seg-px">480px</span>
+            </button>
+            <button type="button" class="seg-btn is-blue" data-width="320">
+              <span>컴패니언</span><span class="seg-px">320px</span>
+            </button>
+          </div>
+
+          <button type="button" class="dsl-toggle-btn" id="dsl-toggle" aria-expanded="false" aria-controls="dsl-drawer">
+            <span class="dsl-code-icon">&lt;/&gt;</span>
+            <span>DSL 구문 보기</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="studio-main">
+      <section class="dsl-drawer" id="dsl-drawer" data-open="false" style="--stage-w: 880px;" aria-label="제안 DSL 구문 미리보기">
+        <div class="dsl-drawer-clip">
+          <div class="dsl-drawer-card">
+            <div class="dsl-drawer-head">
+              <div class="dsl-drawer-label">
+                <span>&lt;ws:view&gt; v2 모델 친화 마크업</span>
+                <span class="dsl-compat-chip">T1 body-child 호환 · 저토큰</span>
+              </div>
+              <button type="button" class="dsl-close-btn" id="dsl-close">닫기</button>
+            </div>
+            <pre class="dsl-code-pre"><code id="dsl-code"></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <div class="stage-outer" id="stage-outer" style="--stage-w: 880px;">
+        <div class="stage-frame" id="stage-frame" data-host="whiteboard">
+          <div class="stage-chrome">
+            <div class="stage-chrome-left">
+              <span class="stage-host-dot" aria-hidden="true"></span>
+              <span class="stage-host-name" id="stage-host-name">Werkschaft Whiteboard Panel</span>
+            </div>
+            <span class="stage-host-dim" id="stage-host-dim">880px</span>
+          </div>
+
+          <div class="depth-sticky" id="depth-sticky" aria-label="전역 심화 깊이 잠금">
+            <div class="depth-sticky-left">
+              <span class="depth-lock-badge" id="depth-lock-badge" data-locked="free">선택 펼침</span>
+              <span class="depth-count" id="depth-count">1/4 열림</span>
+            </div>
+            <div class="depth-seg" id="depth-seg" role="group" aria-label="심화 레일 일괄 잠금">
+              <button type="button" class="depth-btn" data-depth="intuition">전체 접기(핵심만)</button>
+              <button type="button" class="depth-btn" data-depth="standard" data-active="true">선택 펼침</button>
+              <button type="button" class="depth-btn" data-depth="deep">전체 펼침(고정)</button>
+            </div>
+          </div>
+
+          <div class="stage-body" id="stage-body"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./orbital-canvas.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

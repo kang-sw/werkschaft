@@ -260,7 +260,11 @@
     }
     bar.hidden = true;
     inst.setRunning = function (running) {
+      var changed = st.running !== !!running;
       st.running = !!running;
+      if (changed && win.parent !== win && win.location && /(?:^|[?&])studio=1(?:&|$)/.test(win.location.search)) {
+        win.parent.postMessage({ wsCompanionCompact: "studio-state", busy: st.running }, win.location.origin);
+      }
       if (tb.stop) stop.hidden = !st.running;
       send.title = send.getAttribute("aria-label") || sendLabel;
       if (el.dataset.running !== String(st.running)) el.dataset.running = String(st.running);

@@ -146,11 +146,7 @@ details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > 
 details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .d-min { grid-column: 5; grid-row: 1; }
 .mockup-wrap[data-zoom] > iframe.doc-frame { width: calc(100% / var(--wb-zoom, 1)); height: calc(100% / var(--wb-zoom, 1)); transform: scale(var(--wb-zoom, 1)); transform-origin: 0 0; }
 @media (max-width: 640px) { .bcard[data-max] .bc-in { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
-/* A large topic or topic panel (cards.js sheet): the board's own node, drawn
-   fixed where a maximized card's box stands, over the same scrim, its
-   content scrolling under its head. The maximize button (right of a topic's
-   pin, at the end of a panel's head) gives way to the back button, and a
-   large topic's pin hides as a maximized card's does. */
+/* Maximized board topics and panels. */
 .tbar :is(.d-max, .d-min, .t-fold, .t-raise) { color: inherit; opacity: .45; }
 .tbar:hover :is(.d-max, .d-min, .t-fold, .t-raise), .tbar :is(.d-max, .d-min, .t-fold, .t-raise):focus-visible { opacity: .9; }
 .tbar > .d-min, summary > .d-min { display: none; }
@@ -162,12 +158,12 @@ section.topic.quiet[data-max] > .tophead > .tbar { border-top-left-radius: 0; bo
 details.entry-panel[data-max] > summary { background: var(--wb-bg); cursor: default; }
 section.topic[data-max] > .tophead > .tbar > .d-max, section.topic[data-max] > .tophead > .tbar > .tpin, section.topic[data-max] > .tophead > .tbar > .t-fold, section.topic[data-max] > .tophead > .tbar > .t-raise, details.entry-panel[data-max] > summary > .d-max, details.entry-panel[data-max] > summary > .ppin { display: none; }
 section.topic[data-max] > .tophead > .tbar > .d-min, details.entry-panel[data-max] > summary > .d-min { display: inline-grid; }
-details.entry-panel[open][data-max]:has(.mockup-wrap) { display: flex; flex-direction: column; overflow: hidden; }
-details.entry-panel[open][data-max]:has(.mockup-wrap)::details-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-details.entry-panel[open][data-max]:has(.mockup-wrap) > summary { flex: 0 0 auto; }
-details.entry-panel[open][data-max]:has(.mockup-wrap) > :not(summary):not(.doc-body) { flex: 0 0 auto; }
-details.entry-panel[open][data-max] > .doc-body:has(> .mockup-wrap) { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; display: flex; flex-direction: column; overflow: hidden; }
-details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 240px; resize: none; border: 0; border-radius: 0; }
+details.entry-panel[open][data-max] { display: flex; flex-direction: column; overflow: hidden; }
+details.entry-panel[open][data-max]::details-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+details.entry-panel[open][data-max] > summary { flex: 0 0 auto; }
+details.entry-panel[open][data-max] > :not(summary):not(.doc-body) { flex: 0 0 auto; }
+details.entry-panel[open][data-max] > .doc-body { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; display: flex; flex-direction: column; overflow: hidden; }
+details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
 @media (max-width: 640px) { section.topic[data-max], details.entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) { .bcard.flash .bc-in { animation: none; } .bc-grip::after { transition: none; } }
 
@@ -516,3 +512,5 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 :root[data-overview] .dgrid:is(.live, .history, .worktree) > #bcol .r-board .bcard > .bc-in { height: auto; max-height: none; contain: none; }
 :root[data-overview] .dgrid:is(.live, .history, .worktree) > #bcol .r-board .bcard > .bc-in > .bc-body { flex: 0 1 auto; }
 .overview-preview-stage > :is(section.topic[data-topic], .bcard[data-card]) { position: static; top: auto !important; left: auto; right: auto; visibility: visible; pointer-events: auto; contain: none; }
+
+details.entry-panel[open][data-max] > .doc-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }

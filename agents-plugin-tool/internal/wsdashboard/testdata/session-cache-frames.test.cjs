@@ -22,7 +22,7 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
   }
   const old=new Element('iframe','OLD'), next=new Element('iframe','NEW');
   old.style.height=next.style.height='400px'; root.children=[old,next]; old.parentNode=next.parentNode=root;
-  const timers=[], posts=[], cancelled=[], context={ shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
+  const timers=[], posts=[], cancelled=[], context={ convoFrame:()=>false, convoFrameSwap(){}, shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
     window:{wbHistory:{keep(){return {apply(){}};}}}, doc:{createElement:tag=>new Element(tag)},
     q:()=>root.children.filter(n=>n.tagName==='IFRAME'), postDoc(f,m){posts.push([f.getAttribute('data-srcdoc'),m.wbDoc,m.paused]);},
     setTimeout(fn){timers.push(fn);return timers.length;}, clearTimeout(){}, cancelAnimationFrame(id){cancelled.push(id);}, requestAnimationFrame(fn){return 1;}
@@ -45,7 +45,7 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
 test('terminal cache safety rejects in-flight list and create callbacks', () => {
   const source=readAssetSource('wsdashboard','terminal.js'), callbacks=[];
   const gate=source.match(/cacheSafe: (function \(\) \{[^\n]+\})/)[1];
-  const context={ listWait:null, creating:0, tabCreating:0, tabList:[], worktree:'', ROWS:24, guessCols:()=>80, hooks:{post(route,body,done){callbacks.push(done);}}, show(){}, REFUSAL:{}, wsT:k=>k };
+  const context={ sessionActive:true, sessionEpoch:0, listWait:null, creating:0, tabCreating:0, tabList:[], worktree:'', ROWS:24, guessCols:()=>80, hooks:{post(route,body,done){callbacks.push(done);}}, show(){}, REFUSAL:{}, wsT:k=>k };
   vm.createContext(context); vm.runInContext('var safe='+gate+';'+func(source,'create'),context);
   assert.equal(context.safe(),true); context.listWait=[]; assert.equal(context.safe(),false); context.listWait=null;
   context.tabCreating=1; assert.equal(context.safe(),false); context.tabCreating=0; assert.equal(context.safe(),true);

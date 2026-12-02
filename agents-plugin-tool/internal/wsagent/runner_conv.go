@@ -16,14 +16,16 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
-	r             *Runner
-	id            string // immutable ReplyID set at startConvWith; safe to read without mu
-	dir           string
-	inbox         string
-	live          *liveWriter
-	summaryGap    bool
-	summaryReason string
-	reqs          chan func()
+	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
+	lifecycleHolderID string
+	r                 *Runner
+	id                string // immutable ReplyID set at startConvWith; safe to read without mu
+	dir               string
+	inbox             string
+	live              *liveWriter
+	summaryGap        bool
+	summaryReason     string
+	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
 	done   chan struct{}
@@ -39,6 +41,10 @@ type conv struct {
 	// under it before it drops the held messages.
 	mu  sync.Mutex
 	rec Record
+	// Process-local unsent inbox identity and drain transitions, guarded by mu.
+	queuedInboxIDs map[string]bool
+	drainingInbox  int
+	inboxEpoch     uint64
 	// wbOnlyRev is the monotonic in-memory revision of rec.WhiteboardOnly
 	// (whiteboard_only.go), seeded at conversation load and bumped on every
 	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames
@@ -191,6 +197,9 @@ type conv struct {
 	// compactRotated is true while rotateExternalSession dispatches CompactEnd
 	// for a freshly started process that already received composed instructions.
 	compactRotated bool
+	// Installed guidance belongs to this process only. Attach after a daemon
+	// restart is unknown; successful launch replaces it, including with false.
+	installedWhiteboardGuidance bool
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
@@ -459,8 +468,14 @@ type conv struct {
 	sendRetried bool
 	// durableRetried is the turn already given an automatic recovery attempt
 	// after a submission, process or settlement failure in this daemon.
-	durableRetried   string
-	inboxClaimsAcked bool
+	durableRetried      string
+	inboxClaimsAcked    bool
+	checkedOrphanClaims bool
+	// steerLive holds deferred ring events for confirmed steers (keyed by
+	// steeredReport.Seq) until the harness confirms acceptance, avoiding
+	// premature or duplicate chat bubbles when a steer is rejected and requeued.
+	// Loop-owned, in memory only.
+	steerLive map[int][]wslive.Event
 	// systemPrompt is agent.spawn's system prompt (Record.SystemPrompt),
 	// read once from the session directory; loop-owned.
 	systemPrompt string
@@ -579,6 +594,12 @@ type conv struct {
 	steerSeq      int
 	steerAnswers  int
 
+	// Summary route/state caches and an in-flight rotation are loop-owned.
+	summaryCache       compactionSummaryCache
+	summaryStatePrimed bool
+	summaryPending     *pendingRotation
+	summaryTurnEpoch   uint64
+
 	// sup is the worker supervisor's clock-gate and alert bookkeeping
 	// (supervisor.go). Under mu; memory only.
 	sup supervisorState
@@ -646,6 +667,7 @@ func (c *conv) loop() {
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
 	defer func() {
+		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()
 		c.stopModelWaitTimer()
 		c.stopModelWaitBackoff()
@@ -674,8 +696,10 @@ func (c *conv) loop() {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()
 		}
-	} else if c.rec.Parent != nil && c.rec.HolderID == "" {
-		c.interrupted()
+	} else if c.rec.HolderID == "" {
+		if c.rec.Parent != nil {
+			c.interrupted()
+		}
 		if c.requeueSteered() {
 			c.signalInbox()
 		}

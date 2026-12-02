@@ -21,6 +21,8 @@ For interactive diagrams or structured panels, author `<ws:view>` inside a
 panel body. Read `{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag
 catalog, Mermaid targets, state expressions, and compact responsive authoring examples.
 
+`<ws:view>` also works in regular chat output.
+
 ## Rules
 
 - Every ask goes on the board as an item.
@@ -78,6 +80,7 @@ it.
 | command | attributes | content |
 |---|---|---|
 | `wb:topic` | `name`, `label?`, `tickets?` | group; none with `label` or `tickets` alone |
+| `wb:relate` | `agent` (`id:<reply-id>`), `role?`, `action?` (`add`, `remove`) | none |
 | `wb:panel` | `recap?`, `id?`, `name?`, `src?` | payload, `wb:change` bundles, or none with `src` |
 | `wb:change` | none | one `wb:old` and one `wb:new` |
 | `wb:log` | none | one line of inline Markdown |
@@ -126,6 +129,16 @@ it.
   waiting on that ticket to finish).
 - A group's content reopens a closed topic. `wb:close` withdraws the topic's
   open items; put answers and a closing `wb:log` before it.
+
+**Agent relations**
+- Inside a topic, `<wb:relate agent="id:<reply-id>" role="..." action="add|remove"/>`
+  relates a hosted subagent to that topic. `role` is optional; `action` defaults
+  to `add`.
+- `add` accepts only an agent descended from the lead that owns the board.
+  Closing or ending an agent retains its relation until an explicit
+  `action="remove"`.
+- Related-agent lifecycle transitions append deduplicated system log entries.
+  Topic badges link to the agent's session at `/s/<ReplyID>`.
 
 **State**
 - `implementing` → `owner` (the executor) and `eta_minutes` (total budget
@@ -186,9 +199,13 @@ it.
   `<ws:wref topic="rollout"/>` → the topic's current title, and
   `<ws:wref e="12"/>` → `e12`. `p="p3"` and `e="e12"` also work;
   `q` takes decimal digits only. Target values trim surrounding whitespace.
-  Paired references use a custom text label:
+  A topic-local named panel uses `<ws:wref topic="rollout" panel="state"/>`
+  → the topic title followed by ` · state`; it navigates to that panel.
+  Paired references use a custom text label, including topic + panel:
   `<ws:wref p="3">the rollout plan</ws:wref>`.
-- Use exactly one nonempty target attribute. Invalid attributes and unknown
+- Write references as bare markup in prose. Wrapping them in backticks
+  renders literal `<code>` text instead of a reference.
+- Use exactly one nonempty target attribute, or the `topic` + `panel` combination. Invalid attributes and unknown
   or deleted targets render muted text without navigation and do not reject
   the write: the paired label, otherwise the textual target label, or
   `reference` when no target is supplied.

@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCompanionVrmAssetBundleAndRoute(t *testing.T) {
@@ -44,7 +47,10 @@ func TestCompanionVrmAssetBundleAndRoute(t *testing.T) {
 
 	// Route headers, content, and auth gate (not publicAsset).
 	f := startPageFixture(t)
-	res, err := testClient().Get(f.base + "/s/" + name)
+	client := testClient()
+	client.Timeout = time.Until(wstestutil.Deadline(t, 10*time.Second))
+	defer client.CloseIdleConnections()
+	res, err := client.Get(f.base + "/s/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +64,12 @@ func TestCompanionVrmAssetBundleAndRoute(t *testing.T) {
 	}
 
 	// Unknown companion-vrm hash returns 404.
-	if code, _ := get(t, f.base+"/s/companion-vrm-000000000000000000000000.mjs"); code != http.StatusNotFound {
+	unknown, err := client.Get(f.base + "/s/companion-vrm-000000000000000000000000.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = readBody(t, unknown)
+	if code := unknown.StatusCode; code != http.StatusNotFound {
 		t.Fatalf("unknown companion-vrm hash returned %d, want 404", code)
 	}
 
@@ -91,7 +102,7 @@ func TestCompanionVrmAssetBundleAndRoute(t *testing.T) {
 	}
 
 	// Outer shell HTML exposes only the URL string and never inlines the runtime.
-	shellRes, err := testClient().Get(f.base + "/")
+	shellRes, err := client.Get(f.base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}

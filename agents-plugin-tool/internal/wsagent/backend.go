@@ -146,6 +146,8 @@ type StartSpec struct {
 
 // LeadSpec is what a lead conversation's process starts with.
 type LeadSpec struct {
+	// RigStudio isolates permission settings for the pack-scoped coauthor. Runtime only.
+	RigStudio bool
 	// DaemonVersion is the running daemon's version, not the plugin starter's.
 	DaemonVersion string
 	// PermissionMode is the native permission mode to launch a lead in.
@@ -316,12 +318,22 @@ type processControls struct {
 	// another (agy's replacement prompt) rather than joining it: a tool
 	// call in flight loses its turn to it.
 	replacesTurn bool
+	// confirmSteer marks a steer transport whose writes do not confirm
+	// delivery immediately: the harness confirms acceptance or refusal later
+	// through SteerAnswer / UserTaken (e.g. ACP session/prompt).
+	confirmSteer bool
 }
 
 // turnReplacingSteerer is the optional-interface form of
 // processControls.replacesTurn, for a Process with no control provider.
 type turnReplacingSteerer interface {
 	SteerReplacesTurn() bool
+}
+
+// confirmedSteerer is the optional-interface form of
+// processControls.confirmSteer, for a Process with no control provider.
+type confirmedSteerer interface {
+	SteerConfirmed() bool
 }
 
 // processControlProvider narrows a method set when support depends on how
@@ -348,6 +360,9 @@ func controlsFor(proc Process) processControls {
 	c.reset, _ = proc.(conversationResetter)
 	if r, ok := proc.(turnReplacingSteerer); ok {
 		c.replacesTurn = r.SteerReplacesTurn()
+	}
+	if cs, ok := proc.(confirmedSteerer); ok {
+		c.confirmSteer = cs.SteerConfirmed()
 	}
 	return c
 }
@@ -605,9 +620,12 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 }
 
 // SteerAnswer is how the harness answered a steer command: Refusal is
-// empty when it queued the message for its run.
+// empty when it queued or accepted the message for its run. Text, when set,
+// identifies the exact steered prompt text (for harnesses such as ACP that
+// correlate answers by prompt identity rather than strict FIFO order).
 type SteerAnswer struct {
 	Refusal string
+	Text    string
 }
 
 // compactSteerReply acknowledges guidance without accounting for a report.

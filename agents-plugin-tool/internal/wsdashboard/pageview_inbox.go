@@ -48,6 +48,8 @@ type HeldView struct {
 	Images []AttachmentView
 	// TextRefs are the entry's inline <textref> blocks, extracted from Parts.
 	TextRefs []TextRefView
+	// TextFiles are the entry's file-backed <textfile> blocks, extracted from Parts.
+	TextFiles []TextFileView
 	// Command is a command entry's slash command; the bubble shows its
 	// typed line. Its steer control sends the line as steered text the agent
 	// acts on itself (wsinbox.Steer).
@@ -66,6 +68,18 @@ type TextRefView struct {
 	Bytes    int
 	Lines    int
 	SizeText string
+}
+
+// TextFileView is one file-backed <textfile> attachment extracted from a user message.
+type TextFileView struct {
+	Num            int
+	Name           string
+	Label          string
+	AttachmentName string
+	Src            string
+	Bytes          int
+	Lines          int
+	SizeText       string
 }
 
 func formatTextRefBytes(n int) string {
@@ -103,6 +117,44 @@ func textRefViews(refs []wsinbox.TextRef) []TextRefView {
 	return out
 }
 
+func textFileAccept(attachDir, replyID string) func(wsinbox.TextFile) bool {
+	return func(tf wsinbox.TextFile) bool {
+		if !ValidReplyID(replyID) {
+			return false
+		}
+		_, ok := wsinbox.TextAttachmentName(attachDir, tf.Path)
+		return ok
+	}
+}
+
+func textFileViews(files []wsinbox.TextFile, attachDir, replyID string) []TextFileView {
+	if len(files) == 0 || !ValidReplyID(replyID) {
+		return nil
+	}
+	out := make([]TextFileView, 0, len(files))
+	for _, f := range files {
+		name, ok := wsinbox.TextAttachmentName(attachDir, f.Path)
+		if !ok {
+			continue
+		}
+		label := f.Name
+		if label == "" {
+			label = fmt.Sprintf("Text #%d", f.Num)
+		}
+		out = append(out, TextFileView{
+			Num:            f.Num,
+			Name:           f.Name,
+			Label:          label,
+			AttachmentName: name,
+			Src:            AttachmentSrc(replyID, name),
+			Bytes:          f.Bytes,
+			Lines:          f.Lines,
+			SizeText:       formatTextRefBytes(f.Bytes),
+		})
+	}
+	return out
+}
+
 // AllImages returns every attached image for the held message, combining
 // selection-owned images and loose images without duplicates.
 func (h HeldView) AllImages() []AttachmentView {
@@ -112,7 +164,7 @@ func (h HeldView) AllImages() []AttachmentView {
 // Hydrated projects inline anchor-matched capsules inside Parts/Content and
 // deduplicates matched items from the header chip strip.
 func (h HeldView) Hydrated() hydratedUserMessage {
-	return hydrateUserMessage(h.Lang, h.MailboxCtx, h.Answers(), h.Mentions, h.CloseRequests, h.Picks, h.Consoles, h.TextRefs, h.BoardTargets, "", h.Parts, h.Content)
+	return hydrateUserMessage(h.Lang, h.MailboxCtx, h.Answers(), h.Mentions, h.CloseRequests, h.Picks, h.Consoles, h.TextRefs, h.TextFiles, h.BoardTargets, "", h.Parts, h.Content)
 }
 
 // AllImages returns every attached image for the entry, combining
@@ -124,7 +176,7 @@ func (e ConvEntry) AllImages() []AttachmentView {
 // Hydrated projects inline anchor-matched capsules inside Text/Content and
 // deduplicates matched items from the header chip strip.
 func (e ConvEntry) Hydrated() hydratedUserMessage {
-	return hydrateUserMessage(e.Lang, e.MailboxCtx, e.Answers, e.Mentions, e.CloseRequests, e.Picks, e.Consoles, e.TextRefs, e.BoardTargets, e.Text, nil, e.Content)
+	return hydrateUserMessage(e.Lang, e.MailboxCtx, e.Answers, e.Mentions, e.CloseRequests, e.Picks, e.Consoles, e.TextRefs, e.TextFiles, e.BoardTargets, e.Text, nil, e.Content)
 }
 
 func collectBubbleImages(content []SelectionContentPart, loose []AttachmentView) []AttachmentView {
@@ -191,13 +243,14 @@ type inlineHydrator struct {
 	picks      []wsinbox.Pick
 	consoles   []wsinbox.Console
 	textRefs   map[int]TextRefView
+	textFiles  map[int]TextFileView
 	usedAns    []bool
 	usedMen    []bool
 	usedPick   []bool
 	usedCon    []bool
 }
 
-func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, targets map[string]string) *inlineHydrator {
+func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets map[string]string) *inlineHydrator {
 	ac := answerChips(answers, targets)
 	mc := mentionChips(mentions, targets)
 	var trMap map[int]TextRefView
@@ -206,6 +259,15 @@ func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox
 		for _, r := range textRefs {
 			if _, ok := trMap[r.Num]; !ok {
 				trMap[r.Num] = r
+			}
+		}
+	}
+	var tfMap map[int]TextFileView
+	if len(textFiles) > 0 {
+		tfMap = make(map[int]TextFileView, len(textFiles))
+		for _, f := range textFiles {
+			if _, ok := tfMap[f.Num]; !ok {
+				tfMap[f.Num] = f
 			}
 		}
 	}
@@ -218,6 +280,7 @@ func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox
 		picks:      picks,
 		consoles:   consoles,
 		textRefs:   trMap,
+		textFiles:  tfMap,
 		usedAns:    make([]bool, len(ac)),
 		usedMen:    make([]bool, len(mc)),
 		usedPick:   make([]bool, len(picks)),
@@ -226,7 +289,7 @@ func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox
 }
 
 func (h *inlineHydrator) hasCandidates() bool {
-	return len(h.answers) > 0 || len(h.mentions) > 0 || len(h.picks) > 0 || len(h.consoles) > 0 || len(h.textRefs) > 0
+	return len(h.answers) > 0 || len(h.mentions) > 0 || len(h.picks) > 0 || len(h.consoles) > 0 || len(h.textRefs) > 0 || len(h.textFiles) > 0
 }
 
 func (h *inlineHydrator) renderTextTag(ref TextRefView) string {
@@ -239,6 +302,29 @@ func (h *inlineHydrator) renderTextTag(ref TextRefView) string {
 	b.WriteString(`<svg class="li" aria-hidden="true"><use href="#l-file-text"/></svg>`)
 	b.WriteString(`<span>Text #` + strconv.Itoa(ref.Num) + `</span>`)
 	b.WriteString(`<template class="icapsule-source"><div class="icapsule-pop-hd"><b class="icapsule-pop-title">` + esc(popTitle) + `</b><span class="icapsule-pop-meta-dim">` + esc(popMeta) + `</span></div><pre class="icapsule-pop-textref">` + esc(ref.Body) + `</pre></template></span>`)
+	return b.String()
+}
+
+func (h *inlineHydrator) renderTextFileTag(tf TextFileView) string {
+	esc := template.HTMLEscapeString
+	title := wsi18n.T(h.lang, "textref.title", tf.Num, tf.SizeText, tf.Lines)
+	popTitle := wsi18n.T(h.lang, "textref.pop.title", tf.Num)
+	if tf.Name != "" {
+		title = wsi18n.T(h.lang, "textfile.title.named", tf.Num, tf.Name, tf.SizeText, tf.Lines)
+		popTitle = wsi18n.T(h.lang, "textfile.pop.title.named", tf.Num, tf.Name)
+	}
+	popMeta := wsi18n.T(h.lang, "textref.pop.meta", tf.SizeText, tf.Lines)
+	loading := wsi18n.T(h.lang, "textfile.loading")
+	openRaw := wsi18n.T(h.lang, "textfile.open_raw")
+	var b strings.Builder
+	b.WriteString(`<span class="txttag" data-textfile-src="` + esc(tf.Src) + `" data-textfile-n="` + strconv.Itoa(tf.Num) + `" data-textfile-bytes="` + strconv.Itoa(tf.Bytes) + `" data-textfile-lines="` + strconv.Itoa(tf.Lines) + `"`)
+	if tf.Name != "" {
+		b.WriteString(` data-textfile-name="` + esc(tf.Name) + `"`)
+	}
+	b.WriteString(` data-icapsule="1" data-icapsule-click="1" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false" title="` + esc(title) + `">`)
+	b.WriteString(`<svg class="li" aria-hidden="true"><use href="#l-file-text"/></svg>`)
+	b.WriteString(`<span>Text #` + strconv.Itoa(tf.Num) + `</span>`)
+	b.WriteString(`<template class="icapsule-source"><div class="icapsule-pop-hd"><b class="icapsule-pop-title">` + esc(popTitle) + `</b><span class="icapsule-pop-meta-dim">` + esc(popMeta) + `</span></div><pre class="icapsule-pop-textref" data-textfile-body="1">` + esc(loading) + `</pre><div class="icapsule-pop-tf-foot"><span class="icapsule-pop-meta-dim" data-textfile-note="1"></span><a class="icapsule-pop-tf-raw" href="` + esc(tf.Src) + `" target="_blank" rel="noopener noreferrer">` + esc(openRaw) + `</a></div></template></span>`)
 	return b.String()
 }
 
@@ -361,6 +447,12 @@ func (h *inlineHydrator) hydrateProse(prose string) template.HTML {
 		case '<':
 			if strings.HasPrefix(prose[i:], "<textref ") {
 				if end, ok := skipTextref(prose, i); ok {
+					i = end
+					continue
+				}
+			}
+			if strings.HasPrefix(prose[i:], "<textfile ") {
+				if end, ok := skipTextfile(prose, i); ok {
 					i = end
 					continue
 				}
@@ -501,12 +593,19 @@ func (h *inlineHydrator) hydrateProse(prose string) template.HTML {
 					continue
 				}
 			case strings.HasPrefix(prose[i:], "[Text #"):
-				if len(h.textRefs) > 0 {
+				if len(h.textRefs) > 0 || len(h.textFiles) > 0 {
 					if m := inlineTextRefAnchorRe.FindStringSubmatchIndex(prose[i:]); m != nil {
 						if n, err := strconv.Atoi(prose[i+m[2] : i+m[3]]); err == nil {
 							if ref, ok := h.textRefs[n]; ok {
 								b.WriteString(string(markedText(h.lang, prose[last:i])))
 								b.WriteString(h.renderTextTag(ref))
+								i += m[1]
+								last = i
+								continue
+							}
+							if tf, ok := h.textFiles[n]; ok {
+								b.WriteString(string(markedText(h.lang, prose[last:i])))
+								b.WriteString(h.renderTextFileTag(tf))
 								i += m[1]
 								last = i
 								continue
@@ -631,8 +730,8 @@ func renderSelectionInlineHTML(lang string, s *SelectionView, targets map[string
 	return template.HTML(b.String())
 }
 
-func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, closeReqs []wsinbox.CloseRequest, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, targets map[string]string, text string, parts []string, content []SelectionContentPart) hydratedUserMessage {
-	h := newInlineHydrator(lang, mailboxCtx, answers, mentions, picks, consoles, textRefs, targets)
+func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, closeReqs []wsinbox.CloseRequest, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets map[string]string, text string, parts []string, content []SelectionContentPart) hydratedUserMessage {
+	h := newInlineHydrator(lang, mailboxCtx, answers, mentions, picks, consoles, textRefs, textFiles, targets)
 	out := hydratedUserMessage{CloseRequests: closeReqs}
 	if len(content) > 0 {
 		out.Grouped = true
@@ -823,8 +922,8 @@ func selectionViews(parts []wsinbox.SelectionPart, images []AttachmentView) ([]S
 // <textref> blocks first so anything inside their bodies stays opaque to
 // selection, image, and inline-anchor parsing. Extract image definitions only
 // outside selections and <ws:ucmd> blocks so source/memo/command lines stay literal.
-func splitSelectionContent(text, attachDir, replyID string) (string, []SelectionContentPart, []AttachmentView, []TextRefView) {
-	stripped, rawTextRefs := wsinbox.StripTextRefs(text)
+func splitSelectionContent(text, attachDir, replyID string) (string, []SelectionContentPart, []AttachmentView, []TextRefView, []TextFileView) {
+	stripped, rawTextRefs, rawTextFiles := wsinbox.StripTextBlocksWhere(text, textFileAccept(attachDir, replyID))
 	parts := wsinbox.ParseSelections(stripped)
 	var images []AttachmentView
 	var rest strings.Builder
@@ -869,7 +968,7 @@ func splitSelectionContent(text, attachDir, replyID string) (string, []Selection
 		rest.WriteString(parts[i].Text)
 	}
 	content, loose := selectionViews(parts, images)
-	return rest.String(), content, loose, textRefViews(rawTextRefs)
+	return rest.String(), content, loose, textRefViews(rawTextRefs), textFileViews(rawTextFiles, attachDir, replyID)
 }
 
 // splitUserEntries unwraps each inbox item before the leading-anchored
@@ -995,7 +1094,7 @@ func userBlockTexts(text string) []string {
 }
 
 func parseUserContent(e *ConvEntry, attachDir, replyID string) {
-	text, rawTextRefs := wsinbox.StripTextRefs(e.Text)
+	text, rawTextRefs, rawTextFiles := wsinbox.StripTextBlocksWhere(e.Text, textFileAccept(attachDir, replyID))
 	if lines, rest, ok := wsinbox.ParseAnswerBlock(text); ok {
 		e.Answers, text = lines, rest
 	}
@@ -1003,8 +1102,10 @@ func parseUserContent(e *ConvEntry, attachDir, replyID string) {
 	e.CloseRequests, text = wsinbox.ParseCloseRequests(text)
 	e.Picks, e.Consoles, text = wsinbox.ParseWebElements(text)
 	var extraRefs []TextRefView
-	e.Text, e.Content, e.Images, extraRefs = splitSelectionContent(text, attachDir, replyID)
+	var extraFiles []TextFileView
+	e.Text, e.Content, e.Images, extraRefs, extraFiles = splitSelectionContent(text, attachDir, replyID)
 	e.TextRefs = append(textRefViews(rawTextRefs), extraRefs...)
+	e.TextFiles = append(textFileViews(rawTextFiles, attachDir, replyID), extraFiles...)
 }
 
 // userImages takes the image lines (wsinbox.ParseImageLine: the numbered
@@ -1073,13 +1174,17 @@ func heldViews(held []wsinbox.Record, attachDir, replyID string) []HeldView {
 		}
 		var strippedParts []string
 		var rawTextRefs []wsinbox.TextRef
+		var rawTextFiles []wsinbox.TextFile
+		accept := textFileAccept(attachDir, replyID)
 		for _, p := range r.Entry.Parts {
-			sp, refs := wsinbox.StripTextRefs(p)
+			sp, refs, files := wsinbox.StripTextBlocksWhere(p, accept)
 			strippedParts = append(strippedParts, sp)
 			rawTextRefs = append(rawTextRefs, refs...)
+			rawTextFiles = append(rawTextFiles, files...)
 		}
 		v.Parts = strippedParts
 		v.TextRefs = textRefViews(rawTextRefs)
+		v.TextFiles = textFileViews(rawTextFiles, attachDir, replyID)
 		v.Content, v.Images = selectionViews(wsinbox.ParseSelections(strings.Join(v.Parts, "\n\n")), v.Images)
 		out = append(out, v)
 	}

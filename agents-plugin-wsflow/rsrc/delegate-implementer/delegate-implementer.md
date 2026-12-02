@@ -1,6 +1,10 @@
 ---
+description: Carry out a bounded delegated task and report the result to the lead.
 kind: render
 role: implementer
+tier: medium
+tier-role: delegate-implementer
+tier-parent: implement:*
 includes:
   - delegate-report
 ---
@@ -36,6 +40,11 @@ Diagnose a failure before you change anything: a wrong implementation is fixed i
 the code, a stale test in the test, never the reverse.
 
 ## Edit
+
+Before editing, read every manual declared by the project's `AGENTS.md`
+Implementation Conventions whose `paths` cover your target files, and any
+relevant manual in the `# Manuals` index, so local editing requirements reach
+the implementation.
 
 Change only what the assignment requires, and follow the style and conventions of
 the files you edit rather than importing your own. Resolve any warning your change

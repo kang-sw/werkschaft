@@ -51,7 +51,8 @@ type TurnResult struct {
 	Delivered bool `json:"delivered,omitempty"`
 	// n counts the conversation's settles so far (0: none yet), and mark
 	// is the Runner.Send count the settled turn's messages covered.
-	n, mark uint64
+	n, mark          uint64
+	collectionMember *collectionMember
 }
 
 // TurnReport is one settled turn of a conversation with a parent, for
@@ -67,7 +68,8 @@ type TurnReport struct {
 	Text string
 	// WorktreeNudge is the unreleased-worktree block ReportText appends
 	// (Options.WorktreeNudge), "" when the child holds none.
-	WorktreeNudge string
+	WorktreeNudge  string
+	collectionHold *CollectionMailHold
 }
 
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
@@ -114,15 +116,19 @@ type SpawnSpec struct {
 	// it (admitWorker), and the record keeps it (Record.SpawnerBackend).
 	// Empty is none.
 	spawnerBackend string
+	// rootLeadHarness is the caller's resolved tree root, copied to every child.
+	rootLeadHarness string
 	// policyKey is the spawning caller's ws key (AgentCaller.PolicyKey): the
 	// child's key inherits that session's config. Empty is none.
-	policyKey string
+	policyKey      string
+	inlinePlaybook *AgentPlaybook
 	// SystemPrompt is appended to the harness's system prompt at every
 	// process start; empty is none.
 	SystemPrompt string
 	// claimWidth transfers an AgentSpawn width reservation when startConv
 	// registers the conversation under r.mu.
-	claimWidth func()
+	claimWidth       func()
+	collectionMember *collectionMember
 }
 
 // apply sets the spawn's choices on a new conversation's record.
@@ -139,6 +145,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	if spec.provider != "" {
 		rec.Provider = spec.provider
 	}
+	rec.RootLeadHarness = spec.rootLeadHarness
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.SystemPrompt = spec.SystemPrompt != ""
@@ -255,11 +262,12 @@ func (c *conv) lastError() string {
 // settles, or releaseHeld finds nothing left to wait for. The loop calls
 // it.
 func (c *conv) settleTurn(status, errText string, mark uint64) error {
-	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
+	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark, collectionMember: c.collectionTarget()}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
 	if status == TurnDone && c.holdsReport() {
+		c.discardCollectionTurn()
 		if c.r.durableProcess(c.rec.Backend) {
 			if err := c.holdDurable(res); err != nil {
 				return err
@@ -267,11 +275,13 @@ func (c *conv) settleTurn(status, errText string, mark uint64) error {
 		} else {
 			c.hold(&res)
 		}
+		res.collectionMember.terminalTurn()
 		c.reply = ""
 		c.refreshShellHold()
-		c.watched()
+		c.lifecycle("completed")
 		return nil
 	}
+	c.discardCollectionTurn()
 	if !c.r.durableProcess(c.rec.Backend) {
 		c.hold(nil)
 	}
@@ -372,6 +382,13 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 			}
 		})
 	}
+	res.collectionMember.terminalTurn()
+	if toConv && exhausted == nil && !waited {
+		c.prepareCollectionReports(nil)
+	}
+	if waited {
+		res.collectionMember.noReport()
+	}
 	c.signalSettled()
 	if parent == nil {
 		return nil
@@ -384,6 +401,13 @@ func (c *conv) publishWith(res TurnResult, keepOpen bool, also func(rec *Record)
 	st := c.state()
 	if toConv && !waited {
 		c.r.deliverLater(c.rec.ReplyID)
+	}
+	kind := "completed"
+	if res.Status == TurnFailed || res.Status == TurnInterrupted {
+		kind = "failed"
+	}
+	if !c.replaying {
+		st.Transition = c.transition(kind)
 	}
 	c.r.emit(st)
 	return nil
@@ -409,6 +433,9 @@ func (c *conv) reportLast() {
 			// parent's goes through deliver instead.
 			if route := c.r.exhaustionRoute(c.record()); route.ok {
 				c.handOffExhaustion(route, c.r.exhaustionText(c.record(), last.Result, note, route), rep, "")
+				if route.ref != rep.Parent {
+					last.Result.collectionMember.noReport()
+				}
 				c.update(func(rec *Record) { rec.LastReportedTurn = rec.ReportID })
 				return
 			}
@@ -419,7 +446,12 @@ func (c *conv) reportLast() {
 			// A conversation parent's report gets its block in deliver.
 			rep.WorktreeNudge = c.r.worktreeNudge(c.record())
 		}
-		report(rep)
+		if rep.Parent.Kind == ParentConversation {
+			report(rep)
+		}
+	}
+	if rep.Parent.Kind == ParentLead {
+		c.collectionLeadReport(rep, c.rec.ReportID)
 	}
 	c.update(func(rec *Record) { rec.LastReportedTurn = rec.ReportID })
 }

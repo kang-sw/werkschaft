@@ -154,49 +154,52 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		// and preserves the permanent hosted identity and all pending input.
 		recoveryErr = c.startProcess()
 	}
-	if recoveryErr == nil {
-		c.compactNote += "\n\n" + dialog
-		prompt := "[system] The process serving your previous ACP session died. Continue the interrupted task from the restored state. Check completed actions and tool results before acting; do not repeat completed actions."
-		if accepted := dead.acceptedInput(); len(accepted) > 0 {
-			prompt += " The accepted input below belongs to this same unfinished turn:\n\n" + strings.Join(accepted, "\n\n")
-		}
-		recoveryErr = c.sendRestoredSlotContinuation(prompt)
-	}
-	// A held worker's standalone prompt rewrites its boundary. Keep the
-	// original reportable turn and mark through both success and failure. The
-	// sequence belongs to the new holder, so its prompt boundary stays fresh.
-	c.update(func(rec *Record) {
-		if stageContinuation {
-			if c.r.heldInternalWorker(*rec) {
-				rec.TurnOpen = !resumeInternal
+	afterRotation(recoveryErr, func(recoveryErr error) error {
+		if recoveryErr == nil {
+			c.compactNote += "\n\n" + dialog
+			prompt := "[system] The process serving your previous ACP session died. Continue the interrupted task from the restored state. Check completed actions and tool results before acting; do not repeat completed actions."
+			if accepted := dead.acceptedInput(); len(accepted) > 0 {
+				prompt += " The accepted input below belongs to this same unfinished turn:\n\n" + strings.Join(accepted, "\n\n")
 			}
-		} else {
-			rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
+			recoveryErr = c.sendRestoredSlotContinuation(prompt)
 		}
+		// A held worker's standalone prompt rewrites its boundary. Keep the
+		// original reportable turn and mark through both success and failure. The
+		// sequence belongs to the new holder, so its prompt boundary stays fresh.
+		c.update(func(rec *Record) {
+			if stageContinuation {
+				if c.r.heldInternalWorker(*rec) {
+					rec.TurnOpen = !resumeInternal
+				}
+			} else {
+				rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
+			}
+		})
+		if recoveryErr != nil {
+			c.setStatus(func() { c.lastErr = "recover dead ACP session: " + recoveryErr.Error() })
+			c.stopProcess("")
+			// Retirement may already have removed proc; still settle the open turn.
+			if c.turn {
+				c.processEnded()
+			}
+			var refused *admissionRefusal
+			if errors.As(recoveryErr, &refused) {
+				c.refuseStart(refused)
+				c.closeDeadAfterRefusal(refused)
+			}
+			c.notifyProcessCrash()
+			return recoveryErr
+		}
+		// The replacement accepted the steers carried in dead.prompt. Cover their
+		// sends now so they cannot later be requeued as duplicate turns.
+		for _, text := range dead.acceptedInput() {
+			c.steerTaken(text, false)
+		}
+		c.requeueSteered()
+		c.reply = ""
+		c.startModelWait(c.r.opts.Now())
+		fmt.Fprintf(c.r.opts.Log, "agent %s: continued interrupted turn in a fresh ACP session\n", c.rec.ReplyID)
+		return nil
 	})
-	if recoveryErr != nil {
-		c.setStatus(func() { c.lastErr = "recover dead ACP session: " + recoveryErr.Error() })
-		c.stopProcess("")
-		// Retirement may already have removed proc; still settle the open turn.
-		if c.turn {
-			c.processEnded()
-		}
-		var refused *admissionRefusal
-		if errors.As(recoveryErr, &refused) {
-			c.refuseStart(refused)
-			c.closeDeadAfterRefusal(refused)
-		}
-		c.notifyProcessCrash()
-		return true
-	}
-	// The replacement accepted the steers carried in dead.prompt. Cover their
-	// sends now so they cannot later be requeued as duplicate turns.
-	for _, text := range dead.acceptedInput() {
-		c.steerTaken(text)
-	}
-	c.requeueSteered()
-	c.reply = ""
-	c.startModelWait(c.r.opts.Now())
-	fmt.Fprintf(c.r.opts.Log, "agent %s: continued interrupted turn in a fresh ACP session\n", c.rec.ReplyID)
 	return true
 }

@@ -59,6 +59,7 @@
     var board = name === "board";
     if (board && boardReturnTimer) still = true;
     if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
+    var boardUpdate = null, kept = null;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: typeof name === "string" ? name : "" }) : null;
     try {
     if (board && window.WsOverview && window.WsOverview.holding()) {
@@ -97,6 +98,7 @@
       headHeld = null;
     }
     if (board) {
+      if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
       var canonical = typeof html === "string" ? boardInputFull(html) : html;
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
@@ -116,7 +118,7 @@
     // The board keeps no outer pixel state: the current card's key is it. Only
     // the current card's inner scroller (and the docked panes) is captured.
     var anchored = board ? anchorCards() : null;
-    var kept = board ? boardKeep() : null;
+    kept = board ? boardKeep() : null;
     // The entries merge and the board morph prepare only the nodes they
     // insert; tree and panel row merges prepare only changed units too.
     // A finished reply's mermaid
@@ -227,7 +229,6 @@
     if (name === "git") gpSwapped();
     if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
     restoreScroll(scroll);
-    if (kept) kept.h.apply();
     if (board) {
       anchorSettle(anchored);
       boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
@@ -235,6 +236,7 @@
       if (!boardRelease) boardReturnApply();
       boardApplied();
     }
+    if (kept) kept.h.apply();
     if (ctok) ConvoScroll.restoreAnchor(ctok); // FOLLOW re-pins; READING keeps its anchor still
     if (live && TAB[name]) queueSwapDot(TAB[name]);
     if (name === "tree" || name === "convlive") drawerWait();
@@ -256,6 +258,8 @@
     if (name === "head" || name === "convlive") leadSwapped(name);
     if (name === "rail" || name === "sessions") apScan(el, name);
     } finally {
+      if (kept && kept.h.end) kept.h.end();
+      if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);
       if (jTok) WsJank.end(jTok);
     }
   }

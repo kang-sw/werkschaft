@@ -114,12 +114,12 @@ func TestSupervisorParentlessRoutingUsesWorkerHarness(t *testing.T) {
 	caller := env.h.runner.supervisorCallerHarness(rec, env.h.runner.supervisorWiring())
 	stages, _ := testSupervisorStages()
 	for _, stage := range []SupervisorStage{stages.Triage, stages.Alert} {
-		got, err := env.h.runner.supervisorTarget(env.h.config.Config, env.pool, stage, caller)
+		got, tier, err := env.h.runner.supervisorTarget(env.h.config.Config, env.pool, stage, caller)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Harness != BackendCodex || got.Model != "codex-"+stage.Size {
-			t.Fatalf("%s = %+v, want codex.%s", stage.Role, got, stage.Size)
+		if got.Harness != BackendCodex || got.Model != "codex-"+stage.Size || tier != stage.Size {
+			t.Fatalf("%s = (%+v, tier=%q), want codex.%s", stage.Role, got, tier, stage.Size)
 		}
 	}
 }

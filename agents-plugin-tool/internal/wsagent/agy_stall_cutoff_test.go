@@ -443,11 +443,13 @@ func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 		boundary = c.modelWaitBoundary
 		c.update(func(rec *Record) { rec.SessionID = "worker-a" })
 	})
+	// AGY logs microseconds; receipt must still follow the nanosecond boundary.
+	requestAt := boundary.Truncate(time.Microsecond).Add(time.Microsecond)
 	for _, session := range []string{"worker-a", "worker-b"} {
 		log := agyGlogStart(boundary.Add(-time.Minute), 1) +
 			agyGlogHeader(boundary.Add(-50*time.Second), 5) +
-			agyGlogRequest(boundary, 2, "session/prompt") +
-			agyGlogUserMessage(boundary, 2, session)
+			agyGlogRequest(requestAt, 2, "session/prompt") +
+			agyGlogUserMessage(requestAt, 2, session)
 		if session == "worker-b" {
 			log += agyGlogHeader(boundary.Add(time.Second), 9)
 		}

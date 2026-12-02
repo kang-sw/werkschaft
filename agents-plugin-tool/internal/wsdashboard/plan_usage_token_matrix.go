@@ -23,6 +23,8 @@ const (
 	tokenMatrixResetSkewTolerance  = 5 * int64(time.Minute/time.Millisecond)
 )
 
+// Retained name check: canonical five-card harness matrix columns matching the
+// dashboard usage UI (TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP).
 var tokenMatrixCanonicalHarnesses = []string{
 	"claude",
 	"codex",
@@ -125,6 +127,9 @@ type tokenMatrixPayload struct {
 	Harnesses     map[string]tokenMatrixHarnessView `json:"harnesses"`
 }
 
+// Retained name check: persisted/wire token-bucket harness aliases normalize
+// codex_openai -> codex and legacy pi/pirpc -> pi-rpc
+// (TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP).
 func normalizeTokenMatrixHarness(raw string) string {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	switch h {

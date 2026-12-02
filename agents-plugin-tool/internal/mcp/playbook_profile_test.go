@@ -23,7 +23,7 @@ const (
 func newProfileFixture(t *testing.T) *whiteboardFixture {
 	t.Helper()
 	f := newWhiteboardFixture(t)
-	shipped := filepath.Join("..", "..", "..", "agents-plugin", "rsrc")
+	shipped := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	root := t.TempDir()
 	err := filepath.WalkDir(shipped, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

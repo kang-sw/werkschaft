@@ -139,8 +139,8 @@ func (c *conv) tryStageQuotaSlotFailover(n wslive.Notice, manualOnly bool) bool 
 // with an existing native SessionID) and Path 2b rotateExternalSession
 // (<ws-restore> + <compaction-checkpoint>) otherwise (agy, SessionID == "", or
 // 2a fallback), then opens a continuation turn on the new slot.
-// Loop-owned; returns true only when both the slot switch and continuation send
-// succeeded.
+// Loop-owned; true means the continuation succeeded or a pooled rotation now
+// owns its completion. Callers defer turn settlement while summaryPending is set.
 func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	target := strings.TrimSpace(c.quotaFailoverSlot)
 	savedNotice := c.quotaFailoverNotice
@@ -203,6 +203,59 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 			return false
 		}
 	}
+	finish := func(mode string) error {
+		rotated2b, sendErr := c.sendQuotaFailoverContinuation(fromSlot, target)
+		return afterSessionRotation(rotated2b, sendErr, func(rotated2b bool, sendErr error) error {
+			if sendErr != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s continuation send failed: %v\n", rec.ReplyID, fromSlot, target, sendErr)
+				errMsg := fmt.Sprintf("quota slot failover continuation failed: %v", sendErr)
+				released := false
+				if checkout, ok := releasedInput(sendErr); ok {
+					released = true
+					errMsg = deadCheckoutRefusal(checkout).Error()
+				}
+				c.setStatus(func() {
+					c.lastErr = errMsg
+					if c.failure == nil && savedNotice != nil {
+						n := *savedNotice
+						c.failure = &n
+					}
+				})
+				if !released {
+					fallbackQuota()
+				}
+				c.syncHost(false)
+				c.changed(false)
+				c.watched()
+				if !c.turn {
+					c.armIdle()
+				}
+				return sendErr
+			}
+
+			c.stopQuotaTimer()
+			c.usageLimitSettled = false
+			c.quotaUsageLimitAlerted = false
+			c.quotaUsageLimitHandled = false
+			if (mode == "rotated_2b" || rotated2b) && c.compactPending != nil {
+				c.compactPending = nil
+				c.publishCompaction(false)
+			}
+			c.setStatus(func() {
+				c.failure = nil
+				c.lastErr = ""
+			})
+			if c.rec.QuotaContinuation != nil {
+				c.update(func(r *Record) { r.QuotaContinuation = nil })
+			}
+			c.syncHost(false)
+			c.changed(false)
+			c.watched()
+			fmt.Fprintf(c.r.opts.Log, "agent %s: usage limit on slot %s; failed over to healthy slot %s (mode=%s)\n", rec.ReplyID, fromSlot, target, mode)
+			return nil
+		})
+	}
+
 	if mode == "" {
 		req := &compactRequest{
 			resume:          false,
@@ -212,63 +265,24 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 			slotOverrideRev: admitCur.rev,
 		}
 		rotated, err := c.rotateExternalSession(req, wslive.TriggerAuto)
-		if err != nil || !rotated {
-			fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s 2b rotation failed: %v\n", rec.ReplyID, fromSlot, target, err)
-			fallbackQuota()
-			return false
-		}
-		mode = "rotated_2b"
-		c.commitHarnessSlotCursor(admitCur)
-	}
-
-	rotated2b, sendErr := c.sendQuotaFailoverContinuation(fromSlot, target)
-	if sendErr != nil {
-		fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s continuation send failed: %v\n", rec.ReplyID, fromSlot, target, sendErr)
-		errMsg := fmt.Sprintf("quota slot failover continuation failed: %v", sendErr)
-		released := false
-		if checkout, ok := releasedInput(sendErr); ok {
-			released = true
-			errMsg = deadCheckoutRefusal(checkout).Error()
-		}
-		c.setStatus(func() {
-			c.lastErr = errMsg
-			if c.failure == nil && savedNotice != nil {
-				n := *savedNotice
-				c.failure = &n
+		err = afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+			if err != nil || !rotated {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s 2b rotation failed: %v\n", rec.ReplyID, fromSlot, target, err)
+				fallbackQuota()
+				if err == nil {
+					err = errors.New("quota slot rotation did not complete")
+				}
+				return err
 			}
+			mode = "rotated_2b"
+			c.commitHarnessSlotCursor(admitCur)
+			return finish(mode)
 		})
-		if !released {
-			fallbackQuota()
-		}
-		c.syncHost(false)
-		c.changed(false)
-		c.watched()
-		if !c.turn {
-			c.armIdle()
-		}
-		return false
+		return err == nil || rotationPending(err) != nil
 	}
 
-	c.stopQuotaTimer()
-	c.usageLimitSettled = false
-	c.quotaUsageLimitAlerted = false
-	c.quotaUsageLimitHandled = false
-	if (mode == "rotated_2b" || rotated2b) && c.compactPending != nil {
-		c.compactPending = nil
-		c.publishCompaction(false)
-	}
-	c.setStatus(func() {
-		c.failure = nil
-		c.lastErr = ""
-	})
-	if c.rec.QuotaContinuation != nil {
-		c.update(func(r *Record) { r.QuotaContinuation = nil })
-	}
-	c.syncHost(false)
-	c.changed(false)
-	c.watched()
-	fmt.Fprintf(c.r.opts.Log, "agent %s: usage limit on slot %s; failed over to healthy slot %s (mode=%s)\n", rec.ReplyID, fromSlot, target, mode)
-	return true
+	err := finish(mode)
+	return err == nil || rotationPending(err) != nil
 }
 
 func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b bool, err error) {
@@ -276,12 +290,13 @@ func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b
 	if err != nil && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
 		c.slot2aVerifyPending = false
 		c.slot2aFallbackRetried = true
-		if fbErr := c.fallbackSlot2aTo2b(err); fbErr == nil {
-			rotated2b = true
-			err = c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
-		} else {
-			err = fbErr
-		}
+		rotated2b = true
+		err = afterRotation(c.fallbackSlot2aTo2b(err), func(fbErr error) error {
+			if fbErr != nil {
+				return fbErr
+			}
+			return c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
+		})
 	}
 	return rotated2b, err
 }

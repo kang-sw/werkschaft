@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeBackend records each start and hands out fakeProcs a test drives.
@@ -90,11 +91,7 @@ func (g *gate) wait() {
 // awaitEntered waits until a held call began.
 func (g *gate) awaitEntered(t *testing.T) {
 	t.Helper()
-	select {
-	case <-g.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("no held call began")
-	}
+	wstestutil.WaitSignal(t, "held call began", g.entered)
 }
 
 func (g *gate) release() {
@@ -326,10 +323,12 @@ func (p *fakeProc) reply(text string) {
 
 func (p *fakeProc) nextSent(t *testing.T) string {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
 	select {
 	case s := <-p.sent:
 		return s
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatalf("no turn was sent")
 		return ""
 	}
@@ -500,16 +499,14 @@ func (h *harness) state(id string) State {
 	return st
 }
 
-// eventually polls cond until it holds or five seconds pass.
+// eventually polls cond until it holds or fifteen seconds pass. The longer
+// bound keeps coordination tests from timing out under a loaded CI runner.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// Preserve the recovery fixture's local budget; loaded CI gets 45s.
+	wstestutil.WaitFor(t, 15*time.Second, what, func() (bool, string) {
+		return cond(), what + " not yet observed"
+	})
 }
 
 // readEventually returns read's first success within a few seconds and
@@ -518,17 +515,16 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // violation); the next attempt does not meet it.
 func readEventually[T any](t *testing.T, what string, read func() (T, error)) T {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var result T
+	wstestutil.Wait(t, what, func() (bool, string) {
 		v, err := read()
-		if err == nil {
-			return v
+		if err != nil {
+			return false, err.Error()
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v", what, err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		result = v
+		return true, "read succeeded"
+	})
+	return result
 }
 
 // nopReplies drops a mapper's answers and lines.

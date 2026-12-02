@@ -5,12 +5,38 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
+// entryAttachmentNames returns all valid image and <textfile> attachment names
+// referenced directly inside attachDir by e.
+func entryAttachmentNames(attachDir string, e Entry) []string {
+	var names []string
+	for _, path := range e.Images {
+		if n, ok := AttachmentName(attachDir, path); ok {
+			names = append(names, n)
+		}
+	}
+	for _, p := range e.Parts {
+		if !strings.Contains(p, textFileOpenPrefix) {
+			continue
+		}
+		for _, part := range ParseTextBlocks(p) {
+			if part.TextFile == nil {
+				continue
+			}
+			if n, ok := TextAttachmentName(attachDir, part.TextFile.Path); ok {
+				names = append(names, n)
+			}
+		}
+	}
+	return names
+}
+
 // trimDrained trims the drained records of the inbox at dir to the newest
-// DrainedCap, then deletes the images the trimmed records listed that no
-// held entry and no remaining record lists.
+// DrainedCap, then deletes the attachments (images and text files) the trimmed
+// records listed that no held entry and no remaining record lists.
 func trimDrained(dir string) {
 	drained := DrainedDir(dir)
 	names, err := entryNames(drained)
@@ -21,11 +47,7 @@ func trimDrained(dir string) {
 	var listed []string
 	for _, name := range names[:len(names)-DrainedCap] {
 		if e, err := readEntry(filepath.Join(drained, name)); err == nil {
-			for _, path := range e.Images {
-				if n, ok := AttachmentName(attachDir, path); ok {
-					listed = append(listed, n)
-				}
-			}
+			listed = append(listed, entryAttachmentNames(attachDir, e)...)
 		}
 		_ = remove(filepath.Join(drained, name))
 	}
@@ -50,10 +72,8 @@ func referencedAttachments(dir string) map[string]bool {
 	attachDir := AttachmentsDir(dir)
 	out := map[string]bool{}
 	add := func(e Entry) {
-		for _, path := range e.Images {
-			if n, ok := AttachmentName(attachDir, path); ok {
-				out[n] = true
-			}
+		for _, n := range entryAttachmentNames(attachDir, e) {
+			out[n] = true
 		}
 	}
 	readHeldSide := func() {
@@ -95,7 +115,7 @@ func SweepAttachments(dir string, now time.Time, maxAge time.Duration, keep ...s
 	}
 	var old []string
 	for _, de := range des {
-		if !de.Type().IsRegular() || !ValidAttachmentName(de.Name()) {
+		if !de.Type().IsRegular() || (!ValidAttachmentName(de.Name()) && !ValidTextAttachmentName(de.Name())) {
 			continue
 		}
 		info, err := de.Info()

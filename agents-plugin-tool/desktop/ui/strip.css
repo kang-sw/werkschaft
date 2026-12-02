@@ -2,7 +2,9 @@
    and caption buttons, in the dashboard drawer's tone. The token values are
    copied from the dashboard (wswhiteboard/assets/page.css): this page cannot
    load dashboard CSS. The geometry (34px strip, 46px caption buttons) is
-   mirrored in src/strip.rs and src/snap.rs. */
+   mirrored in electron/window-chrome.cjs (STRIP_HEIGHT, CAPTION_WIDTH).
+   The strip is the window's caption (-webkit-app-region: drag); the menu
+   labels and caption buttons are cut out of it. */
 :root {
   color-scheme: light;
   --wb-bg: #f3f3f0; --wb-fg: #1b1d21; --wb-card: #ffffff; --wb-muted: #e9e8e3;
@@ -42,7 +44,9 @@ body { font-family: var(--wb-sans); }
   color: var(--wb-muted-fg); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;
   container-type: inline-size;
   -webkit-user-select: none; user-select: none; cursor: default;
+  -webkit-app-region: drag; app-region: drag;
 }
+.menu, .cap { -webkit-app-region: no-drag; app-region: no-drag; }
 .app { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; min-width: 0; }
 .app img { width: 16px; height: 16px; display: block; flex: none; }
 .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-fg); padding-right: 6px; }

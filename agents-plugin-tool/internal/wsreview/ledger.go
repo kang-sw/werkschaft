@@ -76,10 +76,12 @@ const ledgerBanner = `# review-watermark ledger — append-only, one entry per l
 // must never be mistaken for the latest entry.
 var entryLineRE = regexp.MustCompile(`^([0-9a-f]{7,40})\.\.([0-9a-f]{7,40}): (pass|concern|block|routed|bootstrap)(?: -> (\S+))?\s*$`)
 
+const ledgerFileName = ".review-ledger.md"
+
 // LedgerPath resolves the tracked review-ledger file path under root,
 // mirroring wsnote.RepoDir's join style.
 func LedgerPath(root string) string {
-	return filepath.Join(root, "ai-docs", ".review-ledger.md")
+	return filepath.Join(root, "ai-docs", ledgerFileName)
 }
 
 // ParseLatest scans content top to bottom and returns the last line that

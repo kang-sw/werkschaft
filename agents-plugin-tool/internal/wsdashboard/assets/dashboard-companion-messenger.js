@@ -270,6 +270,13 @@
       S.composerEl = doc.createElement("footer");
       S.composerEl.className = "ws-cm-composer";
       const ph = t("js.companion.messenger.placeholder", "Message… (Enter to send)");
+      global.removeEventListener?.("message", replyMessage);
+      global.addEventListener?.("message", replyMessage);
+      if (global.MutationObserver && doc.documentElement) {
+        replyThemeObserver?.disconnect();
+        replyThemeObserver = new global.MutationObserver(() => replyFrames.forEach(replyTheme));
+        replyThemeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      }
       const sendTitle = t("js.companion.messenger.send", "Send message");
       if (global.WsCompactComposer) {
         // the shared compact card (also the Tracker chat's): well, send, mic
@@ -490,6 +497,7 @@
               const bubble = doc.createElement("div");
               bubble.className = "ws-cm-bubble ws-cm-md";
               renderMarkdownInto(doc, bubble, msg.text || "");
+              hydrateReply(bubble, msg);
               const time = doc.createElement("time");
               time.className = "ws-cm-time";
               time.textContent = formatTime(msg.createdAt);
@@ -552,6 +560,7 @@
           if (!used.has(key)) nodeCache.delete(key);
         }
         patchChildren(S.threadEl, nextNodes);
+        for (const frame of replyFrames) if (!frame.isConnected) replyFrames.delete(frame);
         if (wasNearBottom || msgs.length <= 2 || Boolean(pendingApproval)) {
           S.threadEl.scrollTop = S.threadEl.scrollHeight;
         }
@@ -559,7 +568,49 @@
       syncInputSize();
     }
 
+    // Server-render authored views; user messages keep the plain Markdown path.
+    const replyFrames = new Set();
+    let replyThemeObserver = null;
+    function hydrateReply(bubble, message) {
+      if (message.sender !== "companion" || !/^<ws:view(?:\s|>)/m.test(message.text || "") || !message.id) return;
+      fetchImpl()("/api/companion/phone/render?message=" + encodeURIComponent(message.id), { signal: S.cancel?.signal })
+        .then(r => { if (!r.ok) throw new Error("reply render"); return r.json(); })
+        .then(result => {
+          if (!bubble.isConnected || typeof result.html !== "string") return;
+          bubble.innerHTML = result.html;
+          bubble.querySelectorAll("div.doc-frame").forEach(p => {
+            const frame = bubble.ownerDocument.createElement("iframe");
+            frame.className = "ws-cm-doc";
+            frame.setAttribute("data-doc-key", p.getAttribute("data-doc-key") || "");
+            frame.setAttribute("sandbox", p.getAttribute("data-sandbox") || "");
+            frame.setAttribute("srcdoc", p.getAttribute("data-srcdoc") || "");
+            frame.style.cssText = "display:block;width:100%;border:0;height:240px";
+            frame.addEventListener("load", () => replyTheme(frame));
+            replyFrames.add(frame);
+            p.replaceWith(frame);
+          });
+        }).catch(() => {});
+    }
+    function replyTheme(frame) {
+      frame.contentWindow?.postMessage({ wbDoc: "theme", docKey: frame.getAttribute("data-doc-key"),
+        theme: docRef().documentElement.getAttribute("data-theme") || "" }, "*");
+    }
+    function replyMessage(event) {
+      for (const frame of replyFrames) {
+        if (!frame.isConnected) { replyFrames.delete(frame); continue; }
+        if (event.source !== frame.contentWindow || event.data?.docKey !== frame.getAttribute("data-doc-key")) continue;
+        if (event.data.wbDoc === "height" && Number.isFinite(event.data.height) && event.data.height >= 0 && event.data.height < 100000) {
+          frame.style.height = Math.ceil(event.data.height) + "px";
+          replyTheme(frame);
+        }
+      }
+    }
+
     function dispose() {
+      global.removeEventListener?.("message", replyMessage);
+      replyFrames.clear();
+      replyThemeObserver?.disconnect();
+      replyThemeObserver = null;
       F.releaseSettingsPopup?.();
       S.cancel?.abort();
       S.cancel = null;

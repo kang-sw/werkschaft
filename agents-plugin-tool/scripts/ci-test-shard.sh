@@ -67,15 +67,12 @@ is_long_pkg() {
 
 # Pin heavy packages to distinct rest buckets so both Windows and Ubuntu
 # 3-way rest shards stay balanced (~10m max on Windows, ~4.5m max on Ubuntu).
+# cmd/ws-mcp and internal/wsagent have dedicated test-level shard selectors.
 # Returns 0 and prints the preferred bucket index if pinned; returns 1 otherwise.
 rest_pinned_bucket() {
   local pkg="$1"
   case "$pkg" in
-    */cmd/ws-mcp)
-      echo 0
-      return 0
-      ;;
-    */internal/wsagent|*/internal/wsgit|*/internal/wstracker|*/internal/wslive)
+    */internal/wsgit|*/internal/wstracker|*/internal/wslive)
       echo 1
       return 0
       ;;
@@ -112,7 +109,8 @@ select_pkg_list() {
       picked+=("$pkg")
       continue
     fi
-    if [[ "$pkg" == */internal/mcp || "$pkg" == */internal/wsdashboard ]]; then
+    if [[ "$pkg" == */internal/mcp || "$pkg" == */internal/wsdashboard ||
+      "$pkg" == */cmd/ws-mcp || "$pkg" == */internal/wsagent ]]; then
       continue
     fi
     if (( count == 1 )); then
@@ -273,13 +271,13 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
-  exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "$pkg"
+  exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "$pkg"
 }
 
 verify_shards() {
@@ -310,17 +308,20 @@ verify_shards() {
     exit 1
   fi
 
-  # Verify mcp + wsdashboard + rest 0..2 3 == default_pkgs with zero gaps/duplicates.
-  local mcp_pkg dash_pkg
+  # Verify mcp + wsdashboard + ws-mcp + wsagent + rest 0..2 3 == default_pkgs
+  # with zero gaps/duplicates.
+  local mcp_pkg dash_pkg ws_mcp_pkg wsagent_pkg
   mcp_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/mcp$' || true)"
   dash_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/wsdashboard$' || true)"
+  ws_mcp_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/cmd/ws-mcp$' || true)"
+  wsagent_pkg="$(printf '%s\n' "$all_pkgs" | grep -E '/internal/wsagent$' || true)"
   local rest0 rest1 rest2
   rest0="$(select_pkg_list rest 0 3)"
   rest1="$(select_pkg_list rest 1 3)"
   rest2="$(select_pkg_list rest 2 3)"
 
   local matrix_pkgs
-  matrix_pkgs="$(printf '%s\n%s\n%s\n%s\n%s\n' "$mcp_pkg" "$dash_pkg" "$rest0" "$rest1" "$rest2" | grep -v '^$' | LC_ALL=C sort)"
+  matrix_pkgs="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$mcp_pkg" "$dash_pkg" "$ws_mcp_pkg" "$wsagent_pkg" "$rest0" "$rest1" "$rest2" | grep -v '^$' | LC_ALL=C sort)"
   dupes="$(printf '%s\n' "$matrix_pkgs" | uniq -d)"
   if [[ -n "$dupes" ]]; then
     echo "verify failed: duplicate packages across CI shards:" >&2
@@ -332,9 +333,9 @@ verify_shards() {
     exit 1
   fi
 
-  # Verify test-level sharding for mcp (4-way) and wsdashboard (2-way).
+  # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:4" "./internal/wsdashboard:2"; do
+  for spec in "./internal/mcp:4" "./internal/wsdashboard:2" "./internal/wsdashboard:4" "./cmd/ws-mcp:2" "./internal/wsagent:2"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
@@ -361,18 +362,18 @@ verify_shards() {
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
   r2_count="$(printf '%s\n' "$rest2" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4 and wsdashboard/2 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4, wsdashboard/2+4, ws-mcp/2, and wsagent/2 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy"
 lite_flag=""
-mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|verify [go test args...]}"
+mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|ws-mcp [I N]|wsagent [I N]|verify [go test args...]}"
 shift
 if [[ "$mode" == lite ]]; then
   mode="${1:-}"
   if (( $# > 0 )); then shift; fi
   case "$mode" in
-    all|rest|long|mcp|wsdashboard)
+    all|rest|long|mcp|wsdashboard|ws-mcp|wsagent)
       lane_tag=""
       lite_flag="-short"
       ;;
@@ -400,7 +401,7 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   rest)
     index=0
@@ -416,16 +417,22 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   long)
-    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
+    exec go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
     ;;
   mcp)
     run_pkg_shard ./internal/mcp "$@"
     ;;
   wsdashboard)
     run_pkg_shard ./internal/wsdashboard "$@"
+    ;;
+  ws-mcp)
+    run_pkg_shard ./cmd/ws-mcp "$@"
+    ;;
+  wsagent)
+    run_pkg_shard ./internal/wsagent "$@"
     ;;
   verify)
     verify_shards full

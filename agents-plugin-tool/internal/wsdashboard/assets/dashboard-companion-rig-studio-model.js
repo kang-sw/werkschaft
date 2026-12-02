@@ -180,10 +180,10 @@
   }
 
   function isReadOnlyClip(item) {
-    return item?.kind === "clip-v2" || isClipV2(item?.clip);
+    return !!item?.readOnly;
   }
 
-  const CLIP_V2_NOTICE = "Clip v2 is read-only in Rig Studio.";
+  const CLIP_V2_NOTICE = "This clip is read-only. Unpack or fork to edit.";
 
   function addKeyframeSnapshot(clip, timeSec, sample) {
     if (!clip || isClipV2(clip) || !Array.isArray(clip.keyframes)) return { ok: false, reason: "invalid_clip" };
@@ -251,7 +251,7 @@
   // Build PUT /api/companion/packs/{id}/clips/{key} body while preserving all
   // unknown fields from original entry & clip JSON.
   function buildPutPayload(item) {
-    if (isReadOnlyClip(item)) throw new Error(CLIP_V2_NOTICE);
+    if (isReadOnlyClip(item) || item?.kind === "clip-v2" || isClipV2(item?.clip)) throw new Error(CLIP_V2_NOTICE);
     const isSentinel = !!item.isSentinel;
     const baseEntry = item.rawEntry && typeof item.rawEntry === "object" ? clonePreservingUnknown(item.rawEntry) : {};
     const kind = item.kind === "vrma" ? "vrma" : "clip";
@@ -319,6 +319,8 @@
         saved: true,
         kind: "clip-v2",
         file: raw.file,
+        rawEntry: clonePreservingUnknown(raw),
+        loop: raw.loop,
         description: typeof raw.description === "string" ? raw.description : "",
         expression: typeof raw.expression === "string" ? raw.expression : "",
         prop: typeof raw.prop === "string" ? raw.prop : "",

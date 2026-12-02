@@ -45,16 +45,23 @@ class FrontendBuildTest(unittest.TestCase):
             guard = command[command.index("for module"):command.index("done &&") + len("done")]
             generated = root / "internal/wsdashboard/assets/generated"
             generated.mkdir(parents=True)
-            stage = generated / "companion-stage-window.mjs"
-            clip = generated / "companion-clip-v2.mjs"
-            stage.write_bytes(b"export {};")
-            for contents, expected in ((None, 1), (b"", 1), (b"export {};", 0)):
-                if contents is not None:
-                    clip.write_bytes(contents)
-                result = subprocess.run(["bash"], input=guard.encode(), cwd=root, capture_output=True)
-                self.assertEqual(result.returncode, expected, result.stderr)
-                if expected:
-                    self.assertIn(b"missing or empty frontend bundle", result.stderr)
+            names = ("companion-stage-window.mjs", "companion-clip-v2.mjs",
+                     "companion-scene-engine.mjs", "companion-scene-colosseum.mjs",
+                     "companion-scene-moraine.mjs")
+            for name in names:
+                (generated / name).write_bytes(b"export {};")
+            for name in names:
+                module = generated / name
+                module.unlink()
+                for contents, expected in ((None, 1), (b"", 1), (b"export {};", 0)):
+                    with self.subTest(module=name, contents=contents):
+                        if contents is not None:
+                            module.write_bytes(contents)
+                        result = subprocess.run(["bash"], input=guard.encode(), cwd=root, capture_output=True)
+                        self.assertEqual(result.returncode, expected, result.stderr)
+                        if expected:
+                            self.assertIn(b"missing or empty frontend bundle", result.stderr)
+                            self.assertIn(name.encode(), result.stderr)
 
     def test_build_frontend_runs_node_install_build_and_fails_loudly(self):
         with mock.patch.object(dev.shutil, "which", return_value="fake-node"), \

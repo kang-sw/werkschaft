@@ -1,0 +1,249 @@
+'use strict';
+// electron/native-bridges.cjs: every DASHBOARD channel but ws:init, the
+// sender gate, payload validation, the pushes, and dispose. Also the main
+// half of scripts/test-theme-bridge.cjs (only the two fixed theme texts).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+const { installNativeBridges, parseTheme, parseUpdateCommand, parseBrowserRequest } = require('../electron/native-bridges.cjs');
+const { sanitizeLocale, parseSpeechCommand } = require('../electron/speech-forward.cjs');
+const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, senderEvent, drive } = require('./e1-fakes.cjs');
+
+const ORIGIN = 'http://127.0.0.1:39417';
+const INVOKE = ['NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
+const SEND = ['BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS'];
+
+function setup(overrides = {}) {
+  const ipcMain = new FakeIpcMain();
+  const contents = new FakeWebContents(ORIGIN + '/s/abc');
+  const window = new FakeWindow(contents);
+  const runtime = Object.assign(new EventEmitter(), {
+    pin: { url: ORIGIN + '/', origin: ORIGIN, version: '0.55.0', source: 'bundled' },
+    pinned() { return this.pin; },
+    loginLink: async () => ORIGIN + '/?login=abc',
+    runtimeUpdateState: () => ({ pending: null, applying: false, error: null }),
+    applyPending: async () => ({ ok: true }),
+    dismissed: 0,
+    dismissPending() { this.dismissed++; },
+    connects: [],
+    async connect(intent) { this.connects.push(intent); return {}; },
+  });
+  const updater = Object.assign(new EventEmitter(), { commands: [], command(cmd) { this.commands.push(cmd); return Promise.resolve(null); } });
+  const cards = { calls: [], handle(op, fields) { this.calls.push([op, fields]); } };
+  const speechListeners = new Set();
+  const speech = {
+    calls: [],
+    start(locale) { this.calls.push(['start', locale]); return true; },
+    status(locale) { this.calls.push(['status', locale]); return true; },
+    stop() { this.calls.push(['stop']); return true; },
+    cancel() { this.calls.push(['cancel']); return true; },
+    teardown(reason) { this.calls.push(['teardown', reason]); return true; },
+    onEvent(cb) { speechListeners.add(cb); return () => speechListeners.delete(cb); },
+    emit(event) { for (const cb of speechListeners) cb(event); },
+    listeners: speechListeners,
+  };
+  const clipboard = { texts: [], writeText(text) { this.texts.push(text); } };
+  const themes = [];
+  const allowed = new Set([contents]);
+  FakeNotification.reset('show');
+  const options = {
+    ipcMain, isDashboardSender: (event) => allowed.has(event.sender), getMainWindow: () => window,
+    runtime, updater, cards, speech, Notification: FakeNotification, clipboard, platform: 'darwin',
+    onTheme: (theme) => themes.push(theme), timers: new FakeClock(), ...overrides,
+  };
+  const bridges = installNativeBridges(options);
+  return { ipcMain, contents, window, runtime, updater, cards, speech, clipboard, themes, bridges, allowed, event: senderEvent(contents) };
+}
+
+test('every dashboard channel but ws:init is registered once and dispose removes them all', () => {
+  const s = setup();
+  for (const key of INVOKE) assert.ok(s.ipcMain.handlers.has(DASHBOARD[key]), key);
+  for (const key of SEND) assert.equal(s.ipcMain.listenerCount(DASHBOARD[key]), 1, key);
+  assert.ok(!s.ipcMain.handlers.has(DASHBOARD.INIT));
+  assert.equal(s.ipcMain.listenerCount(DASHBOARD.INIT), 0);
+  assert.equal(s.updater.listenerCount('status'), 1);
+  assert.equal(s.runtime.listenerCount('runtime-update'), 1);
+  assert.equal(s.speech.listeners.size, 1);
+  s.bridges.dispose();
+  s.bridges.dispose();
+  assert.equal(s.ipcMain.handlers.size, 0);
+  for (const key of SEND) assert.equal(s.ipcMain.listenerCount(DASHBOARD[key]), 0, key);
+  assert.equal(s.updater.listenerCount('status'), 0);
+  assert.equal(s.runtime.listenerCount('runtime-update'), 0);
+  assert.equal(s.speech.listeners.size, 0);
+  // A second install after dispose registers cleanly.
+  installNativeBridges({ ipcMain: s.ipcMain, isDashboardSender: () => true }).dispose();
+});
+
+test('a sender that is not the dashboard gets refusals and causes nothing', async () => {
+  const s = setup();
+  const stranger = senderEvent(new FakeWebContents('https://evil.test/'));
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.NOTIFY, stranger, { title: 'T', tag: 'x' }), false);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAPTURE, stranger), { ok: false, error: 'screenshot_unavailable' });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, stranger, '0'.repeat(32)), { ok: false, error: 'drag_unavailable' });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, stranger, { op: 'start' }), { ok: false, error: 'speech_unavailable' });
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.RUNTIME_STATE, stranger), null);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.RUNTIME_APPLY, stranger), { ok: false, error: 'unauthorized' });
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.LOGIN_COPY, stranger), false);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.DAEMON_INFO, stranger), null);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DAEMON_REPLACE, stranger), { ok: false, error: 'unauthorized' });
+  s.ipcMain.deliver(DASHBOARD.BROWSER, stranger, { op: 'close', id: 'c1' });
+  s.ipcMain.deliver(DASHBOARD.THEME, stranger, 'dark');
+  s.ipcMain.deliver(DASHBOARD.UPDATE, stranger, 'check');
+  s.ipcMain.deliver(DASHBOARD.RUNTIME_DISMISS, stranger);
+  assert.deepEqual([s.cards.calls, s.themes, s.updater.commands, s.runtime.dismissed, s.clipboard.texts, s.speech.calls, FakeNotification.created],
+    [[], [], [], 0, [], [], []]);
+  // A throwing gate counts as a refusal.
+  const t = setup({ isDashboardSender: () => { throw new Error('x'); } });
+  assert.equal(await t.ipcMain.invoke(DASHBOARD.NOTIFY, t.event, { title: 'T', tag: 'x' }), false);
+});
+
+test('notify shows natively and a click reveals the main window', async () => {
+  const s = setup();
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'Question', body: 'b', tag: 'ws-ask:1' }), true);
+  FakeNotification.created[0].emit('click');
+  assert.deepEqual(s.window.calls.map(([name]) => name), ['show', 'focus']);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: '', tag: 'x' }), false);
+});
+
+test('capture and drag answer for the asking dashboard', async () => {
+  const s = setup();
+  s.contents.capturePage = async () => ({ isEmpty: () => true });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAPTURE, s.event, {}), { ok: false, error: 'screenshot_unavailable' });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.CAPTURE, s.event, { bogus: 1 }), { ok: false, error: 'bad_request' });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, s.event, 'XYZ'), { ok: false, error: 'bad_ticket' });
+  s.runtime.redeemDrag = async () => { throw new Error('refused'); };
+  s.contents.startDrag = () => assert.fail('no drag');
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, s.event, { ticket: 'a'.repeat(32) }), { ok: false, error: 'ticket_refused' });
+});
+
+test('a navigation of the dashboard starts a new drag epoch', async () => {
+  const s = setup();
+  const releases = [];
+  s.runtime.redeemDrag = () => new Promise((resolve) => { releases.push(resolve); });
+  s.contents.startDrag = () => {};
+  const first = s.ipcMain.invoke(DASHBOARD.DRAG, s.event, 'a'.repeat(32));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, s.event, 'a'.repeat(32)), { ok: false, error: 'busy' });
+  s.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DRAG, s.event, 'a'.repeat(32)), { ok: false, error: 'busy' }, 'same-document');
+  s.contents.emit('did-start-navigation', {}, ORIGIN + '/', false, true);
+  const second = s.ipcMain.invoke(DASHBOARD.DRAG, s.event, 'a'.repeat(32));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(releases.length, 2, 'the new page generation took the slot over');
+  for (const release of releases) release(['relative']);
+  assert.deepEqual(await first, { ok: false, error: 'ticket_refused' });
+  assert.deepEqual(await second, { ok: false, error: 'ticket_refused' });
+});
+
+test('speech forwards sanitized commands and pushes events to the dashboard', async () => {
+  const s = setup();
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, s.event, { op: 'start', locale: ' ko_KR ' }), { ok: true });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, s.event, { op: 'status' }), { ok: true });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, s.event, { op: 'stop' }), { ok: true });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, s.event, 'cancel'), { ok: true });
+  assert.deepEqual(s.speech.calls, [['start', 'ko-KR'], ['status', undefined], ['stop'], ['cancel']]);
+  for (const bad of [{ op: 'start', locale: 'en US' }, { op: 'start', locale: 'x'.repeat(36) }, { op: 'record' }, { op: 'start', extra: 1 }, 5]) {
+    assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.SPEECH, s.event, bad), { ok: false, error: 'bad_request' }, JSON.stringify(bad));
+  }
+  s.speech.emit({ type: 'partial', text: 'hi' });
+  assert.deepEqual(s.contents.sentOn(DASHBOARD.SPEECH_EVENT), [{ type: 'partial', text: 'hi' }]);
+  s.bridges.speechTeardown('minimized');
+  assert.deepEqual(s.speech.calls.at(-1), ['teardown', 'minimized']);
+  const none = setup({ speech: null });
+  assert.deepEqual(await none.ipcMain.invoke(DASHBOARD.SPEECH, none.event, { op: 'start' }), { ok: false, error: 'speech_unavailable' });
+});
+
+test('locales are trimmed, bounded and normalized', () => {
+  assert.equal(sanitizeLocale(undefined), '');
+  assert.equal(sanitizeLocale('  '), '');
+  assert.equal(sanitizeLocale(' en_US '), 'en-US');
+  assert.equal(sanitizeLocale('x'.repeat(35)), 'x'.repeat(35));
+  assert.equal(sanitizeLocale('x'.repeat(36)), null);
+  assert.equal(sanitizeLocale('en/US'), null);
+  assert.equal(sanitizeLocale(5), null);
+  assert.equal(parseSpeechCommand({ op: 'start', locale: 'x'.repeat(600) }), null);
+});
+
+test('theme accepts exactly light or dark', () => {
+  for (const value of ['light', 'dark', 'werkschaft:theme:light', { theme: 'dark' }]) assert.ok(parseTheme(value), JSON.stringify(value));
+  for (const value of ['', 'Dark', 'dark ', 'auto', 'werkschaft:theme:', 'werkschaft:theme:Dark', { theme: 'dark', x: 1 }, null, 'x'.repeat(40)]) {
+    assert.equal(parseTheme(value), null, JSON.stringify(value));
+  }
+  const s = setup();
+  s.ipcMain.deliver(DASHBOARD.THEME, s.event, 'dark');
+  s.ipcMain.deliver(DASHBOARD.THEME, s.event, 'sepia');
+  s.ipcMain.deliver(DASHBOARD.THEME, s.event, { theme: 'light' });
+  assert.deepEqual(s.themes, ['dark', 'light']);
+});
+
+test('update commands, status pushes only to the shown dashboard', () => {
+  assert.equal(parseUpdateCommand('check'), 'check');
+  assert.equal(parseUpdateCommand('rm -rf'), null);
+  const s = setup();
+  for (const cmd of ['check', 'canary', 'stable-return', 'download', 'skip', 'restart', 'install', 7]) s.ipcMain.deliver(DASHBOARD.UPDATE, s.event, cmd);
+  assert.deepEqual(s.updater.commands, ['check', 'canary', 'stable-return', 'download', 'skip', 'restart']);
+  s.updater.emit('status', { state: 'phase', phase: { phase: 'none' } });
+  assert.equal(s.contents.sentOn(DASHBOARD.UPDATE_STATUS).length, 1);
+  s.contents.navigate('file:///ui/index.html');
+  s.updater.emit('status', { state: 'checking' });
+  s.contents.navigate(ORIGIN + '/');
+  s.runtime.pin = null;
+  s.updater.emit('status', { state: 'checking' });
+  assert.equal(s.contents.sentOn(DASHBOARD.UPDATE_STATUS).length, 1);
+});
+
+test('runtime update state, apply, dismiss and change pushes', async () => {
+  const s = setup();
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.RUNTIME_STATE, s.event), { pending: null, applying: false, error: null });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.RUNTIME_APPLY, s.event), { ok: true });
+  s.runtime.applyPending = async () => { throw new Error('quarantined'); };
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.RUNTIME_APPLY, s.event), { ok: false, error: 'quarantined' });
+  s.ipcMain.deliver(DASHBOARD.RUNTIME_DISMISS, s.event);
+  assert.equal(s.runtime.dismissed, 1);
+  const state = { pending: { version: '0.55.1', current: '0.55.0', channel: 'stable', minorChange: false }, applying: false, error: null };
+  s.runtime.emit('runtime-update', state);
+  assert.deepEqual(s.contents.sentOn(DASHBOARD.RUNTIME_CHANGED), [state]);
+});
+
+test('login link copy, daemon info and replace', async () => {
+  const s = setup();
+  const asked = [];
+  s.runtime.loginLink = async (url) => { asked.push(url); return ORIGIN + '/?login=abc'; };
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.LOGIN_COPY, s.event), true);
+  assert.deepEqual(s.clipboard.texts, [ORIGIN + '/?login=abc']);
+  assert.deepEqual(asked, [ORIGIN + '/s/abc'], 'the link keeps the asking page');
+  s.runtime.loginLink = async () => { throw new Error('no cookie'); };
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.LOGIN_COPY, s.event), false);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DAEMON_INFO, s.event), { version: '0.55.0', source: 'bundled' });
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DAEMON_REPLACE, s.event), { ok: true });
+  assert.deepEqual(s.runtime.connects, ['replace']);
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DAEMON_REPLACE, s.event, { force: true }), { ok: false, error: 'bad_request' });
+  s.runtime.connect = async () => { throw new Error('newer running'); };
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.DAEMON_REPLACE, s.event), { ok: false, error: 'newer running' });
+  const hooked = setup({ replaceDaemon: async () => ({ ok: false, error: 'busy' }) });
+  assert.deepEqual(await hooked.ipcMain.invoke(DASHBOARD.DAEMON_REPLACE, hooked.event), { ok: false, error: 'busy' });
+  assert.deepEqual(hooked.runtime.connects, []);
+});
+
+test('browser requests reach the cards bounded and with their op split off', () => {
+  assert.deepEqual(parseBrowserRequest({ op: 'close', id: 'c1' }), { op: 'close', fields: { id: 'c1' } });
+  assert.equal(parseBrowserRequest({ id: 'c1' }), null);
+  assert.equal(parseBrowserRequest({ op: 'open', url: 'x'.repeat(5000) }), null);
+  assert.equal(parseBrowserRequest('close'), null);
+  const s = setup();
+  s.ipcMain.deliver(DASHBOARD.BROWSER, s.event, { op: 'setVisible', id: 'c1', visible: false });
+  s.ipcMain.deliver(DASHBOARD.BROWSER, s.event, { op: 'open', url: 'x'.repeat(5000) });
+  assert.deepEqual(s.cards.calls, [['setVisible', { id: 'c1', visible: false }]]);
+  // A throwing cards handler never escapes into Electron's event loop.
+  s.cards.handle = () => { throw new Error('boom'); };
+  s.ipcMain.deliver(DASHBOARD.BROWSER, s.event, { op: 'close', id: 'c1' });
+});
+
+test('a silent notification still resolves through the injected clock', async () => {
+  const clock = new FakeClock();
+  const s = setup({ timers: clock });
+  FakeNotification.reset('silent');
+  assert.equal(await drive(s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'T', tag: 'y' }), clock), true);
+});

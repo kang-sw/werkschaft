@@ -336,7 +336,7 @@ func pruneRetiredPiLeadLike0512(t *testing.T, dir, id string, now time.Time) {
 
 func TestRetiredPiHoldersKeepRunning(t *testing.T) {
 	dir := t.TempDir()
-	holders := newFakeHolders()
+	holders := newFakeHolders(t)
 	const session = "legacypihistory"
 	recordHolder := holders.add(holderSession{Kind: holderKindLead, ReplyID: session, Label: "custom-profile"})
 	orphan := holders.add(holderSession{Kind: holderKindPiWorker, ReplyID: "legacy-orphan"})
@@ -436,7 +436,7 @@ func TestRetiredPiRealHolderSurvivesStartup(t *testing.T) {
 
 func TestRetiredPiHolderBlocksWorktreeUntilExit(t *testing.T) {
 	dir, checkout := t.TempDir(), t.TempDir()
-	holders := newFakeHolders()
+	holders := newFakeHolders(t)
 	const session = "boundpihistory"
 	holder := holders.add(holderSession{Kind: holderKindPiWorker, ReplyID: session})
 	rec := Record{
@@ -466,7 +466,7 @@ func TestRetiredPiHolderBlocksWorktreeUntilExit(t *testing.T) {
 
 func TestRetiredPiDescriptorOccupiesCheckoutUntilExit(t *testing.T) {
 	dir, checkout := t.TempDir(), t.TempDir()
-	holders := newFakeHolders()
+	holders := newFakeHolders(t)
 	const session = "descriptorpi"
 	cwd := filepath.Join(checkout, "pkg")
 	if err := os.Mkdir(cwd, 0o700); err != nil {

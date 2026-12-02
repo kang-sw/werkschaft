@@ -10,106 +10,36 @@
   var RELEASES_BASE = 'https://github.com/kang-sw/werkschaft/releases';
   var DOWNLOAD_PREFIX = RELEASES_BASE + '/download/';
 
-  // Flip to true once SignPath Foundation OSS enrollment completes and Windows
-  // installers ship signed; the trust card then switches to the signed copy.
-  var WIN_SIGNED = false;
-
-  // Built-in fallback for when release-data.js is missing or malformed.
-  // release-data.js (scripts/build-werkschaft-release-data.mjs) is the source
-  // of truth and is refreshed by .github/workflows/pages.yml on each release.
-  var FALLBACK = {
-    version: 'v0.53.2',
-    assets: {
-      macArm64: { name: 'Werkschaft-darwin-arm64.app.tar.gz', size: 24964823, sha256: 'ac8793cb9c636cc44192e8a5841c437a5b5f33744ebe99253d79f90f7d2995ff' },
-      winSetup: { name: 'Werkschaft-win32-x64-setup.exe', size: 20702412, sha256: '7c0f22a9d7d5583a9fe65b27cd59e5fd28f9bb30f6dd795fc9a9f4cd662c7553' },
-      winMsi: { name: 'Werkschaft-win32-x64.msi', size: 26935239, sha256: '0f5bb5d1200f206ad7ae9c77d589f3eb7aec8584a42569c46c53e1f4cbbc59d7' },
-      linuxAmd64: { name: 'ws-mcp-linux-amd64', size: 49512600, sha256: 'd2bb6a6f908e778c560dbe1d624df383dc973a757b79546dd8b5900c7863d6e9' },
-      linuxArm64: { name: 'ws-mcp-linux-arm64', size: 47317144, sha256: '0893e72b6833a4e6d154956fac8044627f2aef9f755a5d07c9033243a23d9b66' }
-    }
-  };
-
-  var TAG_RE = /^v\d+\.\d+\.\d+$/;
-  var NAME_RE = /^[\w.-]+$/;
-  var SHA_RE = /^[0-9a-f]{64}$/;
-
-  function validAsset(a) {
-    return !!a && NAME_RE.test(a.name || '') && SHA_RE.test(a.sha256 || '') && a.size > 0 &&
-      (a.url == null || String(a.url).indexOf(DOWNLOAD_PREFIX) === 0);
-  }
-
+  // One generated Latest snapshot owns every asset. Missing data fails closed;
+  // no asset falls back to another release or to the updater archive.
   var LIVE = window.WS_RELEASE;
-  var REL = LIVE && TAG_RE.test(LIVE.version || '') && LIVE.assets ? LIVE : FALLBACK;
-
-  // Each asset keeps its own URL, size, and digest together, so a per-asset
-  // fallback can never pair one release's URL with another release's digest.
-  function asset(key) {
-    var live = REL.assets[key];
-    var a = validAsset(live) ? live : FALLBACK.assets[key];
-    var ver = a === live ? REL.version : FALLBACK.version;
-    var url = a.url || (DOWNLOAD_PREFIX + ver + '/' + a.name);
-    return {
-      ver: ver,
-      file: a.name,
-      url: url,
-      sums: url.replace(/[^/]+$/, 'SHA256SUMS'),
-      size: (a.size / 1048576).toFixed(1) + ' MB',
-      sha: a.sha256
-    };
-  }
-
-  // Command templates: {url} asset URL, {f} file name, {sums} SHA256SUMS URL.
-  var OS_DATA = {
-    mac: {
-      methodKey: 'dl.method.cli',
-      prompt: '$',
-      defaultArch: 'arm64',
-      archs: [
-        {
-          id: 'arm64', labelKey: 'dl.mac.arch.arm', asset: 'macArm64',
-          cmd: 'curl -fLO {url} && tar -xzf {f} -C /Applications',
-          shaCmd: 'shasum -a 256 {f}'
-        }
-      ],
-      quarantineCmd: 'xattr -dr com.apple.quarantine /Applications/Werkschaft.app'
-    },
-    win: {
-      methodKey: 'dl.method.cli',
-      prompt: '>',
-      defaultArch: 'setup',
-      archs: [
-        {
-          id: 'setup', labelKey: 'dl.win.arch.setup', asset: 'winSetup',
-          cmd: 'curl.exe -fLO {url}',
-          shaCmd: 'Get-FileHash .\\{f} -Algorithm SHA256'
-        },
-        {
-          id: 'msi', labelKey: 'dl.win.arch.msi', asset: 'winMsi',
-          cmd: 'curl.exe -fLO {url}',
-          shaCmd: 'Get-FileHash .\\{f} -Algorithm SHA256'
-        }
-      ]
-    },
-    lin: {
-      methodKey: 'dl.method.cli',
-      prompt: '$',
-      defaultArch: 'x64',
-      archs: [
-        {
-          id: 'x64', labelKey: 'dl.lin.arch.x64', asset: 'linuxAmd64',
-          cmd: 'curl -fLO {url} && chmod +x {f}',
-          shaCmd: 'curl -fLO {sums} && sha256sum -c --ignore-missing SHA256SUMS'
-        },
-        {
-          id: 'arm64', labelKey: 'dl.lin.arch.arm', asset: 'linuxArm64',
-          cmd: 'curl -fLO {url} && chmod +x {f}',
-          shaCmd: 'curl -fLO {sums} && sha256sum -c --ignore-missing SHA256SUMS'
-        }
-      ]
-    }
+  var REL = LIVE && /^v\d+\.\d+\.\d+$/.test(LIVE.version || '') && LIVE.assets
+    ? LIVE : { version: '', assets: {} };
+  var FORMATS = {
+    macDmg: 'Werkschaft-darwin-arm64.dmg',
+    winSetup: 'Werkschaft-win32-x64-setup.exe',
+    winPortable: 'Werkschaft-win32-x64-portable.zip',
+    winMsi: 'Werkschaft-win32-x64.msi',
+    linuxAppImage: 'Werkschaft-linux-x64.AppImage'
   };
 
-  function fillCmd(template, a) {
-    return template.split('{url}').join(a.url).split('{sums}').join(a.sums).split('{f}').join(a.file);
+  function asset(key) {
+    var a = REL.assets[key];
+    var url = DOWNLOAD_PREFIX + REL.version + '/' + FORMATS[key];
+    if (!a || a.name !== FORMATS[key] || a.url !== url ||
+        !/^[0-9a-f]{64}$/.test(a.sha256 || '') || !(a.size > 0)) return null;
+    return { file: a.name, url: url, size: (a.size / 1048576).toFixed(1) + ' MB', sha: a.sha256 };
+  }
+
+  var OS_DATA = {
+    mac: { primary: 'macDmg', labelKey: 'dl.mac.arch.arm', installKey: 'dl.mac.install', prompt: '$' },
+    win: { primary: 'winSetup', labelKey: 'dl.win.arch.setup', installKey: 'dl.win.install', prompt: '>' },
+    lin: { primary: 'linuxAppImage', labelKey: 'dl.lin.arch.x64', installKey: 'dl.lin.install', prompt: '$' }
+  };
+
+  function shaCommand(osKey, file) {
+    if (osKey === 'win') return 'Get-FileHash .\\' + file + ' -Algorithm SHA256';
+    return (osKey === 'mac' ? 'shasum -a 256 ' : 'sha256sum ') + file;
   }
 
   function esc(s) {
@@ -142,7 +72,7 @@
     } catch (e) {}
   }
 
-  window.WsDownload = function (getT, detectedOS, version) {
+  window.WsDownload = function (getT, detectedOS) {
     var root = document.getElementById('download');
     var stage = document.getElementById('dl-stage');
     var policyBtn = document.getElementById('dl-pol-btn');
@@ -150,27 +80,11 @@
     var policyLbl = document.getElementById('dl-pol-toggle-lbl');
     if (!root || !stage) return { render: function () {} };
 
-    // Each asset's version, URL, size, and digest come from asset(); the
-    // `version` argument is kept for call compatibility only.
     var osTabs = Array.prototype.slice.call(root.querySelectorAll('.dl-os-tab'));
     var osOrder = ['mac', 'win', 'lin'];
     var activeOS = OS_DATA[detectedOS] ? detectedOS : 'mac';
-    var archByOS = {
-      mac: OS_DATA.mac.defaultArch,
-      win: OS_DATA.win.defaultArch,
-      lin: OS_DATA.lin.defaultArch
-    };
     var policyOpen = false;
     var copyTimers = new WeakMap();
-
-    function curArch(osKey) {
-      var cfg = OS_DATA[osKey];
-      var id = archByOS[osKey];
-      for (var i = 0; i < cfg.archs.length; i++) {
-        if (cfg.archs[i].id === id) return cfg.archs[i];
-      }
-      return cfg.archs[0];
-    }
 
     function cmdWell(prompt, text, t, ariaLabel) {
       return '' +
@@ -193,7 +107,6 @@
               '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t('dl.mac.trust.badge')) + '</span>' +
               '<h3>' + esc(t('dl.mac.trust.t')) + '</h3>' +
               '<p class="dl-trust-p">' + esc(t('dl.mac.trust.p')) + '</p>' +
-              cmdWell('$', OS_DATA.mac.quarantineCmd, t) +
               '<div class="dl-gui-note">' +
                 '<span class="dl-gui-k">' + esc(t('dl.mac.trust.gui.k')) + '</span>' +
                 '<span class="dl-gui-v">' + esc(t('dl.mac.trust.gui.v')) + '</span>' +
@@ -208,17 +121,16 @@
       }
 
       if (osKey === 'win') {
-        // Amber (is-warn) until installers actually ship signed.
         return '' +
-          '<aside class="dl-trust ' + (WIN_SIGNED ? 'is-ok' : 'is-warn') + '">' +
+          '<aside class="dl-trust is-warn">' +
             '<div class="dl-trust-top">' +
-              '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t(WIN_SIGNED ? 'dl.win.trust.badge.ok' : 'dl.win.trust.badge')) + '</span>' +
+              '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t('dl.win.trust.badge')) + '</span>' +
               '<h3>' + esc(t('dl.win.trust.t')) + '</h3>' +
-              '<p class="dl-trust-p">' + esc(t(WIN_SIGNED ? 'dl.win.trust.p.ok' : 'dl.win.trust.p')) + '</p>' +
+              '<p class="dl-trust-p">' + esc(t('dl.win.trust.p')) + '</p>' +
               '<div class="dl-kv-list">' +
                 '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f1.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f1.v')) + '</span></div>' +
                 '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f2.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f2.v')) + '</span></div>' +
-                '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f3.k')) + '</span><span class="dl-kv-v">' + esc(t(WIN_SIGNED ? 'dl.win.f3.v.ok' : 'dl.win.f3.v')) + '</span></div>' +
+                '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f3.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f3.v')) + '</span></div>' +
               '</div>' +
             '</div>' +
             '<div class="dl-trust-foot">' +
@@ -271,55 +183,53 @@
       });
     }
 
+    function downloadAction(key, label, primary, t) {
+      var a = asset(key);
+      var cls = primary ? 'btn btn-primary' : 'btn btn-soft';
+      if (!a) return '<button type="button" class="' + cls + '" disabled aria-disabled="true" data-format="' + key + '">' + esc(label) + ' · ' + esc(t('dl.unavailable.short')) + '</button>';
+      return '<a class="' + cls + '" data-format="' + key + '" href="' + esc(a.url) + '" rel="noopener">' +
+        ICON_DL + '<span>' + esc(label) + '</span></a>';
+    }
+
+    function verification(key, osKey, t) {
+      var a = asset(key);
+      if (!a) return '';
+      return '<details class="dl-block dl-sha-box"><summary class="dl-lbl">' + esc(t('dl.sha.lbl')) +
+        ' · ' + esc(a.file) + '</summary>' +
+        cmdWell(OS_DATA[osKey].prompt, shaCommand(osKey, a.file), t) +
+        '<div class="dl-digest-row"><div class="dl-digest-meta"><span class="dl-digest-k">' +
+        esc(t('dl.sha.digest')) + '</span><code class="dl-digest-v">' + esc(a.sha) + '</code></div>' +
+        '<button type="button" class="dl-copy" data-copy="' + esc(a.sha) + '" aria-label="' + esc(t('dl.copy.digest')) + '">' +
+        ICON_COPY + '<span>' + esc(t('dl.copy')) + '</span></button></div></details>';
+    }
+
     function renderStage() {
       var t = getT();
       var cfg = OS_DATA[activeOS];
-      var arch = curArch(activeOS);
-      var a = asset(arch.asset);
-      var tagHref = RELEASES_BASE + '/tag/' + a.ver;
+      var a = asset(cfg.primary);
+      var tagHref = RELEASES_BASE + (REL.version ? '/tag/' + REL.version : '/latest');
+      var secondary = '';
+      if (activeOS === 'win') {
+        secondary = '<div class="dl-block"><span class="dl-lbl">' + esc(t('dl.secondary')) + '</span>' +
+          '<div class="dl-actions">' +
+          downloadAction('winPortable', t('dl.win.arch.portable'), false, t) +
+          downloadAction('winMsi', t('dl.win.arch.msi'), false, t) + '</div></div>' +
+          verification('winPortable', activeOS, t) + verification('winMsi', activeOS, t);
+      }
+      var sums = REL.assets.sha256sums;
+      var sumsURL = DOWNLOAD_PREFIX + REL.version + '/Werkschaft-SHA256SUMS';
+      var sumsLink = sums && sums.name === 'Werkschaft-SHA256SUMS' && sums.url === sumsURL
+        ? '<a class="dl-link-mut" href="' + esc(sumsURL) + '">Werkschaft-SHA256SUMS</a>' : '';
 
-      var archBtns = cfg.archs.map(function (a) {
-        var pressed = a.id === arch.id;
-        return '<button type="button" class="dl-arch-btn" data-arch="' + a.id + '" aria-pressed="' + String(pressed) + '">' +
-          esc(t(a.labelKey)) + '</button>';
-      }).join('');
-
-      stage.innerHTML = '' +
-        '<div class="dl-grid" role="tabpanel" id="dl-panel-' + activeOS + '" aria-labelledby="dl-tab-' + activeOS + '">' +
-          '<div class="dl-card">' +
-            '<div class="dl-card-top">' +
-              '<div class="dl-arch-seg" role="group" aria-label="' + esc(t('dl.arch.aria')) + '">' + archBtns + '</div>' +
-              '<span class="dl-spec">' + esc(a.ver) + ' · ' + esc(a.size) + '</span>' +
-            '</div>' +
-            '<div class="dl-block">' +
-              '<span class="dl-lbl">' + esc(t(cfg.methodKey)) + '</span>' +
-              cmdWell(cfg.prompt, fillCmd(arch.cmd, a), t) +
-            '</div>' +
-            '<div class="dl-block">' +
-              '<span class="dl-lbl">' + esc(t('dl.method.direct')) + '</span>' +
-              '<div class="dl-actions">' +
-                '<a class="btn btn-primary" href="' + esc(a.url) + '" rel="noopener">' +
-                  ICON_DL + '<span>' + esc(t('dl.btn.dl', { file: a.file })) + '</span>' +
-                '</a>' +
-                '<a class="dl-link-mut" href="' + esc(tagHref) + '" rel="noopener">' + esc(t('dl.btn.releases')) + ' ↗</a>' +
-              '</div>' +
-            '</div>' +
-            '<div class="dl-block dl-sha-box">' +
-              '<span class="dl-lbl">' + esc(t('dl.sha.lbl')) + ' <span class="dl-lbl-f">· ' + esc(a.file) + '</span></span>' +
-              cmdWell(cfg.prompt, fillCmd(arch.shaCmd, a), t) +
-              '<div class="dl-digest-row">' +
-                '<div class="dl-digest-meta">' +
-                  '<span class="dl-digest-k">' + esc(t('dl.sha.digest')) + ' · <span class="dl-digest-f">' + esc(a.file) + '</span></span>' +
-                  '<code class="dl-digest-v" title="' + esc(a.file) + '">' + esc(a.sha) + '</code>' +
-                '</div>' +
-                '<button type="button" class="dl-copy" data-copy="' + esc(a.sha) + '" aria-label="' + esc(t('dl.copy.aria')) + '">' +
-                  ICON_COPY + '<span>' + esc(t('dl.copy')) + '</span>' +
-                '</button>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-          buildTrustCard(activeOS, t) +
-        '</div>';
+      stage.innerHTML = '<div class="dl-grid" role="tabpanel" id="dl-panel-' + activeOS + '" aria-labelledby="dl-tab-' + activeOS + '">' +
+        '<div class="dl-card"><div class="dl-card-top"><span class="dl-lbl">' + esc(t(cfg.labelKey)) + '</span>' +
+        '<span class="dl-spec">' + esc(REL.version || t('dl.latest')) + (a ? ' · ' + esc(a.size) : '') + '</span></div>' +
+        '<div class="dl-block"><span class="dl-lbl">' + esc(t('dl.method.direct')) + '</span><div class="dl-actions">' +
+        downloadAction(cfg.primary, t('dl.btn.dl', { file: FORMATS[cfg.primary] }), true, t) + '</div>' +
+        '<p class="dl-trust-p">' + esc(t(a ? cfg.installKey : (REL.version ? 'dl.unavailable' : 'dl.unknown'), { ver: REL.version })) + '</p></div>' +
+        verification(cfg.primary, activeOS, t) + secondary +
+        '<div class="dl-actions"><a class="dl-link-mut" href="' + esc(tagHref) + '" rel="noopener">' +
+        esc(t('dl.btn.releases')) + ' ↗</a>' + sumsLink + '</div></div>' + buildTrustCard(activeOS, t) + '</div>';
     }
 
     function setOS(nextOS) {
@@ -362,13 +272,6 @@
     });
 
     stage.addEventListener('click', function (e) {
-      var archBtn = e.target.closest('.dl-arch-btn');
-      if (archBtn) {
-        archByOS[activeOS] = archBtn.getAttribute('data-arch');
-        renderStage();
-        return;
-      }
-
       var copyBtn = e.target.closest('.dl-copy');
       if (copyBtn) {
         var val = copyBtn.getAttribute('data-copy') || '';

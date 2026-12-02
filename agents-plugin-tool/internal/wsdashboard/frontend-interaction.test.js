@@ -48,7 +48,7 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
   const attrs = new Set(), toolbar = { firstChild: face, style: style(), hasAttribute: k => attrs.has(k), toggleAttribute(k,v) { order.push('write'); if (v) attrs.add(k); else attrs.delete(k); } };
   const board = { style: style(), getBoundingClientRect() { order.push('read'); return rect(-20, 1000); } };
   const scroller = { style: style() }; let walks = 0;
-  const context = { toolbar, board, maxed: null,
+  const context = { opt: {}, toolbar, board, maxed: null,
     doc: { scrollingElement: scroller, querySelectorAll() { return []; }, getElementById() { return board; }, addEventListener(type, fn) { handlers[type] = fn; } },
     window: { addEventListener() {}, ResizeObserver: class { constructor(fn) { resize.push(fn); } observe() {} } },
     scroller() { walks++; return scroller; }, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }

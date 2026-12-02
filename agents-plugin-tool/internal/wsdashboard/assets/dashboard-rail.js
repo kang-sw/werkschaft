@@ -728,6 +728,8 @@
         if (usage && usageGutter) { e.preventDefault(); railPopOpen("usage", usage); return; }
         var settings = t.closest && t.closest(".settings-toggle");
         if (settings && gmenu) { e.preventDefault(); railPopOpen("settings", settings); return; }
+        var ephemeral = t.closest && t.closest(".ep-trigger");
+        if (ephemeral) { e.preventDefault(); railPopOpen("ephemeral", ephemeral); return; }
         var holders = t.closest && t.closest(".hd-trigger");
         if (holders) { e.preventDefault(); railPopOpen("holders", holders); return; }
         var gear = t.closest && t.closest("[data-scope-entry]");

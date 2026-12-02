@@ -42,8 +42,9 @@ func isLeadOnlyTool(name string) bool {
 // Kept as separate, additive predicates beside isLeadOnlyTool/roleAllowsTool
 // per the shared gate surface constraint.
 const (
-	CompanionRoleBody = "companion-body"
-	CompanionRoleWork = "companion-work"
+	CompanionRoleBody      = "companion-body"
+	CompanionRoleWork      = "companion-work"
+	CompanionRoleRigStudio = "rig-studio"
 )
 
 // companionBodyBaseAllows is the fixed server-side base allowlist for Tier-1
@@ -102,6 +103,11 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 	case "":
 		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
 			return fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name)
+		}
+		return ""
+	case CompanionRoleRigStudio:
+		if name != "convention.read" {
+			return fmt.Sprintf("tool not available in rig-studio %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
 	case CompanionRoleBody:

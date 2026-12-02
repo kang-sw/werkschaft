@@ -24,7 +24,7 @@ function node(tag = "div") {
   };
 }
 
-test("Studio opens pinned v2 rows read-only and saves only the separate dirty v1 clip", async () => {
+test("Studio retains pinned v2 AST/playback while explicit permissions guard authoring and legacy controls", async () => {
   const nodes = new Map();
   const byId = id => {
     if (!nodes.has(id)) nodes.set(id, node());
@@ -116,8 +116,11 @@ test("Studio opens pinned v2 rows read-only and saves only the separate dirty v1
   await new Promise(resolve => setImmediate(resolve));
 
   const item = studio.getSelectedItem();
+  // Nonlocal/standard permission is distinct from the v2 schema.
+  for (const row of studio.state.items.values()) if (row.kind === "clip-v2") row.readOnly = true;
+  studio.renderTimeline(); studio.renderInspector(); studio.syncTopBar();
   assert.equal(item.kind, "clip-v2");
-  assert.equal(item.clip, null);
+  assert.equal(item.clip, v2);
   assert.equal(item.description, "Version two");
   assert.equal(item.expose_to_agent, true);
   assert.equal(item.v2Asset.raw, raw);

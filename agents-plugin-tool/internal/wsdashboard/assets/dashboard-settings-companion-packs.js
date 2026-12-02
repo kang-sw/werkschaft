@@ -167,6 +167,20 @@
       dropFoot.append(ctx.el("span", "hint", ctx.tr("js.settings.companion.vrm.readonly")));
     }
     dropzone.append(dropMain, dropFoot);
+    var discovery = ctx.el("p", "hint");
+    ctx.tr("js.settings.companion.vrm.discovery").split(/(\{[01]\})/).forEach(function (part) {
+      var index = part === "{0}" ? 0 : part === "{1}" ? 1 : -1;
+      if (index < 0) {
+        discovery.appendChild(ctx.el("span", "", part));
+        return;
+      }
+      var link = ctx.el("a", "", index === 0 ? "VRoid Hub ↗" : "VRoid Studio ↗");
+      link.href = index === 0 ? "https://hub.vroid.com/" : "https://vroid.com/studio";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      discovery.appendChild(link);
+    });
+    dropzone.appendChild(discovery);
 
     if (state.vrmFeedback) {
       var fb = ctx.el("div", "cs-feedback " + state.vrmFeedback.kind, state.vrmFeedback.text);

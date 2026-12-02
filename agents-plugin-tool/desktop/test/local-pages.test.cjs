@@ -1,0 +1,237 @@
+'use strict';
+// electron/local-pages.cjs (recovery.rs + updates.rs Origin::Local) and its
+// preload electron/local-preload.cjs.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { pathToFileURL } = require('node:url');
+const {
+  LOCAL_CHANNELS, ACTIONS, NOTICES, CONNECT_PAGE, isConnectUrl, recoveryPayload, installLocalPages,
+} = require('../electron/local-pages.cjs');
+const { FakeIpcMain, FakeWebContents, FakeWindow, senderEvent, loadPreload, tick } = require('./e1-fakes.cjs');
+
+const CONNECT = pathToFileURL(CONNECT_PAGE).href;
+const PRELOAD = path.join(__dirname, '..', 'electron', 'local-preload.cjs');
+
+function setup(t, overrides = {}) {
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-logs-'));
+  t.after(() => fs.rmSync(logs, { recursive: true, force: true }));
+  const ipcMain = new FakeIpcMain();
+  const contents = new FakeWebContents(CONNECT);
+  const window = new FakeWindow(contents);
+  const runtime = { pin: null, pinned() { return this.pin; }, connects: [], async connect(intent) { this.connects.push(intent); } };
+  const updater = Object.assign(new EventEmitter(), {
+    current: { state: 'phase', phase: { phase: 'none' } },
+    commands: [],
+    status() { return this.current; },
+    channel() { return { name: 'stable' }; },
+    command(cmd) { this.commands.push(cmd); return Promise.resolve(null); },
+  });
+  const clipboard = { texts: [], writeText(text) { this.texts.push(text); } };
+  const opened = [];
+  const shell = { openPath: async (p) => { opened.push(p); return ''; } };
+  const pages = installLocalPages({
+    ipcMain, getMainWindow: () => window, runtime, updater, clipboard, shell, paths: { logs },
+    env: { HOME: '/Users/someone' }, platform: 'darwin', ...overrides,
+  });
+  return { logs, ipcMain, contents, window, runtime, updater, clipboard, opened, pages, event: senderEvent(contents) };
+}
+
+test('the daemon notice is re-exported for main.cjs', () => {
+  assert.equal(require('../electron/local-pages.cjs').showDaemonNotice, require('../electron/daemon-notice.cjs').showDaemonNotice);
+});
+
+test('only the exact bundled connect view counts', () => {
+  assert.ok(isConnectUrl(CONNECT));
+  for (const url of [CONNECT + '?x=1', CONNECT + '#f', pathToFileURL(path.join(path.dirname(CONNECT_PAGE), 'python-missing.html')).href,
+    'http://127.0.0.1:39417/', 'file:///index.html', null]) {
+    assert.ok(!isConnectUrl(url), String(url));
+  }
+});
+
+test('recovery payloads come from diagnostics, connect errors or a bare reason', () => {
+  assert.equal(recoveryPayload(null), null);
+  const diag = { reason: 'x', lkg: 'none' };
+  assert.equal(recoveryPayload(diag), diag);
+  assert.deepEqual(recoveryPayload(JSON.stringify(diag)), diag);
+  const error = Object.assign(new Error('spawn failed'), { code: 'launch', diagnostics: JSON.stringify(diag) });
+  assert.deepEqual(recoveryPayload(error), diag);
+  const objectError = Object.assign(new Error('x'), { diagnostics: diag });
+  assert.equal(recoveryPayload(objectError), diag);
+  const plain = recoveryPayload(Object.assign(new Error('no daemon'), { diagnostics: 'not json' }));
+  assert.equal(plain.reason, 'no daemon');
+  assert.equal(plain.lkg, 'not-tried');
+  assert.equal(recoveryPayload('the port is taken').reason, 'the port is taken');
+});
+
+test('init answers the update offer to the connect view only', (t) => {
+  const s = setup(t);
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), { update: { channel: { name: 'stable' }, status: s.updater.current } });
+  s.updater.status = () => null;
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null });
+  s.updater.status = () => { throw new Error('x'); };
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null });
+  // Not the connect view: another webContents, a subframe, another URL, or pinned.
+  const other = new FakeWebContents(CONNECT);
+  assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(other)), null);
+  assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents, { url: CONNECT })), null);
+  s.contents.navigate(pathToFileURL(path.join(path.dirname(CONNECT_PAGE), 'python-missing.html')).href);
+  assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), null);
+  s.contents.navigate(CONNECT);
+  s.runtime.pin = { url: 'http://127.0.0.1:39417/', origin: 'http://127.0.0.1:39417' };
+  assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), null);
+});
+
+test('retry reconnects; an unknown action or another sender does nothing', async (t) => {
+  const s = setup(t);
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'retry');
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'format-disk');
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, senderEvent(new FakeWebContents('https://evil.test/')), 'retry');
+  await tick();
+  assert.deepEqual(s.runtime.connects, ['connect']);
+  const hooked = [];
+  const h = setup(t, { onRetry: async (intent) => { hooked.push(intent); throw new Error('still down'); } });
+  h.ipcMain.deliver(LOCAL_CHANNELS.ACTION, h.event, 'retry');
+  await tick();
+  assert.deepEqual([hooked, h.runtime.connects], [['connect'], []]);
+  assert.deepEqual(ACTIONS.slice(), ['retry', 'open-logs', 'copy-diagnostics']);
+});
+
+test('copy diagnostics copies the redacted report and says so', (t) => {
+  const s = setup(t);
+  s.pages.showRecovery({ ...recoveryPayload('failed at /Users/someone/.werkschaft/run'), stderrTail: 'token at /Users/someone/x' });
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'copy-diagnostics');
+  assert.equal(s.clipboard.texts.length, 1);
+  assert.ok(!s.clipboard.texts[0].includes('/Users/someone'), s.clipboard.texts[0]);
+  assert.ok(s.clipboard.texts[0].includes('failed at'));
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.NOTICE), [NOTICES.COPIED]);
+  s.clipboard.writeText = () => { throw new Error('locked'); };
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'copy-diagnostics');
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.NOTICE).at(-1), NOTICES.NOT_COPIED);
+});
+
+test('open logs opens the folder, or says it is not there', async (t) => {
+  const s = setup(t);
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'open-logs');
+  await tick();
+  assert.deepEqual(s.opened, [s.logs]);
+  const missing = setup(t, { paths: { logs: path.join(os.tmpdir(), 'ws-no-such-dir-' + process.pid) } });
+  missing.ipcMain.deliver(LOCAL_CHANNELS.ACTION, missing.event, 'open-logs');
+  await tick();
+  assert.deepEqual(missing.contents.sentOn(LOCAL_CHANNELS.NOTICE), [NOTICES.NO_LOGS]);
+  assert.deepEqual(missing.opened, []);
+});
+
+test('update commands from the connect view reach the updater; status is pushed there', async (t) => {
+  const s = setup(t);
+  for (const cmd of ['check', 'canary', 'stable-return', 'download', 'skip', 'restart', 'install']) s.ipcMain.deliver(LOCAL_CHANNELS.UPDATE, s.event, cmd);
+  s.ipcMain.deliver(LOCAL_CHANNELS.UPDATE, senderEvent(new FakeWebContents(CONNECT)), 'check');
+  await tick();
+  assert.deepEqual(s.updater.commands, ['check', 'canary', 'stable-return', 'download', 'skip', 'restart']);
+  s.updater.emit('status', { state: 'checking' });
+  s.contents.navigate('http://127.0.0.1:39417/');
+  s.updater.emit('status', { state: 'up-to-date' });
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.UPDATE_STATUS), [{ state: 'checking' }]);
+});
+
+test('the recorded failure is pushed now and again on every reload', (t) => {
+  const s = setup(t);
+  const shown = s.pages.showRecovery({ reason: 'x', lkg: 'none' });
+  assert.deepEqual(s.pages.failure(), shown);
+  s.contents.emit('did-finish-load');
+  s.pages.showRecovery(null);
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.RECOVERY), [shown, shown, null]);
+  s.runtime.pin = { url: 'http://127.0.0.1:39417/', origin: 'http://127.0.0.1:39417' };
+  s.pages.showRecovery({ reason: 'y' });
+  assert.equal(s.contents.sentOn(LOCAL_CHANNELS.RECOVERY).length, 3, 'nothing is pushed to a pinned dashboard');
+});
+
+test('dispose removes every listener', (t) => {
+  const s = setup(t);
+  s.pages.dispose();
+  for (const channel of [LOCAL_CHANNELS.INIT, LOCAL_CHANNELS.ACTION, LOCAL_CHANNELS.UPDATE]) assert.equal(s.ipcMain.listenerCount(channel), 0);
+  assert.equal(s.updater.listenerCount('status'), 0);
+  assert.equal(s.contents.listenerCount('did-finish-load'), 0);
+});
+
+// --- preload ---------------------------------------------------------------
+
+// The preload reads navigator.userActivation when the page calls it, so the
+// fake navigator stays installed until the test ends.
+function fakeNavigator(t, active) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const navigator = { userActivation: { isActive: active } };
+  Object.defineProperty(globalThis, 'navigator', { value: navigator, configurable: true, writable: true });
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved);
+    else delete globalThis.navigator;
+  });
+  return navigator;
+}
+
+function preload({ init, top = true, t } = {}) {
+  const events = [];
+  const globals = {
+    top: top ? globalThis : {},
+    self: globalThis,
+    dispatchEvent: (event) => events.push(event.type),
+  };
+  const navigator = t ? fakeNavigator(t, true) : null;
+  const loaded = loadPreload(PRELOAD, { sendSync: (channel) => { assert.equal(channel, LOCAL_CHANNELS.INIT); return init; }, globals });
+  return { ...loaded, events, navigator };
+}
+
+test('the preload channels equal the main side\'s', () => {
+  const loaded = preload({ init: null });
+  assert.deepEqual({ ...loaded.exported.CHANNELS }, { ...LOCAL_CHANNELS });
+});
+
+test('the preload exposes nothing when main refuses or in a subframe', () => {
+  assert.deepEqual(preload({ init: null }).exposed, {});
+  assert.deepEqual(preload({ init: 'yes' }).exposed, {});
+  assert.deepEqual(preload({ init: { update: null }, top: false }).exposed, {});
+});
+
+test('werkschaftLocal sends actions on a live activation and replays pushes', (t) => {
+  const p = preload({ init: { update: null }, t });
+  assert.deepEqual(Object.keys(p.exposed), ['werkschaftLocal']);
+  const local = p.exposed.werkschaftLocal;
+  assert.ok(Object.isFrozen(local));
+  local.action('retry');
+  assert.deepEqual(p.sent, [[LOCAL_CHANNELS.ACTION, 'retry']]);
+  p.navigator.userActivation.isActive = false;
+  local.action('retry');
+  assert.equal(p.sent.length, 1, 'no activation, no action');
+  p.push(LOCAL_CHANNELS.RECOVERY, { reason: 'early' });
+  const got = [];
+  local.onRecovery((value) => got.push(value));
+  p.push(LOCAL_CHANNELS.RECOVERY, null);
+  local.onNotice((value) => got.push(['notice', value]));
+  p.push(LOCAL_CHANNELS.NOTICE, 'copied');
+  assert.deepEqual(got, [{ reason: 'early' }, null, ['notice', 'copied']]);
+  local.onRecovery(() => { throw new Error('page bug'); });
+  p.push(LOCAL_CHANNELS.RECOVERY, {});
+});
+
+test('the update API appears with an offer and sends the fixed commands', (t) => {
+  const status = { state: 'phase', phase: { phase: 'available', version: '0.56.0' } };
+  const p = preload({ init: { update: { channel: { name: 'stable', canary: false }, status } }, t });
+  assert.deepEqual(p.events, ['werkschaft-update-ready']);
+  const update = p.exposed.werkschaftDesktop.update;
+  assert.ok(Object.isFrozen(update) && Object.isFrozen(update.channel()));
+  assert.deepEqual(update.channel(), { name: 'stable', canary: false });
+  const statuses = [];
+  update.onStatus((s) => statuses.push(s));
+  assert.deepEqual(statuses, [status], 'the initial status is replayed');
+  update.check(); update.checkCanary(); update.backToStable(); update.download(); update.skip(); update.restart();
+  assert.deepEqual(p.sent.map(([, cmd]) => cmd), ['check', 'canary', 'stable-return', 'download', 'skip', 'restart']);
+  assert.ok(p.sent.every(([channel]) => channel === LOCAL_CHANNELS.UPDATE));
+  p.push(LOCAL_CHANNELS.UPDATE_STATUS, { state: 'checking' });
+  assert.deepEqual(statuses.at(-1), { state: 'checking' });
+  p.navigator.userActivation.isActive = false;
+  update.check();
+  assert.equal(p.sent.length, 6);
+});

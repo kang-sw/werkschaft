@@ -190,3 +190,34 @@ func TestCompactionWorkerModeDefaultAndHarnessResolution(t *testing.T) {
 		t.Fatalf("lead mode leaked = %+v %v", got, err)
 	}
 }
+
+func TestCompactionSummaryModeLayerMajor(t *testing.T) {
+	opts := Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
+	r := NewResolver(opts, nil, nil, nil)
+	check := func(want string, scope Scope) {
+		t.Helper()
+		got, _, err := r.Compaction("session", ItemCompactionSummaryMode, "codex", "")
+		if err != nil || got.Value != want || got.Scope != scope {
+			t.Fatalf("mode = %+v, %v; want %s %s", got, err, want, scope)
+		}
+	}
+	check(CompactionSummarySelf, ScopeBuiltin)
+	set := func(k, v string, scope Scope) {
+		t.Helper()
+		if err := r.Set(k, v, SetOptions{ExplicitScope: scope}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(ItemCompactionSummaryMode+".codex", CompactionSummaryPooled, ScopeGlobal)
+	check(CompactionSummaryPooled, ScopeGlobal)
+	set(ItemCompactionSummaryMode, CompactionSummarySelf, ScopeRepo)
+	check(CompactionSummarySelf, ScopeRepo)
+	set(ItemCompactionSummaryMode, CompactionSummaryPooled, ScopeProject)
+	check(CompactionSummaryPooled, ScopeProject)
+	set(ItemCompactionSummaryMode+".codex", CompactionSummarySelf, ScopeProject)
+	check(CompactionSummarySelf, ScopeProject)
+	r.sessionR = compactionSession{ItemCompactionSummaryMode: CompactionSummaryPooled}
+	check(CompactionSummaryPooled, ScopeSession)
+	r.sessionR = compactionSession{ItemCompactionSummaryMode: CompactionSummaryPooled, ItemCompactionSummaryMode + ".codex": CompactionSummarySelf}
+	check(CompactionSummarySelf, ScopeSession)
+}

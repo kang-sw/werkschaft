@@ -100,6 +100,7 @@ type SessionView struct {
 	HasBoard         bool
 	Seq              int
 	BoardIncarnation string
+	BoardItemStates  map[string]BoardItemState
 	// CountPolicy and CountAcks are the board's open items: policy and
 	// check items, then technical and announced ones.
 	CountPolicy, CountAcks int
@@ -498,7 +499,7 @@ type ConversationView struct {
 	Sent []SentMark
 	// markdown renders a finished lead reply (replyRender.finished); an
 	// entry runs it only when the entry cache misses (renderEntries).
-	markdown func(string, string) template.HTML
+	markdown func(string, string, string, string) template.HTML
 }
 
 // SubagentCount is the running subagents of a session: Direct are its own

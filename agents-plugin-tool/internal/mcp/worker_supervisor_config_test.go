@@ -133,7 +133,7 @@ func TestSupervisorConfigKnobsTuneAndList(t *testing.T) {
 // route to Caller small and medium by default, and take independent stage
 // override through config.tune.
 func TestSupervisorTierRoutingListsAndOverridesRoles(t *testing.T) {
-	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	useResourceFixture(t, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	f := daemonRenderFixture(t)
 	rsrcRoot, err := f.s.rsrcRoot()
 	if err != nil {

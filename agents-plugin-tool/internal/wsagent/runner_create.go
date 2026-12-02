@@ -65,11 +65,11 @@ type LeadOptions struct {
 	// companion session launch ("companion-body" or "companion-work"), never HTTP.
 	CompanionRole         string
 	CompanionSystemPrompt string
-	Model           string
-	Provider        string
-	Effort          string
-	PermissionMode  string
-	PluginIsolation string
+	Model                 string
+	Provider              string
+	Effort                string
+	PermissionMode        string
+	PluginIsolation       string
 	// AccountSlotID selects the harness account slot for the new lead (empty
 	// uses the harness's active default slot). Additive T0 field.
 	AccountSlotID string
@@ -108,6 +108,13 @@ func (r *Runner) Create(profile, root string) (State, error) {
 // the builtin lead profile of that harness (or the user's definition of the
 // same name). The caller has passed the trusted gate.
 func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, error) {
+	if opts.CompanionRole == companionRoleRigStudio {
+		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
+		if err != nil {
+			return State{}, err
+		}
+		opts.PermissionMode, opts.PermissionLevel = mode, ""
+	}
 	profile := LeadProfileFor(strings.TrimSpace(backend), r.opts.Backends)
 	if profile == "" {
 		return State{}, categorized(ErrInvalidProfile, badRequest("harness must be one of %s; got %q", strings.Join(r.leadHarnesses(), ", "), backend))
@@ -274,13 +281,16 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		defer releaseDurableCreation()
 	}
 	var key string
+	var playbookCredential *PlaybookCredential
 	if lead != nil && lead.CompanionRole != "" {
 		cks, ok := r.opts.LeadKeys.(CompanionLeadKeyStore)
 		if !ok {
 			return State{}, badRequest("companion lead sessions require a companion-capable key store")
 		}
-		if gitRoot, gitErr := r.opts.LeadKeys.LeadRoot(root); gitErr == nil && gitRoot != "" {
-			root = gitRoot
+		if lead.CompanionRole != companionRoleRigStudio {
+			if gitRoot, gitErr := r.opts.LeadKeys.LeadRoot(root); gitErr == nil && gitRoot != "" {
+				root = gitRoot
+			}
 		}
 		if key, err = cks.MintCompanionLead(root, lead.CompanionRole); err != nil {
 			return State{}, fmt.Errorf("mint the companion session key: %w", err)
@@ -296,7 +306,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
 		}
 	} else {
-		if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
+		if spawn != nil && spawn.inlinePlaybook != nil {
+			child, ok := r.opts.Keys.(PlaybookChildKeyStore)
+			if !ok {
+				return State{}, badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
+			}
+			var credential PlaybookCredential
+			key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			playbookCredential = &credential
+		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
 			key, err = child.MintChild(root, spawn.policyKey)
 		} else {
 			key, err = r.opts.Keys.Mint(root)
@@ -305,18 +323,22 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, fmt.Errorf("mint ws session key: %w", err)
 		}
 	}
+	if spawn != nil && spawn.inlinePlaybook != nil {
+		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
+	}
 	now := r.opts.Now()
 	rec := Record{
-		ReplyID:   wsmailbox.ReplyID(key),
-		Profile:   rp.Name,
-		Backend:   rp.Definition.Backend,
-		Provider:  rp.Definition.Provider,
-		Root:      root,
-		Model:     rp.Definition.Model,
-		Effort:    rp.Definition.Effort,
-		WSKey:     key,
-		Listed:    rp.Definition.ListInIndex,
-		CreatedAt: now.UTC().Format(time.RFC3339),
+		ReplyID:            wsmailbox.ReplyID(key),
+		Profile:            rp.Name,
+		Backend:            rp.Definition.Backend,
+		Provider:           rp.Definition.Provider,
+		Root:               root,
+		Model:              rp.Definition.Model,
+		Effort:             rp.Definition.Effort,
+		WSKey:              key,
+		PlaybookCredential: playbookCredential,
+		Listed:             rp.Definition.ListInIndex,
+		CreatedAt:          now.UTC().Format(time.RFC3339),
 		// The same instant at nanosecond precision, for the release
 		// boundary.
 		CreatedUnixNano: now.UnixNano(),
@@ -373,6 +395,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil {
 		spawn.apply(&rec)
+		if rec.RootLeadHarness == "" && rec.Parent != nil {
+			rec.RootLeadHarness = r.RootLeadHarness(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
+		}
 	}
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)
@@ -423,6 +448,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil {
 		claimWidth = spawn.claimWidth
 		spawnPending = claimWidth != nil
+		if spawn.collectionMember != nil {
+			spawn.collectionMember.enroll(rec)
+		}
 	}
 	if claimWidth == nil {
 		claimWidth = claimParent

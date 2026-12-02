@@ -173,8 +173,8 @@
 
 .bgp-main {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
 }
 .bgp-cmd {
@@ -184,7 +184,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bgp-row > .bgp-dot { grid-column: 1; grid-row: 1; }
+.bgp-times {
+  grid-column: 3;
+  grid-row: 1;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bgp-age { font-size: 10.5px; color: var(--wb-muted-fg); }
 .bgp-sub {
+  grid-column: 2 / -1;
+  grid-row: 2;
   display: inline-flex;
   align-items: center;
   gap: 4px;

@@ -30,7 +30,7 @@
     return prepareCtextMeasure() ? cmeasure.offsetHeight : 0;
   }
   function grow() {
-    if (ctext.wsc || ctextFieldSizing) return;
+    if (!ctext || ctext.wsc || ctextFieldSizing) return;
     if (typeof swapBoot !== "undefined" && swapBoot) {
       if (ctextFrame) cancelAnimationFrame(ctextFrame);
       ctextFrame = 0;

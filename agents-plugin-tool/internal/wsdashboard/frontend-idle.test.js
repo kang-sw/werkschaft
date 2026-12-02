@@ -143,8 +143,8 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
   assert(rail.includes(':root:not(.rail-open) .rail *::after' + pause), 'closed rail drawer pauses');
   assert(drawer.includes('.drawer:not(.open) .dr-clip *::after' + pause), 'closed drawer pauses');
   assert(tracker.includes('.tk.tk-drawer:not(.open) .tk-dr-clip *::after' + pause), 'closed tracker drawer pauses');
-  assert(conversation.includes('.agisland:not([data-mode="compact"]) > .agcompact *::after,'), 'hidden compact HUD pauses');
-  assert(conversation.includes('.agisland:not([data-mode="full"]) > .agpop *::after' + pause), 'hidden full popover pauses');
+  assert(conversation.includes('.agisland:not([data-mode="compact"]):not([data-mode="full"].agp-has-run) > .agcompact *::after' + pause), 'hidden compact HUD pauses');
+  assert(conversation.includes('.agisland:not([data-mode="loading"]) > .agloading *::after' + pause), 'hidden loading HUD pauses');
   const media = rail.indexOf('@media (max-width: 1599.98px) {');
   assert(media >= 0 && rail.indexOf(':root:not(.rail-open) .rail *,', media) > media, 'the rail pauses only where it is a hidden drawer');
   // Bars and fills grow by transform, never by an animated width or left.
@@ -173,6 +173,14 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   assert.doesNotMatch(pulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'cvox-pulse animates only opacity/transform');
   assert.match(voice, /:root\[data-animation-paused\]\s+\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
   assert.match(voice, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation:\s*none !important;\s*\}/);
+
+  const ep = read(dashboard, 'dashboard-ephemeral.css');
+  const epPulse = ep.match(/^@keyframes ep-pulse\b[\s\S]*?\n\}/m);
+  assert(epPulse, 'missing @keyframes ep-pulse');
+  assert.doesNotMatch(epPulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'ep-pulse animates only opacity/transform');
+  assert.match(ep, /\.ep-trigger\[data-state="on"\] \.ep-dot\s*\{[^}]*animation:\s*ep-pulse 1\.3s ease-in-out infinite;/);
+  assert.match(ep, /:root\[data-animation-paused\] \.ep-trigger\[data-state="on"\] \.ep-dot,\s*:root\[data-animation-paused\] \.ep-st\.ep-st-on::before,[\s\S]*?animation-play-state:\s*paused !important;/);
+  assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before,[\s\S]*?animation:\s*none !important;/);
 });
 
 function findForbiddenHas(css, file) {

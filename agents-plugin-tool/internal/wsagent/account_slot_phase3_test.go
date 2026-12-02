@@ -250,7 +250,7 @@ func newClaudeSlotTestRunner(t *testing.T, root, leadMode string, regSlots *wscr
 		Config:        cfgOpts,
 		Keys:          &fakeKeys{},
 		LeadKeys:      &fakeLeadKeys{},
-		Holders:       newFakeHolders(),
+		Holders:       newFakeHolders(t),
 		WSMCP:         func(string) (MCPCommand, error) { return MCPCommand{Command: "ws-mcp"}, nil },
 		Log:           io.Discard,
 		RestoreBundle: restoreFn,

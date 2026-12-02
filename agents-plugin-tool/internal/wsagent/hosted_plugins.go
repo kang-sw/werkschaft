@@ -27,13 +27,18 @@ func ResolveHostedPackage() (name, warning string, err error) {
 	if name != "ws" && name != "wsflow" {
 		return "wsflow", fmt.Sprintf("invalid %s %q; using wsflow.", wsconfig.HostedPluginPackageKey, name), nil
 	}
-	return name, "", nil
+	// Keep the stored legacy value intact: it is a compatibility alias, not
+	// another package source. Old processes retain their start-time inputs.
+	return "wsflow", "", nil
 }
 
 // HostedPluginEnvironment reads package policy from build-owned plugin.json.
 // root is a staged package/workflow root used only for path substitution, never
 // a source of manifest bytes. Blank values clear undeclared starter policy.
 func HostedPluginEnvironment(name, root string) (map[string]string, error) {
+	if name == "ws" {
+		name = "wsflow"
+	}
 	source, err := wspackage.Open(name)
 	if err != nil {
 		return nil, err

@@ -19,7 +19,7 @@ func setupPlanRenderServer(t *testing.T, namespace string) (*Server, string, str
 	if namespace == "wsflow" {
 		t.Setenv(envNoAgent, "1")
 	}
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	root := initGitRepo(t)
@@ -60,12 +60,12 @@ func TestPlaybookRenderDelegateImplementerReservesPlanForTopLevelLead(t *testing
 			}))
 			// The prompt path stays the first line (callers read it there);
 			// the plan path is the last line.
-			if len(lines) != 2 || !strings.HasSuffix(lines[0], "-delegate-implementer.md") {
+			if !strings.HasSuffix(lines[0], "-delegate-implementer.md") {
 				t.Fatalf("render output shape = %q", lines)
 			}
-			planPath, ok := strings.CutPrefix(lines[1], "plan-path: ")
+			planPath, ok := strings.CutPrefix(lines[len(lines)-1], "plan-path: ")
 			if !ok {
-				t.Fatalf("last line is not a plan-path line: %q", lines[1])
+				t.Fatalf("last line is not a plan-path line: %q", lines[len(lines)-1])
 			}
 			wantDir := plansDir(canonicalRootForTest(t, root))
 			if !regexp.MustCompile(`^\d{4}-\d{2}/\d{2}-\d{4}-fix-widget\.md$`).MatchString(strings.TrimPrefix(filepath.ToSlash(planPath), filepath.ToSlash(wantDir)+"/")) {
@@ -97,7 +97,7 @@ func TestPlaybookRenderDelegateImplementerPlanStemFallsBackToDelegate(t *testing
 			args["context"] = map[string]any{"plan_stem": stem}
 		}
 		lines := renderLines(t, callToolOnce(t, s, 2, "playbook.render", args))
-		if len(lines) != 2 || !strings.HasSuffix(lines[1], "-delegate.md") {
+		if !strings.HasPrefix(lines[len(lines)-1], "plan-path: ") || !strings.HasSuffix(lines[len(lines)-1], "-delegate.md") {
 			t.Fatalf("stem %v: render output = %q, want a plan named after the default stem", stem, lines)
 		}
 	}
@@ -112,7 +112,7 @@ func TestPlaybookRenderDelegateImplementerPlanFollowsRootOverride(t *testing.T) 
 		"root_override": delegateRoot,
 		"context":       map[string]any{"plan_stem": "elsewhere"},
 	}))
-	if len(lines) != 2 || !strings.HasPrefix(lines[1], "plan-path: "+plansDir(canonicalRootForTest(t, delegateRoot))) {
+	if !strings.HasPrefix(lines[len(lines)-1], "plan-path: "+plansDir(canonicalRootForTest(t, delegateRoot))) {
 		t.Fatalf("plan must be reserved under the override root, got %q", lines)
 	}
 	assertNoPlans(t, root)
@@ -131,8 +131,10 @@ func TestPlaybookRenderDelegateImplementerWorkerKeyGetsNoPlan(t *testing.T) {
 		"session_key": workerKey,
 		"context":     map[string]any{"plan_stem": "leaf"},
 	}))
-	if len(lines) != 1 || strings.Contains(lines[0], "plan-path:") {
-		t.Fatalf("worker render must return only the prompt path, got %q", lines)
+	for _, line := range lines {
+		if strings.HasPrefix(line, "plan-path:") {
+			t.Fatalf("worker render must carry no plan-path line, got %q", lines)
+		}
 	}
 	prompt, err := os.ReadFile(lines[0])
 	if err != nil {
@@ -198,7 +200,7 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read rendered implementer floor: %v", err)
 			}
-			src, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin", "rsrc", "delegate-report.md"))
+			src, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "delegate-report.md"))
 			if err != nil {
 				t.Fatalf("read delegate-report source: %v", err)
 			}
@@ -232,6 +234,58 @@ func TestPlaybookRenderDelegateReportFloor(t *testing.T) {
 			}
 			if !strings.Contains(string(ship), body) {
 				t.Fatalf("ship-handler must carry the delegate-report body")
+			}
+		})
+	}
+}
+
+// The shipped leaf uses implement routing for daemon callers and keeps native
+// bindings local. Both lead and worker renders advertise their chosen size.
+func TestPlaybookRenderDelegateImplementerTierRecommendations(t *testing.T) {
+	for _, caller := range []struct {
+		name       string
+		initialize string
+		mapping    string
+		prefix     string
+	}{
+		{"native", codexInitNative, "", ""},
+		{"daemon", codexInitDaemon, "", ""},
+		{"native ignores group", codexInitNative, `{"nodes":{"implement":{"*":"claude.*"}}}`, ""},
+		{"daemon group", codexInitDaemon, `{"nodes":{"implement":{"*":"claude.*"}}}`, "claude."},
+		{"daemon role", codexInitDaemon, `{"nodes":{"implement":{"*":"codex.*"},"delegate-implementer":{"*":"claude.*"}}}`, "claude."},
+	} {
+		t.Run(caller.name, func(t *testing.T) {
+			f := daemonRenderFixture(t)
+			if caller.mapping != "" {
+				setRouting(t, f.s, caller.mapping)
+			}
+			workerKey, err := f.s.sessions.mint(canonicalRootForTest(t, f.root), roleLead, f.leadKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{f.leadKey, workerKey} {
+				for _, size := range []string{"", "small", "medium", "large"} {
+					extra := map[string]any{}
+					wantSize := size
+					if size == "" {
+						wantSize = "medium"
+					} else {
+						extra["tier_override"] = size
+					}
+					lines := renderResponse(t, f.s, key, "delegate-implementer", caller.initialize, extra)
+					if !strings.HasSuffix(lines[0], "-delegate-implementer.md") {
+						t.Fatalf("first line must be the prompt path: %q", lines)
+					}
+					meta := metadata(lines)
+					if !strings.Contains("\n"+meta+"\n", "\nrecommended-tier: "+caller.prefix+wantSize+"\n") ||
+						!strings.Contains(meta, "recommended-model: ") || !strings.Contains(meta, "recommended-reasoning-effort: ") {
+						t.Fatalf("size %q: missing tier/bindings in %q", size, lines)
+					}
+					hasPlan := strings.HasPrefix(lines[len(lines)-1], "plan-path: ")
+					if hasPlan != (key == f.leadKey) {
+						t.Fatalf("plan must be last and lead-only: %q", lines)
+					}
+				}
 			}
 		})
 	}

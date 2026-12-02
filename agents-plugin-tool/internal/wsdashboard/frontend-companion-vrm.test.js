@@ -88,6 +88,7 @@ function makeFakeElement(tag, doc) {
     dispatchEvent(event) {
       for (const fn of [...(this.listeners[event.type] || [])]) fn(event);
     },
+    appendChild(n) { this.append(n); return n; },
     append(...items) { this.children.push(...items); },
     prepend(...items) { this.children.unshift(...items); },
     insertBefore(item) { this.children.push(item); },
@@ -592,7 +593,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     assert.equal(stage.debugState().vrmHeight, 240);
     unregOpen = false;
 
-    // Resizing the left rail column (220px..360px) resizes the VRM slot width smoothly without a 340px cap.
+    // Rail resizing resizes the VRM slot.
     slotW = 360;
     for (const fn of winListeners.resize || []) fn();
     step();
@@ -2119,10 +2120,23 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
     dispose() {}
   });
   C.makeVrmRig = () => fakeRig;
-
-  const stage = C.mount({ pack: "vrm-stage-p1", enabled: true }, { rail: railEl });
+  let sceneExtra;
+  const sceneSyncs = [], lightingCalls = [];
+  fakeRig.setSceneLighting = snapshot => lightingCalls.push(snapshot);
+  C.stageWindow = (_rail, _scene, _isIdle, _activity, extra) => {
+    sceneExtra = extra;
+    return { sync() { sceneSyncs.push([extra.tod(), extra.quality()]); }, wake() {}, dispose() {} };
+  };
+  const stage = C.mount({
+    pack: "vrm-stage-p1", enabled: true, stageScene: "colosseum", stageSceneTod: "day", stageSceneQuality: "low"
+  }, { rail: railEl });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
 
+  assert.equal(sceneExtra.tod(), "day");
+  assert.equal(sceneExtra.quality(), "low");
+  const sceneSnapshot = { key: { intensity: 1.2 } };
+  sceneExtra.setLighting(sceneSnapshot);
+  assert.equal(lightingCalls.at(-1), sceneSnapshot, "lighting forwards to the renderer handle, not the pack");
   const step = dtMs => {
     const fn = raf;
     raf = null;
@@ -2232,6 +2246,10 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   step(170);
   assert.equal(renders, idleRenders + 1, "6fps idle tier must render after ~170ms");
 
+  stage.apply({
+    pack: "vrm-stage-p1", enabled: true, stageScene: "colosseum", stageSceneTod: "blue", stageSceneQuality: "high"
+  });
+  assert.deepEqual(sceneSyncs.at(-1), ["blue", "high"], "config apply pushes time and quality through sync");
   stage.dispose();
 });
 
@@ -2612,7 +2630,7 @@ test("VRM rig buffers early triggerBreakout before coLead init as timed breakout
   }
 });
 
-test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, texture normalization, and tightened camera near/far", async () => {
+test("Companion VRM aliasing fix: MToon screen outlines, alphaToCoverage, texture normalization, and tightened camera near/far", async () => {
   const { C } = loadCompanion();
   const THREE = { LinearMipmapLinearFilter: 1008 };
 
@@ -2649,7 +2667,7 @@ test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, textu
   const webgl2Renderer = { capabilities: { isWebGL2: true, getMaxAnisotropy: () => 16 } };
   const stats = C.vrmAvatar.normalizeDockedVrmMaterials(THREE, root, webgl2Renderer);
 
-  assert.equal(outlineMat.visible, false, "MToon isOutline material must be hidden so projectObject skips draw calls");
+  assert.equal(outlineMat.visible, true, "MToon outline remains visible");
   assert.equal(root.children[0].material.length, 2, "multi-material array keeps outline entry intact for VRMUtils.deepDispose");
   assert.equal(maskHairMat.visible, true);
   assert.equal(maskHairMat.alphaToCoverage, true, "non-transparent alphaTest>0 material must enable alphaToCoverage");
@@ -2668,7 +2686,7 @@ test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, textu
   assert.equal(compressedTex.minFilter, 1006);
   assert.equal(dataTex.anisotropy, 4, "data texture anisotropy is normalized");
   assert.equal(dataTex.minFilter, 1006, "data texture minFilter must not be forced to mipmap");
-  assert.deepEqual({ ...stats }, { outlinesHidden: 1, alphaToCoverageEnabled: 1, texturesNormalized: 3 });
+  assert.deepEqual({ ...stats }, { outlinesNormalized: 1, alphaToCoverageEnabled: 1, texturesNormalized: 3 });
 
   // WebGL1 must not force mipmap filtering on potentially NPOT textures.
   const webgl1Tex = mkTex({ anisotropy: 1 });
@@ -2848,9 +2866,9 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   // 1. Camera near/far tightened + MToon outline hidden during parseVrmBuffer.
   assert.equal(rtEvents.cameraRef.near, 0.35);
   assert.equal(rtEvents.cameraRef.far, 12);
-  assert.equal(outlineMat.visible, false);
+  assert.equal(outlineMat.visible, true);
   assert.equal(mainMat.alphaToCoverage, true);
-  assert.equal(rig.debugState().materialStats.outlinesHidden, 1);
+  assert.equal(rig.debugState().materialStats.outlinesNormalized, 1);
   assert.equal(rig.debugState().materialStats.alphaToCoverageEnabled, 1);
 
   // 2. dpr=1 docked mode creates slot-scoped 2x MSAA RT (560x480, never 1680x960) and runs 2-pass blit.
@@ -2959,4 +2977,53 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   assert.doesNotMatch(dockWrapRule[0], /drop-shadow|filter\s*:/, "docked rail-slot canvas-wrap must not apply drop-shadow filter");
   assert.match(css, /width:\s*var\(--vrm-canvas-w,\s*100vw\)/);
   assert.match(css, /height:\s*var\(--vrm-canvas-h,\s*100vh\)/);
+});
+
+test("scene lighting survives renderer recreation and redraws paused overlays", async () => {
+  const doc = { createElement: tag => makeFakeElement(tag, doc), addEventListener() {} };
+  const frames = new Map();
+  let frameId = 0;
+  const fake = makeFakeVrmRuntime("1");
+  const { C } = loadCompanion({
+    document: doc,
+    window: { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1, addEventListener() {} },
+    requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; },
+    cancelAnimationFrame: id => frames.delete(id),
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
+  });
+  C.vrmRuntimeLoader = async () => fake.runtime;
+  const rig = C.makeVrmRig({
+    id: "scene-lighting", rev: "r1", renderer: "vrm", modelFile: "avatar.vrm",
+    manifest: {}, expressionMap: {}, animations: {}
+  });
+  const snapshot = {
+    key: { color: 0xffccaa, intensity: 1.4, pos: [1, 2, 3] },
+    fill: { color: 0xccddff, intensity: 0.5, pos: [-1, 2, 2] },
+    rim: { color: 0xaaccff, intensity: 0.8, pos: [0, 2, -2] },
+    hemi: { sky: 0xaabbcc, ground: 0x334455, intensity: 1.2 }
+  };
+  rig.setSceneLighting(snapshot);
+  const container = makeFakeElement("div", doc);
+  await rig.mount(container, { width: 240, height: 280, dpr: 1 });
+  assert.equal(rig.debugState().studio.sceneOverride, true);
+  assert.equal(rig.debugState().studio.keyIntensity, 1.4);
+  rig.pause();
+  snapshot.key.intensity = 0.6;
+  rig.setSceneLighting(snapshot);
+  rig.setSceneLighting(snapshot);
+  assert.equal(frames.size, 1, "lighting redraw requests coalesce");
+  const renders = fake.stats.renders;
+  for (const [id, fn] of frames) { frames.delete(id); fn(); }
+  assert.equal(fake.stats.renders, renders + 1, "paused scene redraw does not need an animation tick");
+  const canvas = container.all().find(el => el.className === "ws-companion-vrm-canvas");
+  canvas.dispatchEvent({ type: "webglcontextlost", preventDefault() {} });
+  canvas.dispatchEvent({ type: "webglcontextrestored" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rig.debugState().studio.sceneOverride, true);
+  assert.equal(rig.debugState().studio.keyIntensity, 0.6);
+  rig.setSceneLighting(null);
+  assert.equal(rig.debugState().studio.sceneOverride, false);
+  assert.equal(frames.size, 1);
+  rig.dispose();
+  assert.equal(frames.size, 0, "dispose cancels the pending lighting redraw");
 });

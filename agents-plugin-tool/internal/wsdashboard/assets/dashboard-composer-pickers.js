@@ -54,7 +54,7 @@
       ctext.wsInput.clearMentions();
     }
     mentions = [];
-    mentionWas = ctext.value;
+    mentionWas = ctext ? ctext.value : "";
     paintMentions();
   }
   function paintMentions() {
@@ -62,7 +62,7 @@
     // flag here, as it does the mention layer.
     if (typeof bangSync === "function") bangSync();
     if (typeof scheduleComposerHighlights === "function") scheduleComposerHighlights();
-    if (!chl || !window.wsMention) return;
+    if (!ctext || !chl || !window.wsMention) return;
     if (ctext.wsc) { chl.hidden = true; return; }
     // The textarea's scrollbar narrows its text; the layer narrows alike.
     chl.style.paddingRight = (parseFloat(getComputedStyle(ctext).paddingRight) + ctext.offsetWidth - ctext.clientWidth) + "px";

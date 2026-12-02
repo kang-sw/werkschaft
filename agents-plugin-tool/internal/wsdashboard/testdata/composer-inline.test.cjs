@@ -33,7 +33,7 @@ const context = vm.createContext({
   queueDraft() {},
   Date, Math, Event
 });
-vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('sendMessage'), context);
+vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('sendMessageNow') + fn('sendMessage'), context);
 
 function put(kind, key, anchor, payload) {
   const start = field.value.indexOf(anchor);

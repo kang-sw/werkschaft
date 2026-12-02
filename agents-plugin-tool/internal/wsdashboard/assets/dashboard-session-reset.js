@@ -20,6 +20,7 @@
       draftTimer = null; draftLoaded = false; draftReady = null; draftUnsaved = false;
       draftLegacy = draftCommitted = draftWrite = draftRetained = null; draftWriteKey = "";
       draftDeliveryState = new Map(); draftRetainedImages = [];
+      if (typeof draftRetainedTextFiles !== "undefined") draftRetainedTextFiles = [];
       draftKnownImages = new Map(); draftTombstoned = new Set();
     }
     sessionDispose();
@@ -67,6 +68,7 @@
   // script's variables: its body frames and their pending mounts, sizes and
   // viewport bands, the conversation's scroll follow, and the reveal pass.
   function resetSessionDoc() {
+    if (typeof convoFramesReset === "function") convoFramesReset();
     if (typeof pauseDocFrames === "function") pauseDocFrames(true);
     q("iframe.doc-frame").forEach(function (f) {
       try { if (window.WsNativeBrowser && window.WsNativeBrowser.release) window.WsNativeBrowser.release(f.contentWindow); } catch (e) { /* unloading */ }
@@ -105,6 +107,7 @@
     if (typeof clearMentions === "function") clearMentions();
     if (typeof grow === "function") grow();
     if (typeof textRefs !== "undefined") textRefs = [];
+    if (typeof textFiles !== "undefined") textFiles = [];
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
     if (typeof cchips !== "undefined" && cchips) cchips.textContent = "";

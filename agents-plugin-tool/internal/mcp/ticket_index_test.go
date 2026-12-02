@@ -730,7 +730,13 @@ func TestAcquireMatrixToolLevel(t *testing.T) {
 
 	// C2: same email, other clone.
 	x.acquire(stemBeta)
-	if out := x2.acquire(stemBeta); !strings.Contains(out, "status: takeover") || !strings.Contains(out, "warning:") {
+	before := *e.lease(stemBeta)
+	x2.mustRefuse("tickets.acquire", ixArgs(stemBeta), "dangerously_override_lease_status")
+	x2.mustRefuse("tickets.acquire", ixArgs(stemBeta, "dangerously_override_lease_status", true, "reason", ""), "reason")
+	if got := *e.lease(stemBeta); got != before {
+		t.Fatalf("lease changed: %+v", got)
+	}
+	if out := x2.acquire(stemBeta, "dangerously_override_lease_status", true, "reason", "clone handoff"); !strings.Contains(out, "status: takeover") {
 		t.Fatalf("same-email acquire = %s", out)
 	}
 
@@ -751,7 +757,7 @@ func TestAcquireMatrixToolLevel(t *testing.T) {
 
 	// B7: the takeover audit survives later writes in the commit chain.
 	history := e.history()
-	for _, want := range []string{"previous holder a@example.com", "reason: user reassigned it", "reason: moving work"} {
+	for _, want := range []string{"previous holder a@example.com", "reason: user reassigned it", "reason: moving work", "reason: clone handoff"} {
 		if !strings.Contains(history, want) {
 			t.Fatalf("index history lacks %q:\n%s", want, history)
 		}
@@ -1312,9 +1318,8 @@ func TestLeaseAcquireBypassesCachedAbsence(t *testing.T) {
 	}
 }
 
-// C4: a takeover replayed from the pending log reports its warning in the
-// flushing tool's output.
-func TestReplayedTakeoverPrintsWarning(t *testing.T) {
+// An explicit cross-clone takeover replays with its audit reason.
+func TestTicketsAcquireOfflineCloneOverride(t *testing.T) {
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x2 := e.clone("x2", "a@example.com")
@@ -1322,11 +1327,13 @@ func TestReplayedTakeoverPrintsWarning(t *testing.T) {
 	x.acquire(stemAlpha)
 	x2.query() // x2 has seen the index
 	x2.offline()
-	x2.acquire(stemAlpha) // a pending takeover from the same email
+	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha), "dangerously_override_lease_status")
+	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha, "dangerously_override_lease_status", true), "reason")
+	x2.acquire(stemAlpha, "dangerously_override_lease_status", true, "reason", "offline clone handoff")
 	x2.online()
 	out := x2.mustCall("tickets.move", map[string]any{"stem": stemGamma, "to": "idea"})
-	if !strings.Contains(out, "ticket-index: replayed the offline acquire of "+stemAlpha) || !strings.Contains(out, "another clone") {
-		t.Fatalf("flushing move = %s, want the replayed takeover warning", out)
+	if strings.Contains(out, "dropped the offline acquire") || !strings.Contains(e.history(), "reason: offline clone handoff") {
+		t.Fatalf("flushing move = %s, want the replayed override audit", out)
 	}
 }
 
@@ -1363,38 +1370,40 @@ func TestAcquireWarningRelaySuffix(t *testing.T) {
 	}
 
 	// Lease path, online: a same-email takeover from another clone.
-	warnings("lease takeover", x2.acquire(stemAlpha), true)
-	// Impl record, online: the same takeover warning, from a worker.
+	x2.acquire(stemAlpha, "dangerously_override_lease_status", true, "reason", "handoff")
+	// Impl record, online: an explicit takeover from a worker.
 	worker := x2.worktree("x2-impl", "impl/develop/k1", "develop")
-	out := worker.acquire(stemBeta)
+	out := worker.acquire(stemBeta, "dangerously_override_lease_status", true, "reason", "handoff")
 	if !strings.Contains(out, "status: takeover") || !strings.Contains(out, "impl_branch: impl/develop/k1") {
 		t.Fatalf("online impl record = %s", out)
 	}
-	warnings("impl takeover", out, false)
+	if strings.Contains(out, relayWarningSuffix) {
+		t.Fatal(out)
+	}
 
 	x2.offline()
-	// Lease path, offline: a pending takeover with both warnings relayed.
-	out = x2.acquire(stemGamma)
-	if !strings.Contains(out, "status: pending") || !strings.Contains(out, "another clone") {
+	// Lease path, offline: a pending takeover relays the offline warning.
+	out = x2.acquire(stemGamma, "dangerously_override_lease_status", true, "reason", "handoff")
+	if !strings.Contains(out, "status: pending") {
 		t.Fatalf("offline lease acquire = %s", out)
 	}
 	warnings("offline lease", out, true)
 	warnings("offline impl record", worker.acquire(stemAlpha), false)
 	warnings("offline release", x2.mustCall("tickets.release", ixArgs(stemBeta)), false)
 
-	// The flush replays gamma's takeover as a report line, never relayed.
+	// The flush records the takeover audit without a relay warning.
 	x2.online()
 	out = x2.acquire(stemAlpha)
-	if !strings.Contains(out, "report: ticket-index: replayed the offline acquire of "+stemGamma) {
-		t.Fatalf("flushing acquire = %s, want the replayed takeover report", out)
+	if !strings.Contains(e.history(), "reason: handoff") {
+		t.Fatalf("flushing acquire = %s, want the replayed takeover audit", out)
 	}
 	if strings.Contains(out, relayWarningSuffix) {
 		t.Fatalf("flushing acquire relays a replayed entry: %s", out)
 	}
 
 	// JSON output is unchanged on the lease path.
-	out = x.acquire(stemAlpha, "format", "json")
-	if !strings.Contains(out, `"warnings"`) || strings.Contains(out, relayWarningSuffix) {
+	out = x.acquire(stemAlpha, "format", "json", "dangerously_override_lease_status", true, "reason", "handoff")
+	if !strings.Contains(out, `"takeover"`) || strings.Contains(out, relayWarningSuffix) {
 		t.Fatalf("JSON lease takeover = %s", out)
 	}
 }

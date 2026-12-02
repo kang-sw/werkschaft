@@ -25,12 +25,12 @@ func TestDevCheckout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "agents-plugin-pi", ConfigManifestFile), []byte("pi"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	for name, dir := range map[string]string{"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"} {
-		root := filepath.Join(checkout, dir)
+	for _, name := range []string{"ws", "wsflow"} {
+		root := filepath.Join(checkout, "agents-plugin-wsflow")
 		if err := os.MkdirAll(root, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte(name), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "runtime.json"), []byte("wsflow"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		got, err := Open(name)
@@ -38,7 +38,7 @@ func TestDevCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, err := fs.ReadFile(got, "runtime.json")
-		if err != nil || string(data) != name {
+		if err != nil || string(data) != "wsflow" {
 			t.Fatalf("%s: %q, %v", name, data, err)
 		}
 		if _, err := fs.ReadFile(got, "pi-config-manifest.json"); !errors.Is(err, fs.ErrNotExist) {
@@ -93,7 +93,8 @@ func TestManifestAssetsStandalone(t *testing.T) {
 		t.Skip("package assets not generated")
 	}
 	expected := make(map[string]string)
-	for product, dir := range map[string]string{"ws": "agents-plugin", "wsflow": "agents-plugin-wsflow"} {
+	for _, product := range []string{"ws", "wsflow"} {
+		dir := "agents-plugin-wsflow"
 		for _, name := range []string{ConfigManifestFile, AgYConfigManifestFile, DashboardConfigManifestFile} {
 			data, err := os.ReadFile(filepath.Join("..", "..", "..", dir, name))
 			if err != nil {
@@ -128,9 +129,8 @@ func TestManifestAssetsStandalone(t *testing.T) {
 
 func TestEmbeddedSelectionAndPlaceholder(t *testing.T) {
 	fixture := fstest.MapFS{
-		"generated/PLACEHOLDER":         {Data: []byte(`{"ws":"flagship-dir","wsflow":"conservative-dir"}`)},
+		"generated/PLACEHOLDER":         {Data: []byte(`{"wsflow":"retained-dir"}`)},
 		"generated/inventory.json":      {Data: []byte("inventory")},
-		"generated/ws/runtime.json":     {Data: []byte("ws")},
 		"generated/wsflow/runtime.json": {Data: []byte("wsflow")},
 	}
 	for _, name := range []string{"ws", "wsflow"} {
@@ -139,7 +139,7 @@ func TestEmbeddedSelectionAndPlaceholder(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, err := fs.ReadFile(root, "runtime.json")
-		if err != nil || string(data) != name {
+		if err != nil || string(data) != "wsflow" {
 			t.Fatalf("%q %v", data, err)
 		}
 	}
@@ -147,7 +147,7 @@ func TestEmbeddedSelectionAndPlaceholder(t *testing.T) {
 	if _, err := embedded(placeholder, "ws"); err == nil || !strings.Contains(err.Error(), EnvDevCheckout) {
 		t.Fatalf("placeholder must fail actionably: %v", err)
 	}
-	delete(fixture, "generated/ws/runtime.json")
+	delete(fixture, "generated/wsflow/runtime.json")
 	if _, err := embedded(fixture, "ws"); err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("%v", err)
 	}
@@ -160,7 +160,7 @@ func TestPackageDirectoryIndex(t *testing.T) {
 	if dir, err := packageDirIn(fixture, "fixture"); err != nil || dir != "workflow-dir" {
 		t.Fatalf("generated mapping = %q, %v", dir, err)
 	}
-	if _, err := packageDirIn(fixture, "ws"); err == nil || !strings.Contains(err.Error(), `unknown workflow package "ws"`) {
+	if _, err := packageDirIn(fixture, "ws"); err == nil || !strings.Contains(err.Error(), `unknown workflow package "wsflow"`) {
 		t.Fatalf("name absent from index accepted: %v", err)
 	}
 	for _, data := range []string{"{", `{"fixture":"../escape"}`, `{"fixture":""}`} {

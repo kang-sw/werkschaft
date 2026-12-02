@@ -67,7 +67,7 @@ const shellSrc = read("shell.js"), hostSrc = read("dashboard-shell-host.js"), ra
 function build() {
   const frames = [], calls = [], sent = [], routes = [];
   const dialog = {
-    getAttribute: () => "settings", appendChild: f => frames.push(f), showModal: () => calls.push("show"),
+    getAttribute: () => "settings", appendChild() {}, showModal: () => calls.push("show"),
     close: () => calls.push("close")
   };
   const ctx = {
@@ -80,8 +80,10 @@ function build() {
     railPopBtn: () => null, railPopClose() {}, railSettingsMark() {}, shSend(ent, kind) { sent.push([ent, kind]); },
     region: name => (name === "rail" ? rail : null),
     q: (sel, r) => Array.from(r.querySelectorAll(sel)),
-    doc: {activeElement: null, dispatchEvent: e => routes.push([e.type, plain(e.detail)]), createElement: () => {
+    doc: {activeElement: null, dispatchEvent: e => routes.push([e.type, plain(e.detail)]), createElement: tag => {
       const f = {src: "", isConnected: false, replaced: [], addEventListener() {}, getAttribute: () => "", remove() {}};
+      f.appendChild = n => { if (n.contentWindow) frames.push(n); };
+      if (tag !== "iframe") return f;
       f.contentWindow = {location: {replace: url => f.replaced.push(url)}};
       return f;
     }},

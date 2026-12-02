@@ -1,5 +1,6 @@
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
+import { dueSlot } from "./companion-stage/cadence.ts";
 import { projection, scrollLock } from "./companion-stage/window-geometry.ts";
 
 interface Options {
@@ -28,7 +29,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
   let timer = 0;
   let visible = false;
   let lastD = -1, lastElev = -1, lastScrollTop = 0;
-  let lastDraw = -Infinity, lastTimeBucket = -1, time = 0;
+  let lastDraw = -Infinity, slot = -Infinity, lastTimeBucket = -1, time = 0;
   const state: Frame = {
     w: 1, h: 1, dpr: 1, y: 0, rows: 0, win: [1, 1, 0, 0],
     projection: [0, 0, 0, 0], time: 0, timeOfDay: 0, tp: palette(0),
@@ -38,7 +39,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     if (frame) cancelAnimationFrame(frame);
     if (timer) clearTimeout(timer);
     frame = timer = 0;
-    lastDraw = -Infinity;
+    lastDraw = slot = -Infinity;
   }
 
   function measure() {
@@ -109,7 +110,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
 
   function tick(now: number) {
     frame = 0;
-    if (now - lastDraw >= 1000 / (isIdle() ? 6 : 30)) render(now);
+    const due = dueSlot(slot, now, 1000 / (isIdle() ? 6 : 30));
+    if (due !== null) { slot = due; render(now); }
     schedule();
   }
 
@@ -122,7 +124,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
         schedule();
       }, 60000 - Date.now() % 60000);
     } else {
-      const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - lastDraw);
+      const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - slot);
       if (remaining <= 12) frame = requestAnimationFrame(tick);
       else timer = window.setTimeout(() => {
         timer = 0;
@@ -139,6 +141,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity }: Options, init
     }
     if (changed || force || lastDraw === -Infinity) {
       render(performance.now());
+      slot = lastDraw;
       if (unavailable || lost) stop();
     }
     schedule();

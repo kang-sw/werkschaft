@@ -514,6 +514,8 @@ type pageData struct {
 	// load Mermaid for those regions. Each body frame loads its own assets.
 	Mermaid              bool
 	hasView, viewMermaid bool
+	replyViewKey         string
+	replyViews           []replyView
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
 	// without TextTargets.Mermaid).
 	noMermaid bool
@@ -755,36 +757,16 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 		title, key = topic+"/"+entry, "entry:"+entry
 		entryAttr = ` data-entry="` + template.HTMLEscapeString(entry) + `"`
 	}
-	var doc strings.Builder
-	doc.WriteString(frameDocStart + `<head><meta charset="utf-8"><meta name="wb-doc-key" content="` + template.HTMLEscapeString(key) + `"><base target="_blank"><link rel="stylesheet" href="` + a.frameCSSFile.name + `">`)
-	if entry != "" && p.hasView {
-		doc.WriteString(`<link rel="stylesheet" href="` + a.viewCSSFile.name + `">`)
+	if entry != "" {
+		bodyAt = ""
 	}
-	if entry == "" && bodyAt != "" {
-		doc.WriteString(`<meta name="wb-body-at" data-body-at="` + template.HTMLEscapeString(bodyAt) + `">`)
-	}
-	doc.WriteString(`</head><body class="doc-frame"><div class="doc-body md` + staleClass(stale) + `">`)
-	doc.WriteString(string(body))
-	// This opaque-origin frame cannot reach the host's wsT or cookie-gated
-	// assets. Its fixed public subset uses the same exemption as frameJSFile.
-	lang := p.Lang
-	if !wsi18n.Supported(lang) {
-		lang = wsi18n.Default
-	}
-	doc.WriteString(`</div><script src="` + a.frameI18nFiles[lang].name + `"></script><script src="` + a.frameJSFile.name + `"></script>`)
-	if mermaid || entry != "" && p.viewMermaid {
-		doc.WriteString(`<script src="` + template.HTMLEscapeString(p.MermaidFile()) + `"></script><script>` + string(a.mermaidInit) + `</script>`)
-	}
-	if entry != "" && p.hasView {
-		doc.WriteString(`<script src="` + a.viewJSFile.name + `"></script>`)
-	}
-	doc.WriteString(`</body></html>`)
+	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, entry != "" && p.hasView, a, bodyAt)
 	relay := ""
 	if len(relays) > 0 {
 		relay = ` data-relay="` + template.HTMLEscapeString(strings.Join(relays, " ")) + `"`
 	}
 	return template.HTML(`<div class="doc-frame" title="` + template.HTMLEscapeString(title) + `" data-doc="` + template.HTMLEscapeString(key) + `" data-doc-key="` + template.HTMLEscapeString(key) + `" data-topic="` + template.HTMLEscapeString(topic) + `"` + entryAttr + relay + ` data-sandbox="` + frameSandbox + `" data-srcdoc="` +
-		template.HTMLEscapeString(doc.String()) + `"></div>`)
+		template.HTMLEscapeString(doc) + `"></div>`)
 }
 
 // frameSandbox is the sandbox token set of every srcdoc frame the daemon

@@ -1,0 +1,492 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const identity = require('../electron/identity.cjs');
+const f = require('../electron/update-feed.cjs');
+const U = require('../electron/shell-updater.cjs');
+const { ShellUpdater } = U;
+const { makeKey, release, manifest, fakeFetch, fakeTimers, targz, appEntries } = require('./update-fixtures.cjs');
+const { zipArchive, peExecutable, appImageBytes } = require('./e1-fakes.cjs');
+
+const API = `${f.GITHUB_API}/repos/${f.REPO}/releases`;
+const NSIS = f.PLATFORMS.nsis;
+const PAYLOAD = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64, 1)]);
+
+function tmp(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shell-updater-test-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// Routes publishing `version` as the latest stable (or a canary page entry).
+function publish(routes, key, version, { platform = NSIS, bytes = PAYLOAD, served = bytes, signedAs = version } = {}) {
+  const tag = `v${version}`;
+  if (/-canary\./.test(version)) routes[`${API}?per_page=30&page=1`] = { json: [release(tag, { platform })] };
+  else routes[`${API}/latest`] = { json: release(tag, { platform }) };
+  routes[f.assetUrl(f.GITHUB, tag, f.MANIFEST)] = { json: manifest(version, bytes, key.sign(bytes, signedAs), platform) };
+  routes[f.assetUrl(f.GITHUB, tag, platform.asset)] = () => ({ bytes: served });
+  return routes;
+}
+
+function harness(t, options = {}) {
+  const root = options.root || tmp(t);
+  const key = options.key || makeKey();
+  const routes = options.routes || {};
+  const clock = { now: 10_000 };
+  const record = { statuses: [], labels: [], spawns: [], quits: 0, asks: [], tells: [], fetches: [] };
+  const make = (extra = {}) => {
+    const up = new ShellUpdater({
+      paths: identity.paths(root), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
+      execPath: 'C:\\Werkschaft\\werkschaft-desktop.exe', bundleType: 'nsis', env: { WS_CACHE_HOME: root }, tmpdir: root,
+      fetch: fakeFetch(routes, record.fetches), pubkey: key.pubkey, timers: fakeTimers(), now: () => clock.now,
+      spawn: (file, args, opts) => {
+        record.spawns.push({ file, args, opts });
+        const child = new EventEmitter();
+        child.unref = () => {};
+        setImmediate(() => child.emit('spawn'));
+        return child;
+      },
+      quit: () => { record.quits++; },
+      ask: async (title, message, proceed) => { record.asks.push({ title, message, proceed }); return (options.answers || []).shift() ?? false; },
+      tell: async (kind, title, message) => { record.tells.push({ kind, title, message }); },
+      ...options.extra, ...extra,
+    });
+    up.on('status', s => record.statuses.push(s));
+    up.on('menu-label', l => record.labels.push(l));
+    return up;
+  };
+  return { root, key, routes, clock, record, make };
+}
+
+test('constants and labels match updates.rs', () => {
+  assert.equal(U.FIRST_CHECK_MS, 8_000);
+  assert.equal(U.INTERVAL_MS, 6 * 60 * 60 * 1000);
+  assert.equal(U.MIN_CHECK_INTERVAL_MS, 2_000);
+  assert.equal(U.CHECK_LABEL, 'Check for Updates…');
+  assert.equal(U.menuLabel(null), 'Check for Updates…');
+  assert.equal(U.menuLabel('0.52.1'), 'Restart to Update (v0.52.1)');
+  for (const label of [U.CHECK_LABEL, U.menuLabel('1.2.3')]) assert.ok(!/holder|daemon/i.test(label));
+});
+
+test('an empty pubkey or unknown bundle means no updater (UNAVAILABLE)', async (t) => {
+  const h = harness(t, { extra: { pubkey: '  ' } });
+  const up = h.make();
+  assert.equal(up.available(), false);
+  assert.equal(up.status(), null);
+  assert.equal(await up.command('check'), null);
+  await up.start();
+  await up.menuCheck();
+  assert.deepEqual(h.record.tells, [{ kind: 'info', title: 'Updates unavailable', message: U.UNAVAILABLE }]);
+  assert.equal(h.record.fetches.length, 0);
+  assert.equal(h.make({ pubkey: h.key.pubkey, bundleType: null }).available(), false);
+  assert.equal(h.make({ pubkey: h.key.pubkey, platform: 'darwin', arch: 'arm64', bundleType: undefined,
+    execPath: '/x/Electron.app/Contents/MacOS/Electron' }).available(), false);
+});
+
+test('channel and initial status follow the running version', (t) => {
+  const h = harness(t);
+  assert.deepEqual(h.make().channel(), { version: '1.2.0', canary: false });
+  assert.deepEqual(h.make({ shellVersion: '1.3.0-canary.2' }).channel(), { version: '1.3.0-canary.2', canary: true });
+  assert.deepEqual(h.make().status(), { state: 'phase', phase: { phase: 'unchecked' } });
+  assert.equal(h.make().menuLabel(), U.CHECK_LABEL);
+});
+
+test('start: first background check after 8 s, then every 6 h', async (t) => {
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  assert.deepEqual(h.record.statuses, [{ state: 'phase', phase: { phase: 'unchecked' } }]);
+  assert.deepEqual(up.timers.delays(), [8_000]);
+  await up.timers.fire(8_000);
+  assert.deepEqual(h.record.statuses.at(-1), {
+    state: 'available', version: '1.3.0', current: '1.2.0', skipped: false, action: null,
+    phase: { phase: 'available', version: '1.3.0', action: null, skipped: false },
+  });
+  assert.deepEqual(up.timers.delays(), [U.INTERVAL_MS]);
+  up.stop();
+  assert.deepEqual(up.timers.delays(), []);
+});
+
+test('manual checks: current, error, and the 2 s minimum interval', async (t) => {
+  const h = harness(t);
+  const up = h.make();
+  await up.start();
+  const current = await up.command('check');
+  assert.deepEqual(current, { state: 'current', version: '1.2.0', action: null, limited: false, phase: { phase: 'none' } });
+  assert.equal(await up.command('check'), null);
+  h.clock.now += 2_000;
+  h.routes[`${API}/latest`] = new Response('boom', { status: 503 });
+  assert.deepEqual(await up.command('check'), { state: 'error', action: null, phase: { phase: 'none' } });
+  h.clock.now += 2_000;
+  // stable-return is ignored on a stable build.
+  assert.equal(await up.command('stable-return'), null);
+  assert.equal(await up.command('werkschaft:update:check'), null);
+});
+
+test('skip persists across restarts and quiets background offers only', async (t) => {
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  const skipped = await (async () => { await up.command('skip'); return h.record.statuses.at(-1); })();
+  assert.deepEqual(skipped, { state: 'phase', phase: { phase: 'available', version: '1.3.0', action: null, skipped: true } });
+  assert.equal(await up.command('skip'), null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(identity.paths(h.root).updates, 'preferences.json'), 'utf8')),
+    { schema_version: 1, skipped: '1.3.0' });
+  const next = h.make();
+  await next.start();
+  await next.timers.fire(8_000);
+  assert.equal(h.record.statuses.at(-1).state, 'phase');
+  assert.equal(h.record.statuses.at(-1).skipped, true);
+  h.clock.now += 2_000;
+  const manual = await next.command('check');
+  assert.equal(manual.state, 'available');
+  assert.equal(manual.skipped, true);
+});
+
+test('download verifies, stages and relabels; a restart restores the ready package', async (t) => {
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  const ready = await up.command('download');
+  assert.deepEqual(h.record.statuses.at(-2), { state: 'downloading', version: '1.3.0',
+    phase: { phase: 'available', version: '1.3.0', action: null, skipped: false } });
+  assert.deepEqual(ready, { state: 'ready', version: '1.3.0', action: null,
+    phase: { phase: 'ready', version: '1.3.0', action: null, skipped: false } });
+  assert.deepEqual(h.record.labels, ['Restart to Update (v1.3.0)']);
+  assert.equal(up.menuLabel(), 'Restart to Update (v1.3.0)');
+  assert.equal(await up.command('download'), null);
+  assert.equal(await up.command('skip'), null);
+  const reopened = h.make();
+  await reopened.start();
+  assert.deepEqual(reopened.status().phase, { phase: 'ready', version: '1.3.0', action: null, skipped: false });
+  assert.equal(reopened.menuLabel(), 'Restart to Update (v1.3.0)');
+  // A waiting update stops background checks.
+  const fetches = h.record.fetches.length;
+  await reopened.timers.fire(8_000);
+  assert.equal(h.record.fetches.length, fetches);
+  // Once the update is installed, the stale stage is cleared at startup.
+  const updated = h.make({ shellVersion: '1.3.0' });
+  await updated.start();
+  assert.equal(updated.status().phase.phase, 'unchecked');
+  assert.equal(fs.existsSync(path.join(identity.paths(h.root).updates, 'staged-package')), false);
+});
+
+test('a corrupt or mis-signed download is refused with a download-error', async (t) => {
+  for (const [opts, message] of [
+    [{ served: Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64, 2)]) }, 'The update file did not match its release checksum.'],
+    [{ signedAs: '1.3.1' }, 'The update signature could not be verified.'],
+  ]) {
+    const h = harness(t);
+    publish(h.routes, h.key, '1.3.0', opts);
+    const up = h.make();
+    await up.start();
+    await up.command('check');
+    assert.deepEqual(await up.command('download'), {
+      state: 'download-error', version: '1.3.0', message,
+      downloadPage: 'https://github.com/kang-sw/werkschaft/releases/tag/v1.3.0',
+      phase: { phase: 'available', version: '1.3.0', action: null, skipped: false },
+    });
+    assert.equal(fs.existsSync(path.join(identity.paths(h.root).updates, 'staged-package')), false);
+    assert.equal(up.menuLabel(), U.CHECK_LABEL);
+  }
+});
+
+test('restart waits for drafts, then starts the NSIS installer and quits', async (t) => {
+  let drafts = false;
+  const releases = [];
+  const h = harness(t, { extra: { draftReady: async ({ requester }) => { releases.push(requester); return drafts; },
+    releaseDrafts: () => releases.push('released') } });
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  await up.command('download');
+  const refused = await up.command('restart');
+  assert.equal(refused, 'Could not save the dashboard draft. Send or discard it, then try again.');
+  assert.deepEqual(h.record.statuses.at(-1), { state: 'apply-error', version: '1.3.0', message: refused,
+    downloadPage: f.releasePage('1.3.0'), phase: { phase: 'ready', version: '1.3.0', action: null, skipped: false } });
+  assert.deepEqual(releases, ['page']);
+  assert.equal(h.record.spawns.length, 0);
+  assert.equal(h.record.quits, 0);
+  drafts = true;
+  assert.equal(await up.command('restart'), null);
+  assert.equal(h.record.spawns.length, 1);
+  assert.deepEqual(h.record.spawns[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.equal(h.record.quits, 1);
+});
+
+test('an install failure reports apply-error and releases the drafts', async (t) => {
+  const released = [];
+  const h = harness(t, { extra: { releaseDrafts: ({ requester }) => released.push(requester),
+    spawn: () => { throw Object.assign(new Error('no'), { code: 'EACCES' }); } } });
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  await up.command('download');
+  assert.equal(await up.command('restart'), 'Could not install the shell update. Retry or reinstall Werkschaft.');
+  assert.deepEqual(released, ['page']);
+  assert.equal(h.record.quits, 0);
+  assert.equal(up.state.busy, false);
+  assert.equal(up.closing, false);
+});
+
+test('canary and stable-return offers carry their action; a new offer replaces a ready one', async (t) => {
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  await up.command('download');
+  publish(h.routes, h.key, '1.4.0-canary.1');
+  h.clock.now += 2_000;
+  const canary = await up.command('canary');
+  assert.equal(canary.state, 'available');
+  assert.equal(canary.action, 'canary');
+  assert.deepEqual(canary.phase, { phase: 'available', version: '1.4.0-canary.1', action: 'canary', skipped: false });
+  assert.deepEqual(h.record.labels, ['Restart to Update (v1.3.0)', U.CHECK_LABEL]);
+  assert.equal(fs.existsSync(path.join(identity.paths(h.root).updates, 'staged-package')), false);
+  // A canary build may go back to the latest stable, even an older one.
+  const c = harness(t, { key: h.key, routes: h.routes });
+  const canaryBuild = c.make({ shellVersion: '1.4.0-canary.1' });
+  await canaryBuild.start();
+  const back = await canaryBuild.command('stable-return');
+  assert.equal(back.state, 'available');
+  assert.equal(back.action, 'stable-return');
+  assert.equal(back.skipped, false);
+});
+
+test('menu: up to date, download then restart, and busy', async (t) => {
+  const h = harness(t, { answers: [true, true] });
+  const up = h.make();
+  await up.start();
+  await up.menuCheck();
+  assert.deepEqual(h.record.tells.at(-1), { kind: 'info', title: 'Werkschaft is up to date', message: 'Werkschaft v1.2.0 is the newest version.' });
+  publish(h.routes, h.key, '1.3.0');
+  h.clock.now += 2_000;
+  await up.menuCheck();
+  assert.deepEqual(h.record.asks.map(a => [a.title, a.proceed]), [
+    ['Werkschaft v1.3.0 is available', 'Download'], ['Restart to Update (v1.3.0)', 'Restart']]);
+  assert.equal(h.record.spawns.length, 1);
+  assert.equal(h.record.quits, 1);
+  const busy = harness(t);
+  const b = busy.make();
+  await b.start();
+  b.state.busy = true;
+  await b.menuCheck();
+  assert.deepEqual(busy.record.tells, [{ kind: 'info', title: 'Updates', message: U.BUSY }]);
+  // Declining the download leaves the offer available.
+  const later = harness(t, { answers: [false] });
+  publish(later.routes, later.key, '1.3.0');
+  const l = later.make();
+  await l.start();
+  await l.menuCheck();
+  assert.equal(l.status().phase.phase, 'available');
+  assert.equal(later.record.spawns.length, 0);
+});
+
+test('macOS restart swaps the bundle and relaunches through the injected hook', { skip: process.platform === 'win32' && 'requires POSIX execute bits and unprivileged bundle symlinks' }, async (t) => {
+  const root = tmp(t);
+  const bundle = path.join(root, 'Apps', 'Werkschaft.app');
+  fs.mkdirSync(path.join(bundle, 'Contents/MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(bundle, 'Contents/MacOS/Werkschaft'), 'old', { mode: 0o755 });
+  let relaunched = 0;
+  const h = harness(t, { root, extra: { platform: 'darwin', arch: 'arm64', bundleType: undefined,
+    execPath: path.join(bundle, 'Contents/MacOS/Werkschaft'), relaunch: () => { relaunched++; } } });
+  const bytes = targz(appEntries({ marker: 'v130' }));
+  publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS.app, bytes });
+  const up = h.make();
+  assert.equal(up.bundleType, 'app');
+  await up.start();
+  await up.command('check');
+  assert.equal((await up.command('download')).state, 'ready');
+  assert.equal(await up.command('restart'), null);
+  assert.match(fs.readFileSync(path.join(bundle, 'Contents/MacOS/Werkschaft'), 'utf8'), /v130/);
+  assert.deepEqual(fs.readdirSync(path.dirname(bundle)), ['Werkschaft.app']);
+  assert.equal(relaunched, 1);
+  assert.equal(h.record.quits, 1);
+});
+
+// Electron's net.fetch has no opaque-redirect response: with redirect: 'manual'
+// an unfollowed 3xx dies as "Redirect was cancelled". The feed walks GitHub's
+// asset redirects itself, so ShellUpdater keeps Node's fetch (main.cjs passes
+// none) and a net.fetch-shaped fetch would break every redirected asset.
+test('the feed needs Node fetch redirect semantics; ShellUpdater defaults to Node fetch', async (t) => {
+  const key = makeKey();
+  const routes = publish({}, key, '1.3.0');
+  const manifestUrl = f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST), cdn = 'https://objects.githubusercontent.com/m';
+  routes[cdn] = routes[manifestUrl];
+  routes[manifestUrl] = () => new Response(null, { status: 302, headers: { location: cdn } });
+  const nodeLike = fakeFetch(routes);
+  const netLike = async (url, init) => {
+    const response = await nodeLike(url, init);
+    if (init.redirect === 'manual' && response.status >= 300 && response.status < 400) throw new Error('Redirect was cancelled');
+    return response;
+  };
+  const feed = fetch => new f.Feed({ platform: NSIS, fetch, pubkey: key.pubkey, timers: fakeTimers() });
+  assert.equal((await feed(nodeLike).check('stable', '1.2.0')).offer.version, '1.3.0');
+  await assert.rejects(feed(netLike).check('stable', '1.2.0'), /Could not reach the update feed/);
+  const up = new ShellUpdater({ paths: identity.paths(tmp(t)), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
+    bundleType: 'nsis', env: {}, pubkey: key.pubkey });
+  assert.equal(up.feed.fetch, globalThis.fetch);
+});
+
+test('equal revision checks delegate exact stable/canary/return targets and never stage a shell', async t => {
+  const revision = '0123456789abcdef';
+  const targets = [];
+  const h = harness(t, { extra: { shellRevision: revision,
+    runtimeUpdate: async target => { targets.push(target); return { status: 'installed', version: target.version }; },
+  } });
+  const up = h.make({ shellVersion: '1.4.0-canary.1' });
+  await up.start(); t.after(() => up.stop());
+  for (const [command, target] of [['check', '1.5.0'], ['canary', '1.6.0-canary.2'], ['stable-return', '1.3.0']]) {
+    publish(h.routes, h.key, target);
+    h.routes[f.assetUrl(f.GITHUB, 'v' + target, f.MANIFEST)].json.shellRevision = revision;
+    h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+    const event = await up.command(command);
+    assert.equal(event.state, 'runtime');
+    assert.equal(event.version, target);
+    assert.equal(up.readyVersion(), null);
+    assert.equal(up.state.selected, null);
+    assert.equal(await up.command('download'), null);
+    assert.equal(await up.command('restart'), null);
+  }
+  assert.deepEqual(targets, [{ action: 'stable', version: '1.5.0' }, { action: 'canary', version: '1.6.0-canary.2' },
+    { action: 'stable-return', version: '1.3.0' }]);
+  assert.equal(h.record.fetches.some(call => call.url.endsWith(NSIS.asset)), false);
+  assert.equal(h.record.spawns.length, 0);
+});
+
+test('restore and fresh equal-revision checks discard a cached ready shell without restart bypass', async t => {
+  const revision = '0123456789abcdef';
+  const h = harness(t);
+  publish(h.routes, h.key, '1.3.0');
+  h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+  const legacy = h.make();
+  await legacy.start();
+  await legacy.command('check');
+  await legacy.command('download');
+  assert.equal(legacy.readyVersion(), '1.3.0');
+  legacy.stop();
+  const up = h.make({ shellRevision: revision, runtimeUpdate: async () => ({ status: 'present' }) });
+  await up.start(); t.after(() => up.stop());
+  assert.equal(up.readyVersion(), null);
+  assert.equal(await up.command('restart'), null);
+  assert.equal(fs.existsSync(up.cache.stage), false);
+  assert.equal(h.record.spawns.length, 0);
+  // Simulate a ready stage from a previous feed response in this same process.
+  up.state.selected = { offer: legacy.state.selected.offer, ready: true };
+  await up.command('check');
+  assert.equal(up.state.selected, null);
+});
+
+test('failed runtime-only checks stay visible and never fall back to shell download', async t => {
+  const revision = '0123456789abcdef';
+  const h = harness(t, { extra: { shellRevision: revision,
+    runtimeUpdate: async () => ({ status: 'incompatible', error: 'runtime needs shell API 2' }),
+  } });
+  publish(h.routes, h.key, '1.3.0');
+  h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+  const up = h.make();
+  await up.start(); t.after(() => up.stop());
+  const result = await up.command('check');
+  assert.equal(result.state, 'error');
+  assert.match(result.message, /shell API 2/);
+  assert.equal(up.readyVersion(), null);
+  assert.equal(await up.command('download'), null);
+  assert.equal(h.record.fetches.length, 2);
+});
+
+test('portable/AppImage signed offers hand off to their own helper only after verified restart', async t => {
+  for (const bundleType of ['portable', 'appimage']) {
+    if (bundleType === 'appimage' && process.platform === 'win32') continue; // native POSIX install path
+    const root = tmp(t), installed = path.join(root, 'installed'); fs.mkdirSync(installed);
+    const portable = bundleType === 'portable';
+    const execPath = portable ? path.join(installed, identity.WINDOWS_EXE) : '/tmp/.mount_Werk/usr/bin/werkschaft-desktop';
+    const image = path.join(installed, 'Werkschaft.AppImage');
+    const resourcesDir = portable ? path.join(installed, 'resources') : path.join(root, 'mount', 'resources');
+    fs.mkdirSync(resourcesDir, { recursive: true }); fs.writeFileSync(path.join(resourcesDir, 'bundle-type'), bundleType);
+    fs.writeFileSync(portable ? execPath : image, 'old');
+    const translate = value => process.platform !== 'win32' ? value.replace(/\\/g, '/') : value;
+    const io = { ...fs, readFileSync: (file, ...args) => fs.readFileSync(translate(file), ...args),
+      promises: { ...fs.promises, mkdtemp: (prefix, ...args) => fs.promises.mkdtemp(translate(prefix), ...args) } };
+    const h = harness(t, { root, extra: { platform: portable ? 'win32' : 'linux', bundleType: undefined, arch: 'x64', execPath,
+      resourcesDir, env: { WS_CACHE_HOME: root, ...(portable ? {} : { APPIMAGE: image }) }, fs: io,
+      shellRevision: '0123456789abcdef' } });
+    const bytes = portable ? zipArchive([
+      { name: 'Werkschaft/werkschaft-desktop.exe', body: peExecutable() },
+      { name: 'Werkschaft/resources/bundle-type', body: 'portable' },
+    ]) : appImageBytes();
+    publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS[bundleType], bytes });
+    h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = 'fedcba9876543210';
+    const up = h.make(); assert.equal(up.bundleType, bundleType);
+    await up.start(); t.after(() => up.stop());
+    assert.equal((await up.command('check')).state, 'available');
+    assert.equal((await up.command('download')).state, 'ready');
+    assert.equal(h.record.spawns.length, 0);
+    const stage = fs.readFileSync(up.cache.stage);
+    fs.writeFileSync(up.cache.stage, Buffer.alloc(stage.length, 5));
+    assert.match(await up.command('restart'), /Could not install/);
+    assert.equal(h.record.spawns.length, 0, 'tampered persisted bytes are verified again before helper creation');
+    assert.equal(h.record.quits, 0);
+    fs.writeFileSync(up.cache.stage, stage);
+    assert.equal(await up.command('restart'), null);
+    assert.equal(h.record.spawns.length, 1);
+    assert.equal(h.record.quits, 1);
+    const call = h.record.spawns[0]; assert.equal(call.opts.detached, true);
+    assert.equal(portable ? call.file.endsWith('powershell.exe') : call.file === '/bin/sh', true);
+    assert.equal(fs.readFileSync(portable ? execPath : image, 'utf8'), 'old', 'installed file stays in place until process exits');
+  }
+});
+
+test('matching portable/AppImage revisions use runtime route with zero shell payload requests', async t => {
+  for (const [bundleType, platform] of [['portable', 'win32'], ['appimage', 'linux']]) {
+    const revision = '0123456789abcdef', targets = [];
+    const h = harness(t, { extra: { bundleType, platform, shellRevision: revision,
+      runtimeUpdate: async target => { targets.push(target); return { status: 'installed' }; } } });
+    publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS[bundleType] });
+    h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+    const up = h.make(); await up.start(); t.after(() => up.stop());
+    assert.equal((await up.command('check')).state, 'runtime');
+    assert.deepEqual(targets, [{ action: 'stable', version: '1.3.0' }]);
+    assert.equal(h.record.fetches.length, 2);
+    assert.equal(h.record.spawns.length, 0);
+  }
+});
+
+test('restart drains the discovered daemon before installing the verified package', async t => {
+  const events = [];
+  const h = harness(t, { extra: { discoverDaemon: async () => {
+    events.push('discover');
+    return { version: '1.2.0', shutdown: async () => events.push('shutdown'),
+      waitStopped: async ms => { assert.equal(ms, 45000); events.push('stopped'); return true; } };
+  } } });
+  publish(h.routes, h.key, '1.3.0');
+  const up = h.make();
+  await up.start();
+  await up.command('check');
+  assert.equal((await up.command('download')).state, 'ready');
+  up.installPackage = async () => { events.push('install'); return () => events.push('relaunch'); };
+  await up.command('restart');
+  assert.deepEqual(events, ['discover', 'shutdown', 'stopped', 'install', 'relaunch']);
+  assert.equal(h.record.quits, 1);
+});
+
+test('background runtime failures publish silent phases while manual failures remain visible', async t => {
+  for (const outcome of [null, { status: 'error' }, { status: 'incompatible' }, { status: 'quarantined' }]) {
+    const h = harness(t);
+    const up = h.make({ runtimeUpdate: async () => outcome });
+    up.feed.check = async () => ({ runtime: { version: '1.3.0' } });
+    assert.equal((await up.check(f.ACTIONS.STABLE, false)).state, 'phase');
+    assert.equal((await up.check(f.ACTIONS.STABLE, true)).state, 'error');
+  }
+});

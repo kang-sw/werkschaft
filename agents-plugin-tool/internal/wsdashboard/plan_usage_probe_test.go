@@ -146,9 +146,11 @@ func TestPlanUsageRefreshSameOrigin(t *testing.T) {
 			s := usageTestStore(t)
 			setCodexUsageAuth(t, s, fixtureCodexLogin)
 			var calls atomic.Int32
+			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				_, _ = fmt.Fprint(w, `{"rate_limit":{"primary_window":{"used_percent":23,"limit_window_seconds":604800,"reset_at":2100000000}}}`)
+				<-release
 			}))
 			defer server.Close()
 			s.usageURL = server.URL
@@ -162,6 +164,7 @@ func TestPlanUsageRefreshSameOrigin(t *testing.T) {
 			r.Header.Set("X-WS-Usage-Refresh", tc.refreshHeader)
 			w := httptest.NewRecorder()
 			d.handlePlanUsage(w, r)
+			close(release)
 			s.probes.Wait()
 			if w.Code != http.StatusOK || calls.Load() != tc.wantCalls {
 				t.Fatalf("refresh calls = %d, want %d; status %d", calls.Load(), tc.wantCalls, w.Code)

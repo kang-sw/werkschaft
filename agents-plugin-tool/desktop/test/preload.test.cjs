@@ -1,0 +1,295 @@
+'use strict';
+// Runs electron/preload.cjs in a vm context: a fake window/document/location
+// and a stubbed `electron` (contextBridge, ipcRenderer) through an injected
+// require, so the gates and the exposed API are checked without Electron.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+
+const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.cjs'), 'utf8');
+const ORIGIN = 'http://127.0.0.1:39417';
+const CAPS = { shell: 'electron', apiVersion: 1, shellVersion: '0.1.0', features: ['browser.v1', 'update.v1', 'notify.v1'] };
+const DASHBOARD_GLOBALS = [
+  '__wsDesktopCaps', 'werkschaftDesktop', 'werkschaftNotify', 'wsDaemonNativeCapture',
+  'wsDaemonNativeDrag', 'wsDaemonNativeBrowser', 'werkschaftThemeBridge',
+].sort();
+
+class FakeTarget {
+  constructor() { this.listeners = new Map(); this.dispatched = []; }
+  addEventListener(name, fn) {
+    if (!this.listeners.has(name)) this.listeners.set(name, []);
+    this.listeners.get(name).push(fn);
+  }
+  dispatchEvent(event) {
+    this.dispatched.push(event.type);
+    for (const fn of this.listeners.get(event.type) || []) fn(event);
+    return true;
+  }
+}
+
+function element(attributes = {}) {
+  const attrs = new Map(Object.entries(attributes));
+  return {
+    inert: false,
+    hasAttribute: (name) => attrs.has(name),
+    getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+    setAttribute: (name, value) => attrs.set(name, String(value)),
+  };
+}
+
+/**
+ * load({ init, origin, top, html, activation, invoke }) -> harness
+ *   html: false => no <html> yet (the parser inserts it later).
+ */
+function load(options = {}) {
+  const {
+    init = { origin: ORIGIN, caps: CAPS, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } },
+    origin = ORIGIN, top = true, html = element(), activation = { isActive: true },
+    invoke = () => Promise.resolve(true),
+  } = options;
+  const exposed = {};
+  const sent = [];
+  const invoked = [];
+  const on = new Map();
+  const observers = [];
+  const timers = [];
+  const electron = {
+    contextBridge: { exposeInMainWorld: (key, value) => { exposed[key] = value; } },
+    ipcRenderer: {
+      sendSync: (channel) => {
+        sent.push([channel]);
+        if (init instanceof Error) throw init;
+        return init;
+      },
+      send: (channel, payload) => sent.push([channel, payload]),
+      invoke: (channel, payload) => { invoked.push([channel, payload]); return invoke(channel, payload); },
+      on: (channel, fn) => { on.set(channel, [...(on.get(channel) || []), fn]); },
+    },
+  };
+  const document = new FakeTarget();
+  document.documentElement = html || null;
+  const window = new FakeTarget();
+  window.top = top ? window : {};
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  class Event { constructor(type) { this.type = type; } }
+  class CustomEvent extends Event { constructor(type, init2 = {}) { super(type); this.detail = init2.detail; } }
+  class MutationObserver {
+    constructor(fn) { this.fn = fn; this.targets = []; observers.push(this); }
+    observe(target, opts) { this.targets.push([target, opts]); }
+    disconnect() { this.disconnected = true; }
+  }
+  const context = vm.createContext({
+    window, document, location: { origin }, navigator: { userActivation: activation },
+    Event, CustomEvent, MutationObserver, Promise, Array, Object, String, Number,
+    setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length - 1; },
+    clearTimeout: (id) => { if (timers[id]) timers[id].cleared = true; },
+  });
+  const wrapper = vm.runInContext(`(function (require, module, exports) {${SOURCE}\n})`, context);
+  const module = { exports: {} };
+  wrapper((name) => {
+    if (name === 'electron') return electron;
+    throw new Error(`preload required ${name}`);
+  }, module, module.exports);
+  return {
+    exposed, sent, invoked, on, observers, timers, document, window, activation,
+    emit: (channel, payload) => { for (const fn of on.get(channel) || []) fn({}, payload); },
+    fireTimers: () => { for (const t of timers) if (!t.cleared) { t.cleared = true; t.fn(); } },
+  };
+}
+
+const keys = (h) => Object.keys(h.exposed).sort();
+// Objects built inside the vm have another realm's prototypes.
+const plain = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+test('the preload repeats exactly the channel names of ipc-channels.cjs', () => {
+  const literal = SOURCE.match(/const CHANNELS = Object\.freeze\((\{[\s\S]*?\})\);/);
+  assert.ok(literal, 'CHANNELS literal found');
+  const channels = vm.runInNewContext(`(${literal[1]})`);
+  assert.deepEqual({ ...channels }, { ...DASHBOARD });
+});
+
+test('nothing is exposed for a null init, a wrong origin, a sub-frame or a failed handshake', () => {
+  for (const options of [
+    { init: null },
+    { init: 'http://127.0.0.1:39417' },
+    { init: { caps: CAPS } },
+    { origin: 'http://127.0.0.1:39418' },
+    { top: false },
+    { init: new Error('no main process') },
+  ]) {
+    const h = load(options);
+    assert.deepEqual(keys(h), [], JSON.stringify(options));
+    assert.deepEqual(h.observers, []);
+  }
+});
+
+test('the daemon login gate gets nothing, also when <html> arrives later', () => {
+  assert.deepEqual(keys(load({ html: element({ 'data-login-gate': '' }) })), []);
+  const late = load({ html: null });
+  assert.deepEqual(keys(late), []);
+  late.document.documentElement = element({ 'data-login-gate': '' });
+  late.observers[0].fn();
+  assert.deepEqual(keys(late), []);
+  assert.ok(late.observers[0].disconnected);
+});
+
+test('the pinned dashboard gets exactly the bridge globals and a frozen caps object', () => {
+  const h = load();
+  assert.deepEqual(keys(h), DASHBOARD_GLOBALS);
+  const caps = h.exposed.__wsDesktopCaps;
+  assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
+  assert.deepEqual({ ...caps, features: [...caps.features] }, CAPS);
+  assert.equal(h.exposed.werkschaftThemeBridge, true);
+  assert.ok(Object.isFrozen(h.exposed.werkschaftDesktop));
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate', 'update']);
+  assert.ok(h.window.dispatched.includes('werkschaft-update-ready'));
+  for (const name of ['ws-daemon-native-capture-ready', 'ws-daemon-native-drag-ready', 'ws-daemon-native-browser-ready']) {
+    assert.ok(h.document.dispatched.includes(name), name);
+  }
+  // The theme bridge reports the resolved theme once.
+  assert.deepEqual(h.sent.filter(([c]) => c === DASHBOARD.THEME), [[DASHBOARD.THEME, 'light']]);
+});
+
+test('an unconfigured updater (update null) exposes no update API', () => {
+  const h = load({ init: { origin: ORIGIN, caps: CAPS, update: null } });
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate']);
+  assert.ok(!h.window.dispatched.includes('werkschaft-update-ready'));
+});
+
+test('caps features are filtered to strings', () => {
+  const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, features: ['notify.v1', 3, null] } } });
+  assert.deepEqual([...h.exposed.__wsDesktopCaps.features], ['notify.v1']);
+});
+
+test('werkschaftSpeech only with speech.v1', () => {
+  assert.equal(load().exposed.werkschaftSpeech, undefined);
+  const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, features: [...CAPS.features, 'speech.v1'] } } });
+  assert.ok(h.exposed.werkschaftSpeech);
+  assert.ok(h.window.dispatched.includes('ws-native-speech-bridge'));
+  assert.equal(h.exposed.werkschaftSpeech.start(' de_DE '), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.SPEECH, { op: 'start', locale: 'de_DE' }]);
+  h.exposed.werkschaftSpeech.stop();
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.SPEECH, { op: 'stop' }]);
+  h.emit(DASHBOARD.SPEECH_EVENT, { type: 'final', text: 'hi' });
+  assert.ok(h.window.dispatched.includes('ws-native-speech'));
+});
+
+test('degraded Linux caps reach the page with no tray feature or speech bridge', () => {
+  const caps = require('../electron/main-policy.cjs').buildCaps({ shellVersion: '1.0.0', apiVersion: 1, tray: false, speech: false });
+  const h = load({ init: { origin: ORIGIN, caps, update: null } });
+  assert.equal(h.exposed.__wsDesktopCaps.features.includes('tray.v1'), false);
+  assert.equal(h.exposed.__wsDesktopCaps.features.includes('speech.v1'), false);
+  assert.equal(h.exposed.werkschaftSpeech, undefined);
+});
+
+test('a secondary window learns only that it is a secondary', () => {
+  const h = load({ init: { origin: ORIGIN, secondary: true } });
+  assert.deepEqual(keys(h), ['werkschaftSecondary']);
+  assert.equal(h.exposed.werkschaftSecondary, true);
+});
+
+test('<html> inserted later: the MutationObserver installs, DOMContentLoaded is the fallback', () => {
+  const h = load({ html: null });
+  assert.deepEqual(keys(h), []);
+  assert.equal(h.observers.length, 1);
+  h.observers[0].fn(); // still no <html>
+  assert.deepEqual(keys(h), []);
+  h.document.documentElement = element();
+  h.observers[0].fn();
+  assert.deepEqual(keys(h), DASHBOARD_GLOBALS);
+  h.document.dispatchEvent({ type: 'DOMContentLoaded' });
+  assert.equal(h.sent.filter(([c]) => c === DASHBOARD.THEME).length, 1, 'installed once');
+
+  // The parser inserted <html> but no mutation was delivered.
+  const fallback = load({ html: null });
+  fallback.document.documentElement = element();
+  fallback.document.dispatchEvent({ type: 'DOMContentLoaded' });
+  assert.deepEqual(keys(fallback), DASHBOARD_GLOBALS);
+});
+
+test('update commands and runtime apply / daemon replace need user activation', async () => {
+  const h = load({ activation: { isActive: false } });
+  const desktop = h.exposed.werkschaftDesktop;
+  desktop.update.check();
+  desktop.update.restart();
+  assert.equal(h.sent.filter(([c]) => c === DASHBOARD.UPDATE).length, 0);
+  assert.deepEqual(plain(await desktop.runtimeUpdate.apply()), { ok: false, error: 'user-activation' });
+  assert.deepEqual(plain(await desktop.daemon.replace()), { ok: false, error: 'user-activation' });
+  assert.equal(h.invoked.length, 0);
+
+  h.activation.isActive = true;
+  desktop.update.check();
+  desktop.update.checkCanary();
+  desktop.update.backToStable();
+  desktop.update.download();
+  desktop.update.skip();
+  desktop.update.restart();
+  assert.deepEqual(h.sent.filter(([c]) => c === DASHBOARD.UPDATE).map(([, p]) => p),
+    ['check', 'canary', 'stable-return', 'download', 'skip', 'restart']);
+  await desktop.runtimeUpdate.apply();
+  await desktop.daemon.replace();
+  assert.deepEqual(h.invoked.map(([c]) => c), [DASHBOARD.RUNTIME_APPLY, DASHBOARD.DAEMON_REPLACE]);
+});
+
+test('update status: the initial phase, then pushed statuses', () => {
+  const h = load();
+  const seen = [];
+  h.exposed.werkschaftDesktop.update.onStatus((s) => seen.push(s));
+  assert.deepEqual(plain(seen), [{ state: 'phase', phase: { phase: 'none' } }]);
+  h.emit(DASHBOARD.UPDATE_STATUS, { state: 'checking', phase: { phase: 'none' } });
+  assert.equal(seen.at(-1).state, 'checking');
+  assert.deepEqual({ ...h.exposed.werkschaftDesktop.update.channel() }, { version: '0.1.0', canary: false });
+});
+
+test('runtimeUpdate, login and daemon map onto their channels', async () => {
+  const h = load({ invoke: (channel) => Promise.resolve(channel === DASHBOARD.LOGIN_COPY ? 'yes' : { channel }) });
+  const desktop = h.exposed.werkschaftDesktop;
+  assert.deepEqual(await desktop.runtimeUpdate.state(), { channel: DASHBOARD.RUNTIME_STATE });
+  assert.deepEqual(await desktop.daemon.info(), { channel: DASHBOARD.DAEMON_INFO });
+  assert.equal(await desktop.login.copyLink(), false, 'only true counts as copied');
+  const states = [];
+  const off = desktop.runtimeUpdate.onChange((s) => states.push(s));
+  h.emit(DASHBOARD.RUNTIME_CHANGED, { pending: null, applying: false, error: null });
+  off();
+  h.emit(DASHBOARD.RUNTIME_CHANGED, { pending: null, applying: true, error: null });
+  assert.equal(states.length, 1);
+  desktop.runtimeUpdate.dismiss();
+  assert.deepEqual(h.sent.at(-1), [DASHBOARD.RUNTIME_DISMISS, undefined]);
+});
+
+test('bounded requests: notify clips and times out, drag checks the ticket, capture falls back', async () => {
+  const h = load({ invoke: () => new Promise(() => {}) });
+  const shown = h.exposed.werkschaftNotify.notify('t'.repeat(300), 'b\uD800', 'x');
+  const [channel, payload] = h.invoked.at(-1);
+  assert.equal(channel, DASHBOARD.NOTIFY);
+  assert.equal(payload.title.length, 200);
+  assert.equal(payload.body, 'b�');
+  assert.equal(h.timers.at(-1).ms, 10000);
+  h.fireTimers();
+  assert.equal(await shown, false);
+
+  assert.deepEqual(plain(await h.exposed.wsDaemonNativeDrag.start('../etc')), { ok: false, error: 'bad_ticket' });
+  const drag = h.exposed.wsDaemonNativeDrag.start('0123456789abcdef0123456789abcdef');
+  assert.equal(h.timers.at(-1).ms, 60000);
+  h.fireTimers();
+  assert.deepEqual(plain(await drag), { ok: false, error: 'timeout' });
+
+  const refusing = load({ invoke: () => Promise.reject(new Error('no handler')) });
+  assert.deepEqual(plain(await refusing.exposed.wsDaemonNativeCapture.capture()), { ok: false, error: 'screenshot_unavailable' });
+});
+
+test('the browser bridge sends { op, ...fields } and forwards states with an id', () => {
+  const h = load();
+  const browser = h.exposed.wsDaemonNativeBrowser;
+  assert.equal(browser.open('c1', 'https://example.com/', { x: '1', y: 2, w: 3, h: 'x' }), true);
+  assert.deepEqual(plain(h.sent.at(-1)), [DASHBOARD.BROWSER,
+    { op: 'open', id: 'c1', url: 'https://example.com/', bounds: { x: 1, y: 2, w: 3, h: 0 }, visible: true }]);
+  const states = [];
+  browser.onState((s) => states.push(s));
+  h.emit(DASHBOARD.BROWSER_STATE, { id: 'c1', title: 'x' });
+  h.emit(DASHBOARD.BROWSER_STATE, { title: 'no id' });
+  assert.deepEqual(plain(states), [{ id: 'c1', title: 'x' }]);
+});

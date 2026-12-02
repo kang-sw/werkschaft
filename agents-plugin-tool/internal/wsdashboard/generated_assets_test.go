@@ -26,7 +26,9 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", companionStageModule: "mount", companionClipV2Module: "createMixer"} {
+	for name, symbol := range map[string]string{wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
+		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
+	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := generatedAssetFrom(nil, name)
 			if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
@@ -35,8 +37,8 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build the frontend before building the daemon: %v", err)
 			}
-			if !bytes.Contains(got, []byte("export {")) || !bytes.Contains(got, []byte(symbol)) {
-				t.Fatalf("%s is missing its compiled ES module export %s", name, symbol)
+			if !bytes.Contains(got, []byte(symbol)) || (name != "textfile-classic.mjs" && !bytes.Contains(got, []byte("export {"))) {
+				t.Fatalf("%s is missing its compiled export %s", name, symbol)
 			}
 		})
 	}
@@ -75,6 +77,13 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 			t.Fatalf("dev module = %q, %v; want %q", got, err, body)
 		}
 	}
+	classic := []byte("window.WsTextFile = {};\n")
+	if err := os.WriteFile(filepath.Join(genDir, "textfile-classic.mjs"), classic, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, "textfile-classic.mjs"); err != nil || !bytes.Equal(got, classic) {
+		t.Fatalf("classic dev asset: %q, %v", got, err)
+	}
 	for _, name := range []string{"", "../dashboard.js", "sub/x.mjs", `sub\x.mjs`, "x.mjs:s", "x.js", "PLACEHOLDER", "x.mjs "} {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("name %q: got %v, want fs.ErrInvalid", name, err)
@@ -105,5 +114,88 @@ func TestCompanionStageWindowAssetRoute(t *testing.T) {
 	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
 		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
 		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}
+
+func TestEphemeralAuditAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := ephemeralAuditAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^ephemeral-audit-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}
+
+func TestTextFileAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := textFileAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^textfile-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal([]byte(a.data.TextFileScript), data) {
+		t.Fatal("pages must inline the generated classic helpers separately from the dashboard bundle")
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}
+
+func TestWrefHoverModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := os.WriteFile(filepath.Join(gen, wrefHoverModule), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, wrefHoverModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
 	}
 }

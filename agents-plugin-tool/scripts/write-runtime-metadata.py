@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 TOOL_DIR = Path(__file__).resolve().parents[1]
-LAUNCHER = TOOL_DIR.parent / "agents-plugin" / "bin" / "ws-mcp-launcher.py"
+LAUNCHER = TOOL_DIR.parent / "agents-plugin-wsflow" / "bin" / "ws-mcp-launcher.py"
 
 
 def main():

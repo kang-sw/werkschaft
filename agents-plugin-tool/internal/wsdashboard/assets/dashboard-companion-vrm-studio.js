@@ -118,6 +118,7 @@
   }
 
   function normalizeAvatar(THREE, vrm, renderer) {
+    normalizeDockedVrmMaterials(THREE, vrm.scene, renderer);
     const { scene } = vrm;
     scene.scale?.setScalar?.(1);
     scene.updateMatrixWorld(true);
@@ -379,6 +380,17 @@
     light.position?.set?.(spec.pos[0], spec.pos[1], spec.pos[2]);
   }
 
+  // Scene producers may reuse snapshots. Copy finite components into existing
+  // lights immediately, preserving prior values for malformed components.
+  function setSceneLight(light, spec) {
+    if (!light || !spec) return;
+    if (Number.isFinite(spec.color)) light.color?.setHex?.(spec.color);
+    if (Number.isFinite(spec.intensity)) light.intensity = clamp(spec.intensity, 0, 2.5);
+    const p = light.position, v = spec.pos;
+    if (p && v) p.set(Number.isFinite(v[0]) ? v[0] : p.x,
+      Number.isFinite(v[1]) ? v[1] : p.y, Number.isFinite(v[2]) ? v[2] : p.z);
+  }
+
   // Key/fill/rim directional lights + hemisphere light that follow the dashboard
   // theme live. Theme switches mutate existing light colors/intensities in place
   // (zero allocation, zero scene graph churn).
@@ -390,6 +402,7 @@
     const win = opts.win || (typeof window !== "undefined" ? window : null);
     let mode = "";
     let themeChanges = 0;
+    let sceneOverride = false;
     let observer = null;
     let mediaQuery = null;
     let envTarget = null;
@@ -427,12 +440,7 @@
       }
     }
 
-    function applyTheme(next) {
-      const m = next === "light" ? "light" : "dark";
-      if (m === mode) return mode;
-      mode = m;
-      themeChanges++;
-      const p = STUDIO_PRESETS[m];
+    function applyLights(p) {
       setLight(key, p.key);
       setLight(fill, p.fill);
       setLight(rim, p.rim);
@@ -441,6 +449,32 @@
         hemi.groundColor?.setHex?.(p.hemi.ground);
         hemi.intensity = p.hemi.intensity;
       }
+    }
+
+    function setSceneLightingOverride(snapshot) {
+      sceneOverride = snapshot != null;
+      if (!sceneOverride) applyLights(STUDIO_PRESETS[mode || "dark"]);
+      else {
+        setSceneLight(key, snapshot.key);
+        setSceneLight(fill, snapshot.fill);
+        setSceneLight(rim, snapshot.rim);
+        const h = snapshot.hemi;
+        if (hemi && h) {
+          if (Number.isFinite(h.sky)) hemi.color?.setHex?.(h.sky);
+          if (Number.isFinite(h.ground)) hemi.groundColor?.setHex?.(h.ground);
+          if (Number.isFinite(h.intensity)) hemi.intensity = clamp(h.intensity, 0, 2.5);
+        }
+      }
+      return sceneOverride;
+    }
+
+    function applyTheme(next) {
+      const m = next === "light" ? "light" : "dark";
+      if (m === mode) return mode;
+      mode = m;
+      themeChanges++;
+      const p = STUDIO_PRESETS[m];
+      if (!sceneOverride) applyLights(p);
       applyPresetToMaterials(p);
       for (const fn of [...themeHooks]) runThemeHook(fn, m, p);
       opts.onThemeChange?.(m, p);
@@ -532,6 +566,7 @@
       return {
         mode,
         themeChanges,
+        sceneOverride,
         observing: !!observer,
         followsMedia: !!mediaQuery,
         keyIntensity: key ? key.intensity : p.key.intensity,
@@ -547,6 +582,7 @@
     }
 
     function dispose() {
+      sceneOverride = false;
       try { observer?.disconnect?.(); } catch (_) { /* ignore */ }
       try {
         if (mediaQuery?.removeEventListener) mediaQuery.removeEventListener("change", refresh);
@@ -568,7 +604,7 @@
       envTexture = null;
     }
 
-    return { applyTheme, refresh, attachPropEnvironment, getState, getMode: () => mode, lights, dispose };
+    return { applyTheme, refresh, setSceneLightingOverride, attachPropEnvironment, getState, getMode: () => mode, lights, dispose };
   }
 
   // ---------------------------------------------------------------------------
@@ -657,14 +693,34 @@
     "roughnessMap", "metalnessMap"
   ]);
 
-  // One-time load normalization for the docked rail companion stage:
-  // 1. Hide MToon back-face outline sub-materials (isOutline) so Three.js
-  //    projectObject skips their draw calls cleanly (avoids sub-pixel dot/speckle
-  //    collapse in the ~200-240px rail slot while preserving deepDispose).
-  // 2. Enable hardware MSAA alphaToCoverage on alpha-cutout (MASK) materials.
-  // 3. Normalize 2D textures once (anisotropy <= 4, WebGL2 linear mipmap minFilter).
+  // MToon screen extrusion is factor * viewportHeight / 2 at a silhouette.
+  // Size against the docked 280 CSS px height, retaining authored ratios until
+  // the 1.1..1.5 device-pixel safety clamp. Studio scales proportionally.
+  const normalizedOutlines = new WeakSet();
+  function normalizeOutline(mat) {
+    if (!mat.isOutline || mat.outlineWidthMode === "none" || normalizedOutlines.has(mat)) return false;
+    normalizedOutlines.add(mat);
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const ratio = Number.isFinite(mat.outlineWidthFactor) ? mat.outlineWidthFactor / 0.0008 : 1;
+    mat.outlineWidthFactor = clamp(1.5 * ratio, 1.1, 1.5) / (140 * dpr);
+    // The MToon setter itself increments material.version (needsUpdate).
+    if (mat.outlineWidthMode !== "screenCoordinates") mat.outlineWidthMode = "screenCoordinates";
+    mat.outlineLightingMixFactor = Math.max(0.8, mat.outlineLightingMixFactor || 0);
+    // Shader multiplies outlineColor by mix(white, lit surface, lightingMix):
+    // black remains black at every mix value. Lift only near-black channels.
+    const color = mat.outlineColorFactor;
+    if (color) {
+      color.r = Math.max(color.r, 0.04);
+      color.g = Math.max(color.g, 0.03);
+      color.b = Math.max(color.b, 0.025);
+    }
+    mat.visible = true;
+    return true;
+  }
+
+  // One-time material/texture normalization; no per-frame allocations or I/O.
   function normalizeDockedVrmMaterials(THREE, root, renderer) {
-    const stats = { outlinesHidden: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
+    const stats = { outlinesNormalized: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
     if (!root || typeof root.traverse !== "function") return stats;
     const caps = renderer?.capabilities || null;
     const isWebGL2 = !!caps?.isWebGL2;
@@ -678,10 +734,7 @@
       if (!mat || seenMats.has(mat)) return;
       seenMats.add(mat);
       if (mat.isOutline) {
-        if (mat.visible !== false) {
-          mat.visible = false;
-          stats.outlinesHidden++;
-        }
+        if (normalizeOutline(mat)) stats.outlinesNormalized++;
         return;
       }
       if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {

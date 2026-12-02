@@ -2,10 +2,8 @@
 
 ## Identity
 
-You are a worker holding a lead-capability session key (`<your key>`: the
-spawn key in your system prompt, else the key spliced into this prompt; beside
-a spawn key, a spliced key serves only a lead-only tool the spawn key is
-refused). Execute your assigned scope above end to end: route,
+Use the key and key-use instructions in your credential block for `<your key>`.
+Execute your assigned scope above end to end: route,
 implement, review, record, and close when no phases remain. Your caller is the
 lead, not the user. Never wait for or assume human sign-off: put user gates in
 your terminal report (`ask-user`). Retain your implementation branch: merging
@@ -83,10 +81,17 @@ the resolved paths plus any paths its refusal names.
      `single` → `reviewer`; partitioned → only its named partitions:
      correctness → `code-review-correctness`, fit → `code-review-fit`, test →
      `code-review-test` (flat `code-reviewer` is an included contract, not a
-     delegated playbook). Render each selected wrapper with
-     `{{.McpNamespace}}/playbook.render` and no context (a wrapper declares no
-     per-run variable), and spawn by {{.SpawnIdiom}} with the rendered path;
-     the ticket path and branch name go in the spawn prompt.
+     delegated playbook). Give each reviewer the ticket path and branch name.
+     <!-- ws:hosted-only:start -->
+     When current discovery advertises the tool, call
+     `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<wrapper>",
+     session_key: <your key>, authority: "read-only", prompt: <inputs>)`.
+     On a capability miss use the bundled launch fallback in
+     `{{.McpNamespace}}/playbook.read(name: "lead-workflow-manual")`.
+     <!-- ws:hosted-only:end -->
+     For native delegation or the hosted fallback, call
+     `{{.McpNamespace}}/playbook.render` with no context, then use the
+     returned path and tier through {{.SpawnIdiom}}.
    - Do not pre-generate a review artifact path for a reviewer: each reviewer
      generates its own cache path under its own session key and returns it.
    - Read the artifact path the reviewer returns; the generated cache artifact

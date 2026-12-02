@@ -1,0 +1,248 @@
+'use strict';
+// electron/window-chrome.cjs (strip.rs / strip_msg.rs / accelerator.rs) and
+// its preload electron/strip-preload.cjs.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const {
+  STRIP_HEIGHT, MENUS, BACKGROUND, STRIP_CHANNELS, windowOptions, mnemonicMenu, AltTap, StripState, parsePopup,
+  menuForInput, applicationSubmenu, attachTitleStrip,
+} = require('../electron/window-chrome.cjs');
+const { FakeIpcMain, FakeWebContents, FakeWindow, senderEvent, loadPreload } = require('./e1-fakes.cjs');
+
+const PRELOAD = path.join(__dirname, '..', 'electron', 'strip-preload.cjs');
+const PAGE = path.join(__dirname, '..', 'ui', 'strip.html');
+
+class StripContents extends FakeWebContents {
+  constructor() {
+    super('about:blank');
+    this.zoom = [];
+    this.loaded = null;
+  }
+  setWindowOpenHandler(fn) { this.openHandler = fn; }
+  setVisualZoomLevelLimits(...limits) { this.limits = limits; }
+  setZoomLevel(level) { this.zoom.push(level); }
+  loadFile(file) { this.loaded = file; }
+  close() { this.destroyed = true; }
+}
+class FakeView {
+  constructor(options) {
+    this.options = options;
+    this.webContents = new StripContents();
+    this.bounds = null;
+    this.colors = [];
+    FakeView.made.push(this);
+  }
+  setBounds(bounds) { this.bounds = bounds; }
+  setBackgroundColor(color) { this.colors.push(color); }
+}
+FakeView.made = [];
+
+function attach(overrides = {}) {
+  const ipcMain = new FakeIpcMain();
+  const window = new FakeWindow(new FakeWebContents('http://127.0.0.1:39417/'));
+  const dashboard = new FakeView({});
+  dashboard.webContents = new FakeWebContents('http://127.0.0.1:39417/');
+  const popups = [];
+  const menu = { popup(opts) { popups.push(opts); opts.callback(); } };
+  const minimized = [];
+  const chrome = attachTitleStrip({
+    window, dashboard, WebContentsView: FakeView, ipcMain, platform: 'win32',
+    nativeTheme: { shouldUseDarkColors: true }, onMenu: () => menu, onMinimize: (r) => minimized.push(r), ...overrides,
+  });
+  const strip = chrome && chrome.view.webContents;
+  return { ipcMain, window, dashboard, chrome, strip, popups, minimized, event: strip && senderEvent(strip) };
+}
+
+test('only Windows is frameless and gets a strip', () => {
+  assert.deepEqual(windowOptions({ platform: 'win32' }), { frame: false });
+  assert.deepEqual(windowOptions({ platform: 'darwin' }), {});
+  assert.deepEqual(windowOptions({ platform: 'linux' }), {});
+  for (const platform of ['darwin', 'linux']) assert.equal(attachTitleStrip({ platform }), null);
+});
+
+test('each menu has a distinct mnemonic: its first letter', () => {
+  const letters = MENUS.map((menu) => menu[0]);
+  assert.equal(new Set(letters).size, MENUS.length);
+  for (const menu of MENUS) {
+    assert.equal(mnemonicMenu(menu[0]), menu);
+    assert.equal(mnemonicMenu(menu[0].toLowerCase()), menu);
+  }
+  for (const bad of ['Q', '', 'FE', 5, null]) assert.equal(mnemonicMenu(bad), null);
+});
+
+test('a lone Alt tap opens File; any key in between cancels it', () => {
+  const tap = new AltTap();
+  tap.altDown(false);
+  assert.equal(tap.altUp(), true);
+  assert.equal(tap.altUp(), false, 'one tap opens once');
+  tap.altDown(false);
+  tap.otherKey();
+  assert.equal(tap.altUp(), false);
+  tap.altDown(true);
+  assert.equal(tap.altUp(), false, 'an auto-repeat alone is not a press');
+});
+
+test('the key handling opens menus from Alt, F10 and Alt+letter', () => {
+  const tap = new AltTap();
+  const key = (type, k, extra = {}) => menuForInput(tap, { type, key: k, ...extra });
+  assert.equal(key('keyDown', 'Alt'), null);
+  assert.equal(key('keyUp', 'Alt'), 'File');
+  assert.equal(key('keyDown', 'Alt'), null);
+  assert.equal(key('keyDown', 'e', { alt: true, code: 'KeyE' }), 'Edit');
+  assert.equal(key('keyUp', 'Alt'), null, 'Alt+E consumed the tap');
+  assert.equal(key('keyDown', 'ㅊ', { alt: true, code: 'KeyC' }), 'Connection', 'the physical key decides under an IME');
+  assert.equal(key('keyDown', 'F10'), 'File');
+  assert.equal(key('keyDown', 'F10', { shift: true }), null);
+  assert.equal(key('keyDown', 'w', { alt: true, control: true, code: 'KeyW' }), null);
+  assert.equal(key('keyDown', 'q', { alt: true, code: 'KeyQ' }), null);
+  assert.equal(key('keyDown', 'v'), null);
+  assert.equal(menuForInput(tap, null), null);
+});
+
+test('the strip state answers only the changed keys', () => {
+  const state = new StripState('Werkschaft');
+  assert.deepEqual(state.json(), { maximized: false, focused: true, title: 'Werkschaft', theme: null });
+  assert.deepEqual(state.update((s) => { s.maximized = true; }), { maximized: true });
+  assert.equal(state.update((s) => { s.maximized = true; }), null);
+  assert.deepEqual(state.update((s) => { s.title = 'Doc'; s.theme = 'dark'; }), { title: 'Doc', theme: 'dark' });
+});
+
+test('a popup request names a known menu at finite in-window coordinates', () => {
+  assert.deepEqual(parsePopup({ menu: 'File', x: 10.4, y: 34 }), { menu: 'File', x: 10, y: 34 });
+  for (const bad of [null, 'File', { menu: 'Tools', x: 0, y: 0 }, { menu: 'File', x: -1, y: 0 }, { menu: 'File', x: NaN, y: 0 },
+    { menu: 'File', x: 0, y: 1e9 }, { menu: 'File', x: '1', y: 0 }]) {
+    assert.equal(parsePopup(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('the application menu supplies a submenu by its label', () => {
+  const file = { popup() {} };
+  const Menu = { getApplicationMenu: () => ({ items: [{ label: '&File', submenu: file }, { label: 'Edit' }] }) };
+  assert.equal(applicationSubmenu(Menu, 'File'), file);
+  assert.equal(applicationSubmenu(Menu, 'Edit'), null);
+  assert.equal(applicationSubmenu({ getApplicationMenu: () => null }, 'File'), null);
+  assert.equal(applicationSubmenu(null, 'File'), null);
+});
+
+test('the preload exposes the strip API on the same channels', () => {
+  const loaded = loadPreload(PRELOAD);
+  assert.deepEqual({ ...loaded.exported.CHANNELS }, { ...STRIP_CHANNELS });
+  const api = loaded.exposed.werkschaftStripNative;
+  assert.ok(Object.isFrozen(api));
+  api.minimize();
+  api.toggleMaximize();
+  api.close();
+  api.popup('File', '10', 34);
+  assert.deepEqual(loaded.sent, [[STRIP_CHANNELS.MINIMIZE], [STRIP_CHANNELS.TOGGLE_MAXIMIZE], [STRIP_CHANNELS.CLOSE],
+    [STRIP_CHANNELS.POPUP, { menu: 'File', x: 10, y: 34 }]]);
+  const states = [];
+  const opens = [];
+  api.onState((s) => states.push(s));
+  api.onOpenMenu((m) => opens.push(m));
+  api.onState('not a function');
+  loaded.push(STRIP_CHANNELS.STATE, { maximized: true });
+  loaded.push(STRIP_CHANNELS.OPEN, 'Edit');
+  assert.deepEqual([states, opens], [[{ maximized: true }], ['Edit']]);
+  api.onState(() => { throw new Error('page bug'); });
+  loaded.push(STRIP_CHANNELS.STATE, {});
+});
+
+test('attaching builds a hardened strip view and lays both views out', () => {
+  FakeView.made = [];
+  const a = attach();
+  const opts = a.chrome.view.options.webPreferences;
+  assert.deepEqual([opts.preload, opts.contextIsolation, opts.sandbox, opts.nodeIntegration, opts.devTools],
+    [PRELOAD, true, true, false, false]);
+  assert.equal(a.strip.loaded, PAGE);
+  assert.deepEqual(a.window.children, [a.chrome.view]);
+  assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 1200, height: STRIP_HEIGHT });
+  assert.deepEqual(a.dashboard.bounds, { x: 0, y: STRIP_HEIGHT, width: 1200, height: 800 - STRIP_HEIGHT });
+  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: STRIP_HEIGHT });
+  assert.deepEqual(a.chrome.view.colors, [BACKGROUND.dark]);
+  assert.deepEqual(a.strip.openHandler(), { action: 'deny' });
+  assert.deepEqual(a.strip.limits, [1, 1]);
+  const nav = (url) => { const e = { prevented: false, preventDefault() { this.prevented = true; } }; a.strip.emit('will-navigate', e, url); return e.prevented; };
+  assert.equal(nav('https://example.com/'), true);
+  assert.equal(nav(pathToFileURL(PAGE).href), false);
+  a.strip.emit('zoom-changed');
+  assert.deepEqual(a.strip.zoom, [0]);
+  a.window.bounds = { x: 0, y: 0, width: 900, height: 20 };
+  a.window.emit('resize');
+  assert.deepEqual(a.chrome.view.bounds, { x: 0, y: 0, width: 900, height: 20 });
+  assert.deepEqual(a.dashboard.bounds, { x: 0, y: STRIP_HEIGHT, width: 900, height: 0 });
+});
+
+test('window state reaches the page as patches; a reload gets the whole state', () => {
+  const a = attach();
+  a.window.emit('maximize');
+  a.window.emit('maximize');
+  a.window.emit('blur');
+  a.chrome.setTitle('Doc');
+  a.chrome.setTitle(5);
+  a.chrome.setTheme('light');
+  a.chrome.setTheme('sepia');
+  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.STATE), [{ maximized: true }, { focused: false }, { title: 'Doc' }, { theme: 'light' }, { theme: null }]);
+  assert.deepEqual(a.chrome.view.colors, [BACKGROUND.dark, BACKGROUND.light, BACKGROUND.dark]);
+  a.strip.emit('did-finish-load');
+  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.STATE).at(-1), { maximized: true, focused: false, title: 'Doc', theme: null });
+});
+
+test('commands are accepted from the strip only', async () => {
+  const a = attach();
+  const stranger = senderEvent(new FakeWebContents('http://127.0.0.1:39417/'));
+  const subframe = senderEvent(a.strip, { url: 'about:blank' });
+  for (const event of [stranger, subframe]) {
+    a.ipcMain.deliver(STRIP_CHANNELS.MINIMIZE, event);
+    a.ipcMain.deliver(STRIP_CHANNELS.CLOSE, event);
+    assert.equal(await a.ipcMain.invoke(STRIP_CHANNELS.POPUP, event, { menu: 'File', x: 1, y: 1 }), false);
+  }
+  assert.deepEqual([a.window.calls, a.popups, a.minimized], [[], [], []]);
+  a.ipcMain.deliver(STRIP_CHANNELS.MINIMIZE, a.event);
+  a.ipcMain.deliver(STRIP_CHANNELS.TOGGLE_MAXIMIZE, a.event);
+  a.ipcMain.deliver(STRIP_CHANNELS.TOGGLE_MAXIMIZE, a.event);
+  a.ipcMain.deliver(STRIP_CHANNELS.CLOSE, a.event);
+  assert.deepEqual(a.window.calls.map(([n]) => n), ['minimize', 'maximize', 'unmaximize', 'close']);
+  assert.deepEqual(a.minimized, ['minimized'], 'speech is torn down on minimize');
+  assert.ok(a.dashboard.webContents.focused >= 3);
+});
+
+test('a popup opens the named menu under the window and resolves when it closes', async () => {
+  const a = attach();
+  assert.equal(await a.ipcMain.invoke(STRIP_CHANNELS.POPUP, a.event, { menu: 'Edit', x: 50.2, y: 34 }), true);
+  assert.equal(a.popups.length, 1);
+  assert.deepEqual([a.popups[0].window, a.popups[0].x, a.popups[0].y], [a.window, 50, 34]);
+  assert.equal(await a.ipcMain.invoke(STRIP_CHANNELS.POPUP, a.event, { menu: 'Tools', x: 1, y: 1 }), false);
+  const none = attach({ onMenu: () => null, Menu: { getApplicationMenu: () => null } });
+  assert.equal(await none.ipcMain.invoke(STRIP_CHANNELS.POPUP, none.event, { menu: 'File', x: 1, y: 1 }), false);
+  const broken = attach({ onMenu: () => ({ popup() { throw new Error('x'); } }) });
+  assert.equal(await broken.ipcMain.invoke(STRIP_CHANNELS.POPUP, broken.event, { menu: 'File', x: 1, y: 1 }), false);
+});
+
+test('Alt, F10 and Alt+letter in either view ask the page to open a menu', () => {
+  const a = attach();
+  const press = (contents, input) => { const e = { prevented: false, preventDefault() { this.prevented = true; } }; contents.emit('before-input-event', e, input); return e.prevented; };
+  press(a.dashboard.webContents, { type: 'keyDown', key: 'Alt' });
+  assert.equal(press(a.dashboard.webContents, { type: 'keyUp', key: 'Alt' }), true);
+  assert.equal(press(a.strip, { type: 'keyDown', key: 'F10' }), true);
+  assert.equal(press(a.strip, { type: 'keyDown', key: 'h', alt: true, code: 'KeyH' }), true);
+  assert.equal(press(a.strip, { type: 'keyDown', key: 'x' }), false);
+  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.OPEN), ['File', 'File', 'Help']);
+  assert.equal(a.chrome.openMenu('Tools'), false);
+});
+
+test('dispose removes the strip, its channels and its listeners', () => {
+  const a = attach();
+  a.chrome.dispose();
+  a.chrome.dispose();
+  assert.equal(a.ipcMain.handlers.size, 0);
+  for (const channel of [STRIP_CHANNELS.MINIMIZE, STRIP_CHANNELS.TOGGLE_MAXIMIZE, STRIP_CHANNELS.CLOSE]) assert.equal(a.ipcMain.listenerCount(channel), 0);
+  assert.equal(a.window.listenerCount('resize'), 0);
+  assert.equal(a.dashboard.webContents.listenerCount('before-input-event'), 0);
+  assert.deepEqual(a.window.children, []);
+  assert.equal(a.strip.destroyed, true);
+  assert.deepEqual(a.chrome.contentOffset(), { x: 0, y: 0 });
+  // A new strip registers cleanly on the same ipcMain.
+  attachTitleStrip({ window: a.window, dashboard: a.dashboard, WebContentsView: FakeView, ipcMain: a.ipcMain, platform: 'win32' }).dispose();
+});

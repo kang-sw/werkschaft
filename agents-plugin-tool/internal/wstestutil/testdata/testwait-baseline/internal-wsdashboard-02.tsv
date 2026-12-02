@@ -1,0 +1,6 @@
+# path	function	call	occurrence	category	owner	rationale
+internal/wsdashboard/terminal_routes_test.go	termWait	time.Sleep(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
+internal/wsdashboard/tier_routing_browser_test.go	TestTierRoutingUIBrowser	time.Sleep(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
+internal/wsdashboard/voice_routes_test.go	TestVoiceTranscribeGroqOpenRouterAndLocalEndpoint	time.After(500 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
+internal/wsdashboard/workspaces_test.go	TestWorkspaceStoreAddBatchUndoKeepsConcurrentChanges	time.After(200 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
+internal/wsdashboard/worktrees_test.go	settleWalks	time.Sleep(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

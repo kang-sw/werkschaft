@@ -747,6 +747,8 @@ def install_local_devenv_runtime(plugin_dir: Path, runtime_dir: Path, binary: Pa
     tool_dir = local_contract["tool_dir"]
     candidates = [
         tool_dir / "dist" / asset,
+        source_root / "agents-plugin-wsflow" / ".runtime" / platform_name / binary.name,
+        # Retained dev caches from a pinned ws checkout remain usable.
         source_root / "agents-plugin" / ".runtime" / platform_name / binary.name,
     ]
     for candidate in candidates:
