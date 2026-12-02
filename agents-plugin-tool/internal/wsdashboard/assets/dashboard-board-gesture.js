@@ -257,7 +257,7 @@ function flush() {
       var own = isEcho(top);
       forgetEcho();
       if (own) { flags &= ~SCROLLED; sampledTop = lastTop = top; } else { adoptTop(top); mode = GESTURING; idleUnlessHeld(); }
-    } else if (scrollEnded && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (a landed glide's) is no motion
+    } else if (scrollEnded && mode !== GESTURING && Math.abs(top - lastTop) <= 1) flags &= ~SCROLLED; // a still scrollend (a landed glide's) is no motion
     else adoptTop(top);
     // Without a scroll event, the native rounding of our fractional write is no motion.
   } else if (Math.abs(top - lastTop) > 1) { flags |= SCROLLED; adoptTop(top); }

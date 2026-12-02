@@ -247,7 +247,7 @@ test('a glide whose key target moves under late layout retargets smoothly instea
   const still = ctx.vpComputeFrame(m, input({ flags: SCROLLED, top: 900 }));
   assert.equal(still.write, false, 'an unchanged target lets the glide run');
   const moved = ctx.vpComputeFrame(m, input({ flags: SIZES, top: 900, pending: new Map([['k3', { height: 700, gen: 1 }]]) }));
-  assert.equal(moved.write, true); assert.equal(moved.behavior, 'smooth', 'retarget glides, never snaps');
+  assert.equal(moved.write, true); assert.equal(moved.behavior, 'smooth', 'retarget glides, never snaps'); assert.equal(moved.armJump, true, 'retarget restarts the safety timer');
   assert.equal(moved.top, first.top + 400); assert.equal(jump.targetTop, moved.top); assert.equal(moved.clearJump, false);
 });
 

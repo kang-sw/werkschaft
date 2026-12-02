@@ -112,6 +112,7 @@
     var col = $("bcol"), from = col.scrollTop;
     if (smooth && off == null) off = vpTop(n) - BoardViewportDOM.origin(col);
     var ok = BoardScroll.jump(t, { behavior: smooth ? "smooth" : "instant", force: true });
-    BoardViewport.pin(n, smooth ? off + from - Math.max(0, t) : undefined);
+    var maxTop = Math.max(0, (col.scrollHeight || 0) - (col.clientHeight || 0));
+    BoardViewport.pin(n, smooth ? off + from - Math.min(maxTop, Math.max(0, t)) : undefined);
     return ok || true;
   }
