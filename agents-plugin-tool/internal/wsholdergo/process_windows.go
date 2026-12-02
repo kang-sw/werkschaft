@@ -39,7 +39,7 @@ func (nativeStarter) Start(ctx context.Context, spec SpawnSpec) (Process, error)
 	if err != nil {
 		return nil, err
 	}
-	p := &windowsProcess{spec: spec, exe: exe, pty: spec.Mode == "pty"}
+	p := &windowsProcess{spec: spec, exe: exe, pty: spec.Mode == modePTY}
 	if err = ownSuspended(p); err != nil {
 		return nil, err
 	}
@@ -165,10 +165,10 @@ func (p *windowsProcess) Abort() {
 	p.closeHandles()
 }
 func (p *windowsProcess) closeHandles() {
+	p.FinishOutput()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.closed = true
-	p.closeConsoleLocked()
 	for _, f := range []*os.File{p.in, p.out, p.errout} {
 		if f != nil {
 			f.Close()
@@ -217,9 +217,6 @@ func (p *windowsProcess) SignalTree(name string) error {
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil
-	}
-	if p.pty && name == "INT" {
-		return writeFull(p.in, []byte{3})
 	}
 	if err := validateSignal(name); err != nil {
 		return err
@@ -327,19 +324,27 @@ func (p *windowsProcess) Resize(rows, cols int) error {
 	}
 	return windows.ResizePseudoConsole(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
-func (p *windowsProcess) closeConsoleLocked() {
-	if p.console != 0 {
-		windows.ClosePseudoConsole(p.console)
-		p.console = 0
-	}
-}
 func (p *windowsProcess) FinishOutput() {
 	if !p.pty {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	console := p.console
+	p.console = 0
+	p.mu.Unlock()
 	// Readers are still running: older ConPTY versions can block closure until
-	// their final output is consumed. EOF arrives only after this call.
-	p.closeConsoleLocked()
+	// their final output is consumed. Resize holds mu while using the handle;
+	// after this swap no new resize can acquire it. KILL remains independent.
+	if console != 0 {
+		windows.ClosePseudoConsole(console)
+	}
+}
+
+func terminalEOF() []byte { return []byte{26, 13} }
+
+func signalInput(pty bool, name string) ([]byte, error) {
+	if pty && name == "INT" {
+		return []byte{3}, nil
+	}
+	return nil, validateSignal(name)
 }

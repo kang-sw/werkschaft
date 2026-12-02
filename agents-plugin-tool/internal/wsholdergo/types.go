@@ -33,13 +33,25 @@ type Endpoint struct {
 	Token           string `json:"-"`
 }
 
-func holderKind(kind ...string) string {
-	if len(kind) == 0 || kind[0] == "" {
-		return "core"
+type holderType string
+
+const (
+	holderCore holderType = "core"
+	holderPTY  holderType = "pty"
+	modePTY               = "pty"
+)
+
+func holderKind(kind string) holderType {
+	if kind == "" {
+		return holderCore
 	}
-	return kind[0]
+	return holderType(kind)
 }
-func validKind(kind string) bool { return kind == "core" || kind == "pty" }
+func (k holderType) isPTY() bool { return k == holderPTY }
+func validKind(kind string) bool {
+	k := holderType(kind)
+	return k == holderCore || k == holderPTY
+}
 
 func validHex(s string, n int) bool {
 	if len(s) != n {

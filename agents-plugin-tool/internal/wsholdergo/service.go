@@ -70,7 +70,7 @@ func ServeCoreHolder(ctx context.Context, o ServeOptions) error {
 
 // ServeHolder owns one independently locked kind and generation.
 func ServeHolder(ctx context.Context, o ServeOptions) error {
-	o.Kind = holderKind(o.Kind)
+	o.Kind = string(holderKind(o.Kind))
 	if !validKind(o.Kind) {
 		return bad("unsupported holder kind")
 	}
@@ -80,7 +80,7 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if _, err := o.Limits.normalized(); err != nil {
 		return err
 	}
-	dir, err := discoveryDir(o.CacheDir, o.Kind)
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	gen := o.Executable.Generation(o.Kind)
+	gen := o.Executable.generation(holderKind(o.Kind))
 	var start *heldLock
 	replacement := o.Bootstrap != nil && o.Bootstrap.ExpectedHash != "" && o.Bootstrap.ExpectedHash != o.Executable.Hash
 	if o.Bootstrap == nil || replacement {

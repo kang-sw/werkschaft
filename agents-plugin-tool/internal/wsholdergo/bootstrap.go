@@ -51,10 +51,10 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	}
 	// The CLI takes a cache ROOT, not its holders-go child directory.
 	root := filepath.Dir(dir)
-	if holderKind(o.Kind) == "pty" {
+	if holderKind(o.Kind).isPTY() {
 		root = filepath.Dir(root)
 	}
-	args := []string{"holder", "serve", "--kind=" + holderKind(o.Kind), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	args := []string{"holder", "serve", "--kind=" + string(holderKind(o.Kind)), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
 	newCommand := func() *exec.Cmd {
 		cmd := exec.Command(o.Executable.Path, args...)
 		// Caller-owned *os.File handles survive a failed Start: os/exec only
@@ -121,7 +121,7 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 // Only a missing generation record proves this failed startup is unpublished.
 // Invalid or unreadable records remain available for explicit recovery.
 func unpublishedCore(dir string, o EnsureOptions) bool {
-	_, err := readRecord(filepath.Join(dir, o.Executable.Generation(o.Kind)+".json"), o.Observe)
+	_, err := readRecord(filepath.Join(dir, o.Executable.generation(holderKind(o.Kind))+".json"), o.Observe)
 	return errors.Is(err, os.ErrNotExist)
 }
 

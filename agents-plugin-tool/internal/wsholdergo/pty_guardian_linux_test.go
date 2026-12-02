@@ -28,7 +28,7 @@ func runPTYGuardian(t *testing.T) bool {
 	}
 	return true
 }
-func reapPTYDescendant(t *testing.T, pid int) {
+func reapPTYDescendant(t *testing.T, pid int) func() {
 	t.Helper()
 	done := make(chan struct{})
 	go func() {
@@ -46,4 +46,5 @@ func reapPTYDescendant(t *testing.T, pid int) {
 		}
 		wstestutil.WaitSignal(t, "PTY orphan reaped", done)
 	})
+	return func() { wstestutil.WaitSignal(t, "PTY descendant killed and reaped", done) }
 }

@@ -48,7 +48,9 @@ func (l *lineSplitter) flush() []outputPiece {
 func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 	defer reader.Close()
 	if c.pty {
-		buffer := make([]byte, 64<<10)
+		// Leave room for ringRecord's metadata allowance so a single read
+		// cannot immediately evict itself from a small child ring.
+		buffer := make([]byte, min(64<<10, max(1, int(c.ring.limit)-256)))
 		for {
 			n, err := reader.Read(buffer)
 			if n > 0 {

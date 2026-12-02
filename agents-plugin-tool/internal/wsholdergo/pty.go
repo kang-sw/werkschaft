@@ -9,7 +9,7 @@ func validateSize(rows, cols int) error {
 }
 
 func (s *Service) resize(conn *serverConn, id string, epoch uint64, rows, cols int) error {
-	if s.endpoint.Kind != "pty" {
+	if !holderKind(s.endpoint.Kind).isPTY() {
 		return refusal("unsupported_operation", "Core does not support resize")
 	}
 	if err := validateSize(rows, cols); err != nil {

@@ -310,7 +310,7 @@ func (c *serverConn) run() {
 	e := c.s.Endpoint()
 	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
 	features := []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "request_stop", "started_at", "stopped_at", "audit"}
-	if e.Kind == "pty" {
+	if holderKind(e.Kind).isPTY() {
 		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at"}
 	}
 	b, _ := encodeFrame(hello{Features: features, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash})

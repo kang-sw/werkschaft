@@ -29,7 +29,7 @@ func (nativeStarter) Start(ctx context.Context, spec SpawnSpec) (Process, error)
 	if err := prepareReaping(); err != nil {
 		return nil, err
 	}
-	if spec.Mode == "pty" {
+	if spec.Mode == modePTY {
 		return startPTY(ctx, spec)
 	}
 	exe, err := executableFor(spec)
@@ -136,7 +136,13 @@ func (p *unixProcess) Close() error {
 	p.mu.Unlock()
 	return nil
 }
-func platformSignal(string) error                    { return nil }
+func platformSignal(string) error { return nil }
+
+func terminalEOF() []byte { return []byte{4} }
+
+func signalInput(pty bool, name string) ([]byte, error) {
+	return nil, validateSignal(name)
+}
 func (p *unixProcess) CleanupReady() <-chan struct{} { return retryCleanupEvent() }
 func unixSignal(name string) syscall.Signal {
 	switch name {

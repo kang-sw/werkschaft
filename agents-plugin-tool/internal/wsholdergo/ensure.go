@@ -16,8 +16,11 @@ type ErrBinaryReplaced struct{ ExpectedHash, ObservedHash, ExpectedGeneration, O
 func (e *ErrBinaryReplaced) Error() string {
 	return fmt.Sprintf("holder binary replaced: expected %s, observed %s", e.ExpectedGeneration, e.ObservedGeneration)
 }
-func binaryReplacementError(expected, observed string, kind ...string) *ErrBinaryReplaced {
-	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).Generation(kind...), ObservedGeneration: (ExecutableIdentity{Hash: observed}).Generation(kind...)}
+func binaryReplacementError(expected, observed string) *ErrBinaryReplaced {
+	return binaryReplacementErrorForKind(expected, observed, holderCore)
+}
+func binaryReplacementErrorForKind(expected, observed string, kind holderType) *ErrBinaryReplaced {
+	return &ErrBinaryReplaced{ExpectedHash: expected, ObservedHash: observed, ExpectedGeneration: (ExecutableIdentity{Hash: expected}).generation(kind), ObservedGeneration: (ExecutableIdentity{Hash: observed}).generation(kind)}
 }
 
 type ErrHolderDraining struct {
@@ -65,14 +68,14 @@ func EnsureCoreHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 
 // EnsureHolder authenticates and owns exactly one kind and generation.
 func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
-	o.Kind = holderKind(o.Kind)
+	o.Kind = string(holderKind(o.Kind))
 	if !validKind(o.Kind) {
 		return nil, bad("unsupported holder kind")
 	}
 	if err := validateStartup(o.IdleGrace, o.UnconsumedGrace, o.StartupTimeout, o.Executable); err != nil {
 		return nil, err
 	}
-	dir, err := discoveryDir(o.CacheDir, o.Kind)
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +97,7 @@ func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	gen := o.Executable.Generation(o.Kind)
+	gen := o.Executable.generation(holderKind(o.Kind))
 	for {
 		start, err := acquireLock(ctx, filepath.Join(dir, gen+".start.lock"), true, o.Observe)
 		if err != nil {
@@ -115,9 +118,9 @@ func EnsureHolder(ctx context.Context, o EnsureOptions) (*Client, error) {
 	}
 }
 func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bool, error) {
-	gen := o.Executable.Generation(o.Kind)
+	gen := o.Executable.generation(holderKind(o.Kind))
 	r, readErr := readRecord(filepath.Join(dir, gen+".json"), o.Observe)
-	if readErr == nil && r.Kind != holderKind(o.Kind) {
+	if readErr == nil && holderKind(r.Kind) != holderKind(o.Kind) {
 		return nil, false, refusal("identity", "holder kind does not match namespace")
 	}
 	var attachErr error
@@ -193,7 +196,7 @@ func ensureLocked(ctx context.Context, dir string, o EnsureOptions) (*Client, bo
 	if err != nil {
 		return nil, false, err
 	}
-	if ready.Kind != holderKind(o.Kind) {
+	if holderKind(ready.Kind) != holderKind(o.Kind) {
 		return nil, false, refusal("identity", "bootstrap holder kind does not match request")
 	}
 	if ready.BinaryHash != o.Executable.Hash {
@@ -288,7 +291,7 @@ type Manager struct {
 }
 
 func NewManager(o EnsureOptions) (*Manager, error) {
-	o.Kind = holderKind(o.Kind)
+	o.Kind = string(holderKind(o.Kind))
 	if !validKind(o.Kind) {
 		return nil, bad("unsupported holder kind")
 	}

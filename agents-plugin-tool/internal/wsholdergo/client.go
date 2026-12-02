@@ -75,7 +75,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, refusal("identity", "holder hello does not match endpoint")
 	}
 	if h.BinaryHash != e.BinaryHash {
-		return nil, binaryReplacementError(e.BinaryHash, h.BinaryHash, e.Kind)
+		return nil, binaryReplacementErrorForKind(e.BinaryHash, h.BinaryHash, holderKind(e.Kind))
 	}
 	b, _ := encodeFrame(request{Op: "auth", RequestID: 1, Authorization: "Bearer " + e.Token, ProtocolVersion: ProtocolVersion})
 	if err = writeFull(conn, b); err != nil {
@@ -282,12 +282,12 @@ func (c *Client) Reserve(ctx context.Context) (string, error) {
 }
 func (c *Client) Spawn(ctx context.Context, spec SpawnSpec) (Status, error) {
 	// Local validation catches omitted env even before a socket write.
-	if spec.Mode == "pty" || c.endpoint.Kind == "pty" {
+	if spec.Mode == modePTY || holderKind(c.endpoint.Kind).isPTY() {
 		if err := c.requirePTY("pty_spawn"); err != nil {
 			return Status{}, err
 		}
 	}
-	if _, _, _, err := normalizeSpec(spec, c.endpoint.Kind); err != nil {
+	if _, _, _, err := normalizeSpecForKind(spec, holderKind(c.endpoint.Kind)); err != nil {
 		return Status{}, err
 	}
 	for feature, used := range map[string]bool{"ring_skip": spec.RingSkip != "", "ring_pulse": spec.RingPulse != "", "http2_capture": spec.HTTP2Capture != nil, "coalesce": spec.Coalesce} {
@@ -355,7 +355,7 @@ func (c *Client) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResul
 }
 
 func (c *Client) requirePTY(feature string) error {
-	if c.endpoint.Kind != "pty" || !c.Supports(feature) {
+	if !holderKind(c.endpoint.Kind).isPTY() || !c.Supports(feature) {
 		return refusal("unsupported_feature", "holder does not support PTY "+feature)
 	}
 	return nil

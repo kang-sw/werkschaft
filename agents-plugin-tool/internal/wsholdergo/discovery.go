@@ -37,7 +37,18 @@ func (o Observer) emit(category, operation string) {
 type ExecutableIdentity struct{ Path, Hash string }
 
 func (e ExecutableIdentity) Generation(kind ...string) string {
-	return holderKind(kind...) + "-v1-" + e.Hash
+	// Retain the exported no-argument Core call shape for existing clients.
+	if len(kind) > 1 {
+		panic("Generation accepts at most one holder kind")
+	}
+	k := holderCore
+	if len(kind) == 1 {
+		k = holderKind(kind[0])
+	}
+	return e.generation(k)
+}
+func (e ExecutableIdentity) generation(kind holderType) string {
+	return string(kind) + "-v1-" + e.Hash
 }
 func HashExecutable(path string, observe Observer) (ExecutableIdentity, error) {
 	path, err := filepath.Abs(path)
@@ -151,9 +162,9 @@ type Discovered struct {
 	Err                      error
 }
 
-func discoveryDir(root string, kind ...string) (string, error) {
-	k := holderKind(kind...)
-	if !validKind(k) {
+func discoveryDir(root string) (string, error) { return discoveryDirForKind(root, holderCore) }
+func discoveryDirForKind(root string, k holderType) (string, error) {
+	if !validKind(string(k)) {
 		return "", bad("unsupported holder kind")
 	}
 	if root == "" {
@@ -168,7 +179,7 @@ func discoveryDir(root string, kind ...string) (string, error) {
 		return "", bad("cache directory must be absolute")
 	}
 	dir := filepath.Join(filepath.Clean(root), "holders-go")
-	if k == "pty" {
+	if k.isPTY() {
 		dir = filepath.Join(dir, "pty")
 	}
 	return dir, nil
@@ -210,7 +221,7 @@ func readRecord(path string, observe Observer) (Record, error) {
 // authentication, unknown formats and uncertain OS identities are preserved.
 // Manager retains this result in memory; recovery is explicit, not a heartbeat.
 func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
-	dir, err := discoveryDir(o.CacheDir, o.Kind)
+	dir, err := discoveryDirForKind(o.CacheDir, holderKind(o.Kind))
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +242,7 @@ func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
 			continue
 		}
 		r, err := readRecord(filepath.Join(dir, f.Name()), o.Observe)
-		if err == nil && r.Kind != holderKind(o.Kind) {
+		if err == nil && holderKind(r.Kind) != holderKind(o.Kind) {
 			err = refusal("unsupported_record", "holder record is outside its kind namespace")
 		}
 		e := Discovered{Name: f.Name(), Record: r, Supported: err == nil, Err: err}

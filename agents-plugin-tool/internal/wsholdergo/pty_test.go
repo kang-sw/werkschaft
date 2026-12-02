@@ -24,6 +24,7 @@ func ptyEndpoint() Endpoint { e := endpoint(); e.Kind = "pty"; return e }
 func ptySpec(t *testing.T, id, kind, mode string) SpawnSpec {
 	t.Helper()
 	s := nativeSpec(t, id, kind, "unused")
+	s.Env = ptyFixtureEnvironment()
 	s.Argv = []string{s.Argv[0], "-test.run=^TestPTYNativeChild$", "--", "--pty-child", mode}
 	s.Mode, s.Rows, s.Cols = "pty", 31, 97
 	return s
@@ -44,7 +45,6 @@ func TestPTYNativeChild(t *testing.T) {
 		os.Exit(0)
 	}
 	if mode == "interrupt" {
-		ptyEnableInterrupt(t)
 		interrupts := make(chan os.Signal, 1)
 		signal.Notify(interrupts, os.Interrupt)
 		fmt.Fprint(os.Stdout, "INT-ready")
@@ -65,13 +65,15 @@ func TestPTYNativeChild(t *testing.T) {
 	if mode == "descendant" {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
+			fmt.Fprintf(os.Stdout, "descendant-listen-error:%v", err)
 			os.Exit(4)
 		}
 		exe, _ := os.Executable()
 		cmd := exec.Command(exe, "-test.run=^TestPTYNativeChild$", "--", "--pty-child", "descendant-wait")
 		cmd.Env = append(os.Environ(), "PTY_DESCENDANT_READY="+ln.Addr().String())
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if cmd.Start() != nil {
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintf(os.Stdout, "descendant-start-error:%v", err)
 			os.Exit(5)
 		}
 		conn, err := ln.Accept()
@@ -81,8 +83,18 @@ func TestPTYNativeChild(t *testing.T) {
 		conn.Close()
 		ln.Close()
 		fmt.Fprintf(os.Stdout, "descendant:%d\n", cmd.Process.Pid)
-		// Wait until the viewer has observed the PID before the root exits.
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		// Terminal stdin belongs to the descendant. A second, independent
+		// socket releases the root only after the viewer has observed its PID.
+		release, err := net.Dial("tcp4", os.Getenv("PTY_ROOT_RELEASE"))
+		if err != nil {
+			os.Exit(9)
+		}
+		var gate [1]byte
+		if _, err = io.ReadFull(release, gate[:]); err != nil {
+			os.Exit(10)
+		}
+		release.Close()
+		fmt.Fprint(os.Stdout, "root-final")
 		os.Exit(0)
 	}
 	if mode == "emit" {
@@ -255,7 +267,7 @@ func TestPTYProtocolValidationAndCapabilities(t *testing.T) {
 	for _, mutate := range []func(*SpawnSpec){func(s *SpawnSpec) { s.Kind = "exec" }, func(s *SpawnSpec) { s.Mode = "pipe" }, func(s *SpawnSpec) { s.Rows = -1 }, func(s *SpawnSpec) { s.Cols = 32768 }, func(s *SpawnSpec) { s.Coalesce = true }, func(s *SpawnSpec) { s.Env = nil }} {
 		badSpec := spec
 		mutate(&badSpec)
-		if _, _, _, err := normalizeSpec(badSpec, "pty"); err == nil {
+		if _, _, _, err := normalizeSpecForKind(badSpec, holderPTY); err == nil {
 			t.Fatal("invalid PTY accepted")
 		}
 		if err := c.call(testContext(t), request{Op: "spawn", Spec: &badSpec}, nil, true); err == nil {
@@ -404,7 +416,7 @@ func cleanupPTY(t *testing.T, root string) {
 			t.Error(err)
 		}
 	}
-	dir, _ := discoveryDir(root, "pty")
+	dir, _ := discoveryDirForKind(root, holderPTY)
 	for _, e := range entries {
 		if !e.Authenticated {
 			continue
@@ -544,7 +556,7 @@ func TestPTYEnsureRacesDiscoveryAndCoreSurvival(t *testing.T) {
 		}
 	}
 	// Unknown future records remain byte-identical; Core never scans the subtree.
-	dir, _ := discoveryDir(root, "pty")
+	dir, _ := discoveryDirForKind(root, holderPTY)
 	unknown := filepath.Join(dir, "future.json")
 	raw := []byte(`{"schema":99,"kind":"future"}`)
 	if err = os.WriteFile(unknown, raw, 0600); err != nil {
@@ -608,35 +620,31 @@ func TestPTYIdleSpawnAdmission(t *testing.T) {
 func TestPTYGenerationsAndNamespaceOwnership(t *testing.T) {
 	root := t.TempDir()
 	ctx := integrationContext(t)
-	var endpoints []Endpoint
-	for _, hash := range []string{strings.Repeat("4", 64), strings.Repeat("5", 64)} {
-		ready, ended := make(chan Endpoint, 1), make(chan error, 1)
-		exe, _ := os.Executable()
-		go func(hash string) {
-			ended <- ServeHolder(context.Background(), ServeOptions{Kind: "pty", CacheDir: root, Executable: ExecutableIdentity{Path: exe, Hash: hash}, Hooks: Hooks{Ready: func(_ context.Context, e Endpoint) error { ready <- e; return nil }}})
-		}(hash)
-		var e Endpoint
-		select {
-		case e = <-ready:
-		case err := <-ended:
-			t.Fatal(err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-		t.Cleanup(func() {
-			cleanupPTY(t, root)
-			select {
-			case err := <-ended:
-				if err != nil {
-					t.Error(err)
-				}
-			case <-ctx.Done():
-				t.Error("generation did not retire")
-			}
-		})
-		endpoints = append(endpoints, e)
+	first := holderBinary(t)
+	bin := filepath.Join(t.TempDir(), "ws-mcp-second")
+	if runtimeWindows() {
+		bin += ".exe"
 	}
-	c1, err := Dial(ctx, endpoints[0])
+	args := []string{"build", "-ldflags=-X main.sourceCommit=pty-second-build", "-o", bin}
+	if holderIntegrationRace {
+		args = append(args, "-race")
+	}
+	args = append(args, "./cmd/ws-mcp")
+	build := exec.CommandContext(integrationContext(t), "go", args...)
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("second executable: %v\n%s", err, out)
+	}
+	second, err := HashExecutable(bin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Hash == second.Hash {
+		t.Fatal("distinct executable builds have identical hashes")
+	}
+	t.Logf("real executable generations: %s %s", first.Hash, second.Hash)
+	t.Cleanup(func() { cleanupPTY(t, root) })
+	c1, err := EnsureHolder(ctx, EnsureOptions{Kind: "pty", CacheDir: root, Executable: first})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +652,7 @@ func TestPTYGenerationsAndNamespaceOwnership(t *testing.T) {
 	l1 := collect(t, c1)
 	one := ptySpawn(t, c1, "terminal", "interactive")
 	waitPTYText(t, l1, one.ChildID, "prompt>")
-	c2, err := Dial(ctx, endpoints[1])
+	c2, err := EnsureHolder(ctx, EnsureOptions{Kind: "pty", CacheDir: root, Executable: second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,6 +663,10 @@ func TestPTYGenerationsAndNamespaceOwnership(t *testing.T) {
 	if got, err := c1.Status(ctx, one.ChildID); err != nil || got.State != "running" || got.PID != one.PID {
 		t.Fatalf("older child=%+v %v", got, err)
 	}
+	if _, err := c1.Stdin(ctx, one.ChildID, one.AttachmentEpoch, ptyLine("old-still-alive"), false); err != nil {
+		t.Fatal(err)
+	}
+	waitPTYText(t, l1, one.ChildID, "ECHO[old-still-alive]")
 	records, err := Discover(ctx, DiscoveryOptions{Kind: "pty", CacheDir: root})
 	if err != nil || len(records) != 2 {
 		t.Fatalf("coexisting records=%+v %v", records, err)
@@ -663,7 +675,7 @@ func TestPTYGenerationsAndNamespaceOwnership(t *testing.T) {
 	if err != nil || len(coreRecords) != 0 {
 		t.Fatal("Core saw PTY subtree", err)
 	}
-	dir, _ := discoveryDir(root, "pty")
+	dir, _ := discoveryDirForKind(root, holderPTY)
 	core := recordFixture(t)
 	raw := mustJSON(t, core)
 	path := filepath.Join(dir, core.Generation()+".json")
@@ -689,8 +701,13 @@ func TestPTYGenerationsAndNamespaceOwnership(t *testing.T) {
 }
 
 func TestPTYNativeInterruptAndJoinedWorkers(t *testing.T) {
-	s := testService(t, Options{Endpoint: ptyEndpoint()})
-	c := testClient(t, s)
+	root := t.TempDir()
+	t.Cleanup(func() { cleanupPTY(t, root) })
+	c, err := EnsureHolder(integrationContext(t), EnsureOptions{Kind: "pty", CacheDir: root, Executable: holderBinary(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
 	log := collect(t, c)
 	v := ptySpawn(t, c, "terminal", "interrupt")
 	waitPTYText(t, log, v.ChildID, "INT-ready")
@@ -700,5 +717,8 @@ func TestPTYNativeInterruptAndJoinedWorkers(t *testing.T) {
 	events := log.waitExit(t, v.ChildID)
 	if !strings.Contains(ptyText(events), "INT-caught") {
 		t.Fatalf("Ctrl+C was not delivered: %q", ptyText(events))
+	}
+	if err := c.Signal(nativeContext(t), v.ChildID, v.AttachmentEpoch, "INT"); err != nil {
+		t.Fatalf("signal after exit must remain idempotent: %v", err)
 	}
 }
