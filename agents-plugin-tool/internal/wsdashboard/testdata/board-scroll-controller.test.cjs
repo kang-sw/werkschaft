@@ -162,10 +162,15 @@ for (const scrollend of [false, true]) {
 
 test('ordinary native handlers have zero reads; scroll frame samples top once, measures no card height', () => {
   const w = world(30), { ctx: c, bcol, nodes } = w;
-  c.WsBoardAnchor.select(nodes[10], { smooth: false }); c.BoardViewport.endPin(); w.flushRaf();
+  c.WsBoardAnchor.select(nodes[10], { smooth: false }); w.flushRaf();
+  // The center anchor's re-pick reads client rects of a clean layout (the fixture derives them
+  // from offsetHeight and scrollTop, so they are fixed here); it never measures a card height.
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect(); node.getBoundingClientRect = () => rect;
+    Object.defineProperty(node, 'offsetHeight', { get() { assert.fail('scroll frame measured a card height'); } });
+  }
   let reads = 0, value = bcol.scrollTop;
   Object.defineProperty(bcol, 'scrollTop', { get() { reads++; return value; }, set(v) { value = v; } });
-  for (const node of nodes) Object.defineProperty(node, 'offsetHeight', { get() { assert.fail('scroll frame measured a card height'); } });
   w.fire('wheel', { deltaY: 20, deltaX: 0 }); w.fire('scroll');
   assert.equal(reads, 0); w.flushRaf(); assert.equal(reads, 1);
 });

@@ -22,12 +22,26 @@ function shipped(dir, file, name) {
   return source.slice(start, end + 4);
 }
 
-function fixtureHtml(count) {
+// A log row of topic i: entry e<i*100+r>, as the server renders a timeline row.
+const logRow = (i, r) => `<div class="timeline-row" data-row="${i}-${r}" data-from="${r}" data-to="${r}"><div class="wb-entry" id="e${i * 100 + r}" data-entry="e${i * 100 + r}" style="height:48px">Log ${i}.${r}</div></div>`;
+const span = (a, b, f) => Array.from({ length: b - a + 1 }, (_, k) => f(a + k)).join('');
+// A history whose rows [from, to] are live; earlier rows wait in the gap's template.
+function historyHtml(i, from = 5, to = 9) {
+  const gap = from > 1 ? `<div class="history-gap" data-count="${from - 1}" data-from="1" data-to="${from - 1}"><span class="gap-label">${from - 1}</span><span class="gap-sep"></span><span class="gap-range">1&#8211;${from - 1}</span><button data-load="up" hidden>Up</button><button data-load="down">Down</button><template data-history-gap>${span(1, from - 1, r => logRow(i, r))}</template></div>` : '';
+  return `<div class="wb-history" data-history="topic-${i}"><div class="history-live">${gap}${span(from, to, r => logRow(i, r))}</div></div>`;
+}
+function topicHtml(i, opts = {}) {
+  if ((opts.stubs || []).includes(i) && !opts.full) return `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="r${i}" data-wb-stub data-wb-virtual><div class="tophead"><div class="tbar"><span class="tname">Topic ${i}</span></div></div></section>`;
+  const history = (opts.history || []).includes(i) ? historyHtml(i, opts.from, opts.to) : '';
+  return `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="${opts.th || 'r' + i}">
+      <div class="tophead"><div class="tbar"><span class="tname">Topic ${i}</span></div></div>
+      <div class="tbody"><div class="before"><div class="spacer" style="height:100px"></div></div><div id="read-${i}" data-entry="e${i}" class="reading-line">Reading ${i}</div>${history}<div id="after-${i}" class="after" style="height:300px"></div></div></section>`;
+}
+
+function fixtureHtml(count, opts = {}) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
     .map(f => read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
-  const topics = Array.from({ length: count }, (_, i) => `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="r${i}">
-      <div class="tophead"><div class="tbar"><span class="tname">Topic ${i}</span></div></div>
-      <div class="tbody"><div class="before"><div class="spacer" style="height:100px"></div></div><div id="read-${i}" data-entry="e${i}" class="reading-line">Reading ${i}</div><div class="after" style="height:300px"></div></div></section>`).join('\n');
+  const topics = Array.from({ length: count }, (_, i) => topicHtml(i, opts)).join('\n');
   return `<!doctype html><html data-mode="live" data-theme="light"><head><meta charset="utf-8"><style>
 ${css}
 html, body { height: 100%; margin: 0; overflow: hidden; background: var(--wb-bg); color: var(--wb-fg); }
@@ -40,7 +54,17 @@ section.topic { background: var(--wb-card); border-radius: var(--wb-radius); mar
 <div id="bcol" class="bcol"><div id="r-board" class="r-board" data-region="board">${topics}</div></div></main></div></div></body></html>`;
 }
 
-function bootstrap() {
+// opts.history ships the real auto-fold (arm/collapse/refold and the gap
+// helpers it calls) instead of the inert adapters.
+function historySource(on) {
+  if (!on) return `var gaps = function () { return []; }, arm = function () {};`;
+  return `function gaps(root) { return Array.from(root.querySelectorAll('.history-gap')); }
+    ${['payload', 'refresh', 'shell'].map(n => shipped(WSW, 'stream.js', n)).join('\n')}
+  var loadedRows = new WeakSet(), FOLD_RETRY_MS = 250;
+    ${['arm', 'collapse', 'refold'].map(n => shipped(WSW, 'stream-navigation.js', n)).join('\n')}`;
+}
+
+function bootstrap(opts = {}) {
   const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .map(f => read(WSD, f)).join('');
   return `(function () {
@@ -61,10 +85,11 @@ function bootstrap() {
     ${read(WSW, 'stream-view.js')}
     var board = region('board');
     var kit = viewKit(window);
-    var histories = function () { return q('.wb-history'); }, gaps = function () { return []; };
+    var histories = function () { return q('.wb-history'); };
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var resume = function () {}, bandBoard = function () {};
-    var fill = function () {}, progressBatch = function () {}, arm = function () {};
+    var fill = function () {}, progressBatch = function () {};
+    ${historySource(opts.history)}
     ${shipped(WSW, 'stream-navigation.js', 'init')}
     var keeps = 0, keep = kit.keep;
     kit.keep = function (n, opt) {
@@ -117,14 +142,14 @@ function bootstrap() {
       drag: function () { dg = {on:true, edge:1, scr:$('bcol')}; autoScroll(); dg=null; }
     };
 
-    ${boundarySource()}
+    ${boundarySource(opts)}
   })();`;
 }
 
 
 // Application adapters supply unrelated services; update/morph/history/height/layout
 // code below is loaded verbatim from the shipping classic-script fragments.
-function boundarySource() {
+function boundarySource(opts = {}) {
   return `
     ${shipped(WSD,'dashboard.js','boardRead')}
     function sessionRaf(fn){return requestAnimationFrame(fn);}
@@ -148,6 +173,7 @@ function boundarySource() {
       }
     };
     ${read(WSD,'dashboard-board-staging.js')}
+    ${opts.stubs ? read(WSD,'dashboard-board-stub.js') : ''}
     ${read(WSD,'dashboard-frames.js')}
     boardBoxes=function(){return [region('board')];};
     kit.keep=keep;
@@ -175,6 +201,8 @@ function boundarySource() {
     anchorSettle=function(){var out=originalSettle.apply(null,arguments);observe();return out;};
     window.__fixture={
       kit:kit,
+      // An owner load admitted n (history mode): the fold may return it.
+      admitRow:function(n){loadedRows.add(n);},
       reset:function(){
         var fresh=boardInputFragment(boardLatest.html);
         cleanups.splice(0).forEach(function(f){f();});resets.forEach(function(f){f();});
@@ -188,9 +216,15 @@ function boundarySource() {
       keep:function(n,opt){return kit.keep(n,opt);},
       flush:function(){wsLayoutFlush();},
       pad:function(){return anchorRailInset($('bcol'))+anchorSized.padTop;},
+      line:function(){var col=$('bcol'),b=anchorBand(col,col.getBoundingClientRect());return b.top+Math.max(0,b.bot-b.top)/2;},
+      // Lands n centered on the line, as an item navigation does.
+      toLine:function(n){
+        var col=$('bcol'),r=n.getBoundingClientRect(),c=col.getBoundingClientRect();
+        return window.WsBoardAnchor.land(n,col.scrollTop+r.top+r.height/2-this.line(),false,r.top-c.top);
+      },
       ro:function(entries){BoardViewport.recordCardSizes(entries,BoardViewport.generation());},
       observe:observe,
-      capture:function(){return boardReadingCapture($('bcol'),$('bcol').scrollTop);},
+      capture:function(){return boardReadingCapture($('bcol'));},
       suspend:function(){shHidden=true;BoardScroll.suspend();},
       reveal:function(){shHidden=false;window.WsBoardAnchor.reveal();},
       frame:function(topic,key,kind){
@@ -211,13 +245,24 @@ const frames = (page, n = 4) => page.evaluate(count => new Promise(resolve => {
   requestAnimationFrame(tick);
 }), n);
 
-async function open(viewport, count = 30) {
+async function open(viewport, count = 30, opts = {}) {
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error' && /ResizeObserver/.test(m.text()))errors.push(m.text());});
-  await page.setContent(fixtureHtml(count),{waitUntil:'load'});
+  await page.setContent(fixtureHtml(count, opts),{waitUntil:'load'});
+  // opts.stubs: /board/topics answers with each stub's full section once the
+  // test calls window.__stubOpen().
+  if(opts.stubs) await page.evaluate(bodies=>{
+    const gate=new Promise(r=>{window.__stubOpen=r;});
+    window.__stubFetches=0;
+    window.fetch=url=>{
+      window.__stubFetches++;
+      const names=new URLSearchParams(String(url).split('?')[1]||'').getAll('name');
+      return gate.then(()=>({ok:true,json:()=>({topics:names.filter(n=>bodies[n]).map(n=>({name:n,hash:'r'+n.slice(6),html:bodies[n]}))})}));
+    };
+  },Object.fromEntries(opts.stubs.map(i=>['topic-'+i,topicHtml(i,{...opts,full:true})])));
   await page.evaluate(()=>{
     const nativeRAF=window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame=callback=>nativeRAF(stamp=>{window.__frameStamp=stamp;callback(stamp);});
@@ -235,7 +280,7 @@ async function open(viewport, count = 30) {
       }
     };
   });
-  await page.addScriptTag({content:bootstrap()});
+  await page.addScriptTag({content:bootstrap(opts)});
   await frames(page,8);
   if(errors.length){await browser.close();assert.deepEqual(errors,[],'shipping source bootstrap');}
   return {browser,page,errors};
@@ -247,28 +292,21 @@ async function landed(page,index=2,late=false) {
     window.__reading='#read-'+i;
   },index);
   await frames(page,8);
-  await page.evaluate(i=>{
-    const n=document.getElementById('read-'+i),col=document.getElementById('bcol'),offset=__fixture.pad()+2;
-    WsBoardAnchor.land(n,col.scrollTop+n.getBoundingClientRect().top-col.getBoundingClientRect().top-offset,false,offset);
-    window.__landedAt=performance.now();
-  },index);
+  await page.evaluate(i=>{__fixture.toLine(document.getElementById('read-'+i));window.__landedAt=performance.now();},index);
   await frames(page,4);
   await page.waitForFunction(()=>!WsBoardScroll.active());
   if(late) {
-    // Observe the actual landing-assistance deadline; this is acceptance of
-    // post-TTL behavior, not a substitute for an event establishing readiness.
-    await page.waitForFunction(()=>performance.now()-window.__landedAt>1550 && !WsBoardAnchor.pinning(),{},{timeout:5000});
+    // Long after the landing: the held anchor alone still carries the reading.
+    await page.waitForFunction(()=>performance.now()-window.__landedAt>1550,{},{timeout:5000});
     await page.waitForFunction(()=>WsBoardScroll.state()==='READING');
   }
 }
+// The reader looks at selector: it lands on the band's 50% line, so it (or the
+// innermost element of it there) is what the center anchor holds.
 async function reading(page,selector) {
-  await page.evaluate(selector=>{
-    window.__reading=selector;
-    const n=document.querySelector(selector),col=document.getElementById('bcol');
-    const h=window.__fixture.keep(n,{scroller:col,offset:n.getBoundingClientRect().top-col.getBoundingClientRect().top});
-    h.apply();
-  },selector);
+  await page.evaluate(selector=>{window.__reading=selector;__fixture.toLine(document.querySelector(selector));},selector);
   await frames(page,4);
+  assert.ok(await page.evaluate(selector=>{const c=__fixture.capture();return !!c&&document.querySelector(selector).contains(c.chain[0].node);},selector),selector+' is on the center line');
 }
 const position=(page,selector)=>page.locator(selector).evaluate(n=>n.getBoundingClientRect().top);
 const top=page=>page.locator('#bcol').evaluate(n=>n.scrollTop);
@@ -297,4 +335,4 @@ async function mermaid(page) {
   await page.addScriptTag({path:path.join(WSW,'mermaid/mermaid.min.js')});
   await page.addScriptTag({path:path.join(WSW,'mermaid-init.js')});
 }
-module.exports={open,frames,landed,reading,position,top,wheel,settled,integrity,mermaid};
+module.exports={open,frames,landed,reading,position,top,wheel,settled,integrity,mermaid,topicHtml,historyHtml,logRow};

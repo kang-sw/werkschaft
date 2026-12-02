@@ -8,18 +8,19 @@ function vpTop(e) { return e && e.getBoundingClientRect ? e.getBoundingClientRec
 function vpHas(e, a) { return !!(e && e.hasAttribute && e.hasAttribute(a)); }
 
 var { viewport: BoardViewport, scroll: BoardScroll } = (function () {
-const EPS = VP_RESIZE_EPS, IDLE_MS = 280, DEADMAN_MS = 2000, PIN_MS = 1500, ECHO_MS = 450;
+const EPS = VP_RESIZE_EPS, IDLE_MS = 280, DEADMAN_MS = 2000, ECHO_MS = 450;
 const { order: ORDER, sizes: SIZES, scroll: SCROLLED, viewport: VIEWPORT, nav: NAV, geometry: GEOMETRY } = VP_DIRTY;
-const READING = "READING", GESTURING = "GESTURING", JUMPING = "JUMPING", PINNED = "PINNED", IDLE = "IDLE";
+const READING = "READING", GESTURING = "GESTURING", JUMPING = "JUMPING", IDLE = "IDLE";
 const DETACHED = "DETACHED", MOUNTING = "MOUNTING", READY = "READY", SUSPENDED = "SUSPENDED", RESET = "RESET";
 
 var gen = 1, intent = 0, phase = DETACHED, isFree = false, mode = READING, col = null, listeners = [], model = null;
 var heightCache = new Map(), storedKey = null, nodes = [], nodeByKey = new Map(), keyByNode = new WeakMap();
 var mountStart = 0, mountEnd = -1, mounted = new Set(), visStart = 0, visEnd = -1;
-var selected = null, reading = null, txReading = null, lastInner = null, jump = null, pinner = null, pinObserver = null, keeper = null, landedKey = null, glideTail = null;
+// held: the center anchor, the one place every geometry change is measured against.
+var selected = null, reading = null, held = null, jump = null, landedKey = null, glideTail = null;
 var viewSizes = null, pending = new Map(), sampledTop = 0, lastTop = 0, maxHint = NaN, lastWhy = null;
-var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0;
-var frameId = 0, idleTimer = 0, deadman = 0, pinTimer = 0, dragPending = false, scrollEnded = false, needFresh = false;
+var echo = { top: NaN, raw: NaN, at: -Infinity }, cancelSmooth = false, dirty = 0, applying = false, depth = 0, epoch = 0;
+var frameId = 0, idleTimer = 0, deadman = 0, dragPending = false, scrollEnded = false, inFlush = false, remeasure = false, settling = false;
 var keysDown = new Set(), pointersIn = new Set(), pointersAll = new Set(), touching = false;
 
 const isNum = v => typeof v === "number" && isFinite(v);
@@ -29,12 +30,12 @@ const pageHidden = () => !!(typeof shHidden !== "undefined" && shHidden) || !!do
 const overview = () => vpHas(doc.documentElement, "data-overview");
 const getModel = () => model || (model = createBoardViewportModel());
 const navigating = () => mode === GESTURING || mode === JUMPING;
-const pinActive = () => !!(pinner && !pinner.done);
 const inputHeld = () => !!(keysDown.size || pointersIn.size || touching);
 const clearInput = () => { keysDown.clear(); pointersIn.clear(); pointersAll.clear(); touching = false; };
 const pointerId = e => e?.pointerId ?? "_";
 const keyOf = n => keyByNode.get(n) || anchorId(n);
-const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow");
+// A stub or a collapsed card shows a placeholder, never its height: the model keeps its last real one.
+const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-wb-virtual") || vpHas(n, "data-wb-stub");
 const originOf = () => BoardViewportDOM.origin(col);
 const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
 const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
@@ -44,11 +45,14 @@ const stopTimer = id => { if (id) clearTimeout(id); return 0; };
 const keyIndex = key => (key && getModel().indexByKey.has(key) ? model.indexByKey.get(key) : -1);
 const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes.indexOf(n); };
 const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; return i >= 0 ? i : Math.max(0, visStart); };
-const flushNow = () => { if (!depth) runFrame(); };
+// A frame never nests: inside one (or an open batch) the request waits for the batch's own frame.
+const flushNow = () => { if (!depth && !inFlush) runFrame(); };
+// A batch is synchronous: one still open at a navigation, user input or the
+// next animation frame leaked. It closes; its late commit is inert.
+const closeLeaked = () => { if (depth) { depth = 0; epoch++; remeasure = true; } };
+const navNow = () => { closeLeaked(); flushNow(); };
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
-// A navigation owns the place: an open keep (its handle may never finish) must not pull it back.
-const dropKeeper = () => { if (keeper) { keeper.done = true; keeper = null; } };
 const freeBoard = () => !!(region("board") && isFree);
 const remount = () => { phase = MOUNTING; mode = READING; };
 
@@ -56,7 +60,7 @@ function cancelFrame() {
   if (frameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
   frameId = 0;
 }
-function clearTimers() { cancelFrame(); idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); pinTimer = stopTimer(pinTimer); }
+function clearTimers() { cancelFrame(); idleTimer = stopTimer(idleTimer); deadman = stopTimer(deadman); }
 function listen(target, types, fn) {
   if (!target?.addEventListener) return; // a non-DOM host window has no event target
   for (var ev of types.split(" ")) { target.addEventListener(ev, fn, { passive: true }); listeners.push([target, ev, fn]); }
@@ -77,13 +81,7 @@ function writeTop(top, behavior, force, why, raw) {
   if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
 }
 function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
-function adoptTop(top) { sampledTop = lastTop = top; endPin(); if (mode !== GESTURING) txReading = null; }
-function endPin() {
-  pinTimer = stopTimer(pinTimer);
-  pinObserver?.disconnect(); pinObserver = null;
-  if (pinner) { pinner.done = true; pinner = null; }
-  if (mode === PINNED) mode = READING;
-}
+function adoptTop(top) { sampledTop = lastTop = top; }
 // Stores bind once the session URL is final (bind after reset), never before.
 // The shell-backed height table comes from the later session-view fragment.
 function bindStores() {
@@ -108,7 +106,6 @@ function armIdle() {
     idleTimer = 0;
     if (g !== gen || inputHeld()) return;
     mode = READING;
-    if (needFresh) schedule();
     freeFlushScrolledOutHeld();
     if (typeof CustomEvent === "function") doc.dispatchEvent(new CustomEvent("ws-board-scroll-idle"));
     try { if (window.parent !== window) window.parent.wsBoardScrollIdle?.(); } catch (e) { /* cross-origin parent */ }
@@ -122,8 +119,8 @@ function armDeadman() {
 }
 function cancelNavigation(byUser) {
   if (byUser && jump?.smooth) cancelSmooth = true;
-  jump = landedKey = glideTail = null; endPin(); dropKeeper();
-  if (mode === JUMPING || mode === PINNED) mode = byUser ? GESTURING : READING;
+  jump = landedKey = glideTail = null;
+  if (mode === JUMPING) mode = byUser ? GESTURING : READING;
 }
 function onInput(e) {
   if (!col || isDead(true)) return false;
@@ -139,10 +136,9 @@ function onInput(e) {
     if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
     armDeadman();
   }
-  intent++; anchorUserScroll++;
+  intent++; anchorUserScroll++; closeLeaked();
   var wasSmooth = !!jump?.smooth;
-  forgetEcho(); txReading = null;
-  if (reading) reading.saved = null;
+  forgetEcho();
   cancelNavigation(true);
   mode = GESTURING;
   if (wasSmooth) schedule();
@@ -205,13 +201,23 @@ function schedule() {
   if (frameId || isDead(true)) return;
   var g = gen;
   if (typeof requestAnimationFrame !== "function") { dragPending = false; runFrame(); return; }
-  frameId = requestAnimationFrame(() => { frameId = 0; dragPending = false; if (g === gen) runFrame(); });
+  frameId = requestAnimationFrame(() => {
+    frameId = 0; dragPending = false;
+    if (g !== gen) return;
+    closeLeaked(); runFrame();
+  });
 }
 function invalidate(flags, sync) {
   if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden() && !overview()) remount();
   if (isDead(true)) return;
   dirty |= flags || GEOMETRY;
-  if (sync && !depth) runFrame(); else schedule();
+  if (sync && !depth && !inFlush) runFrame(); else schedule();
+}
+// A ResizeObserver delivery lands after layout, before paint: the frame holds
+// the center anchor in it, and leaves mount changes to the next animation frame.
+function settle() {
+  if (depth || inFlush) { schedule(); return; }
+  settling = true; runFrame();
 }
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;
@@ -219,7 +225,7 @@ function recordCardSizes(entries, g) {
     var key = !skipsMeasure(e.target) && keyOf(e.target), h = key && (e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height);
     if (h > 0 && isFinite(h)) { pending.set(key, { height: h, gen: g }); dirty |= SIZES; }
   }
-  if (dirty & SIZES) schedule();
+  if (dirty & SIZES) settle();
 }
 // Native echo of our own (possibly clamped) write is not user motion.
 function isEcho(top) {
@@ -228,11 +234,29 @@ function isEcho(top) {
   return near(echo.top) || near(clampTop(echo.raw, maxHint));
 }
 
+// The center anchor: the innermost element on the band's 50% line, at its card's model Y.
+function pickHeld() {
+  var a = freeBoard() && boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
+  if (i < 0) return null;
+  a.cardY = model.cardY(i);
+  return a;
+}
+// Its shift since the last frame: its card's model move plus its own move inside the card.
+function measureHeld() {
+  var index = keyIndex(held.key), found = index >= 0 ? boardReadingResolve(held, col) : null;
+  if (index < 0) return null;
+  return { index, found, shift: found ? vpTop(found.node) - vpTop(found.card) - found.entry.rel : 0 };
+}
 function flush() {
   cancelFrame(); dragPending = false;
-  if (!col || isDead(true) || depth > 0) return;
+  if (!col || isDead(true) || depth > 0 || inFlush) return;
+  inFlush = true;
+  try { frame(); } finally { inFlush = settling = false; }
+  if (dirty) schedule();
+}
+function frame() {
   if (anchorTakeOrderChange()) dirty |= ORDER | GEOMETRY;
-  var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth, wasJump = jump;
+  var flags = dirty || GEOMETRY, hidden = pageHidden(), cancelWrite = cancelSmooth, wasJump = jump, fromRO = settling;
   dirty = 0; cancelSmooth = false;
 
   // 1. MEASURE
@@ -246,7 +270,7 @@ function flush() {
   }
   if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; }
   viewSizes = null;
-  var top = !board || bounded || isFree || (flags & SCROLLED) || jump || pinner || keeper ? col.scrollTop || 0 : sampledTop;
+  var top = !board || bounded || isFree || (flags & SCROLLED) || jump ? col.scrollTop || 0 : sampledTop;
   if (flags & SCROLLED) {
     if (jump?.smooth) {
       sampledTop = lastTop = top;
@@ -269,11 +293,9 @@ function flush() {
   }
   if (!board) {
     if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-    else if (pinActive() && mode !== GESTURING) pinner.apply();
     return;
   }
-  if (wasJump && !jump) dropKeeper();
-  var freeLayout = bounded || isFree, origin = freeLayout || keeper || pinner || txReading ? originOf() : 0;
+  var freeLayout = bounded || isFree, origin = freeLayout ? originOf() : 0;
   if (!sized.bar && freeLayout) sized.bar = vpElH(anchorToolbarFace());
   var inset = sized.bar > 0 ? sized.bar + 6 : sized.inset || 0;
   var layout = BoardViewportDOM.measureLayout(board, origin, sampledTop, m, flags, !nodes.length, hidden, freeLayout);
@@ -289,38 +311,24 @@ function flush() {
     m.setItems(keys, k => { var h = firstSizes.get(k); if (h) heightCache.set(k, h); return h || heightCache.get(k) || 0; });
   }
   m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
-  if (nextFree && isFree && !hidden && (reindex || txReading || keeper?.applied)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
-  // The reading this frame holds: a pin, a keep/update transaction, or the saved reading.
-  var keeping = !!(keeper?.applied && keeper.frozen), fix = null, fresh = false;
-  var source = keeping ? { saved: keeper.frozen.saved, origin: keeper.origin, why: "history", tx: true, drift: 0 }
-    : txReading ? { saved: txReading.saved, origin: txReading.origin, why: "geometry", tx: true, drift: sampledTop - txReading.scrollTop }
-    : reading?.saved && mode !== GESTURING && !(flags & SCROLLED) && (flags & (ORDER | SIZES)) ? { saved: reading.saved, origin: reading.origin, why: "geometry", drift: 0 } : null;
-  const makeFix = (card, node, offset, why, resolved) => {
-    var index = keyIndex(anchorId(card)), nodeTop = vpTop(node), cardTop = vpTop(card);
-    return index < 0 || nodeTop == null || cardTop == null ? null : { index, relative: nodeTop - cardTop, offset, why, resolved, alt: keeping ? nodeTop - origin - offset : 0 };
-  };
-  if (!jump && nextFree && !hidden) {
-    if (!keeping && !(flags & SCROLLED) && pinActive() && pinner.ref.isConnected && mode !== GESTURING) fix = makeFix(anchorOwner(pinner.ref), pinner.ref, pinner.offset, "geometry");
-    else if (source && isFree && (source.tx || !(flags & SCROLLED)) && (mode !== GESTURING || source.tx)) {
-      var resolved = boardReadingResolve(source.saved, col);
-      if (resolved?.card) fix = makeFix(resolved.card, resolved.node, resolved.offset - source.origin - source.drift, source.why, resolved);
-      else if (source.tx && list.length) { if (mode === GESTURING) needFresh = true; else fresh = true; }
-    }
-    if (needFresh && mode !== GESTURING && list.length) { fresh = true; needFresh = false; }
+  if (nextFree && isFree && !hidden && (reindex || remeasure)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
+  remeasure = false;
+  var live = nextFree && isFree && !hidden, hold = held && !jump && live ? measureHeld() : null;
+  // A node jump holds its node where the jump puts it: its live place inside its card.
+  if (jump?.node) {
+    var jc = nodeByKey.get(jump.key);
+    jump.relative = live && jc && jump.node.isConnected && jc.contains(jump.node) && !vpHas(jc, "data-wb-offwindow") ? vpTop(jump.node) - vpTop(jc) : NaN;
   }
-  var pinShift = !nextFree && !isFree && pinActive() && mode !== GESTURING ? pinner.delta() : 0;
-  txReading = null;
-  if (keeper) keeper.applied = false;
 
   // 2. COMPUTE
+  var settled = fromRO && !reindex;
   var frame = vpComputeFrame(m, {
-    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump, ended, fix, fresh,
-    gesturing: mode === GESTURING, deferred: needFresh, nextFree, isFree, mountStart, mountEnd, nodes: list, mounted
+    top: sampledTop, viewH, inset, pending, gen, heightCache, jump, ended, hold: hold && { index: hold.index, cardY: held.cardY, shift: hold.shift },
+    gesturing: mode === GESTURING, nextFree, isFree, mountStart, mountEnd, settled, nodes: list, mounted
   });
   // A landed key jump reads at its card, not the card above it, until a user scroll.
-  if (frame.clearJump && keyIndex(jump?.key) >= 0) { landedKey = jump.key; lastInner = null; } else if ((flags & SCROLLED) && !jump) landedKey = null;
+  if (frame.clearJump && keyIndex(jump?.key) >= 0) landedKey = jump.key; else if ((flags & SCROLLED) && !jump) landedKey = null;
   if (frame.clearJump) { dropJump(); if (mode === JUMPING) mode = READING; } else if (frame.armJump) { mode = JUMPING; armDeadman(); }
-  if (wasJump && !jump) { dropKeeper(); if (pinActive()) armPin(pinner); } // a keep opened before the landing holds a place it left
 
   // 3. APPLY
   var wasFree = isFree;
@@ -331,46 +339,38 @@ function flush() {
     else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
     if (frame.write && (frame.force || frame.behavior === "smooth" || Math.abs(frame.top - sampledTop) >= EPS)) writeTop(frame.top, frame.behavior, frame.force, frame.why);
     else if (cancelWrite) writeTop(sampledTop, "instant", true, "cancel");
-    else nudge(pinShift, "geometry");
     isFree = nextFree; mountStart = frame.mount.start; mountEnd = frame.mount.end; mounted = frame.mountedSet;
     visStart = frame.visible.start; visEnd = frame.visible.end; phase = viewH > 0 ? READY : MOUNTING;
-    if (!list.length || viewH <= 0) { endPin(); mode = IDLE; } else if (mode === IDLE) mode = READING;
+    if (!list.length || viewH <= 0) mode = IDLE; else if (mode === IDLE) mode = READING;
   } finally {
     anchorDiscardMutations(); // our own writes are not board mutations
     applying = false;
   }
-  if (wasFree && !isFree && pinActive()) schedule();
 
   // 4. PUBLISH
   top = frame.top;
-  const readingAt = (index, saved) => ({ key: keys[index], cardOffset: m.cardY(index) - top, saved, origin });
-  if (fresh && list[0]) { reading = readingAt(0, null); selected = keys[0]; anchorMark(list[0], true); }
-  else if (fix?.resolved) {
-    if (source.tx || !reading?.saved || reading.key !== keys[fix.index]) {
-      reading = readingAt(fix.index, boardReadingRebase(source.saved, fix.resolved, origin + fix.offset, fix.relative));
-      lastInner = fix.resolved.node;
-    }
-  } else if (reading?.saved && !(flags & SCROLLED) && !frame.clearJump && !jump && mode !== GESTURING) {
-    var index = keyIndex(reading.key);
-    if (index >= 0) reading.cardOffset = m.cardY(index) - top;
-  } else if (list[frame.topVisible]) {
-    var held = keyIndex(landedKey);
-    reading = readingAt(held >= frame.visible.start && held <= frame.visible.end ? held : frame.topVisible, null);
+  // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
+  if (jump || !(nextFree && isFree) || hidden) held = null;
+  else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld();
+  else { held.cardY = m.cardY(hold.index); hold.found.entry.rel += hold.shift; }
+  if (list[frame.topVisible]) {
+    var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
+    reading = { key: keys[at], cardOffset: m.cardY(at) - top };
     if (selected === null || ((flags & SCROLLED) && !(flags & NAV))) selected = reading.key;
     anchorMark(nodeByKey.get(selected) || list[frame.topVisible], true);
   } else reading = null;
-  if (nextFree) {
-    // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
-    if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
-    virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
-  }
+  if (!nextFree) return;
+  // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
+  if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
+  // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
+  if (settled) { dirty |= GEOMETRY; return; }
+  virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
 }
 
 // --- navigation & transactions ------------------------------------------------
 function goTop(rawTop, top, smooth, force, why) {
-  // A new place: no earlier card's inner node or saved reading anchors the next update.
-  lastInner = landedKey = glideTail = null;
-  if (reading) reading.saved = null;
+  // A new place: the navigation owns it until it lands, then the anchor re-picks there.
+  held = landedKey = glideTail = null;
   if (!freeBoard()) {
     if (smooth) forgetEcho();
     writeTop(top, smooth ? "smooth" : "instant", force || smooth, why, rawTop);
@@ -378,7 +378,7 @@ function goTop(rawTop, top, smooth, force, why) {
     else if (why === "jump") { dropJump(); mode = READING; }
   } else {
     jump = { rawTop, smooth, force, why };
-    dirty |= NAV; flushNow();
+    dirty |= NAV; navNow();
   }
   return true;
 }
@@ -393,10 +393,10 @@ function select(target, opts = {}) {
   if (node) anchorMark(node, true);
   // A still select moves nothing; re-selecting the current card needs no frame (no geometry reads).
   if (opts.still) { if (was !== key) { dirty |= ORDER; flushNow(); } return true; }
-  intent++; txReading = null; needFresh = false; dropKeeper(); endPin();
-  // The target is the reading now: the topic (or item pin) left behind anchors nothing.
-  reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
-  lastInner = landedKey = null;
+  intent++;
+  // The target is the reading now: the anchor left behind holds nothing.
+  reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0 };
+  held = landedKey = null;
   var board = region("board"), nodeTop = vpTop(node);
   const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
   if (col && nodeTop != null && (!board || (!isFree && !boundedNow()))) {
@@ -408,14 +408,13 @@ function select(target, opts = {}) {
     jump = { key, alignTop: !!opts.alignTop, smooth: !!opts.smooth, jumpOffset: isNum(opts.jumpOffset) ? opts.jumpOffset : undefined, force: !!opts.force, why: opts.why || "jump" };
     dirty |= ORDER | NAV;
   }
-  flushNow();
+  navNow();
   return true;
 }
 function jumpTo(top, opts = {}) {
   if (!col || isDead(true)) return false;
-  intent++; dropKeeper();
+  intent++;
   var smooth = opts.behavior === "smooth", wasSmooth = !!jump?.smooth, known = isNum(opts.knownTop) ? opts.knownTop : sampledTop;
-  if (opts.pin === false) endPin();
   var native = domMax(), max = isNum(opts.max) ? Math.max(0, opts.max) : !isNaN(native) ? Math.max(native, maxHint || 0) : maxScroll();
   var clamped = clampTop(top, max);
   if (!opts.force && !wasSmooth && Math.abs(clamped - known) <= EPS) { if (smooth) dropJump(); return false; }
@@ -428,72 +427,32 @@ function setTop(top, why, opts = {}) {
   intent++;
   return goTop(clamped, clamped, false, !!opts.force, why || "geometry");
 }
-// keep(): hold the reader's place across a content mutation (history, frames).
-// `offset` is the viewport top the caller holds `ref` at (stream-view adds the
-// scroller's own top); without one, the ref stays where it is now.
-function keep(node, opts = {}, inspect, ref, offset) {
-  var handle = inspect || { scroller: col, apply() {}, end() {} }, g = gen;
+// keep(): one update batch on the board; the center anchor holds the place
+// and its frame runs when the batch closes. capture:false only inspects.
+function keep(node, opts = {}, inspect) {
+  var handle = inspect || { scroller: col, apply() {}, end() {} };
   if (!col || opts.capture === false || isDead(true)) return handle;
-  if (!keeper) {
-    var free = freeBoard(), refNode = ref || node, origin = originOf(), top = col.scrollTop;
-    var heldAt = isNum(offset) ? offset : isNum(opts.offset) ? origin + opts.offset : undefined;
-    var raw = free ? boardReadingCapture(col, top, refNode, heldAt) : null;
-    if (raw) lastInner = raw.primary.inner || lastInner;
-    keeper = { depth: 0, applied: false, free, ref: refNode, origin, baseOffset: heldAt != null ? heldAt - origin : offsetOf(refNode), frozen: raw && boardFreezeReading(raw, origin, top) };
-  }
-  var state = keeper, used = false;
-  state.depth++;
-  const finish = () => { state.done = true; if (keeper === state) keeper = null; };
-  handle.apply = () => {
-    if (used || state.done || g !== gen) return;
-    used = state.applied = true;
-    if (state.frozen) reading = { key: state.frozen.key, cardOffset: state.frozen.cardOffset, saved: state.frozen.saved, origin: state.origin };
-    if (--state.depth > 0) return;
-    if (state.free) flushNow(); else nudge(offsetOf(state.ref) - state.baseOffset, "history");
-    finish();
-  };
-  handle.end = () => { if (!used) { used = true; if (!state.done && --state.depth <= 0) finish(); } };
+  var token = viewport.beginUpdate("keep");
+  handle.apply = handle.end = () => viewport.commitUpdate(token);
   return handle;
 }
-// The pin's window runs from its landing: a glide re-arms it as it lands.
-function armPin(p) {
-  var g = gen;
-  pinTimer = stopTimer(pinTimer);
-  pinTimer = setTimeout(() => { if (g === gen && pinner === p) settlePin(p); }, PIN_MS);
-}
-// An expired pin (no user input) hands its place to the saved reading, which
-// holds it against later geometry until the user scrolls.
-function settlePin(p) {
-  var top = col.scrollTop || 0, origin = originOf();
-  var raw = freeBoard() && mode !== GESTURING && p.ref.isConnected ? boardReadingCapture(col, top, p.ref) : null;
-  var frozen = raw && boardFreezeReading(raw, origin, top);
-  endPin();
-  if (frozen) { reading = { key: frozen.key, cardOffset: frozen.cardOffset, saved: frozen.saved, origin }; lastInner = p.ref; }
-}
-// pin(): keep a node at its offset while late layout settles.
-function pin(ref, offset) {
-  endPin();
-  if (!col || !ref || isDead(true)) return { done: true, apply() {}, end() {} };
-  lastInner = ref;
-  var g = gen, p = { ref, offset: isNum(offset) ? offset : offsetOf(ref) || 0, done: false };
-  p.delta = () => offsetOf(ref) - p.offset;
-  p.apply = () => {
-    if (p.done || g !== gen || mode === GESTURING) return;
-    if (freeBoard()) invalidate(GEOMETRY, false); else nudge(p.delta(), "geometry");
-  };
-  p.end = () => { if (pinner === p) endPin(); else p.done = true; };
-  pinner = p; mode = PINNED; armPin(p);
-  if (!isFree && typeof ResizeObserver === "function") {
-    pinObserver = new ResizeObserver(() => { if (!p.done && g === gen) schedule(); });
-    pinObserver.observe(ref);
-    var parent = ref.parentElement;
-    if (parent && parent !== col) { pinObserver.observe(parent); for (var c of col.children || []) if (c !== parent) pinObserver.observe(c); }
-  }
-  return p;
+// land(): navigate so n sits where a jump to t puts it (`off`: its offset
+// before the jump). The jump holds n there until it lands; the center anchor
+// holds the place after that.
+function land(n, t, smooth, off) {
+  if (!col || isDead(true)) return false;
+  var card = anchorOwner(n), key = card && keyOf(card), behavior = smooth ? "smooth" : "instant";
+  if (!freeBoard() || keyIndex(key) < 0) return jumpTo(t, { behavior, force: true }) || true;
+  var at = clampTop(t, Math.max(0, col.scrollHeight - col.clientHeight));
+  intent++; held = landedKey = glideTail = null;
+  if (smooth) forgetEcho();
+  jump = { key, node: n, offset: (isNum(off) ? off : offsetOf(n)) + col.scrollTop - at, smooth: !!smooth, force: true, why: "jump" };
+  dirty |= NAV; navNow();
+  return true;
 }
 function clearRuntime() {
-  clearTimers(); endPin(); clearInput();
-  dragPending = scrollEnded = needFresh = false; keeper = jump = txReading = lastInner = glideTail = null; mode = IDLE;
+  clearTimers(); clearInput();
+  dragPending = scrollEnded = remeasure = false; jump = held = glideTail = null; mode = IDLE;
 }
 function reset() {
   gen++; intent++; vpDisconnectObservers(); unlisten();
@@ -501,7 +460,7 @@ function reset() {
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
   clearRuntime(); pending.clear(); forgetEcho();
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
-  depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1;
+  depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1; epoch++;
   nodes = []; nodeByKey = new Map(); keyByNode = new WeakMap(); mounted = new Set();
   model = createBoardViewportModel(); phase = RESET; isFree = false;
   heightCache = new Map(); storedKey = null; // the next bind() adopts the shown session's stores
@@ -509,7 +468,7 @@ function reset() {
 }
 function suspend() {
   if (phase === SUSPENDED) return;
-  phase = SUSPENDED; mode = IDLE; clearTimers(); endPin(); jump = null;
+  phase = SUSPENDED; mode = IDLE; clearTimers(); jump = held = null;
   var board = region("board");
   if (col && board) BoardViewportDOM.applyFlow(col, board, nodes, null);
   vpSyncObserved(null, gen); isFree = false;
@@ -536,24 +495,23 @@ function restoreNode(el, offset) {
 }
 
 var viewport = {
-  bind, keep, pin, owns: el => !!col && el === col, active: navigating, applying: () => applying,
+  bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
   dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
+  // A batch opens on the anchor the last frame left (picked now when there is
+  // none) and closes with one frame, before paint: every mutation inside it is
+  // measured against that one anchor. A batch inside a frame is the frame's.
   beginUpdate(reason) {
-    if (++depth === 1 && !txReading && col && isFree && !isDead(true) && mode !== IDLE && region("board")) {
-      var prefer = reading?.saved?.primary?.inner || lastInner || nodeByKey.get(landedKey), origin = originOf(), top = col.scrollTop;
-      var raw = boardReadingCapture(col, top, prefer?.isConnected && col.contains(prefer) ? prefer : null);
-      if (raw) { txReading = { saved: raw, origin, scrollTop: top }; lastInner = raw.primary.inner || lastInner; }
-    }
-    return { id: ++intent, gen, reason: reason || "update", done: false };
+    if (++depth === 1 && !inFlush && !held && !jump && col && !isDead(true)) held = pickHeld();
+    return { id: ++intent, gen, epoch, reason: reason || "update", done: false };
   },
   commitUpdate(token) {
-    if (!token || token.done || token.gen !== gen) return;
+    if (!token || token.done || token.gen !== gen || token.epoch !== epoch) return;
     token.done = true;
-    if (depth > 0 && --depth === 0) { dirty |= GEOMETRY; schedule(); }
+    if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
-  reset, flush, invalidate, recordCardSizes, select, endPin, restore, windowInfo, suspendForOverview: suspend,
+  reset, flush, invalidate, recordCardSizes, select, restore, windowInfo, suspendForOverview: suspend,
   resumeFromOverview() { if (phase === SUSPENDED) { remount(); dirty |= ORDER | VIEWPORT | GEOMETRY; runFrame(); } },
-  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; schedule(); } },
+  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
   releaseNode(n, opts) {
     if (!n) return;
     BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);
@@ -569,7 +527,7 @@ var viewport = {
     return col && reading ? { key: reading.key, cardOffset: i >= 0 ? model.cardY(i) - col.scrollTop : reading.cardOffset, scrollTop: col.scrollTop } : null;
   },
   storeKey,
-  model: getModel, generation: () => gen, free: () => isFree, ready: () => phase === READY, pinning: pinActive,
+  model: getModel, generation: () => gen, free: () => isFree, ready: () => phase === READY,
   bounded: () => !!anchorSized.bounded, scrolling: () => !!(frameId || idleTimer), selectedKey: () => selected, reading: () => reading, mountedSet: () => mounted,
   visibleNodes() {
     if (pageHidden()) return [];
@@ -581,7 +539,7 @@ var viewport = {
 var scroll = Object.assign({}, viewport, {
   jump: jumpTo, set: setTop, input: onInput, suspend, restoreNode, state: () => mode,
   ready: () => phase === READY && mode === READING,
-  keeping: () => (keeper && !keeper.done ? keeper : depth > 0 ? scroll : null),
+  keeping: () => (depth > 0 ? scroll : null),
   bounds(max) { if (isNum(max)) maxHint = max; },
   measure(top, max) {
     if (phase === SUSPENDED) remount();

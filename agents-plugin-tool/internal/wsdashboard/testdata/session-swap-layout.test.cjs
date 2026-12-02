@@ -41,6 +41,7 @@ function world(extra = {}) {
       getClientRects() { read(id + ':visible'); return shown ? [1] : []; },
       replaceChildren() { write(id + ":html"); },
       querySelector: () => null, closest: () => nodes.wrap,
+      contains(n) { for (let p = n; p; p = p.parentNode) if (p === el) return true; return false; },
     };
     Object.defineProperties(el, {
       scrollTop: { get() { read(id + ':scrollTop'); return top; }, set(v) { top = v; write(id + ':scrollTop'); } },
@@ -513,7 +514,7 @@ test('reset drops a queued board settle so the next board can schedule its own',
 test('BoardViewport flush writes scrollTop once in APPLY with zero post-write geometry reads', () => {
   const w = world(), c = w.ctx;
   const col = w.node('bcol'), board = w.node('r-board');
-  col.clientHeight = 600; col.clientWidth = 800;
+  board.parentNode = col; col.clientHeight = 600; col.clientWidth = 800;
   col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
   board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
   // Real topic shape (a .tophead plus body) on a board taller than the band, so
@@ -530,7 +531,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   Object.assign(c, {
     location: { pathname: '/s/test', search: '' }, topicKey: n => n && n.getAttribute && n.getAttribute('data-topic'),
     getComputedStyle: () => { w.read('bcol:style'); return { overflowY: 'auto', paddingTop: '0px' }; },
-    doc: { hidden: false, body: w.node('body'), documentElement: w.node('root'), createElement: tag => w.node(tag) },
+    doc: { hidden: false, body: w.node('body'), elementsFromPoint: () => [], documentElement: w.node('root'), createElement: tag => w.node(tag) },
     Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
   });
   for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {

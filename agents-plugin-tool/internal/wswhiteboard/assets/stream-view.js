@@ -382,21 +382,18 @@
     // sizes. The window ends at its non-renewing cap, on owner input, or when
     // a jump takes the scroller; after that apply() is a no-op and ordinary
     // keep() transactions own the scroller again. Writes go through the scroll
-    // owner so they are not taken for user input.
+    // owner so they are not taken for user input. The board's center anchor
+    // already holds every change to its own scroller, so a pin there is inert.
     var pins = new Set(), PIN_MS = 1500;
-    function boardPinning(scroller) {
-      var anchor = win.WsBoardAnchor;
-      return scroller.id === 'bcol' && anchor && anchor.pinning && anchor.pinning();
-    }
     function pin(ref) {
-      var scroller = scrollerOf(ref), b = boardOwner(scroller);
-      if (b) return b.pin(ref);
+      var scroller = scrollerOf(ref);
+      if (boardOwner(scroller)) return { done: true, apply: function () {}, end: function () {} };
       var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
       p.apply = function () {
         if (p.done) return;
-        if (!ref.isConnected || boardPinning(scroller)) { p.end(); return; }
+        if (!ref.isConnected) { p.end(); return; }
         var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - top;
         if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
         o.wrote = scroller.scrollTop;
@@ -421,16 +418,14 @@
     // idle(scroller): no owner input in the last 200 ms, no jump following
     // and no pin holding the scroller, so a keep() transaction would write
     // without cutting a settle window short.
-    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && !(boardOwner(scroller) ? o.pinning() : o.pin); }
+    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && (!!boardOwner(scroller) || !o.pin); }
     function keep(node, opt) {
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
       var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, end: function () {} };
-      if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect,
-        typeof opt.offset === "number" ? node : null,
-        typeof opt.offset === "number" ? opt.offset + scrollerTop(scroller) : undefined);
+      // The board's keep is one center-anchor batch: apply() or end() closes it.
+      if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect);
       if (opt.capture === false) return inspect;
-      if (boardPinning(scroller)) return inspect;
       // The free canvas lays every card out from the anchor card's own place,
       // so only a unit inside the anchor card (scope) keeps the reader's
       // place: another card's unit moves with each relayout, and following it

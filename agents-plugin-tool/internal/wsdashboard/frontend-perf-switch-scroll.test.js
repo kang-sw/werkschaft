@@ -250,6 +250,7 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
     window: {},
     vpSlice: Array.prototype.slice,
     vpInvVirtual() {},
+    BoardViewport: { model: () => ({ indexByKey: new Map(), measured: [], heights: [] }) },
     topicKey: n => n && n.getAttribute ? n.getAttribute('data-topic') : null,
     anchorId: n => n && n.getAttribute ? 't:' + n.getAttribute('data-topic') : null,
     unmountFrames: sec => ops.push('write:unmountFrames:' + sec.getAttribute('data-topic')),
@@ -267,6 +268,7 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
     extractFunc(anchorSrc, 'virtualCaptureOpen'),
     extractFunc(anchorSrc, 'virtualHasAskItem'),
     extractFunc(anchorSrc, 'virtualCaptureForCollapse'),
+    extractFunc(anchorSrc, 'virtualHoldHeight'),
     extractFunc(anchorSrc, 'virtualCollapse'),
     extractFunc(anchorSrc, 'virtualBatchCollapse'),
   ].join('\n');
@@ -365,6 +367,7 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
       activeElement: null,
       scrollingElement: root,
       documentElement: root,
+      elementsFromPoint: () => [],
       createElement: tag => makeEl(tag),
       addEventListener(type, fn) { (docListeners.get(type) || docListeners.set(type, []).get(type)).push(fn); },
       dispatchEvent(ev) { for (const fn of (docListeners.get(ev.type) || [])) fn(ev); },

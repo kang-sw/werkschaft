@@ -133,11 +133,10 @@ async function checkDestinationClearance(browser) {
     const destination = await rail();
     const landed = await target.evaluate(el => ({
       top: el.getBoundingClientRect().top,
-      pin: window.WsBoardAnchor.pinning(),
       focused: document.activeElement === el,
     }));
     assert.equal(destination.capsules, 0, 'destination card has no rail capsules');
-    assert.ok(landed.focused && landed.pin, 'conversation navigation focuses and pins the destination');
+    assert.ok(landed.focused, 'conversation navigation focuses the destination');
     assert.ok(landed.top >= Math.max(destination.headBottom, destination.pillBottom) - 2,
       'tall panel lands below the destination controls: ' + JSON.stringify({ departure, destination, landed }));
   } finally {

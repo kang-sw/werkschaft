@@ -221,24 +221,22 @@
   function reducedMotion() { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
   // Owner captures of inner scrollers only: the current card (a history load or
   // a frame height in it moves what its reader sees) and the docked panes. The
-  // board's outer scroll is never captured; the current card's key is its
-  // state. A node of another board card is not read at all.
+  // board's outer scroll (#bcol) is never captured: its center anchor holds it
+  // through the board batch. A node of another board card is not read at all.
   function boardKeep(nodes) {
     var w = window.wbHistory, handles = [], scrollers = new Set(), resolved = new Map(), firsts = [];
     if (!w || !w.keep) return null;
     var cur = anchorCurrent(), main = region("board");
     var inOverview = !nodes && typeof root !== "undefined" && root && root.hasAttribute && root.hasAttribute("data-overview");
-    var mainItems = inOverview ? [] : (cur ? [cur.firstElementChild || cur] : main && !nodes && main.firstElementChild ? [main.firstElementChild] : []);
     var list = nodes || boardBoxes().filter(function (b) { return b !== main; }).map(function (b) { return b.firstElementChild || b; })
-      .concat(mainItems);
-    var fallback = !inOverview && !cur && main && !nodes ? main.firstElementChild || null : null;
+      .concat(!inOverview && cur ? [cur.firstElementChild || cur] : []);
     var lookup = w.snapshot && w.snapshot();
     list.forEach(function (n) {
-      if (main && main.contains(n) && n !== fallback && anchorOwner(n) !== cur) return;
+      if (main && main.contains(n) && anchorOwner(n) !== cur) return;
       if (!(lookup && lookup.rendered ? lookup.rendered(n) : !w.rendered || w.rendered(n))) return;
       var s = lookup ? lookup.scroller(n) : w.keep(n, { capture: false }).scroller;
       resolved.set(n, s);
-      if (scrollers.has(s)) return;
+      if ((s && s.id === "bcol") || scrollers.has(s)) return;
       scrollers.add(s);
       firsts.push({ n: n, s: s });
     });
@@ -273,13 +271,15 @@
     if (!n || (w && w.rendered && !(boardSnap && boardSnap.rendered ? boardSnap.rendered(n) : w.rendered(n)))) return null;
     return boardSnap ? boardSnap.scroller(n) : w && w.keep ? w.keep(n, { capture: false }).scroller : null;
   }
-  // Canonical panel/article bytes, including inert history pages. Live DOM
-  // is used only for exposure/identity, never as an incoming snapshot.
-  function boardPanelNodes(n) {
+  // Canonical panel/article bytes, including inert history pages unless
+  // shown is set: a row folded into a history gap's template is not on
+  // screen. Live DOM is used only for exposure/identity, never as an
+  // incoming snapshot.
+  function boardPanelNodes(n, shown) {
     var nodes = q(".entry-panel, .wb-entry:not(.panel), .doc-frame", n).filter(function (p) {
       return !p.classList.contains("doc-frame") || !p.closest(".entry-panel");
     });
-    q("template", n).forEach(function (t) { if (t.content) nodes = nodes.concat(boardPanelNodes(t.content)); });
+    if (!shown) q("template", n).forEach(function (t) { if (t.content) nodes = nodes.concat(boardPanelNodes(t.content)); });
     return nodes;
   }
   // The mounted panels only: inert history pages are never exposed. admit,
@@ -296,10 +296,13 @@
     list.forEach(function (p) { var k = boardPanelKey(p); if (!m.has(k)) m.set(k, p); });
     return m;
   }
+  // An exposed panel blocks when its shown bytes change or it leaves the
+  // shown rows: a new log entry that slides the server window over the row
+  // being read folds that row into the gap's template, which is a change.
   function boardRenderBlockers(live, old, incoming) {
     var exposed = boardLivePanels(live).filter(boardExposed);
     if (!incoming) return exposed.length ? exposed : boardExposed(live) ? [live] : [];
-    var before = boardPanelNodes(old), after = boardPanelNodes(incoming), was = boardPanelMap(before), now = boardPanelMap(after);
+    var before = boardPanelNodes(old, true), after = boardPanelNodes(incoming, true), was = boardPanelMap(before), now = boardPanelMap(after);
     var changed = exposed.filter(function (p) {
       var key = boardPanelKey(p), a = was.get(key), b = now.get(key);
       return !a || !b || a.outerHTML !== b.outerHTML;

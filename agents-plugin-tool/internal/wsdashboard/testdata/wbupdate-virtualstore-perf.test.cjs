@@ -181,6 +181,10 @@ function makeDom() {
         }
         return null;
       },
+      contains(n) {
+        for (let cur = n; cur; cur = cur.parentNode) if (cur === node) return true;
+        return false;
+      },
       querySelector(sel) {
         node.queryCalls++;
         return walkFind(node, sel);
@@ -885,7 +889,7 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
     Map, WeakMap, Set, Object, Array, Math, Date, Infinity, isNaN, parseFloat,
     location: { pathname: '/s/test/', search: '' },
     shHidden: true,
-    doc: { hidden: false, documentElement: docEl, body: makeEl('body'), createElement: t => makeEl(t) },
+    doc: { hidden: false, elementsFromPoint: () => [], documentElement: docEl, body: makeEl('body'), createElement: t => makeEl(t) },
     $: id => (id === 'bcol' ? col : id === 'r-board' ? board : null),
     region: name => (name === 'board' ? board : null),
     topicKey: n => (n && n.getAttribute ? n.getAttribute('data-topic') : null),
@@ -929,7 +933,7 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
   const readDocEl = makeEl('html');
   const readDoc = {
     hidden: true,
-    documentElement: readDocEl,
+    elementsFromPoint: () => [], documentElement: readDocEl,
     elementFromPoint() { efpCalls++; return null; },
   };
   const readCtx = vm.createContext({

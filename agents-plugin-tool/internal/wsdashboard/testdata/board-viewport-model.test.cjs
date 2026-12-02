@@ -81,6 +81,8 @@ function loadController(heights, opts = {}) {
     anchorDiscardMutations() {},
     anchorApplySizes() {},
     anchorMark() {},
+    boardReadingCapture() { return null; },
+    boardReadingResolve() { return null; },
     virtualReconcile() {},
     virtualReset() {},
     freeFlushScrolledOutHeld() {},
@@ -205,34 +207,33 @@ test('controller facade: a stale selection [23] never pulls the mount window or 
   assert.equal(ctx.BoardScroll.state(), 'READING');
 });
 
-test('above-reference resize compensation returns exact deltaY for i < refIdx, 0 for i >= refIdx, and runs during GESTURING', () => {
+test('the center anchor holds its card: delta = its model move plus its own move inside the card, also during GESTURING', () => {
   const ctx = loadModel();
   const m = ctx.createBoardViewportModel({ gap: 16, botPad: 16 });
   const keys = Array.from({ length: 12 }, (_, i) => 'k' + i);
   m.setItems(keys, () => 300);
   m.setLayout({ boardOriginY: 0, topPadding: 0, bottomPadding: 16, railInset: 40, viewH: 600 });
 
-  // Reference card is index 6 (cardY = 6 * 316 = 1896).
-  const res = m.applyHeightUpdates([
-    { key: 'k2', height: 420 }, // +120 above ref => compensated
-    { key: 'k5', height: 250 }, // -50 above ref => compensated
-    { key: 'k6', height: 500 }, // at ref => 0
-    { key: 'k8', height: 600 }  // below ref => 0
-  ], 6);
+  // The model only re-sums: cards above the held card (6, cardY 1896) move it, cards at or below do not.
+  const res = m.applyHeightUpdates([{ key: 'k2', height: 420 }, { key: 'k5', height: 250 }, { key: 'k6', height: 500 }, { key: 'k8', height: 600 }]);
   assert.equal(res.changed, true);
-  assert.equal(res.deltaY, 70);
+  assert.equal(res.minIdx, 2);
   assert.equal(m.cardY(6), 1896 + 70);
 
-  // A size frame during an active user gesture still compensates the prefix.
+  // A size frame during an active user gesture still holds the anchor.
   const nodes = keys.map(k => ({ id: k }));
-  const frame = ctx.vpComputeFrame(m, frameInput({
-    flags: SCROLLED | SIZES, gesturing: true, reading: { key: 'k6', cardOffset: 0 },
-    top: m.cardY(6) - 40, viewH: 600, inset: 40,
-    pending: new Map([['k3', { height: 400, gen: 1 }]]), // +100 above ref 6
+  const before = m.cardY(6), seen = before - 40;
+  const input = over => frameInput(Object.assign({
+    flags: SCROLLED | SIZES, gesturing: true, top: seen, viewH: 600, inset: 40,
     mountStart: 0, mountEnd: 11, nodes, mounted: new Set(nodes)
-  }));
-  assert.equal(frame.write, true, 'prefix compensation is never suppressed during gesturing');
-  assert.equal(frame.top, m.cardY(6) - 40, 'scrollTop shifts by exact +100 so k6 stays visually pinned');
+  }, over));
+  const grown = ctx.vpComputeFrame(m, input({ pending: new Map([['k3', { height: 400, gen: 1 }]]), hold: { index: 6, cardY: before, shift: 0 } }));
+  assert.equal(grown.write, true, 'the anchor hold is never suppressed during gesturing');
+  assert.equal(grown.top, seen + 100, 'scrollTop shifts by exact +100 so k6 stays visually pinned');
+  const inner = ctx.vpComputeFrame(m, input({ hold: { index: 6, cardY: m.cardY(6), shift: -37 } }));
+  assert.equal(inner.top, seen - 37,'growth inside the held card above the anchor node shifts by the node\'s own move');
+  const below = ctx.vpComputeFrame(m, input({ pending: new Map([['k9', { height: 900, gen: 1 }]]), hold: { index: 6, cardY: m.cardY(6), shift: 0 } }));
+  assert.equal(below.write, false, 'growth below the anchor writes nothing');
 });
 
 test('a glide whose key target moves under late layout retargets smoothly instead of snapping at its end', () => {
@@ -249,6 +250,21 @@ test('a glide whose key target moves under late layout retargets smoothly instea
   const moved = ctx.vpComputeFrame(m, input({ flags: SIZES, top: 900, pending: new Map([['k3', { height: 700, gen: 1 }]]) }));
   assert.equal(moved.write, true); assert.equal(moved.behavior, 'smooth', 'retarget glides, never snaps'); assert.equal(moved.armJump, true, 'retarget restarts the safety timer');
   assert.equal(moved.top, first.top + 400); assert.equal(jump.targetTop, moved.top); assert.equal(moved.clearJump, false);
+});
+
+test('a stub or virtual card resize never overwrites its measured height', () => {
+  const { vp, col, rafs, cards } = loadController(Array.from({ length: 6 }, () => 300));
+  vp.bind(col); vp.flush();
+  const gen = vp.generation(), before = rafs.length;
+  cards[1].attributes['data-wb-stub'] = ''; cards[2].attributes['data-wb-virtual'] = '1';
+  vp.recordCardSizes([1, 2].map(i => ({ target: cards[i], borderBoxSize: [{ blockSize: 32 }] })), gen);
+  assert.equal(rafs.length, before, 'a placeholder resize schedules nothing');
+  vp.flush();
+  assert.deepEqual([vp.model().heights[1], vp.model().heights[2]], [300, 300], 'the 32px placeholders keep the real heights');
+  delete cards[1].attributes['data-wb-stub'];
+  vp.recordCardSizes([{ target: cards[1], borderBoxSize: [{ blockSize: 450 }] }], gen);
+  vp.flush();
+  assert.equal(vp.model().heights[1], 450, 'the hydrated card is measured again');
 });
 
 test('generation staleness drops old RO and rAF callbacks across reset(), and bind() rebinds the stores', () => {

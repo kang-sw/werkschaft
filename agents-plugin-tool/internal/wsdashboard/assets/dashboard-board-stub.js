@@ -144,11 +144,15 @@
     if (n) stubSettle(mount);
     return n;
   }
+  // One batch: every fill and hydrate lands in one anchored frame, before paint.
   function stubSettle(mount) {
-    mount.forEach(function (sec) { virtualHydrate(sec, { immediate: true }); });
-    virtualReconcile({ full: true });
-    if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
-    stubSt().filled = 0;
+    var batch = BoardViewport.beginUpdate("stub");
+    try {
+      mount.forEach(function (sec) { virtualHydrate(sec, { immediate: true }); });
+      virtualReconcile({ full: true });
+      if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+      stubSt().filled = 0;
+    } finally { BoardViewport.commitUpdate(batch); }
   }
   function stubDequeue(t) { var st = stubSt(); st.queued.delete(t.name); return t; }
   // boardStubInstall fills each stub whose data-th the answer matches: wanted,

@@ -185,21 +185,27 @@ test("deferred tasks suspend while hidden or paused, resume on signals, and leav
   w.hidden(true);w.c.sessionAfterPaint(()=>log.push("shown"));assert.equal(w.frames.size,0);
   w.hidden(false);w.frame();w.frame();w.slice();assert.equal(log.at(-1),"shown");
 });
-test("reading capture finds the card beyond 17 and memoizes ancestor probes",()=>{
-  const styles=new Map(),rects=new Map();
-  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,left:0,right:500,width:500})};
-  const shared={parentElement:col,hasAttribute:()=>false,tagName:"DIV"};
-  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",
-    hasAttribute:()=>false,getAttribute:()=>null,getClientRects:()=>[1],contains:()=>false,
-    querySelectorAll:()=>[],getBoundingClientRect(){rects.set(i,(rects.get(i)||0)+1);return {top:(i-45)*100,bottom:(i-44)*100,height:100};}}));
-  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,
-    BoardViewport:{windowInfo:()=>({active:false,start:0,end:-1,list:cards,posOf:()=>undefined})},
-    anchorId:n=>String(cards.indexOf(n)),doc:{},
-    getComputedStyle(n){styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
-  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);
-  const saved=c.boardReadingCapture(col,4500);
-  assert.equal(saved.primary.key,"45");assert.equal(styles.get(shared),1);
-  assert.ok([...rects.values()].every(n=>n===1));assert.ok(rects.size<30);
+// The capture's center line: band top 20 (padTop) to bottom 900, so y = 460.
+function captureWorld(cards,hits,styles){
+  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:900,left:0,right:500,width:500})};
+  const c={anchorSized:{padTop:20},anchorRailInset:()=>0,anchorBotReserve:()=>0,window:{innerHeight:0},
+    BoardViewport:{visibleNodes:()=>cards.slice(40,50)},doc:{elementsFromPoint:()=>hits},
+    anchorOwner(n){for(let p=n;p;p=p.parentElement)if(cards.includes(p))return p;return null;},
+    anchorId:n=>String(cards.indexOf(n)),
+    getComputedStyle(n){if(styles)styles.set(n,(styles.get(n)||0)+1);return {display:"block",visibility:"visible",position:"static"};}};
+  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","anchorBand","boardReadingCapture"])vm.runInContext(fn("dashboard-board-anchor.js",n),c);
+  return {c,col};
+}
+test("reading capture off any card takes the nearest drawn card and memoizes ancestor probes",()=>{
+  const styles=new Map(),rects=new Map(),shared={hasAttribute:()=>false,tagName:"DIV"};
+  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",children:[],
+    hasAttribute:()=>false,getAttribute:()=>null,getClientRects:()=>[1],
+    getBoundingClientRect(){rects.set(i,(rects.get(i)||0)+1);const top=(i-45)*100+463;return {top,bottom:top+90,height:90};}}));
+  const {c,col}=captureWorld(cards,[],styles);shared.parentElement=col;
+  const saved=c.boardReadingCapture(col);
+  assert.equal(saved.key,"45");assert.equal(saved.chain.length,1);assert.equal(saved.chain[0].card,true);
+  assert.equal(styles.get(shared),1,"the shared ancestor style is probed once");
+  assert.ok([...rects.values()].every(n=>n===1));assert.equal(rects.size,10,"only the drawn band is measured");
 });
 
 
@@ -266,26 +272,21 @@ test("a failed region prepare/apply does not discard later regions or the event 
   w.frame();assert.equal(log.at(-1),"tracker");
 });
 
-test("reading capture ignores zero-box/maximized search pivots and preserves nested node selection",()=>{
-  const col={contains:()=>true,clientTop:0,getBoundingClientRect:()=>({top:0,left:0,right:500,width:500})};
-  const shared={parentElement:col,hasAttribute:()=>false,tagName:"DIV"};
-  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",
-    hasAttribute:k=>k==="data-max"&&i===40,getAttribute:()=>null,getClientRects:()=>i>=50?[ ]:[1],contains:n=>n===inner||n===leaf,
-    querySelectorAll:()=>[],getBoundingClientRect:()=>i>=50?{top:0,bottom:0,height:0}:
-      i===40?{top:0,bottom:800,height:800}:{top:(i-45)*100,bottom:(i-44)*100,height:100}}));
-  const inner={parentElement:cards[45],tagName:"DIV",hasAttribute:()=>false,getAttribute:k=>k==="id"?"outer":null,
-    getClientRects:()=>[1],getBoundingClientRect:()=>({top:0,bottom:100,height:100})};
-  const leaf={...inner,parentElement:inner,getAttribute:()=>null,getBoundingClientRect:()=>({top:10,bottom:30,height:20})};
-  cards[45].querySelectorAll=()=>[inner,leaf];
-  const c={anchorCards:()=>cards,anchorSized:{padTop:20},anchorRailInset:()=>0,
-    BoardViewport:{windowInfo:()=>({active:false,start:0,end:-1,list:cards,posOf:()=>undefined})},
-    anchorId:n=>String(cards.indexOf(n)),doc:{},
-    getComputedStyle:()=>({display:"block",visibility:"visible",position:"static"})};
-  vm.createContext(c);for(const n of ["boardReadingProbe","boardReadingEligible","boardReadingCapture"])
-    if(source("dashboard-board-anchor.js").includes("function "+n+"("))vm.runInContext(fn("dashboard-board-anchor.js",n),c);
-  const saved=c.boardReadingCapture(col,4500);
-  assert.equal(saved.primary.key,"45");
-  assert.equal(saved.primary.inner,inner);
+test("reading capture skips zero-box/maximized hits and keeps the innermost node with its id ancestor",()=>{
+  const shared={hasAttribute:()=>false,tagName:"DIV"};
+  const cards=Array.from({length:80},(_,i)=>({isConnected:true,parentElement:shared,tagName:"SECTION",children:[],
+    hasAttribute:k=>k==="data-max"&&i===40,getAttribute:()=>null,getClientRects:()=>i>=50?[]:[1],
+    getBoundingClientRect:()=>({top:(i-45)*100+400,bottom:(i-44)*100+400,height:100})}));
+  const el=(parent,id,top,h)=>{const n={parentElement:parent,tagName:"DIV",children:[],id,hasAttribute:()=>false,getAttribute:k=>k==="id"?id:null,
+    getClientRects:()=>[1],getBoundingClientRect:()=>({top,bottom:top+h,height:h})};parent.children.push(n);return n;};
+  const maxed=el(cards[40],"",400,800),zero=el(cards[50],"",455,10);zero.getClientRects=()=>[];
+  const inner=el(cards[45],"outer",400,100),leaf=el(inner,"",450,20);
+  const {c,col}=captureWorld(cards,[maxed,zero,leaf,inner,cards[45]]);shared.parentElement=col;
+  const saved=c.boardReadingCapture(col);
+  assert.equal(saved.key,"45");
+  assert.equal(saved.chain[0].node,leaf);assert.equal(saved.chain[0].rel,50);
+  assert.equal(saved.chain[1].node,inner);assert.equal(saved.chain[1].id,"outer");assert.equal(saved.chain[1].entry,null);
+  assert.equal(saved.chain[2].card,true);
 });
 
 test("user jump reads visibility before publishing button changes",()=>{
