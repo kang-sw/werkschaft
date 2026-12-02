@@ -143,6 +143,8 @@ type DaemonOptions struct {
 	// AgyCommand resolves the agy CLI program and leading arguments for
 	// user-triggered /usage probes without spawning. Nil skips agy probes.
 	AgyCommand func() (string, []string, error)
+	// BoardAudit runs user-triggered in-board checks; nil disables the route.
+	BoardAudit BoardAuditBackend
 	// CompanionPool runs the companion agent director's lightweight ephemeral
 	// calls with bounded warm rotation (companion_director.go); nil leaves the
 	// agent director inert, and rules mode is unaffected.
@@ -606,7 +608,9 @@ type Daemon struct {
 	support http.Handler
 	// holders is the session holder manager, nil without the routes
 	// (holders.go).
-	holders HolderHost
+	holders           HolderHost
+	boardAuditBackend BoardAuditBackend
+	boardAudits       boardAuditHub
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
 	ephemeralCalls   EphemeralCallLogSource

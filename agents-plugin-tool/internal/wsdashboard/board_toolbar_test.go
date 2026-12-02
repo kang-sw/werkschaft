@@ -53,7 +53,7 @@ first("toolbar first on a narrow board");
 check("the gallery stands outside the board", [gal.parentNode === page.dbody, page.board.contains(gal)], [true, false]);
 check("not a card or rail item", [page.W.is(bar), bar.hasAttribute("data-rail"), bar.querySelectorAll(".tpin, .bc-hd").length], [false, false, 0]);
 check("2-row shell order (full-height overview anchor + right stack)", bar.querySelector(".board-tools").children.map(function (n) { return n.className; }), ["board-action board-overview", "board-stack"]);
-check("Row 1 actions and divider order", bar.querySelector(".board-acts").children.map(function (n) { return n.className; }), ["board-term-slot", "board-web-slot", "board-action board-download", "board-action board-files", "board-action board-stage-fill", "board-acts-vdiv"]);
+check("Row 1 actions, divider and audit slot order", bar.querySelector(".board-acts").children.map(function (n) { return n.className; }), ["board-term-slot", "board-web-slot", "board-action board-download", "board-action board-files", "board-action board-stage-fill", "board-acts-vdiv", "board-audit-slot"]);
 check("stack holds actions and state filter", bar.querySelector(".board-stack").children.map(function (n) { return n.className; }), ["board-acts", "board-state-filter"]);
 check("overview starts unpressed", bar.querySelector(".board-overview").getAttribute("aria-pressed"), "false");
 check("stage fill starts unpressed", bar.querySelector(".board-stage-fill").getAttribute("aria-pressed"), "false");

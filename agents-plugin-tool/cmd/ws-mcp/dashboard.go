@@ -266,6 +266,7 @@ func dashboardCommand(args []string) {
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
+			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
 			d.Index().Reread(wsmailbox.ReplyID(key))
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
@@ -345,6 +346,7 @@ func dashboardCommand(args []string) {
 		SessionForgotten: func(id string) { cron.sessionForgotten(agents, id) },
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
+		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
