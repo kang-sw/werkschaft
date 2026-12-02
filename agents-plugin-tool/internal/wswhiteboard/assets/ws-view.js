@@ -365,8 +365,24 @@
     };
   }
 
-  var DANGEROUS_TAGS = new Set("script iframe object embed style link form base meta template".split(" "));
+  var DANGEROUS_TAGS = new Set("script iframe object embed style link form base meta template foreignobject".split(" "));
   var SAFE_TAGS = new Set("a abbr b blockquote br button caption code col colgroup dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead time tr u ul var".split(" "));
+  var SVG_SAFE_TAGS = new Set("svg g path circle ellipse rect line polyline polygon text tspan defs marker".split(" "));
+  var SVG_SAFE_ATTRS = /^(?:viewbox|width|height|d|cx|cy|r|rx|ry|x|y|x1|x2|y1|y2|dx|dy|points|fill|fill-opacity|stroke|stroke-width|stroke-dasharray|stroke-linecap|stroke-linejoin|stroke-opacity|opacity|font-size|font-family|font-weight|text-anchor|transform|aria-hidden|role)$/;
+  var TONE_ALIASES = { danger: "red", accent: "blue", ok: "green", warn: "amber" };
+  var VALID_TONES = { default: true, blue: true, amber: true, green: true, purple: true, red: true, muted: true };
+  var EMBED_BLOCK_TAGS = new Set("v:deep v:mermaid v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
+  var HOVER_OPEN_MS = 100;
+  var HOVER_CLOSE_MS = 200;
+  var TERM_NARROW_PX = 360;
+  var currentViewportTop = (typeof global.__wbViewportTop === "number" && isFinite(global.__wbViewportTop)) ? global.__wbViewportTop : null;
+
+  function normalizeTone(tone, fallback) {
+    var t = String(tone || "").trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(TONE_ALIASES, t)) t = TONE_ALIASES[t];
+    if (VALID_TONES[t]) return t;
+    return fallback || "default";
+  }
   function safeURL(value) {
     var normalized = String(value).replace(/[\u0000-\u0020\u007f-\u009f]/g, "");
     var scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalized);
@@ -586,15 +602,319 @@
     var watchers = [];
     var popovers = [];
     var mermaidControllers = [];
+    var articleControllers = [];
+    var articleStack = [];
+    var stepStack = [];
+    var svgContextDepth = 0;
+    var hasTerms = false;
     var cleanups = [];
 
     var viewEl = doc.createElement("div");
     viewEl.className = "wsv-view";
 
-    function toneClass(tone) {
-      var valid = ["default", "blue", "amber", "green", "purple", "red", "muted"];
-      var t = (tone || "default").toLowerCase();
-      return "wsv-tone-" + (valid.indexOf(t) !== -1 ? t : "default");
+    function toneClass(tone, fallback) {
+      return "wsv-tone-" + normalizeTone(tone, fallback || "default");
+    }
+
+    function hydrateViewMath(target) {
+      if (global.WsMath && typeof global.WsMath.render === "function") {
+        global.WsMath.render(target || viewEl);
+      }
+    }
+
+    // ---- Shared <v:term> Hover/Pin Popover & Narrow Inline Card Controller ----
+    var termPopoverEl = null;
+    var termHoverOpenTimer = null;
+    var termHoverCloseTimer = null;
+    var termState = { anchorEl: null, pinned: false };
+
+    function clearTermTimers() {
+      if (termHoverOpenTimer) { global.clearTimeout(termHoverOpenTimer); termHoverOpenTimer = null; }
+      if (termHoverCloseTimer) { global.clearTimeout(termHoverCloseTimer); termHoverCloseTimer = null; }
+    }
+
+    function isTermNarrow() {
+      var w = viewEl.clientWidth || (viewEl.getBoundingClientRect ? viewEl.getBoundingClientRect().width : 0);
+      return w > 0 && w <= TERM_NARROW_PX;
+    }
+
+    function buildTermCardContent(termData, pinned, isInline) {
+      var frag = doc.createDocumentFragment();
+      var head = doc.createElement("div");
+      head.className = "wsv-term-pop-head";
+
+      var titleRow = doc.createElement("span");
+      titleRow.className = "wsv-term-pop-title-row";
+      var dot = doc.createElement("i");
+      dot.className = "wsv-term-pop-dot";
+      dot.setAttribute("aria-hidden", "true");
+      var titleEl = doc.createElement("span");
+      titleEl.className = "wsv-term-pop-title";
+      titleEl.textContent = termData.title;
+      titleRow.appendChild(dot);
+      titleRow.appendChild(titleEl);
+      if (termData.tag) {
+        var tagEl = doc.createElement("span");
+        tagEl.className = "wsv-term-pop-tag";
+        tagEl.textContent = termData.tag;
+        titleRow.appendChild(tagEl);
+      }
+      head.appendChild(titleRow);
+
+      var actions = doc.createElement("div");
+      actions.className = "wsv-term-pop-actions";
+      if (pinned && !isInline) {
+        var pinPill = doc.createElement("span");
+        pinPill.className = "wsv-term-pin-pill";
+        pinPill.textContent = viewT("js.wb.view.term.pinned");
+        actions.appendChild(pinPill);
+      }
+      var closeBtn = doc.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "wsv-term-pop-close";
+      closeBtn.setAttribute("data-term-close", "true");
+      closeBtn.textContent = viewT("js.wb.view.term.close");
+      actions.appendChild(closeBtn);
+      head.appendChild(actions);
+      frag.appendChild(head);
+
+      if (termData.formula) {
+        var mathEl = doc.createElement("div");
+        mathEl.className = "wsv-math-compact ws-math ws-math-block";
+        mathEl.setAttribute("data-ws-math", "block");
+        mathEl.textContent = termData.formula;
+        frag.appendChild(mathEl);
+      }
+
+      var bodyClone = termData.bodyTemplate.cloneNode(true);
+      var miniSvg = bodyClone.querySelector("svg");
+      if (miniSvg) {
+        var svgParent = miniSvg.parentNode;
+        svgParent.removeChild(miniSvg);
+        if (svgParent && svgParent !== bodyClone && svgParent.tagName === "P" && !svgParent.textContent.trim() && !svgParent.children.length && svgParent.parentNode) {
+          svgParent.parentNode.removeChild(svgParent);
+        }
+        var grid = doc.createElement("div");
+        grid.className = "wsv-term-pop-grid";
+        var defBox = doc.createElement("div");
+        defBox.className = "wsv-term-pop-def";
+        while (bodyClone.firstChild) defBox.appendChild(bodyClone.firstChild);
+        var svgWrap = doc.createElement("div");
+        svgWrap.className = "wsv-term-mini-svg";
+        svgWrap.appendChild(miniSvg);
+        grid.appendChild(defBox);
+        grid.appendChild(svgWrap);
+        frag.appendChild(grid);
+      } else if (bodyClone.childNodes.length) {
+        var defOnly = doc.createElement("div");
+        defOnly.className = "wsv-term-pop-def";
+        while (bodyClone.firstChild) defOnly.appendChild(bodyClone.firstChild);
+        frag.appendChild(defOnly);
+      }
+
+      if (!isInline) {
+        var hint = doc.createElement("div");
+        hint.className = "wsv-term-pop-hint";
+        hint.textContent = pinned ? viewT("js.wb.view.term.hint.pinned") : viewT("js.wb.view.term.hint.hover");
+        frag.appendChild(hint);
+      }
+      return frag;
+    }
+
+    function closeTermPopover() {
+      clearTermTimers();
+      termState.anchorEl = null;
+      termState.pinned = false;
+      Array.prototype.forEach.call(viewEl.querySelectorAll(".wsv-term-chip"), function (c) {
+        c.setAttribute("data-open", "false");
+        c.setAttribute("data-pinned", "false");
+        c.setAttribute("aria-expanded", "false");
+      });
+      Array.prototype.forEach.call(viewEl.querySelectorAll(".wsv-term-inline-card"), function (card) {
+        if (card.parentNode) card.parentNode.removeChild(card);
+      });
+      if (termPopoverEl) {
+        termPopoverEl.setAttribute("data-visible", "false");
+        termPopoverEl.hidden = true;
+      }
+    }
+
+    function positionTermPopover(chipEl) {
+      if (!termPopoverEl || termPopoverEl.hidden || !chipEl) return;
+      var hostRect = viewEl.getBoundingClientRect();
+      var chipRect = chipEl.getBoundingClientRect();
+      var hostW = viewEl.clientWidth || hostRect.width || 370;
+      var popW = Math.min(370, Math.max(240, hostW - 16));
+      termPopoverEl.style.width = Math.round(popW) + "px";
+
+      var left = chipRect.left - hostRect.left + chipRect.width / 2 - popW / 2;
+      left = Math.max(4, Math.min(Math.max(4, hostW - popW - 4), left));
+
+      var popH = termPopoverEl.offsetHeight || 120;
+      var top = chipRect.bottom - hostRect.top + 6;
+      var vpBottom = Math.min(hostRect.bottom, global.innerHeight || hostRect.bottom);
+      if ((chipRect.bottom + 6 + popH > vpBottom) && (chipRect.top - hostRect.top > popH + 10)) {
+        top = chipRect.top - hostRect.top - popH - 6;
+      }
+      termPopoverEl.style.left = Math.round(left) + "px";
+      termPopoverEl.style.top = Math.round(Math.max(4, top)) + "px";
+    }
+
+    function openTermForChip(chipEl, pinned) {
+      var termData = chipEl && chipEl.__wsvTermData;
+      if (!termData) return;
+      clearTermTimers();
+      termState.anchorEl = chipEl;
+      termState.pinned = !!pinned;
+
+      Array.prototype.forEach.call(viewEl.querySelectorAll(".wsv-term-chip"), function (c) {
+        var match = c === chipEl;
+        c.setAttribute("data-open", match ? "true" : "false");
+        c.setAttribute("data-pinned", match && termState.pinned ? "true" : "false");
+        c.setAttribute("aria-expanded", match ? "true" : "false");
+      });
+      Array.prototype.forEach.call(viewEl.querySelectorAll(".wsv-term-inline-card"), function (card) {
+        if (card.parentNode) card.parentNode.removeChild(card);
+      });
+
+      if (isTermNarrow()) {
+        if (termPopoverEl) {
+          termPopoverEl.setAttribute("data-visible", "false");
+          termPopoverEl.hidden = true;
+        }
+        var inlineCard = doc.createElement("div");
+        inlineCard.className = "wsv-term-inline-card " + toneClass(termData.tone, "blue");
+        inlineCard.setAttribute("role", "region");
+        inlineCard.setAttribute("aria-label", termData.title || viewT("js.wb.view.term.dialog"));
+        inlineCard.appendChild(buildTermCardContent(termData, true, true));
+
+        var liHost = chipEl.closest && chipEl.closest("li");
+        if (liHost) {
+          liHost.appendChild(inlineCard);
+        } else {
+          var pHost = chipEl.closest && chipEl.closest("p");
+          if (pHost && pHost.parentNode) {
+            pHost.parentNode.insertBefore(inlineCard, pHost.nextSibling);
+          } else {
+            var blkHost = (chipEl.closest && chipEl.closest(".wsv-beat-block, .wsv-beat-prose-box")) || chipEl.parentElement;
+            if (blkHost) blkHost.appendChild(inlineCard);
+          }
+        }
+        hydrateViewMath(inlineCard);
+        return;
+      }
+
+      if (!termPopoverEl) return;
+      termPopoverEl.className = "wsv-term-popover " + toneClass(termData.tone, "blue");
+      termPopoverEl.innerHTML = "";
+      termPopoverEl.appendChild(buildTermCardContent(termData, termState.pinned, false));
+      termPopoverEl.setAttribute("data-visible", "false");
+      termPopoverEl.hidden = false;
+      hydrateViewMath(termPopoverEl);
+      positionTermPopover(chipEl);
+
+      requestAnimationFrame(function () {
+        if (termPopoverEl && !termPopoverEl.hidden && termState.anchorEl === chipEl) {
+          positionTermPopover(chipEl);
+          termPopoverEl.setAttribute("data-visible", "true");
+        }
+      });
+    }
+
+    function scheduleTermHoverClose() {
+      if (termState.pinned) return;
+      if (termHoverOpenTimer) { global.clearTimeout(termHoverOpenTimer); termHoverOpenTimer = null; }
+      if (termHoverCloseTimer) global.clearTimeout(termHoverCloseTimer);
+      termHoverCloseTimer = global.setTimeout(function () {
+        termHoverCloseTimer = null;
+        if (!termState.pinned) closeTermPopover();
+      }, HOVER_CLOSE_MS);
+    }
+
+    function attachTermInteractions() {
+      if (!hasTerms || termPopoverEl) return;
+      termPopoverEl = doc.createElement("div");
+      termPopoverEl.className = "wsv-term-popover";
+      termPopoverEl.setAttribute("role", "dialog");
+      termPopoverEl.setAttribute("aria-label", viewT("js.wb.view.term.dialog"));
+      termPopoverEl.hidden = true;
+      viewEl.appendChild(termPopoverEl);
+
+      termPopoverEl.addEventListener("mouseenter", function () {
+        if (termHoverCloseTimer) { global.clearTimeout(termHoverCloseTimer); termHoverCloseTimer = null; }
+      });
+      termPopoverEl.addEventListener("mouseleave", function () {
+        scheduleTermHoverClose();
+      });
+      termPopoverEl.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("[data-term-close]")) {
+          ev.stopPropagation();
+          closeTermPopover();
+          return;
+        }
+        ev.stopPropagation();
+      });
+
+      viewEl.addEventListener("mouseover", function (ev) {
+        if (isTermNarrow()) return;
+        var chip = ev.target && ev.target.closest && ev.target.closest(".wsv-term-chip");
+        if (!chip || !viewEl.contains(chip)) return;
+        if (termHoverCloseTimer) { global.clearTimeout(termHoverCloseTimer); termHoverCloseTimer = null; }
+        if (termState.pinned && termState.anchorEl !== chip) return;
+        if (termState.anchorEl === chip) return;
+        if (termHoverOpenTimer) global.clearTimeout(termHoverOpenTimer);
+        termHoverOpenTimer = global.setTimeout(function () {
+          termHoverOpenTimer = null;
+          if (chip.isConnected && !isTermNarrow()) openTermForChip(chip, false);
+        }, HOVER_OPEN_MS);
+      });
+
+      viewEl.addEventListener("mouseout", function (ev) {
+        if (isTermNarrow()) return;
+        var chip = ev.target && ev.target.closest && ev.target.closest(".wsv-term-chip");
+        if (!chip || !viewEl.contains(chip)) return;
+        var toEl = ev.relatedTarget;
+        if (toEl && (chip.contains(toEl) || (termPopoverEl && termPopoverEl.contains(toEl)))) return;
+        scheduleTermHoverClose();
+      });
+
+      viewEl.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("[data-term-close]")) {
+          ev.stopPropagation();
+          closeTermPopover();
+          return;
+        }
+        var chip = ev.target && ev.target.closest && ev.target.closest(".wsv-term-chip");
+        if (!chip || !viewEl.contains(chip)) return;
+        ev.stopPropagation();
+        clearTermTimers();
+        var sameChip = termState.anchorEl === chip;
+        if (isTermNarrow()) {
+          if (sameChip) closeTermPopover();
+          else openTermForChip(chip, true);
+          return;
+        }
+        if (sameChip && termState.pinned) {
+          closeTermPopover();
+        } else {
+          openTermForChip(chip, true);
+        }
+      });
+
+      if (typeof ResizeObserver !== "undefined") {
+        var lastNarrow = isTermNarrow();
+        var termRo = new ResizeObserver(function () {
+          var nowNarrow = isTermNarrow();
+          if (termState.anchorEl) {
+            if (nowNarrow !== lastNarrow) closeTermPopover();
+            else if (!nowNarrow && termPopoverEl && !termPopoverEl.hidden) positionTermPopover(termState.anchorEl);
+          }
+          lastNarrow = nowNarrow;
+        });
+        termRo.observe(viewEl);
+        cleanups.push(function () { termRo.disconnect(); });
+      }
+      cleanups.push(clearTermTimers);
     }
 
     function applyAction(el) {
@@ -714,8 +1034,573 @@
       compileChildren(frag.body, destEl);
     }
 
+    function nextElementSkippingWs(nodes, startIdx) {
+      for (var j = startIdx; j < nodes.length; j++) {
+        var n = nodes[j];
+        if (n.nodeType === 3) {
+          if (n.textContent && n.textContent.trim()) return -1;
+          continue;
+        }
+        if (n.nodeType === 1) return j;
+      }
+      return -1;
+    }
+
+    function compileEditorialChildren(srcParent, destParent, useProseBox) {
+      var nodes = Array.prototype.slice.call(srcParent.childNodes);
+      var proseBox = null;
+      var prevOut = null;
+
+      function targetProse() {
+        if (!useProseBox) return destParent;
+        if (!proseBox) {
+          proseBox = doc.createElement("div");
+          proseBox.className = "wsv-beat-prose-box";
+          destParent.appendChild(proseBox);
+        }
+        return proseBox;
+      }
+
+      for (var i = 0; i < nodes.length; i++) {
+        var child = nodes[i];
+        if (child.nodeType === 3) {
+          if (child.textContent && child.textContent.trim()) {
+            targetProse().appendChild(doc.createTextNode(child.textContent));
+          }
+          continue;
+        }
+        if (child.nodeType !== 1) continue;
+        var childTag = child.tagName.toLowerCase();
+
+        if (childTag === "v:lead") {
+          var leadEl = compileElement(child, prevOut);
+          var nextIdx = nextElementSkippingWs(nodes, i + 1);
+          if (nextIdx !== -1) {
+            var nextTag = nodes[nextIdx].tagName.toLowerCase();
+            if (nextTag === "ul" || nextTag === "ol") {
+              var listEl = compileElement(nodes[nextIdx], leadEl);
+              if (listEl && listEl.tagName === "UL") listEl.classList.add("wsv-scannable-list");
+              var blk = doc.createElement("div");
+              blk.className = "wsv-beat-block";
+              if (leadEl && !leadEl.__wsvPortaled) blk.appendChild(leadEl);
+              if (listEl && !listEl.__wsvPortaled) blk.appendChild(listEl);
+              targetProse().appendChild(blk);
+              prevOut = blk;
+              i = nextIdx;
+              continue;
+            }
+          }
+          if (leadEl && !leadEl.__wsvPortaled) {
+            targetProse().appendChild(leadEl);
+            prevOut = leadEl;
+          }
+          continue;
+        }
+
+        if (useProseBox && EMBED_BLOCK_TAGS.has(childTag)) {
+          proseBox = null;
+          var embedEl = compileElement(child, prevOut);
+          if (embedEl && !embedEl.__wsvPortaled) {
+            destParent.appendChild(embedEl);
+            prevOut = embedEl;
+          }
+          continue;
+        }
+
+        var built = compileElement(child, prevOut);
+        if (built && !built.__wsvPortaled) {
+          if (built.tagName === "UL") built.classList.add("wsv-scannable-list");
+          var host = useProseBox ? targetProse() : destParent;
+          host.appendChild(built);
+          prevOut = built;
+        }
+      }
+    }
+
     function compileElement(el, prevSibling) {
       var tag = el.tagName.toLowerCase();
+
+      if (tag === "v:article") {
+        var art = doc.createElement("article");
+        art.className = "wsv-art-root";
+        art.setAttribute("data-depth", "standard");
+
+        var bar = doc.createElement("div");
+        bar.className = "wsv-depth-sticky";
+        bar.setAttribute("role", "region");
+        bar.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
+        bar.hidden = true;
+
+        var barLeft = doc.createElement("div");
+        barLeft.className = "wsv-depth-sticky-left";
+        var badgeEl = doc.createElement("span");
+        badgeEl.className = "wsv-depth-lock-badge";
+        badgeEl.setAttribute("data-locked", "free");
+        badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
+        var countEl = doc.createElement("span");
+        countEl.className = "wsv-depth-count";
+        barLeft.appendChild(badgeEl);
+        barLeft.appendChild(countEl);
+        bar.appendChild(barLeft);
+
+        var seg = doc.createElement("div");
+        seg.className = "wsv-depth-seg";
+        seg.setAttribute("role", "group");
+        seg.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
+        var segDefs = [
+          { mode: "intuition", key: "js.wb.view.depth.intuition" },
+          { mode: "standard", key: "js.wb.view.depth.standard" },
+          { mode: "deep", key: "js.wb.view.depth.deep" }
+        ];
+        var segBtns = segDefs.map(function (def) {
+          var b = doc.createElement("button");
+          b.type = "button";
+          b.className = "wsv-depth-btn";
+          b.setAttribute("data-depth", def.mode);
+          var act = def.mode === "standard";
+          b.setAttribute("data-active", act ? "true" : "false");
+          b.setAttribute("aria-pressed", act ? "true" : "false");
+          b.textContent = viewT(def.key);
+          seg.appendChild(b);
+          return b;
+        });
+        bar.appendChild(seg);
+        art.appendChild(bar);
+
+        var eyebrow = el.getAttribute("eyebrow");
+        var artTitle = el.getAttribute("title");
+        var subtitle = el.getAttribute("subtitle");
+        if (eyebrow || artTitle || subtitle) {
+          var header = doc.createElement("header");
+          header.className = "wsv-art-header";
+          if (eyebrow) {
+            var eb = doc.createElement("span");
+            eb.className = "wsv-art-eyebrow";
+            eb.textContent = eyebrow;
+            header.appendChild(eb);
+          }
+          if (artTitle) {
+            var h1 = doc.createElement("h1");
+            h1.className = "wsv-art-h1";
+            h1.textContent = artTitle;
+            header.appendChild(h1);
+          }
+          if (subtitle) {
+            var sub = doc.createElement("p");
+            sub.className = "wsv-art-subtitle";
+            sub.textContent = subtitle;
+            header.appendChild(sub);
+          }
+          art.appendChild(header);
+        }
+
+        var artCtx = {
+          root: art,
+          bar: bar,
+          rails: [],
+          mode: "standard",
+          stuckDy: 0,
+          depthLockDisabled: el.getAttribute("depth-lock") === "false"
+        };
+
+        function updateSticky(vpTop) {
+          if (bar.hidden || !art.isConnected) return;
+          if (vpTop === null || vpTop === undefined || rootEl.hasAttribute("data-wb-max")) {
+            artCtx.stuckDy = 0;
+            bar.style.transform = "";
+            bar.removeAttribute("data-stuck");
+            return;
+          }
+          var barRect = bar.getBoundingClientRect();
+          var artRect = art.getBoundingClientRect();
+          if (!barRect.height && !artRect.height) return;
+          var scrollY = global.scrollY || (doc.documentElement && doc.documentElement.scrollTop) || 0;
+          var curDy = artCtx.stuckDy || 0;
+          var barNaturalTop = barRect.top + scrollY - curDy;
+          var artBottom = artRect.bottom + scrollY;
+          var barH = bar.offsetHeight || barRect.height || 0;
+          var maxTop = Math.max(barNaturalTop, artBottom - barH);
+          var targetTop = Math.max(barNaturalTop, Math.min(vpTop, maxTop));
+          var dy = Math.max(0, Math.round(targetTop - barNaturalTop));
+          if (dy !== artCtx.stuckDy) {
+            artCtx.stuckDy = dy;
+            bar.style.transform = dy > 0 ? "translateY(" + dy + "px)" : "";
+            bar.setAttribute("data-stuck", dy > 0 ? "true" : "false");
+          }
+        }
+        artCtx.updateSticky = updateSticky;
+
+        function syncDepthUi() {
+          var openCount = 0;
+          artCtx.rails.forEach(function (r) { if (r.open) openCount++; });
+          if (artCtx.mode === "intuition") {
+            badgeEl.textContent = viewT("js.wb.view.depth.badge.collapsed");
+            badgeEl.setAttribute("data-locked", "collapsed");
+          } else if (artCtx.mode === "deep") {
+            badgeEl.textContent = viewT("js.wb.view.depth.badge.expanded");
+            badgeEl.setAttribute("data-locked", "expanded");
+          } else {
+            badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
+            badgeEl.setAttribute("data-locked", "free");
+          }
+          countEl.textContent = viewT("js.wb.view.depth.count", openCount, artCtx.rails.length);
+          segBtns.forEach(function (btn) {
+            var active = btn.getAttribute("data-depth") === artCtx.mode;
+            btn.setAttribute("data-active", active ? "true" : "false");
+            btn.setAttribute("aria-pressed", active ? "true" : "false");
+          });
+          art.setAttribute("data-depth", artCtx.mode);
+          artCtx.rails.forEach(function (r) {
+            r.el.setAttribute("data-open", r.open ? "true" : "false");
+            r.trigger.setAttribute("aria-expanded", r.open ? "true" : "false");
+            if (r.open) hydrateViewMath(r.el);
+          });
+          updateSticky(currentViewportTop);
+        }
+
+        function applyGlobalDepth(mode) {
+          artCtx.mode = mode;
+          if (mode === "intuition") {
+            artCtx.rails.forEach(function (r) { r.open = false; });
+          } else if (mode === "deep") {
+            artCtx.rails.forEach(function (r) { r.open = true; });
+          } else {
+            var anyOpen = artCtx.rails.some(function (r) { return r.open; });
+            var allOpen = artCtx.rails.every(function (r) { return r.open; });
+            if (!anyOpen || allOpen) {
+              var hasInitial = artCtx.rails.some(function (r) { return r.initialOpen; });
+              artCtx.rails.forEach(function (r, idx) {
+                r.open = hasInitial ? r.initialOpen : (idx === 0);
+              });
+            }
+          }
+          syncDepthUi();
+        }
+
+        artCtx.toggleRail = function (railEntry) {
+          railEntry.open = !railEntry.open;
+          var count = artCtx.rails.filter(function (r) { return r.open; }).length;
+          if (count === 0) artCtx.mode = "intuition";
+          else if (count === artCtx.rails.length) artCtx.mode = "deep";
+          else artCtx.mode = "standard";
+          syncDepthUi();
+        };
+
+        segBtns.forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            applyGlobalDepth(btn.getAttribute("data-depth"));
+          });
+        });
+
+        var beatsStack = doc.createElement("div");
+        beatsStack.className = "wsv-beats-stack";
+        articleStack.push(artCtx);
+        compileEditorialChildren(el, beatsStack, false);
+        articleStack.pop();
+        art.appendChild(beatsStack);
+
+        if (artCtx.rails.length > 0 && !artCtx.depthLockDisabled) {
+          bar.hidden = false;
+          syncDepthUi();
+          articleControllers.push(artCtx);
+          if (typeof ResizeObserver !== "undefined") {
+            var artRo = new ResizeObserver(function () { updateSticky(currentViewportTop); });
+            artRo.observe(art);
+            cleanups.push(function () { artRo.disconnect(); });
+          }
+        }
+        return art;
+      }
+
+      if (tag === "v:beat") {
+        var sec = doc.createElement("section");
+        sec.className = "wsv-beat-section";
+        var beatId = el.getAttribute("id");
+        if (beatId && /^[a-zA-Z0-9_-]+$/.test(beatId)) sec.id = beatId;
+        var bNum = el.getAttribute("num");
+        var bTitle = el.getAttribute("title");
+        if (bNum || bTitle) {
+          var bHead = doc.createElement("div");
+          bHead.className = "wsv-beat-head";
+          if (bNum) {
+            var nEl = doc.createElement("span");
+            nEl.className = "wsv-beat-num";
+            nEl.textContent = bNum;
+            bHead.appendChild(nEl);
+          }
+          if (bTitle) {
+            var tEl = doc.createElement("h2");
+            tEl.className = "wsv-beat-title";
+            tEl.textContent = bTitle;
+            bHead.appendChild(tEl);
+          }
+          sec.appendChild(bHead);
+        }
+        compileEditorialChildren(el, sec, true);
+        return sec;
+      }
+
+      if (tag === "v:lead") {
+        var leadP = doc.createElement("p");
+        leadP.className = "wsv-beat-lead";
+        var tmpLead = doc.createElement("div");
+        compileChildren(el, tmpLead);
+        var leadChildren = Array.prototype.slice.call(tmpLead.childNodes);
+        var meaningful = leadChildren.filter(function (n) {
+          return n.nodeType !== 3 || (n.textContent && n.textContent.trim());
+        });
+        if (meaningful.length === 1 && meaningful[0].nodeType === 1 && meaningful[0].tagName === "P") {
+          while (meaningful[0].firstChild) leadP.appendChild(meaningful[0].firstChild);
+        } else {
+          var pIdx = 0;
+          leadChildren.forEach(function (n) {
+            if (n.nodeType === 1 && n.tagName === "P") {
+              if (pIdx > 0) leadP.appendChild(doc.createElement("br"));
+              while (n.firstChild) leadP.appendChild(n.firstChild);
+              pIdx++;
+            } else {
+              leadP.appendChild(n);
+            }
+          });
+        }
+        return leadP;
+      }
+
+      if (tag === "v:steps") {
+        var stepsEl = doc.createElement("div");
+        stepsEl.className = "wsv-steps wsv-beats-stack";
+        stepStack.push({ count: 0 });
+        compileChildren(el, stepsEl);
+        stepStack.pop();
+        return stepsEl;
+      }
+
+      if (tag === "v:step") {
+        var stepCtx = stepStack.length ? stepStack[stepStack.length - 1] : null;
+        if (stepCtx) stepCtx.count++;
+        var sNum = el.getAttribute("num");
+        if (!sNum && stepCtx) {
+          sNum = stepCtx.count < 10 ? "0" + stepCtx.count : String(stepCtx.count);
+        }
+        var sTone = normalizeTone(el.getAttribute("tone"), "blue");
+        var stepSec = doc.createElement("section");
+        stepSec.className = "wsv-step wsv-beat-section " + toneClass(sTone, "blue");
+        var stepId = el.getAttribute("id");
+        if (stepId && /^[a-zA-Z0-9_-]+$/.test(stepId)) stepSec.id = stepId;
+        var sTitle = el.getAttribute("title");
+        if (sNum || sTitle) {
+          var sHead = doc.createElement("div");
+          sHead.className = "wsv-beat-head";
+          if (sNum) {
+            var snEl = doc.createElement("span");
+            snEl.className = "wsv-beat-num";
+            snEl.textContent = sNum;
+            sHead.appendChild(snEl);
+          }
+          if (sTitle) {
+            var stEl = doc.createElement("h2");
+            stEl.className = "wsv-beat-title";
+            stEl.textContent = sTitle;
+            sHead.appendChild(stEl);
+          }
+          stepSec.appendChild(sHead);
+        }
+        compileEditorialChildren(el, stepSec, true);
+        return stepSec;
+      }
+
+      if (tag === "v:em") {
+        var emTone = normalizeTone(el.getAttribute("tone"), "blue");
+        if (emTone === "default") emTone = "blue";
+        var emSpan = doc.createElement("span");
+        emSpan.className = "wsv-em wsv-em-" + emTone;
+        compileChildren(el, emSpan);
+        return emSpan;
+      }
+
+      if (tag === "v:term") {
+        hasTerms = true;
+        if (viewEl.isConnected && !termPopoverEl) attachTermInteractions();
+        var termTone = normalizeTone(el.getAttribute("tone"), "blue");
+        var label = el.getAttribute("label") || el.getAttribute("title") || "";
+        var termTitle = el.getAttribute("title") || label;
+        var termTag = el.getAttribute("tag") || "";
+        var termFormula = el.getAttribute("formula") || "";
+
+        var bodyTemplate = doc.createElement("div");
+        svgContextDepth++;
+        compileChildren(el, bodyTemplate);
+        svgContextDepth--;
+
+        var chipBtn = doc.createElement("button");
+        chipBtn.type = "button";
+        chipBtn.className = "wsv-term-chip " + toneClass(termTone, "blue");
+        chipBtn.setAttribute("aria-haspopup", "dialog");
+        chipBtn.setAttribute("aria-expanded", "false");
+        chipBtn.setAttribute("data-open", "false");
+        chipBtn.setAttribute("data-pinned", "false");
+
+        var chipDot = doc.createElement("i");
+        chipDot.className = "wsv-term-chip-dot";
+        chipDot.setAttribute("aria-hidden", "true");
+        var chipLbl = doc.createElement("span");
+        chipLbl.textContent = label || termTitle;
+        chipBtn.appendChild(chipDot);
+        chipBtn.appendChild(chipLbl);
+
+        chipBtn.__wsvTermData = {
+          tone: termTone,
+          title: termTitle,
+          tag: termTag,
+          formula: termFormula,
+          bodyTemplate: bodyTemplate
+        };
+        return chipBtn;
+      }
+
+      if (tag === "v:deep") {
+        var deepTone = normalizeTone(el.getAttribute("tone"), "blue");
+        var initOpen = el.hasAttribute("open") && el.getAttribute("open") !== "false";
+        var rail = doc.createElement("div");
+        rail.className = "wsv-deep-rail " + toneClass(deepTone, "blue");
+        rail.setAttribute("data-open", initOpen ? "true" : "false");
+
+        var trigBtn = doc.createElement("button");
+        trigBtn.type = "button";
+        trigBtn.className = "wsv-deep-trigger";
+        trigBtn.setAttribute("aria-expanded", initOpen ? "true" : "false");
+
+        var trigLeft = doc.createElement("span");
+        trigLeft.className = "wsv-deep-trigger-left";
+        var caret = doc.createElement("span");
+        caret.className = "wsv-deep-caret";
+        caret.setAttribute("aria-hidden", "true");
+        caret.textContent = "▸";
+        var lblSpan = doc.createElement("span");
+        lblSpan.className = "wsv-deep-label";
+        var prefix = viewT("js.wb.view.deep.prefix");
+        var rawSum = (el.getAttribute("summary") || "").trim();
+        lblSpan.textContent = !rawSum ? prefix : (rawSum.indexOf(prefix) === 0 ? rawSum : prefix + ": " + rawSum);
+        trigLeft.appendChild(caret);
+        trigLeft.appendChild(lblSpan);
+        trigBtn.appendChild(trigLeft);
+
+        var deepBadge = el.getAttribute("badge");
+        if (deepBadge) {
+          var dbSpan = doc.createElement("span");
+          dbSpan.className = "wsv-deep-badge";
+          dbSpan.textContent = deepBadge;
+          trigBtn.appendChild(dbSpan);
+        }
+        rail.appendChild(trigBtn);
+
+        var deepPanel = doc.createElement("div");
+        deepPanel.className = "wsv-deep-panel";
+        var deepClip = doc.createElement("div");
+        deepClip.className = "wsv-deep-clip";
+        var deepBody = doc.createElement("div");
+        deepBody.className = "wsv-deep-body";
+        compileChildren(el, deepBody);
+        deepClip.appendChild(deepBody);
+        deepPanel.appendChild(deepClip);
+        rail.appendChild(deepPanel);
+
+        var activeArt = articleStack.length ? articleStack[articleStack.length - 1] : null;
+        if (activeArt) {
+          var railEntry = { el: rail, trigger: trigBtn, open: initOpen, initialOpen: initOpen };
+          activeArt.rails.push(railEntry);
+          trigBtn.addEventListener("click", function () {
+            activeArt.toggleRail(railEntry);
+          });
+        } else {
+          var standaloneOpen = initOpen;
+          trigBtn.addEventListener("click", function () {
+            standaloneOpen = !standaloneOpen;
+            rail.setAttribute("data-open", standaloneOpen ? "true" : "false");
+            trigBtn.setAttribute("aria-expanded", standaloneOpen ? "true" : "false");
+            if (standaloneOpen) hydrateViewMath(rail);
+          });
+        }
+        return rail;
+      }
+
+      if (tag === "v:compare") {
+        var cmp = doc.createElement("div");
+        var cmpCols = (el.getAttribute("cols") || "1:1").trim();
+        cmp.className = "wsv-compare-grid";
+        if (cmpCols && cmpCols !== "1:1" && /^[1-9]:[1-9]$/.test(cmpCols)) {
+          cmp.className += " wsv-compare-" + cmpCols.replace(":", "-");
+        }
+        compileChildren(el, cmp);
+        return cmp;
+      }
+
+      if (tag === "v:figure") {
+        var figTone = normalizeTone(el.getAttribute("tone"), "default");
+        var fig = doc.createElement("figure");
+        fig.className = "wsv-figure " + toneClass(figTone, "default");
+        var figTitle = el.getAttribute("title");
+        if (figTitle) {
+          var fHead = doc.createElement("div");
+          fHead.className = "wsv-figure-head";
+          var fTitle = doc.createElement("div");
+          fTitle.className = "wsv-figure-title";
+          fTitle.textContent = figTitle;
+          fHead.appendChild(fTitle);
+          fig.appendChild(fHead);
+        }
+        var fBody = doc.createElement("div");
+        fBody.className = "wsv-figure-body";
+        svgContextDepth++;
+        compileChildren(el, fBody);
+        svgContextDepth--;
+        fig.appendChild(fBody);
+        var figCaption = el.getAttribute("caption");
+        if (figCaption) {
+          var fCap = doc.createElement("figcaption");
+          fCap.className = "wsv-figure-caption";
+          fCap.textContent = figCaption;
+          fig.appendChild(fCap);
+        }
+        return fig;
+      }
+
+      if (tag === "v:metric") {
+        var metTone = normalizeTone(el.getAttribute("tone"), "muted");
+        var met = doc.createElement("div");
+        met.className = "wsv-metric " + toneClass(metTone, "muted");
+        var metLabel = el.getAttribute("label");
+        if (metLabel) {
+          var ml = doc.createElement("div");
+          ml.className = "wsv-metric-label";
+          ml.textContent = metLabel;
+          met.appendChild(ml);
+        }
+        var valRow = doc.createElement("div");
+        valRow.className = "wsv-metric-val-row";
+        var valEl = doc.createElement("span");
+        valEl.className = "wsv-metric-value";
+        var metVal = el.getAttribute("value");
+        if (metVal !== null) valEl.textContent = metVal;
+        else compileChildren(el, valEl);
+        valRow.appendChild(valEl);
+        var metUnit = el.getAttribute("unit");
+        if (metUnit) {
+          var mu = doc.createElement("span");
+          mu.className = "wsv-metric-unit";
+          mu.textContent = metUnit;
+          valRow.appendChild(mu);
+        }
+        var metDelta = el.getAttribute("delta");
+        if (metDelta) {
+          var md = doc.createElement("span");
+          md.className = "wsv-metric-delta";
+          md.textContent = metDelta;
+          valRow.appendChild(md);
+        }
+        met.appendChild(valRow);
+        return met;
+      }
 
       if (tag === "v:split") {
         var d = doc.createElement("div");
@@ -871,8 +1756,11 @@
       if (DANGEROUS_TAGS.has(tag)) return null;
       var chip = validChip(el);
       var inChip = chip || validChip(el.closest(".wbref"));
-      var svgTag = ["svg", "path", "circle", "rect", "line", "polyline"].indexOf(tag) !== -1;
-      if (!SAFE_TAGS.has(tag) && !(svgTag && inChip)) {
+      var svgAllowed = inChip || svgContextDepth > 0;
+      var svgTag = SVG_SAFE_TAGS.has(tag);
+      var mathMode = el.getAttribute("data-ws-math");
+      var isMathEl = (tag === "span" || tag === "div") && el.classList && el.classList.contains("ws-math") && (mathMode === "inline" || mathMode === "block");
+      if (!SAFE_TAGS.has(tag) && !(svgTag && svgAllowed)) {
         var fragment = doc.createDocumentFragment();
         compileChildren(el, fragment);
         return fragment;
@@ -881,26 +1769,37 @@
       Array.prototype.forEach.call(el.attributes, function (a) {
         var key = a.name.toLowerCase(), value = a.value;
         if (/^on/.test(key) || key === "style" || key === "srcdoc") return;
+        if (key === "data-ws-math") {
+          if (isMathEl) clone.setAttribute("data-ws-math", value);
+          return;
+        }
         if (key === "data-wb-nav" || key === "data-wb-topic" || key === "data-kind" || key === "data-missing") {
           if (chip) clone.setAttribute(key, value);
           return;
         }
         if (key === "href" || key === "src") {
+          if (svgTag) return;
           if (safeURL(value) && (key !== "href" || value.charAt(0) !== "#" || !el.classList.contains("wbref") || chip)) clone.setAttribute(key, value);
           return;
         }
         if (key === "class") {
           var classes = value.split(/\s+/).filter(function (c) {
             if (/^(?:wbref(?:-ico|-lbl)?|is-paired|is-inline)$/.test(c)) return !!inChip;
+            if (/^ws-math(?:-(?:inline|block))?$/.test(c)) return !!isMathEl;
             return /^(?:wsv-mono|wsv-muted)$/.test(c);
           });
           if (classes.length) clone.setAttribute("class", classes.join(" "));
           return;
         }
+        if (svgTag && svgAllowed) {
+          if (SVG_SAFE_ATTRS.test(key)) {
+            clone.setAttribute(key === "viewbox" ? "viewBox" : key, value);
+          }
+          return;
+        }
         if (/^(?:title|alt|width|height|colspan|rowspan|scope|start|reversed|open|type|disabled|aria-[a-z-]+)$/.test(key) ||
-            (chip && /^(?:role|tabindex)$/.test(key)) ||
-            (svgTag && inChip && /^(?:viewbox|d|cx|cy|r|x|y|x1|x2|y1|y2|rx|ry|points|fill|stroke|stroke-width)$/.test(key))) {
-          clone.setAttribute(key === "viewbox" ? "viewBox" : key, value);
+            (chip && /^(?:role|tabindex)$/.test(key))) {
+          clone.setAttribute(key, value);
         }
       });
       if (tag === "a") clone.setAttribute("rel", "noopener noreferrer");
@@ -2060,22 +2959,40 @@
     }
 
     compileChildren(srcRoot, viewEl);
+    attachTermInteractions();
     mountTarget.innerHTML = "";
     mountTarget.appendChild(viewEl);
+    hydrateViewMath(viewEl);
     sync();
 
-    var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () { sync(); });
+    function applyViewViewportTop(top) {
+      articleControllers.forEach(function (artCtx) { artCtx.updateSticky(top); });
+    }
+    if (currentViewportTop !== null && articleControllers.length) {
+      applyViewViewportTop(currentViewportTop);
+    }
 
-    function onDocClick() {
+    var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () {
+      sync();
+      if (currentViewportTop !== null && articleControllers.length) applyViewViewportTop(currentViewportTop);
+    });
+
+    function onDocClick(ev) {
       var closed = false;
       popovers.forEach(function (e) { if (!e.el.hidden && e.stateKey) { state[e.stateKey] = ""; closed = true; } });
       if (closed) sync();
+      if (termState.anchorEl) {
+        var t = ev && ev.target;
+        var insideTerm = t && t.closest && (t.closest(".wsv-term-chip") || t.closest(".wsv-term-popover") || t.closest(".wsv-term-inline-card"));
+        if (!insideTerm) closeTermPopover();
+      }
     }
     function onDocKey(ev) {
       if (ev.key !== "Escape") return;
       var closed = false;
       popovers.forEach(function (e) { if (!e.el.hidden && e.stateKey) { state[e.stateKey] = ""; closed = true; } });
       if (closed) sync();
+      if (termState.anchorEl) closeTermPopover();
     }
     doc.addEventListener("click", onDocClick);
     doc.addEventListener("keydown", onDocKey);
@@ -2085,8 +3002,10 @@
       state: state,
       ready: readyPromise,
       sync: sync,
+      setViewportTop: applyViewViewportTop,
       rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
       destroy: function () {
+        closeTermPopover();
         doc.removeEventListener("click", onDocClick);
         doc.removeEventListener("keydown", onDocKey);
         cleanups.forEach(function (fn) { try { fn(); } catch (e) { /* noop */ } });
@@ -2103,11 +3022,23 @@
     return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
   }
 
+  function setViewportTop(top) {
+    currentViewportTop = (typeof top === "number" && isFinite(top)) ? top : null;
+    activeViews.forEach(function (v) {
+      if (v && typeof v.setViewportTop === "function") v.setViewportTop(currentViewportTop);
+    });
+  }
+
   new MutationObserver(function (muts) {
+    var themeChanged = false;
+    var maxChanged = false;
     for (var i = 0; i < muts.length; i++) {
-      if (muts[i].attributeName === "data-theme") { refreshTheme(); break; }
+      if (muts[i].attributeName === "data-theme") themeChanged = true;
+      else if (muts[i].attributeName === "data-wb-max") maxChanged = true;
     }
-  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme"] });
+    if (themeChanged) refreshTheme();
+    if (maxChanged) setViewportTop(rootEl.hasAttribute("data-wb-max") ? null : currentViewportTop);
+  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme", "data-wb-max"] });
 
   Array.prototype.forEach.call(doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]'), function (source) {
     var target = doc.createElement("div");
@@ -2120,6 +3051,7 @@
   global.WsView = {
     mount: createView,
     refreshTheme: refreshTheme,
+    setViewportTop: setViewportTop,
     evalExpr: evalExpr
   };
 })(window);

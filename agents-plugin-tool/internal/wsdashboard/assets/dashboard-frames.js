@@ -44,6 +44,14 @@
         frameWins.set(f.contentWindow, f);
         if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
       }
+      if (!isMockup) {
+        f.wbLastVpTop = undefined;
+        f.addEventListener("load", function () {
+          f.wbLastVpTop = undefined;
+          scheduleFrameViewports();
+        });
+        scheduleFrameViewports();
+      }
       return f;
     } finally {
       if (jTok) WsJank.end(jTok);
@@ -244,6 +252,8 @@
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
       if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
       frameSizeFrame = 0;
+      if (frameVpRaf) cancelAnimationFrame(frameVpRaf);
+      frameVpRaf = 0;
       // Finish replacement ownership while both live documents still exist,
       // so a pending next frame never stays behind a hidden shell.
       q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
@@ -259,17 +269,25 @@
       // A frame still loading at the hide missed the pause, and its first
       // height report was dropped while hidden; the show asks each woken
       // frame to report again whether or not it was paused.
-      if (!paused) postDoc(f, { wbDoc: "size" });
+      if (!paused) {
+        f.wbLastVpTop = undefined;
+        postDoc(f, { wbDoc: "size" });
+      }
     });
+    if (!paused) scheduleFrameViewports();
   }
   function wakeFrames(t) {
     if (shHidden) return;
+    var woke = false;
     q("iframe.doc-frame[data-srcdoc]", t).forEach(function (f) {
       if (!f.wbParked) return;
       f.wbParked = false;
+      f.wbLastVpTop = undefined;
+      woke = true;
       postDoc(f, { wbDoc: "pause", paused: false });
       postDoc(f, { wbDoc: "size" });
     });
+    if (woke) scheduleFrameViewports();
   }
   // unmountFrame replaces frame f with its placeholder, mountFrame's
   // inverse, and returns it: the same attributes, the sandbox tokens back
@@ -624,12 +642,60 @@
     if (update) BoardScroll.applyGeometryDelta("frames", { layout: true });
     else if (pinLayout) freePinLayout();
     jCount = batch.size;
+    if (batch.size) scheduleFrameViewports();
     } finally {
       if (kept && kept.h.end) kept.h.end();
       if (update) BoardScroll.commitUpdate(update);
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }
+  // rAF-throttled visible-top relay for height-sized frames so in-frame sticky
+  // bars (e.g. <v:article> depth-lock) stay pinned while the host scrolls.
+  var frameVpRaf = 0;
+  function flushFrameViewports() {
+    frameVpRaf = 0;
+    if (shHidden) return;
+    var frames = q("iframe.doc-frame");
+    if (!frames.length) return;
+    var scrollerCache = new Map();
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      if (!f.isConnected || f.wbParked || f.wbNext || f.hidden) continue;
+      var top;
+      if (f.closest && f.closest("[data-max]")) {
+        top = null;
+      } else {
+        if (typeof f.getBoundingClientRect !== "function") continue;
+        var fr = f.getBoundingClientRect();
+        if (!fr.width && !fr.height) continue;
+        var clipTop = 0;
+        for (var p = f.parentNode; p && p.nodeType === 1 && p !== doc.documentElement; p = p.parentNode) {
+          var entry = scrollerCache.get(p);
+          if (!entry) {
+            var cs = window.getComputedStyle ? window.getComputedStyle(p) : null;
+            var isScroll = !!(cs && /auto|scroll|overlay/.test(cs.overflowY));
+            entry = isScroll && typeof p.getBoundingClientRect === "function"
+              ? { scroll: true, top: p.getBoundingClientRect().top + (p.clientTop || 0) }
+              : { scroll: false, top: 0 };
+            scrollerCache.set(p, entry);
+          }
+          if (entry.scroll && entry.top > clipTop) clipTop = entry.top;
+        }
+        top = Math.max(0, Math.round(clipTop - fr.top));
+      }
+      if (f.wbLastVpTop !== top) {
+        f.wbLastVpTop = top;
+        postDoc(f, { wbDoc: "viewport", top: top });
+      }
+    }
+  }
+  function scheduleFrameViewports() {
+    if (shHidden || frameVpRaf || typeof requestAnimationFrame !== "function") return;
+    frameVpRaf = requestAnimationFrame(flushFrameViewports);
+  }
+  doc.addEventListener("scroll", scheduleFrameViewports, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleFrameViewports, { passive: true });
+  window.wbSyncFrameViewports = scheduleFrameViewports;
   window.wbCardFindFrame = { post: postDoc };
   window.addEventListener("message", function (e) {
     var f = docFrame(e.source), m = e.data;

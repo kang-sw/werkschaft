@@ -30,7 +30,8 @@
       restoreOpen(doc);
       // A body frame that posted its height before the listener above existed
       // posts it again.
-      q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
+      q("iframe.doc-frame").forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
+      scheduleFrameViewports();
       if (typeof boardGestureInit === "function") boardGestureInit($("bcol"));
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes();
