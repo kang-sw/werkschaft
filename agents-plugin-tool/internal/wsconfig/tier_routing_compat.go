@@ -1,6 +1,9 @@
 package wsconfig
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // tierGroupsAfterBundles are the built-in groups added after a stored bundle
 // could already take their names. A value stored before they existed may
@@ -62,25 +65,62 @@ func (g *TierGraph) reaches(from, to string) bool {
 	return visit(from)
 }
 
-// breakLegacyGroupCycles keeps a stored value valid that stored a user node
-// named like a newly added group, whose pointers lead to a role the packaged
-// tree now parents under that group. Only an unoverridden packaged parent
-// edge is rewritten: to the pre-split parent when that does not cycle, else
-// to the caller. A stored "*" on the role is authored and keeps refusing.
-func (g *TierGraph) breakLegacyGroupCycles() {
+// walkFailures lists the node:size walks that fail validation's walk (hop
+// limit, bad pointer), ignoring a missing target, as validate does.
+func (g *TierGraph) walkFailures() map[string]bool {
+	out := map[string]bool{}
+	for _, name := range sortedKeys(g.nodes) {
+		for _, size := range TierSizes {
+			if _, err := g.walk(name, size, "", "", false); err != nil && !errors.Is(err, errTierTargetMissing) {
+				out[name+":"+size] = true
+			}
+		}
+	}
+	return out
+}
+
+// breaksValidation reports whether the graph now fails validation's cycle or
+// walk checks in a way the baseline (the role's edge cleared) does not, so an
+// authored failure elsewhere never blames the packaged edge.
+func (g *TierGraph) breaksValidation(baseCycle bool, base map[string]bool) bool {
+	if !baseCycle && g.findCycle(sortedKeys(g.nodes)) != nil {
+		return true
+	}
+	for key := range g.walkFailures() {
+		if !base[key] {
+			return true
+		}
+	}
+	return false
+}
+
+// healLegacyGroupParents keeps a stored value valid that stored user nodes
+// named like a newly added group: the packaged parent edge into that group
+// may cycle through, or lengthen past the hop limit, a chain the value
+// authored before the split. Only an unoverridden packaged parent edge is
+// rewritten, and only when it breaks cycle or hop-limit validation: to the
+// pre-split parent when that holds, else to the caller. A stored "*" on the
+// role is authored and keeps refusing, as does an authored overlong chain.
+func (g *TierGraph) healLegacyGroupParents() {
 	for _, name := range sortedKeys(g.nodes) {
 		node := g.nodes[name]
 		if node.kind != TierNodeRole || !node.packaged {
 			continue
 		}
-		target, err := parseTierTarget(node.pointers[tierSelectorAll])
+		original, had := node.pointers[tierSelectorAll]
+		target, err := parseTierTarget(original)
 		legacy, added := legacyTierGroupParent[target.name]
-		if err != nil || target.kind != tierTargetNode || !added || g.nodes[target.name] == nil || !g.reaches(target.name, name) {
+		if !had || err != nil || target.kind != tierTargetNode || !added || g.nodes[target.name] == nil {
 			continue
 		}
-		if g.nodes[legacy] != nil && legacy != name && !g.reaches(legacy, name) {
-			node.pointers[tierSelectorAll] = legacy + ":*"
-		} else {
+		delete(node.pointers, tierSelectorAll)
+		baseCycle, base := g.findCycle(sortedKeys(g.nodes)) != nil, g.walkFailures()
+		node.pointers[tierSelectorAll] = original
+		if !g.breaksValidation(baseCycle, base) {
+			continue
+		}
+		node.pointers[tierSelectorAll] = legacy + ":*"
+		if g.nodes[legacy] == nil || legacy == name || g.breaksValidation(baseCycle, base) {
 			delete(node.pointers, tierSelectorAll)
 		}
 	}

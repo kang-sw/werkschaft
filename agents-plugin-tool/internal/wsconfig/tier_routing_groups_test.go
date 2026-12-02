@@ -192,3 +192,85 @@ func TestLegacyGroupCycleOverridesStillRefuseOrStayUnaffected(t *testing.T) {
 		t.Fatalf("design -> claude.* = %q, %v", res.Trace(), err)
 	}
 }
+
+// chainRaw builds an acyclic user-node chain head -> n1 -> ... -> n7 -> codex
+// with the given selector; extra names the nodes' total count past head.
+func chainRaw(head, selector string, links int) string {
+	sizeSuffix := ":" + selector
+	if selector == "*" {
+		sizeSuffix = ":*"
+	}
+	var parts []string
+	prev := head
+	for i := 1; i <= links; i++ {
+		next := "n" + string(rune('0'+i))
+		parts = append(parts, `"`+prev+`":{"`+selector+`":"`+next+sizeSuffix+`"}`)
+		prev = next
+	}
+	end := "codex.*"
+	if selector != "*" {
+		end = "codex." + selector
+	}
+	parts = append(parts, `"`+prev+`":{"`+selector+`":"`+end+`"}`)
+	return strings.Join(parts, ",")
+}
+
+func TestLegacyGroupEightHopChainsKeepLoading(t *testing.T) {
+	for _, tc := range []struct{ head, role, token, parentVia string }{
+		{"design", "mockup-writer", "mockup-writer:medium", "implement"},
+		{"orchestrate", "ticket-handler", "ticket-handler:large", "implement"},
+		{"critique", "code-review-fit", "code-review-fit:medium", "review"},
+	} {
+		size := strings.SplitN(tc.token, ":", 2)[1]
+		g := groupGraph(t, `{"nodes":{`+chainRaw(tc.head, "*", 7)+`}}`)
+		res, err := g.Resolve(tc.head+":"+size, "codex")
+		if err != nil || len(res.Hops) != 8 {
+			t.Errorf("%s chain = %q (%d hops), %v; want 8 hops", tc.head, res.Trace(), len(res.Hops), err)
+		}
+		res, err = g.Resolve(tc.token, "codex")
+		want := tc.token + " -> " + tc.parentVia + ":" + size + " -> " + size + " -> codex." + size
+		if err != nil || res.Trace() != want {
+			t.Errorf("%s = %q, %v; want %q", tc.token, res.Trace(), err, want)
+		}
+	}
+}
+
+func TestLegacyGroupEightHopChainsBothParentsFallToCaller(t *testing.T) {
+	// No role sits under implement here: one there would already have
+	// exceeded the limit before the split.
+	roles := slices.DeleteFunc(slices.Clone(groupTierRoles), func(r TierRole) bool { return r.Parent == "implement:*" })
+	g := NewTierGraph(roles, mustRouting(t, `{"nodes":{`+chainRaw("design", "*", 7)+`,"implement":{"*":"m1:*"},"m1":{"*":"m2:*"},"m2":{"*":"m3:*"},"m3":{"*":"m4:*"},"m4":{"*":"m5:*"},"m5":{"*":"m6:*"},"m6":{"*":"m7:*"},"m7":{"*":"codex.*"}}}`), nil, testHarnesses)
+	if err := g.Err(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := g.Resolve("mockup-writer:medium", "claude")
+	if err != nil || res.Trace() != "mockup-writer:medium -> medium -> claude.medium" {
+		t.Fatalf("both overflow = %q, %v", res.Trace(), err)
+	}
+}
+
+func TestLegacyGroupPerSizeEightHopChainKeepsLoading(t *testing.T) {
+	g := groupGraph(t, `{"nodes":{`+chainRaw("design", "small", 7)+`}}`)
+	res, err := g.Resolve("design:small", "claude")
+	if err != nil || len(res.Hops) != 8 {
+		t.Fatalf("design:small = %q (%d hops), %v", res.Trace(), len(res.Hops), err)
+	}
+	// The role's small walk takes the packaged edge into the 8-hop small
+	// chain, so the edge yields to implement at every size.
+	res, err = g.Resolve("mockup-writer:medium", "claude")
+	if err != nil || res.Trace() != "mockup-writer:medium -> implement:medium -> medium -> claude.medium" {
+		t.Fatalf("mockup-writer:medium = %q, %v", res.Trace(), err)
+	}
+}
+
+func TestLegacyGroupAuthoredOverlongChainsStillRefuse(t *testing.T) {
+	for name, raw := range map[string]string{
+		"nine-hop design chain": `{"nodes":{` + chainRaw("design", "*", 8) + `}}`,
+		"stored role edge":      `{"nodes":{` + chainRaw("design", "*", 7) + `,"mockup-writer":{"*":"design:*"}}}`,
+	} {
+		err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err()
+		if err == nil || !strings.Contains(err.Error(), "hops") {
+			t.Errorf("%s: err = %v, want hop-limit refusal", name, err)
+		}
+	}
+}
