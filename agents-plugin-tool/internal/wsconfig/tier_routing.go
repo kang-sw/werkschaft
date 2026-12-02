@@ -399,6 +399,7 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 		bundle.Slots = maps.Clone(bundle.Slots)
 		g.bundles[name] = bundle
 	}
+	g.breakLegacyGroupCycles()
 	g.bareErr = g.validateBare()
 	if len(errs) > 0 {
 		g.invalid = fmt.Errorf("%s: %s", ItemAgentTierRouting, strings.Join(errs, "; "))

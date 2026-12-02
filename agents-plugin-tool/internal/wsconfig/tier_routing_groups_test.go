@@ -155,3 +155,40 @@ func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 		t.Errorf("node and bundle named design = %v", err)
 	}
 }
+
+// A value stored before the split may route a group name at a role the
+// packaged tree now parents under that group. The packaged edge yields; an
+// authored one still refuses.
+func TestLegacyGroupNodeCyclesLoadAndKeepLegacyParent(t *testing.T) {
+	for _, tc := range []struct{ raw, token, want string }{
+		{`{"nodes":{"design":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
+		{`{"nodes":{"orchestrate":{"*":"ticket-handler:*"}}}`, "ticket-handler:large", "ticket-handler:large -> implement:large -> large -> codex.large"},
+		{`{"nodes":{"critique":{"*":"code-review-fit:*"}}}`, "code-review-fit:medium", "code-review-fit:medium -> review:medium -> medium -> codex.medium"},
+		{`{"nodes":{"design":{"*":"my-alias:*"},"my-alias":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
+		{`{"nodes":{"design":{"small":"mockup-writer:small"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
+		{`{"nodes":{"design":{"*":"mockup-writer:*"},"implement":{"*":"design:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> medium -> codex.medium"},
+	} {
+		g := groupGraph(t, tc.raw)
+		res, err := g.Resolve(tc.token, "codex")
+		if err != nil || res.Trace() != tc.want {
+			t.Errorf("%s: %s = %q, %v; want %q", tc.raw, tc.token, res.Trace(), err, tc.want)
+		}
+		for _, n := range g.Nodes() {
+			if n.Name == strings.SplitN(tc.token, ":", 2)[0] && n.Pointers["*"] == "design:*" {
+				t.Errorf("%s: graph listing still shows the cyclic packaged edge %v", tc.raw, n.Pointers)
+			}
+		}
+	}
+}
+
+func TestLegacyGroupCycleOverridesStillRefuseOrStayUnaffected(t *testing.T) {
+	raw := `{"nodes":{"design":{"*":"mockup-writer:*"},"mockup-writer":{"*":"design:*"}}}`
+	if err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err(); err == nil || !strings.Contains(err.Error(), "pointer cycle") {
+		t.Fatalf("authored cycle err = %v, want pointer cycle", err)
+	}
+	g := groupGraph(t, `{"nodes":{"design":{"*":"claude.*"}}}`)
+	res, err := g.Resolve("mockup-writer:medium", "codex")
+	if err != nil || res.Trace() != "mockup-writer:medium -> design:medium -> claude.medium" {
+		t.Fatalf("design -> claude.* = %q, %v", res.Trace(), err)
+	}
+}

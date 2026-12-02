@@ -33,6 +33,59 @@ func (g *TierGraph) validateBundleName(name string) error {
 	return nil
 }
 
+// legacyTierGroupParent is the group a role of a newly added built-in group
+// routed through before the split.
+var legacyTierGroupParent = map[string]string{"orchestrate": "implement", "design": "implement", "critique": "review"}
+
+// reaches reports whether node from reaches node to over node edges of any
+// selector, by the target selection traversal and cycle analysis share.
+func (g *TierGraph) reaches(from, to string) bool {
+	seen := map[string]bool{}
+	var visit func(string) bool
+	visit = func(name string) bool {
+		node := g.nodes[name]
+		if node == nil || seen[name] {
+			return false
+		}
+		seen[name] = true
+		for _, selector := range sortedKeys(node.pointers) {
+			target, err := parseTierTarget(node.pointers[selector])
+			if err != nil || target.kind != tierTargetNode || g.targetsBundle(target, node.packagedAt(selector)) || g.nodes[target.name] == nil {
+				continue
+			}
+			if target.name == to || visit(target.name) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(from)
+}
+
+// breakLegacyGroupCycles keeps a stored value valid that stored a user node
+// named like a newly added group, whose pointers lead to a role the packaged
+// tree now parents under that group. Only an unoverridden packaged parent
+// edge is rewritten: to the pre-split parent when that does not cycle, else
+// to the caller. A stored "*" on the role is authored and keeps refusing.
+func (g *TierGraph) breakLegacyGroupCycles() {
+	for _, name := range sortedKeys(g.nodes) {
+		node := g.nodes[name]
+		if node.kind != TierNodeRole || !node.packaged {
+			continue
+		}
+		target, err := parseTierTarget(node.pointers[tierSelectorAll])
+		legacy, added := legacyTierGroupParent[target.name]
+		if err != nil || target.kind != tierTargetNode || !added || g.nodes[target.name] == nil || !g.reaches(target.name, name) {
+			continue
+		}
+		if g.nodes[legacy] != nil && legacy != name && !g.reaches(legacy, name) {
+			node.pointers[tierSelectorAll] = legacy + ":*"
+		} else {
+			delete(node.pointers, tierSelectorAll)
+		}
+	}
+}
+
 // packagedAt reports whether the node's pointer at selector is its packaged
 // role parent: recorded when the role node is built and cleared when a stored
 // override replaces that selector, never inferred from the pointer's text (a
