@@ -6,7 +6,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
-const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm"];
+const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm"];
 
 function makeEl(tag, doc) {
   const el = {
@@ -45,7 +45,7 @@ function makeEl(tag, doc) {
 
 async function makeHarness({ parse }) {
   const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets", "companion-vrm-runtime.mjs")).href);
-  const calls = { rendered: 0, updates: 0, dts: [], deepDispose: 0, raf: [], cancelled: [], closed: new Map() };
+  const calls = { pixelRatios: [], rendered: 0, updates: 0, dts: [], deepDispose: 0, raf: [], cancelled: [], closed: new Map() };
   const doc = { hidden: false, listeners: {}, createElement: tag => makeEl(tag, doc),
     documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: () => true, addEventListener() {} },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
@@ -64,7 +64,7 @@ async function makeHarness({ parse }) {
   const C = context.window.WsCompanion;
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 1, triangles: 12 } }; }
-    setClearColor() {} setPixelRatio() {} setSize() {} dispose() {} forceContextLoss() {}
+    setClearColor() {} setPixelRatio(r) { calls.pixelRatios.push(r); } setSize() {} dispose() {} forceContextLoss() {}
     render() { calls.rendered++; }
   }
   const image = () => { const img = { close() { calls.closed.set(img, (calls.closed.get(img) || 0) + 1); } }; calls.closed.set(img, 0); return img; };
@@ -232,4 +232,15 @@ test("overlapping parses: the older parse resolving last is discarded, the newer
   assert.equal(h.calls.closed.get(built[0].shared.image), 0, "winning pack stays open");
   assert.equal(h.rig.debugState().loaded, true);
   h.rig.dispose();
+});
+
+test("dashboard VRM stage caps renderer DPR at 1.5", async () => {
+  const seen = {};
+  for (const dpr of [1, 1.25, 2, 3]) {
+    const h = await makeHarness({ parse: async make => { const b = make(); return { scene: b.root, userData: { vrm: b.vrm } }; } });
+    await h.rig.mount(h.makeEl("div"), { width: 340, height: 240, dpr });
+    seen[dpr] = Math.max(...h.calls.pixelRatios);
+    h.rig.dispose();
+  }
+  assert.deepEqual(seen, { 1: 1, 1.25: 1.25, 2: 1.5, 3: 1.5 });
 });
