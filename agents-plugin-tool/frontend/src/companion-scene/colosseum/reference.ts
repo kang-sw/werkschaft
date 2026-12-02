@@ -1,4 +1,3 @@
-// @ts-nocheck verbatim approved mockup math, kept unmodified so it stays comparable to the source.
 // Frozen approved Colosseum references (copied from the 261202 viewpoint mockup so tests do not read mockup sources).
 import { smoothstep, fbm, ridged, createNoise2D } from "../geom.ts";
 
@@ -338,23 +337,38 @@ export const VIEWPOINTS: MockView[] = [
  }
 ];
 
+function keyAt(keys: Keys, index: number): [number, number] {
+  const k = keys[index];
+  if (!k) throw new RangeError(`missing key at ${index}`);
+  return k;
+}
+
 export function curve(keys: Keys, s: number): number {
   const n = keys.length;
-  if (n === 1 || s <= keys[0][0]) return keys[0][1];
-  if (s >= keys[n - 1][0]) return keys[n - 1][1];
-  const d: number[] = []; const m: number[] = new Array(n);
-  for (let i = 0; i < n - 1; i++) d.push((keys[i + 1][1] - keys[i][1]) / (keys[i + 1][0] - keys[i][0]));
-  m[0] = d[0]; m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  const first = keyAt(keys, 0);
+  const last = keyAt(keys, n - 1);
+  if (n === 1 || s <= first[0]) return first[1];
+  if (s >= last[0]) return last[1];
+  const d: number[] = []; const m: number[] = new Array<number>(n).fill(0);
   for (let i = 0; i < n - 1; i++) {
-    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-    const a = m[i] / d[i], b = m[i + 1] / d[i]; const h = a * a + b * b;
-    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    const k0 = keyAt(keys, i), k1 = keyAt(keys, i + 1);
+    d.push((k1[1] - k0[1]) / (k1[0] - k0[0]));
   }
-  let i = 0; while (s > keys[i + 1][0]) i++;
-  const [s0, v0] = keys[i]; const [s1, v1] = keys[i + 1]; const hh = s1 - s0; const t = (s - s0) / hh;
+  m[0] = d[0]!; m[n - 1] = d[n - 2]!;
+  for (let i = 1; i < n - 1; i++) {
+    const dp = d[i - 1]!, dn = d[i]!;
+    m[i] = dp * dn <= 0 ? 0 : (dp + dn) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const di = d[i]!;
+    if (di === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i]! / di, b = m[i + 1]! / di; const h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * di; m[i + 1] = t * b * di; }
+  }
+  let i = 0; while (s > keyAt(keys, i + 1)[0]) i++;
+  const [s0, v0] = keyAt(keys, i); const [s1, v1] = keyAt(keys, i + 1); const hh = s1 - s0; const t = (s - s0) / hh;
   const t2 = t * t, t3 = t2 * t;
-  return (2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * hh * m[i] + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * hh * m[i + 1];
+  return (2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * hh * m[i]! + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * hh * m[i + 1]!;
 }
 
 const noise = createNoise2D(1771);

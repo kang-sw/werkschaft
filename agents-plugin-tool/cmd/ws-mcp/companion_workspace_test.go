@@ -288,3 +288,34 @@ func TestCompanionMisplacedSettlesAtStateDirFallback(t *testing.T) {
 		t.Fatal("a blocked state dir must settle at the fallback")
 	}
 }
+
+func TestCompanionRootMisplacedExplicitRootDoesNotSettle(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	explicitRoot := filepath.Join(t.TempDir(), "explicit-missing-root")
+	explicitRt := newCompanionRuntime(state, explicitRoot, nil, nil, nil)
+
+	// Even when explicitRoot does not exist on disk yet, an explicit test root
+	// never falls back to the state dir, so a Brain at state is misplaced.
+	if !explicitRt.rootMisplaced(state) {
+		t.Fatal("explicit r.root != \"\" must treat state dir as misplaced even when target dir does not exist")
+	}
+	if explicitRt.rootMisplaced(explicitRoot) {
+		t.Fatal("Brain already at explicit root must not be misplaced")
+	}
+
+	// Contrast with the dedicated workspace (r.root == ""): settles at state dir
+	// until the workspace directory exists.
+	fallbackRt := newCompanionRuntime(state, "", nil, nil, nil)
+	if fallbackRt.rootMisplaced(state) {
+		t.Fatal("dedicated workspace with missing dir must settle at state-dir fallback")
+	}
+	if err := os.MkdirAll(fallbackRt.workspaceRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !fallbackRt.rootMisplaced(state) {
+		t.Fatal("dedicated workspace must migrate out of state dir once workspace exists")
+	}
+}

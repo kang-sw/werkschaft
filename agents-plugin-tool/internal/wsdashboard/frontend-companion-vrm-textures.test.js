@@ -131,3 +131,141 @@ test("preserveImages keeps caller-owned bitmaps open and ignores null entries", 
   assert.equal(kept.closed, 0);
   assert.equal(dropped.closed, 1);
 });
+
+test("document.createElement('canvas') fallback assigns target width and height when OffscreenCanvas is undefined", () => {
+  const draws = [];
+  const created = [];
+  const document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      // Browser default unsized canvas is 300x150.
+      const el = {
+        width: 300, height: 150,
+        getContext(k) {
+          if (k !== "2d") return null;
+          const ctx = { drawImage: (...args) => draws.push({ canvas: el, args }) };
+          return new Proxy(ctx, { set(t, p, v) { t[p] = v; return true; } });
+        }
+      };
+      created.push(el);
+      return el;
+    }
+  };
+  const T = load({ OffscreenCanvas: undefined, document });
+  const img = bitmap(2048, 1024);
+  const t = tex(img);
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(created.length, 1);
+  assert.equal(t.image, created[0]);
+  assert.equal(created[0].width, 1024);
+  assert.equal(created[0].height, 512);
+  assert.equal(draws.length, 1);
+  assert.deepEqual(draws[0].args, [img, 0, 0, 1024, 512]);
+  assert.equal(img.closed, 1);
+});
+
+test("alpha-cutout/blended textures bleed neighbor RGB into alpha-0 texels and return straight ImageData", () => {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  // Seed a hair strand pixel at (2, 1) with warm brown RGB, while alpha-0 pixels start at (0,0,0,0).
+  const seed = (1 * tw + 2) * 4;
+  buf[seed] = 180; buf[seed + 1] = 110; buf[seed + 2] = 75; buf[seed + 3] = 255;
+  class AlphaCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext(k) {
+      if (k !== "2d") return null;
+      return {
+        drawImage() {},
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf })
+      };
+    }
+  }
+  const T = load({ OffscreenCanvas: AlphaCanvas });
+  const img = bitmap(2048, 2048);
+  const t = tex(img);
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image.data, buf);
+  assert.equal(t.image.width, tw);
+  assert.equal(t.image.height, th);
+  // Alpha-0 neighbors receive the opaque pixel's RGB while keeping alpha = 0.
+  for (const idx of [0, (1 * tw + 1) * 4, (1 * tw + 3) * 4, (2 * tw + 2) * 4]) {
+    assert.deepEqual([buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]], [180, 110, 75, 0]);
+  }
+  // Opaque pixel stays untouched.
+  assert.deepEqual([buf[seed], buf[seed + 1], buf[seed + 2], buf[seed + 3]], [180, 110, 75, 255]);
+  assert.equal(img.closed, 1);
+});
+
+// Runs bleedZeroAlphaRgb through downscaleVrmTextures on a 1024x1024 straight-
+// alpha buffer and returns the mutated buffer.
+function bleedBuffer(setup) {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  const put = (x, y, r, g, b, a) => { const i = (y * tw + x) * 4; buf.set([r, g, b, a], i); };
+  setup(put);
+  class AlphaCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext(k) {
+      if (k !== "2d") return null;
+      return { drawImage() {}, getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf }) };
+    }
+  }
+  const T = load({ OffscreenCanvas: AlphaCanvas });
+  const t = tex(bitmap(2048, 2048));
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image.data, buf, "bleed path returns the straight ImageData");
+  return (x, y) => { const i = (y * tw + x) * 4; return [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]; };
+}
+
+test("multi-seed nearest source: alpha-0 texel takes RGB from the nearer alpha>=16 seed, not a farther one", () => {
+  const at = bleedBuffer(put => {
+    put(0, 0, 200, 0, 0, 255);   // red seed, far from the probes at x=7
+    put(9, 0, 0, 0, 200, 255);   // blue seed, nearer to x=7
+    put(2, 0, 0, 0, 0, 0);       // probe nearer the red seed (distance 2 vs 7)
+    put(7, 0, 0, 0, 0, 0);       // probe nearer the blue seed (distance 2 vs 7)
+  });
+  assert.deepEqual(at(2, 0), [200, 0, 0, 0], "nearer red seed wins for x=2");
+  assert.deepEqual(at(7, 0), [0, 0, 200, 0], "nearer blue seed wins for x=7");
+  assert.deepEqual(at(0, 0), [200, 0, 0, 255], "seed pixels are untouched");
+});
+
+test("multi-seed nearest source: alpha=5 texel is not a seed when an alpha>=16 seed exists", () => {
+  const at = bleedBuffer(put => {
+    put(30, 0, 255, 0, 255, 5);      // low-alpha texel nearer to the probe (distance 1)
+    put(33, 0, 0, 255, 255, 255);    // strong seed (distance 2)
+    put(31, 0, 0, 0, 0, 0);          // probe
+  });
+  assert.deepEqual(at(31, 0), [0, 255, 255, 0], "probe takes the alpha>=16 seed, not the alpha=5 texel");
+  assert.equal(at(30, 0)[3], 5, "low-alpha texel keeps its alpha");
+});
+
+test("multi-seed fallback: when every visible texel is alpha<16, alpha>0 texels still seed alpha-0 texels", () => {
+  const at = bleedBuffer(put => {
+    put(0, 0, 90, 40, 20, 5);
+    put(1, 0, 0, 0, 0, 0);
+  });
+  assert.deepEqual(at(1, 0), [90, 40, 20, 0]);
+  assert.equal(at(0, 0)[3], 5, "alpha stays unchanged");
+});
+
+test("fully opaque textures keep canvas directly without returning ImageData", () => {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  for (let i = 0; i < buf.length; i += 4) { buf[i] = 200; buf[i + 1] = 150; buf[i + 2] = 120; buf[i + 3] = 255; }
+  let created = null;
+  class OpaqueCanvas {
+    constructor(w, h) { this.width = w; this.height = h; created = this; }
+    getContext() {
+      return {
+        drawImage() {},
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf })
+      };
+    }
+  }
+  const T = load({ OffscreenCanvas: OpaqueCanvas });
+  const t = tex(bitmap(2048, 2048));
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image, created);
+  assert.equal(t.image.width, tw);
+  assert.equal(t.image.height, th);
+});

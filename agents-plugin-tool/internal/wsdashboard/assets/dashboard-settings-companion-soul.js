@@ -672,6 +672,7 @@
   window.WsSettingsCompanionSoul = {
     loadSoulState: loadSoulState,
     renderMemoryGroup: renderMemoryGroup,
+    renderPersonaByteMeter: renderPersonaByteMeter,
     utf8ByteLength: utf8ByteLength,
     personaSheetBytes: personaSheetBytes,
     PERSONA_LAUNCH_BUDGET_BYTES: PERSONA_LAUNCH_BUDGET_BYTES

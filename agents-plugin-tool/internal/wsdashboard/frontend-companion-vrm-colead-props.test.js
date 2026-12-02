@@ -1,8 +1,6 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const vm = require("node:vm");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
 
 test("Optional .vrma clip playback cross-fades on matching gesture/pose and negatively caches failed loads", async () => {

@@ -13,7 +13,12 @@
 
   function makeCanvas(w, h) {
     if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(w, h);
-    if (typeof document !== "undefined" && document.createElement) return document.createElement("canvas");
+    if (typeof document !== "undefined" && document.createElement) {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      return c;
+    }
     return null;
   }
 
@@ -51,17 +56,89 @@
     return out;
   }
 
+  // 2D canvas drawImage premultiplies RGB by alpha and zeroes RGB on alpha-0
+  // texels. When WebGL uploads with premultiplyAlpha=false and generates mipmaps
+  // or bilinear-samples across alpha-cutout/blended edges, (0,0,0,0) bleeds
+  // dark fringes. When an image has both alpha=0 and visible alpha pixels, read
+  // the straight-alpha ImageData and bleed the nearest seed RGB into the other
+  // texels (leaving alpha unchanged). Seeds are alpha >= STRONG_ALPHA texels
+  // whenever one exists: alpha 1..15 is heavily quantized, so its unpremultiplied
+  // RGB is noise and must not fill alpha-0 texels. Those low-alpha texels are
+  // refilled from the nearest strong seed too. With no strong texel, any alpha>0
+  // texel seeds. Returning ImageData keeps straight RGB intact because writing
+  // back to a 2D canvas would re-zero alpha-0 texels.
+  const STRONG_ALPHA = 16;
+  function bleedZeroAlphaRgb(imgData, w, h) {
+    const data = imgData?.data;
+    if (!data || data.length !== w * h * 4) return false;
+    const n = w * h;
+    let hasZero = false, hasVisible = false, hasStrong = false;
+    for (let i = 3; i < data.length; i += 4) {
+      const a = data[i];
+      if (a === 0) hasZero = true;
+      else {
+        hasVisible = true;
+        if (a >= STRONG_ALPHA) hasStrong = true;
+      }
+    }
+    if (!hasZero || !hasVisible) return false;
+
+    const seedMin = hasStrong ? STRONG_ALPHA : 1;
+    const dist = new Uint16Array(n);
+    const INF = 0xffff;
+    for (let i = 0; i < n; i++) dist[i] = data[i * 4 + 3] >= seedMin ? 0 : INF;
+
+    const copyRgb = (dstIdx, srcIdx) => {
+      const d = dstIdx * 4, s = srcIdx * 4;
+      data[d] = data[s];
+      data[d + 1] = data[s + 1];
+      data[d + 2] = data[s + 2];
+    };
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        if (dist[i] === 0) continue;
+        if (x > 0 && dist[i - 1] + 1 < dist[i]) { dist[i] = dist[i - 1] + 1; copyRgb(i, i - 1); }
+        if (y > 0 && dist[i - w] + 1 < dist[i]) { dist[i] = dist[i - w] + 1; copyRgb(i, i - w); }
+      }
+    }
+    for (let y = h - 1; y >= 0; y--) {
+      const row = y * w;
+      for (let x = w - 1; x >= 0; x--) {
+        const i = row + x;
+        if (dist[i] === 0) continue;
+        if (x + 1 < w && dist[i + 1] + 1 < dist[i]) { dist[i] = dist[i + 1] + 1; copyRgb(i, i + 1); }
+        if (y + 1 < h && dist[i + w] + 1 < dist[i]) { dist[i] = dist[i + w] + 1; copyRgb(i, i + w); }
+      }
+    }
+    return true;
+  }
+
   function resizeImage(src) {
     const w = src.width, h = src.height;
     const scale = MAX_TEXTURE_DIM / Math.max(w, h);
     const tw = Math.max(1, Math.round(w * scale));
     const th = Math.max(1, Math.round(h * scale));
     const canvas = makeCanvas(tw, th);
-    const ctx = canvas && typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    const ctx = canvas && typeof canvas.getContext === "function"
+      ? canvas.getContext("2d", { willReadFrequently: true })
+      : null;
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(src, 0, 0, tw, th);
+    if (typeof ctx.getImageData === "function") {
+      try {
+        const imgData = ctx.getImageData(0, 0, tw, th);
+        if (bleedZeroAlphaRgb(imgData, tw, th)) {
+          canvas.width = 0;
+          canvas.height = 0;
+          return imgData;
+        }
+      } catch (_) { /* tainted or stub canvas: fall back to canvas */ }
+    }
     return canvas;
   }
 
