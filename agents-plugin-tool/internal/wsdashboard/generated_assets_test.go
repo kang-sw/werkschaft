@@ -26,7 +26,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
+	for name, symbol := range map[string]string{wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", companionStageModule: "mount", companionClipV2Module: "createMixer", ephemeralAuditModule: "mount",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -173,5 +173,29 @@ func TestTextFileAssetRoute(t *testing.T) {
 	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
 		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
 		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+}
+
+func TestWrefHoverModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := os.WriteFile(filepath.Join(gen, wrefHoverModule), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, wrefHoverModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
 	}
 }
