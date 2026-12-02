@@ -1,4 +1,5 @@
 ---
+description: Classify ticket scope and risk to guide workflow routing.
 kind: render
 delegates: false
 role: delegate

@@ -56,8 +56,9 @@ type HostedSummary struct {
 	Signal   *int
 	// StartedAt and EndedAt are epoch milliseconds; EndedAt is zero while
 	// running.
-	StartedAt int64
-	EndedAt   int64
+	StartedAt    int64
+	EndedAt      int64
+	LastOutputAt int64
 	// Written is the combined output's total bytes.
 	Written int64
 	// StoppedByUser: the user's stop ended it (state stopped). StopNotice is
@@ -79,6 +80,7 @@ func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 	return HostedSummary{
 		ID: row.ID, Owner: row.Owner, Tool: row.Tool, Command: displayCommand(*row), Cwd: row.Cwd, State: row.State, Error: row.Error,
 		Origin: origin, Async: row.Notify, ExitCode: row.ExitCode, Signal: row.Signal, StartedAt: row.StartedAt, EndedAt: row.EndedAt,
+		LastOutputAt:  max(j.lastOutputAt, row.StartedAt),
 		Written:       j.out.Written(StreamCombined),
 		StoppedByUser: j.userStopped && row.State == HostedStopped,
 		StopNotice:    j.stopNotice,

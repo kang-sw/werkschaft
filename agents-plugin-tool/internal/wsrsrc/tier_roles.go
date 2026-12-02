@@ -12,10 +12,11 @@ import (
 // role node (tier-role), its optional packaged default pointer (tier-parent), and
 // the playbook's declared size (tier).
 type PlaybookTierRole struct {
-	Playbook string
-	Role     string
-	Parent   string
-	Size     string
+	Description string
+	Playbook    string
+	Role        string
+	Parent      string
+	Size        string
 }
 
 // TierRoles lists the tier-role declarations of every base playbook file
@@ -50,7 +51,7 @@ func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 			return nil, fmt.Errorf("tier-role %q is declared by both %s and %s", role, other, dir)
 		}
 		seen[role] = dir
-		out = append(out, PlaybookTierRole{Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier)})
+		out = append(out, PlaybookTierRole{Description: meta.Description, Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
 	return out, nil

@@ -1,4 +1,5 @@
 ---
+description: Review a flagged worker turn and assess whether intervention is warranted.
 kind: internal
 delegates: false
 tier: medium

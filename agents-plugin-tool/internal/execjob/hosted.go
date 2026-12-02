@@ -104,6 +104,7 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
+	lastOutputAt int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
 	// row), the tie-break of equal EndedAt.
 	endSeq uint64
@@ -577,6 +578,9 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		j.lastSeq = ev.Seq
 	}
 	if ev.Event == "output" {
+		if len(ev.Data) > 0 {
+			j.lastOutputAt = h.opts.Now().UnixMilli()
+		}
 		h.mu.Unlock()
 		stream := StreamStdout
 		if ev.Stream == "stderr" {

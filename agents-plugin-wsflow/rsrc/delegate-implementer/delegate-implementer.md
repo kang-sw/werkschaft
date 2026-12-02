@@ -1,4 +1,5 @@
 ---
+description: Carry out a bounded delegated task and report the result to the lead.
 kind: render
 role: implementer
 tier: medium

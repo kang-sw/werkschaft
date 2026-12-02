@@ -1,4 +1,5 @@
 ---
+description: Prepare and revise tickets, coordinating fact gathering and review.
 kind: render
 delegates: true
 role: worker

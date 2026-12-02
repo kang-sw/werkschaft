@@ -489,5 +489,11 @@
     root.querySelectorAll(".wire, .wlabel").forEach(function (w) { w.classList.toggle("lit", !!focus && !!lit.keys[w.dataset.key]); });
   }
 
-  window.WsTierGraph = { el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips };
+  function roleDescription(node) {
+    if (!node || node.kind !== "role" || typeof node.description !== "string" || !node.description.trim()) return "";
+    const key = "js.tiers.playbook." + node.name + ".description", translated = window.wsT(key);
+    return translated && translated !== key ? translated : node.description;
+  }
+
+  window.WsTierGraph = { roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips };
 })();

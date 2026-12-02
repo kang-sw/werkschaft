@@ -114,7 +114,7 @@ func TestAgentBadgeProjectionAndClosedRetention(t *testing.T) {
 	}
 }
 
-func TestTopicCardMarkupOmitsAgentBadgesWhileRetainingViewData(t *testing.T) {
+func TestTopicCardAgentPresentation(t *testing.T) {
 	s := &State{}
 	if _, p := Apply(s, relateXML("work", `agent="id:child" role="builder"`), relateEnv()); len(p) > 0 {
 		t.Fatal(p)
@@ -132,9 +132,9 @@ func TestTopicCardMarkupOmitsAgentBadgesWhileRetainingViewData(t *testing.T) {
 	if !strings.Contains(board, `<span class="tname" title="work">work</span>`) || !strings.Contains(board, "Related agent id:child (builder): add.") {
 		t.Fatalf("topic header or system log missing from board:\n%s", board)
 	}
-	for _, forbidden := range []string{`class="wb-agent"`, `data-agent-status=`, `href="/s/child"`} {
-		if strings.Contains(board, forbidden) {
-			t.Fatalf("board markup unexpectedly rendered %s:\n%s", forbidden, board)
+	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `class="wb-agent-strip"`, `href="/s/child"`} {
+		if !strings.Contains(board, want) {
+			t.Fatalf("board markup missing %s:\n%s", want, board)
 		}
 	}
 	frags, err := RenderTopicFragments(view, []string{"work"})
@@ -142,9 +142,9 @@ func TestTopicCardMarkupOmitsAgentBadgesWhileRetainingViewData(t *testing.T) {
 		t.Fatalf("RenderTopicFragments: %v (%d)", err, len(frags))
 	}
 	frag := string(frags[0].HTML)
-	for _, forbidden := range []string{`class="wb-agent"`, `data-agent-status=`, `href="/s/child"`} {
-		if strings.Contains(frag, forbidden) {
-			t.Fatalf("topic fragment unexpectedly rendered %s:\n%s", forbidden, frag)
+	for _, want := range []string{`class="dw wbag"`, `>1/1</span>`, `class="wb-agent-strip"`, `href="/s/child"`} {
+		if !strings.Contains(frag, want) {
+			t.Fatalf("topic fragment missing %s:\n%s", want, frag)
 		}
 	}
 }
@@ -275,5 +275,33 @@ func TestAgentRelationSurvivesOldTopicUpsertAndUnknownEntryRoundTrip(t *testing.
 	b = openTestBoardDB(t, dir, nil, BoardDBOptions{})
 	if !b.HasRelatedAgent("child") {
 		t.Fatal("old topic rewrite lost append-only relation")
+	}
+}
+
+func TestAgentPresentationStates(t *testing.T) {
+	for _, tc := range []struct {
+		status                       string
+		holding, alive, active, live bool
+	}{
+		{"running", false, true, true, true}, {"done", true, true, true, false},
+		{"done", false, true, false, false}, {"closed", false, false, false, false},
+		{"failed", false, false, false, true}, {"unknown", false, false, false, false},
+	} {
+		a := AgentBadge{Status: tc.status, Holding: tc.holding, Alive: tc.alive}
+		topic := TopicView{Agents: []AgentBadge{a}}
+		if a.Active() != tc.active || topic.HasLiveAgent() != tc.live || topic.HasFailedAgent() != (tc.status == "failed") {
+			t.Fatalf("state %+v", tc)
+		}
+		if (len(topic.ActiveAgents()) == 1) != tc.active || (len(topic.AgentHistory()) == 1) == tc.active {
+			t.Fatalf("partition %+v", tc)
+		}
+	}
+	view := View{Layout: LayoutFull, Topics: []TopicView{{Name: "work", Agents: []AgentBadge{{Status: "done"}, {Status: "closed"}, {Status: "failed"}}}}}
+	regions, err := RenderRegions(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(regions.Board), `>0/3</span>`) || !strings.Contains(string(regions.Board), `<details class="wbag-history">`) {
+		t.Fatal("missing count / history disclosure")
 	}
 }

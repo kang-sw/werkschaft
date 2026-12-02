@@ -1,4 +1,5 @@
 ---
+description: Audit project guidance as a fresh reader for ambiguity, friction, and contradictions.
 kind: render
 role: auditor
 tier: large

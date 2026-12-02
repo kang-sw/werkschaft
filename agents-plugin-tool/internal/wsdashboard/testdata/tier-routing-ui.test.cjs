@@ -383,7 +383,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
+async function mountEditor({ descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
@@ -435,6 +435,7 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
         const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h);
+        v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
           v.inherits = true;
@@ -843,13 +844,13 @@ for (const width of [1440, 800]) {
       assert.equal(card.querySelector('.has-insp'), null, 'no reserved inspector column');
       assert.equal(card.querySelector('.tool-bar .grp-form'), null, 'creation never uses inline toolbar');
       assert.equal(doc.listeners.pointerdown.length, 1);
-      assert.equal(win.listeners.resize.length, 1);
-      assert.equal(win.listeners.scroll.length, 1);
+      assert.equal(win.listeners.resize.length, 2);
+      assert.equal(win.listeners.scroll.length, 2);
       pop.querySelector('.close').click();
       assert.equal(card.querySelector('[data-tier-inspector]'), null);
       assert.equal(doc.listeners.pointerdown.length, 0);
-      assert.equal(win.listeners.resize.length, 0);
-      assert.equal(win.listeners.scroll.length, 0);
+      assert.equal(win.listeners.resize.length, 1);
+      assert.equal(win.listeners.scroll.length, 1);
     }
   });
 }
@@ -1106,4 +1107,86 @@ test('caller/lead names remain valid for groups and bundles while sigil names ar
     bundles.card.querySelector('[data-bundle="' + name + '"]').click();
     assert.equal(bundles.card.querySelector('[data-tier-inspector] input').value, name);
   }
+});
+
+test('playbook help localizes shared hover and inspector text, positions once and suppresses ports/click/drag', async () => {
+  const key = 'js.tiers.playbook.ticket-impl.description';
+  const {card, win, doc} = await mountEditor({descriptions: {'ticket-impl': 'English fallback'},
+    table: {...enTable, [key]: 'Localized description'}});
+  let role = card.querySelector('[data-node="ticket-impl"]');
+  const tip = card.querySelector('.playbook-tip');
+  let reads = 0;
+  role.getBoundingClientRect = () => { reads++; return {left: 40, top: 100, bottom: 140}; };
+  tip.getBoundingClientRect = () => { reads++; return {height: 60}; };
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false);
+  assert.match(tip.textContent, /ticket-impl/);
+  assert.equal(tip.querySelector('.sz').textContent, 'L');
+  assert.equal(tip.querySelector('p').textContent, 'Localized description');
+  assert.equal(tip.style.left, '48px');
+  assert.equal(tip.style.top, '148px');
+  role.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.equal(reads, 2, 'repeat hover neither rebuilds nor measures');
+  role.querySelector('[data-port]').dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'direct transition to port hides immediately');
+  win.innerHeight = 180;
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.style.top, '32px', 'flips above near viewport bottom');
+  role.dispatchEvent({type: 'pointerdown', button: 0, clientX: 50, clientY: 110, bubbles: true});
+  assert.equal(tip.hidden, true);
+  doc.elementFromPoint = () => null;
+  win.dispatchEvent({type: 'pointermove', clientX: 70, clientY: 130, target: role, preventDefault() {}});
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'drag suppresses re-entry');
+  win.dispatchEvent({type: 'pointercancel'});
+  role.dispatchEvent({type: 'pointerover', bubbles: true});
+  role.click();
+  assert.equal(tip.hidden, true);
+  role.dispatchEvent({type: 'keydown', key: 'Enter', bubbles: true});
+  const panel = card.querySelector('aside.insp');
+  assert.equal(panel.children[1].className, 'playbook-description', 'directly after inspector header');
+  assert.equal(panel.children[1].textContent, 'Localized description');
+  card.querySelector('[data-node="implement"]').dispatchEvent({type: 'keydown', key: 'Enter', bubbles: true});
+  assert.equal(card.querySelector('.playbook-description'), null, 'group has no playbook block');
+});
+
+test('optional playbook descriptions fall back safely and render text literally', async () => {
+  for (const description of [undefined, '', '   ', 42, '<b>English fallback</b>']) {
+    const {card, win, doc} = await mountEditor({editable: false, descriptions: {'ticket-impl': description},
+      table: {}});
+    const role = card.querySelector('[data-node="ticket-impl"]');
+    role.dispatchEvent({type: 'mouseover', bubbles: true});
+    const tip = card.querySelector('.playbook-tip');
+    const valid = typeof description === 'string' && !!description.trim();
+    assert.equal(tip.hidden, !valid);
+    if (valid) assert.equal(tip.querySelector('p').textContent, description);
+    role.click();
+    assert.equal(card.querySelector('.playbook-description')?.textContent, valid ? description : undefined);
+    win.dispatchEvent({type: 'pagehide'});
+  }
+});
+
+test('click dismissal survives boundary events through empty graph until physical pointer departure', async () => {
+  const {card, win} = await mountEditor({editable: false, descriptions: {'ticket-impl': 'Description'}});
+  const original = card.querySelector('[data-node="ticket-impl"]');
+  const tip = card.querySelector('.playbook-tip');
+  original.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false);
+  original.click();
+  const replacement = card.querySelector('[data-node="ticket-impl"]');
+  assert.notEqual(replacement, original);
+  const body = card.querySelector('.body');
+  body.dispatchEvent({type: 'mouseleave'});
+  for (const target of [body, replacement]) for (const type of ['pointerover', 'mouseover']) {
+    target.dispatchEvent({type, bubbles: true});
+    assert.equal(tip.hidden, true, 'redraw boundary events must not clear dismissal');
+  }
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 0, clientY: 0});
+  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, true, 'unchanged pointer coordinates preserve dismissal');
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 10, clientY: 10});
+  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false, 'physical departure then re-entry restores help');
+  win.dispatchEvent({type: 'pagehide'});
+  assert.equal(win.listeners.pointermove.length, 0, 'global movement listener is disposed');
 });

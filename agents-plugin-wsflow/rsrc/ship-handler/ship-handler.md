@@ -1,4 +1,5 @@
 ---
+description: Execute the approved release procedure and report verification results.
 kind: render
 delegates: false
 role: delegate

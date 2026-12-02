@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -84,6 +85,30 @@ func TestChatStreamQuestionCardsBrowser(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
+	// pill.js persists holds through this route; a 404 rolls the optimistic
+	// state back before the capsule can observe a stable held item.
+	held := map[string]bool{}
+	mux.HandleFunc("/s/qcards/board/hold", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var request struct {
+			ID   string `json:"id"`
+			Held bool   `json:"held"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		held[request.ID] = request.Held
+		ids := []string{}
+		for id, on := range held {
+			if on {
+				ids = append(ids, id)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"held": ids})
+	})
 	mux.HandleFunc("/s/qcards", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()

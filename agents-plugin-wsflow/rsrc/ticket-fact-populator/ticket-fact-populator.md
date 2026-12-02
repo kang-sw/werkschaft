@@ -1,4 +1,5 @@
 ---
+description: Populate ticket facts from project conventions and source evidence.
 kind: render
 delegates: false
 role: delegate
