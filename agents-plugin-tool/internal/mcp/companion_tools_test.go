@@ -536,7 +536,7 @@ func TestCompanionWorkApprovalGateAndDelegationReport(t *testing.T) {
 		if !isErr || !strings.Contains(txt, `"error":"denied"`) || !strings.Contains(txt, tc.reason) {
 			t.Fatalf("%s: config.tune = (%q, isErr=%v), want error=denied reason=%s", tc.name, txt, isErr, tc.reason)
 		}
-		if dcHost.confirmCalls != before+1 || !dcHost.lastConfirmReq.CompanionPause || dcHost.lastConfirmReq.Tool != "config.tune" || !strings.Contains(dcHost.lastConfirmReq.Summary, "workflow.lang") {
+		if dcHost.confirmCalls != before+1 || !dcHost.lastConfirmReq.CompanionPause || dcHost.lastConfirmReq.Tool != "config.tune" || !strings.Contains(dcHost.lastConfirmReq.Summary, "workflow.lang") || dcHost.lastConfirmReq.Kind != "mcp" || dcHost.lastConfirmReq.Scope != "mcp:config.tune" || dcHost.lastConfirmReq.ScopeLabel != "mcp · config.tune" {
 			t.Fatalf("%s: unexpected confirm request: calls=%d req=%+v", tc.name, dcHost.confirmCalls, dcHost.lastConfirmReq)
 		}
 		gotCfg, cfgErr = invokeCompanionTestTool(t, s, "config.get", map[string]any{"session_key": workKey, "key": "workflow.lang"})
@@ -563,7 +563,7 @@ func TestCompanionWorkApprovalGateAndDelegationReport(t *testing.T) {
 		"reason":      "shared note mutation test",
 		"notes":       []map[string]any{{"key": "k", "value": "v"}},
 	})
-	if !isErr || !strings.Contains(txt, `"error":"denied"`) || dcHost.lastConfirmReq.Tool != "note.write" || !dcHost.lastConfirmReq.CompanionPause {
+	if !isErr || !strings.Contains(txt, `"error":"denied"`) || dcHost.lastConfirmReq.Tool != "note.write" || !dcHost.lastConfirmReq.CompanionPause || dcHost.lastConfirmReq.Kind != "mcp" || dcHost.lastConfirmReq.Scope != "mcp:note.write" || dcHost.lastConfirmReq.ScopeLabel != "mcp · note.write" {
 		t.Fatalf("companion-work machine note.write = (%q, isErr=%v), req=%+v", txt, isErr, dcHost.lastConfirmReq)
 	}
 

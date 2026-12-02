@@ -14,6 +14,9 @@ func (c *conv) finishClose() {
 	}
 	c.heldSenders = nil
 	c.r.revokeToken(c.rec.ReplyID)
+	if c.r.opts.OnRevokeDaemonGrants != nil {
+		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
+	}
 	c.collectionClosed()
 	c.hold(nil)
 	c.dropHeld()

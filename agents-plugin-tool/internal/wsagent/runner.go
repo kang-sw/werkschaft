@@ -318,6 +318,11 @@ type Options struct {
 	// conversation closes or its backend process exits unexpectedly
 	// (reason: "close" or "crash"). Must not block on the runner.
 	OnCompanionClose func(role, replyID, wsKey, reason string)
+	// OnRevokeDaemonGrants, when not nil, is called whenever a session's timed
+	// daemon-control auto-approval grants must be revoked immediately: on
+	// setDashboardControlAccess(false), conversation close (finishClose), and
+	// every process exit (processEnded). Must not block on the runner.
+	OnRevokeDaemonGrants func(replyID string)
 	// LiveHost is the daemon's in-memory snapshot hand-off. The daemon sets
 	// it before Start; nil keeps the legacy file-only projection.
 	LiveHost wsdashboard.LiveHost
