@@ -52,6 +52,25 @@ func agentClosedAt(agents AgentHost, replyID string) string {
 	return ""
 }
 
+// sessionIsChild combines already-loaded ownership projections. A missing
+// projection cannot clear child ownership recorded by another source.
+func sessionIsChild(s Session, cardBound func(string) bool, agents AgentHost) bool {
+	if s.ParentReplyID != "" || (cardBound != nil && cardBound(s.ReplyID)) {
+		return true
+	}
+	if host, ok := agents.(AgentSessionMetaHost); ok {
+		if meta, found := host.SessionMeta(s.ReplyID); found && meta.IsChild {
+			return true
+		}
+	}
+	if host, ok := agents.(AgentMetadataHost); ok {
+		if record, found := host.AgentRecord(s.ReplyID); found && record.Parent != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // DeriveSessionLifecycle uses runner state for hosted leads: their heartbeat
 // can age while the machine sleeps and their holders keep running. EndedAt on
 // a hosted lead records its conversation close. Terminal handoff clears Hosted,

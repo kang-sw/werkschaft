@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { attachHoldConfirm, createHoldState } from "./ui-hold.ts";
+import { injectRemoteChatStyles } from "./ui-styles.ts";
 import type { HoldClock } from "./ui-hold.ts";
 
 class Clock implements HoldClock {
@@ -56,8 +57,42 @@ test("Space and Enter are accessible hold triggers and repeated keydowns do not 
     assert.equal(count, 1); assert.equal(clock.jobs.size, 0); destroy();
   }
 });
-test("reduced motion uses an immediate explicit confirmation and never schedules motion", () => {
-  const clock = new Clock(); let count = 0; let approved = false;
-  const state = createHoldState(() => count++, { clock, reducedMotion: () => true, confirm: () => approved });
-  state.begin(); assert.equal(count, 0); approved = true; state.begin(); assert.equal(count, 1); assert.equal(clock.jobs.size, 0); assert.equal(state.holding, false);
+test("reduced motion retains the cancellable 1500ms hold without a native dialog", () => {
+  for (const trigger of [event("pointerdown", { button: 0 }), event("keydown", { key: "Enter", repeat: false })]) {
+    const clock = new Clock(); const btn = new Button(); let count = 0;
+    btn.ownerDocument.defaultView.matchMedia = () => ({ matches: true });
+    btn.ownerDocument.defaultView.confirm = () => { throw new Error("Native confirmation is forbidden"); };
+    const destroy = attachHoldConfirm(btn as unknown as HTMLButtonElement, () => count++, { clock });
+    btn.dispatchEvent(trigger); clock.advance(1499);
+    assert.equal(count, 0); assert.equal(btn.held, true);
+    btn.dispatchEvent(event("blur")); clock.advance(1); assert.equal(count, 0);
+    btn.dispatchEvent(trigger); clock.advance(1499); assert.equal(count, 0);
+    clock.advance(1); assert.equal(count, 1); assert.equal(btn.held, false);
+    assert.equal(clock.jobs.size, 0); destroy();
+  }
+});
+
+test("shared dashboard and site styles show a static translucent reduced-motion hold", () => {
+  const style = { id: "", textContent: "" };
+  const doc = { getElementById: () => null, createElement: () => style, head: { append() {} } };
+  injectRemoteChatStyles(doc as unknown as Document);
+  const reduced = style.textContent.slice(style.textContent.indexOf("@media(prefers-reduced-motion:reduce)"));
+  assert.match(reduced, /\.rc-holding::before\s*\{[^}]*transform:scaleX\(1\);opacity:\.28/);
+  assert.match(reduced, /animation:none!important/);
+  assert.match(reduced, /transition:none!important/);
+});
+
+test("active hold consumes Escape before the drawer; idle, composing and consumed Escape pass through", () => {
+  const clock = new Clock(); const btn = new Button();
+  const destroy = attachHoldConfirm(btn as unknown as HTMLButtonElement, () => {}, { clock });
+  const idle = event("keydown", { key: "Escape" }); btn.dispatchEvent(idle); assert.equal(idle.defaultPrevented, false);
+  btn.dispatchEvent(event("keydown", { key: "Enter" }));
+  const composing = event("keydown", { key: "Escape", isComposing: true });
+  btn.dispatchEvent(composing); assert.equal(btn.held, true); assert.equal(composing.defaultPrevented, false);
+  const consumed = event("keydown", { key: "Escape" }); consumed.preventDefault(); btn.dispatchEvent(consumed); assert.equal(btn.held, true);
+  let stopped = false;
+  const escape = event("keydown", { key: "Escape" }); escape.stopPropagation = () => { stopped = true; };
+  btn.dispatchEvent(escape);
+  assert.equal(btn.held, false); assert.equal(escape.defaultPrevented, true); assert.equal(stopped, true);
+  assert.equal(clock.jobs.size, 0); destroy();
 });

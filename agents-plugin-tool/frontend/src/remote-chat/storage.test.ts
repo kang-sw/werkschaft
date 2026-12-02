@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { contactKey, exportZeroSecretBackup, importZeroSecretBackup, MemoryStore } from "./storage.ts";
+import { contactKey, exportZeroSecretBackup, importZeroSecretBackup, IndexedDBStore, MemoryStore } from "./storage.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, VapidKeyRecord, ZeroSecretBackupV1 } from "./types.ts";
 
 const earlier = "2026-12-01T00:00:00.000Z";
@@ -256,4 +256,254 @@ test("backup schema rejection occurs before mutation", async () => {
     assert.deepEqual(await target.listHosts(), []);
     assert.deepEqual(await target.listMessages(), []);
   }
+});
+
+// Only the IndexedDB subset used by IndexedDBStore: queued request events,
+// serialized transactions, structured clones, key paths/indexes, and rollback.
+// This is a deterministic storage fixture, not a browser conformance polyfill.
+type TestRow = Record<string, unknown>;
+type TestTable = {
+  keyPath?: string | string[];
+  indexes: Map<string, string>;
+  rows: Map<string, { key: unknown; value: unknown }>;
+};
+type TestRequest = { result?: unknown; error?: Error; onsuccess?: () => void };
+type TestTransaction = {
+  error?: Error;
+  oncomplete?: () => void;
+  onabort?: () => void;
+  onerror?: () => void;
+  objectStore: (name: string) => unknown;
+};
+
+function indexedDBFixture(): { factory: IDBFactory; failNextPut: (table: string) => void } {
+  const tables = new Map<string, TestTable>();
+  const transactions: Array<() => void> = [];
+  let active = false;
+  let failTable: string | undefined;
+  const startNext = (): void => {
+    if (active || transactions.length === 0) return;
+    active = true;
+    queueMicrotask(transactions.shift()!);
+  };
+  const transaction = (names: string | string[], mode: string): TestTransaction => {
+    const scope = typeof names === "string" ? [names] : names;
+    let working: Map<string, TestTable>;
+    const pending: Array<() => void> = [];
+    const tx: TestTransaction = {
+      objectStore(name) {
+        assert.ok(scope.includes(name), "object store must belong to transaction scope");
+        const enqueue = (operation: () => unknown): TestRequest => {
+          const req: TestRequest = {};
+          pending.push(() => {
+            req.result = structuredClone(operation());
+            req.onsuccess?.();
+          });
+          return req;
+        };
+        const table = (): TestTable => working.get(name)!;
+        return {
+          get: (key: unknown) => enqueue(() => table().rows.get(JSON.stringify(key))?.value),
+          getKey: (key: unknown) => enqueue(() => table().rows.get(JSON.stringify(key))?.key),
+          getAll: () => enqueue(() => [...table().rows.values()].map((row) => row.value)),
+          getAllKeys: () => enqueue(() => [...table().rows.values()].map((row) => row.key)),
+          put(value: unknown, explicitKey?: unknown) {
+            assert.equal(mode, "readwrite");
+            const copy = structuredClone(value);
+            return enqueue(() => {
+              if (failTable === name) {
+                failTable = undefined;
+                throw new Error("Injected " + name + " write failure");
+              }
+              const path = table().keyPath;
+              const row = copy as TestRow;
+              const key = path === undefined ? explicitKey :
+                typeof path === "string" ? row[path] : path.map((field) => row[field]);
+              assert.notEqual(key, undefined, "a stored row needs a key");
+              table().rows.set(JSON.stringify(key), { key, value: copy });
+              return key;
+            });
+          },
+          delete(key: unknown) {
+            assert.equal(mode, "readwrite");
+            return enqueue(() => { table().rows.delete(JSON.stringify(key)); });
+          },
+          index(index: string) {
+            return {
+              getAll: (key: unknown) => enqueue(() => {
+                const path = table().indexes.get(index);
+                assert.ok(path, "index must exist");
+                return [...table().rows.values()].map((row) => row.value as TestRow)
+                  .filter((row) => row[path] === key);
+              }),
+            };
+          },
+        };
+      },
+    };
+    transactions.push(() => {
+      working = new Map(scope.map((name) => {
+        assert.ok(tables.has(name), "object store must exist");
+        return [name, structuredClone(tables.get(name)!)];
+      }));
+      const finish = (): void => {
+        active = false;
+        startNext();
+      };
+      const step = (): void => {
+        try {
+          const operation = pending.shift();
+          if (operation) {
+            operation();
+            queueMicrotask(step);
+          } else {
+            if (mode === "readwrite") for (const [name, table] of working) tables.set(name, table);
+            tx.oncomplete?.();
+            finish();
+          }
+        } catch (error) {
+          tx.error = error as Error;
+          tx.onabort?.();
+          finish();
+        }
+      };
+      step();
+    });
+    startNext();
+    return tx;
+  };
+  let initialized = false;
+  const factory = {
+    open() {
+      const request: { result?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = {};
+      let closed = false;
+      request.result = {
+        createObjectStore(name: string, options?: { keyPath: string | string[] }) {
+          assert.ok(!tables.has(name));
+          const table: TestTable = { keyPath: options?.keyPath, indexes: new Map(), rows: new Map() };
+          tables.set(name, table);
+          return { createIndex: (index: string, path: string) => table.indexes.set(index, path) };
+        },
+        transaction(names: string | string[], mode: string) {
+          assert.equal(closed, false, "database connection must be open");
+          return transaction(names, mode);
+        },
+        close() { closed = true; },
+      };
+      queueMicrotask(() => {
+        if (!initialized) {
+          initialized = true;
+          request.onupgradeneeded?.();
+        }
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  } as unknown as IDBFactory;
+  return { factory, failNextPut: (table) => { failTable = table; } };
+}
+
+test("IndexedDBStore CRUD clones rows and persists across connections", async (t) => {
+  const { factory } = indexedDBFixture();
+  const store = new IndexedDBStore("crud", factory);
+  t.after(() => store.close());
+  assert.equal(await store.getHost("missing"), undefined);
+  assert.equal(await store.getConversation("missing"), undefined);
+  assert.equal(await store.getMessage("missing"), undefined);
+  assert.equal(await store.getVapidKey(), undefined);
+  assert.equal(await store.hasSeen("missing"), false);
+  const original = message();
+  await store.putHost(host());
+  await store.putContact(contact());
+  await store.putConversation(room());
+  await store.putMessage(original);
+  await store.putVapidKey(vapid());
+  await store.markSeen("event-one");
+  original.receipts[0]!.reason = "mutated";
+  const read = (await store.getMessage("event-one"))!;
+  read.receipts.pop();
+  assert.deepEqual(await store.getMessage("event-one"), message());
+  assert.deepEqual(await store.listHosts(), [host()]);
+  assert.deepEqual(await store.getHost("host-one"), host());
+  assert.deepEqual(await store.listContacts(), [contact()]);
+  assert.deepEqual(await store.listConversations(), [room()]);
+  assert.deepEqual(await store.getConversation("room-one"), room());
+  assert.deepEqual(await store.getVapidKey(), vapid());
+  await store.putHost(host("host-one", { host_name: "Updated" }));
+  await store.putContact({ ...contact(), session_label: "Updated" });
+  await store.putConversation(room("room-one", { room_title: "Updated" }));
+  await store.putMessage(message("event-one", { text: "Updated" }));
+  await store.putVapidKey({ ...vapid(), vapid_public_key: "Updated" });
+  await store.markSeen("event-one");
+  store.close();
+  const reopened = new IndexedDBStore("crud", factory);
+  t.after(() => reopened.close());
+  assert.equal((await reopened.listHosts()).length, 1);
+  assert.equal((await reopened.getHost("host-one"))!.host_name, "Updated");
+  assert.equal((await reopened.listContacts())[0]!.session_label, "Updated");
+  assert.equal((await reopened.getConversation("room-one"))!.room_title, "Updated");
+  assert.equal((await reopened.getMessage("event-one"))!.text, "Updated");
+  assert.equal((await reopened.getVapidKey())!.vapid_public_key, "Updated");
+  assert.equal(await reopened.hasSeen("event-one"), true);
+  assert.deepEqual(await reopened.listSeenEvents(), ["event-one"]);
+  await reopened.deleteHost("host-one");
+  await reopened.deleteContact("host-one", "session-one");
+  await reopened.deleteConversation("room-one");
+  await reopened.deleteMessage("event-one");
+  assert.deepEqual(await reopened.listHosts(), []);
+  assert.deepEqual(await reopened.listContacts(), []);
+  assert.deepEqual(await reopened.listConversations(), []);
+  assert.deepEqual(await reopened.listMessages(), []);
+});
+
+test("IndexedDBStore compound contact keys and indexes isolate hosts and conversations", async (t) => {
+  const store = new IndexedDBStore("indexes", indexedDBFixture().factory);
+  t.after(() => store.close());
+  const contacts = [contact("same", "host-one"), contact("same", "host-two"), contact("b:c", "a"), contact("c", "a:b")];
+  for (const row of contacts) await store.putContact(row);
+  assert.equal((await store.listContacts()).length, 4);
+  assert.deepEqual(await store.listContacts("host-two"), [contacts[1]]);
+  assert.deepEqual(await store.listContacts("absent"), []);
+  await store.deleteContact("host-one", "same");
+  assert.deepEqual(await store.listContacts("host-one"), []);
+  assert.deepEqual(await store.listContacts("host-two"), [contacts[1]]);
+  await store.putMessage(message("z", { ts: later }));
+  await store.putMessage(message("b"));
+  await store.putMessage(message("a"));
+  await store.putMessage(message("other", { conv_id: "room-two" }));
+  assert.deepEqual((await store.listMessages("room-one")).map((row) => row.event_id), ["a", "b", "z"]);
+  assert.deepEqual((await store.listMessages()).map((row) => row.event_id), ["a", "b", "other", "z"]);
+  assert.deepEqual(await store.listMessages("absent"), []);
+  await store.putMessage(message("a", { conv_id: "room-two" }));
+  assert.deepEqual((await store.listMessages("room-two")).map((row) => row.event_id), ["a", "other"]);
+});
+
+test("IndexedDBStore commitEvent dedupes concurrent delivery and rolls back aborted patches", async (t) => {
+  const fixture = indexedDBFixture();
+  const store = new IndexedDBStore("events", fixture.factory);
+  t.after(() => store.close());
+  const results = await Promise.all([
+    store.commitEvent("event-one", { message: message(), conversation: room() }),
+    store.commitEvent("event-one", { message: message("event-one", { text: "duplicate" }), conversation: room("room-one", { hop_count: 99 }) }),
+  ]);
+  assert.deepEqual(results, [true, false]);
+  assert.equal(await store.hasSeen("event-one"), true);
+  assert.deepEqual(await store.getMessage("event-one"), message());
+  assert.deepEqual(await store.getConversation("room-one"), room());
+  // Fail the final write, after both patch writes ran, to exercise rollback.
+  fixture.failNextPut("seen_events");
+  await assert.rejects(store.commitEvent("retry", {
+    message: message("retry"), conversation: room("room-one", { hop_count: 3 }),
+  }), /Injected seen_events write failure/);
+  assert.equal(await store.hasSeen("retry"), false);
+  assert.equal(await store.getMessage("retry"), undefined);
+  assert.deepEqual(await store.getConversation("room-one"), room());
+  assert.deepEqual(await store.listSeenEvents(), ["event-one"]);
+  assert.equal(await store.commitEvent("retry", { message: message("retry"), conversation: room("room-one", { hop_count: 3 }) }), true);
+  assert.equal((await store.getConversation("room-one"))!.hop_count, 3);
+  assert.equal(await store.hasSeen("retry"), true);
+  assert.deepEqual(await store.getMessage("retry"), message("retry"));
+  assert.equal(await store.commitEvent("marker-only", {}), true);
+  assert.equal(await store.commitEvent("marker-only", { message: message("unwanted") }), false);
+  assert.equal(await store.getMessage("unwanted"), undefined);
 });

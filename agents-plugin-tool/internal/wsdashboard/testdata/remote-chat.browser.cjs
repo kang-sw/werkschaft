@@ -40,7 +40,26 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           if (frame.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
         });
       });
+      const noBridgeContext = await browser.newContext();
+      const noBridgePage = await noBridgeContext.newPage();
+      let directoryRequests = 0;
+      noBridgePage.on('request', request => { if (new URL(request.url()).pathname === '/api/remote/sessions') directoryRequests++; });
+      await noBridgePage.goto(base + '/s/discuss');
+      assert.equal(directoryRequests, 0, 'no bridge performs no initial directory prefetch');
+      await noBridgeContext.close();
+      await page.bringToFront();
+      // Keep server responses intact: fulfilling routed HTML changes Chromium's
+      // local-network attribution and blocks the real rail WebSocket.
+      await page.addInitScript(() => {
+        const observer = new MutationObserver(() => {
+          const trigger = document.getElementById('rc-trigger-wrap');
+          if (trigger) { trigger.dataset.remoteBridge = '1'; observer.disconnect(); }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
       await page.goto(base + '/s/discuss');
+      await page.bringToFront();
+      assert.equal(await page.evaluate(() => document.visibilityState), 'visible');
       await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
       assert.equal(moduleRequests, 0, 'rail boot directory does not import the module');
       assert.equal(sockets, 0, 'rail boot directory does not open a transport');
@@ -59,12 +78,12 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         const root = document.documentElement; root.setAttribute('data-desktop-titlebar', '1'); document.querySelector('.dwrap > .top').style.setProperty('--sh-right-w', '140px');
         const trigger = document.getElementById('rc-trigger-btn'), slot = document.getElementById('slot-top-right');
         const rect = trigger.getBoundingClientRect(), right = slot.getBoundingClientRect().right;
-        const result = { clearance: right - rect.right, slot: getComputedStyle(slot).pointerEvents, button: getComputedStyle(trigger).pointerEvents };
+        const result = { clearance: right - rect.right, viewportClearance: innerWidth - rect.right, x: rect.x, hit: trigger.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), slot: getComputedStyle(slot).pointerEvents, button: getComputedStyle(trigger).pointerEvents };
         root.setAttribute('data-fdim', '1'); result.dim = getComputedStyle(trigger).pointerEvents; root.removeAttribute('data-fdim');
         window.__remoteRoot = document.querySelector('.rc-root');
         return result;
       });
-      assert.ok(geometry.clearance >= 146); assert.equal(geometry.slot, 'none'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
+      assert.ok(Math.abs(geometry.clearance) < 1); assert.ok(Math.abs(geometry.viewportClearance - 8) < 1); assert.equal(geometry.hit, true); assert.equal(geometry.slot, 'none'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
       assert.equal(await page.locator('.rc-shell').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3);
       // Keyboard hiding retains the same mounted root and socket; a frame can reopen it.
       await page.keyboard.press('Alt+r'); assert.equal(await page.locator('#rc-drawer').isVisible(), false);
@@ -74,6 +93,70 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(await page.evaluate(() => window.__remoteRoot === document.querySelector('.rc-root')), true);
       assert.equal(sockets, 1);
       console.log(theme + ': mounted drawer, hit testing, frame shortcut');
+      await page.locator('#rc-trigger-btn').click();
+      for (const caption of [0, 120]) {
+        await page.evaluate(inset => document.documentElement.style.setProperty('--desktop-caption-inset', inset + 'px'), caption);
+        await frame.locator('html').evaluate((el, inset) => el.style.setProperty('--desktop-caption-inset', inset + 'px'), caption);
+        const trigger = await page.locator('#rc-trigger-btn').boundingBox();
+        assert.ok(Math.abs(trigger.x + trigger.width - (1680 - 8 - caption)) < 1, 'trigger follows caption inset');
+        for (const selector of ['.dr-handle', '#tkhandles']) {
+          const handle = frame.locator(selector).first();
+          if (!await handle.count() || !await handle.isVisible()) continue;
+          const box = await handle.boundingBox();
+          assert.ok(box.x + box.width <= trigger.x - 6, selector + ' sits left of trigger with gap');
+          assert.equal(await handle.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return el.contains(el.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          }), true, selector + ' receives pointer hits');
+        }
+      }
+      await page.evaluate(() => document.documentElement.style.removeProperty('--desktop-caption-inset'));
+      await frame.locator('html').evaluate(el => el.style.removeProperty('--desktop-caption-inset'));
+      await page.locator('#rc-trigger-btn').click();
+
+      for (const selector of ['.rc-mid-title', '.rc-rail-btn']) {
+        const target = page.locator(selector).first();
+        if (selector === '.rc-mid-title') await target.click();
+        else await target.focus();
+        await page.keyboard.press('Escape');
+        await page.locator('#rc-drawer').waitFor({ state: 'hidden' });
+        await page.locator('#rc-trigger-btn').click();
+      }
+      // A composer retains its native Escape before the document handler.
+      await page.evaluate(() => {
+        const composer = document.createElement('textarea'); composer.id = 'escape-test-composer';
+        document.getElementById('rc-drawer').append(composer); composer.focus();
+      });
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#rc-drawer').isVisible(), false, 'composer Escape');
+      await page.locator('#escape-test-composer').evaluate(el => el.remove());
+      await page.locator('#rc-trigger-btn').click();
+      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })));
+      assert.equal(await page.locator('#rc-drawer').isVisible(), true, 'composing Escape stays open');
+      await page.evaluate(() => {
+        const modal = document.createElement('dialog'); modal.id = 'escape-test-modal';
+        document.getElementById('rc-drawer').append(modal); modal.showModal();
+      });
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#escape-test-modal').evaluate(el => el.open), false);
+      assert.equal(await page.locator('#rc-drawer').isVisible(), true, 'nested modal closes first');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#rc-drawer').isVisible(), false, 'drawer closes second');
+      await page.locator('#escape-test-modal').evaluate(el => el.remove());
+      await page.locator('#rc-trigger-btn').click();
+      await frame.locator('body').press('Escape');
+      await page.locator('#rc-drawer').waitFor({ state: 'hidden' });
+      await page.locator('#rc-trigger-btn').click();
+
+      // A real rail layout update retains the shell-owned remote marks.
+      await page.locator(row('discuss')).evaluate(source => { window.__railOrder = Array.from(document.querySelectorAll('#r-rail .rs[data-rid]'), el => el.dataset.rid).join(','); });
+      await page.evaluate(async after => {
+        const response = await fetch('/rail/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'move', rid: 'cirow', after }) });
+        const reply = await response.json();
+        if (!response.ok || !reply.applied || !reply.gen) throw new Error('Rail fixture update failed: ' + JSON.stringify(reply));
+      }, theme === 'dark' ? 'execfive' : 'sosterm');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#r-rail .rs[data-rid]'), el => el.dataset.rid).join(',') !== window.__railOrder);
+      await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
       // Multi-level payloads select only active rows, even under nested groups.
       await page.locator('#rc-trigger-btn').click();
       for (const [selector, kind] of [[row('cirow'), 'session'], ['#r-rail .wthd', 'branch'], ['#r-rail .wsbar', 'workspace']]) {
@@ -108,17 +191,10 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await page.waitForFunction(() => document.querySelector('input[role="switch"][aria-label="cirow Remote exposure"]')?.checked === true);
       await page.getByRole('switch', { name: 'cirow Remote exposure', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="cirow"]')?.dataset.remoteBinding === 'local_only');
-      // A backend rail region replacement must reapply marks from shell state.
-      await page.locator(row('discuss')).evaluate(source => { window.__markedRow = source; });
-      await page.evaluate(async after => {
-        const response = await fetch('/rail/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'move', rid: 'cirow', after }) });
-        if (!response.ok) throw new Error('Rail fixture update failed');
-      }, theme === 'dark' ? 'discuss' : 'sosterm');
-      await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]') !== window.__markedRow);
-      await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
       // Shell state stays alive after a real session iframe swap.
       await page.locator(row('mainlead') + ' .rl').click();
       await page.waitForURL('**/s/mainlead');
+      assert.ok(Math.abs((await page.locator('#rc-trigger-btn').boundingBox()).x - geometry.x) < 1, 'trigger X remains stable across pages');
       assert.equal(await page.evaluate(() => window.__remoteRoot === document.querySelector('.rc-root')), true);
       assert.equal(sockets, 1);
       await page.locator('.rc-rail-btn').first().click();

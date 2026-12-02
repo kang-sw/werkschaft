@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -487,7 +488,11 @@ func TestProtocolVectors(t *testing.T) {
 	for _, sqlite := range []bool{false, true} {
 		for i, c := range doc.Cases {
 			t.Run(fmt.Sprintf("sqlite=%v/%d_%s", sqlite, i, c.Name), func(t *testing.T) {
-				h := &vectorHarness{t: t, sqlite: sqlite, path: filepath.Join(t.TempDir(), "queue?#%.sqlite"), clock: &fakeClock{at: doc.InitialTime}, vars: map[string]any{}}
+				filename := "queue?#%.sqlite"
+				if runtime.GOOS == "windows" {
+					filename = "queue#%.sqlite"
+				}
+				h := &vectorHarness{t: t, sqlite: sqlite, path: filepath.Join(t.TempDir(), filename), clock: &fakeClock{at: doc.InitialTime}, vars: map[string]any{}}
 				for k, v := range doc.Variables {
 					h.vars[k] = v
 				}

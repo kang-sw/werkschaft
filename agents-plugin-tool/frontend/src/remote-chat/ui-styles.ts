@@ -125,7 +125,7 @@ const css = `
 .rc-modal-notice {color:var(--wb-muted-fg);font-size:12px;overflow-wrap:anywhere}
 .rc-modal-download {color:var(--wb-accent)}
 .rc-toast {position:absolute;bottom:12px;left:12px;right:12px;z-index:100;background:var(--wb-surface-3);border-radius:12px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:6px;box-shadow:0 2px 8px #0005;overflow-wrap:anywhere}
-@media(prefers-reduced-motion:reduce) {.rc-root *,.rc-root *::before,.rc-root *::after {animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce) {.rc-holding::before {transform:scaleX(1);opacity:.28} .rc-root *,.rc-root *::before,.rc-root *::after {animation:none!important;transition:none!important}}
 `;
 
 export function injectRemoteChatStyles(doc: Document): void {

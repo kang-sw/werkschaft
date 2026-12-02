@@ -618,7 +618,8 @@ func TestRemoteSessionDirectoryOnlyReadsRAM(t *testing.T) {
 		s.Hosted = spec.hosted
 		s.Hidden = spec.id == "hidden"
 		if spec.id == "stopped" {
-			s.EndedAt = time.Now().Format(time.RFC3339)
+			s.Hosted, s.HostStopped, s.HostExitReason = true, true, "crash"
+			s.HostStoppedAt = "2026-01-01T00:00:00Z"
 		}
 		s.RegisteredAt = "2020-01-01T00:00:00Z"
 		s.HeartbeatAt = time.Now().Format(time.RFC3339Nano)
@@ -682,6 +683,7 @@ func TestRemoteSessionDirectoryOnlyReadsRAM(t *testing.T) {
 	}
 	// Timestamps choose the newest parseable candidate rather than field order.
 	s := remoteTestSession("times", plain)
+	s.Hosted, s.HostStopped = true, true
 	s.RegisteredAt = "2030-01-01T00:00:00Z"
 	s.HeartbeatAt = "invalid"
 	s.LastCallAt = "2028-01-01T00:00:00.123456789Z"
@@ -875,5 +877,158 @@ func TestRemotePairAndRevokeErrorMappings(t *testing.T) {
 				t.Fatal("failed revocation deleted device")
 			}
 		})
+	}
+}
+
+// Both metadata interfaces must be consulted even when SessionMeta knows the row.
+type remoteDirectoryAgentHost struct {
+	*stubWhiteboardAgentHost
+	records map[string]AgentRecordSnapshot
+}
+
+func (h *remoteDirectoryAgentHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	record, ok := h.records[id]
+	return record, ok
+}
+
+type remoteDirectoryTransport struct {
+	wsremote.RemoteTransport
+	events chan wsremote.TransportEvent
+	sent   chan wsremote.TransportEnvelope
+}
+
+func (r *remoteDirectoryTransport) Connect(context.Context) error { return nil }
+func (r *remoteDirectoryTransport) Close() error                  { return nil }
+func (r *remoteDirectoryTransport) Status() wsremote.TransportStatus {
+	return wsremote.TransportStatus{State: wsremote.ConnConnected}
+}
+func (r *remoteDirectoryTransport) Frames() <-chan wsremote.TransportEvent { return r.events }
+func (r *remoteDirectoryTransport) Send(_ context.Context, e wsremote.TransportEnvelope) error {
+	r.sent <- e
+	return nil
+}
+
+func TestRemoteSessionDirectoryEligibility(t *testing.T) {
+	transport := &remoteDirectoryTransport{events: make(chan wsremote.TransportEvent, 8), sent: make(chan wsremote.TransportEnvelope, 64)}
+	f := remoteFixture(t, nil, func(o *wsremote.BridgeOptions) {
+		o.RemoteFactory = func(wsremote.RelayWSTransportOptions) (wsremote.RemoteTransport, error) { return transport, nil }
+	})
+	d := f.d
+	d.agents = &remoteDirectoryAgentHost{
+		stubWhiteboardAgentHost: &stubWhiteboardAgentHost{meta: map[string]AgentSessionMeta{
+			"metachild": {IsChild: true}, "recordchild": {},
+		}},
+		records: map[string]AgentRecordSnapshot{"recordchild": {Parent: &AgentRecordParent{ReplyID: "parent"}}},
+	}
+	d.cardBound = func(id string) bool { return id == "cardchild" }
+	cases := []struct {
+		id   string
+		edit func(*Session)
+		want bool
+	}{
+		{"hidden", func(s *Session) { s.Hidden = true }, false},
+		{"archived", func(s *Session) { s.Hosted, s.Hidden = true, true }, false},
+		{"pending", func(s *Session) { s.Hosted, s.EndedAt = true, "2026-01-01T00:00:00Z" }, false},
+		{"ended", func(s *Session) { s.EndedAt = "2026-01-01T00:00:00Z" }, false},
+		{"nonlive", func(s *Session) { s.HeartbeatAt = "2020-01-01T00:00:00Z" }, false},
+		{"unlisted", func(s *Session) { s.Registration.Unlisted = true }, false},
+		{"parent", func(s *Session) { s.ParentReplyID = "session" }, false},
+		{"cardchild", func(*Session) {}, false},
+		{"metachild", func(*Session) {}, false},
+		{"recordchild", func(*Session) {}, false},
+		{"stopped", func(s *Session) {
+			s.Hosted, s.HostStopped, s.HostExitReason = true, true, "crash"
+			s.HostStoppedAt = "2026-01-01T00:00:00Z"
+		}, true},
+		{"asleep", func(s *Session) { s.Hosted, s.HostStopped = true, true }, true},
+		{"agentlead", func(s *Session) { s.Agent, s.Hosted = true, true }, true},
+	}
+	for _, tc := range cases {
+		s := remoteTestSession(tc.id, d.dir)
+		tc.edit(&s)
+		remotePutSession(d, s)
+		// Seed bindings before filtering: stale persisted bindings cannot confer eligibility.
+		if err := f.mail.SetBinding(tc.id, wsremote.RemoteBound); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(d.Handler())
+	defer server.Close()
+	obj := remoteObject(t, remoteRequest(t, d, "GET", "sessions", ""), 200, "entries")
+	var httpEntries []wsremote.SessionDirectoryEntry
+	if err := json.Unmarshal(obj["entries"], &httpEntries); err != nil {
+		t.Fatal(err)
+	}
+	drawer := remoteOpenDrawer(t, d, server.URL, server.URL)
+	raw, err := json.Marshal(drawer.receive(t, "directory_snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local wsremote.DirectorySnapshotEnvelope
+	if err := json.Unmarshal(raw, &local); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := wsremote.PairedDevice{DeviceID: "phone", SlotID: "phone", PublicKey: key.PublicKey().Bytes(), SlotToken: "test-token"}
+	if err := f.store.UpsertDevice(device); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := json.Marshal(wsremote.ServeConfigUpdate{TransportKind: wsremote.TransportDirectRelayWS, RelayURL: "http://127.0.0.1:12345", HostToken: "test-token"})
+	remoteObject(t, remoteRequest(t, d, "PUT", "serve/config", string(config)), 200, "transport_kind")
+	transport.events <- wsremote.TransportEvent{Kind: wsremote.TransportEventDeviceOnline, SlotID: device.SlotID}
+	host := f.store.HostIdentity()
+	keys, err := wsremote.DeriveDirectionalKeys(key.Bytes(), host.PublicKey, host.HostID, device.SlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote []wsremote.SessionDirectoryEntry
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
+	for remote == nil {
+		select {
+		case envelope := <-transport.sent:
+			if envelope.Kind != wsremote.TransportSendEnvelope {
+				continue
+			}
+			plain, err := wsremote.OpenEnvelope(keys.H2D, host.HostID, device.SlotID, wsremote.DirectionH2D, envelope.EnvelopeID, envelope.Ciphertext)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot wsremote.DirectorySnapshotEnvelope
+			if err := json.Unmarshal(plain, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.Type == "directory_snapshot" {
+				remote = snapshot.Entries
+			}
+		case <-timer.C:
+			t.Fatal("waiting for encrypted remote directory snapshot")
+		}
+	}
+	for name, entries := range map[string][]wsremote.SessionDirectoryEntry{
+		"GET": httpEntries, "local WS snapshot": local.Entries, "remote-bound snapshot": remote,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ids := map[string]bool{}
+			for _, entry := range entries {
+				ids[entry.SessionReplyID] = true
+			}
+			for _, tc := range cases {
+				if ids[tc.id] != tc.want {
+					t.Errorf("%s listed=%v, want %v", tc.id, ids[tc.id], tc.want)
+				}
+			}
+		})
+	}
+	for _, tc := range cases {
+		if _, ok := d.RemoteSessionDirectory(nil).GetSession(tc.id); ok != tc.want {
+			t.Errorf("GetSession(%s)=%v, want %v", tc.id, ok, tc.want)
+		}
+		if !tc.want {
+			remoteError(t, remoteRequest(t, d, "PUT", "sessions/"+tc.id+"/binding", `{"binding_mode":"local_only"}`), 404, "unknown_session")
+		}
 	}
 }

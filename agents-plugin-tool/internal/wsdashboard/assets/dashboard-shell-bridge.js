@@ -1,3 +1,12 @@
+  function shEscape() {
+    var modal = doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])');
+    if (modal) {
+      if (typeof modal.requestClose === "function") modal.requestClose();
+      else modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    if (!rcEscape() && railShown()) railOpen(false);
+  }
   function overviewButton(d) {
     var b = d && d.querySelector(".board-overview");
     return b && b.getClientRects().length ? b : null;
@@ -250,7 +259,7 @@
           else if (m.key === "companion") companionShortcut();
           else if (m.key === "remote-chat") rcToggle();
           else if (m.key === "rail") railKey();
-          else if (m.key === "esc" && railShown()) railOpen(false);
+          else if (m.key === "esc") shEscape();
           break;
         case "press":
           if (on) {
@@ -466,7 +475,8 @@
       // rail's own handler is the shell's).
       doc.addEventListener("keydown", function (e) {
         if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) { e.preventDefault(); railKey(); }
-        else if (e.key === "Escape" && !e.defaultPrevented) shPost("key", { key: "esc" });
+        else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
+          && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
       });
       // A press in the page reaches the shell, whose rail popovers and row
       // menu close on one (capture: the page's own handlers may stop it).
@@ -595,9 +605,14 @@
     if (settings) shOpenSettings(address);
   }
 
+  function shEditableTarget(target) {
+    return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
+      || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
+  }
   if (framed) doc.addEventListener("keydown", function (event) {
     if (!event.defaultPrevented && !event.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
       && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+      if (shEditableTarget(event.target) || shEditableTarget(doc.activeElement)) return;
       event.preventDefault(); shPost("key", { key: "remote-chat" });
     }
   });

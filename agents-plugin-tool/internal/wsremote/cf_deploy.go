@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -103,6 +104,9 @@ type CFDeployOptions struct {
 	HTTPClient     *http.Client
 	OAuthTimeout   time.Duration
 	CommandTimeout time.Duration
+	// Verification timing hooks allow deterministic propagation tests.
+	Now   func() time.Time
+	Sleep func(context.Context, time.Duration) error
 	// Callbacks run on the deploy goroutine and must return promptly. They must
 	// not call the joining Cancel or Close methods.
 	OnProgress func(CFDeployStatus)
@@ -135,6 +139,21 @@ func NewCFDeployRunner(opts CFDeployOptions) *CFDeployRunner {
 	}
 	if opts.CommandTimeout <= 0 {
 		opts.CommandTimeout = 5 * time.Minute
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Sleep == nil {
+		opts.Sleep = func(ctx context.Context, delay time.Duration) error {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			}
+		}
 	}
 	return &CFDeployRunner{opts: opts, status: CFDeployStatus{State: DeployIdle}}
 }
@@ -207,6 +226,9 @@ func (r *CFDeployRunner) Close() error {
 func (r *CFDeployRunner) progress(change func(*CFDeployStatus)) {
 	r.mu.Lock()
 	change(&r.status)
+	if r.status.Step != DeployOAuth || r.status.State != DeployRunning {
+		r.status.OAuthURL = ""
+	}
 	s := cloneDeployStatus(r.status)
 	r.mu.Unlock()
 	if r.opts.OnProgress != nil {
@@ -229,6 +251,7 @@ func (r *CFDeployRunner) run(ctx context.Context, accountID string) {
 			r.status.State = DeployCancelled
 		}
 	}
+	r.status.OAuthURL = ""
 	r.cancel()
 	done := r.done
 	r.done, r.cancel = nil, nil
@@ -274,6 +297,7 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 		}
 		return classifyCFError(DeployOAuth, output)
 	}
+	r.progress(func(s *CFDeployStatus) { s.Step = DeployWorker })
 	var tokenBytes [32]byte
 	if _, err := rand.Read(tokenBytes[:]); err != nil {
 		return fail(DeployWorker, "Could not generate the relay credential.")
@@ -302,11 +326,8 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 		return fail(DeploySecret, "Could not set the relay credential. Retry deployment.")
 	}
 	r.progress(func(s *CFDeployStatus) { s.Step = DeployVerify })
-	healthCtx, cancel := context.WithTimeout(ctx, r.opts.CommandTimeout)
-	health, err := CheckRelayHealth(healthCtx, r.opts.HTTPClient, workerURL, hostID, token)
-	cancel()
-	if err != nil || !health.HealthOK || !health.AuthOK {
-		return fail(DeployVerify, "Relay health or authenticated host verification failed. Retry deployment.")
+	if message := r.verifyPropagation(ctx, workerURL, hostID, token); message != "" {
+		return fail(DeployVerify, message)
 	}
 	if ctx.Err() != nil {
 		return fail(DeployVerify, "Deployment cancelled.")
@@ -321,6 +342,59 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 		}
 	}
 	return nil
+}
+
+// Verification is read-only: retrying propagation adds no file or store writes.
+func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostID, token string) string {
+	const budget = 45 * time.Second
+	verifyCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	started := r.opts.Now()
+	var health TransportHealth
+	var err error
+	attempts := 0
+	for {
+		if verifyCtx.Err() != nil {
+			break
+		}
+		attempts++
+		health, err = CheckRelayHealth(verifyCtx, r.opts.HTTPClient, workerURL, hostID, token)
+		if err == nil && health.HealthOK && health.AuthOK {
+			return ""
+		}
+		remaining := budget - r.opts.Now().Sub(started)
+		if remaining <= 0 || verifyCtx.Err() != nil {
+			break
+		}
+		delay := time.Duration(min(attempts, 5)) * time.Second
+		if delay > remaining {
+			delay = remaining
+		}
+		if r.opts.Sleep(verifyCtx, delay) != nil {
+			break
+		}
+	}
+	// Never render remote messages, arbitrary codes, URLs or transport errors:
+	// each can contain reflected credentials. Only known codes are public.
+	code := "verification_failed"
+	status := 0
+	if health.Error != nil {
+		status = health.Error.StatusCode
+		switch health.Error.Code {
+		case "unconfigured", "unauthorized", "forbidden", "not_found", "rate_limited", "invalid_relay_protocol":
+			code = health.Error.Code
+		default:
+			if status == 0 && err != nil {
+				code = "network_or_protocol_error"
+			}
+		}
+	}
+	healthSummary, authSummary := fmt.Sprintf("%d %s", status, code), "not_checked"
+	if health.HealthOK {
+		healthSummary = "200 ok"
+		authSummary = fmt.Sprintf("%d %s", status, code)
+	}
+	return fmt.Sprintf("Relay verification failed after %d attempts (health %s; auth %s). Check the Cloudflare Worker deployment and HOST_TOKEN secret configuration, then retry deployment.", attempts, healthSummary, authSummary)
 }
 
 const cfOutputLimit = 128 * 1024

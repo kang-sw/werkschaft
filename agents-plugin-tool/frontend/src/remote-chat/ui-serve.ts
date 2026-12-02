@@ -103,7 +103,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     setText(progress, `${steps.map((step) => step === status.step ? `[${step}]` : step).join(" → ")} · ${status.state}`);
     start.disabled = status.state === "running" || !api; cancel.hidden = status.state !== "running"; retry.hidden = status.state !== "failed" && status.state !== "cancelled";
     oauth.hidden = true; copyOAuth.hidden = true;
-    if (status.oauth_url) {
+    if (status.state === "running" && status.step === "oauth" && status.oauth_url) {
       try { const target = new URL(status.oauth_url); if (target.protocol === "https:") { oauth.href = target.href; oauth.hidden = false; copyOAuth.hidden = false; } } catch { /* Invalid URLs stay inert. */ }
     }
     const guidance: Record<string, string> = {

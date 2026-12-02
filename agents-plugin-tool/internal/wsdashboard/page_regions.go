@@ -95,6 +95,7 @@ type shellPageData struct {
 	Lang, LangPref, Theme string
 	Assets                pageAssetsData
 	SysOpen, OwnHead      bool
+	RemoteBridge          bool
 	Holders               bool // the bottom bar's Holders trigger (holdersOffered)
 	EphemeralCalls        bool // the bottom bar's EphemeralPool trigger (local + offered)
 	RID, Src, Title       string

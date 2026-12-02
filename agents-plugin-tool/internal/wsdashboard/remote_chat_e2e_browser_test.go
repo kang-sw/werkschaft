@@ -107,7 +107,12 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		now := stampFor(time.Now())
 		reg := Registration{ReplyID: id, Project: project, Harness: "codex", Hosted: id == "hosted", RegisteredAt: now, HeartbeatAt: stampFor(time.Now().Add(time.Hour))}
 		if id == "archive" {
-			reg.EndedAt = now
+			// A stopped process leaves its hosted conversation open. EndedAt
+			// would model deletion, which must disappear from the address book.
+			reg.Hosted, reg.HostStopped = true, true
+			reg.HostExitReason, reg.HostStoppedAt = "exit", now
+			code := 1
+			reg.HostExitCode = &code
 		}
 		if err := WriteRegistration(dir, reg); err != nil {
 			t.Fatal(err)
@@ -142,6 +147,14 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 			return wsremote.AutoWake
 		}
 		return wsremote.ManualPoll
+	}
+	stopped, ok := d.Index().Session("archive")
+	if !ok || stopped.Lifecycle != SessionStopped || stopped.EndedAt != "" || !stopped.Hosted {
+		t.Fatalf("stopped hosted lead fixture: %+v", stopped)
+	}
+	entry, eligible := d.RemoteSessionDirectory(classify).GetSession("archive")
+	if !eligible || entry.Status != "stopped" || entry.DeliveryMode != wsremote.Stopped {
+		t.Fatalf("stopped hosted lead missing from address book: %+v eligible=%v", entry, eligible)
 	}
 	paths := wsmailbox.Paths{}
 	persistent, err := wsmailbox.OpenPersistent(paths)
