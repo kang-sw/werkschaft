@@ -33,6 +33,7 @@
       // posts it again.
       q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
       if (typeof boardGestureInit === "function") boardGestureInit($("bcol"));
+      if (swapBoot && typeof BoardViewport !== "undefined") BoardViewport.prepare();
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes();
       // The served board's frames mount once the cards have moved the pinned

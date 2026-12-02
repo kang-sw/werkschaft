@@ -3,9 +3,9 @@ package wsdashboard
 import (
 	"context"
 	"fmt"
-	"strings"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,7 +65,7 @@ func TestSessionSwapBrowser(t *testing.T) {
 		// Real served boards exercise reset and mount at both bounded and large sizes.
 		for _, count := range []int{1, 280, 1000} {
 			for _, side := range []string{"a", "b"} {
-				id := fmt.Sprintf("viewport-%s-%d", side, count)
+				id := fmt.Sprintf("viewport%s%d", side, count)
 				now := time.Now()
 				register(t, f.dir, id, f.project, now)
 				state := &wswhiteboard.State{Seq: 1}

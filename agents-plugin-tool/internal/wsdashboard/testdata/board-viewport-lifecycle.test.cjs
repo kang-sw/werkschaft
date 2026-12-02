@@ -93,3 +93,29 @@ test('reset cancels tracked callbacks and old observer deliveries cannot affect 
   assert.equal(w.writes.length, writes);
   assert.equal(c.freeHeightCache.size, 0);
 });
+
+test('a bounded cold mount remains suspended until it has a real viewport', () => {
+  const w = createWorld(), c = w.c;
+  c.anchorSized.bounded = true; c.anchorSized.h = 0;
+  c.BoardViewport.ready();
+  assert.equal(c.BoardViewport.phase(), 'SUSPENDED');
+  c.anchorSized.h = 844;
+  c.BoardViewport.ready();
+  assert.equal(c.BoardViewport.phase(), 'READY');
+});
+
+test('swap restore omits unchanged document scroll writes but still restores displacement', () => {
+  for (const initial of [0, 17]) {
+    const w = createWorld(), c = w.c;
+    let top = initial, writes = 0;
+    c.doc.scrollingElement = { get scrollTop() { return top; }, set scrollTop(v) { top = v; writes++; } };
+    Object.assign(c, { shell: false, swapBoot: true, PANES: [], paneScroll: {},
+      sessionViews: () => [{ page: c.location.pathname, panes: {}, top: 0, board: [] }],
+      restoreSessionConversation() {}, sessionBoardReloadPending: () => false,
+    });
+    for (const n of ['placeSessionScroll', 'restoreSessionView']) vm.runInContext(fn('dashboard-session-view.js', n), c);
+    c.restoreSessionView(); c.wsLayoutFlush();
+    assert.equal(top, 0);
+    assert.equal(writes, initial ? 1 : 0, 'only a displaced document needs a native write');
+  }
+});

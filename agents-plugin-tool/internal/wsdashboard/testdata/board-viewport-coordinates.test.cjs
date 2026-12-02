@@ -30,3 +30,21 @@ test('snapshots are immutable and project every card by its own designated coord
   near(saved.primary.cardOffset, n.getBoundingClientRect().top - 94, 'scrollport relative offset');
   near(saved.boardOriginY, 47, 'explicit board origin');
 });
+
+test('phased boot applies measured window heights before its first observer delivery', () => {
+  const w = createWorld(24, { phasedBoot: true });
+  for (const n of w.c.anchorCards().slice(w.c.freeWinStart, w.c.freeWinEnd + 1)) {
+    near(w.c.freeLaidH.get(n), n.actualHeight(), 'boot height');
+  }
+});
+
+test('unchanged card observer delivery never probes layout again', () => {
+  const w = createWorld(), n = w.select(3);
+  w.c.freeHeightCache.clear();
+  w.c.freeOnCardResize([{ target: n, borderBoxSize: [{ blockSize: w.c.freeLaidH.get(n) }] }]);
+  assert.equal(w.c.freeHeightCache.get(w.c.anchorId(n)), w.c.freeLaidH.get(n), 'unchanged delivery still fills an absent memo entry');
+  assert.equal(w.flushes, 0);
+  assert.equal(w.stats.rect, 0);
+  assert.equal(w.writes.length, 0);
+  assert.equal(w.frames.size, 0);
+});

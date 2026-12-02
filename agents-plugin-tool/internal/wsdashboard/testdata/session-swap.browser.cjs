@@ -364,7 +364,7 @@ const probe = () => {
     assert.equal(await tab.evaluate(() => document.querySelectorAll('iframe').length), 1);
     assert.deepEqual(errors, []);
 
-    await viewportSwaps(browser);
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) await viewportSwaps(browser, viewport);
 
     // The real shell: a session switch swaps in its one frame.
     const shell = await context.newPage();
@@ -468,8 +468,8 @@ const probe = () => {
 })().catch(e => { console.error(e); process.exitCode = 1; });
 
 // A separate real-page matrix keeps the large-board load out of the leak counts.
-async function viewportSwaps(browser) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function viewportSwaps(browser, viewport) {
+  const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(() => { window.WebSocket = undefined; });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -477,7 +477,7 @@ async function viewportSwaps(browser) {
   try {
     for (const count of [1, 280, 1000]) {
       await page.goto(base + '/__viewport');
-      const a = 'viewport-a-' + count, b = 'viewport-b-' + count;
+      const a = 'viewporta' + count, b = 'viewportb' + count;
       await page.evaluate(a => {
         const frame = document.createElement('iframe'); frame.id = 'viewport';
         frame.style.cssText = 'display:none;width:100vw;height:100vh;border:0';
@@ -507,22 +507,32 @@ async function viewportSwaps(browser) {
           return { key: a.key(), offset: n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop };
         });
       };
+      const origins = await f.evaluate(() => {
+        const col = document.getElementById('bcol'), board = document.getElementById('r-board');
+        return [col.getBoundingClientRect().top + col.clientTop, board.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop + col.scrollTop];
+      });
+      assert.ok(origins.every(n => n > 0), 'real nonzero scrollport and board origins ' + origins);
+      const shell = () => f.evaluate(() => ['bcol', 'bgal'].map(id => {
+        const r = document.getElementById(id).getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
+      }));
       const savedA = await saveReading(target);
       const held = [];
       await page.route(/\/fragment\?.*&kind=/, route => { held.push(route); });
       const request = async id => {
-        const n = held.length;
+        const n = held.length, before = await shell();
         await page.evaluate(id => document.getElementById('viewport').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, anchor: '', hash: '' }, location.origin), id);
         await page.waitForFunction(() => {
           const w = document.getElementById('viewport').contentWindow;
           return w.WsBoardViewport.phase() === 'RESET';
         });
         while (held.length === n) await wait(10);
-        return held[n];
+        held[n].shellBefore = before; return held[n];
       };
       const mounted = id => f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
         ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
       const gap = async route => {
+        const before = route.shellBefore, after = await shell();
+        after.forEach((r, i) => r.forEach((n, j) => assert.ok(Math.abs(n - before[i][j]) <= 0.5, "retained shell bounds")));
         const sample = await f.evaluate(async () => {
           const board = document.getElementById('r-board'), col = document.getElementById('bcol'), toolbar = window.WsCards.toolbar();
           const stale = [...board.childNodes].filter(n => n !== toolbar).length;
@@ -563,7 +573,7 @@ async function viewportSwaps(browser) {
       await stale.continue(); await latest.continue(); await mounted(b);
       assert.equal(await f.locator('#r-board [data-topic]').count(), count);
       await page.unroute(/\/fragment\?.*&kind=/);
-      console.log('PASS VIEWPORT A/B/A ' + count);
+      console.log('PASS VIEWPORT A/B/A ' + count + ' ' + viewport.width + 'x' + viewport.height + ' origins=' + origins);
     }
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }

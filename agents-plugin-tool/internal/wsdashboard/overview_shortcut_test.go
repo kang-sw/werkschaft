@@ -20,6 +20,7 @@ func TestBoardOverviewShortcutTargets(t *testing.T) {
 		t.Fatal("missing shell receiver boundary")
 	}
 	runNode(t, "Overview shortcut targets", `
+var window = {};
 var bad = [], handler, clicked = 0, sent = 0, visible = true, present = true;
 var shell = false, shHidden = false, shOn = null, shSettingsEntry = null;
 var button = { getClientRects: function () { return visible ? [{}] : []; }, click: function () { clicked++; } };

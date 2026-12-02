@@ -118,7 +118,8 @@
       Object.keys(saved.panes).forEach(function (id) { if (id !== "convo" && PANES.indexOf(id) >= 0 && Number.isFinite(saved.panes[id])) paneScroll[id] = saved.panes[id]; });
       restoreSessionConversation(saved.conversation);
       wsReadPhase(function () {
-        var targets = [];
+        var targets = [], documentScroller = doc.scrollingElement;
+        var documentTop = documentScroller ? documentScroller.scrollTop : 0;
         PANES.forEach(function (id) {
           if (id === "convo" || id === "bcol") return;
           var el = $(id);
@@ -138,7 +139,7 @@
             // New views save card keys rather than board geometry. Honor a
             // legacy record through its owner's jump on a later frame.
             if (Array.isArray(saved.board) && saved.board.length) sessionRaf(function () { restoreSessionBoard(saved.board); });
-            if (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; })) place(doc.scrollingElement, saved.top);
+            if (documentTop !== saved.top && (!Array.isArray(saved.board) || !saved.board.some(function (r) { return r && r.scroller === "document"; }))) place(documentScroller, saved.top);
           }
           sessionViewReady = true;
         });

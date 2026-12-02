@@ -28,6 +28,7 @@ const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
 const anchorJs = [
   'dashboard-board-geometry.js', 'dashboard-board-dom.js', 'dashboard-board-viewport.js', 'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -111,6 +112,7 @@ function buildScripts() {
       function boardFlushViewed() {}
       function boardKeep() { return null; }
       function postTheme() {}
+      function convoFrameHeights() {} // This fixture has no conversation frames.
       ${anchorJs}
       ${dialJs}
       window.__anchorInit = anchorInit;
@@ -343,12 +345,14 @@ test('a newly mounted tail keeps the runway through a scroll reversal while card
       const result = await page.evaluate(() => new Promise(resolve => {
         const col = document.getElementById('bcol');
         const height = col.scrollHeight;
-        col.addEventListener('scrollend', () => {
+        // Native handlers only record. Sample the first owner frame, before
+        // the quiet timer may shrink the runway, and reverse in that frame.
+        col.addEventListener('scrollend', () => requestAnimationFrame(() => {
           const info = window.WsBoardAnchor.windowInfo();
           const tail = { mounted: info.end === info.list.length - 1, height: col.scrollHeight };
           col.scrollTop -= 300;
           resolve({ height, tail, top: col.scrollTop });
-        }, { once: true });
+        }), { once: true });
         col.scrollTop = 1100;
       }));
       await loading.evaluate(el => el.remove());

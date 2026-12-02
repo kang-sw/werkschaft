@@ -3,7 +3,7 @@
   var BoardViewport = (function () {
     var generation = 0, phase = "DETACHED", engine = null, plan = null, prepared = false;
     var frames = new Set(), timers = new Set(), disposals = [];
-    var viewport = null, presentation = "flow", boundKey = null, boundCol = null;
+    var viewport = null, presentation = "flow", boundKey = null, boundCol = null, preparedNodes = [];
     function guard(fn) {
       var current = generation;
       return function () { if (current === generation) return fn.apply(this, arguments); };
@@ -20,7 +20,7 @@
     }
     function reset() {
       if (phase === "RESET") return;
-      generation++; plan = viewport = null; prepared = false;
+      generation++; plan = viewport = null; prepared = false; preparedNodes = [];
       frames.forEach(cancelAnimationFrame); timers.forEach(clearTimeout); frames.clear(); timers.clear();
       disposals.splice(0).forEach(function (off) { off(); });
       if (engine) engine.dispose();
@@ -40,6 +40,19 @@
       plan = next;
       try { return fn(); } finally { plan = previous; }
     }
+    function prepare() {
+      if (prepared) return;
+      prepared = true;
+      var list = anchorCards(), key = anchorKey;
+      if (key === null) try { key = window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) {}
+      var node = anchorNode(key), idx = Math.max(0, list.indexOf(node));
+      preparedNodes = list.slice(Math.max(0, idx - FREE_MAX_WINDOW), idx + FREE_MAX_WINDOW + 1);
+      // Hydrate during boot writes, before the shared measurement pass.
+      preparedNodes.forEach(function (n) {
+        freeSetOffWindow(n, null);
+        if (n.hasAttribute("data-wb-virtual")) virtualHydrate(n, { immediate: n === node });
+      });
+    }
     function settle() {
       if (!prepared || anchorPhaseQueued) return;
       anchorPhaseQueued = true;
@@ -47,6 +60,9 @@
       wsReadPhase(guard(function () {
         var board = region("board"), col = $("bcol");
         if (!col) return;
+        if (anchorSized.h > 0) preparedNodes.forEach(function (n) {
+          freeLaidH.set(n, freeMeasureHeight(n));
+        });
         var top = col.scrollTop, origin = BoardViewportDOM.origin(col);
         snapshot = { top: top, max: Math.max(0, col.scrollHeight - col.clientHeight),
           scrollportOriginY: origin, boardOffset: board ? board.getBoundingClientRect().top - origin + top : 0,
@@ -66,6 +82,8 @@
             snapshot.align = { node: n, top: scTop, target: Math.max(0, scTop + r.top - anchorLandingTop(col, anchorSized.bounded ? col.getBoundingClientRect() : null, n)) };
           }
         }
+        if (snapshot.align) Object.freeze(snapshot.align);
+        snapshot = Object.freeze(snapshot);
       }));
       wsWritePhase(guard(function () {
         anchorPhaseQueued = false;
@@ -98,11 +116,11 @@
         var done = false, off = function () { if (!done) { done = true; fn(); } };
         disposals.push(off); return off;
       },
-      ready: function () { presentation = typeof freeActive !== "undefined" && freeActive ? "free" : "flow"; phase = "READY"; },
+      ready: function () { presentation = typeof freeActive !== "undefined" && freeActive ? "free" : "flow"; phase = anchorSized.bounded && !anchorSized.h ? "SUSPENDED" : "READY"; },
       mount: mount, reset: reset, guard: guard, generation: function () { return generation; }, phase: function () { return phase; },
       plan: function () { return plan; }, withPlan: withPlan, settle: settle,
-      cancelPlans: function () { prepared = false; plan = null; },
-      prepare: function () { prepared = true; }, prepared: function () { return prepared; },
+      cancelPlans: function () { prepared = false; plan = null; preparedNodes = []; },
+      prepare: prepare, prepared: function () { return prepared; },
       measured: function () { if (phase !== "MOUNTING") phase = "READY"; },
       suspend: function () { if (phase !== "RESET") phase = "SUSPENDED"; },
       geometry: function () { return viewport; }, presentation: function () { return presentation; },

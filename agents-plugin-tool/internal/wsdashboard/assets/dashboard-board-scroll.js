@@ -3,6 +3,19 @@
     if (!freeActive || freeSuspended || !entries || !entries.length) return;
     var col = $("bcol"), board = region("board"), list = anchorCards();
     if (!col || !board || !list.length || freeWinEnd < freeWinStart) return;
+    // Initial RO delivery repeats the boot's measured window. Compare the
+    // delivered sizes first, so an unchanged delivery cannot force layout.
+    var changed = entries.some(function (e) {
+      var n = e && e.target, idx = n && anchorCache && anchorCache.indexByNode.get(n);
+      if (!n || !anchorCache || idx === undefined || idx < freeWinStart || idx > freeWinEnd || n.hasAttribute("data-wb-offwindow") || n.hasAttribute("data-max")) return false;
+      var bb = e.borderBoxSize && e.borderBoxSize[0];
+      var h = (bb ? bb.blockSize : 0) || n.offsetHeight || (e.contentRect ? e.contentRect.height : 0);
+      var key = anchorId(n);
+      var delta = Math.abs(h - freeLaidHeight(n));
+      if (h > 0 && delta < FREE_RESIZE_EPS && key !== null && !freeHeightCache.has(key)) freeHeightCache.set(key, h);
+      return h > 0 && delta >= FREE_RESIZE_EPS;
+    });
+    if (!changed) return;
     var controlledResize = typeof BoardScroll !== "undefined" && BoardScroll.hasReading();
     if (controlledResize) { BoardScroll.beforeResize(); BoardScroll.applyGeometryDelta("card-resize"); }
     var viewTopY = col.scrollTop + anchorSized.padTop + anchorRailInset(col);

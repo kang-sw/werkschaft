@@ -93,11 +93,20 @@ async function until(fn, label, ms = 8000) {
     // 3. Cached frame returning with stale scroll: scroll, hide, show again.
     // The reader scrolls once before leaving (real wheel input); the hide/show
     // round trip itself then needs no input.
-    await tab.mouse.move(750, 450);
+    // Use the scrollport gutter: a topic iframe handles wheel input in its own document.
+    const box = await f.locator('#bcol').boundingBox();
+    await tab.mouse.move(box.x + 1, box.y + box.height / 2);
     await tab.mouse.wheel(0, 1500);
+    await f.waitForFunction(() => window.userScroll > 0 && document.getElementById('bcol').scrollTop > 0);
     await frames(f);
     assert.ok((await middle()).card, 'middle viewport cards after the reader scrolled: ' + JSON.stringify(await middle()));
-    const scrolled = (await middle()).userScroll;
+    const reading = await middle(), scrolled = reading.userScroll;
+    const readingOffset = () => f.evaluate(key => {
+      const col = document.getElementById('bcol');
+      const n = [...col.querySelectorAll('[data-topic]')].find(n => n.getAttribute('data-topic') === key);
+      return n.getBoundingClientRect().top - col.getBoundingClientRect().top - col.clientTop;
+    }, reading.card);
+    const beforeHide = await readingOffset();
     await show(false);
     await wait(200);
     await show(true);
@@ -106,8 +115,9 @@ async function until(fn, label, ms = 8000) {
     m = await middle();
     assert.ok(m.h > 0 && m.cardH > 0 && m.visibleCards >= 1, 'a cached return fills the middle viewport: ' + JSON.stringify(m));
     assert.equal(m.userScroll, scrolled, 'no user input across the hide/show round trip');
+    assert.ok(Math.abs(await readingOffset() - beforeHide) <= 0.5, 'the wheel reading reference survives the cached return');
     assert.deepEqual(errors, []);
-    console.log('PASS board reveal: middle viewport filled after hidden load, held swap and cached return with 0 user scroll events: ' + JSON.stringify(m));
+    console.log('PASS board reveal: middle viewport filled after hidden load, held swap and cached return with no extra user input: ' + JSON.stringify(m));
   } finally {
     await browser.close();
   }
