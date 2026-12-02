@@ -2214,45 +2214,19 @@
 /* Maximized frame geometry is supplied by the host's size message. */
 :root[data-wb-max], :root[data-wb-max] body { height: 100%; }
 :root[data-wb-max] .doc-body,
-[data-max] :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])),
-:root[data-wb-max] :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])) {
-  display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none;
-}
-/* Height-sized article frames scroll in the host, not .doc-body; avoid
-   overflow-x:auto promoting .doc-body into a transient vertical scrollport. */
-:root:not([data-wb-max]) .doc-body:has(.wsv-art-root) {
-  overflow: clip;
-}
-:root[data-wb-max] .doc-body:has(.wsv-art-root) {
-  overflow-y: auto;
-  /* Let the native sticky bar meet the scrollport's visible top edge. */
-  padding-top: 0;
-}
+:is([data-max], :root[data-wb-max]) :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])) { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none; }
+/* Height-sized article frames scroll in the host, not .doc-body. */
+:root:not([data-wb-max]) .doc-body:has(.wsv-art-root) { overflow: clip; }
+:root[data-wb-max] .doc-body:has(.wsv-art-root) { overflow-y: auto; padding-top: 0; }
 :root[data-wb-max] .doc-body:has(.wsv-art-root) :is(.wsv-mount, .wsv-view, .ws-view),
-[data-max] :is(.wsv-mount, .wsv-view, .ws-view):has(.wsv-art-root) {
-  flex: 0 0 auto;
-  height: auto;
-  min-height: 100%;
-}
-[data-max] :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell),
-:root[data-wb-max] :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) {
-  flex: 1; min-height: 0; height: 100%; max-height: none;
-}
-:root[data-wb-max] .wsv-canvas-shell:not(.wsv-has-beats) { display: flex; }
-:root[data-wb-max] .wsv-canvas-main { flex: 1; min-height: 0; height: 100%; }
-:root[data-wb-max] .wsv-art-root :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) {
-  flex: none;
-  height: auto;
-}
-:root[data-wb-max] .wsv-art-root .wsv-canvas-shell.wsv-has-beats {
-  height: var(--wsv-canvas-h, 540px);
-}
-:root[data-wb-max] .wsv-art-root .wsv-canvas-main {
-  flex: none;
-  height: var(--wsv-canvas-h, 420px);
-}
-:root[data-wb-max] .wsv-side-sheet { max-height: none; }
-:root[data-wb-max] .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
-@container wsv (min-width: 860px) {
-  :root[data-wb-max] .wsv-has-beats { grid-template-rows: minmax(0, 1fr); }
-}
+[data-max] :is(.wsv-mount, .wsv-view, .ws-view):has(.wsv-art-root) { flex: 0 0 auto; height: auto; min-height: 100%; }
+:is([data-max], :root[data-wb-max]) :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) { flex: 1; min-height: 0; height: 100%; max-height: none; }
+:is([data-max], :root[data-wb-max]) .wsv-canvas-shell:not(.wsv-has-beats) { grid-template-rows: minmax(0, 1fr); }
+:is([data-max], :root[data-wb-max]) .wsv-canvas-main { min-height: 0; height: 100%; }
+:is([data-max], :root[data-wb-max]) .wsv-art-root :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) { flex: none; height: auto; }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell.wsv-has-beats { height: var(--wsv-canvas-h, 540px); }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell:not(.wsv-has-beats) > .wsv-canvas-main { min-height: 300px; height: var(--wsv-canvas-h, 420px); }
+:is([data-max], :root[data-wb-max]) .wsv-side-sheet { max-height: none; }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-side-sheet { max-height: var(--wsv-canvas-h, 420px); }
+:is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
+@container wsv (min-width: 860px) { :is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 1fr); } }
