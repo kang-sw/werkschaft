@@ -280,3 +280,49 @@ test("user jump reads visibility before publishing button changes",()=>{
   reads.shift()();assert.deepEqual(log,["visible","rect"]);assert.equal(btn.hidden,true);
   writes.shift()();assert.equal(btn.hidden,false);assert.equal(log.at(-1),"attribute");
 });
+
+test("shared visibility watchers initialize all scroll owners after later geometry reads",()=>{
+  const reads=[],writes=[],log=[];
+  let dirty=false;
+  function read(name) { assert.equal(dirty,false,'read after owner write: '+name); log.push(name); }
+  const c={document:{body:{},documentElement:{}},addEventListener(){},removeEventListener(){},
+    wsReadPhase:f=>reads.push(f),wsWritePhase:f=>writes.push(f),
+    IntersectionObserver:class {observe(){} unobserve(){}},
+    requestAnimationFrame:f=>reads.push(f)};
+  c.window=c;vm.createContext(c);
+  vm.runInContext(source("stream-view.js",true),c);
+  const kit=c.viewKit(c);
+  const scrollers=[12,34].map(top=>({isConnected:true,id:"",wbScrollOwner:true,
+    classList:{contains:k=>k==="gal-pbody"},
+    get scrollTop(){read('top');return top;},
+    style:{get overflowAnchor(){return '';},set overflowAnchor(v){dirty=true;log.push('owner:'+v);}},
+    addEventListener(){},removeEventListener(){}}));
+  for(const s of scrollers)kit.watch({isConnected:true,parentElement:s,checkVisibility(){read('visibility');return true;}});
+  while(reads.length)reads.shift()();
+  read('later session geometry');
+  assert.equal(scrollers[0].wbViewOwner,undefined);
+  while(writes.length)writes.shift()();
+  assert.deepEqual(scrollers.map(s=>s.wbViewOwner.wrote),[12,34]);
+  assert.equal(log.filter(x=>x==='top').length,2,'owner construction does not reread after writes');
+  scrollers.forEach(s=>s.isConnected=false);kit.sweep();
+  assert.ok(scrollers.every(s=>!s.wbViewOwner),'disconnected owners still retire');
+});
+
+test("swap view restore skips unchanged numeric scroll assignments using the read snapshot",()=>{
+  const reads=[],writes=[],placed=[];
+  let phase='read';
+  function pane(id,top){return {id,get scrollTop(){assert.equal(phase,'read');return top;},set scrollTop(v){placed.push([id,v]);}};}
+  const panes={same:pane('same',0),changed:pane('changed',8)},document=pane('document',0);
+  const c={shell:false,swapBoot:true,sessionViewReady:false,location:{pathname:'/s/new',hash:''},
+    sessionViews:()=>[{page:'/s/new',panes:{same:0,changed:19},top:0,board:[]}],
+    PANES:['same','changed'],paneScroll:{},$:id=>panes[id],visible:()=>true,
+    restoreSessionConversation(){},sessionBoardReloadPending:()=>false,
+    doc:{scrollingElement:document},window:{},
+    wsReadPhase:f=>reads.push(f),wsWritePhase:f=>writes.push(f)};
+  vm.createContext(c);
+  for(const n of ['placeSessionScroll','restoreSessionView'])vm.runInContext(fn('dashboard-session-view.js',n),c);
+  c.restoreSessionView();while(reads.length)reads.shift()();
+  phase='write';while(writes.length)writes.shift()();
+  assert.deepEqual(placed,[['changed',19]]);
+  assert.equal(c.sessionViewReady,true);
+});

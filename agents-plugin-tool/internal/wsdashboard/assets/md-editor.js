@@ -230,6 +230,7 @@
     }
 
     function isEditorFocused() {
+      if (editorEl.isConnected === false) return false;
       if (doc.activeElement === editorEl) return true;
       var sel = win.getSelection && win.getSelection();
       return !!(sel && sel.rangeCount && editorEl.contains && editorEl.contains(sel.anchorNode));
@@ -561,7 +562,9 @@
         : function (fn) { return setTimeout(fn, 0); };
       rafId = raf(function () {
         rafId = 0;
-        if (!detached && !isComposing() && !hasVoiceSpan(editorEl)) reconcile(false);
+        // A removed session's editor can still have a queued frame. Keep its
+        // state, but do not probe document focus for DOM no longer mounted.
+        if (!detached && editorEl.isConnected !== false && !isComposing() && !hasVoiceSpan(editorEl)) reconcile(false);
       });
     }
 
