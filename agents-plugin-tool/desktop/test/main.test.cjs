@@ -45,7 +45,6 @@ test('main.cjs gates every devtools path on devToolsAllowed(app.isPackaged, eval
   const windows = source.match(/policy\.windowOptions\(\{[^}]*\}\)/g);
   assert.equal(windows.length, 2);
   for (const call of windows) assert.match(call, /\bdevTools\b/);
-  assert.match(source, /policy\.webPreferences\(\{ preload: PRELOAD, devTools \}\)/);
   assert.match(source, /trayMenu\.installMenus\(\{[^}]*\bdevTools\b[^}]*\}\)/);
   assert.match(source, /case MENU\.DEVTOOLS_F12: \{\s*if \(!devTools\) break;/);
   assert.ok(source.indexOf('devTools = policy.devToolsAllowed') < source.indexOf('trayMenu.installMenus('));
@@ -63,14 +62,14 @@ test('window options: main shows with the connecting title, secondaries stay hid
   assert.equal(secondary.show, false);
   assert.equal(secondary.icon, '/i.ico');
   assert.equal(secondary.frame, undefined);
-  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).frame, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).titleBarStyle, 'hidden');
   assert.equal(policy.windowOptions({ main: true, platform: 'darwin', ownTitleStrip: true }).frame, undefined);
 });
 
 test('caps: base features, speech only when loaded, frozen', () => {
-  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
-    shell: 'electron', apiVersion: 1, shellVersion: '0.1.0',
+    shell: 'electron', platform: 'linux', apiVersion: 1, shellVersion: '0.1.0',
     features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'],
   });
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -90,7 +89,7 @@ test('without a tray, close minimizes to a reachable taskbar window on every pla
 });
 
 test('initAnswer: only the pinned dashboard top frame, secondaries get the marker', () => {
-  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' });
   const base = { isMainWindow: true, isSecondaryWindow: false, isMainFrame: true, frameUrl: `${PIN}/s/x`, pin: PIN, caps };
   assert.deepEqual(policy.initAnswer({ ...base, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } }),
     { origin: PIN, caps, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } });
@@ -268,23 +267,28 @@ test('main.cjs: a second instance quits at once and creates nothing', () => {
   for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
 });
 
-test('Linux main startup publishes actual tray/speech caps and keeps a no-tray window reachable', async () => {
+test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async () => {
   const { EventEmitter } = require('node:events');
   const { FakeWindow, FakeWebContents, FakeIpcMain } = require('./e1-fakes.cjs');
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
   const source = require('node:fs').readFileSync(file, 'utf8');
-  for (const trayPresent of [false, true]) {
+  for (const platform of ['linux', 'win32', 'darwin']) for (const trayPresent of [false, true]) {
     const windows = [], exits = [], logs = [];
-    let started;
+    let started, exitOptions, cardOptions;
+    const hooks = {};
     const app = new EventEmitter();
     Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
       whenReady: () => ({ then(fn) { started = Promise.resolve().then(fn); return started; } }),
       isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
     class Window extends FakeWindow {
-      constructor() {
+      constructor(options) {
         const contents = new FakeWebContents(); super(contents); windows.push(this);
-        contents.loadURL = async url => contents.navigate(url);
+        this.options = options;
+        this.loaded = [];
+        contents.setZoomFactor = value => { this.zoom = value; };
+        contents.getZoomFactor = () => this.zoom || 1;
+        contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
         contents.setWindowOpenHandler = () => {};
       }
       isFullScreen() { return false; }
@@ -292,6 +296,7 @@ test('Linux main startup publishes actual tray/speech caps and keeps a no-tray w
     }
     class Runtime extends EventEmitter {
       async connect() { return { url: PIN + '/', origin: PIN }; }
+      async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
       startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
     }
     class Tray {
@@ -299,7 +304,17 @@ test('Linux main startup publishes actual tray/speech caps and keeps a no-tray w
       setToolTip() {} setContextMenu() {} on() {} destroy() {}
     }
     const ipcMain = new FakeIpcMain();
-    const electron = { app, BrowserWindow: Window, ipcMain, Tray,
+    const views = [];
+    class View {
+      constructor(options) {
+        this.options = options;
+        this.webContents = new FakeWebContents();
+        this.webContents.loadFile = () => {};
+        views.push(this);
+      }
+      setBounds(bounds) { this.bounds = bounds; }
+    }
+    const electron = { app, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
       Menu: { buildFromTemplate: template => template, setApplicationMenu() {} },
       nativeImage: { createEmpty: () => ({}) },
       session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
@@ -308,30 +323,87 @@ test('Linux main startup publishes actual tray/speech caps and keeps a no-tray w
       electron,
       './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths('/test-data') },
       './runtime-manager.cjs': { RuntimeManager: Runtime },
-      './zoom.cjs': { openZoom: () => ({ current: () => 1, finish() {} }) },
+      './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
+      './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
+      './browser-cards.cjs': { BrowserCards: class {
+        constructor(options) { cardOptions = options; }
+        setZoom(value) { this.zoom = value; }
+        closeAll() {}
+      } },
       './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
     };
-    const core = new Set(['./companion-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs']);
-    require('node:vm').runInNewContext(source, {
+    const core = new Set(['./companion-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
+    require('node:vm').runInNewContext(source + `
+hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection;`, {
+      hooks,
       require(name) {
         if (Object.hasOwn(stubs, name)) return stubs[name];
         if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
         throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
       },
-      __dirname: path.dirname(file), process: { platform: 'linux', resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
+      __dirname: path.dirname(file), process: { platform, resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
       setTimeout, clearTimeout,
     }, { filename: file });
     await started;
+    await hooks.waitForConnection();
     assert.deepEqual(exits, [], logs.join('\n'));
     assert.equal(windows.length, 1);
     const window = windows[0], event = { sender: window.webContents, senderFrame: { url: PIN + '/', parent: null } };
+    assert.equal(exitOptions.getMainWindow(), window);
+    assert.equal(exitOptions.getWindows()[0], window);
+    assert.ok(exitOptions.getMainWindow() instanceof Window, 'dialogs get a native BrowserWindow');
+    assert.equal(cardOptions.window, window);
+    assert.equal(cardOptions.dashboard, window.webContents);
+    assert.equal(cardOptions.contentOffset, undefined, 'BrowserCards use the native content origin');
+    assert.ok(window.options.webPreferences.preload.endsWith('preload.cjs'));
+    assert.equal(window.loaded.length, 2, 'both local and dashboard pages load in the native window');
+    assert.ok(window.loaded[0].endsWith('index.html'));
+    assert.equal(window.loaded[1], PIN + '/');
+    window.webContents.emit('did-finish-load');
+    assert.equal(window.zoom, 1.5);
+    if (platform === 'win32') {
+      assert.equal(window.options.titleBarStyle, 'hidden');
+      assert.equal(window.options.titleBarOverlay.height, 34);
+      assert.equal(views.length, 1, 'only the detached fallback strip is constructed');
+      assert.deepEqual(window.children, []);
+      let overlay;
+      window.setTitleBarOverlay = value => { overlay = value; };
+      const nativeEvent = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+      await ipcMain.invoke('ws:titlebar:report', nativeEvent, false);
+      assert.deepEqual(window.children, views);
+      await ipcMain.invoke('ws:titlebar:report', nativeEvent, true);
+      assert.deepEqual(window.children, []);
+      window.webContents.emit('did-finish-load');
+      assert.equal(overlay.height, 54, 'applyZoom syncs the native overlay');
+      ipcMain.deliver('ws:titlebar:theme', nativeEvent, 'dark');
+      assert.equal(overlay.color, '#111216');
+    } else assert.equal(views.length, 0);
     const answer = ipcMain.sendSync(DASHBOARD.INIT, event);
     assert.equal(answer.caps.features.includes('tray.v1'), trayPresent);
     assert.equal(answer.caps.features.includes('speech.v1'), false);
+    let reloads = 0;
+    window.webContents.reloadIgnoringCache = () => { reloads++; };
+    const current = window.webContents.getURL();
+    hooks.menuAction(require('../electron/tray-menu.cjs').MENU.RETRY);
+    await hooks.waitForConnection();
+    assert.equal(reloads, 1, 'explicit Retry reloads the attached dashboard');
+    assert.equal(window.webContents.getURL(), current);
+    await hooks.recover();
+    assert.equal(reloads, 1, 'automatic recovery preserves the dashboard document');
     let prevented = false;
     window.emit('close', { preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(window.calls.at(-1)[0], trayPresent ? 'hide' : 'minimize');
     app.emit('will-quit');
   }
+});
+
+test('titlebar capability is Windows-only in Phase 1 and native menu bar is hidden', () => {
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const caps = policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 });
+    assert.equal(caps.platform, platform);
+    assert.equal(caps.features.includes('titlebar.v1'), platform === 'win32');
+  }
+  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).autoHideMenuBar, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'linux' }).autoHideMenuBar, false);
 });

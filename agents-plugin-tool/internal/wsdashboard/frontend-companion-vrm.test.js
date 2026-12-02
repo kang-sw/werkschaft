@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -735,7 +735,7 @@ test("companion settings section renders clean empty-state when companion_pack i
     }
   });
   for (const file of [
-    "dashboard-settings-companion.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -2254,7 +2254,7 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
 });
 
 test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dynamic --companion-slot resize lockstep, and document gaze pass-through", async () => {
-  let raf = null;
+  const rafs = new Map(); let rafId = 0;
   let nowPerf = 1000;
   let slotW = 280;
   const docListeners = {};
@@ -2340,8 +2340,8 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
     },
     addEventListener(name, fn) { (winListeners[name] = winListeners[name] || []).push(fn); },
     removeEventListener() {},
-    requestAnimationFrame(fn) { raf = fn; return 1; },
-    cancelAnimationFrame() { raf = null; },
+    requestAnimationFrame(fn) { rafs.set(++rafId, fn); return rafId; },
+    cancelAnimationFrame(id) { rafs.delete(id); },
     ResizeObserver: class { observe() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     WsShell: { companionContext: () => ({ routeKind: "home", activity: "idle", sessionId: "s1", landmarks: {}, events: [] }) },
@@ -2386,10 +2386,9 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   const stage = C.mount({ pack: "vrm-seamless-test", enabled: true }, { rail: railEl });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
   const step = dtMs => {
-    const fn = raf;
-    raf = null;
+    const callbacks = [...rafs.values()]; rafs.clear();
     nowPerf += dtMs;
-    if (fn) fn(nowPerf);
+    callbacks.forEach(fn => fn(nowPerf));
   };
   step(16);
 
@@ -3026,4 +3025,19 @@ test("scene lighting survives renderer recreation and redraws paused overlays", 
   assert.equal(frames.size, 1);
   rig.dispose();
   assert.equal(frames.size, 0, "dispose cancels the pending lighting redraw");
+});
+
+test("fractional zoom chrome clamp uses the fixed root and status bar top", () => {
+  const { C } = loadCompanion();
+  for (const dpr of [.75, .9, 1.1, 1.25, 1.5, 1.75]) {
+    const bottom = 934.4;
+    const container = { ownerDocument: { documentElement: {clientWidth:1680,clientHeight:960},
+      querySelector: sel => sel === ".shell-bottom" ? {getBoundingClientRect: () => ({top:bottom,height:25.6})} : null } };
+    const bounds=C.vrmOverlayMath.readChromeBounds(container,true,{width:1681,height:961},280,240);
+    assert.equal(bounds.vh,960);
+    const rect=C.vrmOverlayMath.clampRectToChrome({left:0,top:700,width:280,height:300},bounds);
+    assert.equal(rect.top+rect.height,bottom);
+    const slotB=Math.ceil(bottom*dpr)/dpr;
+    assert.ok(slotB>=bottom && slotB-bottom<1/dpr);
+  }
 });

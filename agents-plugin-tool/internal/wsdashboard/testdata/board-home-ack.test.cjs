@@ -128,7 +128,7 @@ function returningBoard() {
     function bandBoard() {}
     function indexFrames() {}
     function bindCapsuleNotes() {}
-    function mermaid() {}
+    function mermaid() {} function math() {}
     function syncChips() {}
     function applySent() {}
     function boardHoldIndicators() {}

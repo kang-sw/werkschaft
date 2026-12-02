@@ -116,13 +116,19 @@ function banner(text) { log.push("banner:" + text); }
 function CustomEvent(type, options) { this.type = type; this.detail = options.detail; }
 `+open+connect+`
 connect();
-check("one socket with the held hashes", sockets.map(function (s) { return s.url; }), ["ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.1,head.2") + "&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"]);
+check("one socket with the held hashes", sockets.map(function (s) { return s.url; }), ["ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.1,head.2") + "&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"]);
 var s = sockets[0];
 s.onopen({});
 check("open lights the indicator", indicator.off, false);
 s.msg("region", { name: "board", hash: "3", html: "<p>b</p>" });
 s.msg("tracker", { rev: 0 });
 check("region and tracker act", log, ["swap:board.3", "nudge:0"]);
+var auditStates = [], audit = {rid: "rid1", status: "running", topic: "work", proposals: []};
+doc.addEventListener("ws-board-audit", function (e) { auditStates.push(e.detail); });
+s.msg("board-audit", audit);
+s.msg("board-audit", {rid: "other-session", status: "clean"});
+check("audit push is scoped to the current session", auditStates, [audit]);
+
 // The exec job revision event of a newer daemon (execjobs): a page that does
 // not list the name ignores it, and the frames after it still act.
 s.msg("execjobs", { rev: 5 });
@@ -142,12 +148,15 @@ check("a drop shows on the indicator and forgets the revision", [indicator.off, 
 advance(2999);
 check("no reconnect before 3 s", sockets.length, 1);
 advance(1);
-check("one reconnect per drop, with the hashes held now", sockets.map(function (x) { return x.url; }).slice(1), ["ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.3,head.4") + "&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"]);
+check("one reconnect per drop, with the hashes held now", sockets.map(function (x) { return x.url; }).slice(1), ["ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.3,head.4") + "&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1"]);
 var r = sockets[1];
 r.onopen({});
 check("recovery shows on the indicator", indicator.off, false);
 s.msg("region", { name: "board", hash: "9", html: "" });
 check("the dropped socket is ignored", log, ["lost"]);
+s.msg("board-audit", {rid: "rid1", status: "clean"});
+check("dropped sockets cannot replace audit state", auditStates, [audit]);
+
 log = [];
 r.msg("gone", {});
 r.onclose({});
@@ -176,7 +185,7 @@ sockets[3].msg("companion-focus", {token: "abc123"});
 check("the shell hands its focus token to the companion", [window.wsCompanionFocusToken, companionFocus], ["abc123", ["abc123"]]);
 shell = false; framed = true; mode = "session";
 connect();
-check("the frame requests tree but not absent rail rows", sockets[4].url, "ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.3,head.4") + "&frame=1&topics=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("the frame requests tree but not absent rail rows", sockets[4].url, "ws://localhost:1234/s/rid1/events?h=" + encodeURIComponent("board.3,head.4") + "&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1");
 sockets[4].msg("companion", {enabled: false});
 check("a frame leaves the shell companion settings alone", [window.wsCompanionConfig, companionUpdates], [companion, [companion]]);
 sockets[4].msg("companion-command", {sessionId: "rid1", quip: "frame"});
@@ -194,7 +203,7 @@ check("companion baselines the canonical board at the first panel render", compa
 companionRelay = null;
 worktree = "/fixture";
 connect();
-check("worktree excludes tree rows", sockets[5].url, "ws://localhost:1234/events?h=" + encodeURIComponent("board.3,head.4") + "&frame=1&topics=1&display=1");
+check("worktree excludes tree rows", sockets[5].url, "ws://localhost:1234/events?h=" + encodeURIComponent("board.3,head.4") + "&frame=1&topics=1&itemstates=1&display=1");
 process.stdout.write(bad.join("\n"));
 })();
 `)

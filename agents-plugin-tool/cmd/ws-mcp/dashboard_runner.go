@@ -8,7 +8,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -20,7 +19,7 @@ import (
 // trackerChanged runs after a conversation's successful tracker write;
 // agyActivity runs after a hosted agy turn settles. labels resolves the
 // sender legend of the mail the runner delivers; nil shows none.
-func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store) *wsagent.Runner {
+func newAgentRunner(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store) *wsagent.Runner {
 	return newAgentRunnerWithHired(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, nil, holders, boards, labels, credentials, nil)
 }
 
@@ -32,8 +31,8 @@ type companionRunnerHooks struct {
 	onClose        func(role, replyID, wsKey, reason string)
 }
 
-func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
+func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
 }
 
 func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
@@ -45,7 +44,7 @@ func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
 	}
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), onRevokeDaemonGrants func(replyID string), companion companionRunnerHooks, holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -86,7 +85,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		},
 		// A lead session's process runs under a session holder with a lead
 		// key of its own.
-		Holders:  wsagent.ManagerHost{Manager: holders},
+		Holders:  holders,
 		LeadKeys: keys,
 		// The daemon, not the session's own mailbox wait, delivers a lead
 		// session's mail, each submission with its sender legend.
@@ -127,6 +126,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionFilesWritten: companion.onFilesWritten,
 		CompanionStudioContext:  companion.studioContext,
 		OnCompanionClose:        companion.onClose,
+		OnRevokeDaemonGrants:    onRevokeDaemonGrants,
 		Report:                  mcp.AgentTurnReporter(logw),
 		// A worker supervisor alert for an external lead is mail of its own,
 		// never a turn report.

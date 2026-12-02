@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"bytes"
+	stdhtml "html"
 	"html/template"
 	"regexp"
 	"strconv"
@@ -79,12 +80,13 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 		return ast.WalkContinue, nil
 	}
 	raw := node.(*wsViewBlock).source(src)
-	resolved, mermaid := resolveViewReferences(raw, r.page.References)
+	resolved, mermaid, viewMath := preprocessView(raw, r.page)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
+	r.page.viewMath = r.page.viewMath || viewMath
 	if r.page.replyViewKey != "" {
 		i := len(r.page.replyViews)
-		r.page.replyViews = append(r.page.replyViews, replyView{resolved, mermaid})
+		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath})
 		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
 `)
 		return ast.WalkSkipChildren, err
@@ -103,29 +105,92 @@ func viewPayload(resolved string) template.HTML {
 	return template.HTML(`<script type="text/ws-view" data-wsv-escape="` + escape + `">` + safe + `</script>`)
 }
 
+// viewInlineTags stay inside an enclosing Markdown run (paragraph or list item)
+// inside <v:article>; every other <v:*> tag acts as a Markdown run boundary.
+var viewInlineTags = map[string]bool{
+	"v:em":      true,
+	"v:term":    true,
+	"v:badge":   true,
+	"v:trigger": true,
+}
+
+func isInlineViewTag(tag string) bool { return viewInlineTags[tag] }
+func isBlockViewTag(tag string) bool  { return strings.HasPrefix(tag, "v:") && !viewInlineTags[tag] }
+
+func isLiteralHTMLTag(tag string) bool {
+	switch tag {
+	case "code", "pre", "script", "style", "textarea":
+		return true
+	}
+	return false
+}
+
+func stackHasLiteral(stack []string) bool {
+	for _, tag := range stack {
+		if isLiteralHTMLTag(tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// stackDiagramSource reports whether the innermost v:mermaid on stack is still
+// in raw diagram source (not inside a nested v:node, v:scene, or v:beat).
+func stackDiagramSource(stack []string) bool {
+	inDiagram := false
+	for _, tag := range stack {
+		switch tag {
+		case "v:mermaid":
+			inDiagram = true
+		case "v:node", "v:scene", "v:beat":
+			if inDiagram {
+				inDiagram = false
+			}
+		}
+	}
+	return inDiagram
+}
+
+func tokenizerHasNonEmptyAttr(z *xhtml.Tokenizer, hasAttr bool, want string) bool {
+	for hasAttr {
+		var k, v []byte
+		k, v, hasAttr = z.TagAttr()
+		if string(k) == want && strings.TrimSpace(string(v)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveViewReferences scans markup without serializing it. Diagram source is
 // opaque except for its node/scene/beat HTML children; code/pre stay literal.
 func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool) {
+	resolved, mermaid, _ := preprocessView(source, &pageData{View: View{References: lookup}})
+	return resolved, mermaid
+}
+
+// preprocessView scans a <ws:view> block. Outside <v:article>, source stays
+// byte-identical apart from resolved <ws:wref> chips, while tracking Mermaid
+// diagrams and <v:term formula="..."> math. Inside <v:article>, Markdown runs
+// between block <v:*> boundaries render with viewArticleMarkdown(), keeping
+// <v:mermaid> diagram source and literal HTML elements intact.
+func preprocessView(source string, p *pageData) (string, bool, bool) {
+	if p == nil {
+		p = &pageData{}
+	}
+	lookup := p.References
 	var b strings.Builder
 	var stack []string
-	last, mermaid := 0, false
+	var articleCtx *viewArticleCtx
+	last, mermaid, math := 0, false, false
 	for i := 0; i < len(source); {
 		if source[i] != '<' {
 			i++
 			continue
 		}
-		literal, inDiagram, inDetail := false, false, false
-		for _, tag := range stack {
-			switch tag {
-			case "code", "pre", "script", "style", "textarea":
-				literal = true
-			case "v:mermaid":
-				inDiagram = true
-			case "v:node", "v:scene", "v:beat":
-				inDetail = true
-			}
-		}
-		if !literal && (!inDiagram || inDetail) {
+		literal := stackHasLiteral(stack)
+		inDiagramSource := stackDiagramSource(stack)
+		if !literal && !inDiagramSource {
 			if token, n := ParseReference(source[i:]); n > 0 {
 				b.WriteString(source[last:i])
 				b.WriteString(string(RenderReference(lookup.Resolve(token))))
@@ -136,8 +201,7 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 		}
 		// Skip complete literal references as a unit so their label cannot alter
 		// the lexical stack (including deliberately tag-shaped custom labels).
-		if token, n := ParseReference(source[i:]); n > 0 {
-			_ = token
+		if _, n := ParseReference(source[i:]); n > 0 {
 			i += n
 			continue
 		}
@@ -150,9 +214,9 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 			i++
 			continue
 		}
-		raw := z.Raw()
+		rawLen := len(z.Raw())
 		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.EndTagToken {
-			name, _ := z.TagName()
+			name, hasAttr := z.TagName()
 			tag := string(name)
 			if tt == xhtml.EndTagToken {
 				for j := len(stack) - 1; j >= 0; j-- {
@@ -165,13 +229,827 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 				if tag == "v:mermaid" && !literal {
 					mermaid = true
 				}
+				if tag == "v:term" && !literal && !inDiagramSource && tokenizerHasNonEmptyAttr(z, hasAttr, "formula") {
+					math = true
+				}
+				if tag == "v:article" && tt == xhtml.StartTagToken && !literal && !inDiagramSource {
+					b.WriteString(source[last : i+rawLen])
+					if articleCtx == nil {
+						articleCtx = newViewArticleCtx(p)
+					}
+					next := articleCtx.processRange(source, i+rawLen, len(source), true, &b)
+					i = next
+					last = i
+					continue
+				}
 				if tt != xhtml.SelfClosingTagToken && !voidTags[tag] {
 					stack = append(stack, tag)
 				}
 			}
 		}
-		i += len(raw)
+		i += rawLen
 	}
 	b.WriteString(source[last:])
-	return b.String(), mermaid
+	if articleCtx != nil {
+		mermaid = mermaid || articleCtx.mermaid || articleCtx.child.Mermaid
+		math = math || articleCtx.math || articleCtx.child.hasMath
+		for _, relay := range articleCtx.child.relays {
+			p.recordImageRelay(relay)
+		}
+	}
+	return b.String(), mermaid, math
+}
+
+type viewArticleCtx struct {
+	child   *pageData
+	mermaid bool
+	math    bool
+	runSeq  int
+}
+
+func newViewArticleCtx(p *pageData) *viewArticleCtx {
+	child := &pageData{
+		View:          p.View,
+		framing:       p.framing,
+		inDoc:         p.inDoc,
+		noMermaid:     p.noMermaid,
+		noInlineTags:  true,
+		attachmentSrc: p.attachmentSrc,
+		wikiLink:      p.wikiLink,
+		// Keep trusted nil so reply renders never leak data-wbref markers into
+		// the inert <ws:view> payload.
+		trusted: nil,
+	}
+	return &viewArticleCtx{child: child}
+}
+
+func (c *viewArticleCtx) processFragment(s string) string {
+	var out strings.Builder
+	c.processRange(s, 0, len(s), false, &out)
+	return out.String()
+}
+
+// processRange scans [start, end) inside <v:article> (or an inline <v:*> body
+// when stopAtArticleClose is false), splitting on block <v:*> boundaries while
+// preserving <v:mermaid> diagram source verbatim.
+func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClose bool, out *strings.Builder) int {
+	var vstack []string
+	articleDepth := 1
+	segStart := start
+	flush := func(pos int) {
+		if pos <= segStart {
+			return
+		}
+		if stackDiagramSource(vstack) {
+			out.WriteString(s[segStart:pos])
+		} else {
+			out.WriteString(c.renderMarkdownRun(s[segStart:pos]))
+		}
+	}
+	for i := start; i < end; {
+		if stackDiagramSource(vstack) {
+			if s[i] != '<' {
+				i++
+				continue
+			}
+			if _, n := ParseReference(s[i:end]); n > 0 {
+				i += n
+				continue
+			}
+			if !startsTagLike(s, i, end) {
+				i++
+				continue
+			}
+			z := xhtml.NewTokenizer(strings.NewReader(s[i:end]))
+			tt := z.Next()
+			if tt == xhtml.ErrorToken {
+				i++
+				continue
+			}
+			rawLen := len(z.Raw())
+			if tt == xhtml.CommentToken {
+				i += rawLen
+				continue
+			}
+			if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken {
+				i++
+				continue
+			}
+			name, _ := z.TagName()
+			tag := string(name)
+			if tt == xhtml.EndTagToken && tag == "v:mermaid" {
+				flush(i)
+				out.WriteString(s[i : i+rawLen])
+				for j := len(vstack) - 1; j >= 0; j-- {
+					if vstack[j] == "v:mermaid" {
+						vstack = vstack[:j]
+						break
+					}
+				}
+				i += rawLen
+				segStart = i
+				continue
+			}
+			if tt == xhtml.StartTagToken && (tag == "v:node" || tag == "v:scene" || tag == "v:beat") {
+				flush(i)
+				out.WriteString(s[i : i+rawLen])
+				vstack = append(vstack, tag)
+				i += rawLen
+				segStart = i
+				continue
+			}
+			i += rawLen
+			continue
+		}
+
+		// Accumulating a Markdown run.
+		if i == segStart || s[i-1] == '\n' {
+			if next := scanFencedCode(s, i, end); next > 0 {
+				i = next
+				continue
+			}
+			if next := scanBlockMath(s, i, end); next > 0 {
+				i = next
+				continue
+			}
+		}
+		if s[i] == '`' {
+			i = scanInlineCode(s, i, end)
+			continue
+		}
+		if s[i] == '$' {
+			if next := scanInlineMath(s, i, end); next > 0 {
+				i = next
+				continue
+			}
+		}
+		if s[i] != '<' {
+			i++
+			continue
+		}
+		if _, n := ParseReference(s[i:end]); n > 0 {
+			i += n
+			continue
+		}
+		if !startsTagLike(s, i, end) {
+			i++
+			continue
+		}
+		z := xhtml.NewTokenizer(strings.NewReader(s[i:end]))
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			i++
+			continue
+		}
+		rawLen := len(z.Raw())
+		if tt == xhtml.CommentToken {
+			i += rawLen
+			continue
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken {
+			i++
+			continue
+		}
+		name, _ := z.TagName()
+		tag := string(name)
+
+		if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && isLiteralHTMLTag(tag) {
+			if tt == xhtml.SelfClosingTagToken {
+				i += rawLen
+				continue
+			}
+			if elemEnd, ok := scanLiteralHTMLElement(s, i, end, tag, rawLen); ok {
+				i = elemEnd
+				continue
+			}
+			i += rawLen
+			continue
+		}
+		if isInlineViewTag(tag) {
+			if tt == xhtml.StartTagToken {
+				if _, _, closeEnd, ok := scanInlineViewElement(s, i, end, tag, rawLen); ok {
+					i = closeEnd
+					continue
+				}
+			}
+			i += rawLen
+			continue
+		}
+		if stopAtArticleClose && tt == xhtml.EndTagToken && tag == "ws:view" {
+			flush(i)
+			return i
+		}
+		if isBlockViewTag(tag) {
+			flush(i)
+			out.WriteString(s[i : i+rawLen])
+			switch tt {
+			case xhtml.StartTagToken:
+				if tag == "v:mermaid" {
+					c.mermaid = true
+				}
+				if stopAtArticleClose && tag == "v:article" {
+					articleDepth++
+				}
+				vstack = append(vstack, tag)
+			case xhtml.SelfClosingTagToken:
+				if tag == "v:mermaid" {
+					c.mermaid = true
+				}
+			case xhtml.EndTagToken:
+				if stopAtArticleClose && tag == "v:article" {
+					articleDepth--
+					if articleDepth == 0 {
+						return i + rawLen
+					}
+				}
+				for j := len(vstack) - 1; j >= 0; j-- {
+					if vstack[j] == tag {
+						vstack = vstack[:j]
+						break
+					}
+				}
+			}
+			i += rawLen
+			segStart = i
+			continue
+		}
+		i += rawLen
+	}
+	flush(end)
+	return end
+}
+
+type viewMaskEntry struct {
+	replacement string
+	comment     bool
+}
+
+func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	dedented, leadNL, trailNL := dedentMarkdownRun(raw)
+	prefix := "WSVMASK"
+	decoded := stdhtml.UnescapeString(dedented)
+	for strings.Contains(dedented, prefix) || strings.Contains(decoded, prefix) {
+		prefix += "X"
+	}
+
+	var masked strings.Builder
+	var masks []viewMaskEntry
+	last := 0
+	addMask := func(from, to int, replacement string, comment bool) {
+		masked.WriteString(dedented[last:from])
+		idx := len(masks)
+		masks = append(masks, viewMaskEntry{replacement: replacement, comment: comment})
+		if comment {
+			masked.WriteString("<!--" + prefix + strconv.Itoa(idx) + "END-->")
+		} else {
+			masked.WriteString(prefix + strconv.Itoa(idx) + "END")
+		}
+		last = to
+	}
+
+	for i := 0; i < len(dedented); {
+		if i == 0 || dedented[i-1] == '\n' {
+			if next := scanFencedCode(dedented, i, len(dedented)); next > 0 {
+				i = next
+				continue
+			}
+			if next := scanBlockMath(dedented, i, len(dedented)); next > 0 {
+				i = next
+				continue
+			}
+		}
+		if dedented[i] == '`' {
+			i = scanInlineCode(dedented, i, len(dedented))
+			continue
+		}
+		if dedented[i] == '$' {
+			if next := scanInlineMath(dedented, i, len(dedented)); next > 0 {
+				i = next
+				continue
+			}
+		}
+		if dedented[i] != '<' {
+			i++
+			continue
+		}
+		if _, n := ParseReference(dedented[i:]); n > 0 {
+			i += n
+			continue
+		}
+		if !startsTagLike(dedented, i, len(dedented)) {
+			i++
+			continue
+		}
+		z := xhtml.NewTokenizer(strings.NewReader(dedented[i:]))
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			i++
+			continue
+		}
+		rawLen := len(z.Raw())
+		if tt == xhtml.CommentToken {
+			i += rawLen
+			continue
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken {
+			i++
+			continue
+		}
+		name, hasAttr := z.TagName()
+		tag := string(name)
+
+		if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && isLiteralHTMLTag(tag) {
+			comment := tag != "code"
+			if tt == xhtml.SelfClosingTagToken {
+				addMask(i, i+rawLen, dedented[i:i+rawLen], comment)
+				i += rawLen
+				continue
+			}
+			if elemEnd, ok := scanLiteralHTMLElement(dedented, i, len(dedented), tag, rawLen); ok {
+				addMask(i, elemEnd, dedented[i:elemEnd], comment)
+				i = elemEnd
+				continue
+			}
+			i += rawLen
+			continue
+		}
+		if isInlineViewTag(tag) {
+			if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && tag == "v:term" && tokenizerHasNonEmptyAttr(z, hasAttr, "formula") {
+				c.math = true
+			}
+			if tt == xhtml.StartTagToken {
+				if innerStart, innerEnd, closeEnd, ok := scanInlineViewElement(dedented, i, len(dedented), tag, rawLen); ok {
+					inner := c.processFragment(dedented[innerStart:innerEnd])
+					reassembled := dedented[i:innerStart] + inner + dedented[innerEnd:closeEnd]
+					addMask(i, closeEnd, reassembled, false)
+					i = closeEnd
+					continue
+				}
+			}
+			// Self-closing, unclosed opener, or stray closing inline <v:*> tag.
+			addMask(i, i+rawLen, dedented[i:i+rawLen], false)
+			i += rawLen
+			continue
+		}
+		i += rawLen
+	}
+	masked.WriteString(dedented[last:])
+
+	c.runSeq++
+	salt := "wsview-" + strconv.Itoa(c.runSeq)
+	rendered := string(c.child.convertWith(c.child.viewArticleMarkdown(), masked.String(), salt, nil))
+	restored := restoreViewMasks(rendered, prefix, masks)
+
+	if leadNL {
+		restored = "\n" + restored
+	}
+	if trailNL {
+		restored += "\n"
+	}
+	return restored
+}
+
+func restoreViewMasks(s, prefix string, masks []viewMaskEntry) string {
+	if len(masks) == 0 {
+		return s
+	}
+	var out strings.Builder
+	for {
+		at := strings.Index(s, prefix)
+		if at < 0 {
+			out.WriteString(s)
+			break
+		}
+		afterPrefix := at + len(prefix)
+		endRel := strings.Index(s[afterPrefix:], "END")
+		if endRel >= 0 {
+			idx, err := strconv.Atoi(s[afterPrefix : afterPrefix+endRel])
+			endStop := afterPrefix + endRel + 3
+			if err == nil && idx >= 0 && idx < len(masks) {
+				entry := masks[idx]
+				if entry.comment && at >= 4 && s[at-4:at] == "<!--" && endStop+3 <= len(s) && s[endStop:endStop+3] == "-->" {
+					out.WriteString(s[:at-4])
+					out.WriteString(entry.replacement)
+					s = s[endStop+3:]
+					continue
+				}
+				if !entry.comment {
+					out.WriteString(s[:at])
+					out.WriteString(entry.replacement)
+					s = s[endStop:]
+					continue
+				}
+			}
+		}
+		out.WriteString(s[:afterPrefix])
+		s = s[afterPrefix:]
+	}
+	return out.String()
+}
+
+func dedentMarkdownRun(raw string) (dedented string, leadNL, trailNL bool) {
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	first := 0
+	for first < len(lines) && isBlankLineStr(lines[first]) {
+		first++
+	}
+	leadNL = first > 0
+	last := len(lines) - 1
+	for last >= first && isBlankLineStr(lines[last]) {
+		last--
+	}
+	trailNL = last < len(lines)-1
+	lines = lines[first : last+1]
+
+	indentStart := 0
+	if !leadNL && len(lines) > 1 && leadingIndent(lines[0]) == "" {
+		indentStart = 1
+	}
+	common := ""
+	hasCommon := false
+	for _, line := range lines[indentStart:] {
+		if isBlankLineStr(line) {
+			continue
+		}
+		ws := leadingIndent(line)
+		if !hasCommon {
+			common = ws
+			hasCommon = true
+		} else {
+			common = sharedPrefix(common, ws)
+			if common == "" {
+				break
+			}
+		}
+	}
+	for idx := indentStart; idx < len(lines); idx++ {
+		if isBlankLineStr(lines[idx]) {
+			lines[idx] = ""
+		} else if common != "" {
+			lines[idx] = strings.TrimPrefix(lines[idx], common)
+		}
+	}
+	return strings.Join(lines, "\n"), leadNL, trailNL
+}
+
+func isBlankLineStr(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' && s[i] != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+func leadingIndent(s string) string {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return s[:i]
+}
+
+func sharedPrefix(a, b string) string {
+	n := len(a)
+	if len(b) < n {
+		n = len(b)
+	}
+	i := 0
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	return a[:i]
+}
+
+func startsTagLike(s string, i, end int) bool {
+	if i+1 >= end {
+		return false
+	}
+	c := s[i+1]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '/' || c == '!' || c == '?'
+}
+
+func lineEnd(s string, i, end int) int {
+	for i < end && s[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func scanFencedCode(s string, i, end int) int {
+	p := i
+	for p < end && (s[p] == ' ' || s[p] == '\t') {
+		p++
+	}
+	if p >= end || (s[p] != '`' && s[p] != '~') {
+		return 0
+	}
+	ch := s[p]
+	n := 0
+	for p+n < end && s[p+n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0
+	}
+	eol := lineEnd(s, p+n, end)
+	if ch == '`' && strings.IndexByte(s[p+n:eol], '`') >= 0 {
+		return 0
+	}
+	pos := eol
+	if pos < end {
+		pos++ // consume '\n'
+	}
+	for pos < end {
+		le := lineEnd(s, pos, end)
+		q := pos
+		for q < le && (s[q] == ' ' || s[q] == '\t') {
+			q++
+		}
+		m := 0
+		for q+m < le && s[q+m] == ch {
+			m++
+		}
+		if m >= n && isBlankLineStr(s[q+m:le]) {
+			if le < end {
+				return le + 1
+			}
+			return le
+		}
+		pos = le
+		if pos < end {
+			pos++
+		}
+	}
+	return 0
+}
+
+func scanBlockMath(s string, i, end int) int {
+	p := i
+	for p < end && (s[p] == ' ' || s[p] == '\t') {
+		p++
+	}
+	if p+2 > end || s[p] != '$' || s[p+1] != '$' {
+		return 0
+	}
+	eol := lineEnd(s, p+2, end)
+	rest := strings.TrimRight(s[p+2:eol], " \t\r")
+	if len(rest) > 0 {
+		if len(rest) >= 2 && rest[len(rest)-1] == '$' && rest[len(rest)-2] == '$' && !isEscapedAt([]byte(rest), len(rest)-2) && strings.TrimSpace(rest[:len(rest)-2]) != "" {
+			if eol < end {
+				return eol + 1
+			}
+			return eol
+		}
+		return 0
+	}
+	pos := eol
+	if pos < end {
+		pos++
+	}
+	for pos < end {
+		le := lineEnd(s, pos, end)
+		q := pos
+		for q < le && (s[q] == ' ' || s[q] == '\t') {
+			q++
+		}
+		if q+2 <= le && s[q] == '$' && s[q+1] == '$' && isBlankLineStr(s[q+2:le]) {
+			if le < end {
+				return le + 1
+			}
+			return le
+		}
+		pos = le
+		if pos < end {
+			pos++
+		}
+	}
+	return 0
+}
+
+func scanInlineCode(s string, i, end int) int {
+	n := 0
+	for i+n < end && s[i+n] == '`' {
+		n++
+	}
+	j := i + n
+	for j < end {
+		if s[j] == '\n' {
+			nextEOL := lineEnd(s, j+1, end)
+			if nextEOL < end && isBlankLineStr(s[j+1:nextEOL]) {
+				return i + n
+			}
+			j++
+			continue
+		}
+		if s[j] == '`' {
+			m := 0
+			for j+m < end && s[j+m] == '`' {
+				m++
+			}
+			if m == n {
+				return j + m
+			}
+			j += m
+			continue
+		}
+		j++
+	}
+	return i + n
+}
+
+func scanInlineMath(s string, i, end int) int {
+	if i+1 >= end || s[i] != '$' || s[i+1] == '$' {
+		return 0
+	}
+	if isEscapedAt([]byte(s), i) || util.IsSpace(s[i+1]) {
+		return 0
+	}
+	for j := i + 1; j < end; j++ {
+		if s[j] == '\\' {
+			j++
+			continue
+		}
+		if s[j] == '\n' {
+			nextEOL := lineEnd(s, j+1, end)
+			if isBlankLineStr(s[j+1:nextEOL]) {
+				return 0
+			}
+			continue
+		}
+		if s[j] != '$' {
+			continue
+		}
+		if j == i+1 || s[j-1] == '\n' || util.IsSpace(s[j-1]) {
+			continue
+		}
+		if j+1 < end && s[j+1] >= '0' && s[j+1] <= '9' {
+			continue
+		}
+		return j + 1
+	}
+	return 0
+}
+
+func scanLiteralHTMLElement(s string, i, end int, tag string, openLen int) (int, bool) {
+	if tag == "script" || tag == "style" || tag == "textarea" {
+		closePrefix := "</" + tag
+		for j := i + openLen; j+len(closePrefix) < end; j++ {
+			if s[j] != '<' || s[j+1] != '/' {
+				continue
+			}
+			if !strings.EqualFold(s[j:j+len(closePrefix)], closePrefix) {
+				continue
+			}
+			next := s[j+len(closePrefix)]
+			if next != '>' && next != '/' && !refSpace(next) {
+				continue
+			}
+			gt := strings.IndexByte(s[j+len(closePrefix):end], '>')
+			if gt >= 0 {
+				return j + len(closePrefix) + gt + 1, true
+			}
+			return 0, false
+		}
+		return 0, false
+	}
+	depth := 1
+	for j := i + openLen; j < end; {
+		if s[j] != '<' {
+			j++
+			continue
+		}
+		if _, n := ParseReference(s[j:end]); n > 0 {
+			j += n
+			continue
+		}
+		if !startsTagLike(s, j, end) {
+			j++
+			continue
+		}
+		z := xhtml.NewTokenizer(strings.NewReader(s[j:end]))
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			j++
+			continue
+		}
+		rawLen := len(z.Raw())
+		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
+			name, _ := z.TagName()
+			if string(name) == tag {
+				if tt == xhtml.StartTagToken {
+					depth++
+				} else {
+					depth--
+					if depth == 0 {
+						return j + rawLen, true
+					}
+				}
+			}
+		}
+		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.CommentToken {
+			j += rawLen
+		} else {
+			j++
+		}
+	}
+	return 0, false
+}
+
+func scanInlineViewElement(s string, i, end int, tag string, openLen int) (innerStart, innerEnd, closeEnd int, ok bool) {
+	innerStart = i + openLen
+	depth := 1
+	var openBlocks []string
+	for j := innerStart; j < end; {
+		if j == innerStart || s[j-1] == '\n' {
+			if next := scanFencedCode(s, j, end); next > 0 {
+				j = next
+				continue
+			}
+			if next := scanBlockMath(s, j, end); next > 0 {
+				j = next
+				continue
+			}
+		}
+		if s[j] == '`' {
+			j = scanInlineCode(s, j, end)
+			continue
+		}
+		if s[j] == '$' {
+			if next := scanInlineMath(s, j, end); next > 0 {
+				j = next
+				continue
+			}
+		}
+		if s[j] != '<' {
+			j++
+			continue
+		}
+		if _, n := ParseReference(s[j:end]); n > 0 {
+			j += n
+			continue
+		}
+		if !startsTagLike(s, j, end) {
+			j++
+			continue
+		}
+		z := xhtml.NewTokenizer(strings.NewReader(s[j:end]))
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			j++
+			continue
+		}
+		rawLen := len(z.Raw())
+		if tt == xhtml.CommentToken {
+			j += rawLen
+			continue
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.EndTagToken && tt != xhtml.SelfClosingTagToken {
+			j++
+			continue
+		}
+		name, _ := z.TagName()
+		tname := string(name)
+		if tt == xhtml.StartTagToken && isLiteralHTMLTag(tname) {
+			if elemEnd, ok := scanLiteralHTMLElement(s, j, end, tname, rawLen); ok {
+				j = elemEnd
+				continue
+			}
+		}
+		if tname == tag {
+			if tt == xhtml.StartTagToken {
+				depth++
+			} else if tt == xhtml.EndTagToken {
+				depth--
+				if depth == 0 {
+					return innerStart, j, j + rawLen, true
+				}
+			}
+			j += rawLen
+			continue
+		}
+		if isBlockViewTag(tname) || tname == "ws:view" {
+			if tt == xhtml.StartTagToken {
+				openBlocks = append(openBlocks, tname)
+			} else if tt == xhtml.EndTagToken {
+				found := -1
+				for k := len(openBlocks) - 1; k >= 0; k-- {
+					if openBlocks[k] == tname {
+						found = k
+						break
+					}
+				}
+				if found < 0 {
+					return 0, 0, 0, false
+				}
+				openBlocks = openBlocks[:found]
+			}
+		}
+		j += rawLen
+	}
+	return 0, 0, 0, false
 }

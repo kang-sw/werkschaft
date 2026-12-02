@@ -81,7 +81,8 @@ user.
     base for the ledger and extend its head through the repair commits.
   - Contributor → the config's Comment Method, else hand over the path.
 - `judgment` → for a release gate, return the unresolved decision to ship.
-  Otherwise invoke `{{.SkillNamespace}}:lead-discuss` with the findings path.
+  Otherwise discuss the findings with the user using the workflow manual's
+  `### Discussion` posture.
 
 - Release gate → allow one bounded repair and re-review round by default.
   A repeated root cause, second unsuccessful repair round, or scope growth

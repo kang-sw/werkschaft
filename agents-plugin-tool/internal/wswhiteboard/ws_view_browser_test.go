@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,6 +77,50 @@ flowchart LR
 <v:node for="2" title="Two">Second detail</v:node>
 <v:node for="sends" title="Label typo">Unresolved label detail</v:node>
 </v:mermaid></ws:view>`
+	orbital, err := os.ReadFile("testdata/ws-view-orbital-article.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases["orbital"] = string(orbital)
+	cases["article-extras"] = `<ws:view>
+<v:article title="Article extras">
+<v:beat num="01" title="Editorial beat"><v:lead>Readable **Markdown** thesis.</v:lead>
+
+- Kept bullet with <v:em tone="ok">semantic emphasis</v:em>.
+
+</v:beat>
+<v:steps>
+<v:step title="First step" tone="warn">First **step**.</v:step>
+<v:step title="Second step" tone="accent">Second step.</v:step>
+<v:step num="09" title="Explicit step" tone="danger">Explicit number.</v:step>
+</v:steps>
+<v:metric label="Energy" value="13.6" unit="eV" delta="−2.0" tone="ok"/>
+<v:future-block>Kept inner text</v:future-block>
+
+$\href{javascript:alert(1)}{bad}\htmlData{x=1}{y}$
+
+<v:term label="Unsafe term" title="Inert SVG" formula="E=mc^2">
+<svg viewBox="0 0 110 70" onload="window.ATTACK=8"><circle cx="30" cy="30" r="10" href="javascript:window.ATTACK=7" xlink:href="javascript:window.ATTACK=6"/><foreignObject><script>window.ATTACK=9</script></foreignObject></svg>
+
+<a href="javascript:window.ATTACK=10">x</a>
+</v:term>
+
+<p>before <v:term label="Block definition"><p>definition</p><svg viewBox="0 0 10 10"><circle r="2"/></svg></v:term> after</p>
+
+<p>Self <v:term label="Bound" title="x > 0" formula="x > 0"/> then <v:term label="Next" title="p > q"><p>Second body</p></v:term> end</p>
+
+<v:mermaid height="320">
+flowchart LR
+ A-->B
+<v:beat focus="A" title="Camera one">First camera beat</v:beat>
+<v:beat focus="B" title="Camera two">Second camera beat</v:beat>
+</v:mermaid>
+</v:article>
+</ws:view>`
+	plain := "# H1\n\n## H2\n\n### H3\n\n#### H4\n\n##### H5\n\n###### H6\n\n한국어 문장은 단어를 보존하고 패널의 전체 너비를 사용합니다. 긴 설명도 자연스럽게 읽습니다.\n\n"
+	compact := `<div class="opt"><div class="md"><h2>Compact option</h2><p>Small paragraph</p><p>Second paragraph</p></div></div>`
+	cases["plain-math-md"] = plain + "$E = mc^2$\n\n$$\\int_0^\\infty e^{-x}\\,dx = 1$$\n\nCurrency $5 and $10\n\n" + compact
+	cases["plain-nomath-md"] = plain + "Plain prose without formulas.\n\n" + compact
 	cases["mixed"] = "```mermaid\nflowchart LR\nX[Static X]-->Y[Static Y]\n```\n\n" + cases["s1"] + "\n\n" + cases["class"]
 	assets, err := loadAssets()
 	if err != nil {
@@ -88,17 +133,26 @@ flowchart LR
 		e := wsViewStoredPanel(t, state)
 		p := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
 		panel := p.panelHTML("plan", EntryView{Entry: e}, assets)
-		pages["/"+name] = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#15171c}iframe{display:block;border:0;width:100%;height:1800px}</style></head><body>` + string(panel) + `<script>
+		pages["/"+name] = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#15171c}#host{height:100vh;overflow:auto}iframe{display:block;border:0;width:100%;height:1800px}</style></head><body><div id="host">` + string(panel) + `<div style="height:1600px" aria-hidden="true"></div></div><script>
 window.events=[];window.mode=new URLSearchParams(location.search).get("hidden");window.tone=new URLSearchParams(location.search).get("theme")||"dark";
-var src=document.querySelector("[data-srcdoc]"),frameKey=src.dataset.docKey,frame=document.createElement("iframe");frame.id="frame";frame.setAttribute("sandbox",src.dataset.sandbox);frame.srcdoc=src.dataset.srcdoc;src.replaceWith(frame);
+window.maximized=new URLSearchParams(location.search).get("max")==="1";
+var host=document.getElementById("host"),src=document.querySelector("[data-srcdoc]"),frameKey=src.dataset.docKey,frame=document.createElement("iframe");frame.id="frame";frame.setAttribute("sandbox",src.dataset.sandbox);frame.srcdoc=src.dataset.srcdoc;src.replaceWith(frame);
+function post(data){frame.contentWindow.postMessage(Object.assign({docKey:frameKey},data),"*")}
+function size(){post({wbDoc:"size",maximized})}
+function viewport(){post({wbDoc:"viewport",top:Math.max(0,host.getBoundingClientRect().top-frame.getBoundingClientRect().top)})}
+var viewportTask=0;host.addEventListener("scroll",()=>{if(!viewportTask)viewportTask=requestAnimationFrame(()=>{viewportTask=0;viewport()})});
+window.scrollHostTo=y=>{host.scrollTop=y;viewport()};window.addEventListener("resize",viewport);
+if(maximized)frame.style.height="560px";
 if(mode==="display")frame.style.display="none";if(mode==="zero"){frame.style.width="0";frame.style.height="0";}
-window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height="1800px";frame.contentWindow.postMessage({docKey:frameKey,wbDoc:"size"},"*")};
-window.switchTheme=(tone)=>{window.tone=tone;document.body.style.background=tone==="light"?"#ffffff":"#15171c";frame.contentWindow.postMessage({docKey:frameKey,wbDoc:"theme",theme:tone},"*")};
-window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){frame.contentWindow.postMessage({docKey:frameKey,wbDoc:"theme",theme:tone},"*");if(!mode)frame.style.height=Math.max(200,e.data.height+8)+"px";}});
-frame.onload=()=>{switchTheme(tone);frame.contentWindow.postMessage({docKey:frameKey,wbDoc:"size"},"*");};
+window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height=maximized?"560px":"1800px";size();viewport()};
+window.switchTheme=t=>{window.tone=t;document.body.style.background=t==="light"?"#ffffff":"#15171c";post({wbDoc:"theme",theme:t})};
+window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){post({wbDoc:"theme",theme:tone});if(!mode&&!maximized)frame.style.height=Math.max(200,e.data.height+8)+"px";viewport()}});
+frame.onload=()=>{switchTheme(tone);size();viewport()};
 </script></body></html>`
 	}
 	mermaidName, mermaid := MermaidAsset()
+	katexName, katex := KaTeXAsset()
+	var katexHits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if page, ok := pages[r.URL.Path]; ok {
@@ -106,7 +160,25 @@ frame.onload=()=>{switchTheme(tone);frame.contentWindow.postMessage({docKey:fram
 			_, _ = w.Write([]byte(page))
 			return
 		}
+		if r.URL.Path == "/__katex-hits" {
+			_, _ = fmt.Fprint(w, katexHits.Load())
+			return
+		}
+		if r.URL.Path == "/__katex-reset" {
+			katexHits.Store(0)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/orbital-reference/") {
+			http.StripPrefix("/orbital-reference/", http.FileServer(http.Dir("../../../ai-docs/assets/mockups/261202/ws-view-orbital-v2"))).ServeHTTP(w, r)
+			return
+		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
+		if name == katexName {
+			katexHits.Add(1)
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write(katex)
+			return
+		}
 		if name == mermaidName || r.URL.Path == "/reference/mermaid.min.js" {
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(mermaid)

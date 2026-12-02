@@ -173,6 +173,26 @@ this sheet.
    and in `ws-mcp.md` under "Metadata lock/drain barrier and downgrade
    residuals".
 
+
+   **Owner exception, 2026-12-02, (2009)=a:** the Core pipe-consumer
+   cutover ships in a patch with forward T0 compatibility: new daemons drain
+   legacy `holders/` unchanged and create Core generation records only in
+   `holders-go/`. A same-root downgrade to a pre-cutover daemon has three
+   accepted effects: (1) Core lead/worker children become invisible and are
+   relaunched on demand while their original processes remain orphaned;
+   (2) running Core exec rows become lost and stay lost after re-upgrade;
+   (3) the old `/shutdown/all` cannot stop Core children. Re-upgrade's orphan
+   sweep stops and acknowledges unowned Core children. This is a disclosed
+   downgrade exception, not a T2 recovery promise. Old reads and reconciliation
+   at `af5938171`: `wsholder/manager_scan.go:44-59`,
+   `wsagent/runner_reattach.go:174-180`, `execjob/hosted.go:456-494`, and
+   `wsdashboard/daemon_http.go:239-294`; forward routing and retained exit
+   handling: `holderhub/hub.go` (`LaunchWith`, `Spawn`),
+   `holderhub/events.go` (`Scan`, `persistExit`),
+   `wsagent/runner_startup.go` (`holdersScanned`), and
+   `execjob/hosted.go` (`Start`). See Decision 9 of
+   `261202-feat-ws-holder-pipe-consumers-go-core-cutover`.
+
 2. **T3 requires a minor bump and explicit owner approval.** Raise the affected
    protocol or store schema where that enforces the boundary. Verify the old
    side actually refuses before damaging writes; merely adding a schema number

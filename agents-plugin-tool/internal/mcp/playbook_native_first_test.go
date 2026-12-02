@@ -166,12 +166,12 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	assertContains(t, "today's lead-run", offRun, daemonAgentSpawn)
 	assertLacks(t, "today's lead-run", offRun, nativeFirstMarkers...)
 
-	discuss := connectionRead(t, on, f.hosted, "lead-discuss")
-	assertContains(t, "native-first lead-discuss", discuss, nativeFirstExplore, nativeFirstTip)
-	assertLacks(t, "native-first lead-discuss", discuss, genericTip)
-	offDiscuss := connectionRead(t, off, f.hosted, "lead-discuss")
-	assertContains(t, "today's lead-discuss", offDiscuss, piMCPOnlyExplore, genericTip)
-	assertLacks(t, "today's lead-discuss", offDiscuss, nativeFirstMarkers...)
+	discuss := connectionRead(t, on, f.hosted, "lead-workflow-manual")
+	assertContains(t, "native-first lead-workflow-manual", discuss, nativeFirstExplore, "### Discussion")
+	assertLacks(t, "native-first lead-workflow-manual", discuss, genericTip)
+	offDiscuss := connectionRead(t, off, f.hosted, "lead-workflow-manual")
+	assertContains(t, "today's lead-workflow-manual", offDiscuss, piMCPOnlyExplore, "### Discussion")
+	assertLacks(t, "today's lead-workflow-manual", offDiscuss, nativeFirstMarkers...)
 
 	// The daemon renders as the lead's own connection would.
 	t.Setenv(envHostedSession, "")
@@ -182,7 +182,7 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, "daemon manual", daemonManual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine, "ws/agent.spawn_playbook(playbook:")
-	daemonDiscuss, err := RenderLeadPlaybook(os.Environ(), f.root, render, f.hosted, "lead-discuss")
+	daemonDiscuss, err := RenderLeadPlaybook(os.Environ(), f.root, render, f.hosted, "lead-workflow-manual")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	baselineRenderExplore, _ := connectionRender(t, s, f.hosted, f.root, "explore")
 	baselineManual := connectionManual(t, s, f.hosted)
 	baselineRun := connectionRead(t, s, f.hosted, "lead-run")
-	baselineDiscuss := connectionRead(t, s, f.hosted, "lead-discuss")
+	baselineDiscuss := connectionRead(t, s, f.hosted, "lead-workflow-manual")
 
 	// (true, false) matches (true, true) byte-for-byte.
 	setProject(wsconfig.ItemAgyAvoidAgySubagent, "false")
@@ -405,8 +405,8 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	if got := connectionRead(t, s, f.hosted, "lead-run"); got != baselineRun {
 		t.Fatalf("lead-run changed with prefer=true avoid=false")
 	}
-	if got := connectionRead(t, s, f.hosted, "lead-discuss"); got != baselineDiscuss {
-		t.Fatalf("lead-discuss changed with prefer=true avoid=false")
+	if got := connectionRead(t, s, f.hosted, "lead-workflow-manual"); got != baselineDiscuss {
+		t.Fatalf("lead-workflow-manual changed with prefer=true avoid=false")
 	}
 
 	// (false, true): flip in project config WITHOUT reconnecting s.
@@ -418,9 +418,9 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 	runFT := connectionRead(t, s, f.hosted, "lead-run")
 	assertContains(t, "lead-run (false,true)", runFT, "never use `invoke_subagent`", "ws/agent.spawn", "Antigravity terms risk")
 	assertLacks(t, "lead-run (false,true)", runFT, "your native subagent", "When a subagent started with")
-	discussFT := connectionRead(t, s, f.hosted, "lead-discuss")
-	assertContains(t, "lead-discuss (false,true)", discussFT, "never use `invoke_subagent`", piMCPOnlyExplore, genericTip)
-	assertLacks(t, "lead-discuss (false,true)", discussFT, "your native subagent", "When a subagent started with")
+	discussFT := connectionRead(t, s, f.hosted, "lead-workflow-manual")
+	assertContains(t, "lead-workflow-manual (false,true)", discussFT, "never use `invoke_subagent`", piMCPOnlyExplore, "### Discussion")
+	assertLacks(t, "lead-workflow-manual (false,true)", discussFT, "your native subagent", "When a subagent started with")
 
 	t.Setenv(envHostedSession, "")
 	daemonManualFT, err := RenderLeadManual(os.Environ(), f.root, hosted, f.hosted)
@@ -428,7 +428,7 @@ func TestAgySubagentConfigOverridesLiveRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, "daemon manual (false,true)", daemonManualFT, "never use `invoke_subagent`", "Antigravity terms risk")
-	daemonDiscussFT, err := RenderLeadPlaybook(os.Environ(), f.root, hosted, f.hosted, "lead-discuss")
+	daemonDiscussFT, err := RenderLeadPlaybook(os.Environ(), f.root, hosted, f.hosted, "lead-workflow-manual")
 	if err != nil {
 		t.Fatal(err)
 	}

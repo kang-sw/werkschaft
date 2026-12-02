@@ -26,7 +26,7 @@ function harness() {
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
   const ctx=vm.createContext(context);
-  const source=viewSource.replace('  global.WsView = {', '  global.helpers={parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid};\n  global.WsView = {');
+  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS};\n  global.WsView = {');
   return {ctx,view:()=>vm.runInContext(source,ctx),static:()=>vm.runInContext(staticSource,ctx)};
 }
 
@@ -121,4 +121,73 @@ test('raw DSL attributes decode entities once and preserve inert literal markup'
   assert.equal(attrs.title, '<ws:view> & "x" \'y\' < >');
   assert.equal(attrs.summary, '&lt;script&gt;');
   assert.equal(attrs.subtitle, '<b>literal</b>');
+});
+
+
+test('article tone aliases normalize and translated chrome has an English fallback', () => {
+  const h=harness();h.view();const f=h.ctx.helpers;
+  for(const [alias,tone] of Object.entries({danger:'red',accent:'blue',ok:'green',warn:'amber'})) {
+    assert.equal(f.normalizeTone(alias),tone);
+    assert.equal(f.normalizeTone('  '+alias.toUpperCase()+'  '),tone);
+  }
+  for(const tone of ['blue','amber','green','purple','red','muted','default']) assert.equal(f.normalizeTone(tone),tone);
+  assert.equal(f.normalizeTone('injected class'),'default');
+  assert.equal(f.normalizeTone(null,'blue'),'blue');
+  for(const [key,value] of Object.entries(f.VIEW_I18N)) assert.equal(f.viewT(key),value);
+  assert.equal(f.viewT('js.wb.view.depth.count',2,4),'2/4 open');
+  assert.equal(f.viewT('js.wb.view.depth.count',0),'0/{1} open');
+  assert.equal(f.viewT('unknown {0}/{1}',3,7),'unknown 3/7');
+  h.ctx.wsT=key=>key;
+  assert.equal(f.viewT('js.wb.view.term.close'),'Close','missing locale key falls back');
+  h.ctx.wsT=()=>'';
+  assert.equal(f.viewT('js.wb.view.depth.count',1,4),'1/4 open','empty locale falls back');
+  h.ctx.wsT=(key,a,b)=>key==='js.wb.view.depth.count'?a+'/'+b+' 열림':key;
+  assert.equal(f.viewT('js.wb.view.depth.count',3,4),'3/4 열림');
+});
+
+function cssRules(source) {
+  return [...source.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([,selector,body])=>({selector:selector.trim(),body}));
+}
+
+test('prose fills CJK measure and sticky article ancestors stay scroll-transparent', () => {
+  const files=['../assets/ws-view.css','../assets/page-items.css','../../wsdashboard/assets/dashboard-conversation.css'];
+  const rules=files.flatMap(file=>cssRules(fs.readFileSync(path.join(__dirname,file),'utf8')));
+  for(const {selector,body} of rules) {
+    // Tables have their own bounded layout; prose may not use a Latin measure.
+    if(/\.md(?![\w-])|\.wsv-(?:art-root|beat-prose-box|deep-rail|callout)(?![\w-])/.test(selector) &&
+       !/\b(?:td|th)\b/.test(selector)) assert.doesNotMatch(body,/max-width\s*:[^;{}]*[\d.]ch\b/i,selector);
+    if(/^(?:\.wsv-view|\.wsv-art-root|\.wsv-beats-stack)\s*$/.test(selector)) {
+      if(/overflow\s*:\s*hidden\s*;/.test(body)) assert.match(body,/overflow\s*:\s*clip\s*;/,selector);
+    }
+  }
+  assert(rules.some(r=>r.selector==='.msg .bub.md'&&/word-break:\s*keep-all/.test(r.body)));
+  assert(rules.some(r=>r.selector==='.wsv-depth-sticky'&&/position:\s*sticky/.test(r.body)&&/top:\s*0/.test(r.body)));
+});
+
+test('inline SVG uses a narrow shape and attribute allowlist', () => {
+  const h=harness();h.view();const f=h.ctx.helpers;
+  for(const tag of ['svg','g','path','circle','ellipse','rect','line','polyline','polygon','text','tspan']) assert(f.SVG_SAFE_TAGS.has(tag),tag);
+  for(const tag of ['foreignobject','script','image','use','a','animate','set']) assert(!f.SVG_SAFE_TAGS.has(tag),tag);
+  assert(f.DANGEROUS_TAGS.has('foreignobject'),'discard foreignObject subtree');
+  for(const attr of ['viewbox','d','cx','fill','stroke-width','stroke-dasharray','font-size','text-anchor','transform']) assert(f.SVG_SAFE_ATTRS.test(attr),attr);
+  for(const attr of ['href','xlink:href','style','onclick','onload','onerror','srcdoc']) assert(!f.SVG_SAFE_ATTRS.test(attr),attr);
+  assert.match(viewSource,/if \(DANGEROUS_TAGS\.has\(tag\)\) return null/);
+  assert.match(viewSource,/if \(svgTag\) return;/,'SVG URL attributes are never copied');
+});
+
+
+test('term block bodies stay outside the HTML parser until compiled as definitions', () => {
+  const h=harness();h.view();
+  const body='<p>definition</p><svg viewBox="0 0 10 10"><circle r="2"/></svg>';
+  const p=h.ctx.helpers.preprocessDsl('<p>before <v:term label="term">'+body+'</v:term> after</p><v:mermaid>flowchart LR; A-->B<v:node for="A"><v:term label="nested">detail</v:term></v:node></v:mermaid>');
+  assert.deepEqual(Array.from(p.termBodies),[body]);
+  assert.match(p.html,/<p>before <v:term label="term" data-wsv-term-idx="0"><\/v:term> after<\/p>/);
+  assert.doesNotMatch(p.html,/<svg|definition/);
+  assert.match(p.mmdBlocks[0].nodes[0].detailHtml,/<v:term label="nested">detail<\/v:term>/);
+
+  // Self-closing terms and quoted '>' attributes must not swallow following terms or text.
+  const sc=h.ctx.helpers.preprocessDsl('<p>Self <v:term label="a" title="x > 0" formula="x^2" data-wsv-term-idx="0"/> text <v:term label="b" title="p > q"><p>def</p></v:term> end</p>');
+  assert.deepEqual(Array.from(sc.termBodies),['<p>def</p>']);
+  assert.equal(sc.html,'<p>Self <v:term label="a" title="x > 0" formula="x^2"></v:term> text <v:term label="b" title="p > q" data-wsv-term-idx="0"></v:term> end</p>');
 });

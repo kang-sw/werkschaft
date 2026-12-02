@@ -205,6 +205,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		files:           newFileListCache(),
 		support:         opts.Support,
 		holders:         opts.Holders,
+		boardAuditBackend: opts.BoardAudit,
 		ephemeralCalls:  opts.EphemeralCalls,
 		hireNow:         opts.hireNow,
 		auth:            localhostAuth{now: opts.authNow},

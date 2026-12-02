@@ -25,7 +25,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/ws-view.css assets/ws-view.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/ws-view.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -97,6 +97,8 @@ type pageAssets struct {
 	cardFind string
 	// mermaidInit themes and runs mermaid after the shared script loads.
 	mermaidInit template.JS
+	// mathInit renders .ws-math placeholders into MathML after KaTeX loads.
+	mathInit template.JS
 	// chg draws a topic body's change marks (wbChangeBars, wbWatchChanges).
 	chg string
 	// panelDiff binds the latest panel's comparison controls, in host or frame.
@@ -207,6 +209,7 @@ func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
 		deps:        get("deps.js"),
 		cardFind:    get("card-find.js"),
 		mermaidInit: template.JS(get("mermaid-init.js")),
+		mathInit:    template.JS(get("math-init.js")),
 		docFrame:    svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
 		chg:         chg,
 		panelDiff:   panelDiff,
@@ -348,6 +351,10 @@ type Regions struct {
 	// frames, so the page loads the shared mermaid script (MermaidAsset) and
 	// MermaidInitScript; a frame loads them itself for a block in its body.
 	Mermaid bool
+	// Math reports that Board holds a math node outside the topic-body frames,
+	// so the host page can load KaTeX on demand; a frame loads it itself for
+	// math in its body.
+	Math bool
 	// CountPolicy and CountAcks are the header's counts: open policy and
 	// check items (the amber "answer needed" chip), then open technical and
 	// announced items.
@@ -368,6 +375,7 @@ type TopicUnit struct {
 	ID, Hash string
 	HTML     template.HTML
 	Mermaid  bool
+	Math     bool
 	// after is template whitespace outside the section: it is reassembled
 	// in place in Board, but must never enter a single-element wire unit.
 	after template.HTML
@@ -412,6 +420,7 @@ func RenderRegionsWithTopics(view View, reuse TopicReuse) (Regions, *TopicRegion
 		Board:       boardHTML,
 		Panels:      template.HTML(panels.String()),
 		Mermaid:     data.Mermaid,
+		Math:        data.hasMath,
 		CountPolicy: data.CountPolicy,
 		CountAcks:   data.CountAcks,
 	}, collectTopicRegions(boardHTML, view.Topics, data.topicUnits), nil
@@ -456,6 +465,7 @@ type SharedAssets struct {
 	// ahead of the first FormScript run.
 	AnswersScript template.JS
 	MermaidInit   template.JS
+	MathInit      template.JS
 	// ViewerScript is the image viewer, a self-contained script for the page
 	// to inline once, outside any region (it listens on the document).
 	ViewerScript template.JS
@@ -467,7 +477,7 @@ func PageAssets() (SharedAssets, error) {
 	if err != nil {
 		return SharedAssets{}, fmt.Errorf("whiteboard page assets: %w", err)
 	}
-	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, ViewerScript: template.JS(a.viewer)}, nil
+	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}, nil
 }
 
 // PageScriptFragments returns the ordered source and separator fragments for
@@ -512,8 +522,9 @@ type pageData struct {
 
 	// Mermaid records blocks outside body frames so the hosting page can
 	// load Mermaid for those regions. Each body frame loads its own assets.
-	Mermaid              bool
-	hasView, viewMermaid bool
+	Mermaid                        bool
+	hasMath                        bool
+	hasView, viewMermaid, viewMath bool
 	replyViewKey         string
 	replyViews           []replyView
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
@@ -549,6 +560,12 @@ type pageData struct {
 // MermaidFile is the shared mermaid script's name, beside the page.
 func (p *pageData) MermaidFile() string {
 	name, _ := MermaidAsset()
+	return name
+}
+
+// KaTeXFile is the shared KaTeX script's name, beside the page.
+func (p *pageData) KaTeXFile() string {
+	name, _ := KaTeXAsset()
 	return name
 }
 
@@ -615,14 +632,13 @@ func (p *pageData) prepareTopic(t TopicView, a *pageAssets) {
 	if t.Doc == "" {
 		return
 	}
-	page := p.Mermaid
-	p.Mermaid = false
+	page, pageMath := p.Mermaid, p.hasMath
+	p.Mermaid, p.hasMath = false, false
 	p.framing, p.inDoc, p.relays = true, true, nil
 	html := p.renderDoc(t.Doc, t.DocMarks)
 	p.framing, p.inDoc = false, false
-	html = p.framedDoc(t.Name, "", html, t.DocStale, p.Mermaid, p.relays, a, t.BodyUpdatedAt)
-	p.Mermaid = false
-	p.Mermaid = p.Mermaid || page
+	html = p.framedDoc(t.Name, "", html, t.DocStale, p.Mermaid, p.hasMath, p.relays, a, t.BodyUpdatedAt)
+	p.Mermaid, p.hasMath = page, pageMath
 	p.docs[t.Name] = html
 }
 
@@ -645,24 +661,22 @@ func (p *pageData) panelHTML(topic string, e EntryView, a *pageAssets) template.
 					`" data-fallback-text="` + template.HTMLEscapeString(e.Text) + `"></div></div>`)
 			}
 		}
-		pageMermaid := p.Mermaid
-		p.Mermaid = false
+		pageMermaid, pageMath := p.Mermaid, p.hasMath
+		p.Mermaid, p.hasMath = false, false
 		p.framing, p.inDoc, p.relays = true, true, nil
 		out := template.HTML(`<p class="mockup-missing">Mockup snapshot unavailable.</p>`) + p.renderPanel(e)
 		p.framing, p.inDoc = false, false
-		out = p.framedDoc(topic, e.ID, out, false, p.Mermaid, p.relays, a, "")
-		p.Mermaid = false
-		p.Mermaid = p.Mermaid || pageMermaid
+		out = p.framedDoc(topic, e.ID, out, false, p.Mermaid, p.hasMath, p.relays, a, "")
+		p.Mermaid, p.hasMath = pageMermaid, pageMath
 		return out
 	}
-	pageMermaid := p.Mermaid
-	p.Mermaid = false
+	pageMermaid, pageMath := p.Mermaid, p.hasMath
+	p.Mermaid, p.hasMath = false, false
 	p.framing, p.inDoc, p.relays = true, true, nil
 	out := p.renderPanel(e)
 	p.framing, p.inDoc = false, false
-	out = p.framedDoc(topic, e.ID, out, false, p.Mermaid, p.relays, a, "")
-	p.Mermaid = false
-	p.Mermaid = p.Mermaid || pageMermaid
+	out = p.framedDoc(topic, e.ID, out, false, p.Mermaid, p.hasMath, p.relays, a, "")
+	p.Mermaid, p.hasMath = pageMermaid, pageMath
 	return out
 }
 
@@ -751,7 +765,7 @@ func FrameAsset(name string) (data []byte, contentType string, ok bool) {
 // is open (mountFrames), so a frame under a closed fold costs no document
 // until it is opened. An <iframe> left without srcdoc would not be inert: it
 // commits an about:blank document synchronously as the page parses.
-func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mermaid bool, relays []string, a *pageAssets, bodyAt string) template.HTML {
+func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mermaid, math bool, relays []string, a *pageAssets, bodyAt string) template.HTML {
 	title, key, entryAttr := topic, "topic:"+topic, ""
 	if entry != "" {
 		title, key = topic+"/"+entry, "entry:"+entry
@@ -760,7 +774,7 @@ func (p *pageData) framedDoc(topic, entry string, body template.HTML, stale, mer
 	if entry != "" {
 		bodyAt = ""
 	}
-	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, entry != "" && p.hasView, a, bodyAt)
+	doc := p.frameDocument(key, body, stale, mermaid || entry != "" && p.viewMermaid, math || entry != "" && p.viewMath, entry != "" && p.hasView, a, bodyAt)
 	relay := ""
 	if len(relays) > 0 {
 		relay = ` data-relay="` + template.HTMLEscapeString(strings.Join(relays, " ")) + `"`
@@ -855,12 +869,12 @@ func (p *pageData) TopicOf(t TopicView) topicData { return topicData{TopicView: 
 func (p *pageData) TopicHTML(t TopicView) (template.HTML, error) {
 	if p.lazyAssets != nil {
 		render := func() (TopicUnit, error) {
-			previous := p.Mermaid
-			p.Mermaid = false
+			previous, prevMath := p.Mermaid, p.hasMath
+			p.Mermaid, p.hasMath = false, false
 			p.prepareTopic(t, p.lazyAssets)
 			html, err := p.renderTopicHTML(t)
-			mermaid := p.Mermaid
-			p.Mermaid = previous || mermaid
+			mermaid, math := p.Mermaid, p.hasMath
+			p.Mermaid, p.hasMath = previous || mermaid, prevMath || math
 			if err != nil {
 				return TopicUnit{}, err
 			}
@@ -870,7 +884,7 @@ func (p *pageData) TopicHTML(t TopicView) (template.HTML, error) {
 			if !strings.HasSuffix(section, "</section>") {
 				return TopicUnit{}, fmt.Errorf("topic %s: section is not the final element", t.Name)
 			}
-			return TopicUnit{ID: t.Name, Hash: topicHTMLHash(html), HTML: template.HTML(section), after: html[len(section):], Mermaid: mermaid}, nil
+			return TopicUnit{ID: t.Name, Hash: topicHTMLHash(html), HTML: template.HTML(section), after: html[len(section):], Mermaid: mermaid, Math: math}, nil
 		}
 		var unit TopicUnit
 		var err error
@@ -880,6 +894,7 @@ func (p *pageData) TopicHTML(t TopicView) (template.HTML, error) {
 			unit, err = p.topicReuse(t.Name, p.topicRevision(t), render)
 		}
 		p.Mermaid = p.Mermaid || unit.Mermaid
+		p.hasMath = p.hasMath || unit.Math
 		p.topicUnits[t.Name] = unit
 		return unit.HTML + unit.after, err
 	}

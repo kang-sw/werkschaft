@@ -305,3 +305,33 @@ func TestAgentPresentationStates(t *testing.T) {
 		t.Fatal("missing count / history disclosure")
 	}
 }
+
+func TestRelatedAgentLabelsLocalized(t *testing.T) {
+	for _, tc := range []struct {
+		lang, related, active, none, history, show, live string
+	}{
+		{"en", "Related agents", "Active (running / idle)", "None", "Completed / Closed history", "Show history (3)", "Live related agents"},
+		{"ko", "관련 에이전트", "활성 (실행 중 / 대기 중)", "없음", "완료 / 종료 이력", "이력 보기 (3)", "실시간 관련 에이전트"},
+		{"ja", "関連エージェント", "アクティブ（実行中 / 待機中）", "なし", "完了 / 終了の履歴", "履歴を表示（3）", "稼働中の関連エージェント"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			// Failed agents remain in the live strip but leave the active list empty.
+			view := View{Layout: LayoutFull, Lang: tc.lang, Topics: []TopicView{{Name: "work", Agents: []AgentBadge{{ReplyID: "failed", Status: "failed"}, {Status: "done"}, {Status: "closed"}}}}}
+			regions, err := RenderRegions(view)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frags, err := RenderTopicFragments(view, []string{"work"})
+			if err != nil || len(frags) != 1 {
+				t.Fatalf("topic fragments: %v (%d)", err, len(frags))
+			}
+			for _, markup := range []string{string(regions.Board), string(frags[0].HTML)} {
+				for _, want := range []string{`aria-label="` + tc.related + `"`, `title="` + tc.related + `"`, `>` + tc.active + `<`, `>` + tc.none + `<`, `>` + tc.history + `<`, `<summary>` + tc.show + `</summary>`, `aria-label="` + tc.live + `"`} {
+					if !strings.Contains(markup, want) {
+						t.Errorf("missing localized markup %q", want)
+					}
+				}
+			}
+		})
+	}
+}

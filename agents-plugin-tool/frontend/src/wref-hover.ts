@@ -37,7 +37,10 @@ export function mount(doc: Document, win: Window): () => void {
   title.className = "wbref-pop-title";
   status.className = "wbref-pop-status";
   summary.className = "wbref-pop-summary";
-  pop.append(title, status, summary);
+  const content = doc.createElement("div");
+  content.className = "wbref-pop-content";
+  content.append(title, status, summary);
+  pop.append(content);
   doc.body.append(pop);
   let active: HTMLElement | null = null;
   let activeTarget = "";
@@ -62,7 +65,7 @@ export function mount(doc: Document, win: Window): () => void {
   // Keep one cancellable close so an old signal cannot dismiss the next hover.
   function scheduleClose(): void {
     win.clearTimeout(leaving);
-    leaving = win.setTimeout(close, 120);
+    leaving = win.setTimeout(close, 240);
   }
   async function lookup(target: string, rid: string): Promise<ReferencePreview | null> {
     const local = previewFromDOM(doc, target);
@@ -97,7 +100,14 @@ export function mount(doc: Document, win: Window): () => void {
         summary.textContent = preview.summary;
         pop.style.visibility = "hidden";
         pop.hidden = false;
-        const at = popoverPosition(bounds(), pop.getBoundingClientRect(), win.innerWidth, win.innerHeight);
+        const anchor = bounds();
+        // Fit on one side of the actual reference, including references relayed
+        // by a frame. Clamping a taller popup over it steals pointer hover.
+        const room = Math.max(anchor.top - 18, win.innerHeight - anchor.bottom - 18);
+        if (room <= 0) { close(); return; }
+        pop.style.maxHeight = room + "px";
+        const at = popoverPosition(anchor, pop.getBoundingClientRect(), win.innerWidth, win.innerHeight);
+        pop.dataset.side = at.top >= anchor.bottom ? "bottom" : "top";
         pop.style.left = at.left + "px"; pop.style.top = at.top + "px";
         pop.style.visibility = "";
         link.setAttribute("aria-describedby", ((link.getAttribute("aria-describedby") || "") + " " + pop.id).trim());
@@ -136,7 +146,8 @@ export function mount(doc: Document, win: Window): () => void {
   const leave = (): void => scheduleClose();
   const key = (ev: KeyboardEvent): void => { if (ev.key === "Escape") close(); };
   const scroll = (ev: Event): void => {
-    if (pop.contains(ev.target as Node)) return;
+    if (ev.target instanceof Node && pop.contains(ev.target)) return;
+    if (ev.target !== doc && ev.target !== win && !(ev.target instanceof Node && active && ev.target.contains(active))) return;
     // Native focus scroll is dispatched after focusin. Its pending preview
     // measures the final bounds; cancelling it would leave keyboard users idle.
     if (pop.hidden && active && active === doc.activeElement) return;
@@ -146,8 +157,10 @@ export function mount(doc: Document, win: Window): () => void {
   // Stream updates invalidate endpoint previews; observing mutations needs no
   // layout, polling, or file access and ignores this popover's own writes.
   const observer = new MutationObserver(records => {
+    if (active && !active.isConnected) close();
     if (records.some(r => r.type === "attributes" && r.target === doc.documentElement || (r.target.nodeType === 1 ? r.target as Element : r.target.parentElement)?.closest?.("#r-board, section.topic"))) {
-      cache.clear(); close();
+      cache.clear();
+      if (!active || !active.isConnected) close();
     }
   });
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rid", "data-th"], childList: true, subtree: true, characterData: true });

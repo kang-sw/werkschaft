@@ -175,8 +175,12 @@
 .tk .sh-body.md h1 { font-size: 15px; }
 .tk .sh-body.md h2 { font-size: 14px; }
 .tk .sh-body.md > :is(h1, h2, h3, h4, h5, h6):first-child, .tk .ctext.md > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-.tk .ctext.md :is(h1, h2, h3, h4, h5, h6) { margin: 4px 0 2px; }
-.tk .ctext.md :is(p, ul, ol, pre, table, blockquote) { margin-bottom: 4px; }
+.tk .ctext.md { line-height: 1.5; }
+.tk .ctext.md :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin: 4px 0 2px; }
+.tk .ctext.md :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 4px; }
+.tk .ctext.md .ws-math-block { margin: 0 0 4px; }
+.tk .ctext.md li { margin: 2px 0; }
+.tk .ctext.md > :first-child { margin-top: 0; }
 .tk .md pre { max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; }
 .tk .md table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
 .tk .md hr { border: 0; border-top: 1px solid var(--wb-line); margin: 8px 0; }

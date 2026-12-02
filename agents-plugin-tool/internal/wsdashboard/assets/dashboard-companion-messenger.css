@@ -471,6 +471,7 @@
 .ws-cm-bubble.ws-cm-md {
   white-space: normal;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .ws-cm-md > :first-child { margin-top: 0; }
@@ -480,7 +481,8 @@
 .ws-cm-md ul,
 .ws-cm-md ol,
 .ws-cm-md blockquote,
-.ws-cm-md .ws-cm-md-pre {
+.ws-cm-md .ws-cm-md-pre,
+.ws-cm-md .ws-math-block {
   margin: 0 0 .45em;
 }
 
@@ -520,6 +522,8 @@
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 11%, transparent);
   font: .92em var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .ws-cm-md .ws-cm-md-pre {
@@ -545,6 +549,34 @@
 }
 
 .ws-cm-md del { opacity: .7; }
+
+.ws-cm-md .ws-math,
+.ws-cm-md .ws-math math {
+  font-family: "Cambria Math", "STIX Two Math", Georgia, "Times New Roman", serif;
+  color: inherit;
+}
+
+.ws-cm-md .ws-math-inline {
+  display: inline;
+  font-size: 1.02em;
+}
+
+.ws-cm-md .ws-math-block {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-size: 1.04em;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.ws-cm-md .ws-math-block math {
+  display: inline-block;
+  max-width: 100%;
+}
 
 /* Mailbox / @mention badges (bubbles). */
 .ws-cm-badge {

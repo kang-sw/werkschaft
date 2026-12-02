@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft 컴패니언 창 4모드 비교 워크벤치</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="wb-app">
+    <!-- Left Showcase: Realistic 310x640 Werkschaft Left Rail inside IDE Shell -->
+    <section class="wb-stage" aria-label="Werkschaft 좌측 사이드바 프리뷰">
+      <div class="wb-stage-meta">
+        <span class="wb-badge-pill">사이드바 프리뷰 · 310 × 640px</span>
+        <span class="wb-stage-readout" id="stage-readout">모드 2 · 창 320px · 고도 0.00</span>
+      </div>
+
+      <div class="shell-frame">
+        <aside class="rail" id="rail" data-mode="2" style="--companion-slot: 320px; --fade-h: 72px; --menu-alpha: 0.72; --menu-blur: 8px; --scrim-alpha: 0.18; --card-radius: 10px; --gutter: 8px;">
+          <!-- Rail Header (.rhd) -->
+          <header class="rhd">
+            <span class="rhd-title">워크스페이스</span>
+            <span class="chip">4 활성</span>
+            <span class="rsp"></span>
+            <button type="button" class="rref" data-act="새 세션 추가" title="새 세션">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button type="button" class="rref" data-act="유휴 세션 절전" title="유휴 세션 절전">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </button>
+            <button type="button" class="rref" data-act="목록 새로고침" title="새로고침">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+          </header>
+
+          <!-- Session Panel: z-order switches between Mode 2 (scene z:20 over rail z:10) and Modes 3/4 (rail z:20 over scene z:0) -->
+          <div class="rail-session-panel" id="rail-panel">
+            <!-- Fixed Scenic Window Layer (z:20 in Mode 2, z:0 in Modes 3 & 4) -->
+            <div class="fixed-window-frame" id="fixed-window-frame" aria-hidden="true">
+              <canvas class="scenic-canvas" id="fixed-canvas"></canvas>
+              <div class="window-scrim" id="window-scrim"></div>
+            </div>
+
+            <!-- Scrollable Workspace List (#rlist: z:10 in Mode 1/2, z:20 in Mode 3/4) -->
+            <div class="rlist" id="rlist" tabindex="0">
+              <!-- Workspace 1: devenv -->
+              <section class="rws" data-ws="devenv">
+                <div class="wsbar" data-ws-toggle="devenv" title="D:\Workspace\Repos\devenv">
+                  <button type="button" class="wstog" aria-expanded="true">
+                    <span class="wsi">
+                      <svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                    </span>
+                    <span class="nm">devenv</span>
+                    <span class="pp">~/Repos/devenv</span>
+                  </button>
+                  <span class="ct">4</span>
+                  <button type="button" class="radd" data-act="devenv 새 세션" title="워크스페이스에 새 세션">
+                    <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                  </button>
+                </div>
+
+                <div class="wsbody">
+                  <!-- Branch 1: develop -->
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label">
+                        <span class="br">develop</span>
+                        <span class="gs">±2</span>
+                      </span>
+                      <button type="button" class="rnew" data-act="develop 새 세션" title="새 세션">
+                        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                      </button>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs cur hosted-row" data-session="devenv / develop · agy">
+                        <span class="drgrip" title="드래그하여 정렬">
+                          <svg class="i" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg>
+                        </span>
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-1" class="rl">
+                              <span class="hiw">
+                                <span class="hb" data-h="agy"><span class="hbr"></span></span>
+                                <span class="sbn" title="서브에이전트 실행 중">
+                                  <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01"/></svg>
+                                </span>
+                                <span class="hstar"><svg class="i" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+                              </span>
+                              <span class="rid lbl">컴패니언 창 목업</span>
+                            </a>
+                            <a href="#s-1" class="drtail">
+                              <span class="drslot"><span class="when">방금</span></span>
+                            </a>
+                            <div class="dracts">
+                              <button type="button" data-act="이름 변경: 컴패니언 창 목업" title="이름 변경"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>
+                              <button type="button" data-act="ID 복사: agy-728e" title="세션 ID 복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                              <button type="button" class="drstop d-stop-safe" data-act="세션 정지" title="안전 정지"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-1" class="drmsg"><span class="s2"><span class="who">호스트</span>4가지 창 모드 인터랙티브 비교…</span></a>
+                        </div>
+                      </div>
+
+                      <div class="rs hosted-row" data-session="devenv / develop · codex">
+                        <span class="drgrip"><svg class="i" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg></span>
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-2" class="rl">
+                              <span class="hiw">
+                                <span class="hb" data-h="codex"></span>
+                                <span class="qdot" title="질문 대기 중"></span>
+                              </span>
+                              <span class="rid lbl">wsflow-0.54 릴리즈 검토</span>
+                            </a>
+                            <a href="#s-2" class="drtail"><span class="drslot"><span class="when">4분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="이름 변경: wsflow-0.54 릴리즈" title="이름 변경"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>
+                              <button type="button" data-act="ID 복사: codex-41a9" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <div class="drmeta">
+                            <button type="button" class="kidtog" data-act="하위 에이전트 접기/펼치기">
+                              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m6 9 6 6 6-6"/></svg>
+                              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                              <span>1</span>
+                            </button>
+                            <a href="#s-2" class="drmsg"><span class="s2">review-watermark 프론티어 확인 완료</span></a>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="rkids">
+                        <div class="rs" data-session="devenv / reviewer · claude">
+                          <div class="drbody">
+                            <div class="s1">
+                              <a href="#s-2a" class="rl">
+                                <span class="hiw"><span class="hb sm" data-h="claude"></span></span>
+                                <span class="rid lbl">code-review-correctness</span>
+                              </a>
+                              <a href="#s-2a" class="drtail"><span class="drslot"><span class="when">6분</span></span></a>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Branch 2: feat/companion-window -->
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label">
+                        <span class="br">feat/companion-window</span>
+                      </span>
+                      <button type="button" class="rnew" data-act="feat/companion-window 새 세션" title="새 세션">
+                        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                      </button>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs attn" data-session="devenv / feat/companion-window · claude">
+                        <span class="drgrip"><svg class="i" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg></span>
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-3" class="rl">
+                              <span class="hiw"><span class="hb" data-h="claude"></span></span>
+                              <span class="rid lbl">VRM 조명 동기화</span>
+                            </a>
+                            <a href="#s-3" class="drtail"><span class="drslot"><span class="when">12분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="이름 변경: VRM 조명 동기화" title="이름 변경"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>
+                              <button type="button" data-act="ID 복사: cl-9921" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-3" class="drmsg"><span class="s2">사용자 응답 대기 중 · 라운드 카드 적용</span></a>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Workspace 2: libhbs -->
+              <section class="rws" data-ws="libhbs">
+                <div class="wsbar" data-ws-toggle="libhbs" title="D:\Workspace\Repos\libhbs">
+                  <button type="button" class="wstog" aria-expanded="true">
+                    <span class="wsi"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
+                    <span class="nm">libhbs</span>
+                    <span class="pp">~/Repos/libhbs</span>
+                  </button>
+                  <span class="ct">3</span>
+                  <button type="button" class="radd" data-act="libhbs 새 세션" title="새 세션"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
+                <div class="wsbody">
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label"><span class="br">main</span></span>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs" data-session="libhbs / main · werk">
+                        <span class="drgrip"><svg class="i" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg></span>
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-4" class="rl">
+                              <span class="hiw"><span class="hb" data-h="werk"><span class="hbr"></span></span></span>
+                              <span class="rid lbl">AVX2 상관 필터 최적화</span>
+                            </a>
+                            <a href="#s-4" class="drtail"><span class="drslot"><span class="when">2분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="이름 변경: AVX2 상관 필터" title="이름 변경"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>
+                              <button type="button" data-act="ID 복사: wk-301f" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-4" class="drmsg"><span class="s2">벤치마크 14.2ms -> 6.8ms 단축 검증</span></a>
+                        </div>
+                      </div>
+                      <div class="rs stopped" data-session="libhbs / main · pi-rpc (절전)">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-5" class="rl">
+                              <span class="hiw"><span class="hb" data-h="pi-rpc"></span></span>
+                              <span class="rid">hb-ringbuf-22</span>
+                              <span class="rstate">절전</span>
+                            </a>
+                            <a href="#s-5" class="drtail"><span class="drslot"><span class="when">1시간</span></span></a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label"><span class="br">chore/simd-fft</span><span class="gs">+1</span></span>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs" data-session="libhbs / chore/simd-fft · codex">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-6" class="rl">
+                              <span class="hiw"><span class="hb" data-h="codex"></span></span>
+                              <span class="rid lbl">윈도우 함수 정밀도 테스트</span>
+                            </a>
+                            <a href="#s-6" class="drtail"><span class="drslot"><span class="when">29분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="ID 복사: co-778c" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-6" class="drmsg"><span class="s2">허용 오차 1e-6 이내 전 구간 통과</span></a>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Workspace 3: Autolabel_TGV -->
+              <section class="rws" data-ws="tgv">
+                <div class="wsbar" data-ws-toggle="tgv" title="D:\Workspace\Repos\Autolabel_TGV">
+                  <button type="button" class="wstog" aria-expanded="true">
+                    <span class="wsi"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
+                    <span class="nm">Autolabel_TGV</span>
+                    <span class="pp">~/Repos/Autolabel_TGV</span>
+                  </button>
+                  <span class="ct">3</span>
+                  <button type="button" class="radd" data-act="Autolabel_TGV 새 세션" title="새 세션"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
+                <div class="wsbody">
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label"><span class="br">master</span><span class="gs">±5</span></span>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs" data-session="Autolabel_TGV / master · agy">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-7" class="rl">
+                              <span class="hiw">
+                                <span class="hb" data-h="agy"></span>
+                                <span class="hstar"><svg class="i" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+                              </span>
+                              <span class="rid lbl">트랙 키프레임 보간기</span>
+                            </a>
+                            <a href="#s-7" class="drtail"><span class="drslot"><span class="when">18분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="이름 변경: 트랙 키프레임 보간기" title="이름 변경"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>
+                              <button type="button" data-act="ID 복사: ag-8801" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-7" class="drmsg"><span class="s2">BBox IOU 드리프트 0.8px 미만 유지</span></a>
+                        </div>
+                      </div>
+                      <div class="rs" data-session="Autolabel_TGV / master · claude">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-8" class="rl">
+                              <span class="hiw"><span class="hb" data-h="claude"></span></span>
+                              <span class="rid lbl">YOLO-Pose 추론 배치</span>
+                            </a>
+                            <a href="#s-8" class="drtail"><span class="drslot"><span class="when">43분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="ID 복사: cl-1102" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-8" class="drmsg"><span class="s2">VRAM 피크 6.1GB · FP16 안정화</span></a>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label"><span class="br">exp/v2-pipeline</span></span>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs stopped" data-session="Autolabel_TGV / exp/v2-pipeline · openrouter">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-9" class="rl">
+                              <span class="hiw"><span class="hb" data-h="openrouter"></span></span>
+                              <span class="rid">dataset-qc-sweep</span>
+                              <span class="rstate">절전</span>
+                            </a>
+                            <a href="#s-9" class="drtail"><span class="drslot"><span class="when">3시간</span></span></a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Workspace 4: devops -->
+              <section class="rws" data-ws="devops">
+                <div class="wsbar" data-ws-toggle="devops" title="D:\Workspace\Repos\devops">
+                  <button type="button" class="wstog" aria-expanded="true">
+                    <span class="wsi"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
+                    <span class="nm">devops</span>
+                    <span class="pp">~/Repos/devops</span>
+                  </button>
+                  <span class="ct">2</span>
+                  <button type="button" class="radd" data-act="devops 새 세션" title="새 세션"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
+                <div class="wsbody">
+                  <div class="rwt">
+                    <div class="wthd">
+                      <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                      <span class="wt-label"><span class="br">main</span><span class="gs">clean</span></span>
+                    </div>
+                    <div class="rsessions">
+                      <div class="rs" data-session="devops / main · werk">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-10" class="rl">
+                              <span class="hiw"><span class="hb" data-h="werk"></span></span>
+                              <span class="rid lbl">w5090 병렬 러너 슬롯</span>
+                            </a>
+                            <a href="#s-10" class="drtail"><span class="drslot"><span class="when">51분</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="ID 복사: wk-5090" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-10" class="drmsg"><span class="s2">sys_lock.sh 원격 동기화 헬스체크 OK</span></a>
+                        </div>
+                      </div>
+                      <div class="rs" data-session="devops / infra/runner · codex">
+                        <div class="drbody">
+                          <div class="s1">
+                            <a href="#s-11" class="rl">
+                              <span class="hiw"><span class="hb" data-h="codex"></span></span>
+                              <span class="rid lbl">Tailscale ACL 점검</span>
+                            </a>
+                            <a href="#s-11" class="drtail"><span class="drslot"><span class="when">2시간</span></span></a>
+                            <div class="dracts">
+                              <button type="button" data-act="ID 복사: co-1940" title="복사"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                            </div>
+                          </div>
+                          <a href="#s-11" class="drmsg"><span class="s2">호스트 라우트 3개 정상 검증됨</span></a>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Unregistered Workspaces (.rws-unreg) -->
+              <details class="rws-unreg" id="rws-unreg">
+                <summary class="unreg-sum">
+                  <svg class="i unreg-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                  <span class="unreg-dot"></span>
+                  <span class="unreg-lbl">미등록 워크스페이스</span>
+                  <span class="unreg-count">3</span>
+                </summary>
+                <div class="unreg-body">
+                  <div class="unreg-row">
+                    <span class="tgs">
+                      <button type="button" class="tg ap" data-act="승인: scratch-eval" title="워크스페이스 등록">✓</button>
+                      <button type="button" class="tg rj" data-act="거부: scratch-eval" title="숨기기">✕</button>
+                    </span>
+                    <div class="unreg-info">
+                      <div class="unreg-name">scratch-eval</div>
+                      <div class="unreg-parent">D:\Workspace\Playground</div>
+                    </div>
+                    <span class="unreg-scount">2</span>
+                  </div>
+                  <div class="unreg-row">
+                    <span class="tgs">
+                      <button type="button" class="tg ap" data-act="승인: vrm-rig-tools" title="워크스페이스 등록">✓</button>
+                      <button type="button" class="tg rj" data-act="거부: vrm-rig-tools" title="숨기기">✕</button>
+                    </span>
+                    <div class="unreg-info">
+                      <div class="unreg-name">vrm-rig-tools</div>
+                      <div class="unreg-parent">D:\Workspace\Repos</div>
+                    </div>
+                    <span class="unreg-scount">1</span>
+                  </div>
+                  <div class="unreg-row">
+                    <span class="tgs">
+                      <button type="button" class="tg ap" data-act="승인: shader-lab" title="워크스페이스 등록">✓</button>
+                      <button type="button" class="tg rj" data-act="거부: shader-lab" title="숨기기">✕</button>
+                    </span>
+                    <div class="unreg-info">
+                      <div class="unreg-name">shader-lab</div>
+                      <div class="unreg-parent">D:\Workspace\Lab</div>
+                    </div>
+                    <span class="unreg-scount">1</span>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Mode 1 inline bottom-docked scenic window -->
+              <div class="rail-companion-window" id="mode1-window" aria-hidden="true">
+                <canvas class="scenic-canvas" id="mode1-canvas"></canvas>
+              </div>
+            </div>
+
+            <!-- Front Layer (z: 30): Companion Character + Laptop seated flush on bottom footer -->
+            <div class="companion-fg" id="companion-fg" aria-hidden="true">
+              <div class="companion-silhouette">
+                <svg class="companion-svg" viewBox="0 0 220 230" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <defs>
+                    <linearGradient id="hairGrad" x1="110" y1="22" x2="110" y2="128" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#303854"/>
+                      <stop offset="55%" stop-color="#22283d"/>
+                      <stop offset="100%" stop-color="#171b2b"/>
+                    </linearGradient>
+                    <linearGradient id="hoodieGrad" x1="110" y1="108" x2="110" y2="215" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#3e4b6e"/>
+                      <stop offset="100%" stop-color="#283149"/>
+                    </linearGradient>
+                    <linearGradient id="skinGrad" x1="110" y1="45" x2="110" y2="108" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#fde4d6"/>
+                      <stop offset="100%" stop-color="#f2c4b0"/>
+                    </linearGradient>
+                    <linearGradient id="laptopShell" x1="64" y1="158" x2="156" y2="218" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#485063"/>
+                      <stop offset="100%" stop-color="#242933"/>
+                    </linearGradient>
+                    <linearGradient id="screenGlow" x1="110" y1="154" x2="110" y2="214" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#8bb1ff" stop-opacity="0.45"/>
+                      <stop offset="100%" stop-color="#7aa2ff" stop-opacity="0.06"/>
+                    </linearGradient>
+                  </defs>
+
+                  <ellipse cx="110" cy="176" rx="64" ry="38" fill="url(#screenGlow)"/>
+                  <path d="M70 72 C64 94, 62 124, 69 144 C78 148, 88 140, 88 122 L132 122 C132 140, 142 148, 151 144 C158 124, 156 94, 150 72 C145 40, 130 28, 110 28 C90 28, 75 40, 70 72 Z" fill="#181c2c"/>
+                  <path d="M62 192 C63 148, 76 122, 92 115 L128 115 C144 122, 157 148, 158 192 L152 214 L68 214 Z" fill="url(#hoodieGrad)"/>
+                  <path d="M89 116 C96 126, 124 126, 131 116 C126 112, 94 112, 89 116 Z" fill="#1b2030"/>
+                  <path d="M96 116 L110 132 L124 116" stroke="#7aa2ff" stroke-opacity="0.4" stroke-width="1.6" stroke-linecap="round"/>
+
+                  <rect x="102" y="99" width="16" height="19" rx="7" fill="#eab9a4"/>
+                  <ellipse cx="110" cy="103" rx="10" ry="5" fill="#d8a28d" opacity="0.55"/>
+
+                  <path d="M81 69 C81 48, 94 37, 110 37 C126 37, 139 48, 139 69 C139 90, 126 105, 110 105 C94 105, 81 90, 81 69 Z" fill="url(#skinGrad)"/>
+                  <ellipse cx="92" cy="83" rx="6" ry="3" fill="#f08f8d" opacity="0.32"/>
+                  <ellipse cx="128" cy="83" rx="6" ry="3" fill="#f08f8d" opacity="0.32"/>
+
+                  <g class="companion-eyes">
+                    <ellipse cx="97" cy="75" rx="4.2" ry="5.1" fill="#23283d"/>
+                    <ellipse cx="123" cy="75" rx="4.2" ry="5.1" fill="#23283d"/>
+                    <circle cx="95.7" cy="73.2" r="1.5" fill="#ffffff"/>
+                    <circle cx="121.7" cy="73.2" r="1.5" fill="#ffffff"/>
+                    <circle cx="98.3" cy="77.2" r="0.8" fill="#8fb3ff"/>
+                    <circle cx="124.3" cy="77.2" r="0.8" fill="#8fb3ff"/>
+                    <path d="M91.5 72 C94 69.5, 99.5 69.5, 102 72" stroke="#1b1f30" stroke-width="1.7" stroke-linecap="round"/>
+                    <path d="M118 72 C120.5 69.5, 126 69.5, 128.5 72" stroke="#1b1f30" stroke-width="1.7" stroke-linecap="round"/>
+                  </g>
+
+                  <path d="M105.5 89.5 Q110 92.8 114.5 89.5" stroke="#a6685e" stroke-width="1.5" stroke-linecap="round"/>
+
+                  <path d="M74 68 C74 41, 90 25, 110 25 C130 25, 146 41, 146 68 C146 77, 143 85, 140 90 C138 72, 134 57, 127 52 C123 61, 117 65, 112 66 C113 57, 110 50, 106 47 C101 57, 94 63, 86 64 C83 73, 80 82, 79 90 C76 84, 74 76, 74 68 Z" fill="url(#hairGrad)"/>
+                  <path d="M87 43 C96 34, 117 32, 131 41" stroke="#6478b3" stroke-opacity="0.38" stroke-width="2" stroke-linecap="round"/>
+
+                  <path d="M73 68 C73 41, 89 24, 110 24 C131 24, 147 41, 147 68" stroke="#4f5870" stroke-width="4" stroke-linecap="round"/>
+                  <rect x="68" y="61" width="9" height="22" rx="4.5" fill="#2c3344" stroke="#6c7894" stroke-width="1"/>
+                  <rect x="143" y="61" width="9" height="22" rx="4.5" fill="#2c3344" stroke="#6c7894" stroke-width="1"/>
+                  <circle cx="72.5" cy="72" r="2.2" fill="#7aa2ff"/>
+                  <circle cx="147.5" cy="72" r="2.2" fill="#7aa2ff"/>
+
+                  <path d="M68 142 C58 164, 59 188, 72 200 L86 196 C78 182, 78 166, 84 148 Z" fill="#323d5c"/>
+                  <path d="M152 142 C162 164, 161 188, 148 200 L134 196 C142 182, 142 166, 136 148 Z" fill="#323d5c"/>
+                  <circle cx="75" cy="199" r="5.5" fill="#f3c9b5"/>
+                  <circle cx="145" cy="199" r="5.5" fill="#f3c9b5"/>
+
+                  <path d="M63 161 C63 157, 66 155, 70 155 L150 155 C154 155, 157 157, 157 161 L153 216 L67 216 Z" fill="url(#laptopShell)"/>
+                  <path d="M68 156 L152 156" stroke="#7b86a3" stroke-opacity="0.4" stroke-width="1"/>
+                  <polygon points="110,175 117,183 110,191 103,183" fill="#7aa2ff" opacity="0.88"/>
+                  <circle cx="110" cy="183" r="10" stroke="#7aa2ff" stroke-opacity="0.28" stroke-width="1"/>
+
+                  <path d="M40 218 L180 218 L186 229 L34 229 Z" fill="#1b1e26"/>
+                  <rect x="34" y="227" width="152" height="3" rx="1.5" fill="#0f1116"/>
+                  <rect x="65" y="216" width="90" height="4" rx="2" fill="#353c4c"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Top-edge drag splitter (.ws-companion-resize, hidden in Mode 4) -->
+            <div class="ws-companion-resize" id="resize-handle" role="separator" aria-orientation="horizontal" aria-label="컴패니언 창 높이 조절 (184~480px)" tabindex="0">
+              <span class="resize-pill-readout" id="resize-pill">320px</span>
+            </div>
+          </div>
+
+          <!-- Rail Footer Bar -->
+          <footer class="rfoot" id="rail-footer">
+            <button type="button" class="fbtn" data-act="홈 이동">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              <span>홈</span>
+            </button>
+            <button type="button" class="fbtn" data-act="메모 열기 (2건)">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg>
+              <span>메모</span>
+              <span class="fbadge">2</span>
+            </button>
+            <button type="button" class="fbtn" data-act="Werkschaft 설정">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Werkschaft 설정</span>
+            </button>
+            <button type="button" class="fbtn" data-act="UI 설정">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              <span>UI 설정</span>
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Right Control Panel: Compact Dark Workbench Controls -->
+    <aside class="wb-panel" aria-label="창 모드 제어 패널">
+      <div class="panel-header">
+        <h1>컴패니언 창 4모드 비교</h1>
+        <p class="panel-sub">사이드바 목록 스크롤, 상단 경계 드래그, 카드 가독성을 비교해 원하는 창 구조를 선택하세요.</p>
+      </div>
+
+      <!-- 4-Mode Selector -->
+      <div class="ctrl-card">
+        <div class="ctrl-label-row">
+          <span class="ctrl-label">창 배치 모드</span>
+          <span class="ctrl-kbd-hint">단축키 1 · 2 · 3 · 4</span>
+        </div>
+        <div class="mode-list" role="radiogroup" aria-label="창 배치 모드">
+          <button type="button" class="mode-btn" data-mode-pick="1" aria-checked="false">
+            <span class="mode-num">1</span>
+            <span class="mode-copy">
+              <strong>모드 1 · 하단 고정 (현행)</strong>
+              <small>목록 최하단에 붙어 위로 스크롤하면 풍경 창이 아래로 사라지고 캐릭터만 남음</small>
+            </span>
+          </button>
+          <button type="button" class="mode-btn is-active" data-mode-pick="2" aria-checked="true">
+            <span class="mode-num">2</span>
+            <span class="mode-copy">
+              <strong>모드 2 · 배경 우선 (캐릭터 &gt; 배경 &gt; 레일)</strong>
+              <small>하단 풍경(z:20)이 레일(z:10) 위로 올라와 상단 페이드 경계 아래로 목록이 부드럽게 사라짐</small>
+            </span>
+          </button>
+          <button type="button" class="mode-btn" data-mode-pick="3" aria-checked="false">
+            <span class="mode-num">3</span>
+            <span class="mode-copy">
+              <strong>모드 3 · 메뉴 우선 (하단 창)</strong>
+              <small>반투명 라운드 카드 레일(z:20)이 상단 페이드 하단 풍경(z:0) 위로 떠서 항상 선명히 읽힘</small>
+            </span>
+          </button>
+          <button type="button" class="mode-btn" data-mode-pick="4" aria-checked="false">
+            <span class="mode-num">4</span>
+            <span class="mode-copy">
+              <strong>모드 4 · 메뉴 우선 (전체 배경)</strong>
+              <small>레일 전체 높이에 풍경(z:0)을 깔고 대칭 여백의 반투명 라운드 카드 레일(z:20)을 올림</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Mode 2 Contextual Control: Top Fade Height -->
+        <div class="sub-panel" id="panel-mode2">
+          <div class="sub-panel-head">
+            <span class="sub-panel-title">모드 2 · 전경 풍경 페이드 조정</span>
+            <button type="button" class="mini-reset" id="reset-m2-btn" title="기본값 72px로 복원">↺ 초기화</button>
+          </div>
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">상단 페이드 높이 (<code>--fade-h</code>)</span>
+              <span class="val-pill" id="m2-fade-val">72px</span>
+            </div>
+            <input type="range" id="m2-fade-slider" min="24" max="140" step="1" value="72">
+          </div>
+          <p class="sub-hint">풍경 창이 레일 위를 덮되 <code>pointer-events: none</code>이므로 창 위에서도 휠 스크롤이 되며, 하단 스페이서 덕분에 맨 아래로 내리면 <code>미등록 워크스페이스</code>까지 온전히 클릭할 수 있습니다.</p>
+        </div>
+
+        <!-- Mode 3 & Mode 4 Shared Frosted Card Tuning Panel -->
+        <div class="sub-panel" id="panel-frosted" hidden>
+          <div class="sub-panel-head">
+            <span class="sub-panel-title" id="frosted-title">모드 3/4 · 반투명 라운드 카드 조정</span>
+            <button type="button" class="mini-reset" id="reset-frosted-btn" title="기본 프리셋으로 초기화">↺ 프리셋 초기화</button>
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">카드 불투명도</span>
+              <span class="val-pill" id="alpha-val">72%</span>
+            </div>
+            <input type="range" id="alpha-slider" min="30" max="95" step="1" value="72">
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">백드롭 블러 (Backdrop Blur)</span>
+            </div>
+            <div class="seg-group seg-4" role="group" aria-label="백드롭 블러">
+              <button type="button" class="seg-btn" data-blur-pick="0">0px</button>
+              <button type="button" class="seg-btn" data-blur-pick="4">4px</button>
+              <button type="button" class="seg-btn is-active" data-blur-pick="8">8px</button>
+              <button type="button" class="seg-btn" data-blur-pick="12">12px</button>
+            </div>
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">배경 스크림 (어둠 보정)</span>
+              <span class="val-pill" id="scrim-val">18%</span>
+            </div>
+            <input type="range" id="scrim-slider" min="0" max="50" step="1" value="18">
+          </div>
+
+          <div class="slider-row" id="m3-fade-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">하단 창 상단 페이드 높이</span>
+              <span class="val-pill" id="m3-fade-val">64px</span>
+            </div>
+            <input type="range" id="m3-fade-slider" min="24" max="140" step="1" value="64">
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">카드 라운딩 (<code>--card-radius</code>)</span>
+              <span class="val-pill" id="radius-val">10px</span>
+            </div>
+            <input type="range" id="radius-slider" min="0" max="16" step="1" value="10">
+          </div>
+
+          <div class="slider-row">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">좌우 대칭 여백 (<code>--gutter</code>)</span>
+              <span class="val-pill" id="gutter-val">8px</span>
+            </div>
+            <input type="range" id="gutter-slider" min="4" max="12" step="1" value="8">
+          </div>
+        </div>
+      </div>
+
+      <!-- Shared Window & Camera Controls -->
+      <div class="ctrl-card">
+        <div class="slider-row" id="slot-height-row">
+          <div class="ctrl-label-row">
+            <span class="ctrl-label">창 높이 (<code>--companion-slot</code>)</span>
+            <div class="inline-actions">
+              <span class="val-pill" id="height-val">320px</span>
+              <button type="button" class="mini-reset" id="reset-height-btn" title="기본값 320px로 복원">↺ 320</button>
+            </div>
+          </div>
+          <input type="range" id="height-slider" min="184" max="480" step="1" value="320">
+        </div>
+
+        <div class="ctrl-label-row">
+          <span class="ctrl-label">스크롤 고도 매핑</span>
+          <span class="val-pill">전체 스크롤 연동 (distance / maxScroll) 확정</span>
+        </div>
+
+        <div class="quick-scroll-row">
+          <button type="button" class="qbtn" data-scroll-preset="top">맨 위 (고도 1)</button>
+          <button type="button" class="qbtn" data-scroll-preset="mid">중간 (50%)</button>
+          <button type="button" class="qbtn" data-scroll-preset="bottom">맨 아래 (고도 0)</button>
+          <button type="button" class="qbtn accent" id="auto-sweep-btn">스크롤 왕복 ▶</button>
+        </div>
+
+        <div class="telemetry">
+          <div class="tele-bar"><div class="tele-fill" id="tele-fill"></div></div>
+          <div class="tele-grid">
+            <span>scrollTop: <b id="tele-scroll">0px</b></span>
+            <span>distance: <b id="tele-dist">0px</b></span>
+            <span>elevation: <b id="tele-elev">0.00</b></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Layer Stack & Click-through Feedback -->
+      <div class="ctrl-card compact">
+        <div class="ctrl-label-row">
+          <span class="ctrl-label">Z-레이어 구조 &amp; 클릭 테스트</span>
+        </div>
+        <div class="layer-stack" id="layer-stack"></div>
+        <div class="click-log" id="click-log">
+          <span class="click-dot"></span>
+          <span id="click-log-text">세션 행이나 하단 푸터 버튼을 클릭해 상호작용을 확인하세요.</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

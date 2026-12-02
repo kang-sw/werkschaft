@@ -194,7 +194,7 @@ func (p *pageData) panelSnapshot(n ast.Node, src []byte, salt string) (string, s
 }
 
 func (p *pageData) renderPanel(e EntryView) template.HTML {
-	p.hasView, p.viewMermaid = false, false
+	p.hasView, p.viewMermaid, p.viewMath = false, false, false
 	if e.Diff == nil {
 		return p.convertWith(p.panelMarkdown(), e.Text, "entry/"+e.ID, nil)
 	}

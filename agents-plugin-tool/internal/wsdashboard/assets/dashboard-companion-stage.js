@@ -102,7 +102,8 @@
     const grip = doc.createElement("div");
     grip.className = "ws-companion-resize";
     grip.tabIndex = 0;
-    grip.setAttribute("role", "slider");
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-orientation", "horizontal");
     grip.setAttribute("aria-label", wsT("js.companion.resize"));
     grip.setAttribute("aria-valuemin", "152");
     const gear = doc.createElement("button");
@@ -315,6 +316,7 @@
       () => { markVrmActivity(true); schedule(); }, {
         tod: () => S.currentConfig.stageSceneTod || "auto",
         quality: () => S.currentConfig.stageSceneQuality || "balanced",
+        view: () => S.currentConfig.stageSceneView || "",
         setLighting: snapshot => S.rig?.setSceneLighting?.(snapshot)
       });
     function markVrmActivity(fromWindowScroll = false) {
@@ -562,6 +564,15 @@
     }, () => notice("pack_failed"));
 
     controls = C.quickMenu(S.node, S.character, S.menu, options, {
+      getConfig: () => S.currentConfig,
+      async setConfig(key, value) {
+        const response = await fetch("/api/config/set", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: "global", key, value })
+        });
+        if (!response.ok) throw new Error("settings_failed");
+      },
       returnHome: layoutCtrl.returnHome,
       resetSize: layoutCtrl.resetSize,
       mute,
@@ -583,6 +594,7 @@
 
     function apply(next) {
       S.currentConfig = next;
+      if (S.menu && !S.menu.hidden) controls.rebuild();
       stageWindow?.sync();
       requestPack();
     }

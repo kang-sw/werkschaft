@@ -62,15 +62,18 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.FrameCSSFile = add(string(d.CSS)+"\n"+string(d.TrackerCSS), "css")
 	d.FrameXtermFile = add(string(d.XtermCSS), "css")
 	mermaid, _ := json.Marshal(d.MermaidFile)
+	katex, _ := json.Marshal(d.KaTeXFile)
 	// Preserve the former classic scripts' source order and existing wrappers.
 	// The explicit separator also protects a trailing line comment/ASI site.
-	wbBlock := make([]scriptPart, 0, 4+len(a.wbFormParts))
+	wbBlock := make([]scriptPart, 0, 7+len(a.wbFormParts))
 	wbBlock = append(wbBlock, scriptPart{content: "window.wbForm = function () {\n"})
 	wbBlock = append(wbBlock, a.wbFormParts...)
 	wbBlock = append(wbBlock,
 		scriptPart{content: "};\nwindow.wbMermaid = function () {\n"},
 		scriptPart{file: "mermaid-init.js", content: string(d.MermaidInit)},
-		scriptPart{content: "};\nwindow.wbMermaidFile = " + string(mermaid) + ";"},
+		scriptPart{content: "};\nwindow.wbMermaidFile = " + string(mermaid) + ";\nwindow.wbMath = function () {\n"},
+		scriptPart{file: "math-init.js", content: string(d.MathInit)},
+		scriptPart{content: "};\nwindow.wbKatexFile = " + string(katex) + ";"},
 	)
 	groups := [][]scriptPart{
 		{{file: "confirm.js", content: string(d.ConfirmScript)}},
@@ -135,7 +138,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.SettingsI18nFiles = map[string]string{}
 	shared := settingsSharedI18nKeys(string(d.ShellScript), string(d.SettingsScript))
 	for _, lang := range wsi18n.Languages() {
-		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExcept(lang.Code, "js.settings.")), "js")
+		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes)), "js")
 		d.SettingsI18nFiles[lang.Code] = add(string(wsi18n.SubsetScriptKeys(lang.Code, "js.settings.", shared...)), "js")
 	}
 }

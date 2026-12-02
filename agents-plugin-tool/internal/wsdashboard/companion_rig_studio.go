@@ -61,14 +61,15 @@ type companionRigStudioBoot struct {
 }
 
 type companionRigStudioPageData struct {
-	Lang     string
-	Theme    string
-	Nonce    string
-	Title    string
-	CSS      template.CSS
-	BootJSON template.JS
-	I18nJS   template.JS
-	StudioJS template.JS
+	Lang         string
+	Theme        string
+	Nonce        string
+	Title        string
+	TitlebarLogo template.HTML
+	CSS          template.CSS
+	BootJSON     template.JS
+	I18nJS       template.JS
+	StudioJS     template.JS
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {
@@ -159,15 +160,17 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 		return "", "", fmt.Errorf("parse studio template: %w", err)
 	}
 
+	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
 	data := companionRigStudioPageData{
-		Lang:     lang,
-		Theme:    theme,
-		Nonce:    nonce,
-		Title:    wsi18n.T(lang, "js.companion.rig_studio.page_title"),
-		CSS:      template.CSS(cssBytes),
-		BootJSON: template.JS(bootBytes),
-		I18nJS:   wsi18n.SubsetScript(lang, "js.companion.rig_studio."),
-		StudioJS: template.JS(jsBuf.String()),
+		TitlebarLogo: desktopTitlebarLogo(string(logo)),
+		Lang:         lang,
+		Theme:        theme,
+		Nonce:        nonce,
+		Title:        wsi18n.T(lang, "js.companion.rig_studio.page_title"),
+		CSS:          template.CSS(cssBytes),
+		BootJSON:     template.JS(bootBytes),
+		I18nJS:       wsi18n.SubsetScript(lang, "js.companion.rig_studio."),
+		StudioJS:     template.JS(jsBuf.String()),
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {

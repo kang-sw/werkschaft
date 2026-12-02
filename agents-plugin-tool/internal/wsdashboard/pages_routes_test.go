@@ -214,6 +214,28 @@ func TestMermaidAssetIsServedBesideThePages(t *testing.T) {
 	}
 }
 
+func TestKaTeXAssetIsServedBesideThePages(t *testing.T) {
+	f := startPageFixture(t)
+	name, data := wswhiteboard.KaTeXAsset()
+	resp, err := testClient().Get(f.base + "/s/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || len(body) != len(data) || !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("katex asset = %d, %d bytes, cc=%q, xcto=%q", resp.StatusCode, len(body), resp.Header.Get("Cache-Control"), resp.Header.Get("X-Content-Type-Options"))
+	}
+	_, page := get(t, f.base+"/s/livesession?frame=1")
+	if !strings.Contains(frameDependencies(t, page), `window.wbKatexFile = "`+name+`"`) {
+		t.Errorf("session frame does not expose window.wbKatexFile = %q", name)
+	}
+	_, shell := get(t, f.base+"/")
+	if !strings.Contains(shell, `window.wbKatexFile = "/s/`+name+`"`) {
+		t.Errorf("shell page does not expose window.wbKatexFile = \"/s/%s\"", name)
+	}
+}
+
 func TestSessionCompactFrameRoute(t *testing.T) {
 	f := startPageFixture(t)
 	htmlTag := func(doc string) string {

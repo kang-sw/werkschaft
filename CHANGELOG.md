@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Core pipe holders
+
+- Hosted exec, lead, and worker processes share a Go Core holder. Existing
+  Python holders keep draining, and terminal/pi-login launches stay on Python.
+- Same-root downgrade to a daemon predating this cutover has three accepted
+  limitations: Core lead/worker children remain orphaned while conversations
+  relaunch on demand; running Core exec jobs become lost and stay lost after
+  re-upgrade; the old full-quit action cannot stop Core children. Re-upgrade
+  stops and acknowledges Core children no daemon row owns.
+- Exec retains a 2 MiB charged ring with same-stream coalescing up to 64 KiB,
+  preserving the last 1 MiB of output for same-stream runs of at least 1 KiB.
+  Strict per-line alternation between stdout and stderr reduces the retained
+  raw tail because each stream switch needs a separate record; any missing
+  prefix is reported as a gap.
+
 ### Plugin migration
 
 - **wsflow is the only distributed CLI plugin.** The retired `ws` marketplace

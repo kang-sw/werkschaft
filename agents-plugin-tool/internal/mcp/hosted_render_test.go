@@ -49,7 +49,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 			}
 		}
 
-		body, err := RenderLeadPlaybook(os.Environ(), root, render, key, "lead-discuss")
+		body, err := RenderLeadPlaybook(os.Environ(), root, render, key, "lead-workflow-manual")
 		if err != nil {
 			t.Fatalf("%s playbook: %v", harness, err)
 		}

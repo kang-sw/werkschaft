@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 type replacementTestLog struct{ test *testing.T }
@@ -151,6 +152,7 @@ func werkReplacementResponse(item map[string]any) (*http.Response, error) {
 type werkDaemonFixture struct {
 	t                 *testing.T
 	state, home, root string
+	coreExecutable    wsholdergo.ExecutableIdentity
 	config            wsconfig.Options
 	reports           chan wsagent.TurnReport
 	credential        wscred.Source
@@ -168,6 +170,11 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 		credential: fixtureWerkCredential{}, configured: func(string) (bool, error) { return true, nil }}
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", f.home)
+	var err error
+	f.coreExecutable, err = wsholdergo.HashExecutable(buildDashboardTestBin(t, ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.root = initGitFixtureForHookTest(t)
 	f.config = wsconfig.Options{ConfigHome: f.home}
 	resolver := wsconfig.NewResolver(f.config, nil, nil, nil)
@@ -208,12 +215,12 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	t := f.t
 	t.Helper()
 	link := &hostedExecLink{}
-	holders := newDashboardHolders(f.state, io.Discard, link)
+	holders := newDashboardHoldersWithCore(f.state, io.Discard, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
 	keys := mcp.NewAgentKeyStore()
 	backends := wsagent.WithProviderCredentials(wsagent.BuiltinBackendRegistrations(), f.credential, f.configured)
 	r := wsagent.NewRunner(wsagent.Options{
 		Dir: f.state, Config: f.config, Keys: keys, LeadKeys: keys, Log: f.log, Backends: backends, DaemonMCP: agentDaemonMCP,
-		Holders: wsagent.ManagerHost{Manager: holders},
+		Holders: holders,
 		Report:  func(rep wsagent.TurnReport) { f.reports <- rep },
 	})
 	r.ExpectExecJobs()
@@ -225,14 +232,18 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	}
 	t.Cleanup(d.Close)
 	host.live.Store(d)
-	jobs := openHostedExec(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
+	jobs := openHostedExecWithHolders(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
 	if jobs == nil {
 		t.Fatal("hosted exec jobs unavailable")
 	}
 	t.Cleanup(func() {
 		// The fixture owns this isolated holder manager and all its jobs.
-		for _, h := range holders.List().Holders {
-			_ = holders.Stop(h.ID)
+		// The active successor owns both child cleanup and its shared Core.
+		// A predecessor already detached during replacement can only report it.
+		result, release := holders.StopAllFenced()
+		release()
+		if len(result.Remaining) != 0 {
+			t.Logf("fixture holder cleanup: %+v", result.Remaining)
 		}
 		d.Close()
 		_ = jobs.Close()

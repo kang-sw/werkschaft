@@ -30,6 +30,19 @@ var holderBuild struct {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_STARTUP_STALL") != "" {
+		conn, err := net.Dial("tcp4", os.Getenv("HOLDER_STARTUP_STALL"))
+		if err != nil {
+			os.Exit(3)
+		}
+		fmt.Fprintln(conn, os.Getpid())
+		if os.Getenv("HOLDER_STARTUP_STALL_READY") == "closed" {
+			os.Stdout.Close()
+		}
+		// Deliberately ignore control EOF until the launcher kills this image.
+		_, _ = io.Copy(io.Discard, conn)
+		os.Exit(0)
+	}
 	// A private fixture exercises startup cancellation through an actual child
 	// Wait. Normal integration always uses a separately built real ws-mcp.
 	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv("HOLDER_STARTUP_BARRIER") != "" {

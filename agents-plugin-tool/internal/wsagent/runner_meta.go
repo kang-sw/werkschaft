@@ -200,22 +200,23 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}
 	snap := wsdashboard.AgentRecordSnapshot{
-		ReplyID:     rec.ReplyID,
-		WSKey:       rec.WSKey,
-		Profile:     rec.Profile,
-		Backend:     rec.Backend,
-		Root:        rec.Root,
-		Model:       rec.Model,
-		Effort:      rec.Effort,
+		ReplyID:           rec.ReplyID,
+		Label:             rec.Label,
+		WSKey:             rec.WSKey,
+		Profile:           rec.Profile,
+		Backend:           rec.Backend,
+		Root:              rec.Root,
+		Model:             rec.Model,
+		Effort:            rec.Effort,
 		Lead:              rec.Lead,
 		CompanionRole:     rec.CompanionRole,
 		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
 		ConvHistoryAccess: rec.ConvHistoryAccess,
 		ClosedAt:          rec.ClosedAt,
-		HandedOffAt: rec.HandedOffAt,
-		HolderID:    rec.HolderID,
-		HostPID:     rec.HostPID,
-		Tier:        rec.Tier,
+		HandedOffAt:       rec.HandedOffAt,
+		HolderID:          rec.HolderID,
+		HostPID:           rec.HostPID,
+		Tier:              rec.Tier,
 	}
 	if rec.ResolvedDefinition != nil {
 		if raw, err := json.Marshal(rec.ResolvedDefinition); err == nil {

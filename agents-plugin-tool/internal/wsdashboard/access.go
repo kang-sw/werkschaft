@@ -289,6 +289,9 @@ func publicAsset(r *http.Request) bool {
 	if name, _ := wswhiteboard.MermaidAsset(); rest == name {
 		return true
 	}
+	if name, _ := wswhiteboard.KaTeXAsset(); rest == name {
+		return true
+	}
 	_, _, ok = wswhiteboard.FrameAsset(rest)
 	return ok
 }

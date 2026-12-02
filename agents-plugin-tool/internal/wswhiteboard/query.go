@@ -37,7 +37,8 @@ type QueryTopic struct {
 	BodyLen int
 	Body    string
 	// Tickets are the topic's linked ticket stems, in the order written.
-	Tickets []string
+	Tickets       []string
+	RelatedTopics []TopicRelation
 	// State and StateDiagnostic are derived from immutable system history.
 	State           *TopicState      `json:"state,omitempty"`
 	StateDiagnostic *StateDiagnostic `json:"state_diagnostic,omitempty"`
@@ -374,6 +375,9 @@ func topicLine(t QueryTopic, refs ReferenceLookup) string {
 	}
 	if len(t.Tickets) > 0 {
 		parts = append(parts, "tickets: "+strings.Join(t.Tickets, " "))
+	}
+	for _, r := range t.RelatedTopics {
+		parts = append(parts, "related topic: "+r.Topic+" "+r.Role)
 	}
 	name := fmt.Sprintf("%q", plainReferences(t.Label, refs))
 	if t.Stem != "" {

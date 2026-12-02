@@ -132,6 +132,8 @@ type hostedJob struct {
 	// origin is who launched the job (OriginUser, or "" for an agent's); in
 	// memory only, set at admission.
 	origin string
+	// scriptPath is a spilled Bash script; Start restores it from the script directory.
+	scriptPath string
 	// stopIntent: the stop that set stopping was the user's (stop byUser).
 	// The first stop to set stopping decides it; it clears with stopping
 	// when the holder did not go. userStopped commits it where the job
@@ -172,9 +174,10 @@ type hostedJob struct {
 	// saveMu orders their writes and saved is the last one written, so a
 	// snapshot taken before the job's end never lands after it. A dropped
 	// job's saved is the maximum: nothing writes its row again.
-	rev    uint64
-	saveMu sync.Mutex
-	saved  uint64
+	rev     uint64
+	saveMu  sync.Mutex
+	saveErr error
+	saved   uint64
 	// endStored: a terminal row of j is in the store (under saveMu). Until
 	// then j's exit copy stays, and exitCopyOwed records that its removal
 	// waits for that store write (or the row's delete, which removes it).
@@ -305,6 +308,7 @@ func (h *Hosted) logf(format string, args ...any) {
 // completion notices. Run it after the sessions' side has started, since a
 // notice for a conversation that side does not know yet is dropped.
 func (h *Hosted) Start() {
+	h.sweepScripts()
 	h.opts.Holders.Scan()
 	listing := h.opts.Holders.List()
 	// An incomplete listing may omit a holder that still runs: a job whose
@@ -454,9 +458,15 @@ func (h *Hosted) sweepExitCopies() {
 // exit copy kept. Without a readable copy the job is lost only when
 // allowLost; otherwise it stays running and endFromExitCopy reports false.
 func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
-	path := h.exitCopyPath(j.row.ID)
+	h.mu.Lock()
+	coreHolder := strings.HasPrefix(j.row.HolderID, "gc-")
+	h.mu.Unlock()
 	var exit wsholder.Exit
-	raw, err := os.ReadFile(path)
+	var raw []byte
+	err := error(os.ErrNotExist)
+	if !coreHolder {
+		raw, err = os.ReadFile(h.exitCopyPath(j.row.ID))
+	}
 	if err == nil {
 		err = json.Unmarshal(raw, &exit)
 	}
@@ -523,7 +533,7 @@ func (h *Hosted) HolderGone(desc wsholder.Descriptor, exit wsholder.Exit) {
 		h.endFromExit(j, exit)
 	case j != nil:
 		h.dropExitCopy(j)
-	case !pending:
+	case !pending && !strings.HasPrefix(desc.ID, "gc-"):
 		// The job's row delete succeeded (or no job row ever named it).
 		h.removeExitCopy(execID)
 	}
@@ -636,7 +646,9 @@ func (h *Hosted) stopHolder(id string) {
 // attempt failed.
 func (h *Hosted) retireHolder(j *hostedJob, holder string) error {
 	retired := func() {
-		h.removeExitCopy(j.row.ID)
+		if !strings.HasPrefix(holder, "gc-") {
+			h.removeExitCopy(j.row.ID)
+		}
 		h.mu.Lock()
 		j.holderPinned = false
 		h.mu.Unlock()
@@ -713,6 +725,10 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	if j.scriptPath != "" {
+		_ = os.Remove(j.scriptPath)
+		j.scriptPath = ""
+	}
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).
@@ -767,13 +783,15 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
 	defer j.saveMu.Unlock()
 	if rev <= j.saved {
-		return nil
+		return j.saveErr
 	}
 	j.saved = rev
 	if err := h.opts.Store.Put(row); err != nil {
+		j.saveErr = err
 		h.logf("store job %s: %v", row.ID, err)
 		return err
 	}
+	j.saveErr = nil
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if j.exitCopyOwed {
@@ -790,6 +808,9 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 // the next stored terminal row (save) or the row's delete (forget) removes
 // it.
 func (h *Hosted) dropExitCopy(j *hostedJob) {
+	if strings.HasPrefix(j.row.HolderID, "gc-") {
+		return
+	}
 	j.saveMu.Lock()
 	defer j.saveMu.Unlock()
 	if j.endStored {

@@ -330,7 +330,7 @@ function syncSpinnerPhases(){}
 function setFrameHeights(n,h){check("captured heights",h,"heights");log.push("heights:"+n.name);}
 function mountFrames(n){log.push("frames:"+n.name);}
 function writeAnswers(n,a){check("captured answers",a,"answers");log.push("answers:"+n.name);}
-function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function syncChips(){} function applySent(){}
+function indexFrames(){} function bindCapsuleNotes(){} function mermaid(){} function math(){} function syncChips(){} function applySent(){}
 function boardRecordPending(){log.push("pending");}
 function boardPendingBadge(){} function boardHoldIndicators(){}
 function treeInputFull(html){log.push("tree-full");return {html:html};}

@@ -54,10 +54,12 @@ func (d *Daemon) serveLoginGateState(w http.ResponseWriter, r *http.Request, inv
 		CSS               template.CSS
 		Script            template.JS
 		Logo              template.HTML
+		TitlebarLogo      template.HTML
 	}{Lang: lang, Theme: requestTheme(r), Next: path, Invalid: invalid,
 		Clipboard: localViewer(r) && d.clipboardAvailable(), RateLimited: rateLimited,
 		CSS: template.CSS(get("css")), Script: template.JS(get("js"))}
 	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
+	data.TitlebarLogo = desktopTitlebarLogo(string(logo))
 	_, logoBody, _ := strings.Cut(string(logo), ">")
 	logoBody = strings.TrimSuffix(strings.TrimSpace(logoBody), "</svg>")
 	logoBody = strings.Replace(logoBody, `stroke="#1E2235"`, `stroke="currentColor"`, 1)

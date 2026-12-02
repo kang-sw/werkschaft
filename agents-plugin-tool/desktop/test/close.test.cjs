@@ -269,3 +269,27 @@ test('the updater\'s draft hooks ask the page or every window and release on ref
   assert.equal(await unpinned.run(unpinned.exit.draftReady({ requester: 'menu' })), true);
   assert.equal(await unpinned.run(unpinned.exit.draftReady({ requester: 'page' })), false);
 });
+
+
+test('Close and Full quit dialogs receive the native BrowserWindow and complete options', async () => {
+  for (const scenario of [
+    { kind: EXIT.CLOSE, ready: -1, pin: PIN, message: CLOSE_MESSAGE, buttons: ['Stay', 'Close'] },
+    { kind: EXIT.FULL_QUIT, ready: 1, pin: null, message: NOT_CONNECTED, buttons: ['OK'] },
+    { kind: EXIT.FULL_QUIT, ready: -1, pin: PIN, message: fullQuitQuestion(2, false), buttons: ['Cancel', 'Stop and Quit'] },
+  ]) {
+    const window = dashboard(scenario.ready);
+    const calls = [];
+    const c = controller({ windows: [window], pin: scenario.pin, runtime: { runningSessions: async () => 2 },
+      dialog: { async showMessageBox(...args) { calls.push(args); return { response: 0 }; } },
+    });
+    assert.equal(await c.run(c.exit.exit(scenario.kind)), false);
+    assert.equal(calls.length, 1);
+    const [parent, options] = calls[0];
+    assert.equal(parent, window);
+    assert.ok(parent instanceof FakeWindow);
+    assert.ok(options.title.length > 0);
+    assert.equal(options.message, scenario.message);
+    assert.deepEqual(options.buttons, scenario.buttons);
+    assert.equal(options.defaultId, 0);
+  }
+});

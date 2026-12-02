@@ -247,8 +247,13 @@
   function sizeSheetFrames(n, maximized) {
     n.querySelectorAll("iframe.doc-frame").forEach(function (f) {
       var key = f.getAttribute("data-doc-key");
-      if (key && f.contentWindow && typeof f.contentWindow.postMessage === "function") f.contentWindow.postMessage({ wbDoc: "size", docKey: key, maximized: maximized }, "*");
+      f.wbLastVpTop = maximized ? null : undefined;
+      if (key && f.contentWindow && typeof f.contentWindow.postMessage === "function") {
+        f.contentWindow.postMessage({ wbDoc: "size", docKey: key, maximized: maximized }, "*");
+        f.contentWindow.postMessage({ wbDoc: "viewport", docKey: key, top: maximized ? null : 0 }, "*");
+      }
     });
+    if (!maximized && window.wbSyncFrameViewports) window.wbSyncFrameViewports();
   }
   function shrinkNode(t) {
     t.el.style.removeProperty("--sheet-inset");

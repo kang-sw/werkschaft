@@ -348,7 +348,6 @@
       // authored spring gravity, without a visible bob or rebound.
       const kick = C.clamp(velocity * 0.04 + acceleration * 0.05, -0.06, 0.06);
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
-      const previousBounce = S.scrollBounceY;
       setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
       if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
@@ -376,18 +375,10 @@
         exprCtrl.applyEyeSmile();
         if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
-      const bounce = C.clamp(-velocity * 0.002 - acceleration * 0.0025, -0.003, 0.003);
-      setScrollBounce(bounce);
-      if (bounce !== previousBounce) vp.invalidateBounds();
-      if (bounce) S.coLead?.offsetHeldPhone?.(bounce);
-      try {
-        const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
-        vp.renderFrame(R, bounds);
-        if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
-        vp.syncCharBoundsAfterRender(primaryBounds);
-      } finally {
-        if (bounce) S.coLead?.offsetHeldPhone?.(-bounce);
-      }
+      const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
+      vp.renderFrame(R, bounds);
+      if (!S.container?.ownerDocument?.documentElement?.hasAttribute?.("data-companion-resizing")) avatar.maybeCalibrateHeadroom(R, bounds);
+      vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
       vp.renderDizzyFxOverlay(coState);
       framesRendered++;

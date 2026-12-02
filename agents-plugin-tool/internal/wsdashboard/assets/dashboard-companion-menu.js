@@ -1,15 +1,15 @@
 (function (C) {
   "use strict";
 
-  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers }) {
+  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers, getConfig, setConfig }) {
     const doc = document, signal = options.signal;
     const triggers = [hit].concat(Array.isArray(extraTriggers) ? extraTriggers.filter(Boolean) : []);
-    let width = 0, height = 0, activeTrigger = hit;
+    let width = 0, height = 0, activeTrigger = hit, pendingFocusKey = "";
     function canWrite() { return doc.documentElement.hasAttribute("data-sysopen"); }
     function measure() { width = menu.offsetWidth; height = menu.offsetHeight; }
     // The trigger's aria-expanded belongs to the messenger dialog the body
     // toggles; this context menu never writes it.
-    function close() { menu.hidden = true; }
+    function close() { pendingFocusKey = ""; menu.hidden = true; }
     function openMenu(event) {
       event.preventDefault();
       activeTrigger = event.currentTarget || hit;
@@ -40,7 +40,10 @@
       }
     }
 
-    function rebuild() {
+    function rebuild(restoreKey) {
+      const active = doc.activeElement;
+      const focusKey = restoreKey || pendingFocusKey || (active && menu.contains(active) && active.dataset?.configKey) || "";
+      const selects = Object.create(null);
       menu.replaceChildren();
       function action(key, callback) {
         const button = doc.createElement("button");
@@ -49,12 +52,62 @@
         button.addEventListener("click", callback);
         menu.append(button);
       }
+      const registry = window.WsCompanionScenes;
+      if (canWrite() && registry && getConfig && setConfig) {
+        const cfg = getConfig() || {}, scene = cfg.stageScene || "off";
+        function selector(key, choices, selected) {
+          const label = doc.createElement("label"), select = doc.createElement("select");
+          select.dataset.configKey = key;
+          selects[key] = select;
+          label.textContent = wsT(key === "dashboard.companion_stage_scene"
+            ? "js.settings.key.dashboard.companion_stage_scene.label"
+            : "js.settings.key.dashboard.companion_stage_scene_view.label");
+          for (const view of choices) {
+            const option = doc.createElement("option");
+            option.value = view.id;
+            option.textContent = wsT(view.labelKey);
+            option.selected = view.id === selected;
+            select.append(option);
+          }
+          select.value = selected;
+          select.addEventListener("change", async () => {
+            if (!canWrite()) { rebuild(); return; }
+            const hadFocus = doc.activeElement === select;
+            if (hadFocus) pendingFocusKey = key;
+            select.disabled = true;
+            let ok = false;
+            try { await setConfig(key, select.value); ok = true; }
+            catch (_) {
+              if (window.WsToast) window.WsToast.show(wsT("js.companion.settings_failed"), { kind: "error" });
+              else notice?.("settings_failed");
+            }
+            if (signal.aborted) return;
+            pendingFocusKey = "";
+            if (!ok) { rebuild(hadFocus ? key : ""); return; }
+            if (menu.contains(select)) {
+              select.disabled = false;
+              if (hadFocus && !menu.hidden) select.focus({ preventScroll: true });
+            }
+          });
+          label.append(select);
+          menu.append(label);
+        }
+        selector("dashboard.companion_stage_scene", registry.SCENES.map(id => ({ id, labelKey: registry.SCENE_LABELS[id] })), scene);
+        const views = registry.viewsFor(scene);
+        if (views.length > 1) selector("dashboard.companion_stage_scene_view", views, registry.resolveView(scene, cfg.stageSceneView).id);
+      }
       action("js.companion.return_home", returnHome);
       action("js.companion.reset_size", resetSize);
       action("js.companion.hide", mute);
       if (openSettings) action("js.companion.settings", () => { close(); openSettings(hit); });
       if (canWrite()) action("js.companion.reload", reload);
-      if (!menu.hidden) measure();
+      if (!menu.hidden) {
+        measure();
+        if (focusKey) {
+          const target = selects[focusKey] || selects["dashboard.companion_stage_scene"] || menu.querySelector("button");
+          target?.focus({ preventScroll: true });
+        }
+      }
     }
 
     return { close, rebuild, measure,

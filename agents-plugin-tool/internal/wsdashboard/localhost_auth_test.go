@@ -390,6 +390,11 @@ func TestLocalhostAuthExemptionsAndLANIsolation(t *testing.T) {
 	if name != "" && !accessExempt(r) {
 		t.Fatal("public asset not exempt")
 	}
+	katexName, _ := wswhiteboard.KaTeXAsset()
+	rk := authRequest(http.MethodGet, "/s/"+katexName, "")
+	if katexName != "" && !accessExempt(rk) {
+		t.Fatal("katex public asset not exempt")
+	}
 	d.lan = true
 	token, err := d.lanToken()
 	if err != nil {

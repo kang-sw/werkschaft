@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 const dashboardAuditClaude = `#!/usr/bin/env python3
@@ -141,7 +142,11 @@ func startDashboardAuditFixture(t *testing.T, blocked bool) (*wsdashboard.Daemon
 			t.Fatal(err)
 		}
 	}
-	holders := newDashboardHolders(dir, io.Discard, &hostedExecLink{})
+	coreExec, err := wsholdergo.HashExecutable(buildDashboardTestBin(t, ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holders := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, wsholdergo.EnsureOptions{CacheDir: dir, Executable: coreExec})
 	runner := newAgentRunner(dir, io.Discard, nil, nil, nil, holders, nil, nil, nil)
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: dir, Home: t.TempDir(), Agents: runner, Holders: holders,
@@ -151,7 +156,14 @@ func startDashboardAuditFixture(t *testing.T, blocked bool) (*wsdashboard.Daemon
 		holders.Close()
 		t.Fatal("start isolated dashboard daemon failed")
 	}
-	t.Cleanup(daemon.Close)
+	t.Cleanup(func() {
+		result, release := holders.StopAllFenced()
+		release()
+		if len(result.Remaining) != 0 {
+			t.Errorf("fixture holder cleanup: %+v", result.Remaining)
+		}
+		daemon.Close()
+	})
 	return daemon, runner
 }
 

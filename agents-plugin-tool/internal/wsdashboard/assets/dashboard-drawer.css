@@ -99,3 +99,5 @@
   .dr-handle { padding: 2px 7px 0; gap: 5px; }
 }
 
+
+:root[data-frame] .dr-handle { margin-right: var(--desktop-caption-inset, 0px); }

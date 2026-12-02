@@ -76,8 +76,8 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
 .rail .rws.col .wsbody { display: none; }
-/* the + buttons (a worktree row's new session among them), forget, and a
-   worktree row's delete: quiet until their line is hovered or they are
+/* the + buttons (a worktree row's new session among them) and forget:
+   quiet until their line is hovered or they are
    focused (faint always on touch screens), full on hover and while their
    popover is open */
 .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
@@ -89,7 +89,8 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rpwt.on, .rail .rpwt[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rpwt.on:hover, .rail .rpwt[aria-pressed="true"]:hover { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
 .rail .rpwt:disabled { cursor: progress; }
-.rail .rdel:hover { color: var(--wb-fail); }
+.rail .wthd .rdel { opacity: .6; color: var(--wb-muted-fg); }
+.rail .wthd .rdel:hover, .rail .wthd .rdel:focus-visible { opacity: 1; color: var(--wb-fail); background: var(--wb-muted); }
 .rail .rforget:disabled { cursor: progress; }
 /* A plain folder's way forward stays visible even before hover. */
 .rail .rgit { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: .6; cursor: pointer; transition: opacity .12s; }
@@ -108,34 +109,27 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wthd .i { width: 12px; height: 12px; }
 .rail .wthd .wtroot { display: inline-flex; flex: 0 0 auto; }
 .rail .wthd .wtroot .i { width: 10px; height: 10px; }
-.rail .wthd .br { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+/* Bound labels separately so actions never compete with folder text. */
+.rail .wthd .wt-label { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.rail .wthd > .i { flex: none; }
+.rail .wthd .br { flex: 0 0 auto; max-width: 100%; font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .rail .wthd .gs { margin-left: auto; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rail .wthd .rpwt { order: 1; margin-left: auto; }
+.rail .wthd .rficons { margin-left: auto; }
+.rail .wthd .rpwt { opacity: .7; }
 .rail .wsbody > .rsessions { margin-top: 4px; }
 /* the hierarchy reads in three columns: the workspace icon at 12px, the
    branch icon at 28px with the worktree's guide line under it, and the
    harness icon at 49px; a row's grip takes the 14px between the guide line
    and its harness icon */
 .rail .rsessions { margin: 0 8px 0 33px; padding-left: 0; border-left: 2px solid var(--wb-muted); }
-/* the fold row under a group's live rows: two buttons, archived and ended,
-   each opening a popup of its rows (.rfpop, below); the .rended lists beside
-   the row are only the popup's hidden source and never show */
-.rail .rfold { display: flex; align-items: stretch; padding: 4px 8px 2px 14px; font-size: 11.5px; color: var(--wb-muted-fg); }
-.rail .rfh { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
-.rail .rfh + .rfh { padding-left: 10px; border-left: 1px solid var(--wb-muted); }
-.rail .rfh .i { width: 12px; height: 12px; stroke-width: 1.7; }
-.rail .rfh .d-n { font-variant-numeric: tabular-nums; }
-.rail .rfh::after { content: "\25b8"; margin-left: 1px; }
-.rail .rfh[aria-expanded="true"]::after { content: "\25be"; }
-.rail .rfh:hover:not(:disabled) { color: var(--wb-primary); }
-.rail .rfh:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; border-radius: 3px; }
-.rail .rfh[aria-expanded="true"] { color: var(--wb-fg); font-weight: 700; }
-.rail .rfh:disabled { opacity: .5; cursor: default; }
-.rail .rfh:disabled::after { content: none; }
-.rail .rfold[data-empty="1"] { display: none; }
-:root[data-can-control].rdragging-life .rail .rsessions.d-rlife-src > .rfold[data-empty="1"] { display: flex; margin-top: 10px; }
-:root[data-can-control].rdragging-life .rail .rsessions.d-rlife-src > .rfold > .rfh:disabled { opacity: .82; }
+/* Header lifecycle actions remain available for empty-list drops. */
+.rail .rficons { display: inline-flex; flex: none; gap: 2px; }
+.rail .rfh { width: 22px; height: 22px; flex: none; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.rail .rfh .i { width: 13px; height: 13px; stroke-width: 1.8; }
+.rail .rfh[data-empty="1"] { opacity: .55; }
+.rail .rfh:hover, .rail .rfh[aria-expanded="true"] { opacity: 1; color: var(--wb-fg); background: var(--wb-muted); }
+.rail .rfh:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .rail .rfh.d-rdrop-arch, .rail .rfh.d-rdrop-del { border-radius: 5px; opacity: 1; }
 .rail .rfh.d-rdrop-arch { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rfh.d-rdrop-del { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent); }
@@ -477,3 +471,6 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .rail .rforget.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
 }
+
+:root[data-companion-resizing="1"] { cursor: ns-resize; user-select: none; }
+:root[data-companion-resizing="1"] :is(.frames, #rlist, .ws-companion-character) { pointer-events: none; }

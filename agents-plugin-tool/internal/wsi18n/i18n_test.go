@@ -168,3 +168,28 @@ func TestScriptExceptLeavesOutOnlyThePrefixKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestEphemeralPoolDisplayNames(t *testing.T) {
+	for _, tc := range []struct {
+		lang, title, tip, aria string
+	}{
+		{"en", "One-Shot Pool", "One-Shot Pool — 3 ON", "One-Shot Pool Audit Log"},
+		{"ko", "단발 작업 풀", "단발 작업 풀 — ON 3건", "단발 작업 풀 감사 로그"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			client := ClientTable(tc.lang)
+			for key, want := range map[string]string{
+				"js.ep.title":   tc.title,
+				"js.ep.tip":     tc.tip,
+				"js.ep.au.aria": tc.aria,
+			} {
+				if got := T(tc.lang, key, 3); got != want {
+					t.Errorf("T(%q, %q) = %q, want %q", tc.lang, key, got, want)
+				}
+				if got := Fill(client[key], 3); got != want {
+					t.Errorf("client[%q] = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}

@@ -210,7 +210,9 @@
     f.wbOld = null;
     if (o && o.parentNode) o.parentNode.removeChild(o);
     if (kept) kept.apply();
+    f.wbLastVpTop = undefined;
     postDoc(f, { wbDoc: "size" });
+    scheduleFrameViewports();
     } finally {
       if (kept && kept.end) kept.end();
       if (update) { scrollOwner.applyGeometryDelta("frame-reveal", { layout: true }); scrollOwner.commitUpdate(update); }

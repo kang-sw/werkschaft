@@ -305,6 +305,7 @@ func dashboardCompanionConfig(catalog *wsconfigservice.Catalog, opts wsconfig.Op
 		Level: level, Enabled: level != wsdashboard.CompanionLevelOff, Director: text(wsdashboard.CompanionDirectorKey),
 		Pack: text(wsdashboard.CompanionPackKey), Preset: text(wsdashboard.CompanionPresetKey),
 		StageScene:        text(wsdashboard.CompanionStageSceneKey),
+		StageSceneView:    text(wsdashboard.CompanionStageSceneViewKey),
 		StageSceneTod:     text(wsdashboard.CompanionStageSceneTodKey),
 		StageSceneQuality: text(wsdashboard.CompanionStageSceneQualityKey),
 		Outfit:            text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),

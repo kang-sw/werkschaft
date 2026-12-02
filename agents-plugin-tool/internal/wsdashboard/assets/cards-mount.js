@@ -178,6 +178,7 @@
   var mountEpoch = 0;
   function unmount() {
     if (!opt) return;
+    auditStop();
     mountEpoch++;
     // Disposal is not a user close: never persist a progressively emptied
     // gallery, nor let a kind's late save write through the next session.
@@ -279,6 +280,7 @@
         stateFilter = o.load(o.key + ".state-filter");
         if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
       }
+      auditStart();
       var s = stored();
       bgalW = loadBgalWidth();
       storedSys = loadSysActive();

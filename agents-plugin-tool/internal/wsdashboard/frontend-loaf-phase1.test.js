@@ -92,6 +92,25 @@ test("burst keeps latest per region, prepares all reads before writes, and prese
   assert.deepEqual(w.applied,[["sessions","s39"],["git","g39"]]);
   assert.equal(w.forced,1);
 });
+test("board math hydrates inserted roots during apply, after all region preparations",()=>{
+  const w=queueWorld(),c=w.c,log=[],inserted=[{}];
+  Object.assign(c,{boardLatest:null,boardRendered:null,boardOffered:null,boardRelease:false,ctext:null,mpend:null,
+    boardInputFull:html=>html,boardStageInput:html=>html,
+    readAnswers:()=>null,frameHeights:()=>null,captureBoardHistory:()=>null,anchorCards:()=>[],
+    boardKeep:()=>({h:{apply:()=>log.push("keep"),end:()=>log.push("end")}}),
+    morphBoard:()=>{log.push("morph");return inserted;},q:()=>[],
+    mermaid:roots=>{assert.equal(roots,inserted);log.push("mermaid");},
+    math:roots=>{assert.equal(roots,inserted);log.push("math");}});
+  for(const n of ["bandBoard","watchBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
+    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardRecordPending","boardPendingBadge",
+    "boardHoldIndicators","boardReturnApply","boardApplied"])c[n]=()=>{};
+  const apply=c.prepareSwap("board","b1","incoming");
+  c.prepareSwap("sessions","s1","session");
+  assert.deepEqual(log,[],"preparation never morphs or hydrates math");
+  assert.equal(w.applied.length,0);
+  apply();apply.dispose();
+  assert.deepEqual(log,["morph","mermaid","math","keep","end"]);
+});
 test("mode flush observes latest region DOM; reset drops queued work",()=>{
   const w=queueWorld(),c=w.c;
   c.queueRegionApply({name:"sessions",hash:"new",html:"new"});
@@ -119,7 +138,7 @@ test("boot overview, audit, and diagrams wait for paint and separate idle slices
   const log=[], w=scheduler({swapStep:(_n,f)=>f(),cardBoard:{},WsCards:{bound:()=>true},live:false,gmenu:null,worktree:false});
   const c=w.c;
   for(const n of ["setLayout","setInput","setExtraMotion","setTab","setCtab","revealPanes",
-    "restoreOpen","postDoc","boardGestureInit","bindCapsuleNotes","bandBoard","mountFramesPaced",
+    "restoreOpen","postDoc","scheduleFrameViewports","boardGestureInit","bindCapsuleNotes","bandBoard","mountFramesPaced",
     "boardRestoreReload","applySent","startDraftRecovery","tlCount","apScan","syncBadge","fmtTimes",
     "pinConvo","restoreSessionView","nearTop"]) c[n]=()=>{};
   Object.assign(c,{q:()=>[],$:()=>null,boardBoxes:()=>[],hostedPage:false,handedPage:false,

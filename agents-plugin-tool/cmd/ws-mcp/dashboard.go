@@ -14,12 +14,14 @@ import (
 	"syscall"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -221,8 +223,15 @@ func dashboardCommand(args []string) {
 		}
 		return ""
 	}
+	revokeDaemonGrants := func(replyID string) {
+		if host != nil {
+			if d := host.live.Load(); d != nil {
+				d.RevokeDaemonGrantsForSession(replyID)
+			}
+		}
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -266,6 +275,7 @@ func dashboardCommand(args []string) {
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
+			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
 			d.Index().Reread(wsmailbox.ReplyID(key))
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
@@ -345,6 +355,7 @@ func dashboardCommand(args []string) {
 		SessionForgotten: func(id string) { cron.sessionForgotten(agents, id) },
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
+		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
@@ -451,7 +462,7 @@ func dashboardCommand(args []string) {
 	defer execjob.SetActiveObserver(nil)
 	// Under the lock and with the runner started: a completion notice for
 	// a conversation the runner does not know yet would be dropped.
-	hostedExec := openHostedExec(dir, holders, agents, execLink, logw, execJobsChanged)
+	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	host.exec.Store(hostedExec)
 	// Settled either way (nil when unavailable): a cutover connection that
 	// arrived during the start lists its exec tools now, or learns there are none.
@@ -806,16 +817,33 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 	}
 }
 
-func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *wsholder.Manager {
+func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *holderhub.Hub {
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir})
+}
+
+func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
+	var hub *holderhub.Hub
+	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
+		if hub == nil {
+			return wsholder.Listing{}
+		}
+		return hub.Snapshot()
+	}))
+
 	holders := wsholder.New(wsholder.Options{
 		Dir:          filepath.Join(dir, wsholder.DirName),
 		Python:       os.Getenv(wsholder.PythonEnv),
 		Log:          logw,
-		OnExit:       execLink.onExit(persistHolderExit(dir)),
+		OnExit:       onExit,
 		AuditChannel: true,
 	})
-	holders.AddSink(execLink)
-	return holders
+	coreManager, err := wsholdergo.NewManager(opts)
+	if err != nil {
+		panic(err)
+	} // dir is the daemon's already resolved absolute state directory.
+	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, OnExit: onExit})
+	hub.AddSink(execLink)
+	return hub
 }
 
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {

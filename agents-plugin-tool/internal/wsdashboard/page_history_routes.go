@@ -213,6 +213,16 @@ func serveMermaid(w http.ResponseWriter) {
 	_, _ = w.Write(data)
 }
 
+// serveKaTeX serves the shared KaTeX script. Its name carries its hash, so it
+// never changes under a name and the browser may cache it for good.
+func serveKaTeX(w http.ResponseWriter) {
+	_, data := wswhiteboard.KaTeXAsset()
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
 // serveFrameAsset serves a shared topic-body frame asset
 // (wswhiteboard.FrameAsset). Its name carries its hash, so, like the mermaid
 // script, the browser may cache it for good.
