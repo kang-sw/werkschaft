@@ -1,4 +1,5 @@
 import type { SceneContext, SceneInstance } from "../types.ts";
+import { SCENE_VIEWS, resolveSceneView } from "../views.ts";
 import type { TodPresets } from "../tod.ts";
 import type { Vector3 } from "../three-types.ts";
 import { createShaders } from "./shaders.ts";
@@ -90,8 +91,16 @@ export async function createScene({ THREE: runtime, engineApi, signal, quality }
     await engineApi.yieldBuild(signal);
     signal.throwIfAborted();
     let disposed = false;
+    const pose = { yaw: 0, pitch: 0, fov: 26 };
     return {
-      id: "moraine", scene, anchor, far: 14000, sky, tod,
+      id: "moraine", scene, anchor, far: 14000, sky, tod, views: SCENE_VIEWS.moraine, pose,
+      setView(id) { resolveSceneView(SCENE_VIEWS.moraine, id); return false; },
+      update(frame) {
+        if (disposed) return;
+        const s = clamp(frame.scroll, 0, 1);
+        pose.pitch = s === 0 ? 0 : (-8 * Math.PI / 180) * s;
+        pose.fov = 26 + 6 * s;
+      },
       dock: { dist: 1.85, height: 1.38, fov: 26 },
       cascades: [
         { center: new THREE.Vector3(0, 20, -70), radius: 260, range: 12000, bias: 0.4 },

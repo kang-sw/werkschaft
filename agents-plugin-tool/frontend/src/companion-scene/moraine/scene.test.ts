@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createScene } from "../../companion-scene-moraine.ts";
+import { SCENE_VIEWS } from "../views.ts";
+import { makeTerrain } from "./terrain.ts";
 import { createShaders } from "./shaders.ts";
 import { createWater } from "./water.ts";
 import { fakeThree } from "../test-support.ts";
@@ -12,11 +14,14 @@ import * as particles from "../particles.ts";
 import * as tod from "../tod.ts";
 import { createResources, sceneResources, disposeObject } from "../resources.ts";
 import { reflectionSize } from "../quality.ts";
-import type { BeforeRender, EngineApi, Quality } from "../types.ts";
+import type { BeforeRender, EngineApi, Quality, Frame } from "../types.ts";
 import type { ShaderMaterial } from "../three-types.ts";
 
 function fixture(t: test.TestContext, quality: Quality = "balanced", float = true) {
   const fake = fakeThree(float), THREE = fake.THREE;
+  let vectors = 0;
+  THREE.Vector3 = new Proxy(THREE.Vector3, { construct(C, args) { vectors++; return Reflect.construct(C, args); } });
+  THREE.Vector4 = new Proxy(THREE.Vector4, { construct(C, args) { vectors++; return Reflect.construct(C, args); } });
   const engine = createEngine(THREE, {} as HTMLCanvasElement, quality);
   t.after(() => engine.dispose());
   const abort = new AbortController();
@@ -39,7 +44,8 @@ function fixture(t: test.TestContext, quality: Quality = "balanced", float = tru
   return {
     fake, THREE, api, engine, abort, baseline, get yields() { return yields; },
     onYield(fn: typeof onYield) { onYield = fn; },
-    build: () => createScene({ THREE, engineApi: api, signal: abort.signal, quality }),
+    build: (view?: string) => createScene({ THREE, engineApi: api, signal: abort.signal, quality, view }),
+    vectors: () => vectors,
     allocations: () => fake.created.slice(baseline),
   };
 }
@@ -177,5 +183,61 @@ test("missing float color buffers keep glacial water without allocating a reflec
   const water = createWater(resources.THREE, f.api, new f.THREE.Scene(), createShaders(f.api), "high");
   water.dispose(); resources.dispose();
   assert.equal(f.allocations().filter(r => r.kind === "target").length, 0);
+  assert.deepEqual(f.allocations().filter(r => r.disposed !== 1), []);
+});
+
+test("Moraine outlook fallback and scroll tilt/FOV preserve the real terrain clearing and sightline", async t => {
+  const f = fixture(t, "low"), scene = await f.build("arch-portal");
+  t.after(() => scene.dispose());
+  const pose = scene.pose!, anchor = scene.anchor, anchorPosition = anchor.position.clone();
+  const cascades = scene.cascades, allocationCount = f.fake.created.length;
+  assert.equal(scene.views, SCENE_VIEWS.moraine);
+  assert.deepEqual(scene.views.map(v => v.id), ["outlook"]);
+  assert.deepEqual(pose, { yaw: 0, pitch: 0, fov: 26 });
+  for (const id of ["", "outlook", "foreign", "grand-rim", "arch-portal"]) assert.equal(scene.setView!(id), false);
+  assert.equal(scene.anchor, anchor); assert.equal(scene.cascades, cascades);
+  assert.equal(f.fake.created.length, allocationCount, "fallback never rebuilds");
+  const { H } = makeTerrain(f.api), camera = new f.THREE.Vector3(), target = new f.THREE.Vector3();
+  const frame: Frame = { dt: 0, time: 0, scroll: 0, view: "outlook", idle: true, reducedMotion: true,
+    quality: "low", camera: new f.THREE.PerspectiveCamera(), sunDir: new f.THREE.Vector3(0, 1, 0), preset: scene.tod!.day };
+  const vectors = f.vectors();
+  for (let i = 0; i <= 100; i++) {
+    const s = i / 100; frame.scroll = s; scene.update!(frame);
+    assert.equal(scene.pose, pose, "camera pose stays pre-allocated");
+    assert.equal(pose.yaw, 0);
+    assert.equal(pose.pitch, s === 0 ? 0 : (-8 * Math.PI / 180) * s);
+    assert.equal(pose.fov, 26 + 6 * s);
+    if (s > 0) { assert.ok(pose.pitch < 0); assert.ok(pose.fov > 26); }
+    // Include the full pointer parallax and maximum hand-held breathing range.
+    for (const yawOffset of [-0.0222, 0, 0.0222]) for (const pitchOffset of [-0.0115, 0, 0.0115]) {
+      const yaw = pose.yaw + yawOffset, pitch = pose.pitch + pitchOffset, dock = scene.dock;
+      camera.set(Math.sin(yaw) * Math.cos(pitch) * dock.dist, dock.height + Math.sin(pitch) * dock.dist,
+        Math.cos(yaw) * Math.cos(pitch) * dock.dist);
+      target.set(0, dock.height, 0);
+      anchor.localToWorld(camera); anchor.localToWorld(target);
+      assert.ok(Math.hypot(camera.x - 8, camera.z - 36) < 3.4, `camera clearing at s=${s}`);
+      assert.ok(camera.y >= H(camera.x, camera.z) + 0.05, `terrain clearance at s=${s}`);
+      // Continue the lens ray beyond the look target down the first 11 m.
+      for (let j = 1; j < 110; j++) {
+        const z = 36 - j / 10, tRay = (z - camera.z) / (target.z - camera.z);
+        const x = camera.x + (target.x - camera.x) * tRay;
+        const y = camera.y + (target.y - camera.y) * tRay;
+        assert.ok(Math.abs(x - 8) < 2.6, `lens corridor at s=${s}, z=${z}`);
+        assert.ok(y >= H(x, z) + 0.05, `lens clears real terrain at s=${s}, z=${z}`);
+      }
+    }
+    assert.deepEqual(anchor.position, anchorPosition, "avatar stays on its slab");
+  }
+  assert.equal(f.vectors(), vectors, "updates allocate no vectors");
+  assert.equal(f.fake.created.length, allocationCount, "updates allocate no GPU resources");
+  for (const s of [-1, 2, 0]) {
+    frame.scroll = s; scene.update!(frame);
+    const clamped = Math.min(1, Math.max(0, s));
+    assert.equal(pose.pitch, clamped === 0 ? 0 : (-8 * Math.PI / 180) * clamped);
+    assert.equal(pose.fov, 26 + 6 * clamped);
+  }
+  assert.deepEqual(pose, { yaw: 0, pitch: 0, fov: 26 });
+  scene.dispose(); frame.scroll = 1; scene.update!(frame);
+  assert.deepEqual(pose, { yaw: 0, pitch: 0, fov: 26 });
   assert.deepEqual(f.allocations().filter(r => r.disposed !== 1), []);
 });

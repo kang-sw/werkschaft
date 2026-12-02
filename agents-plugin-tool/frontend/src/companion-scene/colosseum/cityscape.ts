@@ -2,6 +2,7 @@ import type { Three, Scene } from "../three-types.ts";
 import type { EngineApi } from "../types.ts";
 import type { Part } from "../geom.ts";
 import type { createAmphitheatre } from "./amphitheatre.ts";
+import { createLandmarks } from "./landmarks.ts";
 import { masonryShaders } from "./masonry-shaders.ts";
 
 export async function createCityscape(THREE: Three, engineApi: EngineApi, scene: Scene, signal: AbortSignal, world: Awaited<ReturnType<typeof createAmphitheatre>>) {
@@ -96,6 +97,9 @@ export async function createCityscape(THREE: Three, engineApi: EngineApi, scene:
 
   await engineApi.yieldBuild(signal);
 
+  const { extraPines } = createLandmarks(THREE, engineApi, world, groundHeight);
+  await engineApi.yieldBuild(signal);
+
   // ---- umbrella pines (Pinus pinea) in the parks and along the avenues
   {
     const parts: Part[] = [];
@@ -145,10 +149,12 @@ export async function createCityscape(THREE: Three, engineApi: EngineApi, scene:
       const sc = 0.75 + rng() * 0.55;
       mats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, groundHeight(x, z) - 0.2, z), new THREE.Quaternion().setFromAxisAngle(_y, rng() * 6.28), new THREE.Vector3(sc, sc * (0.9 + rng() * 0.25), sc)));
     }
+    for (const m of extraPines) mats.push(m);
     const { mat, depthMat } = makeWorldMaterial(THREE, { uniforms: shared, vertexShader: PINE_VERT, fragmentShader: PINE_FRAG });
     const mesh = new THREE.InstancedMesh(geo, mat, mats.length);
     mats.forEach((m, i) => mesh.setMatrixAt(i, m));
     addMesh(mesh, depthMat);
   }
 
+  return { groundHeight };
 }
