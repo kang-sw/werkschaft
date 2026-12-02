@@ -185,10 +185,6 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveHarnessFont(w)
 		return
 	}
-	if data, ok := GuideAsset(rest); ok {
-		serveGuideAsset(w, data)
-		return
-	}
 	if rest == companionRigStudioAuthorModule || strings.HasPrefix(rest, "companion-rig-studio-author-") {
 		serveCompanionRigStudioAuthorModule(w, r, rest)
 		return
@@ -225,6 +221,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "topbar-git-diff-") {
+		if name, data := topbarGitDiffAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

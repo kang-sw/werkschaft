@@ -1,0 +1,198 @@
+/* ============================================================================
+   Companion rail window modes (scene-front, menu-slot, menu-full)
+   ============================================================================
+   dashboard-companion-stage-window.js hangs the scenic bay off
+   .rail-session-panel in the pinned modes and drops #rlist's
+   [data-companion-window]; dashboard-companion-stage-bay.js mirrors the mode
+   onto .ws-companion[data-window-mode] and writes --companion-scene-bay.
+   Every rule names a pinned mode, so bottom (Mode 1) renders exactly as the
+   rail and companion sheets define it. Layer order inside the panel:
+     scene-front: header/caption 25 > bay 20 > #rlist 10
+     menu-slot, menu-full: header/caption 25 > #rlist 20 > scrim 1 > bay 0
+   The character overlay (.ws-companion) is a body-level layer above all. */
+
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel {
+  isolation: isolate;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-window {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 0;
+  margin: 0;
+  border-radius: 0;
+  height: var(--companion-scene-bay, 320px);
+  pointer-events: none;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rhd {
+  position: relative;
+  z-index: 25;
+}
+/* The caption and admission feedback stay above the bay and the card rail; the
+   (0,5,0) caption selector outranks the shell's rail-slot .rcap z-index. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel .rcap {
+  z-index: 25;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .admission-feedback {
+  position: relative;
+  z-index: 25;
+}
+
+/* Scrim: a child of the bay, painted only under the menu-priority modes. */
+.ws-companion-window-scrim {
+  display: none;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .ws-companion-window-scrim {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--wb-bg) 18%, transparent);
+  pointer-events: none;
+}
+
+/* ===== scene-front: feathered bay in front of the rail ===== */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="scene-front"] .rail-session-panel > .rail-companion-window {
+  z-index: 20;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 72px) * 0.45), #000 var(--fade-h, 72px), #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 72px) * 0.45), #000 var(--fade-h, 72px), #000 100%);
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="scene-front"] .rlist:not([data-companion-window]) {
+  z-index: 10;
+  padding-bottom: max(calc(var(--companion-scene-bay, 320px) - 16px), var(--companion-slot, 0px));
+  scroll-padding-bottom: max(calc(var(--companion-scene-bay, 320px) - 16px), var(--companion-slot, 0px));
+}
+
+/* ===== menu-slot / menu-full: frosted card rail over the scene ===== */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-window {
+  z-index: 0;
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-slot"] .rail-session-panel > .rail-companion-window {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
+}
+/* The header lives inside the panel, so the full-panel scene would paint
+   under it; it keeps the rail's own surface. */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd {
+  background: var(--wb-card);
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rail-companion-window {
+  top: 0;
+  bottom: 0;
+  height: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* A classic scrollbar already leaves a right gutter of its own width; an overlay
+   (macOS) or hidden one leaves none. stage-bay.js measures it into
+   --companion-list-scrollbar, so the cards keep equal gutters either way. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rlist:not([data-companion-window]) {
+  z-index: 20;
+  padding-top: 8px;
+  padding-left: var(--gutter, 8px);
+  padding-right: max(0px, calc(var(--gutter, 8px) - var(--companion-list-scrollbar, 0px)));
+  gap: 8px;
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-slot"] .rlist:not([data-companion-window]) {
+  padding-bottom: max(calc(var(--companion-scene-bay, 320px) + 14px), calc(var(--companion-slot, 0px) + 16px));
+  scroll-padding-bottom: max(calc(var(--companion-scene-bay, 320px) + 14px), calc(var(--companion-slot, 0px) + 16px));
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rlist:not([data-companion-window]) {
+  padding-bottom: calc(var(--companion-slot, 0px) + 16px);
+  scroll-padding-bottom: calc(var(--companion-slot, 0px) + 16px);
+}
+/* Frosted cards: tonal surface tokens at 72%, so light and dark themes both
+   read; paint containment keeps the 8px blur from re-rasterizing neighbours
+   over the live scene canvas. Card spacing comes from the list gap. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) :is(.rws, details.rws-unreg) {
+  flex: none;
+  margin-top: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--wb-card) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  contain: layout style paint;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .wsbar {
+  background: color-mix(in srgb, var(--wb-topic) 84%, transparent);
+}
+/* The rail and shell hover grounds mix into an opaque card; on a frosted card
+   they would punch a solid hole, so they mix into transparency instead. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rs:hover {
+  background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
+}
+
+/* ===== Overlay: throttle knobs (bay height and character height) ===== */
+/* The grips are vertical throttles in the slot's bottom-left corner, above the
+   gear. Hidden and click-through at rest; the stage bay sets data-throttle-near
+   when the pointer nears a knob. bottom: one knob (character); scene-front and
+   menu-slot: bay (left) + character (right); menu-full: character only. */
+.ws-companion .ws-companion-resize,
+.ws-companion .ws-companion-crown-resize {
+  --col: 0;
+  position: absolute;
+  left: calc(var(--companion-slot-left, 0px) + 10px + var(--col) * 36px);
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - 152px);
+  transform: none;
+  z-index: 5;
+  width: 30px; height: 116px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--wb-card) 72%, transparent);
+  background-repeat: no-repeat; background-position: center bottom 6px; background-size: 14px 14px;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: var(--wb-muted-fg);
+  cursor: ns-resize; touch-action: none;
+  opacity: 0; pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.ws-companion[data-window-mode="scene-front"] .ws-companion-crown-resize,
+.ws-companion[data-window-mode="menu-slot"] .ws-companion-crown-resize { --col: 1; }
+.ws-companion[data-window-mode="menu-full"] .ws-companion-resize { display: none; }
+.ws-companion-crown-resize { display: none; }
+.ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"], [data-window-mode="menu-full"]) .ws-companion-crown-resize:not([hidden]) {
+  display: block;
+}
+.ws-companion[data-throttle-near] .ws-companion-resize,
+.ws-companion[data-throttle-near] .ws-companion-crown-resize,
+.ws-companion .ws-companion-resize:is(:hover, :focus-visible),
+.ws-companion .ws-companion-crown-resize:is(:hover, :focus-visible),
+:root[data-companion-resizing="1"] .ws-companion .ws-companion-resize,
+:root[data-companion-resizing="1"] .ws-companion .ws-companion-crown-resize {
+  opacity: 1; pointer-events: auto;
+}
+.ws-companion .ws-companion-resize:focus-visible,
+.ws-companion .ws-companion-crown-resize:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-primary) 70%, transparent);
+}
+.ws-companion .ws-companion-resize:hover,
+.ws-companion .ws-companion-crown-resize:hover { color: var(--wb-fg); }
+.ws-companion-resize::before, .ws-companion-crown-resize::before {
+  content: ""; position: absolute; left: 8px; top: 8px; width: 14px; height: 81px;
+  background:
+    linear-gradient(to top, var(--wb-primary) calc(var(--v, 0) * 100%), color-mix(in srgb, var(--wb-muted-fg) 30%, transparent) 0) center / 4px 80px no-repeat,
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--wb-muted-fg) 55%, transparent) 0 1px, transparent 1px 20px) center top / 14px 81px no-repeat;
+  border-radius: 2px;
+}
+.ws-companion .ws-companion-resize::after, .ws-companion .ws-companion-crown-resize::after {
+  content: ""; position: absolute; left: 5px; right: auto; opacity: 1 !important; width: 20px; height: 10px; border-radius: 3px;
+  top: calc(8px + (1 - var(--v, 0)) * 80px - 5px);
+  background:
+    linear-gradient(to bottom, transparent 4px, color-mix(in srgb, #000 35%, transparent) 4px 5px, transparent 5px),
+    color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+.ws-companion-crown-resize,
+.ws-companion[data-window-mode="bottom"] .ws-companion-resize,
+.ws-companion:not([data-window-mode]) .ws-companion-resize {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa3b2' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='8' cy='5' r='2.6'/%3E%3Cpath d='M3 14c0-3 2.2-5 5-5s5 2 5 5'/%3E%3C/svg%3E");
+}
+.ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"]) .ws-companion-resize {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa3b2' stroke-width='1.5' stroke-linejoin='round'%3E%3Cpath d='M1 13.5 5.5 6l3 4.5 2-3 4.5 6z'/%3E%3Ccircle cx='12' cy='3.5' r='1.4'/%3E%3C/svg%3E");
+}
+:root[data-shell][data-fdim] .ws-companion-crown-resize {
+  pointer-events: none !important;
+}

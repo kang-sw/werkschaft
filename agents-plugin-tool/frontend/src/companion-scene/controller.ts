@@ -1,4 +1,4 @@
-import { scrollLock } from "../companion-stage/window-geometry.ts";
+import { isFixedWindowMode, scrollElevation, toWindowMode } from "../companion-stage/window-geometry.ts";
 import type { Options, Initial, Handle, SceneInstance, Frame, BeforeRender, EngineApi, SceneId, Quality, Tod } from "./types.ts";
 import { createEngine } from "./engine.ts";
 import { createScheduler } from "./scheduler.ts";
@@ -8,6 +8,7 @@ import * as geom from "./geom.ts";
 import * as sky from "./sky.ts";
 import * as particles from "./particles.ts";
 import * as tod from "./tod.ts";
+import { applyProjection, PORTRAIT_ASPECT, portraitFov } from "./projection.ts";
 import { createResources, sceneResources, disposeObject, yieldBuild } from "./resources.ts";
 
 declare global {
@@ -16,6 +17,7 @@ declare global {
 const isTod = (s: unknown): s is Tod => s === "auto" || s === "day" || s === "golden" || s === "blue";
 const isQuality = (s: unknown): s is Quality => s === "low" || s === "balanced" || s === "high";
 const isScene = (s: unknown): s is SceneId => s === "colosseum" || s === "moraine";
+export { PORTRAIT_ASPECT, portraitFov };
 
 export function mount(opts: Options, initial: Initial): Handle {
   const { THREE, bay, canvas } = opts, doc = bay.ownerDocument;
@@ -33,6 +35,8 @@ export function mount(opts: Options, initial: Initial): Handle {
   };
   let requestedView = typeof initial.view === "string" ? initial.view : "";
   let scrollTarget = 0, scrollCur = 0;
+  let windowMode = toWindowMode(initial.mode), fixed = isFixedWindowMode(windowMode);
+  const scrollOut = { distance: 0, offset: 0, elevation: 0 };
   let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
   let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;
   let build: AbortController | null = null, generation = 0;
@@ -66,8 +70,9 @@ export function mount(opts: Options, initial: Initial): Handle {
   function measure() {
     visible = false;
     if (disposed || !list || lost || unavailable || doc.hidden || !intersecting || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
-    const pane = bay.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= viewport.top + list.clientHeight) return false;
+    const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
+    const clipBottom = fixed ? viewport.bottom : viewport.top + list.clientHeight;
+    if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= clipBottom) return false;
     visible = true;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
     if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
@@ -120,7 +125,9 @@ export function mount(opts: Options, initial: Initial): Handle {
       target.set(0, d.height, 0);
       scene.anchor.localToWorld(point); scene.anchor.localToWorld(target);
       camera.position.copy(point); camera.lookAt(target);
-      camera.fov = pose?.fov ?? d.fov; camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      camera.far = scene.far;
+      applyProjection(camera, pose?.fov ?? d.fov, scene.shiftRefAspect);
+      camera.updateMatrixWorld(true);
       scene.sky?.update(camera);
       if (scene.sky) { scene.sky.uniforms.uCirrus.value = preset.cirrus; scene.sky.uniforms.uStars.value = preset.stars; }
       engine.renderer.info.reset();
@@ -216,8 +223,12 @@ export function mount(opts: Options, initial: Initial): Handle {
   }, { passive: true, ...listeners });
   pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
 
+  // A pinned window clips against its panel; the inline window against the list.
+  function clipHost(current: HTMLElement) {
+    return fixed ? bay.parentElement ?? current : current;
+  }
   function readScrollTarget() {
-    return list ? scrollLock(list.scrollHeight, list.clientHeight, list.scrollTop, height).elevation : 0;
+    return list ? scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, height, fixed, scrollOut).elevation : 0;
   }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
@@ -238,7 +249,7 @@ export function mount(opts: Options, initial: Initial): Handle {
         if (list !== current) return;
         intersecting = entries.some(entry => entry.target === bay && entry.isIntersecting);
         refresh();
-      }, { root: current });
+      }, { root: clipHost(current) });
       intersection.observe(bay);
     }
     refresh(true);
@@ -254,6 +265,16 @@ export function mount(opts: Options, initial: Initial): Handle {
     setOptions(options) {
       if (disposed) return;
       let changed = false;
+      if (options.mode !== undefined) {
+        const next = toWindowMode(options.mode);
+        if (next !== windowMode) {
+          // Callers move the bay first. Crossing inline <-> pinned rebuilds the
+          // observers for the new clip root; the GL context always survives.
+          const crossed = isFixedWindowMode(next) !== fixed;
+          windowMode = next; fixed = isFixedWindowMode(next);
+          if (crossed && list) { const current = list; bind(null); bind(current); } else changed = true;
+        }
+      }
       if (typeof options.view === "string" && options.view !== requestedView) {
         requestedView = options.view;
         if (scene) {

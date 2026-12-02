@@ -93,7 +93,7 @@ export async function createScene({ THREE: runtime, engineApi, signal, quality }
     let disposed = false;
     const pose = { yaw: 0, pitch: 0, fov: 26 };
     return {
-      id: "moraine", scene, anchor, far: 14000, sky, tod, views: SCENE_VIEWS.moraine, pose,
+      id: "moraine", scene, anchor, far: 14000, shiftRefAspect: 1.0, sky, tod, views: SCENE_VIEWS.moraine, pose,
       setView(id) { resolveSceneView(SCENE_VIEWS.moraine, id); return false; },
       update(frame) {
         if (disposed) return;

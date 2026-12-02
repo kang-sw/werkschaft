@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: large
 tier-role: ticket-handler
-tier-parent: implement:*
+tier-parent: orchestrate:*
 variables:
   - SpawnIdiom
   - WorkflowLang
@@ -52,6 +52,8 @@ to it as a report, and you resume on its reply.
 - A populator correction may change facts (paths, names, citations, current
   behavior). A choice between alternatives is a decision: it goes to the
   queue, never settled from evidence alone.
+- For refactoring or replacement tickets, verify obsolete code to retire
+  is named (structural fix over patchwork); queue any unsettled choice.
 
 Trace every change (a lead reply, a reviewer fix, a populator correction, a
 `proposed_resolution:`):

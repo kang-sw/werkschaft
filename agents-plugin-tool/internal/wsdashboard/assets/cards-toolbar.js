@@ -111,9 +111,7 @@
     }
     if (window.MutationObserver) {
       new window.MutationObserver(function (records) {
-        for (var i = 0; i < records.length; i++) {
-          if (!stateUI || !stateUI.root.contains(records[i].target)) { fitToolbar(true); return; }
-        }
+        if (records.some(function (r) { return !r.target.closest(".board-audit-clock") && (!stateUI || !stateUI.root.contains(r.target)); })) fitToolbar(true);
       }).observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     }
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitToolbar(true); });

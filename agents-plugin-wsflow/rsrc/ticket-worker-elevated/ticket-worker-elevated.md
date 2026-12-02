@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: large
 tier-role: ticket-worker-elevated
-tier-parent: implement:*
+tier-parent: orchestrate:*
 includes:
   - worker-stop-protocol
 variables:

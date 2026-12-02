@@ -450,9 +450,12 @@
     function updatePropVisibility() {
       if (!props) return;
       const objs = props.getPropObjects();
+      // Live keeps the desk laptop up while the phone is held, and a clip/v2
+      // preview runs on that same desk set, so the laptop stays visible with it.
+      const deskSet = activePropId === "smartphone" || !!clipPreview;
       for (const o of objs) {
-        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop";
-        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone";
+        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || deskSet;
+        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || (!!clipPreview && o.visible);
       }
       if (activePropId === "smartphone") {
         // Held, inspectable foreground phone.
@@ -539,6 +542,8 @@
       return {
         isVrm0,
         metaVersion: String(loaded.meta?.metaVersion ?? "1"),
+        name: String(loaded.meta?.name ?? loaded.meta?.title ?? ""),
+        bones: Object.keys(loaded.humanoid?.humanBones ?? {}).sort(),
         chains: armChains,
         expressions: Array.from(exprAvailable).sort()
       };
@@ -639,13 +644,16 @@
       lastTethers.length = 0;
       if (clipEditable) { clipEditable = false; syncGizmoAttachment(false); }
       if (!vrm || !runtime || !asset) return;
+      const hadPreview = !!clipPreview;
       clipPreview ||= C.rigStudioPreview?.createClip({
         vrm, THREE: runtime.THREE, scene, camera, lookTarget,
         getProps: () => props?.getPropObjects(),
+        phoneScale: () => props?.getPhoneScale?.(),
         propPoint: rigCtx.getPropAnchorWorld,
         framing: () => framing,
         expressions: previewExpressions
       });
+      if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
       requestRender();
     }
@@ -957,6 +965,7 @@
           slotPx,
           theme,
           propId: activePropId,
+          propsVisible: Object.fromEntries((props?.getPropObjects() || []).map(o => [o.name, o.visible])),
           renderCount,
           rafActive: !!rafId,
           playing: isPlaying,

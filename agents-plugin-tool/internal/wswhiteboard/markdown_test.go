@@ -482,7 +482,7 @@ func TestMarkdownMermaidBlock(t *testing.T) {
 		"getComputedStyle(probe).color",
 		`c("--wb-card", "card")`, `c("--wb-fg", "fg")`, `c("--wb-muted", "muted")`, `c("--wb-muted-fg", "mutedFg")`, `c("--wb-now", "now")`,
 		"mm.initialize(", `theme: "base"`, `securityLevel: "strict"`, "themeVariables:", "themeCSS:",
-		".node.store rect", "suppressErrorRendering: true", "mirrorActors: false", "prefers-color-scheme: dark",
+		".node.store rect", "suppressErrorRendering: true", "mirrorActors: false",
 		"state.enqueue(pass)", "state.config",
 	)
 	if strings.Contains(init, "m.run(") {

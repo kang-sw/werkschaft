@@ -369,15 +369,9 @@ test("Phase 2 held phone: diagonal palm cradle is invariant across VRM 0.x / 1.0
   assert.ok(Math.abs(quats["1"].dot(quats["0"])) > 1 - 1e-8, "held phone orientation must be identical on VRM 0.x and VRM 1.0");
 });
 
-function makeThemeEnv(initialAttr, prefersDark) {
+function makeThemeEnv(initialAttr) {
   const attrs = initialAttr ? { "data-theme": initialAttr } : {};
   const observers = [];
-  const mqListeners = new Set();
-  const mq = {
-    matches: prefersDark,
-    addEventListener(type, fn) { if (type === "change") mqListeners.add(fn); },
-    removeEventListener(type, fn) { mqListeners.delete(fn); }
-  };
   const doc = {
     documentElement: {
       getAttribute: k => attrs[k] ?? null,
@@ -389,7 +383,7 @@ function makeThemeEnv(initialAttr, prefersDark) {
     observe(target, opts) { this.active = true; this.target = target; this.opts = opts; }
     disconnect() { this.active = false; }
   }
-  const win = { matchMedia: () => mq, MutationObserver: FakeMO };
+  const win = { MutationObserver: FakeMO };
   return {
     doc,
     win,
@@ -397,9 +391,7 @@ function makeThemeEnv(initialAttr, prefersDark) {
       if (v == null) delete attrs["data-theme"]; else attrs["data-theme"] = v;
       for (const o of observers) if (o.active) o.cb([{ attributeName: "data-theme" }]);
     },
-    setPrefersDark(v) { mq.matches = v; for (const fn of mqListeners) fn({ matches: v }); },
-    observers,
-    mqListeners
+    observers
   };
 }
 
@@ -408,13 +400,14 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   const { C } = loadCompanion();
   const S = C.vrmStudio;
 
-  assert.equal(S.resolveThemeMode(makeThemeEnv("light", true).doc, makeThemeEnv("light", true).win), "light", "data-theme wins over media");
-  assert.equal(S.resolveThemeMode(makeThemeEnv("dark", false).doc, makeThemeEnv("dark", false).win), "dark");
-  const media = makeThemeEnv(null, false);
-  assert.equal(S.resolveThemeMode(media.doc, media.win), "light", "prefers-color-scheme light");
+  assert.equal(S.resolveThemeMode(makeThemeEnv("light").doc), "light");
+  assert.equal(S.resolveThemeMode(makeThemeEnv("dark").doc), "dark");
+  for (const v of [null, "", "auto", "system", "bogus"]) {
+    assert.equal(S.resolveThemeMode(makeThemeEnv(v).doc), "dark", `unpinned/invalid ${v} is dark`);
+  }
   assert.equal(S.resolveThemeMode(null, null), "dark", "defaults to dark without DOM");
 
-  const env = makeThemeEnv(null, true);
+  const env = makeThemeEnv(null);
   const scene = new THREE.Scene();
   const fakeEnvTex = { isTexture: true, disposed: false, dispose() { this.disposed = true; } };
   // PMREM returns a render target; disposing it (not just .texture) frees the FBO.
@@ -439,7 +432,6 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   let st = studio.getState();
   assert.equal(st.mode, "dark");
   assert.equal(st.observing, true);
-  assert.equal(st.followsMedia, true);
   const key = scene.getObjectByName("ws-studio-key");
   const rim = scene.getObjectByName("ws-studio-rim");
   const hemi = scene.getObjectByName("ws-studio-hemi");
@@ -447,8 +439,8 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   assert.equal(rim.intensity, S.STUDIO_PRESETS.dark.rim.intensity);
   const keyColorObj = key.color;
 
-  // OS scheme flips to light (no explicit data-theme) -> light preset in place.
-  env.setPrefersDark(false);
+  // data-theme flips to light -> light preset in place.
+  env.setAttr("light");
   st = studio.getState();
   assert.equal(st.mode, "light");
   assert.equal(key.color, keyColorObj, "theme switch mutates colors in place (no allocation)");
@@ -456,7 +448,7 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   assert.ok(rim.intensity < S.STUDIO_PRESETS.dark.rim.intensity, "light theme lowers the separation rim");
   assert.equal(hemi.groundColor.getHex(), S.STUDIO_PRESETS.light.hemi.ground);
 
-  // Explicit data-theme overrides the media query, observed via MutationObserver.
+  // data-theme changes are observed via MutationObserver.
   env.setAttr("dark");
   assert.equal(studio.getState().mode, "dark");
   env.setAttr("dark");
@@ -497,10 +489,9 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   assert.equal(fakeEnvTarget.disposed, true, "PMREM render target disposed");
   assert.equal(fakeEnvTex.disposed, true);
   assert.equal(env.observers[0].active, false);
-  assert.equal(env.mqListeners.size, 0);
 
   // Renderers without render-target support skip PMREM gracefully.
-  const env2 = makeThemeEnv("light", true);
+  const env2 = makeThemeEnv("light");
   const s2 = S.createStudioLighting({ THREE, scene: new THREE.Scene(), renderer: {}, doc: env2.doc, win: env2.win });
   const m2 = new THREE.MeshStandardMaterial({ metalness: 1 });
   const r2 = new THREE.Group();
@@ -573,7 +564,7 @@ test("Phase 2 pixel headroom probe reads the slot rect bottom-up and ignores ant
 test("scene lighting overrides theme lights in place and clears to the latest theme", async () => {
   const THREE = await loadThree();
   const { C } = loadCompanion();
-  const env = makeThemeEnv("dark", true), changes = [], hooks = [];
+  const env = makeThemeEnv("dark"), changes = [], hooks = [];
   const scene = new THREE.Scene();
   const studio = C.vrmStudio.createStudioLighting({
     THREE, scene, doc: env.doc, win: env.win, onThemeChange: m => changes.push(m)

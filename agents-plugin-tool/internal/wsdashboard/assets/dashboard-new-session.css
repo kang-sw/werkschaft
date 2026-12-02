@@ -43,14 +43,12 @@
     "foot foot";
 }
 .rpop.ns-modal[hidden] { display: none; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .rpop.ns-modal {
-    --ns-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
-    --ns-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
-    --ns-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-    --ns-danger-fg: #2b0b07;
-    --ns-seg-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
-  }
+:root:not([data-theme="light"]) .rpop.ns-modal {
+  --ns-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
+  --ns-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
+  --ns-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --ns-danger-fg: #2b0b07;
+  --ns-seg-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
 }
 :root[data-theme="dark"] .rpop.ns-modal {
   --ns-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));

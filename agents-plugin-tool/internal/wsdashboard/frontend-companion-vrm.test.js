@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage-bay", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -2443,12 +2443,13 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   // Vertical resize handle drag updates --companion-slot (and therefore .rlist bottom padding) in lockstep.
   const initialSlotPx = parseInt(railEl.style.getPropertyValue("--companion-slot"), 10);
   assert.ok(initialSlotPx >= 152 && initialSlotPx <= 256, `initial --companion-slot=${initialSlotPx}`);
+  resizeGrip.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 }); // unlaid-out knob: no track jump
   resizeGrip.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, clientX: 12, clientY: 900, preventDefault() {}, stopPropagation() {} });
-  resizeGrip.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 12, clientY: 840, preventDefault() {}, stopPropagation() {} });
-  resizeGrip.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 12, clientY: 840, preventDefault() {}, stopPropagation() {} });
+  resizeGrip.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 12, clientY: 880, preventDefault() {}, stopPropagation() {} });
+  resizeGrip.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 12, clientY: 880, preventDefault() {}, stopPropagation() {} });
   step(40);
   const resizedSlotPx = parseInt(railEl.style.getPropertyValue("--companion-slot"), 10);
-  assert.equal(resizedSlotPx, initialSlotPx + 60, "vertical drag up by 60px must increase --companion-slot by 60px in lockstep");
+  assert.equal(resizedSlotPx, initialSlotPx + 52, "vertical drag up by 20px moves the throttle: +20 * (360-152)/80 px of --companion-slot");
   assert.equal(stage.debugState().vrmHeight, resizedSlotPx);
 
   // Reset restores default VRM height and clears persisted vrmHeight.

@@ -1,7 +1,7 @@
 'use strict';
 // Runs assets/mermaid-init.js against a small fake DOM and a fake mermaid:
-// theme config, surface-aware drawing, redraw on theme change and on the OS
-// scheme event (one listener only), and the compact error card.
+// theme config, surface-aware drawing, redraw on theme change, the dark
+// fallback for unpinned/auto/system/invalid themes, and the compact error card.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -44,12 +44,10 @@ const TOKENS = {
 function harness(opts = {}) {
   const root = new El('html'), body = new El('body'); root.appendChild(body);
   if (opts.pinned) root.setAttribute('data-theme', opts.pinned);
-  let os = opts.os || 'dark';
-  const mqListeners = [];
-  const mq = { get matches() { return os === 'dark'; }, addEventListener: (t, f) => mqListeners.push(f) };
+  const mq = { matches: false, addEventListener() {} }; // an OS that prefers light must change nothing
   const pres = [];
   const inits = [], renders = [];
-  const tone = () => (root.getAttribute('data-theme') || os);
+  const tone = () => (root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
   const doc = {
     documentElement: root, body,
     createElement: t => new El(t),
@@ -80,8 +78,7 @@ function harness(opts = {}) {
   const ctx = vm.createContext(Object.assign(win, { navigator: {}, Promise, setTimeout, setImmediate }));
   vm.runInContext('var getComputedStyle = window.getComputedStyle;', ctx);
   return {
-    root, body, doc, pres, inits, renders, mqListeners,
-    setOS(v) { os = v; },
+    root, body, doc, win, pres, inits, renders,
     pre(src, bg) {
       const host = new El('div'); host.bg = bg || 'rgba(0, 0, 0, 0)'; body.appendChild(host);
       const p = new El('pre'); p.className = 'mermaid'; p._text = src; host.appendChild(p); pres.push(p);
@@ -145,7 +142,7 @@ test('surface aware: chat bubble (--wb-card) vs board card (--wb-bg)', async () 
 });
 
 test('light tone uses the light tokens', async () => {
-  const h = harness({ os: 'light' });
+  const h = harness({ pinned: 'light' });
   h.pre('graph TD; A-->B', 'rgb(255, 255, 255)');
   h.run(); await h.settle();
   assert.equal(h.inits[0].darkMode, false);
@@ -167,29 +164,16 @@ test('pinned theme redraws on a manual switch; drawn blocks of the same tone are
   assert.equal(h.pres[0].getAttribute('data-wb-src'), 'graph TD; A-->B');
 });
 
-test('OS auto: matchMedia change redraws, with one listener however often the script runs', async () => {
-  const h = harness({ os: 'dark' });
-  h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
-  h.run(); await h.settle(); h.run(); await h.settle(); h.run(); await h.settle();
-  assert.equal(h.mqListeners.length, 1);
-  assert.equal(h.renders.length, 1);
-  h.setOS('light');
-  h.mqListeners[0](); await h.settle();
-  assert.equal(h.renders.length, 2);
-  assert.equal(h.inits[h.inits.length - 1].darkMode, false);
-  // no change in tone: the event does no work
-  h.mqListeners[0](); await h.settle();
-  assert.equal(h.renders.length, 2);
-});
-
-test('a pinned theme ignores the OS event', async () => {
-  const h = harness({ pinned: 'dark' });
-  h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
-  h.run(); await h.settle();
-  h.setOS('light');
-  h.mqListeners[0](); await h.settle();
-  assert.equal(h.renders.length, 1);
-});
+for (const v of [null, '', 'auto', 'system', 'bogus']) {
+  test(`unpinned/invalid theme ${JSON.stringify(v)} draws dark, ignoring the OS`, async () => {
+    const h = harness(v === null ? {} : { pinned: v });
+    h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+    h.run(); await h.settle();
+    assert.equal(h.renders.length, 1);
+    assert.equal(h.inits[0].darkMode, true);
+    assert.equal(h.pres[0].getAttribute('data-wb-tone'), 'dark');
+  });
+}
 
 test('requests made during a draw coalesce into one follow-up pass', async () => {
   const h = harness();
@@ -219,7 +203,7 @@ test('compact error card: summary, toggle, copy; no bomb svg', async () => {
   assert.equal(raw.hidden, true);
   assert.ok(copy);
   // a tone change restores the source and draws the block again
-  h.setOS('light'); h.mqListeners[0](); await h.settle();
+  h.root.setAttribute('data-theme', 'light'); h.run(); await h.settle();
   assert.equal(h.renders.length, 2);
 });
 
@@ -227,4 +211,105 @@ test('svg-view lightbox keeps edge-label pill styling', () => {
   const m = /var htm = \[([^\]]*)\]/.exec(svgSrc);
   const names = m[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
   for (const n of ['background-color', 'padding', 'border-radius']) assert.ok(names.includes(n), n);
+});
+
+test('spinner data-loading and minHeight are cleared once render completes', async () => {
+  const h = harness();
+  const p = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '120px';
+  h.run(); await h.settle();
+  assert.equal(p.hasAttribute('data-loading'), false);
+  assert.equal(p.style.minHeight, '');
+  assert.equal(p.getAttribute('data-processed'), 'true');
+});
+
+test('aborted/invalidated render job clears data-loading and minHeight without marking processed', async () => {
+  const h = harness();
+  const p1 = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p1.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p1.setAttribute('data-loading', '');
+  p1.style.minHeight = '120px';
+  const p2 = h.pre('graph TD; BAD', 'rgb(30, 32, 36)');
+  p2.setAttribute('data-wb-src', 'graph TD; BAD');
+  p2.setAttribute('data-loading', '');
+  p2.style.minHeight = '90px';
+
+  let allowed = true;
+  h.win.wbMermaidAllowed = () => allowed;
+  const origRender = h.win.mermaid.render;
+  h.win.mermaid.render = async (id, src) => {
+    const res = await origRender(id, src);
+    // Invalidate mid-flight after render resolves (and before error path for p2).
+    if (src.includes('A-->B')) p1.isConnected = false;
+    return res;
+  };
+  const origRender2 = h.win.mermaid.render;
+  h.win.mermaid.render = async (id, src) => {
+    if (src.includes('BAD')) {
+      allowed = false;
+      throw new Error('Parse error on line 2:\n...BAD');
+    }
+    return origRender2(id, src);
+  };
+
+  h.run(); await h.settle();
+  assert.equal(p1.hasAttribute('data-loading'), false);
+  assert.equal(p1.style.minHeight, '');
+  assert.equal(p1.hasAttribute('data-processed'), false);
+
+  assert.equal(p2.hasAttribute('data-loading'), false);
+  assert.equal(p2.style.minHeight, '');
+  assert.equal(p2.hasAttribute('data-processed'), false);
+});
+
+test('older invalidated job does not clear data-loading/minHeight owned by a newer active job', async () => {
+  const h = harness();
+  const p = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '120px';
+
+  let releaseFirst, releaseSecond;
+  const firstInFlight = new Promise(r => { releaseFirst = r; });
+  const secondInFlight = new Promise(r => { releaseSecond = r; });
+  let call = 0;
+  h.win.mermaid.render = async () => {
+    call++;
+    if (call === 1) {
+      await firstInFlight;
+      return { svg: '<svg>first</svg>' };
+    }
+    await secondInFlight;
+    return { svg: '<svg>second</svg>' };
+  };
+
+  // Start pass 1; it pauses inside mm.render while holding token 1.
+  h.run();
+  await new Promise(r => setImmediate(r));
+  assert.equal(call, 1);
+  // Clear lock and start a replacement pass 2 on the same <pre> (simulating a newer active job).
+  h.win.__wbMermaid.lock = Promise.resolve();
+  h.win.__wbMermaid.running = null;
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '140px';
+  let allowed = true;
+  h.win.wbMermaidAllowed = () => allowed;
+  h.run();
+  await new Promise(r => setImmediate(r));
+  assert.equal(call, 2);
+  // Now let the first job finish while invalidated; it must not clear the newer job's state.
+  allowed = false;
+  releaseFirst();
+  await new Promise(r => setImmediate(r));
+  assert.equal(p.hasAttribute('data-loading'), true);
+  assert.equal(p.style.minHeight, '140px');
+  // Let the second job finish normally.
+  allowed = true;
+  releaseSecond();
+  await h.settle();
+  assert.equal(p.hasAttribute('data-loading'), false);
+  assert.equal(p.style.minHeight, '');
+  assert.equal(p.getAttribute('data-processed'), 'true');
 });

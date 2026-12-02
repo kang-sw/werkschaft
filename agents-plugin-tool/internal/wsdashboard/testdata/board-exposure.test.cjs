@@ -14,7 +14,7 @@ function funcs(source, names) {
   }).join('');
 }
 function fixture(stream = readAssetSource('wswhiteboard', 'stream.js')) {
-  const c = vm.createContext({ assert, console, Map, Set, WeakSet });
+  const c = vm.createContext({ assert, console, Map, Set, WeakSet, scheduleFrameViewports() {} });
   vm.runInContext(prelude + funcs(stream, ['viewKit']) + '\nvar k = viewKit(win);', c);
   return c;
 }

@@ -129,7 +129,13 @@ export function fakeThree(float = true) {
   class Camera extends Object {
     matrixWorldInverse=new Matrix(); projectionMatrix=new Matrix(); projectionMatrixInverse=new Matrix();
     near=0.05; far=14000; aspect=1; fov=26; left=-1; right=1; top=1; bottom=-1;
-    updateProjectionMatrix() {}
+    updateProjectionMatrix() {
+      const t=this.near*Math.tan(this.fov*Math.PI/360), r=t*this.aspect, n=this.near, f=this.far;
+      const p=this.projectionMatrix.elements, q=this.projectionMatrixInverse.elements;
+      p.fill(0); q.fill(0);
+      p[0]=n/r; p[5]=n/t; p[10]=-(f+n)/(f-n); p[11]=-1; p[14]=-2*f*n/(f-n);
+      q[0]=r/n; q[5]=t/n; q[11]=1/p[14]!; q[14]=-1; q[15]=p[10]!/p[14]!;
+    }
     getWorldDirection(out: Vec) { return out.set(0,0,-1); }
   }
   class Texture extends Resource {

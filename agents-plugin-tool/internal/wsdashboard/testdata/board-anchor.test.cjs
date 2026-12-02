@@ -144,7 +144,7 @@ function world(spec, opt = {}) {
     keep: (n, o) => { C.d.keep.push(n); return { scroller: (o && o.scroller) || n, apply() {}, end() {} }; },
   };
   const g = {
-    console, Map, Set, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
+    console, Map, Set, scheduleFrameViewports() {}, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
       WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
     doc: { body: new El('body'), documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },

@@ -734,6 +734,7 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 func (c *conv) steerTaken(text string, quiet bool) {
 	for i, s := range c.steered {
 		if s.Text == text {
+			c.submittedRemoteMail(s.Mail)
 			c.turnMark = max(c.turnMark, s.Mark)
 			c.steered = slices.Delete(c.steered, i, i+1)
 			live := c.steerLive[s.Seq]

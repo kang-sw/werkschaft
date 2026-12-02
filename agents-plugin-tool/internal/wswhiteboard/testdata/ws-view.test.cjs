@@ -191,3 +191,31 @@ test('term block bodies stay outside the HTML parser until compiled as definitio
   assert.deepEqual(Array.from(sc.termBodies),['<p>def</p>']);
   assert.equal(sc.html,'<p>Self <v:term label="a" title="x > 0" formula="x^2"></v:term> text <v:term label="b" title="p > q" data-wsv-term-idx="0"></v:term> end</p>');
 });
+
+test('dark view emphasis follows semantic tokens without neon overrides', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
+  for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
+    assert.ok(css.includes(theme + ' :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover) {\n  transform: none;'));
+    assert.ok(css.includes(theme + ' .wsv-em-red {\n  background: color-mix(in srgb, var(--wsv-red) 11%, transparent);'));
+  }
+});
+
+test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
+  const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
+  const rules=cssRules(css);
+  // Top-level custom bullets must only target direct children so 2nd/3rd-level <ul> and nested <ol> keep native markers alone.
+  assert.equal(rules.some(r=>/\.wsv-scannable-list\s+li\b/.test(r.selector)),false,'no descendant .wsv-scannable-list li rules');
+  assert.equal(rules.some(r=>/\.wsv-scannable-list\s*>\s*li::before\b/.test(r.selector)),true,'direct-child .wsv-scannable-list > li::before');
+  const scannableNested=rules.find(r=>r.selector.includes('.wsv-scannable-list ul')&&r.selector.includes('.wsv-scannable-list ol'));
+  assert.ok(scannableNested,'nested ul/ol spacing rule inside .wsv-scannable-list');
+  assert.doesNotMatch(scannableNested.body,/list-style\s*:\s*none/i);
+  assert.match(scannableNested.body,/padding-left\s*:/);
+
+  assert.equal(rules.some(r=>/\.wsv-card-body\s+ul\s+li\b/.test(r.selector)),false,'no descendant .wsv-card-body ul li rules');
+  assert.equal(rules.some(r=>/\.wsv-card-body\s*>\s*ul\s*>\s*li::before\b/.test(r.selector)),true,'direct-child .wsv-card-body > ul > li::before');
+  const cardNested=rules.find(r=>r.selector.includes('.wsv-card-body :is(ul, ol) :is(ul, ol)'));
+  assert.ok(cardNested,'nested ul/ol spacing rule inside .wsv-card-body');
+  assert.doesNotMatch(cardNested.body,/list-style\s*:\s*none/i);
+  assert.match(cardNested.body,/padding-left\s*:/);
+});

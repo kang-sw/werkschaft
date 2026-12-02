@@ -10,6 +10,9 @@
     const basis = new Matrix4(), px = new Vector3(), py = new Vector3(), pz = new Vector3();
     const initial = new Map(), bones = new Map();
     const palm = {};
+    const phoneGrip = C.vrmPropModels?.createPhoneGrip?.(THREE);
+    const solved = { position: new Vector3(), quaternion: new Quaternion() }, wristAt = new Vector3();
+    let restScale = 1, gripped = false;
     const isVrm0 = String(vrm.meta?.metaVersion) === "0";
     const names = new Set(C.vrmAvatar?.POSE_BONES || []);
     for (const name of Object.keys(vrm.humanoid?.humanBones || {})) names.add(name);
@@ -89,6 +92,15 @@
       return { position, rotation };
     }
 
+    // Fills `palm` from the wrist and index/middle/little proximal world positions
+    // (the same frame Live's palm grip uses; identical on VRM 0.x and 1.0).
+    function palmFrame(side, wristPosition) {
+      const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
+      return !!(i && m && l && C.vrmCoLeadPose?.computePalmFrame(
+        wristPosition, i.getWorldPosition(px), m.getWorldPosition(py), l.getWorldPosition(pz), side, palm
+      ));
+    }
+
     function anchor(name) {
       if (name === "desk#spot") {
         const framing = options.framing?.() || {};
@@ -115,10 +127,7 @@
         }
         const result = transform(wrist, boneBasis);
         if (match[1] !== "palm" || !result) return result;
-        const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
-        if (i && m && l && C.vrmCoLeadPose?.computePalmFrame(
-          tmp.fromArray(result.position), i.getWorldPosition(px), m.getWorldPosition(py), l.getWorldPosition(pz), side, palm
-        )) {
+        if (palmFrame(side, tmp.fromArray(result.position))) {
           basis.makeBasis(px.copy(palm.palmX), py.copy(palm.palmY), pz.copy(palm.palmZ));
           return { position: [palm.center.x, palm.center.y, palm.center.z], rotation: q.setFromRotationMatrix(basis).toArray() };
         }
@@ -188,6 +197,7 @@
       const phone = target.name === "phone" || target.name === "smartphone";
       if (phone) clipOwnsPhone = owners > 0;
       if (!owners) {
+        if (phone && gripped) { object.scale.setScalar(restScale); gripped = false; }
         if (weight > 0 || target.name === "coffee") object.visible = false;
         return;
       }
@@ -199,10 +209,22 @@
       if (target.name === "coffee" && target.socket?.startsWith("palm")) {
         v.add(tmp.set(-0.043, 0, 0).applyQuaternion(q));
       }
-      if (phone && target.socket?.startsWith("palm")) {
-        const side = target.socket === "palm_l" ? 1 : -1;
-        v.add(tmp.set(side * 0.018, -0.012, 0.019).applyQuaternion(q));
-        q.multiply(new Quaternion().setFromEuler(e.set(-0.36, side * 0.10, side * -0.15, "XYZ")));
+      if (phone) {
+        // Same palm-fitted grip as Live: size and place the handset from the hand.
+        const side = target.socket === "palm_l" ? "left" : "right";
+        const wrist = target.socket?.startsWith("palm") && bones.get(side + "Hand");
+        const held = !!(wrist && phoneGrip && palmFrame(side, wrist.getWorldPosition(wristAt)));
+        let next = restScale;
+        if (held) {
+          next = phoneGrip.solve(palm, options.phoneScale?.() ?? 1, solved);
+          v.copy(solved.position);
+          q.copy(solved.quaternion);
+          if (!gripped) { restScale = object.scale.x; gripped = true; }
+        }
+        if (gripped) {
+          object.scale.setScalar(object.scale.x + (next - object.scale.x) * blend);
+          if (!held && blend >= 0.999) gripped = false;
+        }
       }
       if (object.parent) {
         object.parent.worldToLocal(v);

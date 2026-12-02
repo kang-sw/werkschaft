@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: medium
 tier-role: mockup-writer
-tier-parent: implement:*
+tier-parent: design:*
 includes:
   - worker-stop-protocol
 variables:

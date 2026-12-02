@@ -398,9 +398,9 @@ func TestWSViewArticleInnerMarkdownAndPrimitives(t *testing.T) {
 		`<pre><code class="language-xml">&lt;v:deep summary=&quot;literal inside fence&quot;&gt;- not parsed&lt;/v:deep&gt;`,
 		`<div class="ws-math ws-math-block" data-ws-math="block">v = \sqrt{\frac{GM}{r}}</div>`,
 		`<v:kv k="LEO" v="7.8 km/s" mono/>`,
-		`<v:step title="Launch">Accelerate <strong>horizontally</strong>.</v:step>`,
-		`<v:card title="Fast">Enters <em>orbit</em>.</v:card>`,
-		`<v:callout title="Takeaway" tone="green">Stay above <code>7.8 km/s</code>.</v:callout>`,
+		`<v:step title="Launch"><p>Accelerate <strong>horizontally</strong>.</p></v:step>`,
+		`<v:card title="Fast"><p>Enters <em>orbit</em>.</p></v:card>`,
+		`<v:callout title="Takeaway" tone="green"><p>Stay above <code>7.8 km/s</code>.</p></v:callout>`,
 		`A[*literal*] --> B[$x^2$]`,
 		`%% <ws:wref q="123"/>`,
 		`Detail with <strong>bold</strong>, <span class="ws-math ws-math-inline" data-ws-math="inline">a_1 + b_2</span>, and `+chip+`.`,
@@ -548,5 +548,124 @@ func TestWSViewArticleMathAssetOnDemand(t *testing.T) {
 				t.Fatalf("reply frame KaTeX injection mismatch (wantMath=%t): %s", tc.wantMath, replyDoc)
 			}
 		})
+	}
+}
+
+func TestWSViewArticleSingleParagraphInlineCode(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Inline code containers">
+    Article ` + "`root`" + ` prose.
+    <v:beat num="01" title="Lead beat">
+      <v:lead>Lead ` + "`thesis`" + ` stays unwrapped.</v:lead>
+      Beat ` + "`body`" + ` with <v:em tone="ok">inline ` + "`em`" + `</v:em>.
+    </v:beat>
+    <v:steps>
+      <v:step title="Run">Run ` + "`go test`" + ` now.</v:step>
+    </v:steps>
+    <v:callout title="Note" tone="blue">Use ` + "`--short`" + ` flag.</v:callout>
+    <v:side>Side ` + "`panel`" + ` note.</v:side>
+    <v:deep summary="Details" open>Deep ` + "`detail`" + ` text.</v:deep>
+    <v:card title="Card">Card ` + "`item`" + ` text.</v:card>
+    <v:box>Box ` + "`wrap`" + ` text.</v:box>
+  </v:article>
+</ws:view>`
+
+	assertRendered := func(t *testing.T, got string) {
+		t.Helper()
+		wantAll(t, got,
+			"<p>Article <code>root</code> prose.</p>",
+			"<v:lead>Lead <code>thesis</code> stays unwrapped.</v:lead>",
+			"<p>Beat <code>body</code> with <v:em tone=\"ok\">inline <code>em</code></v:em>.</p>",
+			"<v:step title=\"Run\"><p>Run <code>go test</code> now.</p></v:step>",
+			"<v:callout title=\"Note\" tone=\"blue\"><p>Use <code>--short</code> flag.</p></v:callout>",
+			"<v:side><p>Side <code>panel</code> note.</p></v:side>",
+			"<v:deep summary=\"Details\" open><p>Deep <code>detail</code> text.</p></v:deep>",
+			"<v:card title=\"Card\"><p>Card <code>item</code> text.</p></v:card>",
+			"<v:box><p>Box <code>wrap</code> text.</p></v:box>",
+		)
+		wantNone(t, got, "<v:lead><p>", "<v:em tone=\"ok\"><p>")
+	}
+
+	p := &pageData{}
+	assertRendered(t, capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}}))))
+
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{HTML: true, ViewKey: "reply:inline:0"})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	assertRendered(t, capturedView(t, frames[0]["data-srcdoc"]))
+}
+
+func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Entity Decoding">
+    <v:beat num="01" title="Code">
+      Escaped inline ` + "`id:remote-&lt;conv-id&gt;`" + `, ` + "`hop_count &lt; max_hops`" + `, ` + "`say &quot;hi&quot; &amp; ok`" + `.
+      Raw inline ` + "`id:remote-<conv-id>`" + `.
+      Double-escaped ` + "`&amp;lt;`" + ` and bare ` + "`a & b`" + `.
+      Ref ` + "`&lt;ws:wref q=\"123\"/&gt;`" + ` stays literal.
+      Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.
+
+      ` + "```go" + `
+      after_seq=&lt;N&gt;
+      raw := "<conv-id>"
+      ` + "```" + `
+
+      ` + "```" + `
+      &amp;lt;
+      ` + "```" + `
+    </v:beat>
+  </v:article>
+</ws:view>`
+
+	refs := NewReferenceLookup(wrefState())
+
+	// Path 1: <wb:raw><ws:view>...</ws:view></wb:raw> -> Apply -> renderPanel
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" recap="r"><wb:raw>`+"\n"+source+"\n"+`</wb:raw></wb:panel></wb:topic>`)
+	if len(st.Topics) != 1 || len(st.Topics[0].Entries) == 0 || st.Topics[0].Entries[0].Kind != EntryPanel {
+		t.Fatalf("unexpected state: %+v", st.Topics)
+	}
+	p := &pageData{View: View{References: refs}}
+	panelGot := capturedView(t, string(p.renderPanel(EntryView{Entry: st.Topics[0].Entries[0]})))
+
+	// Path 2: dashboard reply RenderText with ViewKey
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:entities:0",
+		References: refs,
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	replyGot := capturedView(t, frames[0]["data-srcdoc"])
+
+	for _, tc := range []struct {
+		name string
+		got  string
+	}{
+		{"panel", panelGot},
+		{"reply", replyGot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantAll(t, tc.got,
+				`Escaped inline <code>id:remote-&lt;conv-id&gt;</code>, <code>hop_count &lt; max_hops</code>, <code>say &quot;hi&quot; &amp; ok</code>.`,
+				`Raw inline <code>id:remote-&lt;conv-id&gt;</code>.`,
+				`Double-escaped <code>&amp;lt;</code> and bare <code>a &amp; b</code>.`,
+				`Ref <code>&lt;ws:wref q=&quot;123&quot;/&gt;</code> stays literal.`,
+				`Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.`,
+				"<pre><code class=\"language-go\">after_seq=&lt;N&gt;\nraw := &quot;&lt;conv-id&gt;&quot;\n</code></pre>",
+				"<pre><code>&amp;lt;\n</code></pre>",
+			)
+			wantNone(t, tc.got, `&amp;lt;conv-id&amp;gt;`, `&amp;lt;N&amp;gt;`, `Vec<T>`, `wbref`)
+		})
+	}
+
+	// Non-<ws:view> regular Markdown stays 100% unchanged.
+	plainMD := "Regular `id:remote-&lt;conv-id&gt;` and\n\n```\nafter_seq=&lt;N&gt;\n```"
+	plainPanel := string((&pageData{}).renderPanel(EntryView{Entry: Entry{ID: "plain", Text: plainMD}}))
+	plainReply := string(RenderText(plainMD, TextTargets{HTML: true, ViewKey: "reply:plain:0"}))
+	for _, out := range []string{plainPanel, plainReply} {
+		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`)
 	}
 }

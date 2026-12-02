@@ -458,9 +458,12 @@ type conv struct {
 	// crossHarnessRetiring is a matched cross-harness holder whose stop failed; each
 	// heartbeat's checkReattach retries it until it ends.
 	crossHarnessRetiring bool
-	mcpChecking          bool
-	mcpAgain             bool
-	mcpAgainNames        []string
+	// rejoinIncompleteLogged limits checkReattach's incomplete-census wait
+	// message to one line per conversation instead of one per heartbeat.
+	rejoinIncompleteLogged bool
+	mcpChecking            bool
+	mcpAgain               bool
+	mcpAgainNames          []string
 	// retry is the API request retry under way; alerted that the running
 	// turn brought a typed failure, so its end clears none.
 	retry   *wslive.Retry

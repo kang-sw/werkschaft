@@ -257,6 +257,9 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 		current, workerLevel := c.rec, c.workerPermissionLevel
 		c.mu.Unlock()
 		if current.Lead {
+			if current.CompanionRole == companionRoleRigStudio {
+				return wsfs.AuthorityWorkdirWrite
+			}
 			selected, explicit, readErr := c.r.cachedPermissionSelection(current.ReplyID, c.dir)
 			level, _, err := c.r.resolveLeadPermission(current, selected, explicit, readErr)
 			if err != nil {
@@ -616,6 +619,16 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
+	rec.MCPToolset = ""
+}
+
+// companionMCPToolset is the tool list a companion role's process is drawn
+// with; "" for roles whose list does not version.
+func companionMCPToolset(role string) string {
+	if role == companionRoleRigStudio {
+		return strings.Join(RigStudioToolset, ",")
+	}
+	return ""
 }
 
 // mcpURL is the HTTP route a process started now is given, or "" when the

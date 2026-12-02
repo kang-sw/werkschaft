@@ -94,7 +94,7 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 			if !strings.HasPrefix(id, "js.settings.") {
 				continue
 			}
-			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
+			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
 			if strings.Contains(script, strconv.Quote(id)) != keep {
 				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
 			}
@@ -154,7 +154,7 @@ func TestGlobalConfigNotificationReloadsTheAgentHost(t *testing.T) {
 	if !d.NotifyCompanionConfigChange(d.dir, path) || agents.reloads != 2 {
 		t.Fatalf("in-process notification: reloads %d", agents.reloads)
 	}
-	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns} {
+	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns, wsconfig.ItemBootstrapAlarm} {
 		if !IsDaemonGlobalConfigKey(key) {
 			t.Errorf("%s is not a daemon global key", key)
 		}

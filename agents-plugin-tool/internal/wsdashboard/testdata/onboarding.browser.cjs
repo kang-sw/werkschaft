@@ -1,4 +1,4 @@
-// Run by TestHomeOnboardingWizardBrowser against a fresh real daemon.
+// Run by TestOnboardingWizardBrowser against a fresh real daemon.
 // argv: <loginLink> [shotsDir]. Drives the permanent Home setup
 // card in headless Chromium: the card on Home with its table of contents and
 // live marks, opening on the first unfinished Setup step; the session rail
@@ -129,14 +129,15 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     page.on('response', r => { if (r.status() >= 400) problems.push('http ' + r.status() + ' ' + r.url()); });
     await page.goto(login);
     await page.locator('#frames iframe.sframe.on').waitFor();
+    // The OS scheme no longer matters: a theme is the root's data-theme (dark by default).
+    const pinTheme = (pg, theme) => Promise.all(pg.frames().map(f => f.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)));
     let home = await homeFrame(page);
     const pref = await page.evaluate(() => localStorage.getItem('ws.dashboard.railCollapsed'));
 
     // --- the card opens on the first unfinished step --------------------------------
     await home.locator('.wob[data-chapter="vrm"]').waitFor();
     assert.equal(await home.locator('.dlanding').getAttribute('data-onboarding'), 'card');
-    assert.equal(await home.locator('#guide .dguide').count(), 1, 'the guide stays in the DOM');
-    assert.equal(await home.locator('#guide .dguide').isHidden(), true, 'the card replaces the guide');
+    assert.equal(await home.locator('.dguide').count(), 0, 'deprecated landing guide is removed');
     assert.deepEqual(await home.locator('.wob-toc-item').evaluateAll(n => n.map(b => b.dataset.chapter)),
       ['harness', 'vrm', 'tour']);
     assert.equal(await toc(home, 'harness').getAttribute('data-status'), 'done', 'a ready harness checks Harnesses');
@@ -148,7 +149,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(tour[0], '#rail .rail-session-panel', 'the tour frames the docked session list, not the rail button: ' + tour.join(' '));
     assert.ok(tour.includes('#rail .radd[data-add="ws"]') || tour.includes('#rail .rail-empty-add'), 'the tour frames + Add workspace: ' + tour.join(' '));
 
-    // --- Harnesses ------------------------------------------------------------------
+    // --- Harnesses + Option A inline 4-tier & effort mapping drawer -----------------
     await toc(home, 'harness').click();
     await home.locator('.wob-card[data-harness="claude"][data-state="ready"]').waitFor();
     assert.equal(await home.locator('.wob-card[data-harness="codex"]').getAttribute('data-state'), 'missing');
@@ -156,12 +157,60 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.deepEqual([await chip(home, 'claude'), await chip(home, 'agy'), await chip(home, 'codex')], ['Ready', 'Sign in required', 'Not installed']);
     assert.equal(await home.locator('[data-onboarding-pi="missing"]').count(), 1, 'Pi is an optional row');
     assert.equal(await home.locator('.wob-back').isHidden(), true);
+
+    // Ready harness opens the 4-tier drawer inline with calm plan notice & zero overflow.
+    await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
+    assert.equal(await home.locator('.wob-card[data-harness="claude"]').getAttribute('data-tier-open'), 'true');
+    assert.match(await home.locator('.wob-ht-notice').textContent(), /opus|subscription/i);
+    assert.deepEqual(
+      await home.locator('[data-onboarding-tier-row]').evaluateAll(n => n.map(r => r.dataset.onboardingTierRow)),
+      ['small', 'medium', 'large', 'xlarge']
+    );
+    const medModel = home.locator('[data-onboarding-tier-model="medium"]');
+    const medEffort = home.locator('[data-onboarding-tier-effort="medium"]');
+    const initMedModel = await medModel.inputValue();
+    const initMedEffort = await medEffort.inputValue();
+    const nextMedModel = initMedModel === 'haiku' ? 'opus' : 'haiku';
+    const nextMedEffort = initMedEffort === 'low' ? 'high' : 'low';
+    await medModel.selectOption(nextMedModel);
+    await medEffort.selectOption(nextMedEffort);
+    assert.equal(await home.locator('[data-onboarding-tier-save]').isEnabled(), true);
+    await home.locator('[data-onboarding-tier-save]').click();
+    await home.locator('.wob-ht-status[data-kind="ok"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-tier-save]').isEnabled(), false);
+
+    // Tab switching & per-row reset persist against real daemon global snapshot.
+    await home.locator('[data-onboarding-tier-tab="agy"]').click();
+    await home.locator('[data-onboarding-tier-drawer="agy"]').waitFor();
+    await home.locator('[data-onboarding-tier-tab="claude"]').click();
+    await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
+    assert.equal(await medModel.inputValue(), nextMedModel, 'saved tier model persists across tab switch');
+    assert.equal(await medEffort.inputValue(), nextMedEffort, 'saved tier effort persists across tab switch');
+    await home.locator('[data-onboarding-tier-reset="medium"]').click();
+    await home.locator('[data-onboarding-tier-row="medium"] .wob-ht-state[data-tone="default"]').waitFor();
+    assert.equal(await medModel.inputValue(), initMedModel, 'row reset restores default model');
+    assert.equal(await medEffort.inputValue(), initMedEffort, 'row reset restores default effort');
+    await home.locator('[data-onboarding-tier-close]').click();
+    assert.equal(await home.locator('[data-onboarding-tier-drawer]').count(), 0);
+    await home.locator('[data-onboarding-tier-toggle="claude"]').click();
+    await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
+    const tierOverflow = await home.locator('.wob').evaluate(card => [...card.querySelectorAll('*')]
+      .filter(el => !el.closest('.wob-sr') && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+      .map(el => el.className));
+    assert.deepEqual(tierOverflow, [], 'Harnesses + Option A tier drawer never overflows horizontally');
+    const settingsBtn = home.locator('[data-onboarding-tiers-settings]');
+    assert.equal(await settingsBtn.isVisible(), true, 'All agent settings link is visible');
+    await settingsBtn.click();
+    await page.locator('#workflow-settings[open] iframe').waitFor();
+    const settingsSrc = await page.locator('#workflow-settings iframe').getAttribute('src');
+    assert.match(settingsSrc || '', /\/settings\?section=agents\b/, 'All agent settings opens /settings?section=agents');
+    await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
+    await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
+    await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
     await shot(page, 'v2-step1-harness-dark-1440.png', home);
-    await page.emulateMedia({ colorScheme: 'light' });
-    await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+    await pinTheme(page, 'light');
     await shot(page, 'v2-step1-harness-light-1440.png', home);
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    await pinTheme(page, 'dark');
 
     // --- Companion: off / messenger / avatar, the official cast, bring your own ---------
     // bothThemes keeps a Dark and a Light capture of the Companion step.
@@ -173,11 +222,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
       assert.deepEqual(across, [], name + ': nothing in the card scrolls across');
       await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
       await shot(page, name + '-dark.png', home);
-      await page.emulateMedia({ colorScheme: 'light' });
-      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+      await pinTheme(page, 'light');
       await shot(page, name + '-light.png', home);
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+      await pinTheme(page, 'dark');
     };
     await home.locator('.wob-next').click();
     const vrm = home.locator('.wob-vrm[data-state="empty"]');

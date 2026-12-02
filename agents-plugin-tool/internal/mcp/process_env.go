@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -93,6 +94,8 @@ type ServerOptions struct {
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
 	Conv ConvHost
+	// Studio is the Rig Studio pack host; nil binds Live when it implements StudioHost.
+	Studio StudioHost
 	// ConvHistoryAccess is the process start-time snapshot of the bound hosted
 	// lead's conv_history_access flag (wsdashboard.ProxyHello.ConvHistoryAccess),
 	// gating whether conv.* tools appear in tools/list and agy DirectTools.
@@ -174,6 +177,9 @@ type ServerOptions struct {
 	// MailLabels resolves a mail sender's display label from its reply-id
 	// (the daemon's agent and session views); nil shows addresses only.
 	MailLabels MailLabelFunc
+	// RemotePeers and RemoteClaims are daemon-owned hooks. Nil keeps local-only behavior.
+	RemotePeers  wsremote.PeerHooks
+	RemoteClaims wsremote.ClaimHook
 }
 
 // procEnv is a snapshot of one process's environment.
@@ -241,6 +247,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.mailGroups = processMailGroups()
 	}
 	s.mailLabels = opts.MailLabels
+	s.remotePeers, s.remoteClaims = opts.RemotePeers, opts.RemoteClaims
 	if opts.Env != nil {
 		s.env = newProcEnv(opts.Env)
 		logPath := strings.TrimSpace(s.env.get(envDebugLog))
@@ -288,6 +295,12 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	if s.conv == nil && opts.Live != nil {
 		if host, ok := opts.Live.(ConvHost); ok {
 			s.conv = host
+		}
+	}
+	s.studio = opts.Studio
+	if s.studio == nil && opts.Live != nil {
+		if host, ok := opts.Live.(StudioHost); ok {
+			s.studio = host
 		}
 	}
 	s.ephemeralPool = opts.EphemeralPool

@@ -191,7 +191,7 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
     signal.throwIfAborted();
     let disposed = false;
     return {
-      id: "colosseum", scene, far: 9000, sky, tod, views: SCENE_VIEWS.colosseum, pose,
+      id: "colosseum", scene, far: 9000, shiftRefAspect: 0.75, sky, tod, views: SCENE_VIEWS.colosseum, pose,
       dock: { dist: 1.7, height: 1.38, fov: 26 },
       get anchor() { return elevator.anchor; },
       get cascades() { return cascades; },

@@ -160,6 +160,6 @@ func TestConversationLogOptionCStyles(t *testing.T) {
 		}
 	}
 	if strings.Count(css, "--wb-log-well-bg: color-mix(in srgb, var(--wb-bg) 52%, var(--wb-card));") != 2 {
-		t.Errorf("expected dark-mode --wb-log-well-bg in both [data-theme=dark] and prefers-color-scheme:dark")
+		t.Errorf("expected dark-mode --wb-log-well-bg in both [data-theme=dark] and the unpinned default")
 	}
 }

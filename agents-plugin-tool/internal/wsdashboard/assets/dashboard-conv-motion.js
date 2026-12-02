@@ -593,8 +593,7 @@
 
       function getPalette() {
         var theme = rt && rt.getAttribute ? rt.getAttribute("data-theme") : "";
-        var isLight = theme === "light" || (!theme && win && win.matchMedia && !win.matchMedia("(prefers-color-scheme: dark)").matches);
-        return isLight ? PALETTES.light : PALETTES.dark;
+        return theme === "light" ? PALETTES.light : PALETTES.dark;
       }
 
       function isConvoShown() {

@@ -16,6 +16,13 @@
   // Mermaid initialize is global: static fences and interactive views share
   // one evaluation-time queue, including hidden frames and theme redraws.
   var state = window.__wbMermaid || (window.__wbMermaid = {});
+  var activeJobs = state.activeJobs || (state.activeJobs = new WeakMap());
+  function clearLoading(pre, token) {
+    if (token && activeJobs.get(pre) !== token) return;
+    if (token) activeJobs.delete(pre);
+    pre.removeAttribute("data-loading");
+    if (pre.style) pre.style.minHeight = "";
+  }
   if (!state.lock) state.lock = Promise.resolve();
   if (!state.enqueue) state.enqueue = function (fn) {
     var next = state.lock.then(fn, fn);
@@ -388,8 +395,7 @@
     return { colors: p, font: font };
   }
   if (!state.config) state.config = function (surface) {
-    var pinned = root.getAttribute("data-theme");
-    var dark = pinned ? pinned === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var dark = root.getAttribute("data-theme") !== "light";
     var resolved = nativePalette(dark ? "dark" : "light");
     return configure(dark, surface || "card", resolved.colors, resolved.font);
   };
@@ -397,9 +403,8 @@
   function pass() {
     var mm = window.mermaid;
     if (!mm) return Promise.resolve();
-    // A page that pins its theme (data-theme on the root) decides; else the OS does.
-    var pinned = root.getAttribute("data-theme");
-    var dark = pinned ? pinned === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    // The root's data-theme decides: "light" is light, anything else is dark.
+    var dark = root.getAttribute("data-theme") !== "light";
     var tone = dark ? "dark" : "light";
     // A block keeps its source and the tone it was drawn in; one drawn in the
     // other tone gets its source back and is drawn again below.
@@ -423,13 +428,20 @@
     // colour to the value the page computes for it before initializing.
     var resolved = nativePalette(tone), p = resolved.colors, font = resolved.font;
     var cardRGB = parseColor(p.card), pageRGB = parseColor(p.bg);
-    var jobs = todo.map(function (pre) { return { pre: pre, src: pre.getAttribute("data-wb-src"), surface: surfaceOf(pre, cardRGB, pageRGB) }; });
+    var jobs = todo.map(function (pre) {
+      var token = {};
+      activeJobs.set(pre, token);
+      return { pre: pre, src: pre.getAttribute("data-wb-src"), surface: surfaceOf(pre, cardRGB, pageRGB), token: token };
+    });
     var cfg = {};
     var chain = Promise.resolve();
     jobs.forEach(function (job) {
       chain = chain.then(function () {
         if (!job.pre.isConnected || job.pre.hasAttribute("data-processed") ||
-            (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) return;
+            (window.wbMermaidAllowed && !window.wbMermaidAllowed(job.pre))) {
+          clearLoading(job.pre, job.token);
+          return;
+        }
         if (!cfg[job.surface]) cfg[job.surface] = configure(dark, job.surface, p, font);
         mm.initialize(cfg[job.surface]);
         var id = "wbm" + (window.__wbMermaidSeq = (window.__wbMermaidSeq || 0) + 1);
@@ -448,8 +460,8 @@
           // mermaid leaves its scratch element behind when a draw fails
           var stray = doc.getElementById("d" + id);
           if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+          clearLoading(job.pre, job.token);
           if (!written) return;
-          job.pre.removeAttribute("data-loading");
           job.pre.setAttribute("data-processed", "true");
         });
       });
@@ -472,20 +484,6 @@
   if (window.wbDocMermaid) window.wbDocMermaid(request);
   else request();
 
-  // Under "auto" the OS decides: redraw when it flips. One listener per
-  // window however often this script runs; it calls the latest pass, and a
-  // page with a pinned theme ignores it. A pass that finds every block already
-  // drawn in the current tone does no work.
+  // A pass that finds every block already drawn in the current tone does no work.
   state.pass = request;
-  if (!state.listening && window.matchMedia) {
-    var mq = window.matchMedia("(prefers-color-scheme: dark)");
-    var onChange = function () {
-      if (root.getAttribute("data-theme")) return;
-      if (!window.innerWidth) return; // a collapsed frame draws when it is laid out
-      state.pass();
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onChange);
-    else if (mq.addListener) mq.addListener(onChange);
-    state.listening = true;
-  }
 })();

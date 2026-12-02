@@ -186,7 +186,8 @@ func nextUndelivered(queues map[string][]Envelope, now time.Time, threshold time
 			if handle == "" || message.UndeliveredNotified {
 				continue
 			}
-			if _, err := ParseAddress(handle); err != nil {
+			sender, err := ParseAddress(handle)
+			if err != nil || sender.Kind == RemotePeer {
 				continue
 			}
 			sent, err := time.Parse(time.RFC3339, message.SentAt)
@@ -229,7 +230,7 @@ func sweepQueues(queues map[string][]Envelope, now time.Time, threshold time.Dur
 				continue
 			}
 			sender, err := ParseAddress(handle)
-			if err != nil {
+			if err != nil || sender.Kind == RemotePeer {
 				continue
 			}
 			first, _, _ := strings.Cut(m.Content, "\n")

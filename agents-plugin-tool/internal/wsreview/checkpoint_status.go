@@ -87,6 +87,9 @@ func CheckpointStatusWithPolicy(ctx context.Context, runner wsgit.Runner, root s
 // tree inspection, and no uncommitted stamp can clear this status.
 func CheckpointStatusAtCommit(ctx context.Context, runner wsgit.Runner, root, track, tip string, policy CheckpointPolicy) CheckpointStatus {
 	localRunner := localOnlyGitRunner(runner)
+	if !checkpointObjectsLocal(ctx, localRunner, root, tip) {
+		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
+	}
 	raw, err := localRunner.RunGit(ctx, root, "show", tip+":"+path.Join("ai-docs", ledgerFileName))
 	if err != nil {
 		return CheckpointStatus{State: CheckpointMissing, Mode: policy.Mode}
@@ -116,6 +119,10 @@ func CheckpointStatusAt(ctx context.Context, runner wsgit.Runner, root string, e
 		st.LegacyThreshold = min(cfg.legacyCommits, SizeThresholdCommits)
 	} else {
 		st.MergesThreshold, st.LinesThreshold = cfg.merges, cfg.lines
+	}
+
+	if !checkpointObjectsLocal(ctx, localRunner, root, entry.Head, tip) {
+		return st
 	}
 
 	mb, err := wsgit.Client{Runner: localRunner}.MergeBase(ctx, root, entry.Head, tip)

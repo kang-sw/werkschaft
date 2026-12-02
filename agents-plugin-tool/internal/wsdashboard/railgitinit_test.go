@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -136,8 +137,13 @@ func TestGitInitCarriesPlainBootstrapDismissal(t *testing.T) {
 		if err := f.d.meta.PutBootstrapDismissal(context.Background(), plainKey, at); err != nil {
 			t.Fatal(err)
 		}
+		if err := f.d.meta.PutBootstrapStaleDismissal(context.Background(), plainKey, 52, at); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.d.bootstrap.load(map[string]int64{plainKey: at})
+	f.d.bootstrap.load(map[string]int64{plainKey: at}, map[wsmeta.BootstrapStaleDismissalKey]int64{
+		{RepoKey: plainKey, ShippedVersion: 52}: at,
+	})
 	// A session registered while the folder was plain keeps no git common dir
 	// for its lifetime; asking for its repository now memoizes "none", as the
 	// rail and the git-init authorization do before init runs.
@@ -172,6 +178,12 @@ func TestGitInitCarriesPlainBootstrapDismissal(t *testing.T) {
 	}
 	if _, ok := snap.BootstrapDismissals[plainKey]; !ok {
 		t.Fatalf("store lost the plain row: %v", snap.BootstrapDismissals)
+	}
+	if !f.d.bootstrap.isStaleDismissed(gitKey, 52) {
+		t.Fatalf("stale dismissal was not carried to %q", gitKey)
+	}
+	if _, ok := snap.BootstrapStaleDismissals[wsmeta.BootstrapStaleDismissalKey{RepoKey: gitKey, ShippedVersion: 52}]; !ok {
+		t.Fatalf("store lost carried stale dismissal for %q: %v", gitKey, snap.BootstrapStaleDismissals)
 	}
 }
 

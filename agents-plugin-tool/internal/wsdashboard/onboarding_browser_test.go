@@ -15,16 +15,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// TestHomeOnboardingWizardBrowser drives the permanent Home setup and guide
-// card on a fresh daemon in headless Chromium: the card opening on the first
-// unfinished Setup step with live marks, the session rail docked open on Home
-// at 1440, 1024, and 1700 (a collapsed preference applies elsewhere and stays
-// stored), Harnesses readiness, the Companion tiers with the official catalog
-// stubbed empty in the browser (the shipped one downloads from GitHub), the live tour over the real rail with its title card and
-// Previous/Next, persisted completion, the Guide chapters with every step's
-// screenshot, and a reload opening on the Guide. WS_ONBOARDING_SHOTS (an
-// absolute directory) keeps the screenshots.
-func TestHomeOnboardingWizardBrowser(t *testing.T) {
+// TestOnboardingWizardBrowser drives the permanent Home setup card on a fresh
+// daemon in headless Chromium: the card opening on the first unfinished Setup
+// step with live marks, the session rail docked open on Home at 1440, 1024,
+// and 1700 (a collapsed preference applies elsewhere and stays stored),
+// Harnesses readiness with the Option A inline 4-tier & effort mapping drawer
+// (defaults, calm plan notice, edits/saves via /api/config/set, per-row reset
+// via /api/config/reset), the Companion tiers with the official catalog
+// stubbed empty in the browser, the live tour over the real rail with its
+// title card and Previous/Next, persisted completion, and reload state.
+// WS_ONBOARDING_SHOTS (an absolute directory) keeps the screenshots.
+func TestOnboardingWizardBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -56,7 +57,7 @@ func TestHomeOnboardingWizardBrowser(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"harnesses":[{"harness":"claude","available":true,"lead":true},{"harness":"codex","available":false,"error":"codex: executable not found"},{"harness":"agy","available":true}]}`))
+		_, _ = w.Write([]byte(`{"harnesses":[{"harness":"claude","available":true,"lead":true,"models":[{"id":"haiku","display_name":"Claude Haiku","thinking":false},{"id":"sonnet","display_name":"Claude Sonnet","thinking":true},{"id":"opus","display_name":"Claude Opus","thinking":true}],"efforts":["low","medium","high","xhigh"]},{"harness":"codex","available":false,"error":"codex: executable not found"},{"harness":"agy","available":true,"models":[{"id":"gemini-2.5-flash","thinking":true},{"id":"gemini-2.5-pro","thinking":true}],"efforts":["low","medium","high"]}]}`))
 	})
 	// A session source and stored workspaces put the add-workspace + on the
 	// rail, as a real daemon does, so the tour can frame it.

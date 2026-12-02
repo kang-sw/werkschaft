@@ -5,6 +5,7 @@ import (
 	stdhtml "html"
 	"html/template"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -116,6 +117,44 @@ var viewInlineTags = map[string]bool{
 
 func isInlineViewTag(tag string) bool { return viewInlineTags[tag] }
 func isBlockViewTag(tag string) bool  { return strings.HasPrefix(tag, "v:") && !viewInlineTags[tag] }
+
+// isPhrasingBlockViewTag reports block-boundary <v:*> tags whose body renders
+// inside an HTML phrasing container (<p class="wsv-beat-lead"> or <span>) and
+// therefore drops a single paragraph's <p> wrapper.
+func isPhrasingBlockViewTag(tag string) bool {
+	switch tag {
+	case "v:lead", "v:kv", "v:metric":
+		return true
+	}
+	return false
+}
+
+// indentedParagraphParser lets 4+ space indented lines open paragraphs when
+// indented code blocks are disabled (viewArticleMarkdown); Goldmark's default
+// paragraph parser returns CanAcceptIndentedLine() == false and would drop
+// 4+ space lines after a blank line.
+type indentedParagraphParser struct{ parser.BlockParser }
+
+func (indentedParagraphParser) CanAcceptIndentedLine() bool { return true }
+
+// indentedRawTextHTMLBlock lets 4+ space indented HTML blocks open cleanly
+// when indented code blocks are disabled, avoiding spurious <p>/<br> wrappers
+// around pretty-printed HTML inside <v:article>.
+type indentedRawTextHTMLBlock struct{ rawTextHTMLBlock }
+
+func (indentedRawTextHTMLBlock) CanAcceptIndentedLine() bool { return true }
+
+func (b indentedRawTextHTMLBlock) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	l, pos := reader.Position()
+	if pc.BlockIndent() > 3 && pc.BlockOffset() > 0 {
+		reader.Advance(pc.BlockOffset())
+	}
+	node, state := b.rawTextHTMLBlock.Open(parent, reader, pc)
+	if node == nil {
+		reader.SetPosition(l, pos)
+	}
+	return node, state
+}
 
 func isLiteralHTMLTag(tag string) bool {
 	switch tag {
@@ -303,7 +342,11 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		if stackDiagramSource(vstack) {
 			out.WriteString(s[segStart:pos])
 		} else {
-			out.WriteString(c.renderMarkdownRun(s[segStart:pos]))
+			keepSingleP := stopAtArticleClose
+			if len(vstack) > 0 {
+				keepSingleP = !isPhrasingBlockViewTag(vstack[len(vstack)-1])
+			}
+			out.WriteString(c.renderMarkdownRun(s[segStart:pos], keepSingleP))
 		}
 	}
 	for i := start; i < end; {
@@ -484,7 +527,7 @@ type viewMaskEntry struct {
 	comment     bool
 }
 
-func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
+func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string {
 	if strings.TrimSpace(raw) == "" {
 		return raw
 	}
@@ -597,10 +640,15 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
 		i += rawLen
 	}
 	masked.WriteString(dedented[last:])
+	mdInput := decodeViewCodeEntities(masked.String(), c.child.viewArticleMarkdown().Parser())
 
 	c.runSeq++
 	salt := "wsview-" + strconv.Itoa(c.runSeq)
-	rendered := string(c.child.convertWith(c.child.viewArticleMarkdown(), masked.String(), salt, nil))
+	md := c.child.viewArticleInlineMarkdown()
+	if keepSingleP {
+		md = c.child.viewArticleMarkdown()
+	}
+	rendered := string(c.child.convertWith(md, mdInput, salt, nil))
 	restored := restoreViewMasks(rendered, prefix, masks)
 
 	if leadNL {
@@ -610,6 +658,107 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
 		restored += "\n"
 	}
 	return restored
+}
+
+// decodeViewCodeEntities decodes single-escaped XML entities inside Markdown
+// inline code spans and fenced code blocks before Goldmark HTML-escapes them,
+// leaving prose, raw HTML tags, and non-entity ampersands intact.
+func decodeViewCodeEntities(s string, p parser.Parser) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	src := []byte(s)
+	doc := p.Parse(text.NewReader(src))
+	var spans []text.Segment
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.Kind() {
+		case ast.KindCodeSpan:
+			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+				if t, ok := c.(*ast.Text); ok {
+					spans = append(spans, t.Segment)
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		case ast.KindFencedCodeBlock:
+			for i := 0; i < n.Lines().Len(); i++ {
+				spans = append(spans, n.Lines().At(i))
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if len(spans) == 0 {
+		return s
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].Start != spans[j].Start {
+			return spans[i].Start < spans[j].Start
+		}
+		return spans[i].Stop < spans[j].Stop
+	})
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, seg := range spans {
+		if seg.Start < last || seg.Stop > len(s) || seg.Start >= seg.Stop {
+			continue
+		}
+		chunk := s[seg.Start:seg.Stop]
+		decoded := decodeViewCodeXMLEntities(chunk)
+		if decoded != chunk {
+			if !changed {
+				b.Grow(len(s))
+				changed = true
+			}
+			b.WriteString(s[last:seg.Start])
+			b.WriteString(decoded)
+			last = seg.Stop
+		}
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// decodeViewCodeXMLEntities decodes &lt;, &gt;, &quot;, and &amp; in one pass
+// so &amp;lt; becomes literal &lt;, bare & stays &, and raw <...> stays intact.
+func decodeViewCodeXMLEntities(s string) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		amp := strings.IndexByte(s[i:], '&')
+		if amp < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		b.WriteString(s[i : i+amp])
+		rest := s[i+amp:]
+		switch {
+		case strings.HasPrefix(rest, "&lt;"):
+			b.WriteByte('<')
+			i += amp + 4
+		case strings.HasPrefix(rest, "&gt;"):
+			b.WriteByte('>')
+			i += amp + 4
+		case strings.HasPrefix(rest, "&quot;"):
+			b.WriteByte('"')
+			i += amp + 6
+		case strings.HasPrefix(rest, "&amp;"):
+			b.WriteByte('&')
+			i += amp + 5
+		default:
+			b.WriteByte('&')
+			i += amp + 1
+		}
+	}
+	return b.String()
 }
 
 func restoreViewMasks(s, prefix string, masks []viewMaskEntry) string {
@@ -876,7 +1025,7 @@ func scanInlineMath(s string, i, end int) int {
 		}
 		if s[j] == '\n' {
 			nextEOL := lineEnd(s, j+1, end)
-			if isBlankLineStr(s[j+1:nextEOL]) {
+			if isBlankLineStr(s[j+1 : nextEOL]) {
 				return 0
 			}
 			continue

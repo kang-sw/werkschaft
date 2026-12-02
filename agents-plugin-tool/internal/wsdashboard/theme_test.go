@@ -34,7 +34,7 @@ func getTheme(t *testing.T, url, cookie string) (int, string) {
 }
 
 // The cookie is the only input: light and dark reach the root element from
-// the first byte; auto and anything else leave the root without the attribute.
+// the first byte; missing, auto, system and anything else render dark.
 func TestPagesRenderTheThemeCookieOnTheRoot(t *testing.T) {
 	f := startPageFixture(t)
 	writeFile(t, f.project+"/note.md", "# hello\n")
@@ -49,10 +49,11 @@ func TestPagesRenderTheThemeCookieOnTheRoot(t *testing.T) {
 		for _, c := range []struct{ cookie, want string }{
 			{"light", `data-theme="light"`},
 			{"dark", `data-theme="dark"`},
-			{"", ""},
-			{"auto", ""},
-			{"Dark", ""},
-			{`"><script>`, ""},
+			{"", `data-theme="dark"`},
+			{"auto", `data-theme="dark"`},
+			{"system", `data-theme="dark"`},
+			{"Dark", `data-theme="dark"`},
+			{`"><script>`, `data-theme="dark"`},
 		} {
 			code, body := getTheme(t, f.base+page.path, c.cookie)
 			if code != http.StatusOK {
@@ -60,11 +61,7 @@ func TestPagesRenderTheThemeCookieOnTheRoot(t *testing.T) {
 			}
 			root := body[strings.Index(body, "<html"):]
 			root = root[:strings.Index(root, ">")]
-			if c.want == "" {
-				if strings.Contains(root, "data-theme") {
-					t.Errorf("%s, cookie %q: root %q pins a theme", page.name, c.cookie, root)
-				}
-			} else if !strings.Contains(root, c.want) {
+			if !strings.Contains(root, c.want) {
 				t.Errorf("%s, cookie %q: root %q lacks %s", page.name, c.cookie, root, c.want)
 			}
 		}
@@ -98,8 +95,10 @@ func TestTopicFramesCarryThePinnedTheme(t *testing.T) {
 	for _, c := range []struct{ cookie, want string }{
 		{"light", `<html data-theme="light">`},
 		{"dark", `<html data-theme="dark">`},
-		{"", `<html>`},
-		{"auto", `<html>`},
+		{"", `<html data-theme="dark">`},
+		{"auto", `<html data-theme="dark">`},
+		{"system", `<html data-theme="dark">`},
+		{"bogus", `<html data-theme="dark">`},
 	} {
 		for _, path := range []string{"/s/boardsession?frame=1", "/s/livesession?frame=1"} {
 			_, body := getTheme(t, f.base+path, c.cookie)
@@ -158,14 +157,19 @@ func TestGearHoldsTheThemeSection(t *testing.T) {
 				t.Fatalf("%s (%s): no Settings menu", path, l.Code)
 			}
 			body = menu[1]
-			for _, key := range []string{"gear.theme", "gear.theme.auto", "gear.theme.light", "gear.theme.dark"} {
+			for _, key := range []string{"gear.theme", "gear.theme.light", "gear.theme.dark"} {
 				if !strings.Contains(body, wsi18n.T(l.Code, key)) {
 					t.Errorf("%s (%s): no %s text", path, l.Code, key)
 				}
 			}
-			for _, item := range []string{`data-theme-set=""`, `data-theme-set="light"`, `data-theme-set="dark"`} {
+			for _, item := range []string{`data-theme-set="light"`, `data-theme-set="dark"`} {
 				if !strings.Contains(body, item) {
 					t.Errorf("%s (%s): no %s item", path, l.Code, item)
+				}
+			}
+			for _, gone := range []string{`data-theme-set=""`, wsi18n.T(l.Code, "gear.theme.auto")} {
+				if strings.Contains(body, gone) {
+					t.Errorf("%s (%s): the system-theme option %q is back", path, l.Code, gone)
 				}
 			}
 		}
@@ -176,7 +180,7 @@ func TestGearHoldsTheThemeSection(t *testing.T) {
 // fallback, in each language the menu offers.
 func TestEveryTableTranslatesTheThemeKeys(t *testing.T) {
 	en := wsi18n.Table(wsi18n.Default)
-	for _, key := range []string{"gear.theme", "gear.theme.auto", "gear.theme.auto.sub", "gear.theme.light", "gear.theme.dark", "gear.title", "gear.title.lang"} {
+	for _, key := range []string{"gear.theme", "gear.theme.light", "gear.theme.dark", "gear.title", "gear.title.lang"} {
 		if en[key] == "" {
 			t.Fatalf("English table lacks %s", key)
 		}
@@ -210,7 +214,7 @@ func TestFirstPaintStyleInServedPageHeads(t *testing.T) {
 		{"framed file view", "/s/livesession/file?path=note.md&frame=1"},
 		{"framed finding page", "/s/notyetthere?frame=1"},
 	} {
-		for _, cookie := range []string{"dark", "light", ""} {
+		for _, cookie := range []string{"dark", "light", "", "auto", "system"} {
 			code, body := getTheme(t, f.base+tc.path, cookie)
 			wantCode := http.StatusOK
 			if tc.path == "/s/notyetthere?frame=1" {
@@ -241,9 +245,12 @@ func TestFirstPaintStyleInServedPageHeads(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{themeColorLight, themeColorDark, "color-scheme:light dark", "color-scheme:dark", "color-scheme:light"} {
+	for _, want := range []string{themeColorLight, themeColorDark, "color-scheme:dark", "color-scheme:light"} {
 		if !strings.Contains(wantInline, want) {
 			t.Errorf("firstPaintStyle() lacks %q", want)
 		}
+	}
+	if strings.Contains(wantInline, "prefers-color-scheme") {
+		t.Errorf("firstPaintStyle() follows the OS: %s", wantInline)
 	}
 }

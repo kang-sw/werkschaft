@@ -75,13 +75,11 @@ func (h *companionStudioEventHub) since(seq int64) (int64, []companionStudioEven
 	return h.seq, records, h.wake
 }
 
-func (d *Daemon) publishCompanionStudio(name string, event companionStudioEvent) {
-	data, err := json.Marshal(event)
-	if err != nil {
-		return
-	}
-	h := d.companionStudioHub(event.PackID)
+// publish appends one named record and wakes every stream. It reports the
+// connected stream count at publication time.
+func (h *companionStudioEventHub) publish(name string, data []byte) int {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.seq++
 	h.ring = append(h.ring, companionStudioEventRecord{h.seq, name, data})
 	if len(h.ring) > companionStudioEventCap {
@@ -89,7 +87,15 @@ func (d *Daemon) publishCompanionStudio(name string, event companionStudioEvent)
 	}
 	close(h.wake)
 	h.wake = make(chan struct{})
-	h.mu.Unlock()
+	return h.clients
+}
+
+func (d *Daemon) publishCompanionStudio(name string, event companionStudioEvent) {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	d.companionStudioHub(event.PackID).publish(name, data)
 	state := &d.companionStudio
 	state.mu.Lock()
 	if binding := state.byPack[event.PackID]; binding != nil {

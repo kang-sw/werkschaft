@@ -11,9 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gofrs/flock"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/mcp"
@@ -23,6 +26,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type replacementTestLog struct{ test *testing.T }
@@ -184,7 +188,45 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.config, "small", "", "vendor/fixture", wsagent.BackendWerk, "medium"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(sync.OnceFunc(f.cleanupHolders))
 	return f
+}
+
+// Daemon.Close detaches holders during replacement. Cleanup must authenticate
+// through a fresh manager after every opening has released its clients.
+func (f *werkDaemonFixture) cleanupHolders() {
+	t := f.t
+	t.Helper()
+	holders := newDashboardHoldersWithCore(f.state, io.Discard, &hostedExecLink{}, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
+	result, release := holders.StopAllFenced()
+	release()
+	holders.Close()
+	if len(result.Remaining) != 0 {
+		t.Errorf("fixture holder cleanup survivors: %+v", result.Remaining)
+		return
+	}
+	paths, err := filepath.Glob(filepath.Join(f.state, "holders-go", "*.owner.lock"))
+	if err != nil {
+		t.Errorf("find fixture owner locks: %v", err)
+		return
+	}
+	for _, path := range paths {
+		func(path string) {
+			lock := flock.New(path)
+			defer func() {
+				if err := lock.Close(); err != nil {
+					t.Errorf("close fixture owner lock: %v", err)
+				}
+			}()
+			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+				ok, err := lock.TryLock()
+				if err != nil {
+					t.Fatalf("acquire fixture owner lock: %v", err)
+				}
+				return ok, filepath.Base(path)
+			})
+		}(path)
+	}
 }
 
 type werkDaemonOpening struct {
@@ -237,16 +279,10 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 		t.Fatal("hosted exec jobs unavailable")
 	}
 	t.Cleanup(func() {
-		// The fixture owns this isolated holder manager and all its jobs.
-		// The active successor owns both child cleanup and its shared Core.
-		// A predecessor already detached during replacement can only report it.
-		result, release := holders.StopAllFenced()
-		release()
-		if len(result.Remaining) != 0 {
-			t.Logf("fixture holder cleanup: %+v", result.Remaining)
-		}
 		d.Close()
-		_ = jobs.Close()
+		if err := jobs.Close(); err != nil {
+			t.Errorf("close fixture exec jobs: %v", err)
+		}
 	})
 	host.exec.Store(jobs)
 	r.BindExecJobs(jobs)

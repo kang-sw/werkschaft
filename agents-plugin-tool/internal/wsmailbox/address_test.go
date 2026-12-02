@@ -84,3 +84,35 @@ func TestReplyIDBodyBoundsWithoutWordValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRemotePeerGrammar(t *testing.T) {
+	for _, body := range []string{"remote-abcdefgh", "remote-01234567", "remote-" + strings.Repeat("z", 24), "remote-a1b2c3d4"} {
+		addr, err := ParseAddress("id:" + body)
+		if err != nil || addr.Kind != RemotePeer || addr.ReplyID != body {
+			t.Fatalf("%q => %+v %v", body, addr, err)
+		}
+		if IsValidReplyID(body) {
+			t.Fatalf("remote %q accepted as local reply ID", body)
+		}
+	}
+	for _, raw := range []string{
+		"id:remote-", "id:remote-abcdefg", "id:remote-" + strings.Repeat("a", 25),
+		"id:remote-Abcdefgh", "id:remote-abcdefgh-", "id:remote-abc-defgh",
+		"id:remote-abcdefgh/", "id:remote-abcdefgh_", "id:remote-abcdefgh\nmore",
+		"id:remote-abcdefgh@machine", "id:remote-äbcdefgh", "id:remote-abcdefgh:foo",
+	} {
+		if addr, err := ParseAddress(raw); err == nil {
+			t.Fatalf("malformed %q accepted: %+v", raw, addr)
+		}
+	}
+	for _, raw := range []string{"a", "remote", strings.Repeat("z", 36)} {
+		addr, err := ParseAddress("id:" + raw)
+		if err != nil || addr.Kind != AddressReplyID {
+			t.Fatalf("local %q changed: %+v %v", raw, addr, err)
+		}
+	}
+	addr, err := ParseAddress("remote-abcdefgh@machine")
+	if err != nil || addr.Kind != AddressSlug {
+		t.Fatalf("slug changed: %+v %v", addr, err)
+	}
+}

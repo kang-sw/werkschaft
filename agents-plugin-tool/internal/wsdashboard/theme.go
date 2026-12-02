@@ -6,23 +6,18 @@ import (
 )
 
 // themeCookie is the browser cookie holding the gear menu's theme choice:
-// "light" or "dark". No cookie means auto, the page following the OS. The
-// server reads it so a page renders its root data-theme from the first byte,
-// with no flash of the wrong theme; the page script writes it.
+// "light" or "dark". No cookie means dark. The server reads it so a page
+// renders its root data-theme from the first byte, with no flash of the wrong
+// theme; the page script writes it.
 const themeCookie = "ws_dashboard_theme"
 
-// requestTheme is the theme a request pins: "light" or "dark" when the cookie
-// says so, else "" (auto). Any other cookie value is auto.
+// requestTheme is the theme a request pins: "light" when the cookie says so,
+// else "dark". Missing, empty, "auto", "system" and any other value are dark.
 func requestTheme(r *http.Request) string {
-	c, err := r.Cookie(themeCookie)
-	if err != nil {
-		return ""
+	if c, err := r.Cookie(themeCookie); err == nil && c.Value == "light" {
+		return "light"
 	}
-	switch c.Value {
-	case "light", "dark":
-		return c.Value
-	}
-	return ""
+	return "dark"
 }
 
 // firstPaintStyle returns an inline <style> block placed early in <head>
@@ -32,9 +27,7 @@ func requestTheme(r *http.Request) string {
 // linked stylesheets are still uncached.
 func firstPaintStyle() template.HTML {
 	return template.HTML(`<style id="ws-first-paint">` +
-		`html{background:var(--wb-bg,` + themeColorLight + `);color-scheme:light dark}` +
-		`@media(prefers-color-scheme:dark){html:not([data-theme="light"]){background:var(--wb-bg,` + themeColorDark + `)}}` +
-		`html[data-theme="dark"]{background:var(--wb-bg,` + themeColorDark + `);color-scheme:dark}` +
-		`html[data-theme="light"]{color-scheme:light}` +
+		`html{background:var(--wb-bg,` + themeColorDark + `);color-scheme:dark}` +
+		`html[data-theme="light"]{background:var(--wb-bg,` + themeColorLight + `);color-scheme:light}` +
 		`</style>`)
 }

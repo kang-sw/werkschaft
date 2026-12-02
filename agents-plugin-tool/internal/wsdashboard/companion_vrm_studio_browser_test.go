@@ -22,6 +22,8 @@ type companionVrmBrowserFixture struct {
 	vrm0ID string
 	vrm1ID string
 	d      *Daemon
+	// page is the underlying dashboard fixture, for tests that bind Studio sessions.
+	page *pageFixture
 }
 
 // startCompanionVrmBrowserFixture skips unless WS_PLAYWRIGHT_MODULE is set and
@@ -143,6 +145,7 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...f
 	})
 	fx.base = f.base
 	fx.d = f.d
+	fx.page = f
 	return fx
 }
 

@@ -14,15 +14,13 @@
   --ws-compact-shadow: 0 1px 3px rgb(0 0 0 / .07);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root[data-compact="1"]:not([data-theme="light"]) {
-    --ws-compact-bg: #181a1f;
-    --ws-compact-user-bg: #3c3222;
-    --ws-compact-user-fg: #f4ead6;
-    --ws-compact-ai-bg: #272a32;
-    --ws-compact-ai-fg: #e7e7e4;
-    --ws-compact-shadow: 0 2px 6px rgb(0 0 0 / .24);
-  }
+:root[data-compact="1"]:not([data-theme="light"]) {
+  --ws-compact-bg: #181a1f;
+  --ws-compact-user-bg: #3c3222;
+  --ws-compact-user-fg: #f4ead6;
+  --ws-compact-ai-bg: #272a32;
+  --ws-compact-ai-fg: #e7e7e4;
+  --ws-compact-shadow: 0 2px 6px rgb(0 0 0 / .24);
 }
 
 :root[data-compact="1"][data-theme="dark"] {

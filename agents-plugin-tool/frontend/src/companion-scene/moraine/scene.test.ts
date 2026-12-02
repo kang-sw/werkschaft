@@ -83,6 +83,7 @@ test("Moraine retains dock framing, terrain sun occlusion and lantern; disposal 
   const f = fixture(t);
   const scene = await f.build();
   assert.deepEqual(scene.dock, { dist: 1.85, height: 1.38, fov: 26 });
+  assert.equal(scene.shiftRefAspect, 1.0);
   assert.equal(scene.anchor.position.x, 8); assert.equal(scene.anchor.position.z, 36);
   assert.equal(scene.interiorLight?.parent, scene.anchor);
   assert.deepEqual(scene.interiorLight?.color, [1, 0.78, 0.55]);

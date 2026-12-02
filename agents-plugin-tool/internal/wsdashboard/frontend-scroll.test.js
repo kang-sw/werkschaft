@@ -45,7 +45,7 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
     window: { addEventListener() {} }, epoch: 1, histEpoch: 1, histBusy: true, histEnd: false, box: {}, opts: {}, prevOldestAt: '',
     ConvoScroll: { captureAnchor() { calls.push('capture'); return { m: 'reading' }; }, restoreAnchor(tok, sync) { calls.push(['restore', tok.m, sync]); } },
     frag: html => html, mergeEntries() { calls.push('merge'); convo.scrollHeight += 1500; return []; },
-    sweepOutImgs() {}, mermaid() {}, emitAuditEvent() {}, nearTop() { calls.push('nearTop'); }, res: { before: 'e1' }
+    sweepOutImgs() {}, mermaid() {}, math() {}, emitAuditEvent() {}, nearTop() { calls.push('nearTop'); }, res: { before: 'e1' }
   };
   vm.createContext(context);
   const convCore = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');

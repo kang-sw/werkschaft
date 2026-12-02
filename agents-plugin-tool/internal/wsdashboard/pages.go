@@ -29,7 +29,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/macos-word-nav.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -150,10 +150,10 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
-	"dashboard-onboarding-guide.js",
 	"dashboard-onboarding.js",
 }
 
@@ -200,6 +200,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
 	"dashboard-companion-stage-layout.js",
+	"dashboard-companion-stage-bay.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -211,6 +212,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion-messenger-cards.css",
 	"dashboard-companion-messenger-host.css",
 	"dashboard-companion-guide.css",
+	"dashboard-companion-window-modes.css",
 }
 
 var dashboardStyleFiles = []string{
@@ -225,6 +227,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
+	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
 	"dashboard-drawer.css",
@@ -248,6 +251,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -712,6 +716,7 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
+	TopbarGitDiffFile  string
 	BoardAuditFile     string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
@@ -827,6 +832,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	wrefHoverName, _ := wrefHoverAsset()
+	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
 	settingsTransferName, _ := settingsTransferAsset()
 	lucide, lerr := lucideSprite()
@@ -845,7 +851,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "macos-word-nav.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -919,6 +925,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
 			WrefHoverFile:      wrefHoverName,
+			TopbarGitDiffFile:  topbarGitDiffName,
 			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
@@ -988,7 +995,6 @@ func assetID(data pageAssetsData, source string) string {
 	raw, _ := json.Marshal(data)
 	h.Write(raw)
 	h.Write([]byte(source))
-	h.Write([]byte(guideAssets().id))
 	for _, l := range wsi18n.Languages() {
 		h.Write([]byte(wsi18n.Script(l.Code)))
 	}
