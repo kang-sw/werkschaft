@@ -1487,7 +1487,7 @@
   gap: 5px;
 }
 
-.wsv-scannable-list li {
+.wsv-scannable-list > li {
   position: relative;
   padding-left: 17px;
   font-size: 14.6px;
@@ -1495,7 +1495,7 @@
   color: color-mix(in srgb, var(--wb-fg) 92%, transparent);
 }
 
-.wsv-scannable-list li::before {
+.wsv-scannable-list > li::before {
   content: "";
   position: absolute;
   left: 3px;
@@ -1504,6 +1504,15 @@
   height: 5.5px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--wsv-blue) 68%, var(--wb-muted-fg));
+}
+
+.wsv-scannable-list ul,
+.wsv-scannable-list ol {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .wsv-beat-prose-box > ol,
@@ -1976,8 +1985,8 @@
 .wsv-compare-3-2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .wsv-compare-2-3 { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 
-.wsv-art-root .wsv-card-body ul,
-.wsv-compare-grid .wsv-card-body ul {
+.wsv-art-root .wsv-card-body > ul,
+.wsv-compare-grid .wsv-card-body > ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1986,8 +1995,8 @@
   gap: 7px;
 }
 
-.wsv-art-root .wsv-card-body ul li,
-.wsv-compare-grid .wsv-card-body ul li {
+.wsv-art-root .wsv-card-body > ul > li,
+.wsv-compare-grid .wsv-card-body > ul > li {
   position: relative;
   padding-left: 14px;
   font-size: 13px;
@@ -1995,8 +2004,8 @@
   color: color-mix(in srgb, var(--wb-fg) 90%, transparent);
 }
 
-.wsv-art-root .wsv-card-body ul li::before,
-.wsv-compare-grid .wsv-card-body ul li::before {
+.wsv-art-root .wsv-card-body > ul > li::before,
+.wsv-compare-grid .wsv-card-body > ul > li::before {
   content: "";
   position: absolute;
   left: 2px;
@@ -2005,6 +2014,31 @@
   height: 5px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--wsv-accent, var(--wsv-blue)) 78%, transparent);
+}
+
+.wsv-art-root .wsv-card-body > ol,
+.wsv-compare-grid .wsv-card-body > ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wsv-art-root .wsv-card-body > ol > li,
+.wsv-compare-grid .wsv-card-body > ol > li {
+  font-size: 13px;
+  line-height: 1.56;
+  color: color-mix(in srgb, var(--wb-fg) 90%, transparent);
+}
+
+.wsv-art-root .wsv-card-body :is(ul, ol) :is(ul, ol),
+.wsv-compare-grid .wsv-card-body :is(ul, ol) :is(ul, ol) {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .wsv-art-root .wsv-callout {
@@ -2168,7 +2202,7 @@
   .wsv-art-subtitle { font-size: 13.4px; }
   .wsv-beat-section > .wsv-beat-head > .wsv-beat-title { font-size: 15px; }
   .wsv-view p.wsv-beat-lead,
-  .wsv-scannable-list li,
+  .wsv-scannable-list > li,
   .wsv-beat-prose-box > ol li,
   .wsv-beat-block > ol li,
   .wsv-art-root .wsv-beat-prose-box > p:not(.wsv-beat-lead) {
@@ -2198,7 +2232,7 @@
   .wsv-art-subtitle { font-size: 12.8px; }
   .wsv-beat-section > .wsv-beat-head > .wsv-beat-title { font-size: 14.2px; }
   .wsv-view p.wsv-beat-lead,
-  .wsv-scannable-list li,
+  .wsv-scannable-list > li,
   .wsv-beat-prose-box > ol li,
   .wsv-beat-block > ol li,
   .wsv-art-root .wsv-beat-prose-box > p:not(.wsv-beat-lead) {

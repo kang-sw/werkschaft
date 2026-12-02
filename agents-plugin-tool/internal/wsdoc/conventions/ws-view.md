@@ -19,6 +19,7 @@ Tones: `default`, `blue`, `amber`, `green`, `purple`, `red`, `muted` (unknown â†
 Body formatting and math are scoped by `<v:article>`:
 - Outside `<v:article>`, write bodies as HTML fragments; Markdown syntax and `$...$`/`$$...$$` stay literal text (only `<v:term formula="...">` renders TeX in its popover).
 - Inside `<v:article>` and its descendants, bodies parse Markdown (headings, lists, emphasis, fenced code, tables) and LaTeX math (`$...$` inline, `$$...$$` display, rendered via on-demand KaTeX MathML). Indented code blocks are disabled so pretty-printed indentation stays prose or HTML.
+- Inside `<v:article>` code spans and fenced code blocks, write raw `<...>` directly (it is not stripped as markup); single-escaped `&lt;`, `&gt;`, `&quot;`, and `&amp;` also decode once, so use `&amp;lt;` when literal `&lt;` is needed.
 - Keep `<v:mermaid>` diagram source and `<code>`/`<pre>`/`<script>`/`<style>`/`<textarea>` literal everywhere; `<ws:wref>` works in bodies (not inside diagram source, literal tags, or math spans).
 - Within a single Markdown run inside `<v:article>`, leave a blank line after a raw HTML block (such as `<div>...</div>`) before following Markdown (`- item`); block `<v:*>` tags end a run automatically.
 
