@@ -86,9 +86,11 @@ async function checkJumpPin(browser, release) {
     const released = await measure();
     await grow(110);
     const after = await measure();
-    assert.ok(Math.abs(after.top - released.top) <= 3, release + ' releases scrollTop: ' + JSON.stringify({ released, after }));
-    assert.ok(after.offset > released.offset + 100, 'growth after release moves the panel');
-    console.log('conversation panel jump holds through late heights and releases on ' + release);
+    // No pin expires: after any release the center line still holds, so
+    // growth above it is compensated and the panel stays put.
+    assert.ok(Math.abs(after.offset - released.offset) <= 3, release + ' keeps the panel in place: ' + JSON.stringify({ released, after }));
+    assert.ok(after.top > released.top + 100, 'growth above is compensated after ' + release);
+    console.log('conversation panel jump holds through late heights before and after ' + release);
   } finally {
     await tab.close();
   }
