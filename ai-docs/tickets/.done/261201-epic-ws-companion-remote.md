@@ -3,6 +3,7 @@ title: "Werkschaft Companion Remote — 공용 원격 채팅 PWA · 대시보드
 related:
   261118-feat-ws-remote-chat-bridge: superseded and dropped; security, T0, and dedupe invariants absorbed here and into child tickets
   261112-research-ws-daemon-extension-protocol-chat-adapter: separate ws-ext external chat ingestion track (not in this epic's scope)
+completed: 2026-12-03
 ---
 
 # Werkschaft Companion Remote — Shared Remote Chat PWA, Dashboard 1:N Hub & E2E Relay
@@ -32,7 +33,7 @@ Provide a dedicated, end-to-end encrypted remote and local 1:N conversation surf
 - `261202-feat-ws-remote-relay-v1` (`.done/`, merged into `develop`) — Blind E2E relay protocol `ws-remote-relay/v1`, embeddable Go relay package/CLI (`internal/wsremoterelay/`, `cmd/ws-remote-relay/`), and Cloudflare Workers Free (SQLite DO + WS Hibernation) template (`deploy/cf-remote-relay/`) + shared-vector parity suite.
 - `261202-feat-ws-mailbox-remote-peer` (`.done/`, merged into `develop`) — T0 capability-gated `ws/mailbox` virtual peer (`id:remote-<token>`), Type 3 SQLite sidecar (`internal/wsremote/`, `remote-mailbox.sqlite`) outbox/dedupe/bindings/peers/attribution, sanitized remote provenance notes (1:1 DM + turn-end status nudge / group room silence-allowed), and session eligibility + manual-poll `delivered_to_mailbox -> consumed_by_cli` receipts.
 - `261202-feat-ws-remote-bridge-engine` (`.done/`, merged into `develop`) — Transport-agnostic `RemoteTransport` boundary (`RelayWSTransport` + `LocalDirectTransport`), per-device X25519 + XChaCha20-Poly1305 E2E crypto, one-time `ws-pair://v1` URI + inline SVG QR pairing & revocation, one-click Cloudflare OAuth auto-deploy Serve automation + direct URL config, direct outbound VAPID Web Push, explicit `dir_name`/`branch_name` session directory metadata, and localhost dashboard `#slot-top-right` drawer / `Serve` API.
-- `261202-feat-ws-remote-chat-pwa-and-drawer` (`ready/`, in progress) — Shared Core TypeScript UI anchored on the approved 3-column v2.1 interactive mockup (`(1567)=ok`), one-click Cloudflare OAuth Serve tab with collapsed advanced direct-URL drawer (`(1568)=c`), desktop `#slot-top-right` integrated drawer with multi-level Left Session Rail drag-and-drop, and standalone official-site Mobile PWA.
+- `261202-feat-ws-remote-chat-pwa-and-drawer` (`.done/`, merged into `develop`) — Shared Core TypeScript UI anchored on the approved 3-column v2.1 interactive mockup (`(1567)=ok`), one-click Cloudflare OAuth Serve tab with collapsed advanced direct-URL drawer (`(1568)=c`), desktop `#slot-top-right` integrated drawer with multi-level Left Session Rail drag-and-drop, and standalone official-site Mobile PWA.
 - Deferred Phase 2 follow-up (not yet ticketed): Encrypted explicit file/image push and standalone PWA `<ws:view>` rendering (`(1557)=a`).
 
 ## Cross-Child Decisions
@@ -64,3 +65,14 @@ Provide a dedicated, end-to-end encrypted remote and local 1:N conversation surf
 - Done: All four Phase 1 child tickets (`261202-feat-ws-remote-relay-v1`, `261202-feat-ws-mailbox-remote-peer`, `261202-feat-ws-remote-bridge-engine`, `261202-feat-ws-remote-chat-pwa-and-drawer`) are implemented, verified end-to-end, merged to `develop`, and closed in `.done/`.
 - Dropped: Owner retires the Companion Remote initiative in favor of another remote access model.
 - Deferred: Phase 2 encrypted file/image push, standalone PWA `<ws:view>` rendering (`(1557)=a`), non-HTTP `RemoteTransport` adapters (SSH stdio, private TCP/QUIC), commercial hosted relay tiers, and native mobile wrapper apps.
+
+
+## Resolution (2026-12-03)
+
+All four Phase 1 child tickets are implemented, independently reviewed, verified end-to-end, merged to `develop`, and closed in `.done/`:
+- `261202-feat-ws-remote-relay-v1` (`c4fb368bd` + hardening `3adf60e05`)
+- `261202-feat-ws-mailbox-remote-peer` (`586f9cfab` + hardening `06695f3ae`)
+- `261202-feat-ws-remote-bridge-engine` (`2e1934954` + hardening `23da316cf` + race fix `04d23177f` + Sweep 5/7 fixes `ee899cecb`, `ae0a192c5`)
+- `261202-feat-ws-remote-chat-pwa-and-drawer` (`2a90f3e5f`)
+
+Deferred Phase 2 items (encrypted file/image push, standalone PWA `<ws:view>`, non-HTTP `RemoteTransport` adapters) remain outside Phase 1 scope per `(1557)=a` and `(1568)=c`.
