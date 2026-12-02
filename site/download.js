@@ -195,12 +195,32 @@
       var a = asset(key);
       if (!a) return '';
       return '<details class="dl-block dl-sha-box"><summary class="dl-lbl">' + esc(t('dl.sha.lbl')) +
-        ' · ' + esc(a.file) + '</summary>' +
+        ' · <span class="dl-lbl-f">' + esc(a.file) + '</span></summary>' +
         cmdWell(OS_DATA[osKey].prompt, shaCommand(osKey, a.file), t) +
         '<div class="dl-digest-row"><div class="dl-digest-meta"><span class="dl-digest-k">' +
         esc(t('dl.sha.digest')) + '</span><code class="dl-digest-v">' + esc(a.sha) + '</code></div>' +
         '<button type="button" class="dl-copy" data-copy="' + esc(a.sha) + '" aria-label="' + esc(t('dl.copy.digest')) + '">' +
         ICON_COPY + '<span>' + esc(t('dl.copy')) + '</span></button></div></details>';
+    }
+
+    function altOption(key, titleKey, tagKey, hintKey, osKey, t) {
+      var a = asset(key);
+      var meta = a
+        ? esc(REL.version) + ' · ' + esc(a.size)
+        : esc(REL.version ? t('dl.not.in.ver', { ver: REL.version }) : t('dl.unavailable.short'));
+      var btnLabel = a ? t('dl.btn.dl', { file: FORMATS[key] }) : t(titleKey);
+      return '<div class="dl-alt-item' + (a ? '' : ' is-missing') + '">' +
+        '<div class="dl-alt-hd">' +
+          '<div class="dl-alt-title">' +
+            '<span class="dl-alt-name">' + esc(t(titleKey)) + '</span>' +
+            '<span class="dl-alt-tag">' + esc(t(tagKey)) + '</span>' +
+          '</div>' +
+          '<span class="dl-spec">' + meta + '</span>' +
+        '</div>' +
+        '<div class="dl-actions">' + downloadAction(key, btnLabel, false, t) + '</div>' +
+        '<p class="dl-alt-desc">' + esc(t(hintKey)) + '</p>' +
+        verification(key, osKey, t) +
+      '</div>';
     }
 
     function renderStage() {
@@ -211,15 +231,19 @@
       var secondary = '';
       if (activeOS === 'win') {
         secondary = '<div class="dl-block"><span class="dl-lbl">' + esc(t('dl.secondary')) + '</span>' +
-          '<div class="dl-actions">' +
-          downloadAction('winPortable', t('dl.win.arch.portable'), false, t) +
-          downloadAction('winMsi', t('dl.win.arch.msi'), false, t) + '</div></div>' +
-          verification('winPortable', activeOS, t) + verification('winMsi', activeOS, t);
+          '<div class="dl-alt-list">' +
+            altOption('winPortable', 'dl.win.arch.portable', 'dl.win.portable.tag', 'dl.win.portable.hint', activeOS, t) +
+            altOption('winMsi', 'dl.win.arch.msi', 'dl.win.msi.tag', 'dl.win.msi.hint', activeOS, t) +
+          '</div></div>';
       }
       var sums = REL.assets.sha256sums;
       var sumsURL = DOWNLOAD_PREFIX + REL.version + '/Werkschaft-SHA256SUMS';
-      var sumsLink = sums && sums.name === 'Werkschaft-SHA256SUMS' && sums.url === sumsURL
-        ? '<a class="dl-link-mut" href="' + esc(sumsURL) + '">Werkschaft-SHA256SUMS</a>' : '';
+      var hasSums = Boolean(sums && sums.name === 'Werkschaft-SHA256SUMS' && sums.url === sumsURL);
+      var sumsLink = hasSums
+        ? '<a class="dl-link-mut" href="' + esc(sumsURL) + '" rel="noopener">Werkschaft-SHA256SUMS ↗</a>' : '';
+      var sumsNote = REL.version
+        ? '<p class="dl-foot-note">' + esc(t(hasSums ? 'dl.sums.present' : 'dl.sums.absent', { ver: REL.version })) + '</p>'
+        : '';
 
       stage.innerHTML = '<div class="dl-grid" role="tabpanel" id="dl-panel-' + activeOS + '" aria-labelledby="dl-tab-' + activeOS + '">' +
         '<div class="dl-card"><div class="dl-card-top"><span class="dl-lbl">' + esc(t(cfg.labelKey)) + '</span>' +
@@ -228,8 +252,8 @@
         downloadAction(cfg.primary, t('dl.btn.dl', { file: FORMATS[cfg.primary] }), true, t) + '</div>' +
         '<p class="dl-trust-p">' + esc(t(a ? cfg.installKey : (REL.version ? 'dl.unavailable' : 'dl.unknown'), { ver: REL.version })) + '</p></div>' +
         verification(cfg.primary, activeOS, t) + secondary +
-        '<div class="dl-actions"><a class="dl-link-mut" href="' + esc(tagHref) + '" rel="noopener">' +
-        esc(t('dl.btn.releases')) + ' ↗</a>' + sumsLink + '</div></div>' + buildTrustCard(activeOS, t) + '</div>';
+        '<div class="dl-foot"><div class="dl-actions"><a class="dl-link-mut" href="' + esc(tagHref) + '" rel="noopener">' +
+        esc(t('dl.btn.releases')) + ' ↗</a>' + sumsLink + '</div>' + sumsNote + '</div></div>' + buildTrustCard(activeOS, t) + '</div>';
     }
 
     function setOS(nextOS) {
