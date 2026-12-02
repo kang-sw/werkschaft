@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c3166e4f7e3a39ad
 sage-review-completeness-reviewed: c3166e4f7e3a39ad
+completed: 2026-12-02
 ---
 
 # 4-Mode Companion Left-Rail Window Architecture
@@ -200,6 +201,15 @@ Per `(1914)=a`, scenic window bay height (`--companion-scene-bay`, `184–480px`
 - Local Node tests:
   - `node --test agents-plugin-tool/internal/wsdashboard/frontend-companion.test.js agents-plugin-tool/internal/wsdashboard/frontend-settings.test.js` (covers Settings row rendering/dimming, quick menu `canWrite()` gating, mode selection, and `POST /api/config/set`).
 
+### Result (7d230cb17) - 2026-12-02
+
+- Landed `dashboard.companion_window_mode` (enum `bottom|scene-front|menu-slot|menu-full`, default `bottom`, global) across manifest, `CompanionWindowModeKey`/`CompanionConfig.WindowMode`, `manifestGlobalOnlyKeys`, `dashboardCompanionConfig`, settings catalog, 11 locale tables, description digests, and package assets; shell keep-prefix added for the quick-menu labels.
+- Settings row in `BODY_KEYS`, dimmed + `cs-coupled` while scene is `off`; quick-menu select shown only for `canWrite() && scene !== "off"`, posting `{scope:"global"}` via `setConfig`.
+- `#rail[data-companion-window-mode]` is set by `stageWindow.sync()` only while the bay is active (scene on, `rail-slot` dock, slot > 0) and cleared otherwise; unknown values normalize to `bottom`.
+- T0: absent/invalid value falls back to `entry.Default`; unknown keys survive unrelated override writes (new tests in `dashboard_companion_test.go`).
+- Deviation (cosmetic): `wsconfigservice/transfer_portability.go` also needed the key registration (mirrors the predecessor) for the `companion/portable` audit.
+- Verification: `generate-package-assets.py --check` ok; targeted `go test ./internal/mcp` (Companion|DashboardConfig|DashboardSettings|TransferPortability|SettingsDescriptions) ok; `./internal/wsi18n`, `./internal/wspackage`, `./internal/wsconfigservice` ok; `GOOS=windows go vet ./...` ok; Node companion+settings suites 364/364 after the develop merge (`cfc8ca1ef`).
+
 ### Phase 2: 4-Mode Left-Rail Layout, Frosted Card Styling, and Full-Scroll Elevation Engine
 
 Depends on Phase 1 landing `windowMode` in `CompanionConfig` and `#rail[data-companion-window-mode]`.
@@ -245,3 +255,32 @@ Depends on Phase 1 landing `windowMode` in `CompanionConfig` and `#rail[data-com
     3. **Mode 2 & Mode 3 interaction & independent resize check:** Verify wheel-scroll passes through the `pointer-events: none` scenic bay (`z: 20`) in Mode 2, scrolling to bottom lifts the last workspace item / `.rws-unreg` above the fade mask and character for full clickability, `.ws-companion-resize` (`z: 35`) drags `--companion-scene-bay` smoothly across `184–480px` (`ws.companion.sceneBayHeight`) without stretching the VRM character, the crown resize grab handle (`z: 35`) independently resizes `--companion-slot` (`ws.companion.vrmHeight`) within `vrmSizing` bounds, both keys persist across reload, and Mode 1 preserves its `152px` legacy minimum unchanged.
     4. **Modes 3–4 legibility, Mode 4 clearance & click-through check:** Verify floating frosted cards (`72%` opacity via `dashboard-style.md` tokens in both dark and light themes, `8px` blur, `18%` scrim, `10px` radius, `8px` symmetric gutters) maintain text contrast over busy daytime/golden scenic backgrounds, clicks on workspace rows behind the transparent VRM overlay (`z: 30`) route cleanly, and Mode 4 hides `.ws-companion-resize` while keeping the crown resize grab handle active and using dynamic `calc(var(--companion-slot) + 16px)` bottom clearance.
     5. **Performance & forced-reflow check:** Measure scroll, resize, and mode-switch passes in Chromium to verify zero forced synchronous reflows during scroll/mode switch and smooth 60fps scroll without `>50ms` LoAF spikes under `backdrop-filter: blur(8px)` + `contain: layout style paint` over the animated canvas.
+
+### Result (d879f60a6) - 2026-12-02
+
+- **Engine (`d32b8902b`):** `window-geometry.ts` adds `WindowMode`, `isFixedWindowMode`, `toWindowMode`, and `scrollElevation(..., fullScroll, out?)`. Mode 1 output is bit-identical to `scrollLock`, including overscroll. Modes 2–4 use `distance / maxScroll` with offset 0, so `uWin.z = 0` and `projection(..., 0)`. The legacy stage and the 3D controller take `mode` at mount and through `setOptions({mode})`. Fixed modes clip and observe against `bay.parentElement`. A bottom<->fixed switch rebinds the observers; fixed<->fixed switches only refresh. The GL context is never recreated. Scrolling stays undamped. Decision: `portraitFov()` widens the vertical fov below aspect 0.6, because at a 300x900 panel the 26° dock fov left only about 8.8° horizontally. Mode 1 never reaches that threshold.
+- **Placement and resize (`b3692ca70`):** In Modes 2–4 the bay node (with its canvas) moves into `.rail-session-panel`, gains `.ws-companion-window-scrim`, and gets `setOptions({mode})` after the move. A mode change during an async mount is reconciled before bind. The new `dashboard-companion-stage-bay.js` (`C.stageBay`) owns `ws.companion.sceneBayHeight` (184–480px, default 320, capped to the panel height). It writes `--companion-scene-bay` on `#rail` and `.ws-companion` and mirrors `data-window-mode` onto `.ws-companion`. `resizeControl` now takes multiple grips with a per-grip `active(el)`:
+  - `.ws-companion-resize` drives `vrmHeight` in Mode 1 and the scene bay in Modes 2–3, and is hidden in Mode 4.
+  - The new `.ws-companion-crown-resize` drives `vrmHeight` in Modes 2–4.
+- **CSS:** The new `dashboard-companion-window-modes.css` scopes every rule to a fixed mode. It implements the §1 z-orders, 72/64px mask fades, `max(...)` bottom paddings, 8px gutter and gap, and token-based frosted cards: `color-mix(--wb-card 72%)`, `--wb-line` hairline, `blur(8px)`, `contain: layout style paint`. Mode 1 CSS is untouched.
+- **Verification fixes (`d879f60a6`):**
+  - The scene-front grip hit band moved below the bay top so it no longer covers the last row.
+  - A measured `--companion-list-scrollbar` keeps the card gutters symmetric under overlay scrollbars.
+  - Mode 4 `.rhd` gets an opaque `--wb-card` background.
+  - The grip is visible at rest (.28).
+  - `bay.layout` moved to the end of the layout pass, removing a forced reflow on every bay-drag frame.
+- **Verification:**
+  - `TestCompanionWindowModesBrowser` (new; meadow plus colosseum; every Phase 2 Verification item 1–4 assertion, including click/wheel pass-through, last-row/`.rws-unreg` clickability, split drag persistence across reload, the Mode 1 152px minimum, and translucent light/dark cards): PASS.
+  - Node `frontend-companion*` 257/257 at `d879f60a6`; companion plus settings 364/364 after the merge.
+  - `npm run verify` 304/304; `build.mjs --check` ok; `generate-package-assets.py --check` ok; `GOOS=windows go vet ./...` ok.
+- **Visual comparison** (captures outside the repo; differences are only mockup SVG art, fonts and fixture content):
+  - compared `/tmp/wm-captures/live-dark-{meadow,colosseum}-<mode>-{top,mid,bottom}.png` vs `/tmp/wm-captures/mock-<mode>-{top,mid,bottom}.png` (the mockup is `ai-docs/assets/mockups/261202/companion-window-modes/index.html`): bottom match, scene-front match, menu-slot match, menu-full match.
+  - Light theme and the Mode 4 portrait check (meadow, cloud, colosseum, moraine) read cleanly.
+- **Performance** (Chromium tracing plus LoAF):
+  - Companion forced style/layout inside LoAF is 0ms in every pass.
+  - Grip/crown drags and pinned-mode scrolling produce 0 LoAF.
+  - The 3D scene's own render produces one 77–86ms LoAF on Mode 1 re-entry and on 3D mode switches. It is not caused by forced layout, and the same render path predates this ticket.
+- **Pre-existing failures, not caused by this ticket:**
+  - `TestCSSClassesDoNotCollideAcrossModules`, `TestRailNavigationClick`, `TestRailRowsClientRecovery` and `TestRailMarkupHostedSessions` also fail at the pre-ticket base `5b7843ad3`.
+  - The 10 `TestCompanion{BodyClickMessengerKnock,ClipV2,Settings,SettingsVrmAndTheme,StageWindow,VrmBadge,Vrm,VrmRailDock,VrmStep4Phase1,VrmPhase3Motion}Browser` tests also fail at `5b7843ad3` with the pre-ticket frontend build.
+- **Review (lite):** No Critical or Important findings. One Minor: the 3D hover-parallax `pointerHost` is captured at mount, so after a Mode 1 to fixed-mode switch it listens on `#rlist` rather than the panel.
