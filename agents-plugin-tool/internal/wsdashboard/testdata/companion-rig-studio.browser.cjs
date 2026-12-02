@@ -150,6 +150,12 @@ async function saveShot(page, name) {
     });
 
     await studioPage.goto(base + '/companion/studio?pack=' + encodeURIComponent(vrm1ID));
+    assert.equal(await studioPage.locator('.desktop-fallback').isVisible(), false);
+    await studioPage.evaluate(() => document.documentElement.setAttribute('data-desktop-titlebar', 'win32'));
+    assert.equal(await studioPage.locator('.desktop-fallback').isVisible(), true);
+    assert.equal(await studioPage.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
+    await studioPage.evaluate(() => document.documentElement.removeAttribute('data-desktop-titlebar'));
+
     try {
       await studioPage.waitForFunction(() => {
         const s = window.WsRigStudio?.getState();

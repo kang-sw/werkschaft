@@ -270,9 +270,13 @@ func (s *Server) companionWorkApprovalGate(ctx context.Context, entry sessionEnt
 		return formatCompanionDeniedError(name, "no_active_tab", fmt.Sprintf("%s denied: no dashboard confirmation host is available.", name))
 	}
 	res := s.daemonControl.RequestDaemonConfirmation(ctx, wsdashboard.DaemonConfirmRequest{
-		Tool:           name,
-		Summary:        companionApprovalSummary(name, args),
-		CompanionPause: true,
+		CallerSessionID: s.conversation,
+		Tool:            name,
+		Kind:            "mcp",
+		Scope:           "mcp:" + name,
+		ScopeLabel:      "mcp · " + name,
+		Summary:         companionApprovalSummary(name, args),
+		CompanionPause:  true,
 	})
 	if res.Approved {
 		return ""

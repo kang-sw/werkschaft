@@ -103,9 +103,39 @@
     }
     messenger.keyboardToggle();
   }
+  function shCtrlSpace() {
+    if (!shell && shHidden) return;
+    if (!shell && typeof framed !== "undefined" && framed) { shPost("key", { key: "ctrl-space" }); return; }
+    doc.dispatchEvent(new CustomEvent("ws-ctrl-space", { cancelable: true }));
+  }
+  window.werkschaftDesktop?.onCompanionShortcut?.(companionShortcut);
+  doc.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
+    if (e.target?.closest?.(".xterm, .tm-host")) return;
+    e.preventDefault();
+    shCtrlSpace();
+  }, true);
   // Keyboard events do not cross the session iframe. The rail forwards to
   // the shown frame; both paths activate the same visible control or toggle.
   doc.addEventListener("keydown", function (e) {
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (!shell && shHidden) return;
+      e.preventDefault();
+      companionShortcut();
+      return;
+    }
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (!shell && shHidden) return;
+      e.preventDefault();
+      companionShortcut();
+      return;
+    }
     if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 &&
         (e.code === "Space" || e.key === " ") && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       var target = e.target;
@@ -160,7 +190,8 @@
         // keys still count as presence for the companion away detector.
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
-        if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        if (m.wsShell === "key" && m.key === "ctrl-space") shCtrlSpace();
+        else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
         else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
@@ -214,7 +245,8 @@
         case "nav": if (on) shOpen(m.href, true); break;
         case "key":
           if (!on) break;
-          if (m.key === "companion") companionShortcut();
+          if (m.key === "ctrl-space") shCtrlSpace();
+          else if (m.key === "companion") companionShortcut();
           else if (m.key === "rail") railKey();
           else if (m.key === "esc" && railShown()) railOpen(false);
           break;
@@ -280,12 +312,12 @@
     });
     // The shell's hotkeys besides the rail's: the search palette's keys
     // (tracker.js qShortcut) open the shown frame's palette; Ctrl+K,
-    // Ctrl+Space and Cmd+K stay with a terminal by qShortcut's target rule.
+    // and Cmd+K stay with a terminal by qShortcut's target rule.
     doc.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
       var t = e.target, typing = !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])"));
       var term = !!(t && t.closest && t.closest(".xterm")), k = (e.key || "").toLowerCase() === "k";
-      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k || e.code === "Space" || e.key === " ") : e.key === "/" && !typing) {
+      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k) : e.key === "/" && !typing) {
         e.preventDefault();
         shSearch();
       }
@@ -499,7 +531,12 @@
         tkSearch();
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
-      } else if (m.wsShell === "settings") { setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
+      } else if (m.wsShell === "settings") {
+        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) {
+          var captionInset = m.titlebarInset + "px";
+          if (root.style.getPropertyValue("--desktop-caption-inset") !== captionInset) root.style.setProperty("--desktop-caption-inset", captionInset);
+        }
+        setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }

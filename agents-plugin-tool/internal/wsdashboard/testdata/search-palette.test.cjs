@@ -103,7 +103,7 @@ for (const selector of ['input', 'textarea', 'select', '[contenteditable]']) {
   assert.equal(ctx.qShortcut(key('/', { target: { closest: s => s.includes(selector.split('[')[0]) ? {} : null } })), false);
 }
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true })), true);
-assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space' })), true);
+assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space' })), false);
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, isComposing: true })), false);
 function inside(selector) { return { closest: s => s.split(',').map(x => x.trim().split(':')[0]).includes(selector) ? {} : null }; }
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, target: inside('.xterm') })), false, 'Ctrl+K from a terminal');
@@ -111,7 +111,7 @@ assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target: insi
 assert.equal(ctx.qShortcut(key('k', { metaKey: true, target: inside('.xterm') })), false, 'Cmd+K from a terminal');
 for (const target of [inside('textarea'), inside('[contenteditable]'), inside('input')]) {
   assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, target })), true, 'Ctrl+K from an editor');
-  assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target })), true, 'Ctrl+Space from an editor');
+  assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target })), false, 'Ctrl+Space from an editor');
   assert.equal(ctx.qShortcut(key('k', { metaKey: true, target })), true, 'Cmd+K from an editor');
 }
 assert.equal(ctx.qShortcut(key('k', { metaKey: true })), true, 'Cmd+K');

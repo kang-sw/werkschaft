@@ -41,6 +41,7 @@ func fullCloneState() *State {
 						ID: "e1", Kind: "log", Text: "hello", At: "2026-11-28T00:00:05Z",
 						TopicState:       json.RawMessage(`{"v":1,"op":"set"}`),
 						BoardNotice:      json.RawMessage(`{"v":1}`),
+						TopicRelation:    json.RawMessage(`{"topic":"future"}`),
 						AgentEvent:       json.RawMessage(`{"v":1}`),
 						WaitingOn:        json.RawMessage(`{"v":1,"targets":["a"]}`),
 						UnblockedReceipt: json.RawMessage(`{"v":1}`),
@@ -102,7 +103,7 @@ func mutateCloneEverywhere(c *State) {
 		for j := range d.Entries {
 			e := &d.Entries[j]
 			e.Text = "MUT"
-			for _, raw := range []json.RawMessage{e.TopicState, e.BoardNotice, e.AgentEvent, e.WaitingOn, e.UnblockedReceipt, e.Inputs} {
+			for _, raw := range []json.RawMessage{e.TopicState, e.BoardNotice, e.AgentEvent, e.TopicRelation, e.WaitingOn, e.UnblockedReceipt, e.Inputs} {
 				for k := range raw {
 					raw[k] = 'X'
 				}

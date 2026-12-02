@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -355,5 +356,114 @@ func TestDashboardControlEffectiveSnapshotAndLiveToggle(t *testing.T) {
 	}
 	if cur, _ := h.runner.RecordByReplyID(lead.ID); cur.DashboardControlAccess {
 		t.Fatalf("RecordByReplyID did not immediately reflect live revoke")
+	}
+}
+
+func TestDaemonGrantRevocationHooksAndAgentRecordLabel(t *testing.T) {
+	h := newLeadHarness(t)
+	var muRevoke sync.Mutex
+	var revokedIDs []string
+	h.opts.OnRevokeDaemonGrants = func(replyID string) {
+		muRevoke.Lock()
+		revokedIDs = append(revokedIDs, replyID)
+		muRevoke.Unlock()
+	}
+	snapshotRevoked := func() []string {
+		muRevoke.Lock()
+		defer muRevoke.Unlock()
+		return append([]string(nil), revokedIDs...)
+	}
+	clearRevoked := func() {
+		muRevoke.Lock()
+		revokedIDs = nil
+		muRevoke.Unlock()
+	}
+
+	h.opts.WSMCP = func(string) (MCPCommand, error) {
+		return MCPCommand{Command: "/fake/ws-mcp", Env: map[string]string{"WS_NS": "ws"}}, nil
+	}
+	h.start()
+	h.runner.SetEndpoint("http://127.0.0.1:4242")
+
+	// 1. AgentRecord populates Label from Record.Label.
+	lead := h.lead(BackendClaude, LeadOptions{DashboardControlAccess: true})
+	leadConv := h.runner.conv(lead.ID)
+	leadConv.do(func() {
+		if err := leadConv.update(func(rec *Record) { rec.Label = "Control Lead" }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if snap, ok := h.runner.AgentRecord(lead.ID); !ok || snap.Label != "Control Lead" {
+		t.Fatalf("AgentRecord(%s) = %+v (ok=%v), want Label=%q", lead.ID, snap, ok, "Control Lead")
+	}
+
+	// Enabling when already enabled does not revoke; enabling from false does not revoke.
+	if _, err := h.runner.SetDashboardControlAccess(lead.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotRevoked(); len(got) != 0 {
+		t.Fatalf("SetDashboardControlAccess(true) unexpectedly revoked: %v", got)
+	}
+
+	// 2. SetDashboardControlAccess(false) fires OnRevokeDaemonGrants(replyID).
+	if _, err := h.runner.SetDashboardControlAccess(lead.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotRevoked(); len(got) != 1 || got[0] != lead.ID {
+		t.Fatalf("SetDashboardControlAccess(false) revoked = %v, want [%s]", got, lead.ID)
+	}
+	// Repeating false when already false does not double-fire.
+	if _, err := h.runner.SetDashboardControlAccess(lead.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotRevoked(); len(got) != 1 {
+		t.Fatalf("repeat false unexpectedly revoked again: %v", got)
+	}
+
+	// 3. Process exit / crash of a regular (non-companion) lead fires OnRevokeDaemonGrants(replyID) (Decision 161).
+	clearRevoked()
+	h.send(lead.ID, "hello")
+	holder := h.holder(lead.ID)
+	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-revoke-1", "default"), replyLine("u1", "ok"), resultLine(), stateLine(HarnessIdle))
+	h.idle(lead.ID)
+
+	h.holders.exit(holder, 1)
+	eventually(t, "process exit revokes daemon grants for regular lead", func() bool {
+		return len(snapshotRevoked()) >= 1
+	})
+	if got := snapshotRevoked(); got[0] != lead.ID {
+		t.Fatalf("process exit revoked = %v, want [%s]", got, lead.ID)
+	}
+
+	// 4. Stop and CloseConversation also fire OnRevokeDaemonGrants(replyID) for regular and companion leads.
+	clearRevoked()
+	h.send(lead.ID, "second")
+	holder2 := h.holder(lead.ID)
+	h.holders.out(holder2, stateLine(HarnessRunning), initLine("sess-revoke-1", "default"), replyLine("u2", "ok2"), resultLine(), stateLine(HarnessIdle))
+	h.idle(lead.ID)
+	if _, err := h.runner.CloseConversation(lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotRevoked(); len(got) < 1 || got[0] != lead.ID {
+		t.Fatalf("CloseConversation revoked = %v, want [%s...]", got, lead.ID)
+	}
+
+	// Companion session close also fires OnRevokeDaemonGrants.
+	clearRevoked()
+	comp := h.lead(BackendClaude, LeadOptions{CompanionRole: companionRoleWork})
+	compConv := h.runner.conv(comp.ID)
+	compConv.do(func() {
+		if err := compConv.update(func(rec *Record) { rec.Label = "Companion Brain" }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if snap, ok := h.runner.AgentRecord(comp.ID); !ok || snap.Label != "Companion Brain" {
+		t.Fatalf("companion AgentRecord(%s) = %+v (ok=%v), want Label=%q", comp.ID, snap, ok, "Companion Brain")
+	}
+	if _, err := h.runner.CloseConversation(comp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotRevoked(); len(got) != 1 || got[0] != comp.ID {
+		t.Fatalf("companion CloseConversation revoked = %v, want [%s]", got, comp.ID)
 	}
 }

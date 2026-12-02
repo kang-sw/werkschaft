@@ -30,6 +30,8 @@ export function mount(opts: Options, initial: Initial): Handle {
     createRenderTarget: engine.createRenderTarget, releaseRenderTarget: engine.releaseRenderTarget,
     renderTo: engine.renderTo, createResources, sceneResources, disposeObject, yieldBuild,
   };
+  let requestedView = typeof initial.view === "string" ? initial.view : "";
+  let scrollTarget = 0, scrollCur = 0, scrollVel = 0;
   let sceneId = initial.scene, mode = isTod(initial.tod) ? initial.tod : "auto";
   let scene: SceneInstance | null = null, fx: ReturnType<typeof particles.createParticles> | null = null;
   let build: AbortController | null = null, generation = 0;
@@ -47,7 +49,7 @@ export function mount(opts: Options, initial: Initial): Handle {
   const lamp = { pos: lampPos, color: [1, 1, 1] as [number, number, number], intensity: 1 };
   const lighting: tod.LightingInput = { preset: tod.DEFAULT_PRESETS.day, sun: studioSun, visibility: 1, lamp: null };
   const preset = tod.clonePreset(tod.DEFAULT_PRESETS.day);
-  const frame: Frame = { dt: 0, time: 0, idle: false, reducedMotion: false, quality: engine.quality, camera, sunDir: engine.shared.uSunDir.value, preset };
+  const frame: Frame = { dt: 0, time: 0, scroll: 0, view: requestedView, idle: false, reducedMotion: false, quality: engine.quality, camera, sunDir: engine.shared.uSunDir.value, preset };
   const before: BeforeRender = { ...frame, renderer: engine.renderer, engineApi };
   const scheduler = createScheduler({
     now: () => win.performance.now(), request: f => win.requestAnimationFrame(f),
@@ -99,22 +101,38 @@ export function mount(opts: Options, initial: Initial): Handle {
       const stylize = typeof debug?.stylize === "number" && Number.isFinite(debug.stylize) ? geom.clamp(debug.stylize, 0, 1) : 0.25;
       engine.shared.uStylize.value = engine.post.stylize = stylize;
       engine.shared.uTime.value = reduced ? 0 : time;
-      Object.assign(frame, { dt: reduced || idle ? 0 : dt, time: reduced ? 0 : time, idle, reducedMotion: reduced, quality: engine.quality });
+      scrollTarget = readScrollTarget();
+      if (reduced) { scrollCur = scrollTarget; scrollVel = 0; }
+      else if (dt > 0) {
+        const steps = Math.max(4, Math.ceil(dt / 0.0125)), h = dt / steps, OMEGA = 7;
+        for (let i = 0; i < steps; i++) {
+          scrollVel += (-OMEGA * OMEGA * (scrollCur - scrollTarget) - 2 * OMEGA * scrollVel) * h;
+          scrollCur += scrollVel * h;
+        }
+        if (Math.abs(scrollCur - scrollTarget) < 1e-4 && Math.abs(scrollVel) < 1e-4) { scrollCur = scrollTarget; scrollVel = 0; }
+        scrollCur = geom.clamp(scrollCur, 0, 1);
+      }
+      frame.dt = reduced || idle ? 0 : dt; frame.time = reduced ? 0 : time;
+      frame.idle = idle; frame.reducedMotion = reduced; frame.quality = engine.quality;
+      frame.scroll = scrollCur; frame.view = requestedView;
       scene.update?.(frame);
       const follow = reduced ? 1 : Math.min(1, dt * 2.5);
       px += (tx - px) * follow; py += (ty - py) * follow;
-      const yaw = px * 0.036, pitch = py * 0.018, d = scene.dock;
+      const pose = scene.pose, d = scene.dock, t = frame.time;
+      const hy = reduced ? 0 : (Math.sin(t * 0.37) * 0.6 + Math.sin(t * 0.83) * 0.4) * 0.0022;
+      const hp = reduced ? 0 : (Math.sin(t * 0.29 + 1.3) * 0.6 + Math.sin(t * 0.71) * 0.4) * 0.0015;
+      const yaw = (pose?.yaw ?? 0) + px * 0.02 + hy, pitch = (pose?.pitch ?? 0) + py * 0.01 + hp;
       scene.anchor.updateWorldMatrix(true, false);
       point.set(Math.sin(yaw) * Math.cos(pitch) * d.dist, d.height + Math.sin(pitch) * d.dist, Math.cos(yaw) * Math.cos(pitch) * d.dist);
       target.set(0, d.height, 0);
       scene.anchor.localToWorld(point); scene.anchor.localToWorld(target);
       camera.position.copy(point); camera.lookAt(target);
-      camera.fov = d.fov; camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      camera.fov = pose?.fov ?? d.fov; camera.far = scene.far; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
       scene.sky?.update(camera);
       if (scene.sky) { scene.sky.uniforms.uCirrus.value = preset.cirrus; scene.sky.uniforms.uStars.value = preset.stars; }
       engine.renderer.info.reset();
       engine.updateShadows(scene.scene);
-      fx?.update(camera, engine.size.H);
+      fx?.update(camera, engine.size.H, scene.exclude?.() ?? null);
       const sun = engine.shared.uSunDir.value;
       camera.getWorldDirection(fwd);
       const facing = fwd.dot(sun);
@@ -158,8 +176,9 @@ export function mount(opts: Options, initial: Initial): Handle {
     try {
       const module = await opts.loadScene(id);
       if (signal.aborted || disposed || ticket !== generation) return;
-      const created = await module.createScene({ THREE, engineApi, signal, quality: engine.quality });
+      const created = await module.createScene({ THREE, engineApi, signal, quality: engine.quality, view: requestedView });
       if (signal.aborted || disposed || ticket !== generation) { created.dispose(); return; }
+      created.setView?.(requestedView);
       scene = created;
       const density = QUALITY[engine.quality].particles;
       fx = particles.createParticles(THREE, engine.shared, { motes: Math.round(520 * density), petals: Math.round(180 * density) });
@@ -203,15 +222,23 @@ export function mount(opts: Options, initial: Initial): Handle {
   }, { passive: true, ...listeners });
   pointerHost.addEventListener("pointerleave", () => { tx = ty = 0; }, listeners);
 
+  function readScrollTarget() {
+    return list && list.scrollHeight - list.clientHeight > 0 ? geom.clamp(list.scrollTop / (list.scrollHeight - list.clientHeight), 0, 1) : 0;
+  }
   function bind(next: HTMLElement | null) {
     if (disposed || next === list) return;
     stop(); intersection?.disconnect(); listEvents?.abort();
     if (list) size.unobserve(list);
     list = next; intersecting = true;
+    scrollTarget = scrollCur = readScrollTarget(); scrollVel = 0;
     if (list) {
       const current = list;
       listEvents = new AbortController();
-      current.addEventListener("scroll", () => { opts.activity(); refresh(); }, { passive: true, signal: listEvents.signal });
+      current.addEventListener("scroll", () => {
+        scrollTarget = readScrollTarget();
+        if (motion.matches) { scrollCur = scrollTarget; scrollVel = 0; }
+        opts.activity(); refresh(motion.matches);
+      }, { passive: true, signal: listEvents.signal });
       size.observe(current);
       intersection = new IntersectionObserver(entries => {
         if (list !== current) return;
@@ -233,6 +260,15 @@ export function mount(opts: Options, initial: Initial): Handle {
     setOptions(options) {
       if (disposed) return;
       let changed = false;
+      if (typeof options.view === "string" && options.view !== requestedView) {
+        requestedView = options.view;
+        if (scene) {
+          const switched = scene.setView?.(requestedView);
+          if (switched !== false) {
+            engine.setShadows(scene.cascades ?? []); engine.invalidateShadows(); changed = true;
+          }
+        }
+      }
       if (isTod(options.tod) && options.tod !== mode) { mode = options.tod; engine.invalidateShadows(); changed = true; }
       if (isQuality(options.quality) && options.quality !== engine.quality) {
         engine.setQuality(options.quality); changed = true;
@@ -250,7 +286,7 @@ export function mount(opts: Options, initial: Initial): Handle {
     debugState() {
       const info = engine.renderer.info;
       return {
-        scene: disposed ? null : sceneId, ready: !!scene && !disposed, quality: engine.quality, tod: mode, todBlend: blend,
+        scene: disposed ? null : sceneId, ready: !!scene && !disposed, quality: engine.quality, tod: mode, todBlend: blend, view: requestedView, scroll: scrollCur,
         fps: scheduler.fps, frames, shadowRenders: engine.shadowRenders, renderTargets: engine.renderTargets,
         geometries: disposed ? 0 : info.memory.geometries, textures: disposed ? 0 : info.memory.textures,
         programs: disposed ? 0 : info.programs?.length ?? 0, drawCalls: disposed ? 0 : info.render.calls, contextLost: lost,

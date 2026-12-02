@@ -57,9 +57,8 @@ func terminologyForHarness(harness, namespace string) map[string]string {
 }
 
 // playbookTerminology selects the daemon agent idioms (agent.spawn and
-// mailbox.send) only for a caller that delegates through them (a Pi caller
-// without the native extension, or a Claude caller launched without its
-// native subagent tool) and whose effective tool surface permits them.
+// mailbox.send) only for a caller that delegates through them and whose
+// effective tool surface permits them.
 func playbookTerminology(harness string, daemonAgents bool, namespace string) map[string]string {
 	if daemonAgents {
 		return piMCPOnlyTerminology(namespace)
@@ -76,12 +75,12 @@ func (s *Server) callerRecord(key string) (wsagent.Record, bool, error) {
 }
 
 // callerDaemonAgents reports whether key belongs to a conversation that
-// delegates through the daemon's agent tools, by its callerRecord read once
-// and the record's own backend declaration
-// (ConnectionPolicy.DelegatesThroughDaemon): an MCP-only Pi conversation, or
-// a Claude conversation launched without its native subagent tool
-// (wsagent.RemovesSubagents). The record's backend decides, which a profile
-// override can make differ from the harness the connection is detected as.
+// delegates through the daemon's agent tools. Every agent.spawn child on a
+// registered worker backend runs without native subagents, independently of
+// its backend's connection policy. Historical records for retired backends
+// do not enable delegation.
+// Other conversations follow their own backend declaration, which a profile
+// override can make differ from the connection's detected harness.
 func (s *Server) callerDaemonAgents(key string) (bool, error) {
 	rec, ok, err := s.callerRecord(key)
 	if err != nil {
@@ -89,6 +88,13 @@ func (s *Server) callerDaemonAgents(key string) (bool, error) {
 	}
 	if !ok {
 		return false, nil
+	}
+	if !rec.Lead && wsagent.RemovesSubagents(rec) {
+		for _, registrations := range s.agentBackends() {
+			if reg, ok := registrations[rec.Backend]; ok && reg.WorkerCapable {
+				return true, nil
+			}
+		}
 	}
 	delegates := s.connectionOf(rec.Backend).DelegatesThroughDaemon
 	return delegates != nil && delegates(rec, func() *wsagent.Profile {
@@ -101,10 +107,9 @@ func (s *Server) callerDaemonAgents(key string) (bool, error) {
 	}), nil
 }
 
-// piMCPOnlyTerminology names the daemon's agent tools, which a Pi session
-// without the native extension and a Claude session without its native
-// subagent tool delegate through, using the runtime namespace. ContinueIdiom has no backticks because delegationTip wraps it
-// in a code span.
+// piMCPOnlyTerminology names the daemon's agent tools using the runtime
+// namespace for hosted workers and other daemon-delegating callers.
+// ContinueIdiom has no backticks because delegationTip wraps it in a code span.
 func piMCPOnlyTerminology(namespace string) map[string]string {
 	return map[string]string{
 		// No tier here: each site states the tier it wants (the manual's

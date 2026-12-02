@@ -15,7 +15,6 @@ EXPECTED_SKILLS = {
     "lead-audit-doc",
     "lead-coauthor-paged-document",
     "lead-bootstrap",
-    "lead-discuss",
     "lead-mockup",
     "lead-check-blockers",
     "lead-proceed",
@@ -41,6 +40,7 @@ EXPECTED_PRELOAD_EXCLUDED: set = set()
 
 FORBIDDEN_PATTERNS = {
     "retired add-rule skill": re.compile(r"\blead-add-rule\b"),
+    "retired discuss skill": re.compile(r"\blead-discuss\b"),
     "retired posture skill": re.compile(r"\blead-prefer-subagent\b"),
     "full ws MCP notation": re.compile(r"\bws/"),
     "full ws skill namespace": re.compile(r"\bws:"),

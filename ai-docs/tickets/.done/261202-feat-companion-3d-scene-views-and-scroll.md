@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e2d6d35c9ecacef9
 sage-review-completeness-reviewed: e2d6d35c9ecacef9
+completed: 2026-12-02
 ---
 
 # 3D Companion 2-Tier Scene/View Architecture, Right-Click Menu Controls, and `#rlist` Scroll Wiring
@@ -190,6 +191,20 @@ This ticket ports the approved 5-viewpoint Colosseum scroll-ascent design from [
   - Assert the quick menu omits the Scene/View rows when `data-sysopen` is absent (180), lists the Settings Scene choices (179), omits the View row for `moraine`, and posts `{ scope: "global", key, value }`.
 - Frontend TS (`agents-plugin-tool/frontend`): `npm run verify` (covers the new `views.ts`).
 
+### Result (5e45e83b) - 2026-12-02
+
+- **Landed (`5e5d9e57`, `183f10d8`, plus review/test follow-ups `00077280`, `390c4301`, `5e45e83b`):**
+  - Added global-only T0 string key `dashboard.companion_stage_scene_view` (`default: ""`, `default_scope: "global"`, `companion/portable`) across `agents-plugin-wsflow/dashboard-config-manifest.json`, `companion_config.go`, `dashboard_config.go`, `dashboard_settings_config.go`, `transfer_portability.go`, `dashboard-settings-catalog.json`, `settings-description-digests.json`, and all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`), plus kept-prefix shell i18n routing in `frame_assets.go` and `page_format.go` (`js.settings.key.dashboard.companion_stage_scene.` and `js.settings.key.dashboard.companion_stage_scene_view.`).
+  - Added shared scene/view metadata (`assets/dashboard-companion-scenes.js` and `frontend/src/companion-scene/views.ts`), wired Settings dynamic View `<select>` (dimmed for `<= 1` view, non-destructive foreign-view fallback, draft-safe & section-scoped live SSE `ws-companion-config` sync in `dashboard-settings.js` while keeping `settings-transfer-hooks.test.cjs` slice intact), and wired `canWrite()`-gated Scene/View `<select>` controls with focus preservation, global `POST /api/config/set`, and `WsToast`/`notice` error handling in `dashboard-companion-menu.js` and `dashboard-companion-stage.js`.
+  - Updated `wsi18n/keys_test.go` `jsKey` scanner to allow hyphens in view IDs (`grand-rim`, `arch-portal`, `sky-crown`) and updated dashboard manifest key counts (`36` -> `37`) in `dashboard_config_test.go` and `dashboard_settings_config_test.go`.
+- **Verification:**
+  - Remote `w5090`: `python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check` exit 0; `go vet ./internal/wsi18n ./internal/wspackage ./internal/wsconfigservice ./internal/wsdashboard ./internal/mcp` exit 0; `go test -count=1 ./internal/wsi18n ./internal/wspackage ./internal/wsconfigservice` PASS (`7.3s`, `0.02s`, `0.10s`); `go test -count=1 ./internal/wsdashboard -run "TestCompanion|TestDashboardAsset|TestSettings|TestGeneratedAsset|TestConfig|TestEphemeralTrigger"` PASS (`34.3s`); `go test -v -count=1 ./internal/mcp -run "TestShippedDashboardManifests|TestDashboard|TestConfigTransfer|TestSettingsDescription"` PASS (`51.6s`, after full `internal/mcp` run passed every other test).
+  - Local Node: `node --test agents-plugin-tool/internal/wsdashboard/testdata/settings-transfer-hooks.test.cjs agents-plugin-tool/internal/wsdashboard/frontend-settings.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion.test.js` 83/83 PASS; all 5 touched dashboard Node suites 126/126 PASS (including JS/TS/manifest/11-locale parity, read-only omission, focus preservation, and draft-safe SSE sync).
+  - Live headless Chromium quick-menu verification confirmed 10 scenes, 5 Colosseum views, Moraine single-select omission, read-only zero-select omission, global `POST /api/config/set`, and HTTP 500 error toast.
+- **Decisions:**
+  - Grandfathered pre-existing oversized files (`dashboard-settings.js`, `pages.go`, existing test files) with surgical edits while keeping all newly added files strictly below 40,960 LF bytes.
+  - Guarded `syncCompanion` live re-renders in `dashboard-settings.js` to companion sections with no unsaved drafts, and placed the `change` listener and `hasUnsavedDrafts()` below `openTransfer` so `settings-transfer-hooks.test.cjs` keeps its exact `transferDraftSelector` slice.
+
 ### Phase 2: 3D Scene View Registry, `#rlist` Scroll Wiring, Visual Fixes, and Verification
 
 #### Scope
@@ -220,3 +235,18 @@ This ticket ports the approved 5-viewpoint Colosseum scroll-ascent design from [
   - Companion right-click menu Scene+View switching (`canWrite()` gated, `POST /api/config/set`, live update, error toast on failure).
   - `#rlist` scroll-driven ascent in Colosseum (all 5 views) and Moraine, zero-overflow `#rlist` resting at `s = 0`, and zero petal intrusion inside the Colosseum glass cabin.
   - **Visual reference comparison:** Capture docked/wide screenshots across all 5 Colosseum viewpoints (`grand-rim`, `sunbeam`, `arch-portal`, `facade`, `sky-crown`) at `s = 0` and `s = 1` and perform a side-by-side comparison against [index.html](../../assets/mockups/261202/colosseum-viewpoints/index.html) (`ai-docs/assets/mockups/261202/colosseum-viewpoints/`) to confirm framing, mast/mullion clearance, glare suppression, and the ported landmarks (Arch of Constantine in `arch-portal`, Temple of Venus and Roma in `facade` / `sky-crown`) match the approved mockup.
+
+### Result (00077280) - 2026-12-02
+
+- **Landed (`dbccf6be`, `11ee06c3`, `bb0c9cad`, `00077280`):**
+  - Wired `view` through `dashboard-companion-stage.js`, `dashboard-companion-stage-window.js`, `types.ts`, and `controller.ts`; implemented the `#rlist` critically damped scroll spring (`OMEGA = 7`, 4 substeps on raw clamped `dt`, reduced-motion snap + forced frame), mockup parallax (`0.02`/`0.01`) and breathing, post-`update` `pose` read with `dock` fallback, 3rd `exclude` arg to `fx.update`, and live `setView` switching with `engine.setShadows` + `engine.invalidateShadows`.
+  - Ported Colosseum 5 viewpoints (`grand-rim`, `sunbeam`, `arch-portal`, `facade`, `sky-crown`), Fritsch-Carlson monotone-cubic curves, rear-mast shaft (`MAST_Z0 = 1.45, MAST_Z1 = 3.05`), side-only bracing, `MULLIONS_OPEN`, `GLASS_FRAG` retro-glare suppression & HDR cap, isolated transactional elevator resource scope (preserving the active elevator if a view rebuild throws), preallocated cabin exclusion sphere (`(0, 1.2, 0.1)`, `r = 1.45`), `groundHeight(x, z)` export, landmarks (`colosseum/landmarks.ts`: Arch of Constantine, Temple of Venus and Roma, Forum colonnades, Arch of Titus, cypress rows, extra pine avenues), and the 3 Forum valley / Via di San Gregorio city-clearing circles (`colosseum.mjs:753`) in `colosseum/cityscape.ts`.
+  - Wired Moraine `outlook` view and `#rlist` scroll tilt/FOV curve (`pitch 0 -> -8 deg`, `fov 26 -> 32`) bounded inside the 3.4 m clearing and 11 m lens corridor across `s in [0, 1]` and parallax/breathing extremes.
+- **Verification:**
+  - Frontend TS & bundles: `npm --prefix agents-plugin-tool/frontend run verify` PASS (`tsc` browser + test projects clean; 275/275 tests PASS); `node agents-plugin-tool/frontend/build.mjs && node agents-plugin-tool/frontend/build.mjs --check` PASS (12/12 bundles clean, also verified on `w5090` with `--install`).
+  - Visual & interactive headless Chromium (SwiftShader WebGL2, live compiled `.mjs` bundles):
+    - `compared live Chromium captures (5 Colosseum viewpoints docked 240x256 at s=0 and s=1, plus wide 480x270 arch-portal/facade/sky-crown at s=0, golden hour) vs ai-docs/assets/mockups/261202/colosseum-viewpoints/index.html: match` (initial side-by-side caught 3 missing city-clearing circles intruding into the Forum valley and Via di San Gregorio; fixed in `bb0c9cad` with regression test, yielding post-fix MAE 2.41–9.99/255 across all 13 captures, including `sky-crown` wide MAE 2.41, `sky-crown` docked `s=0` 3.68 / `s=1` 4.69, `arch-portal` `s=1` 4.22).
+    - Verified zero-overflow `#rlist` (`scrollHeight == clientHeight == 600`) rests stationary at `s = 0`, `uExclude` tracks cabin-local `(0, 1.2, 0.1)` with `r = 1.45` across all 5 shafts and `s = 0 -> 1` (Moraine `w = 0`), and Moraine `outlook` tilts cleanly toward the Ten Peaks (`s = 0 -> 1`, MAE 28.5).
+- **Decisions:**
+  - Split landmark geometry into `colosseum/landmarks.ts` to keep every Phase 2 TypeScript file well below the 40,960 LF-byte limit.
+  - Made Colosseum `setView` build the replacement elevator in a fresh scope before disposing the previous one so a failed rebuild leaves the active view intact and retryable.

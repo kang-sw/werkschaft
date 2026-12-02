@@ -795,6 +795,30 @@ func TestRailRowsOfferDeleteOnLinkedWorktrees(t *testing.T) {
 	if !strings.Contains(html, `<button type="button" class="rdel" data-ws="`+filepath.FromSlash(repo)+`" data-path="`+filepath.FromSlash("/w/feature")+`" data-folder="feature" title="Delete the worktree feature" aria-label="Delete the worktree feature" aria-haspopup="dialog">`) {
 		t.Errorf("the feature row's delete button is not as expected:\n%s", html)
 	}
+	rdelStart := strings.Index(html, `<button type="button" class="rdel"`)
+	if rdelStart < 0 {
+		t.Fatalf("the rendered rail is missing a complete worktree delete button:\n%s", html)
+	}
+	rdelEnd := strings.Index(html[rdelStart:], `</button>`)
+	if rdelEnd < 0 {
+		t.Fatalf("the rendered worktree delete button is unterminated:\n%s", html)
+	}
+	rdel := html[rdelStart : rdelStart+rdelEnd+len(`</button>`)]
+	if !strings.Contains(rdel, `href="#i-x"`) || strings.Contains(rdel, `href="#i-trash"`) {
+		t.Errorf("worktree delete button = %s, want #i-x and not #i-trash", rdel)
+	}
+	rfhStart := strings.Index(html, `<button type="button" class="rfh" data-k="del"`)
+	if rfhStart < 0 {
+		t.Fatalf("the rendered rail is missing the ended-session fold button:\n%s", html)
+	}
+	rfhEnd := strings.Index(html[rfhStart:], `</button>`)
+	if rfhEnd < 0 {
+		t.Fatalf("the rendered ended-session fold button is unterminated:\n%s", html)
+	}
+	rfh := html[rfhStart : rfhStart+rfhEnd+len(`</button>`)]
+	if !strings.Contains(rfh, `href="#i-trash"`) || strings.Contains(rfh, `href="#i-x"`) {
+		t.Errorf("ended-session fold button = %s, want #i-trash and not #i-x", rfh)
+	}
 	view.CanAdd = false
 	region, err = renderRailRegion(view, "en")
 	if err != nil {

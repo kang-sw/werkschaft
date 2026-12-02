@@ -64,6 +64,8 @@ type fakeEphemeralProcess struct {
 	interrupts   int
 	closed       bool
 	onSend       func(p *fakeEphemeralProcess, text string)
+	onInterrupt  func(p *fakeEphemeralProcess) error
+	onResetCtx   func(context.Context) error
 	onReset      func(p *fakeEphemeralProcess) error
 	onClose      func(p *fakeEphemeralProcess)
 	closeOnce    sync.Once
@@ -104,7 +106,18 @@ func (p *fakeEphemeralProcess) Send(text string) error {
 func (p *fakeEphemeralProcess) Interrupt() error {
 	p.mu.Lock()
 	p.interrupts++
+	fn := p.onInterrupt
 	p.mu.Unlock()
+	if fn != nil {
+		if err := fn(p); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		p.events <- Event{TurnEnd: true, TurnError: "interrupted"}
+	}
 	return nil
 }
 
@@ -122,7 +135,11 @@ func (p *fakeEphemeralProcess) Reset(ctx context.Context) error {
 	p.resets++
 	err := p.resetErr
 	fn := p.onReset
+	ctxFn := p.onResetCtx
 	p.mu.Unlock()
+	if ctxFn != nil {
+		return ctxFn(ctx)
+	}
 	if fn != nil {
 		return fn(p)
 	}
@@ -363,7 +380,7 @@ func TestEphemeralPoolTimeoutInterruptAndRestart(t *testing.T) {
 	firstStarted := make(chan struct{})
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
-			p := newFakeEphemeralProcess(idx, true)
+			p := newFakeEphemeralProcess(idx, idx != 1)
 			if idx == 1 {
 				p.onSend = func(fp *fakeEphemeralProcess, _ string) {
 					close(firstStarted)
@@ -420,7 +437,7 @@ func TestEphemeralPoolDefaultTimeoutAndPreSendExpiry(t *testing.T) {
 	// Zero req.Timeout falls back to DefaultTimeout and interrupts a hung process.
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
-			p := newFakeEphemeralProcess(idx, true)
+			p := newFakeEphemeralProcess(idx, idx != 1)
 			if idx == 1 {
 				p.onSend = func(_ *fakeEphemeralProcess, _ string) {
 					// Hang without TurnEnd to verify zero-Timeout fallback bounds the wait.
@@ -1471,6 +1488,7 @@ func TestEphemeralPoolAccountSlotResolutionDeadline(t *testing.T) {
 				timeout = 50 * time.Millisecond
 				want = context.DeadlineExceeded
 			}
+			pool.startupTimeout = timeout
 			done := make(chan error, 1)
 			go func() {
 				_, err := pool.Execute(ctx, EphemeralRequest{Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: "a"}, Prompt: "test", Timeout: timeout})

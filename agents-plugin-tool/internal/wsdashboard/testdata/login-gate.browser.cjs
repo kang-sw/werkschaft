@@ -360,6 +360,20 @@ async function mint(next = '/s/livesession') {
       await idleClipboard(f, before);
       await capture(page, theme, 'stream-rotated');
       assert.equal(nativeClipboardContents(), nativeBeforeReentry, 'POST and stream recovery never invoke native writer');
+      assert.equal(await page.locator('.desktop-fallback').isVisible(), false);
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
+        window.__wsDesktopTitlebar = {popup: p => {window.titlebarPopup = p;}};
+        window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}}));
+      });
+      assert.equal(await page.locator('.desktop-fallback').isVisible(), true);
+      assert.equal(await page.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
+      await page.locator('#desktop-menu').click();
+      assert.ok(await page.evaluate(() => window.titlebarPopup.y <= 36));
+      for (const width of [1680, 1280, 960, 800]) {
+        await page.setViewportSize({width, height: 900});
+        await capture(page, theme, 'unified-titlebar-' + width);
+      }
       await context.close();
     }
 

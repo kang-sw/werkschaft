@@ -131,9 +131,8 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	if harness == "" {
 		harness = descriptor.manualHarness
 	}
-	// A hosted lead with no ws skills (playbookCommands) is under the
-	// native-subagent removal policy (wsagent.RemovesSubagents): it
-	// delegates through agent.spawn, where its connection allows it.
+	// Hosted leads with playbook commands and agent.spawn children delegate
+	// through the daemon, where their effective tool surface allows it.
 	daemonAgents := false
 	if s.agentListed() && s.toolAllowed("agent.spawn") && s.toolAllowed("mailbox.send") {
 		if (s.connectionOf(harness).ClientDaemonAgents && s.clientPiDaemonAgents()) || descriptor.playbookCommands {

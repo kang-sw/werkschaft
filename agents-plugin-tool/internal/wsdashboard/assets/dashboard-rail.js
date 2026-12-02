@@ -1,3 +1,8 @@
+  function railHome() {
+    if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
+    railOpen(false);
+    go("/");
+  }
   // --- session rail ------------------------------------------------------------
   // The rail (r-rail) is one render shared by every session page, in the
   // order, tree, and with the stars of the daemon's rail layout (a drag or
@@ -742,9 +747,7 @@
         var home = t.closest && t.closest(".rail-home");
         if (home) {
           e.preventDefault();
-          if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-          railOpen(false);
-          go("/");
+          railHome();
           return;
         }
         var memo = t.closest && t.closest(".memo-count");
@@ -886,9 +889,7 @@
       var home = t.closest && t.closest(".rail-home");
       if (home) {
         e.preventDefault();
-        if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-        railOpen(false);
-        go("/");
+        railHome();
         return;
       }
       var revealJump = t.closest && t.closest(".conv-reveal-jump");
@@ -1201,9 +1202,7 @@
       if (grp && railEl.contains(grp)) {
         var box = WsRail.activeRowsBox(grp);
         if (box) {
-          var fold = box.querySelector(":scope > .rfold");
-          var fr = fold ? fold.getBoundingClientRect() : null;
-          if (!fr || !fr.height || y < fr.top) {
+          {
             var topRows = WsRail.activeTopRows(box);
             var frac = 0;
             if (topRows.length) {
@@ -1229,9 +1228,7 @@
     } else if (box) {
       var br = box.getBoundingClientRect();
       left = br.left; width = br.width;
-      var fold = box.querySelector(":scope > .rfold");
-      var fr = fold ? fold.getBoundingClientRect() : null;
-      top = Math.round(((fr && fr.height) ? fr.top : br.top) - 1);
+      top = Math.round(br.top - 1);
     } else {
       rdLine(null);
       return;

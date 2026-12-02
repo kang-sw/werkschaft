@@ -11,7 +11,7 @@ const { DASHBOARD } = require('../electron/ipc-channels.cjs');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.cjs'), 'utf8');
 const ORIGIN = 'http://127.0.0.1:39417';
-const CAPS = { shell: 'electron', apiVersion: 1, shellVersion: '0.1.0', features: ['browser.v1', 'update.v1', 'notify.v1'] };
+const CAPS = { platform: '', shell: 'electron', apiVersion: 1, shellVersion: '0.1.0', features: ['browser.v1', 'update.v1', 'notify.v1'] };
 const DASHBOARD_GLOBALS = [
   '__wsDesktopCaps', 'werkschaftDesktop', 'werkschaftNotify', 'wsDaemonNativeCapture',
   'wsDaemonNativeDrag', 'wsDaemonNativeBrowser', 'werkschaftThemeBridge',
@@ -71,6 +71,7 @@ function load(options = {}) {
   };
   const document = new FakeTarget();
   document.documentElement = html || null;
+  document.querySelector = () => null;
   const window = new FakeTarget();
   window.top = top ? window : {};
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
@@ -144,7 +145,7 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
   assert.deepEqual({ ...caps, features: [...caps.features] }, CAPS);
   assert.equal(h.exposed.werkschaftThemeBridge, true);
   assert.ok(Object.isFrozen(h.exposed.werkschaftDesktop));
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate', 'update']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate', 'update']);
   assert.ok(h.window.dispatched.includes('werkschaft-update-ready'));
   for (const name of ['ws-daemon-native-capture-ready', 'ws-daemon-native-drag-ready', 'ws-daemon-native-browser-ready']) {
     assert.ok(h.document.dispatched.includes(name), name);
@@ -155,7 +156,7 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
 
 test('an unconfigured updater (update null) exposes no update API', () => {
   const h = load({ init: { origin: ORIGIN, caps: CAPS, update: null } });
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'runtimeUpdate']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate']);
   assert.ok(!h.window.dispatched.includes('werkschaft-update-ready'));
 });
 
@@ -292,4 +293,22 @@ test('the browser bridge sends { op, ...fields } and forwards states with an id'
   h.emit(DASHBOARD.BROWSER_STATE, { id: 'c1', title: 'x' });
   h.emit(DASHBOARD.BROWSER_STATE, { title: 'no id' });
   assert.deepEqual(plain(states), [{ id: 'c1', title: 'x' }]);
+});
+
+test('titlebar acknowledges layout before setting the attribute and requires activation', async () => {
+  let acknowledge;
+  const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, platform: 'win32' } },
+    invoke: (channel) => channel === DASHBOARD.TITLEBAR_REPORT ? new Promise((resolve) => { acknowledge = resolve; }) : Promise.resolve(true) });
+  assert.equal(h.document.documentElement.hasAttribute('data-desktop-titlebar'), false);
+  acknowledge({ unified: true, platform: 'win32', inset: 138, height: 36, maximized: false });
+  await Promise.resolve();
+  assert.equal(h.document.documentElement.getAttribute('data-desktop-titlebar'), 'win32');
+  assert.ok(h.window.dispatched.includes('ws-titlebar-change'));
+  h.activation.isActive = false;
+  const count = h.invoked.length;
+  assert.equal(await h.exposed.__wsDesktopTitlebar.popup({ x: 20, y: 36 }), false);
+  assert.equal(h.invoked.length, count);
+  h.activation.isActive = true;
+  assert.equal(await h.exposed.__wsDesktopTitlebar.popup({ x: 20, y: 36 }), true);
+  assert.equal(h.invoked.at(-1)[0], DASHBOARD.TITLEBAR_POPUP);
 });

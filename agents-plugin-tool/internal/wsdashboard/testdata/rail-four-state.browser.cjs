@@ -107,7 +107,7 @@ async function behaviour(browser) {
     await half(page, 'del');
     assert.deepEqual(await openState(page), { halves: ['arch:false', 'del:false'], tab: '', inline: 0 }, 'the same button closes it');
     const game = '#r-rail .rws[data-ws$="/gunpowder-odyssey"] .rfh[data-k="arch"]';
-    assert.equal(await page.locator(game).isDisabled(), true, 'an empty archived half is disabled');
+    assert.equal(await page.locator(game).isDisabled(), false, 'an empty archived icon remains interactive');
     // A stopped hosted lead stays in place; an ended terminal is folded.
     assert.equal(await where(page, 'hostexit'), 'live', 'stopped hosted lead keeps its row');
     assert.equal(await page.locator(row('hostexit') + ' .rstate').textContent(), '중단됨');
@@ -115,7 +115,7 @@ async function behaviour(browser) {
     assert.equal(await where(page, 'termtrial'), 'del', 'ended terminal is folded');
     assert.equal(await page.locator(row('termtrial') + ' time.when.del').count(), 1);
     assert.equal(await where(page, 'release49'), 'del', 'deleted lead is folded');
-    assert.match(await page.locator(`${DEVENV} .rfh[data-k="del"]`).textContent(), /삭제됨/);
+    assert.match(await page.locator(`${DEVENV} .rfh[data-k="del"]`).getAttribute("title"), /삭제된/);
     const del = await page.locator(row('release49') + ' time.when.del').textContent();
     assert.match(del, /^6일 후 삭제$/, 'pending-deletion time: ' + del);
     assert.equal(await page.locator(row('hotfixprobe') + ' time.when.del.soon').count(), 1, 'under a day is warned');
@@ -144,7 +144,7 @@ async function behaviour(browser) {
     assert.equal(await where(page, 'reviewer'), 'live', 'early release does not archive');
     await holdAction(page, archItem, 1650);
     await until(page, 'reviewer archived', async () => (await where(page, 'reviewer')) === 'arch');
-    assert.equal(await page.locator(`${DEVENV} .rfh[data-k="arch"] .d-n`).textContent(), '4', 'the archived count');
+    assert.equal(await page.locator(`${DEVENV} .rfh[data-k="arch"]`).getAttribute("data-count"), '4', 'the archived count');
     // It persists across a reload (the daemon's sidecar, not page state).
     await page.reload();
     await showRail(page);
@@ -238,7 +238,7 @@ async function popup(browser) {
     assert.ok(g.listScrollW <= g.listClientW, 'no horizontal overflow');
     assert.ok(g.inView, 'the popup stays inside the viewport');
     assert.ok(g.popW <= g.railW, 'the popup is no wider than the rail');
-    assert.equal(await page.locator('.rfpop .rftab[data-k="del"]').isDisabled(), true, 'the empty deleted tab is disabled');
+    assert.equal(await page.locator('.rfpop .rftab[data-k="del"]').isDisabled(), false, 'the empty deleted tab remains interactive');
     // Search: case-insensitive over id, label, harness; the empty state.
     const qin = page.locator('.rfpop .rfq');
     await qin.fill('BULKARCH3');

@@ -290,6 +290,26 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
+	if windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+		// Serialize script creation with terminal cleanup. Stops already wait for
+		// the spawn hand-over; a holder exit must not remove a half-written script.
+		h.mu.Lock()
+		if j.row.Terminal() {
+			h.mu.Unlock()
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		argv, err = spillWindowsScript(argv, true, h.scriptPath(id))
+		if err == nil {
+			j.scriptPath = h.scriptPath(id)
+		}
+		h.mu.Unlock()
+		if err != nil {
+			unlockAuthority()
+			return h.failStart(j, holder, err)
+		}
+	}
+
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {

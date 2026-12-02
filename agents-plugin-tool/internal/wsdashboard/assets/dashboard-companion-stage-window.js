@@ -17,7 +17,7 @@
     let bay, canvas, fallbackCanvas, list, stage, preset, pending;
     let fallbackSize = null;
     let generation = 0, canvasSwaps = 0;
-    let backend = "off", tod, quality;
+    let backend = "off", tod, quality, view;
     const is3d = id => id === "colosseum" || id === "moraine";
 
     function paintFallback() {
@@ -94,9 +94,11 @@
       const changed = preset !== next;
       preset = next;
       const nextTod = extra.tod?.() || "auto", nextQuality = extra.quality?.() || "balanced";
-      const optionsChanged = tod !== nextTod || quality !== nextQuality;
+      const nextView = extra.view?.() || "";
+      const optionsChanged = tod !== nextTod || quality !== nextQuality || view !== nextView;
       tod = nextTod;
       quality = nextQuality;
+      view = nextView;
       if (!bay) {
         bay = doc.createElement("div");
         bay.className = "rail-companion-window";
@@ -115,7 +117,7 @@
         stage?.setPreset(preset);
         paintFallback();
       }
-      if (optionsChanged && backend === "3d") stage?.setOptions({ tod, quality });
+      if (optionsChanged && backend === "3d") stage?.setOptions({ tod, quality, view });
       if (stage || pending) return;
       // Retry a fallback only when the selected scene changes.
       if (fallbackCanvas && !changed) return;
@@ -125,7 +127,7 @@
       }
       fallback(false);
       const ticket = generation, mountedBackend = backend;
-      let mountedPreset = preset, mountedTod, mountedQuality;
+      let mountedPreset = preset, mountedTod, mountedQuality, mountedView;
       const mountBay = bay, mountCanvas = canvas;
       const guardedFallback = enabled => { if (ticket === generation) fallback(enabled); };
       const onLighting = snapshot => { if (ticket === generation) extra.setLighting?.(snapshot); };
@@ -141,10 +143,11 @@
             mountedPreset = preset;
             mountedTod = tod;
             mountedQuality = quality;
+            mountedView = view;
             handle = await engine.mount({
               bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity,
               THREE: runtime.THREE, loadScene: id => importModule(urls[id]), onLighting
-            }, { scene: mountedPreset, tod: mountedTod, quality: mountedQuality });
+            }, { scene: mountedPreset, tod: mountedTod, quality: mountedQuality, view: mountedView });
           } else {
             const module = await importModule(moduleURL);
             if (ticket !== generation) return;
@@ -155,7 +158,7 @@
           if (ticket !== generation) { handle?.dispose(); return; }
           stage = handle;
           if (preset !== mountedPreset) stage.setPreset(preset);
-          if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality)) stage.setOptions({ tod, quality });
+          if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality || view !== mountedView)) stage.setOptions({ tod, quality, view });
           stage.bind(list);
         } catch (_) {
           if (ticket === generation) {

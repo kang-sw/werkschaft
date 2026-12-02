@@ -132,6 +132,8 @@ type hostedJob struct {
 	// origin is who launched the job (OriginUser, or "" for an agent's); in
 	// memory only, set at admission.
 	origin string
+	// scriptPath is a spilled Bash script; Start restores it from the script directory.
+	scriptPath string
 	// stopIntent: the stop that set stopping was the user's (stop byUser).
 	// The first stop to set stopping decides it; it clears with stopping
 	// when the holder did not go. userStopped commits it where the job
@@ -306,6 +308,7 @@ func (h *Hosted) logf(format string, args ...any) {
 // completion notices. Run it after the sessions' side has started, since a
 // notice for a conversation that side does not know yet is dropped.
 func (h *Hosted) Start() {
+	h.sweepScripts()
 	h.opts.Holders.Scan()
 	listing := h.opts.Holders.List()
 	// An incomplete listing may omit a holder that still runs: a job whose
@@ -722,6 +725,10 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	if j.scriptPath != "" {
+		_ = os.Remove(j.scriptPath)
+		j.scriptPath = ""
+	}
 	j.row.EndedAt = h.opts.Now().UnixMilli()
 	// EndedAt is milliseconds: jobs that end in one tick keep their order by
 	// this sequence (the job cap drops the longest-ended first).

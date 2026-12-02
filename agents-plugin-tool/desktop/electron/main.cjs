@@ -158,6 +158,7 @@ function createMainWindow() {
     try {
       host.strip = chrome.attachTitleStrip({
         // The window's own 'minimize' event tears speech down (below).
+        isTitlebarSender: (url) => navigation.destination(url, state.pin) === Destination.Dashboard,
         window, dashboard: view, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
       });
     } catch (error) {
@@ -271,10 +272,12 @@ function openExternal(url) {
 
 function applyZoom(contents) {
   try { contents.setZoomFactor(zoom.current()); } catch {}
+  if (state.main?.contents === contents) state.main.strip?.syncTitlebar();
 }
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(contents, isMainWindow) {
+  if (isMainWindow) require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
     const verdict = policy.navigationVerdict({ url: target, pin: state.pin, isMainWindow });
@@ -484,6 +487,7 @@ function menuAction(id, focused) {
       if (step === null || step === undefined) break;
       zoom.change(step, (level) => {
         for (const contents of shellContents()) { try { contents.setZoomFactor(level); } catch {} }
+        state.main?.strip?.syncTitlebar();
         if (state.main && state.main.cards) { try { state.main.cards.setZoom(level); } catch {} }
         return true;
       });
@@ -665,7 +669,7 @@ async function start() {
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
   });
   caps = policy.buildCaps({
-    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
     update: !!(updater && updater.available()), tray: !!menus.tray,
   });
 

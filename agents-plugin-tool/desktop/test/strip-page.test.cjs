@@ -174,3 +174,18 @@ test('context menu is suppressed; werkschaftStrip is frozen and fixed', () => {
   assert.ok(Object.isFrozen(s.ctx.werkschaftStrip));
   assert.throws(() => vm.runInContext("'use strict'; window.werkschaftStrip = 1", s.ctx), /read only/);
 });
+
+test('bundled fallback pages declare capability and gate all titlebar layout', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const name of ['index.html', 'python-missing.html']) {
+    const html = fs.readFileSync(path.join(__dirname, '../ui', name), 'utf8');
+    assert.match(html, /name="ws-unified-titlebar" content="1"/);
+    assert.match(html, /class="local-titlebar"/);
+    assert.match(html, /aria-label="Application menu"/);
+    assert.match(html, /titlebar.js/);
+  }
+  const css = fs.readFileSync(path.join(__dirname, '../ui/titlebar.css'), 'utf8');
+  assert.match(css, /\.local-titlebar \{ display: none/);
+  assert.match(css, /:root\[data-desktop-titlebar\]/);
+});

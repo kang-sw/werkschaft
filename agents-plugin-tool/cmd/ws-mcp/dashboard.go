@@ -223,8 +223,15 @@ func dashboardCommand(args []string) {
 		}
 		return ""
 	}
+	revokeDaemonGrants := func(replyID string) {
+		if host != nil {
+			if d := host.live.Load(); d != nil {
+				d.RevokeDaemonGrantsForSession(replyID)
+			}
+		}
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -268,6 +275,7 @@ func dashboardCommand(args []string) {
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
+			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
 			d.Index().Reread(wsmailbox.ReplyID(key))
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
@@ -347,6 +355,7 @@ func dashboardCommand(args []string) {
 		SessionForgotten: func(id string) { cron.sessionForgotten(agents, id) },
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
+		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,

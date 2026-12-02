@@ -755,15 +755,15 @@ func TestWhiteboardKnobSessionScope(t *testing.T) {
 		t.Helper()
 		return toolText(t, f.call(t, "playbook.read", map[string]any{"name": name, "session_key": key}))
 	}
-	capture := withNamespace(whiteboardCaptureLine, RuntimeNamespace())
+	capture := "Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion."
 	bullet := withNamespace(lineTicketQueueBoard, RuntimeNamespace())
-	if !strings.Contains(read(f.key, "lead-discuss"), capture) || !strings.Contains(read(f.key, "lead-ticket"), bullet) {
-		t.Fatalf("lead-discuss and lead-ticket must carry the knob-on variants for the session that set it")
+	if !strings.Contains(read(f.key, "lead-workflow-manual"), capture) || !strings.Contains(read(f.key, "lead-ticket"), bullet) {
+		t.Fatalf("the manual and lead-ticket must carry the knob-on variants for the session that set it")
 	}
 	if !strings.Contains(read(f.key, "lead-workflow-manual"), "### Whiteboard") {
 		t.Fatalf("playbook.read of the manual must agree with workflow_manual")
 	}
-	if strings.Contains(read(other, "lead-discuss"), capture) || strings.Contains(read(other, "lead-ticket"), bullet) {
+	if strings.Contains(read(other, "lead-workflow-manual"), capture) || strings.Contains(read(other, "lead-ticket"), bullet) {
 		t.Fatalf("another session must render the knob-off variants")
 	}
 	// Resetting the session value falls back to the next scope.
@@ -867,12 +867,11 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 		return toolText(t, f.call(t, "playbook.read", map[string]any{"name": name}))
 	}
 	manualOff := read("lead-workflow-manual")
-	discussOff := read("lead-discuss")
 	ticketOff := read("lead-ticket")
 	if strings.Contains(strings.ToLower(manualOff), "whiteboard") {
 		t.Fatalf("knob off: the manual must carry no whiteboard text")
 	}
-	if !strings.Contains(manualOff, lineDiscussionNoCounter) || !strings.Contains(discussOff, lineDiscussNotPersisted) || strings.Contains(ticketOff, "wb:floor") {
+	if !strings.Contains(manualOff, lineDiscussionNoCounter) || strings.Contains(ticketOff, "wb:floor") {
 		t.Fatalf("knob off: the shipped rules must render unchanged")
 	}
 
@@ -920,10 +919,10 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 			t.Fatalf("knob on, %s: the syntax section must sit at ### ahead of the whiteboard section", name)
 		}
 	}
-	capture := withNamespace(whiteboardCaptureLine, RuntimeNamespace())
-	discussOn := read("lead-discuss")
-	if !strings.Contains(discussOn, capture) || strings.Contains(discussOn, "nothing here is persisted") {
-		t.Fatalf("knob on: lead-discuss must carry the capture line instead:\n%s", discussOn)
+	capture := "Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion."
+	whiteboard := read("whiteboard")
+	if !strings.Contains(whiteboard, capture) || !strings.Contains(manualOn, capture) {
+		t.Fatalf("knob on: the whiteboard playbook and manual must preserve topic retention:\n%s", manualOn)
 	}
 	ticketOn := read("lead-ticket")
 	if ticketOn == ticketOff || strings.Contains(ticketOn, "<!-- ws:override:") {

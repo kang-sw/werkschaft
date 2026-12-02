@@ -1,14 +1,14 @@
-import type { Three, Vector3, Shape } from "../three-types.ts";
-import type { EngineApi, Frame } from "../types.ts";
+import type { Three, Vector3, Vector4, Shape } from "../three-types.ts";
+import type { EngineApi } from "../types.ts";
 import type { Part } from "../geom.ts";
 import { elevatorShaders } from "./elevator-shaders.ts";
 
 const R = 1.3;      // glass radius (front half-disc)
 const BACK = 1.05;  // back wall plane, cabin-local z
 const CEIL = 2.42;  // ceiling underside
-const TOP = 37.0;   // column top
-const HEAD = 36.9;  // machine-room underside (cable anchor)
 const BEAM = 3.625; // ring-beam pitch
+const MAST_Z0 = 1.45, MAST_Z1 = 3.05, MAST_ZC = (MAST_Z0 + MAST_Z1) / 2;
+export const MULLIONS_OPEN = [Math.PI / 2, Math.PI, (3 * Math.PI) / 2] as const;
 const P = { PAINT: 0, STEEL: 1, TRIM: 2, LED: 3, GRATE: 4, DECK: 5, CWT: 6, BEACON: 7, DOOR: 8, BUTTON: 9, CONCRETE: 10 };
 
 const LEVEL_NAMES = ['ARENA', 'SECONDO ORDINE', 'TERRAZZA'];
@@ -31,16 +31,25 @@ function rod(THREE: Three, a: Vector3, b: Vector3, r: number, part: number, segs
   return { geo: new THREE.CylinderGeometry(r, r, L, segs, 1, false), matrix: m, part };
 }
 
-export function createElevator(THREE: Three, engineApi: EngineApi) {
+interface ElevatorOptions {
+  x?: number; z?: number; heading?: number; baseY?: number;
+  levels?: readonly [number, number, number]; top?: number; mullions?: readonly number[]; name?: string;
+}
+
+export function createElevator(THREE: Three, engineApi: EngineApi, {
+  x = 0, z = 0, heading = 0, baseY = 0, levels = [0, 10, 20], top, mullions = MULLIONS_OPEN, name = 'elevator',
+}: ElevatorOptions = {}) {
   const { shared } = engineApi;
   const { mergeParts, boxPart, xform } = engineApi.geom;
   const { makeWorldMaterial, attachDepth } = engineApi.glsl;
   const { ELEV_VERT, STEEL_FRAG, GLASS_FRAG, CONSOLE_VERT, CONSOLE_FRAG } = elevatorShaders(engineApi.glsl);
-  const x = 0, z = 46, levels = [3, 17, 31.5] as const;
   const V = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c);
   const group = new THREE.Group();
-  group.name = 'elevator';
+  const TOP = top ?? levels[levels.length - 1]! + 6.0;
+  const HEAD = TOP - 0.1;
+  group.name = name;
   group.position.set(x, 0, z);
+  group.rotation.y = heading;
 
   const u = { ...shared, uLevelSel: { value: 0 } };
   const frameM = makeWorldMaterial(THREE, { uniforms: u, vertexShader: ELEV_VERT, fragmentShader: STEEL_FRAG });
@@ -52,41 +61,45 @@ export function createElevator(THREE: Three, engineApi: EngineApi) {
 
   // ---------------------------------------------------------------- shaft
   const fp: Part[] = [];
-  fp.push(boxPart(THREE, 4.6, 2.5, 4.3, 0, -1.0, 0.0, P.CONCRETE));
-  const cols: [number, number][] = [[-1.75, -1.55], [1.75, -1.55], [-1.75, 1.45], [1.75, 1.45]];
-  for (const [cx, cz] of cols) {
-    fp.push({ geo: new THREE.CylinderGeometry(0.1, 0.1, TOP - 0.25, 14), matrix: xform(THREE, { x: cx, y: (TOP + 0.25) / 2, z: cz }), part: P.PAINT });
-    fp.push(boxPart(THREE, 0.42, 0.05, 0.42, cx, 0.275, cz, P.PAINT));
+  fp.push(boxPart(THREE, 4.4, 2.5, 2.6, 0, baseY - 1.0, MAST_ZC, P.CONCRETE));
+  const colH = TOP - baseY - 0.25, colY = (TOP + baseY + 0.25) / 2;
+  for (const cz of [MAST_Z0, MAST_Z1]) {
+    for (const cx of [-1.75, 1.75]) {
+      fp.push({ geo: new THREE.CylinderGeometry(0.1, 0.1, colH, 14), matrix: xform(THREE, { x: cx, y: colY, z: cz }), part: P.PAINT });
+      fp.push(boxPart(THREE, 0.42, 0.05, 0.42, cx, baseY + 0.275, cz, P.PAINT));
+    }
   }
-  const beamY = [0.4];
-  for (let k = 1; k * BEAM <= TOP - 0.5; k++) beamY.push(k * BEAM);
+  const beamY = [baseY + 0.4];
+  for (let k = 1; baseY + k * BEAM <= TOP - 0.5; k++) beamY.push(baseY + k * BEAM);
   for (const by of beamY) {
-    for (const sx of [-1.75, 1.75]) fp.push(boxPart(THREE, 0.1, 0.15, 3.0, sx, by, -0.05, P.PAINT));
-    fp.push(boxPart(THREE, 3.5, 0.15, 0.1, 0, by, 1.45, P.PAINT));
+    for (const sx of [-1.75, 1.75]) fp.push(boxPart(THREE, 0.1, 0.15, MAST_Z1 - MAST_Z0, sx, by, MAST_ZC, P.PAINT));
+    fp.push(boxPart(THREE, 3.5, 0.15, 0.1, 0, by, MAST_Z0, P.PAINT));
     // guide-rail and counterweight-rail brackets
     for (const rx of [-0.62, 0.62]) fp.push(boxPart(THREE, 0.05, 0.08, 0.1, rx, by, 1.405, P.TRIM));
-    for (const rz of [0.82, 1.18]) fp.push(boxPart(THREE, 0.24, 0.06, 0.04, 1.91, by, rz, P.TRIM));
+    for (const rz of [1.9, 2.6]) fp.push(boxPart(THREE, 0.24, 0.06, 0.04, 1.91, by, rz, P.TRIM));
   }
+  // diagonal bracing on the two side faces only (the front stays open)
   for (let k = 0; k < beamY.length - 1; k++) {
     const y0 = beamY[k]! + 0.08, y1 = beamY[k + 1]! - 0.08;
     for (const sx of [-1.75, 1.75]) {
-      fp.push(rod(THREE, V(sx, y0, -1.5), V(sx, y1, 1.4), 0.022, P.PAINT, 6));
-      fp.push(rod(THREE, V(sx, y0, 1.4), V(sx, y1, -1.5), 0.022, P.PAINT, 6));
+      fp.push(rod(THREE, V(sx, y0, MAST_Z0 + 0.05), V(sx, y1, MAST_Z1 - 0.05), 0.022, P.PAINT, 6));
+      fp.push(rod(THREE, V(sx, y0, MAST_Z1 - 0.05), V(sx, y1, MAST_Z0 + 0.05), 0.022, P.PAINT, 6));
     }
   }
   // cabin guide rails (T-section) and counterweight rails
+  const railH = TOP - baseY - 0.3, railY = (TOP + baseY + 0.3) / 2;
   for (const rx of [-0.62, 0.62]) {
-    fp.push(boxPart(THREE, 0.05, TOP - 0.3, 0.09, rx, (TOP + 0.3) / 2, 1.36, P.STEEL));
-    fp.push(boxPart(THREE, 0.12, TOP - 0.3, 0.012, rx, (TOP + 0.3) / 2, 1.4, P.STEEL));
+    fp.push(boxPart(THREE, 0.05, railH, 0.09, rx, railY, 1.36, P.STEEL));
+    fp.push(boxPart(THREE, 0.12, railH, 0.012, rx, railY, 1.4, P.STEEL));
   }
-  for (const rz of [0.82, 1.18]) fp.push(boxPart(THREE, 0.04, TOP - 0.3, 0.04, 2.02, (TOP + 0.3) / 2, rz, P.STEEL));
-  // machine room + aviation beacon
-  fp.push(boxPart(THREE, 3.8, 1.3, 3.4, 0, HEAD + 0.65, -0.05, P.PAINT));
-  fp.push(boxPart(THREE, 4.1, 0.12, 3.7, 0, HEAD + 1.36, -0.05, P.PAINT));
-  for (let i = 0; i < 6; i++) fp.push(boxPart(THREE, 0.42, 0.05, 0.02, -1.25 + i * 0.5, HEAD + 0.85, -1.76, P.TRIM));
-  for (let i = 0; i < 6; i++) fp.push(boxPart(THREE, 0.42, 0.05, 0.02, -1.25 + i * 0.5, HEAD + 0.72, -1.76, P.TRIM));
-  fp.push({ geo: new THREE.CylinderGeometry(0.05, 0.07, 0.3, 10), matrix: xform(THREE, { x: 1.6, y: HEAD + 1.57, z: -1.5 }), part: P.PAINT });
-  fp.push({ geo: new THREE.SphereGeometry(0.11, 14, 10), matrix: xform(THREE, { x: 1.6, y: HEAD + 1.8, z: -1.5 }), part: P.BEACON });
+  for (const rz of [1.9, 2.6]) fp.push(boxPart(THREE, 0.04, railH, 0.04, 2.02, railY, rz, P.STEEL));
+  // machine room (over the mast and the cabin crosshead) + aviation beacon
+  fp.push(boxPart(THREE, 4.3, 1.3, 2.9, 0, HEAD + 0.65, 1.6, P.PAINT));
+  fp.push(boxPart(THREE, 4.6, 0.12, 3.2, 0, HEAD + 1.36, 1.6, P.PAINT));
+  for (let i = 0; i < 6; i++) fp.push(boxPart(THREE, 0.42, 0.05, 0.02, -1.25 + i * 0.5, HEAD + 0.85, 0.14, P.TRIM));
+  for (let i = 0; i < 6; i++) fp.push(boxPart(THREE, 0.42, 0.05, 0.02, -1.25 + i * 0.5, HEAD + 0.72, 0.14, P.TRIM));
+  fp.push({ geo: new THREE.CylinderGeometry(0.05, 0.07, 0.3, 10), matrix: xform(THREE, { x: 1.6, y: HEAD + 1.57, z: 2.8 }), part: P.PAINT });
+  fp.push({ geo: new THREE.SphereGeometry(0.11, 14, 10), matrix: xform(THREE, { x: 1.6, y: HEAD + 1.8, z: 2.8 }), part: P.BEACON });
   // landings behind the shaft at every stop
   for (const L of levels) {
     fp.push(boxPart(THREE, 3.3, 0.22, 2.4, 0, L - 0.11, 2.7, P.DECK));
@@ -142,7 +155,7 @@ export function createElevator(THREE: Three, engineApi: EngineApi) {
     cp.push({ geo: c, matrix: xform(THREE, { x: dx, y: CEIL - 0.004, z: dz }), part: P.LED });
   }
   // mullions: keep the centre of the front glass clear
-  for (const th of [Math.PI / 2, (5 * Math.PI) / 6, (7 * Math.PI) / 6, (3 * Math.PI) / 2]) {
+  for (const th of mullions) {
     cp.push({ geo: new THREE.BoxGeometry(0.045, 2.3, 0.07), matrix: xform(THREE, { x: R * Math.sin(th), y: 1.27, z: R * Math.cos(th), ry: th }), part: P.STEEL });
   }
   for (const sx of [-1, 1]) cp.push(boxPart(THREE, 0.06, 2.3, 0.06, sx * R, 1.27, BACK, P.STEEL));
@@ -221,7 +234,7 @@ export function createElevator(THREE: Three, engineApi: EngineApi) {
     return new THREE.Mesh(mergeParts(THREE, parts), frameM.mat);
   };
   const cabinCables = unitCables([[-0.24, 1.2], [-0.08, 1.2], [0.08, 1.2], [0.24, 1.2]], 0.012);
-  const cwCables = unitCables([[2.02, 0.95], [2.02, 1.05]], 0.011);
+  const cwCables = unitCables([[2.02, 2.2], [2.02, 2.3]], 0.011);
   const cw = new THREE.Mesh(mergeParts(THREE, [boxPart(THREE, 0.24, 2.2, 0.3, 0, 0, 0, P.CWT)]), frameM.mat);
   for (const m of [cabinCables, cwCables, cw]) { m.frustumCulled = false; group.add(m); }
 
@@ -231,7 +244,6 @@ export function createElevator(THREE: Three, engineApi: EngineApi) {
   anchor.position.set(-0.55, 0, -0.55);
   anchor.rotation.y = 0.58;
   cabin.add(anchor);
-  const eyeLocal = new THREE.Vector3(0.15, 1.58, 0.72);
 
   // CPU twin of the shader's analytic cabin shadow (for avatar / VRM lights).
   const _p = new THREE.Vector3();
@@ -258,45 +270,34 @@ export function createElevator(THREE: Three, engineApi: EngineApi) {
     const ct = y + 3.0;
     cabinCables.position.y = ct;
     cabinCables.scale.y = Math.max(0.01, HEAD - ct);
-    const cwY = 36.5 - y;
-    cw.position.set(2.02, cwY, 1.0);
+    const cwY = Math.min(HEAD - 1.5, Math.max(baseY + 1.5, yMin + yMax - y + 2));
+    cw.position.set(2.02, cwY, 2.25);
     const cwTop = cwY + 1.1;
     cwCables.position.y = cwTop;
     cwCables.scale.y = Math.max(0.01, HEAD - cwTop);
   }
 
   let lastLevel = -1, lastDir = 99;
-  // Dwell and trapezoidal acceleration/braking match the panoramic prototype.
-  // Integrate simulation time only: a hidden/idle interval never catches up.
-  const ride = { y: levels[0] as number, v: 0, target: levels[0] as number, idx: 0, step: 1, dwell: 2.2 };
-  function update(frame: Pick<Frame, "dt" | "idle" | "reducedMotion">) {
-    if (frame.dt > 0 && !frame.idle && !frame.reducedMotion) {
-      const dt = Math.min(frame.dt, 0.1);
-      if (Math.abs(ride.target - ride.y) < 0.004 && Math.abs(ride.v) < 0.02) {
-        ride.dwell -= dt;
-        if (ride.dwell <= 0) {
-          let n = ride.idx + ride.step;
-          if (n < 0 || n >= levels.length) { ride.step = -ride.step; n = ride.idx + ride.step; }
-          ride.idx = n; ride.target = levels[n]!; ride.dwell = 3.4;
-        }
-      }
-      const d = ride.target - ride.y;
-      const want = Math.sign(d) * Math.min(2.5, Math.sqrt(2 * 0.9 * Math.abs(d) * 0.9));
-      const dv = want - ride.v;
-      ride.v += Math.sign(dv) * Math.min(Math.abs(dv), 0.9 * 1.25 * dt);
-      ride.y += ride.v * dt;
-      if (Math.abs(ride.target - ride.y) < 0.004 && Math.abs(ride.v) < 0.06) { ride.y = ride.target; ride.v = 0; }
-      setHeight(ride.y);
-    }
+  function update(elevY: number, dir = 0) {
+    setHeight(elevY);
     const y = cabin.position.y;
     let li = 0, best = Infinity;
-    levels.forEach((L, i) => { const d = Math.abs(L - y); if (d < best) { best = d; li = i; } });
-    const dir = best > 0.06 ? Math.sign(ride.v) : 0;
+    for (let i = 0; i < levels.length; i++) {
+      const d = Math.abs(levels[i]! - y);
+      if (d < best) { best = d; li = i; }
+    }
+    dir = best > 0.06 ? Math.sign(dir) : 0;
     if (li !== lastLevel || dir !== lastDir) { drawConsole(li, dir); lastLevel = li; lastDir = dir; }
-    u.uLevelSel.value = ride.idx;
+    u.uLevelSel.value = li;
   }
 
-  setHeight(levels[0]);
-  update({ dt: 0, idle: false, reducedMotion: false });
-  return { group, cabin, anchor, update, roofShade };
+  const excludeCenter = new THREE.Vector3(), excludeSphere = new THREE.Vector4();
+  function exclude(): Vector4 {
+    cabin.updateWorldMatrix(true, false);
+    cabin.localToWorld(excludeCenter.set(0, 1.2, 0.1));
+    return excludeSphere.set(excludeCenter.x, excludeCenter.y, excludeCenter.z, 1.45);
+  }
+
+  update(levels[0]);
+  return { group, cabin, anchor, update, roofShade, exclude };
 }

@@ -4,6 +4,7 @@ related:
   261121-feat-werkschaft-tauri-shell-return: "origin; Phase 4 closed with these rows deferred (owner (2141)=a)"
   261115-feat-werkschaft-electron-shell: "Phases 2-4 reliability and Windows delivery work to re-home to Tauri (resolved)"
   261123-chore-werkschaft-electron-retirement: "retired Electron in afa23c27f; Electron-dependent verification rows pruned"
+dropped: 2026-12-02
 ---
 
 # Tauri shell verification deferred from Phase 4
@@ -64,3 +65,8 @@ ticket does not restate them. Record results here.
    of external and preview/opaque-frame access, and absence from URLs,
    persistent storage, logs and general `postMessage`; `/mcp`, lifecycle,
    master credentials and generic native commands/filesystem stay excluded.
+
+
+## Resolution (2026-12-02)
+
+Tauri v2 desktop shell verification is obsolete after the owner retired Tauri in favor of Electron; Phase 4 NSIS/MSI/WebView2/CloseRequested verification is superseded. Owner references: (2006)=b, (2032)=a, (2033)=ok.

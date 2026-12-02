@@ -92,6 +92,7 @@ type DaemonDOMSnapshot struct {
 // DaemonUIRequest is the structured input to ws/daemon.ui (strictly 6
 // allowlisted semantic actions; zero arbitrary JS eval).
 type DaemonUIRequest struct {
+	SessionID      string `json:"session_id,omitempty"`
 	TabID          string `json:"tab_id,omitempty"`
 	Action         string `json:"action"`
 	Path           string `json:"path,omitempty"`
@@ -648,12 +649,16 @@ func (d *Daemon) DaemonUI(ctx context.Context, req DaemonUIRequest) (DaemonUIRes
 			label = ref
 		}
 		confirm := d.RequestDaemonConfirmation(ctx, DaemonConfirmRequest{
-			TabID:          targetTabID,
-			Tool:           "daemon.ui",
-			Action:         "click_ref",
-			TargetLabel:    label,
-			Summary:        fmt.Sprintf("click_ref %s (%s)", ref, label),
-			CompanionPause: req.CompanionPause,
+			TabID:           targetTabID,
+			CallerSessionID: strings.TrimSpace(req.SessionID),
+			Tool:            "daemon.ui",
+			Kind:            "ui",
+			Action:          "click_ref",
+			TargetLabel:     label,
+			Scope:           "daemon.ui:click_ref",
+			ScopeLabel:      "daemon.ui · click_ref",
+			Summary:         fmt.Sprintf("click_ref %s (%s)", ref, label),
+			CompanionPause:  req.CompanionPause,
 		})
 		if !confirm.Approved {
 			code := confirm.Code
@@ -711,13 +716,17 @@ func (d *Daemon) DaemonUI(ctx context.Context, req DaemonUIRequest) (DaemonUIRes
 			fillSummary = clampString(d.redactDaemonSecrets(req.Value), 120)
 		}
 		confirm := d.RequestDaemonConfirmation(ctx, DaemonConfirmRequest{
-			TabID:          targetTabID,
-			Tool:           "daemon.ui",
-			Action:         "fill_ref",
-			TargetLabel:    label,
-			FillValue:      fillSummary,
-			Summary:        fmt.Sprintf("fill_ref %s (%s) = %s", ref, label, fillSummary),
-			CompanionPause: req.CompanionPause,
+			TabID:           targetTabID,
+			CallerSessionID: strings.TrimSpace(req.SessionID),
+			Tool:            "daemon.ui",
+			Kind:            "ui",
+			Action:          "fill_ref",
+			TargetLabel:     label,
+			FillValue:       fillSummary,
+			Scope:           "daemon.ui:fill_ref",
+			ScopeLabel:      "daemon.ui · fill_ref",
+			Summary:         fmt.Sprintf("fill_ref %s (%s) = %s", ref, label, fillSummary),
+			CompanionPause:  req.CompanionPause,
 		})
 		if !confirm.Approved {
 			code := confirm.Code

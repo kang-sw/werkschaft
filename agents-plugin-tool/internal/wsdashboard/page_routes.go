@@ -59,6 +59,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "board/audit" {
+		d.handleBoardAudit(w, r, replyID)
+		return
 	} else if sub == "board/mermaid-error" {
 		d.handleMermaidError(w, r, replyID)
 		return
@@ -214,6 +217,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "board-audit-") {
+		if name, data := boardAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}
