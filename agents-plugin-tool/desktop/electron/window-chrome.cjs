@@ -226,9 +226,11 @@ function attachTitleStrip({
   // A report is accepted only from this view's current top frame. Local
   // pages use a separate init channel; the dashboard is pinned by ws:init.
   const fromDashboard = (event) => {
-    const wc = dashboardContents();
-    return !!event && event.sender === wc && event.senderFrame === wc.mainFrame &&
-      (localUrls.includes(event.senderFrame.url) || isTitlebarSender(event.senderFrame.url));
+    try {
+      const wc = dashboardContents();
+      return !!wc && !wc.isDestroyed() && !!event && event.sender === wc && event.senderFrame === wc.mainFrame &&
+        (localUrls.includes(event.senderFrame.url) || isTitlebarSender(event.senderFrame.url));
+    } catch { return false; }
   };
   const localUrls = ['index.html', 'python-missing.html'].map((name) => pathToFileURL(nodePath.join(UI_DIR, name)).href);
   const localInit = (event) => {
@@ -266,8 +268,13 @@ function attachTitleStrip({
     menu.popup({ window, x: Math.round(payload.x * zoom + origin.x), y: Math.round(payload.y * zoom + origin.y) });
     return true;
   });
-  listen(dash, 'did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-    if (mainFrame === false || inPlace) return;
+  // did-navigate is main-frame, cross-document commit only. A provisional
+  // navigation may be cancelled, become a download, or return 204: in those
+  // cases the current document and its unified attribute remain alive.
+  // The preload reports at DOMContentLoaded, after this commit notification.
+  // BrowserCards are closed by wireContents on cross-document navigation
+  // start, so no surviving cards need an offset update here.
+  listen(dash, 'did-navigate', () => {
     unified = false;
     reported = false;
     menuAnchor = null;

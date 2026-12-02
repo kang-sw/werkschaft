@@ -275,14 +275,17 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   assert.equal(popups[0].y, 54);
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', senderEvent(wc, {}), { x: 42, y: 36 }), false);
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: NaN, y: 36 }), false);
+  a.dashboard.getBounds = () => ({ x: 7, y: 11 });
   assert.equal(await a.ipcMain.invoke('ws:titlebar:popup', event, { x: 42, y: 36 }), true);
+  assert.equal(popups.at(-1).x, 70);
+  assert.equal(popups.at(-1).y, 65);
   a.chrome.setTheme('light');
   assert.equal(a.overlay.color, '#e7e7e2');
   zoom = 1;
   a.chrome.syncTitlebar();
   assert.equal(a.overlay.height, 36);
   assert.equal(wc.sentOn('ws:titlebar:state').at(-1).inset, 138);
-  wc.emit('did-start-navigation', {}, 'http://127.0.0.1:39417/', false, true);
+  wc.emit('did-navigate', {}, 'http://127.0.0.1:39417/', 200, 'OK');
   wc.emit('dom-ready');
   assert.equal(a.dashboard.bounds.y, 34);
   assert.equal(a.overlay.height, 34);
@@ -303,5 +306,61 @@ test('local titlebar init admits both bundled pages but never foreign or child f
   }
   wc.navigate('https://example.com/');
   assert.equal(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), null);
+  a.chrome.dispose();
+});
+
+test('provisional, in-page and subframe navigation preserve the live unified document', async () => {
+  const a = attach({ isTitlebarSender: () => true });
+  const wc = a.dashboard.webContents;
+  const oldFrame = wc.mainFrame;
+  await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
+  for (const status of ['cancelled redirect', 'download', '204']) {
+    wc.emit('did-start-navigation', {}, 'http://127.0.0.1:39417/next', false, true);
+    wc.emit('did-stop-loading');
+    assert.equal(a.dashboard.bounds.y, 0, status);
+  }
+  wc.emit('did-start-navigation', {}, wc.url + '#hash', true, true);
+  wc.emit('did-navigate-in-page', {}, wc.url + '#hash', true);
+  wc.emit('did-frame-navigate', {}, wc.url, 200, 'OK', false, 1, 2);
+  assert.equal(a.dashboard.bounds.y, 0);
+  wc.mainFrame = { url: wc.url };
+  wc.emit('did-navigate', {}, wc.url, 200, 'OK');
+  assert.equal(a.dashboard.bounds.y, 34);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc, oldFrame), true), null);
+  wc.emit('dom-ready');
+  assert.equal(a.dashboard.bounds.y, 34, 'no new report keeps legacy');
+  await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
+  assert.equal(a.dashboard.bounds.y, 0);
+  wc.isDestroyed = () => { throw new Error('disposed'); };
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true), null);
+  a.chrome.dispose();
+});
+
+test('unified Alt tap, F10 and menu initials open the whole menu at measured CSS anchor', async () => {
+  const popups = [];
+  const a = attach({ isTitlebarSender: () => true,
+    Menu: { getApplicationMenu: () => ({ popup: (opts) => popups.push(opts) }) } });
+  const wc = a.dashboard.webContents;
+  wc.getZoomFactor = () => 1.5;
+  a.dashboard.getBounds = () => ({ x: 3, y: 5 });
+  await a.ipcMain.invoke('ws:titlebar:report', senderEvent(wc), true);
+  a.ipcMain.deliver('ws:titlebar:anchor', senderEvent(wc), { x: 42, y: 36 });
+  const press = (type, key, extra = {}) => {
+    let prevented = false;
+    wc.emit('before-input-event', { preventDefault() { prevented = true; } }, { type, key, ...extra });
+    return prevented;
+  };
+  press('keyDown', 'Alt');
+  assert.equal(press('keyUp', 'Alt'), true);
+  assert.equal(press('keyDown', 'F10'), true);
+  assert.equal(press('keyDown', 'e', { alt: true, code: 'KeyE' }), true);
+  assert.equal(press('keyDown', 'q', { alt: true, code: 'KeyQ' }), false);
+  assert.equal(press('keyDown', 'h', { alt: true, code: 'KeyH' }), false);
+  assert.equal(popups.length, 3);
+  for (const popup of popups) {
+    assert.equal(popup.x, 66);
+    assert.equal(popup.y, 59);
+  }
+  assert.equal(a.strip.sentOn(STRIP_CHANNELS.OPEN).length, 0);
   a.chrome.dispose();
 });
