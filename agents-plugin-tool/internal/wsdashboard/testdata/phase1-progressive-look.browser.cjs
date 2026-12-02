@@ -8,6 +8,8 @@ const [base] = process.argv.slice(2);
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
+  let stage = 'initial frame';
+  const routeErrors = [];
   try {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     await context.addInitScript(() => {
@@ -31,34 +33,50 @@ const [base] = process.argv.slice(2);
     const f = await (await tab.locator('#f').elementHandle()).contentFrame();
     await f.waitForFunction(() => document.readyState === 'complete' && window.wsCanSwapSession);
     await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
-    const rendererURL = await f.evaluate(() => new URL(window.wbMermaidFile, location.href).href);
+    const rendererURL = await f.evaluate(() => new URL(window.wbMermaidFile, document.baseURI).href);
     let rendererRoute;
-    const rendererRequested = tab.waitForRequest(rendererURL);
+    // Observe rejection immediately: closing the browser after another failure
+    // must not replace that failure with an unhandled TargetClosed rejection.
+    const rendererRequested = tab.waitForRequest(rendererURL).then(request => ({ request }), error => ({ error }));
     await tab.route(rendererURL, route => { rendererRoute = route; });
     await tab.route(/\/s\/livepeer\/fragment\?/, async route => {
-      const response = await route.fetch(), fragment = await response.json();
-      fragment.regions.board.html = await f.evaluate(html => {
-        const template = document.createElement('template'); template.innerHTML = html;
-        const topic = template.content.querySelector('section.topic');
-        if (!topic) throw Error('fixture has no board topic');
-        const pre = document.createElement('pre');
-        pre.id = 'look-diagram'; pre.className = 'mermaid';
-        // A served height, not a measured scheduler stub: keep the eventual
-        // small graph within the same real CSS box throughout the observation.
-        pre.style.cssText = 'box-sizing:border-box;height:320px;margin:0;overflow:hidden';
-        pre.textContent = 'graph TD; A[Phase one]-->B[Rendered content]';
-        const marker = document.createElement('div'); marker.id = 'look-anchor';
-        marker.style.height = '24px'; marker.textContent = 'board swap content';
-        topic.prepend(pre, marker);
-        return template.innerHTML;
-      }, fragment.regions.board.html);
-      await route.fulfill({ response, json: fragment });
+      const query = new URL(route.request().url()).searchParams;
+      // Lazy agents reads use this same endpoint but return only regions.tree.
+      if (query.has('regions') || !query.has('kind')) return route.continue();
+      try {
+        const response = await route.fetch(), fragment = await response.json();
+        assert.equal(response.status(), 200, 'full swap fragment succeeds');
+        assert.equal(fragment.v, 1);
+        assert.equal(fragment.boot?.rid, 'livepeer');
+        assert.equal(typeof fragment.regions?.board?.html, 'string', 'full swap fragment contains board HTML');
+        fragment.regions.board.html = await f.evaluate(html => {
+          const template = document.createElement('template'); template.innerHTML = html;
+          const topic = template.content.querySelector('section.topic');
+          if (!topic) throw Error('fixture has no board topic');
+          const pre = document.createElement('pre');
+          pre.id = 'look-diagram'; pre.className = 'mermaid';
+          // A served height, not a measured scheduler stub: keep the eventual
+          // small graph within the same real CSS box throughout the observation.
+          pre.style.cssText = 'box-sizing:border-box;height:320px;margin:0;overflow:hidden';
+          pre.textContent = 'graph TD; A[Phase one]-->B[Rendered content]';
+          const marker = document.createElement('div'); marker.id = 'look-anchor';
+          marker.style.height = '24px'; marker.textContent = 'board swap content';
+          topic.prepend(pre, marker);
+          return template.innerHTML;
+        }, fragment.regions.board.html);
+        await route.fulfill({ response, json: fragment });
+      } catch (error) {
+        routeErrors.push(String(error.stack || error));
+        await route.abort().catch(() => {});
+      }
     });
+    stage = 'swap fragment and placeholder';
     await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: 'livepeer', path: '/s/livepeer', hash: '', anchor: '' }, location.origin));
     await tab.waitForFunction(() => window.messages.some(message => message.wsShell === 'swapped' && message.rid === 'livepeer' && message.ok));
     await f.waitForFunction(() => document.querySelector('#look-diagram[data-loading] > .spin') &&
       window.pageSockets.some(socket => socket.url.includes('/events') && socket.readyState === 1));
     assert.equal(await f.locator('#look-anchor').textContent(), 'board swap content');
+    stage = 'board and rail burst';
     // Deliver eight updates per region in one task through the real stream
     // handlers. Every baseline advances; the final board and rail must land.
     const delivered = await f.evaluate(() => {
@@ -97,11 +115,15 @@ const [base] = process.argv.slice(2);
       requestAnimationFrame(sample);
     });
     await f.waitForFunction(() => window.lookSamples.length >= 3);
-    await rendererRequested;
+    stage = 'held renderer and loading geometry';
+    const renderer = await rendererRequested;
+    if (renderer.error) throw renderer.error;
+    assert.ok(rendererRoute, 'the actual renderer request is held');
     const loading = await f.evaluate(() => window.lookSamples[0]);
     assert.ok(loading.loading && loading.spinner && !loading.svg, 'real spinner is visible while the renderer response is held');
     assert.equal(await f.locator('#look-diagram > .spin').isVisible(), true);
     assert.ok(loading.reserved >= 320 && loading.top >= 0 && loading.top < 1000, 'served diagram height is reserved beside a visible board marker');
+    stage = 'real renderer fill';
     await rendererRoute.continue();
     await f.waitForFunction(() => document.querySelector('#look-diagram[data-processed="true"] svg') &&
       !document.querySelector('#look-diagram').hasAttribute('data-loading') && window.lookSamples.filter(sample => sample.svg).length >= 3);
@@ -115,7 +137,11 @@ const [base] = process.argv.slice(2);
     }
     assert.equal(await f.locator('#look-anchor').textContent(), 'board burst 7');
     assert.equal(await f.locator('#look-rail').textContent(), 'rail burst 7');
+    assert.deepEqual(routeErrors, []);
     assert.deepEqual(errors, []);
     console.log('PASS Phase1 LOOK: swap + 16 region messages retain final board/rail content; real Mermaid spinner -> SVG with reserved box, visible marker and board scroll stable across ' + samples.length + ' frames');
+  } catch (error) {
+    console.error('Phase1 LOOK failed during ' + stage + (routeErrors.length ? '\nfragment route errors:\n' + routeErrors.join('\n') : ''));
+    throw error;
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
