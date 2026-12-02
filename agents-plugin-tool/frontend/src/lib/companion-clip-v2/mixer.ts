@@ -3,7 +3,7 @@ import type { LegacySample } from "./legacy-sample.ts";
 import { add, clamp, IDENTITY, lerp, mirrorRotation, mixVec, multiply, scale, slerp, toVrm0, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { FrameSource } from "./playback.ts";
-import { planStages, anchorOwner } from "./stage-plan.ts";
+import { planStages, anchorOwner, stageAnchors } from "./stage-plan.ts";
 import type { StageNode } from "./stage-plan.ts";
 import { samplePreviousProp, sampleTrack } from "./track.ts";
 import type { CaptureInputs, Channel, EyeTarget, IKTarget, PropTarget, TrackSample, Transform } from "./track.ts";
@@ -181,7 +181,7 @@ function handoffLookup(
         const previous = samplePreviousProp(item.track, host);
         if (!previous) continue;
         for (const arm of node.items) {
-          for (const reference of arm.cue.anchors) {
+          for (const reference of stageAnchors(arm)) {
             const name = anchorName(reference, arm.mirrorIK);
             if (anchorOwner(name) !== prop.key) continue;
             const anchor = host.propAnchor?.(previous.name, name, previous.transform) ?? previous.transform;
@@ -367,7 +367,8 @@ export function createMixer(host: MixerHost) {
         amounts.set(name, amount);
       }
       host.expressions?.(amounts, reflexes);
-      const reset = time.scrub === true && (priorScrub === undefined || time.total < priorScrub || time.total - priorScrub > 0.1);
+      // Manual drags (dt 0) always rebuild spring state from rest so direction and step size never matter.
+      const reset = time.scrub === true && (time.dt === 0 || priorScrub === undefined || time.total < priorScrub || time.total - priorScrub > 0.1);
       priorScrub = time.scrub ? time.total : undefined;
       host.spring?.({ dt: time.dt, reset, settleTicks: reset ? 10 : 0, state: reflexes.get("spring") ?? "auto" });
       host.eyes?.(look, lookWeight, reflexes.get("saccade") ?? "auto");

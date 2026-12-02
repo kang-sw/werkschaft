@@ -16,6 +16,13 @@ export interface StageNode<T> {
   stage: 0 | 1 | 2;
 }
 
+// Anchors a staged cue reads. ik_off fades from the previous ik, so it reads that
+// cue's anchors even though it declares none of its own.
+export function stageAnchors(item: StageInput): Cue["anchors"] {
+  const { cue, previous } = item;
+  return cue.kind === "ik_off" ? (previous?.kind === "ik" ? previous.anchors : []) : cue.anchors;
+}
+
 export function anchorOwner(anchor: string): string {
   const id = anchor.split("#", 1)[0]!;
   const alias = /^(?:palm|hand|shoulder)_([lr])$/.exec(id);
@@ -40,7 +47,7 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
       nodes.set(key, node);
     }
     node.items.push(item);
-    for (const anchor of cue.anchors) {
+    for (const anchor of stageAnchors(item)) {
       const owner = anchorOwner(anchorName(anchor, item.mirrorIK));
       if (owner !== key) node.required.add(owner);
       if (owner === "ik:head" && key !== owner) node.stage = 2;
@@ -95,6 +102,19 @@ export function validateStageTracks(tracks: ReadonlyMap<string, readonly Cue[]>)
     const { tick, key, input } = changes[i]!;
     active.set(key, input);
     if (changes[i + 1]?.tick === tick) continue;
-    planStages([...active.values()].filter(({ cue }) => cue.kind !== "ik_off" || tick < cue.tick + cue.duration));
+    const live = [...active.values()].filter(({ cue }) => cue.kind !== "ik_off" || tick < cue.tick + cue.duration);
+    const plan = planStages(live);
+    // Invariant: an ik/ik_off reading a prop anchor never runs before that prop unless a pinned handoff covers it.
+    const seen = new Set<string>();
+    for (const { node, handoffs } of plan) {
+      if (node.key.startsWith("ik:")) {
+        for (const need of node.required) {
+          if (need.startsWith("prop:") && plan.some(p => p.node.key === need) && !seen.has(need) && !handoffs.some(h => h.key === need)) {
+            throw new Error(`${node.key} reads ${need} before it is staged`);
+          }
+        }
+      }
+      seen.add(node.key);
+    }
   }
 }
