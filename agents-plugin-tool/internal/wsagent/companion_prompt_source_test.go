@@ -12,7 +12,7 @@ import (
 
 func withLeadSplit(base string) string {
 	const split = "Place <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n"
+	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n" + "In hosted chat replies, <ws:view> renders directly (even without a board) for structured explanations, readable articles (<v:article>, <v:em>, <v:term>, <v:deep>, <v:compare>, <v:steps>), and interactive diagrams (<v:mermaid>); read ws/convention.read(name: \"ws-view\") before authoring one." + "\n"
 }
 
 type fakePromptSource struct {
@@ -83,6 +83,11 @@ func TestComposeLeadInstructionsPutsBrainPersonaBeforeManual(t *testing.T) {
 	}
 	if !strings.HasSuffix(string(raw), withLeadSplit("# Manual")) {
 		t.Fatal("hosted Lead instructions lack the reply split guidance")
+	}
+	for _, want := range []string{"<v:article>", `ws/convention.read(name: "ws-view")`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("hosted Lead instructions missing %q", want)
+		}
 	}
 	if got := combineLeadManualAndAddendum("# Manual", "## Persona"); got != "## Persona\n\n# Manual" {
 		t.Fatalf("combineLeadManualAndAddendum = %q, want addendum first", got)

@@ -17,11 +17,13 @@ live by the daemon.
 - State: `discussing`, `researching`, `waiting`, `implementing`,
   `awaiting-confirmation`.
 
-For interactive diagrams or structured panels, author `<ws:view>` inside a
-panel body. Read `{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag
-catalog, Mermaid targets, state expressions, and compact responsive authoring examples.
+For interactive diagrams (`<v:mermaid>`) or structured readable articles and
+panels (`<v:article>`, `<v:em>`, `<v:term>`, `<v:deep>`, `<v:compare>`,
+`<v:steps>`), author `<ws:view>` inside a panel body. Read
+`{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag catalog,
+Mermaid targets, state expressions, and compact responsive examples.
 
-`<ws:view>` also works in regular chat output.
+`<ws:view>` also works in regular dashboard chat output.
 
 ## Rules
 
