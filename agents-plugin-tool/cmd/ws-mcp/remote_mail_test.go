@@ -495,3 +495,24 @@ func TestRemoteMailPreparedRecoveryBeforeReconcile(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteMailClassifyBranches(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session wsdashboard.Session
+		indexed bool
+		want    wsremote.SessionClass
+	}{
+		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, wsremote.Ineligible},
+		{"unindexed", wsdashboard.Session{Live: true}, false, wsremote.Ineligible},
+		{"not-live", wsdashboard.Session{}, true, wsremote.Stopped},
+		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, wsremote.Ineligible},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) { return "", false })
+			if got != tc.want {
+				t.Fatalf("got %s want %s", got, tc.want)
+			}
+		})
+	}
+}
