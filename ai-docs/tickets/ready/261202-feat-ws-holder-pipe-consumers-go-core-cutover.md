@@ -435,6 +435,15 @@ Rejected:
   one release later): it narrows the window only to downgrades past the
   bridge and costs an extra release cycle.
 
+## Implementation addendum (2026-12-02)
+
+Decision 2 extension approved by the lead in mailbox at 03:35:05 UTC:
+Core `stop` accepts optional `request_only: true`, gated by the hello feature
+`request_stop`. The holder installs ownership of TERM/grace/KILL before its
+acceptance reply, so `HolderStopRequester` can return promptly and the daemon
+can close the connection safely. Default synchronous `Stop` is unchanged;
+endpoints without the feature fall back to synchronous Stop. This is T0.
+
 ## Constraints
 
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)

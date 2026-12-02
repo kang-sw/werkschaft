@@ -172,9 +172,10 @@ type hostedJob struct {
 	// saveMu orders their writes and saved is the last one written, so a
 	// snapshot taken before the job's end never lands after it. A dropped
 	// job's saved is the maximum: nothing writes its row again.
-	rev    uint64
-	saveMu sync.Mutex
-	saved  uint64
+	rev     uint64
+	saveMu  sync.Mutex
+	saveErr error
+	saved   uint64
 	// endStored: a terminal row of j is in the store (under saveMu). Until
 	// then j's exit copy stays, and exitCopyOwed records that its removal
 	// waits for that store write (or the row's delete, which removes it).
@@ -767,13 +768,15 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
 	defer j.saveMu.Unlock()
 	if rev <= j.saved {
-		return nil
+		return j.saveErr
 	}
 	j.saved = rev
 	if err := h.opts.Store.Put(row); err != nil {
+		j.saveErr = err
 		h.logf("store job %s: %v", row.ID, err)
 		return err
 	}
+	j.saveErr = nil
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if j.exitCopyOwed {
@@ -790,6 +793,9 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 // the next stored terminal row (save) or the row's delete (forget) removes
 // it.
 func (h *Hosted) dropExitCopy(j *hostedJob) {
+	if strings.HasPrefix(j.row.HolderID, "gc-") {
+		return
+	}
 	j.saveMu.Lock()
 	defer j.saveMu.Unlock()
 	if j.endStored {

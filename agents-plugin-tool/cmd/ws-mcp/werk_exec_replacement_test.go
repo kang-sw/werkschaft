@@ -225,7 +225,7 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	}
 	t.Cleanup(d.Close)
 	host.live.Store(d)
-	jobs := openHostedExec(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
+	jobs := openHostedExecWithHolders(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
 	if jobs == nil {
 		t.Fatal("hosted exec jobs unavailable")
 	}
