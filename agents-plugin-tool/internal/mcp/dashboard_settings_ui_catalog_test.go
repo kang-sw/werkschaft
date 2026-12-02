@@ -114,11 +114,11 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 		}
 	}
 	want := []string{
+		wsconfig.ItemAgentTierRouting + "/tier_routing/",
 		wsconfig.ItemAgentTierRoutingExpose + "/toggle/",
 		wsconfig.ItemAgentTierRoutingGuidance + "/textarea/",
 		wsconfig.ItemAgentTierRoutingDynamic + "/toggle/",
 		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/",
-		wsconfig.ItemAgentTierRouting + "/tier_routing/",
 		wsconfig.ItemAgentTierAliases + "/text/deprecated",
 	}
 	if !slices.Equal(got, want) {

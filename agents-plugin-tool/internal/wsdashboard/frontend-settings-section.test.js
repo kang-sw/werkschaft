@@ -16,6 +16,14 @@ function loadShell(location, history) {
   return win.WsShell;
 }
 
+test("the Tier Routing graph row precedes every other tier_routing row in the catalog", () => {
+  const keys = JSON.parse(read("dashboard-settings-catalog.json")).filter(spec => spec.section === "tier_routing").map(spec => spec.key);
+  assert.equal(keys[0], "agent.tier_routing");
+  for (const key of ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]) {
+    assert.ok(keys.indexOf(key) > 0, key);
+  }
+});
+
 test("settingsHref names the section tab only when it is not the workflow default", () => {
   const shell = loadShell({});
   assert.equal(shell.settingsHref("global", "", "", ""), "/settings?scope=global");
