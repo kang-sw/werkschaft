@@ -502,3 +502,26 @@ Process inventory after the runs found no test executable, directory-owned
 process, or holder ws-mcp process remaining. The `--rm` Docker container was
 absent. No image-name kill or other worker's directory was used. The shared
 worktree stays reserved and the implementation branch is not merged or pushed.
+
+### Final leaf handoff supplement
+
+The complete leaf report was read at
+`/tmp/ws-child-d-pty-polyester-evidence/handoff.md`. The macOS commands above
+used the tool environment overlay `CI=1, WS_MCP_NAMESPACE=""`, rather than
+literally invoking `env -u`; Linux explicitly unset the namespace.
+Package-only `GOOS=windows GOARCH=amd64 go vet ./internal/wsholdergo`
+and `GOOS=linux GOARCH=arm64 go test -c -o /tmp/ws-child-d-pty.linux-arm64.test ./internal/wsholdergo`
+passed; module-wide Windows vet remains outstanding.
+
+Further evidence gaps: no native Windows race run, explicit goroutine census,
+or two truly distinct PTY executable binaries were verified. The generation
+fixture uses supplied executable identities with synthetic hashes.
+The Windows descendant fixture also lacks a direct descendant-PID death
+assertion beyond lifecycle cleanup. These need acceptance work in continuation.
+
+The fixture-only commit's initial descendant/outer-SSH-Job explanations were
+hypotheses, not established root causes; the second run disproved their
+sufficiency. Preserve the failures for diagnosis. Some early `exec.tail`
+entries expired with "job not found"; the leaf recovered their exact,
+previously read output from its Codex transcript into the evidence directory.
+This tool-retention surprise was reported to the lead, not fixed in this scope.
