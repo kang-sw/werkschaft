@@ -1961,12 +1961,16 @@
       sceneBar.className = "wsv-scene-bar";
       main.appendChild(sceneBar);
 
-      // Top-right quiet corner toolbar: conditional reset pill (only when panned) + explicit zoom modal
+      // The host opens a fresh live document for fullscreen; the local static
+      // preview remains the fallback for standalone documents and older hosts.
       var camBar = doc.createElement("div");
       camBar.className = "wsv-cam-bar";
       camBar.innerHTML =
         '<button type="button" class="wsv-cam-btn" data-cam="reset" hidden title="초기 위치로 복귀">초기 위치</button>' +
-        '<button type="button" class="wsv-cam-btn" data-cam="zoom" title="정적 확대 보기">⤢ 확대</button>';
+        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="out" title="Zoom out" aria-label="Zoom out">−</button>' +
+        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="fit" title="Fit diagram">Fit</button>' +
+        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="in" title="Zoom in" aria-label="Zoom in">+</button>' +
+        '<button type="button" class="wsv-cam-btn" data-cam="zoom" title="Fullscreen" aria-label="Fullscreen">⤢ 확대</button>';
       main.appendChild(camBar);
       var resetBtn = camBar.querySelector('[data-cam="reset"]');
 
@@ -2024,6 +2028,7 @@
       var activeSceneIdx = spec.scenes.length ? 0 : -1;
       var activeNodeId = (!hasBeats && spec.attrs.active) ? spec.attrs.active : "";
       var activeBeatIdx = hasBeats ? 0 : -1;
+      var focusedMode = false;
 
       function computePadding() {
         var topPad = spec.scenes.length ? 54 : 38;
@@ -2138,6 +2143,12 @@
       }
 
       function applyCam(animate) {
+        if (camMode === "zoom") {
+          var pad = computePadding(), vw = viewport.clientWidth, vh = viewport.clientHeight;
+          var zw = worldSize.w * cam.k, zh = worldSize.h * cam.k;
+          cam.tx = zw <= vw - pad.x * 2 ? (vw - zw) / 2 : Math.max(vw - pad.x - zw, Math.min(pad.x, cam.tx));
+          cam.ty = zh <= vh - pad.top - pad.bottom ? pad.top + (vh - pad.top - pad.bottom - zh) / 2 : Math.max(vh - pad.bottom - zh, Math.min(pad.top, cam.ty));
+        }
         if (camMode === "100") {
           var clamped = clampPan(cam.tx, cam.ty);
           cam.tx = clamped.tx;
@@ -2175,6 +2186,7 @@
       }
 
       function fitAll(animate) {
+        if (camMode === "zoom") { applyCam(animate); return; }
         if (camMode === "fit") {
           applyFitOverview(animate);
           return;
@@ -2189,6 +2201,7 @@
       }
 
       function focusCameraOn(ids, animate) {
+        if (camMode === "zoom") { applyCam(animate); return; }
         if (camMode === "fit") {
           // Keep bird's-eye overview calm and steady when stepping in Fit mode
           applyFitOverview(animate);
@@ -2266,7 +2279,7 @@
       viewport.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
         focusShell();
-        if (!overflows || camMode !== "100") {
+        if ((!overflows || camMode !== "100") && !(focusedMode && camMode === "zoom")) {
           if (activeNodeId && !hasBeats && shell.clientWidth < 860) {
             activeNodeId = "";
             refreshFocusState(false);
@@ -2301,6 +2314,24 @@
       }
       viewport.addEventListener("pointerup", endDrag);
       viewport.addEventListener("pointercancel", endDrag);
+
+      function zoomCamera(factor, x, y) {
+        var k = Math.max(.1, Math.min(8, cam.k * factor)), ratio = k / cam.k;
+        cam.tx = x - (x - cam.tx) * ratio;
+        cam.ty = y - (y - cam.ty) * ratio;
+        cam.k = k;
+        camMode = "zoom";
+        rebuildMinimap();
+        syncDockControls();
+        applyCam(false);
+      }
+      viewport.addEventListener("wheel", function (ev) {
+        if (!focusedMode) return;
+        ev.preventDefault();
+        var rect = viewport.getBoundingClientRect();
+        var dy = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? viewport.clientHeight : 1);
+        zoomCamera(Math.exp(-dy * .002), ev.clientX - rect.left, ev.clientY - rect.top);
+      }, { passive: false });
 
       // ---- Interactive Minimap Click / Drag Panning ----
       var mmDrag = false;
@@ -2344,11 +2375,23 @@
         if (!btn) return;
         var act = btn.getAttribute("data-cam");
         if (act === "reset") {
+          if (focusedMode) { camMode = "100"; rebuildMinimap(); syncDockControls(); fitAll(true); return; }
           var focused = getFocusedIds();
           if (focused.length) focusCameraOn(focused, true);
           else fitAll(true);
         } else if (act === "zoom") {
-          openZoomPreview(world, worldSize.w, worldSize.h, spec.attrs.title || "다이어그램 정적 확대");
+          var fallback = function () { openZoomPreview(world, worldSize.w, worldSize.h, spec.attrs.title || "다이어그램 정적 확대"); };
+          if (global.parent && global.parent !== global && typeof global.wbDocExpandDiagram === "function") {
+            global.wbDocExpandDiagram({
+              diagramIndex: Array.prototype.indexOf.call(doc.querySelectorAll(".wsv-canvas-shell"), shell),
+              state: Object.assign(Object.create(null), state), activeNodeId: activeNodeId,
+              activeSceneIndex: activeSceneIdx, activeBeatIndex: activeBeatIdx, title: spec.attrs.title || ""
+            }, fallback);
+          } else fallback();
+        } else if (act === "fit") {
+          setCamMode("fit", true);
+        } else if (act === "in" || act === "out") {
+          zoomCamera(act === "in" ? 1.25 : .8, viewport.clientWidth / 2, viewport.clientHeight / 2);
         }
       });
 
@@ -3062,7 +3105,9 @@
 
       // ESC dismisses floating detail popover
       function onEsc(ev) {
+        if (termState.anchorEl || popovers.some(function (p) { return !p.el.hidden; })) return;
         if (!ev.defaultPrevented && shell.contains(doc.activeElement) && !(zoomState.overlay && !zoomState.overlay.hidden) && ev.key === "Escape" && activeNodeId && !hasBeats) {
+          ev.preventDefault();
           activeNodeId = "";
           refreshFocusState(true);
         }
@@ -3070,7 +3115,22 @@
       doc.addEventListener("keydown", onEsc);
       cleanups.push(function () { doc.removeEventListener("keydown", onEsc); });
 
-      mermaidControllers.push({ render: renderDiagram });
+      mermaidControllers.push({ el: shell, render: renderDiagram, focus: function (snapshot) {
+        focusedMode = true;
+        activeNodeId = typeof snapshot.activeNodeId === "string" ? snapshot.activeNodeId : "";
+        activeSceneIdx = Number.isInteger(snapshot.activeSceneIndex) && spec.scenes[snapshot.activeSceneIndex] ? snapshot.activeSceneIndex : (spec.scenes.length ? 0 : -1);
+        activeBeatIdx = Number.isInteger(snapshot.activeBeatIndex) && spec.beats[snapshot.activeBeatIndex] ? snapshot.activeBeatIndex : (hasBeats ? 0 : -1);
+        var expand = camBar.querySelector('[data-cam="zoom"]');
+        expand.textContent = "⤡";
+        expand.title = "Exit fullscreen";
+        expand.setAttribute("aria-label", expand.title);
+        camMode = "fit";
+        refreshFocusState(false);
+        rebuildMinimap();
+        fitAll(false);
+        focusShell();
+        return renderDiagram();
+      } });
       return shell;
     }
 
@@ -3111,8 +3171,8 @@
       if (ev.key !== "Escape") return;
       var closed = false;
       popovers.forEach(function (e) { if (!e.el.hidden && e.stateKey) { state[e.stateKey] = ""; closed = true; } });
-      if (closed) sync();
-      if (termState.anchorEl) closeTermPopover();
+      if (closed) { ev.preventDefault(); sync(); }
+      if (termState.anchorEl) { ev.preventDefault(); closeTermPopover(); }
     }
     doc.addEventListener("click", onDocClick);
     doc.addEventListener("keydown", onDocKey);
@@ -3120,6 +3180,7 @@
     var instance = {
       el: viewEl,
       state: state,
+      diagrams: mermaidControllers,
       ready: readyPromise,
       sync: sync,
       setViewportTop: applyViewViewportTop,
@@ -3149,6 +3210,28 @@
     });
   }
 
+  function focusDiagram(snapshot) {
+    if (!snapshot || !Number.isInteger(snapshot.diagramIndex) || snapshot.diagramIndex < 0) return Promise.resolve(false);
+    var shell = doc.querySelectorAll(".wsv-canvas-shell")[snapshot.diagramIndex];
+    var view = activeViews.find(function (v) { return v.diagrams.some(function (c) { return c.el === shell; }); });
+    if (!view) return Promise.resolve(false);
+    var controller = view.diagrams.find(function (c) { return c.el === shell; });
+    // Moving DOM within this fresh document preserves its listeners and view
+    // bindings. The original host iframe remains mounted and untouched.
+    view.el.appendChild(shell);
+    shell.classList.add("wsv-focused-diagram");
+    view.el.classList.add("wsv-focus-root");
+    doc.body.appendChild(view.el);
+    rootEl.classList.add("wsv-focused");
+    if (snapshot.state && typeof snapshot.state === "object" && !Array.isArray(snapshot.state)) {
+      Object.keys(snapshot.state).forEach(function (key) {
+        view.state[key] = snapshot.state[key];
+      });
+      view.sync();
+    }
+    return view.ready.then(function () { return controller.focus(snapshot); }).then(function () { view.sync(); return true; });
+  }
+
   new MutationObserver(function (muts) {
     var themeChanged = false;
     var maxChanged = false;
@@ -3172,6 +3255,7 @@
     mount: createView,
     refreshTheme: refreshTheme,
     setViewportTop: setViewportTop,
+    focusDiagram: focusDiagram,
     evalExpr: evalExpr
   };
 })(window);

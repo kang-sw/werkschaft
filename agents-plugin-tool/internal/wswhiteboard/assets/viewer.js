@@ -15,6 +15,82 @@
   var opener = null, prevFocus = null, urls = [], token = 0, ptrs = {}, drag = null, pinch = null, lastMoved = false;
   // Frame messages are accepted for an image source of these shapes only.
   var okImg = /^(https?:|data:image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,])/i;
+  var diagramModal = null;
+  function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }
+
+  function diagramPost(modal, message) {
+    message.docKey = modal.key;
+    modal.frame.contentWindow.postMessage(message, "*");
+  }
+  function diagramTheme() { return d.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
+  function initDiagram(modal) {
+    if (diagramModal !== modal || modal.initialized) return;
+    modal.initialized = true;
+    diagramPost(modal, { wbDoc: "diagram-init", snapshot: modal.snapshot, theme: diagramTheme() });
+  }
+  function closeDiagram(refocus) {
+    var modal = diagramModal;
+    if (!modal) return;
+    diagramModal = null;
+    modal.themeObserver.disconnect();
+    modal.overlay.remove();
+    modal.inert.forEach(function (el) { el.inert = false; });
+    d.body.style.overflow = modal.bodyOverflow;
+    d.documentElement.style.overflow = modal.rootOverflow;
+    d.documentElement.classList.remove("wsv-fullscreen-open");
+    if (modal.source.isConnected) {
+      if (refocus !== false) modal.source.focus({ preventScroll: true });
+      modal.source.contentWindow.postMessage({ wbDoc: "diagram-closed", docKey: modal.key, requestId: modal.requestId, refocus: refocus !== false }, "*");
+    }
+    viewerClosed();
+  }
+  function openDiagram(source, message) {
+    var snapshot = message.snapshot;
+    if (!snapshot || !Number.isInteger(snapshot.diagramIndex) || snapshot.diagramIndex < 0 ||
+        !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
+    var key = source.getAttribute("data-doc-key");
+    if (!key || message.docKey !== key) return;
+    // Ack before constructing/loading the fresh frame: its render can take much
+    // longer than the short fallback window used by frames against old hosts.
+    source.contentWindow.postMessage({ wbDoc: "diagram-ack", requestId: message.requestId, docKey: key }, "*");
+    closeDiagram(false);
+    close(false);
+    var overlay = d.createElement("div");
+    overlay.className = "wsv-fullscreen";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", typeof snapshot.title === "string" && snapshot.title ? snapshot.title.slice(0, 500) : "Fullscreen diagram");
+    var bar = d.createElement("div"); bar.className = "wsv-fullscreen-bar";
+    var title = d.createElement("span"); title.textContent = overlay.getAttribute("aria-label");
+    var exit = d.createElement("button"); exit.type = "button"; exit.className = "wsv-fullscreen-close";
+    exit.textContent = "×"; exit.title = t("js.viewer.close", "Close"); exit.setAttribute("aria-label", exit.title);
+    bar.appendChild(title); bar.appendChild(exit); overlay.appendChild(bar);
+    var frame = d.createElement("iframe"); frame.className = "wsv-fullscreen-frame";
+    frame.title = overlay.getAttribute("aria-label");
+    // Deliberately not a doc-frame: height reports, virtualization and panel
+    // ownership must never attribute this document to the originating card.
+    frame.setAttribute("sandbox", source.getAttribute("sandbox"));
+    frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
+    overlay.appendChild(frame);
+    var modal = { overlay: overlay, frame: frame, source: source, key: key,
+      requestId: message.requestId, snapshot: snapshot, initialized: false, inert: [],
+      bodyOverflow: d.body.style.overflow, rootOverflow: d.documentElement.style.overflow };
+    modal.themeObserver = new MutationObserver(function () {
+      diagramPost(modal, { wbDoc: "theme", theme: diagramTheme() });
+    });
+    modal.themeObserver.observe(d.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    diagramModal = modal;
+    frame.addEventListener("load", function () { initDiagram(modal); });
+    exit.addEventListener("click", function () { closeDiagram(); });
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) closeDiagram(); });
+    Array.prototype.forEach.call(d.body.children, function (el) {
+      if (!el.inert) { el.inert = true; modal.inert.push(el); }
+    });
+    d.body.appendChild(overlay);
+    d.body.style.overflow = "hidden"; d.documentElement.style.overflow = "hidden";
+    d.documentElement.classList.add("wsv-fullscreen-open");
+    exit.focus({ preventScroll: true });
+  }
 
   function t(key, fallback) {
     var s = typeof window.wsT === "function" ? window.wsT(key) : key;
@@ -168,6 +244,7 @@
   function toFit() { limits(); st.s = st.fit; st.x = st.y = 0; apply(); }
 
   function open(spec) {
+    closeDiagram(false);
     build();
     if (!ov.hidden) dropUrls();
     var my = ++token, src = spec.src, svg = false;
@@ -231,9 +308,9 @@
       if (p && p.isConnected && d.activeElement !== o && typeof p.focus === "function") p.focus({ preventScroll: true });
     }
     // The live page holds a board change that arrived meanwhile until now.
-    if (wasOpen) d.dispatchEvent(new Event("wbviewerclose"));
+    if (wasOpen) viewerClosed();
   }
-  window.WsWhiteboardViewer = { reset: function () { close(false); }, close: close };
+  window.WsWhiteboardViewer = { reset: function () { closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
   if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
   var IMG = ".md img, .doc-body img, .thumbs img, .bub img";
@@ -269,9 +346,21 @@
 
   window.addEventListener("message", function (e) {
     var m = e.data;
-    if (!m || typeof m !== "object" || m.wbDoc !== "view") return;
+    if (!m || typeof m !== "object") return;
+    if (diagramModal && e.source === diagramModal.frame.contentWindow) {
+      if (m.docKey !== diagramModal.key) return;
+      if (m.wbDoc === "diagram-ready") initDiagram(diagramModal);
+      else if (m.wbDoc === "diagram-close") closeDiagram();
+      return;
+    }
+    if (m.wbDoc !== "view" && m.wbDoc !== "diagram-open" && m.wbDoc !== "diagram-cancel") return;
     var f = Array.prototype.filter.call(d.querySelectorAll("iframe.doc-frame"), function (x) { return x.contentWindow === e.source; })[0];
     if (!f) return;
+    if (m.wbDoc === "diagram-open") { openDiagram(f, m); return; }
+    if (m.wbDoc === "diagram-cancel") {
+      if (diagramModal && diagramModal.source === f && diagramModal.key === m.docKey && diagramModal.requestId === m.requestId) closeDiagram(false);
+      return;
+    }
     var s = function (v) { return typeof v === "string" ? v : ""; };
     if (m.kind === "img") {
       if (!okImg.test(s(m.src))) return;
@@ -283,6 +372,10 @@
   });
 
   d.addEventListener("keydown", function (e) {
+    if (diagramModal) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDiagram(); }
+      return;
+    }
     if (!ov || ov.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
     var z = size(), k = e.key, handled = true;
     if (k === "Escape") close();

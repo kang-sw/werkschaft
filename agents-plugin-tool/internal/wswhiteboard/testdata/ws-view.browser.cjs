@@ -144,7 +144,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(await shell.locator(".wsv-cam-world").getAttribute("style"),beforeFit,"Fit holds overview");
  await shell.press("f");await pause(400);await shell.press("Escape");await pause(300);
  assert.equal(await shell.getAttribute("data-detail-open"),"false");
- await shell.locator('[data-cam="zoom"]').click();assert.equal(await control.locator(".wsv-zoom-overlay").isVisible(),true);
+ await shell.locator('[data-cam="zoom"]').click();await control.locator(".wsv-zoom-overlay").waitFor({state:"visible"});
  await control.locator(".wsv-zoom-overlay").press("Escape");assert.equal(await control.locator(".wsv-zoom-overlay").isVisible(),false);
  // Static SVGs still reach the parent viewer while interactive ones do not.
  control=await open("mixed");await ready(control,2);await page.evaluate(()=>{events.length=0});

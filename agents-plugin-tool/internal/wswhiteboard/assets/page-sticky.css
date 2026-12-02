@@ -89,6 +89,15 @@ button.oq-arr:hover { color: var(--wb-fg); background: var(--wb-muted); }
 .wbv-btn .i { width: 16px; height: 16px; }
 .wbv-pct { min-width: 46px; text-align: center; font: 600 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; opacity: .85; }
 
+/* Live diagram fullscreen shares the host viewer's outer-body layer. */
+.wsv-fullscreen { position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column; background: var(--wb-bg); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
+.wsv-fullscreen-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 8px 2px 16px; background: var(--wb-card); font: 600 13px/1.4 var(--wb-sans); }
+.wsv-fullscreen-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsv-fullscreen-close { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); font: 24px/1 var(--wb-sans); cursor: pointer; }
+.wsv-fullscreen-close:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.wsv-fullscreen-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wsv-fullscreen-frame { display: block; flex: 1; min-height: 0; width: 100%; height: 100%; border: 0; }
+
 /* in-card find bar (card-find.js) and highlighted matches (host + doc-frame) */
 .wb-find-bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--wb-line); background: var(--wb-card); color: var(--wb-fg); font: 12.5px/1.2 var(--wb-sans); }
 .wb-find-input { flex: 1 1 140px; min-width: 80px; height: 24px; padding: 0 8px; border: 1px solid var(--wb-line); border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); font: 12.5px/1.2 var(--wb-sans); outline: none; }
