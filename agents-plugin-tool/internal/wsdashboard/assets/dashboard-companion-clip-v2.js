@@ -7,7 +7,7 @@
   // Stock motions that raise/move an arm. Held out of live default playback
   // (selection + vocabulary) until polished in Rig Studio; assets stay intact,
   // Studio opens them by explicit ref, and pack-authored clips are unaffected.
-  const armMotionKeys = Object.freeze(["wave", "point", "headrub", "coffee", "phone_check", "cheer"]);
+  const armMotionKeys = Object.freeze(["wave", "point", "headrub", "coffee", "cheer"]);
   const safeKey = /^[a-z][a-z0-9_]{0,31}$/;
   const api = { allowStockArmClips: false };
   function liveMotionKeys() {

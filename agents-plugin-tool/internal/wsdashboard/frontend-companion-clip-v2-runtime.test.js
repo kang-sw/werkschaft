@@ -77,7 +77,7 @@ test("live default never selects stock arm clips; non-arm stock and pack clips s
   const C = loadModules(async () => response(404));
   const V2 = C.clipV2;
   assert.equal(V2.allowStockArmClips, false);
-  const arms = ["coffee", "headrub", "point", "wave", "cheer", "phone_check"];
+  const arms = ["coffee", "headrub", "point", "wave", "cheer"];
   assert.deepEqual([...V2.armMotionKeys].sort(), [...arms].sort());
   const entries = V2.catalog({});
   const gestures = C.vrmVocabulary({}).gestures;
@@ -86,7 +86,7 @@ test("live default never selects stock arm clips; non-arm stock and pack clips s
     assert.equal(Object.hasOwn(gestures, key), false, key);
     assert.ok(V2.motionKeys.includes(key), key); // asset list stays intact
   }
-  for (const key of ["nod", "shake", "dangle", "laptop_work"]) {
+  for (const key of ["nod", "shake", "dangle", "laptop_work", "phone_check"]) {
     assert.equal(V2.selection({}, entries, key, "").ref, "std:motion/" + key);
     assert.equal(Object.hasOwn(gestures, key), true, key);
   }
