@@ -1,0 +1,51 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// TestToolbarClockTickKeepsFit runs the production row observer of the board
+// toolbar. The audit clock rewrites its digits every second; that change must
+// never refit the bar, since a refit resets it to its widest mode and walks it
+// back down, squishing the title row. Any other change in the row still refits
+// the bar, once.
+func TestToolbarClockTickKeepsFit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
+	// The harness window carries no MutationObserver; hand it a stub that
+	// records the callback and the node the toolbar observes.
+	const win = "innerWidth: 2000, innerHeight: 800 };"
+	harness := strings.Replace(cardsDOM, win, "innerWidth: 2000, innerHeight: 800, MutationObserver: observerStub };", 1)
+	if harness == cardsDOM {
+		t.Fatal("the harness window changed; the toolbar observer stub no longer attaches")
+	}
+	runNode(t, "toolbar clock tick", "var CARDS = "+string(cards)+";\n"+harness+`
+var observed = [];
+function observerStub(fn) {
+  this.observe = function (node, opts) { observed.push({ fn: fn, node: node, opts: opts }); return this; };
+  this.disconnect = function () {};
+}
+boot({}, function () { return [topic("a", 300), topic("b", 200), reply()]; });
+var bar = page.W.toolbar(), row = bar.firstChild.firstChild, slot = bar.querySelector(".board-audit-slot");
+var watch = observed.filter(function (o) { return o.node === row; })[0];
+check("the toolbar row is observed", !!watch, true);
+// fitToolbar reads the bar's width first; zero makes it stop after that read,
+// so every read counts one refit.
+var reads = 0;
+bar.getBoundingClientRect = function () { reads++; return { width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }; };
+var clock = mk("span.board-audit-clock");
+slot.appendChild(clock);
+function tick(text) { clock.textContent = text; watch.fn([{ target: clock }]); }
+tick("0:01"); tick("0:02"); tick("0:03");
+check("clock ticks never refit the bar", reads, 0);
+slot.insertBefore(mk("span.board-audit-topic"), clock);
+watch.fn([{ target: clock }, { target: slot }]);
+check("a change beside the clock refits the bar once", reads, 1);
+process.stdout.write(bad.join("\n"));
+`)
+}
