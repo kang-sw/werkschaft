@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scrollLock } from "../companion-stage/window-geometry.ts";
-import { mount } from "./controller.ts";
+import { isFixedWindowMode, scrollElevation, scrollLock, type WindowMode } from "../companion-stage/window-geometry.ts";
+import { mount, portraitFov, PORTRAIT_ASPECT } from "./controller.ts";
 import { fakeClock, fakeThree } from "./test-support.ts";
 import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
 import type { SceneLightingSnapshot } from "./tod.ts";
 
 const flush = async () => { for (let i=0;i<6;i++) await Promise.resolve(); };
-function fixture(t: test.TestContext) {
+function fixture(t: test.TestContext, { mode, panel: pinned = false, bind = true }: { mode?: WindowMode; panel?: boolean; bind?: boolean } = {}) {
   const clock=fakeClock(), gl=fakeThree();
   class Media extends EventTarget { matches=false; }
   const motion=new Media(), wide=new Media(); wide.matches=true;
@@ -25,17 +25,21 @@ function fixture(t: test.TestContext) {
     ownerDocument=doc; parentElement: Element | null=null; clientHeight=400; scrollTop=0; scrollHeight=400;
     getBoundingClientRect() { return {width:240,height:280,top:0,bottom:280,left:0}; }
   }
-  const doc=new Doc(), bay=new Element(), canvas=new Element(), list=new Element();
+  const doc=new Doc(), bay=new Element(), canvas=new Element(), list=new Element(), panel=new Element();
+  if (pinned) bay.parentElement=panel;
   let open=true, idle=false, sceneDisposals=0, importError: Error | null=null;
   const lighting: (SceneLightingSnapshot | null)[]=[], fallbacks: boolean[]=[], signals: AbortSignal[]=[];
   const imports: string[]=[], updates: number[]=[];
   let intersection: ((entries: {target: Element; isIntersecting: boolean}[]) => void) | undefined;
+  const observers: { root: unknown; disconnected: boolean }[]=[];
   let mutation: (() => void) | undefined;
   const previous={ ResizeObserver:globalThis.ResizeObserver, MutationObserver:globalThis.MutationObserver, IntersectionObserver:globalThis.IntersectionObserver };
   globalThis.ResizeObserver=class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   globalThis.MutationObserver=class { constructor(f: () => void) { mutation=f; } observe() {} disconnect() {} } as unknown as typeof MutationObserver;
   globalThis.IntersectionObserver=class {
-    constructor(f: typeof intersection) { intersection=f; } observe() {} disconnect() {}
+    record: { root: unknown; disconnected: boolean };
+    constructor(f: typeof intersection, o: { root: unknown }) { intersection=f; this.record={root:o.root,disconnected:false}; observers.push(this.record); }
+    observe() {} disconnect() { this.record.disconnected=true; }
   } as unknown as typeof IntersectionObserver;
   t.after(() => Object.assign(globalThis,previous));
   const makeScene=(ctx: SceneContext, id: "colosseum" | "moraine"): SceneInstance => {
@@ -60,11 +64,11 @@ function fixture(t: test.TestContext) {
     fallback:v => fallbacks.push(v),onLighting:s => lighting.push(s),
     loadScene:async id => { imports.push(id); if (importError) throw importError; return {createScene:ctx => { signals.push(ctx.signal); return create(ctx,id); }}; },
   };
-  const handle=mount(opts,{scene:"colosseum",tod:"day",quality:"balanced"});
-  handle.bind(list as unknown as HTMLElement);
+  const handle=mount(opts,{scene:"colosseum",tod:"day",quality:"balanced",mode});
+  if (bind) handle.bind(list as unknown as HTMLElement);
   t.after(() => handle.dispose());
   return {
-    handle,clock,gl,doc,list,bay,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
+    handle,clock,gl,doc,list,bay,panel,observers,motion,wide,lighting,fallbacks,imports,signals,updates,makeScene,
     get sceneDisposals() { return sceneDisposals; },
     setCreate(f: typeof create) { create=f; },
     failImport(error: Error | null) { importError=error; },
@@ -314,4 +318,85 @@ test("controller defers changing GPU targets until resize drag ends", async t =>
   assert.equal(f.gl.created.filter(r => r.kind === "target").length,before);
   f.resizing(false);
   assert.ok(f.gl.created.filter(r => r.kind === "target").length > before);
+});
+
+const scroll=(f: ReturnType<typeof fixture>, top: number) => { f.list.scrollTop=top; f.list.dispatchEvent(new Event("scroll")); };
+for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) test(mode+" scroll elevation follows its mode curve immediately without inertia", async t => {
+  const f=fixture(t,{mode,panel:true}); await flush();
+  const fixed=isFixedWindowMode(mode);
+  for (const maxScroll of [0,140,280,2800]) {
+    f.list.scrollHeight=f.list.clientHeight+maxScroll;
+    for (const distance of [0,70,140,280,1400,2800,140,0]) {
+      const frames=f.handle.debugState().frames;
+      scroll(f,Math.max(0,maxScroll-distance));
+      const expected=scrollElevation(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280,fixed).elevation;
+      assert.equal(f.handle.debugState().frames,frames+1,"scroll renders synchronously");
+      assert.equal(f.handle.debugState().scroll,expected);
+      f.clock.advance(200);
+      assert.equal(f.handle.debugState().scroll,expected,"no spring tail after scrolling stops");
+    }
+  }
+  // Pinned windows spread elevation over the whole list; the inline one saturates after one pane.
+  f.list.scrollHeight=f.list.clientHeight+2800;
+  scroll(f,1400); assert.equal(f.handle.debugState().scroll,fixed ? 0.5 : 1);
+  scroll(f,2660); assert.equal(f.handle.debugState().scroll,fixed ? 0.05 : 0.5);
+  f.list.scrollHeight=f.list.clientHeight; scroll(f,0);
+  assert.equal(f.handle.debugState().scroll,0,"a list without overflow stays at elevation 0");
+});
+
+for (const [mode,bayTop] of [["menu-slot",580],["menu-full",0],["bottom",580]] as const) test(mode+" 3D window clips against "+(mode==="bottom" ? "the list" : "its panel"), async t => {
+  const f=fixture(t,{mode,panel:true}); await flush();
+  // The list ends at 300 while the bay sits in the panel below it.
+  f.list.getBoundingClientRect=() => ({width:240,height:300,top:0,bottom:300,left:0}); f.list.clientHeight=300;
+  f.panel.getBoundingClientRect=() => ({width:240,height:900,top:0,bottom:900,left:0});
+  f.bay.getBoundingClientRect=() => ({width:240,height:900-bayTop,top:bayTop,bottom:900,left:0});
+  f.handle.refresh(true);
+  const frames=f.handle.debugState().frames;
+  f.clock.advance(1000);
+  if (mode==="bottom") { assert.equal(f.handle.debugState().frames,frames); assert.equal(f.clock.pending,0); }
+  else assert.ok(f.handle.debugState().frames>frames,"the pinned bay keeps rendering");
+  assert.equal(f.observers.at(-1)!.root,mode==="bottom" ? f.list : f.panel);
+});
+
+test("3D mode switches rebuild observers only across inline and pinned and keep the engine", async t => {
+  const f=fixture(t,{panel:true}); await flush();
+  const renderers=() => f.gl.created.filter(r => r.kind==="renderer").length, engines=renderers();
+  const live=() => f.observers.filter(o => !o.disconnected).map(o => o.root);
+  assert.deepEqual(live(),[f.list]);
+  f.handle.setOptions({mode:"bottom"}); f.handle.setOptions({});
+  assert.equal(f.observers.length,1,"an unchanged mode is a no-op");
+  f.list.scrollHeight=f.list.clientHeight+2800; f.list.scrollTop=1400;
+  f.handle.setOptions({mode:"scene-front"});
+  assert.equal(f.observers.length,2); assert.deepEqual(live(),[f.panel]);
+  assert.equal(f.handle.debugState().scroll,0.5);
+  for (const mode of ["menu-slot","menu-full","scene-front"] as const) {
+    f.handle.setOptions({mode}); assert.equal(f.observers.length,2,mode+" keeps the panel observer");
+  }
+  f.handle.setOptions({mode:"bottom"});
+  assert.deepEqual(live(),[f.list]); assert.equal(f.handle.debugState().scroll,1);
+  scroll(f,2800); assert.equal(f.handle.debugState().scroll,0,"the rebound list still drives scroll");
+  assert.equal(renderers(),engines); assert.equal(f.gl.loseContext,0); assert.equal(f.handle.debugState().ready,true);
+});
+
+test("3D mode set before bind applies at bind", async t => {
+  const f=fixture(t,{panel:true,bind:false}); await flush();
+  f.handle.setOptions({mode:"menu-full"});
+  assert.equal(f.observers.length,0);
+  f.handle.bind(f.list as unknown as HTMLElement);
+  assert.deepEqual(f.observers.map(o => o.root),[f.panel]);
+});
+
+test("tall pinned panels widen the vertical fov to hold the portrait horizontal field", async t => {
+  for (const aspect of [PORTRAIT_ASPECT,0.86,1.25,2]) assert.equal(portraitFov(26,aspect),26);
+  for (const aspect of [0,NaN,-1]) assert.equal(portraitFov(26,aspect),26);
+  const f=fixture(t,{mode:"menu-full",panel:true}); await flush();
+  let live!: SceneInstance, fov=0;
+  f.setCreate((ctx,id) => { live=f.makeScene(ctx,id); live.beforeRender=frame => { fov=frame.camera.fov; }; return Promise.resolve(live); });
+  f.handle.setPreset("moraine"); await flush();
+  assert.equal(fov,26,"landscape docks keep the authored fov");
+  f.panel.getBoundingClientRect=f.bay.getBoundingClientRect=() => ({width:300,height:900,top:0,bottom:900,left:0});
+  f.handle.refresh(true);
+  const half=(deg: number) => Math.tan(deg*Math.PI/360);
+  assert.ok(fov>40 && fov<50,`portrait fov ${fov}`);
+  assert.ok(Math.abs(half(fov)/3-half(26)*PORTRAIT_ASPECT)<1e-12,"horizontal field matches the 0.6 aspect dock");
 });

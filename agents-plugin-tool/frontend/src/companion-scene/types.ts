@@ -3,6 +3,7 @@ import type { SceneViewMeta } from "./views.ts";
 import type { SharedUniforms } from "./glsl.ts";
 import type { TodPreset, TodPresets, SceneLightingSnapshot } from "./tod.ts";
 import type { ParticleStyle } from "./particles.ts";
+import type { WindowMode } from "../companion-stage/window-geometry.ts";
 
 export type Quality = "low" | "balanced" | "high";
 export type Tod = "auto" | "day" | "golden" | "blue";
@@ -78,7 +79,7 @@ export interface Options {
   loadScene(id: SceneId): Promise<SceneModule>;
   onLighting?(snapshot: SceneLightingSnapshot | null): void;
 }
-export interface Initial { scene: SceneId; tod: Tod; quality: Quality; view?: string }
+export interface Initial { scene: SceneId; tod: Tod; quality: Quality; view?: string; mode?: WindowMode }
 export interface DebugState {
   scene: SceneId | null; ready: boolean; quality: Quality; tod: Tod; todBlend: number; view: string; scroll: number;
   fps: number; frames: number; shadowRenders: number; renderTargets: number;
@@ -86,6 +87,6 @@ export interface DebugState {
 }
 export interface Handle {
   bind(list: HTMLElement | null): void; refresh(force?: boolean): void; wake(): void;
-  setPreset(scene: SceneId): void; setOptions(options: Partial<Pick<Initial, "tod" | "quality" | "view">>): void;
+  setPreset(scene: SceneId): void; setOptions(options: Partial<Pick<Initial, "tod" | "quality" | "view" | "mode">>): void;
   dispose(): void; debugState(): DebugState;
 }
