@@ -141,7 +141,11 @@ func runPageBrowser(t *testing.T, script string, setup func(*pageFixture)) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", script, f.base).CombinedOutput()
+	args := []string{script, f.base}
+	if selected := os.Getenv("WS_SESSION_VIEWPORT_CASE"); script == "testdata/session-swap.browser.cjs" && selected != "" {
+		args = append(args, selected)
+	}
+	out, err := exec.CommandContext(ctx, "node", args...).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("%s Chromium acceptance: %v", script, err)

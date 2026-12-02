@@ -162,17 +162,19 @@ test('board heights and reading offset survive a frame reload through the top sh
   const bcol = { scrollTop: 50380 };
   const first = frame(top, '/s/abc', {
     $: id => (id === 'bcol' ? bcol : null),
+    BoardViewport: { geometry: () => ({ boardOriginY: 47 }) },
     anchorKey: 't:A', anchorLast: node, freeActive: true, freePos: new Map([[node, 50500]]),
   });
   const heights = first.boardHeightCache();
   heights.set('t:A', 480);
   first.boardOffsetSave();
+  assert.equal(top.WsShell.memo('ws.board-offset', 32, 0).get('/s/abc'), 't:A\n167', 'measured origin normalizes the same integer/string memo to the scrollport');
   // The evicted frame's realm is gone; a new one reads the same shell memory.
   const second = frame(top, '/s/abc');
   assert.equal(second.boardHeightCache().get('t:A'), 480, 'heights restored');
   assert.equal(second.boardOffsetTake('t:B'), null, 'another card ignores the offset');
   first.boardOffsetSave();
-  assert.equal(second.boardOffsetTake('t:A'), 120, 'offset restored for its card');
+  assert.equal(second.boardOffsetTake('t:A'), 167, 'offset restored for its card');
   assert.equal(second.boardOffsetTake('t:A'), null, 'taken once');
   assert.equal(frame(top, '/s/other').boardHeightCache().size, 0, 'per session page');
   // Unframed, with no shell script: a page-local table.

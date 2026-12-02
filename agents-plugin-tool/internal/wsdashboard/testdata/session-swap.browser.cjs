@@ -3,7 +3,7 @@
 // empty fetch gaps at both sizes and all three board lengths.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base] = process.argv.slice(2);
+const [base, viewportCase] = process.argv.slice(2);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // probe counts, in a framed page only, what outlives a session.
@@ -46,6 +46,12 @@ const probe = () => {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    if (viewportCase) {
+      assert.match(viewportCase, /^(390|1440):(1|280|1000)$/);
+      const width = Number(viewportCase.split(':')[0]);
+      await viewportSwaps(browser, { width, height: width === 390 ? 844 : 900 });
+      return;
+    }
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     await context.addInitScript(probe);
     const tab = await context.newPage();
@@ -467,7 +473,7 @@ async function viewportSwaps(browser, viewport) {
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/__viewport', r => r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
   try {
-    for (const count of [1, 280, 1000]) {
+    for (const count of viewportCase ? [Number(viewportCase.split(':')[1])] : [1, 280, 1000]) {
       await page.goto(base + '/__viewport');
       const a = 'viewporta' + count, b = 'viewportb' + count;
       await page.evaluate(a => {
@@ -524,15 +530,7 @@ async function viewportSwaps(browser, viewport) {
         while (held.length === n) await wait(10);
         held[n].shellBefore = before; return held[n];
       };
-      const mounted = async id => {
-        await f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
-          ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
-        if (await page.locator('#viewport').evaluate(n => n.style.display !== 'none')) {
-          await f.evaluate(() => document.querySelector('#tabbar [data-tab="board"]').click());
-          await f.waitForFunction(() => window.WsBoardViewport.phase() === 'READY');
-          await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-        } else assert.equal(await f.evaluate(() => window.WsBoardViewport.phase()), 'SUSPENDED', 'hidden warm boot');
-      };
+      const mounted = id => require('./board-viewport-swap-probe.cjs').mounted(f, page, id, { count, viewport, errors });
       const gap = async route => {
         const before = route.shellBefore, after = await shell(), state = await f.evaluate(() => [document.documentElement.dataset.rid, document.querySelector(".dgrid")?.dataset.tab, window.WsBoardViewport.phase()]);
         after.forEach((r, i) => r.forEach((n, j) => assert.ok(Math.abs(n - before[i][j]) <= 0.5, JSON.stringify({ count, viewport, i, j, before, after, state }))));

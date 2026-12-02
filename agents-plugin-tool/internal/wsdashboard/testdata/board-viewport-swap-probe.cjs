@@ -26,3 +26,23 @@ module.exports = () => {
     }
   });
 };
+
+// Read failure state only after the existing bounded readiness condition fails.
+module.exports.mounted = async (f, page, id, context) => {
+  try {
+    await f.waitForFunction(id => document.documentElement.getAttribute('data-rid') === id &&
+      ['READY', 'SUSPENDED'].includes(window.WsBoardViewport.phase()), id);
+    if (await page.locator('#viewport').evaluate(n => n.style.display !== 'none')) {
+      await f.evaluate(() => document.querySelector('#tabbar [data-tab="board"]').click());
+      await f.waitForFunction(() => window.WsBoardViewport.phase() === 'READY');
+      await f.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    } else require('node:assert/strict').equal(await f.evaluate(() => window.WsBoardViewport.phase()), 'SUSPENDED', 'hidden warm boot');
+  } catch (error) {
+    const state = await f.evaluate(() => ({ rid: document.documentElement.dataset.rid, path: location.pathname,
+      phase: window.WsBoardViewport?.phase(), tab: document.querySelector('.dgrid')?.dataset.tab,
+      free: window.WsBoardAnchor?.free(), cards: document.querySelectorAll('section.topic[data-topic]').length,
+      session: window.WsSessionState?.(), messages: window.parent.msgs?.slice(-4) })).catch(e => ({ unavailable: e.message }));
+    error.message += '\nMOUNT ' + JSON.stringify({ expected: id, ...context, state });
+    throw error;
+  }
+};
