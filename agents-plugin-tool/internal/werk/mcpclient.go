@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,9 +82,46 @@ type rpcError struct {
 func (e *rpcError) Error() string { return fmt.Sprintf("ws-mcp: %s (%d)", e.Message, e.Code) }
 
 // ErrNotDelivered marks a request that never reached the daemon (the
-// connection failed before the request was written), so it ran nothing and
-// may be sent again.
+// connection failed before the request was written, or the daemon refused the
+// request pre-dispatch with HTTP 503 Service Unavailable during startup
+// recovery/shutdown), so it ran nothing and may be sent again.
 var ErrNotDelivered = errors.New("the request did not reach the daemon")
+
+// retryableHTTPError wraps ErrNotDelivered for pre-dispatch HTTP 503 refusals
+// from /mcp/session, carrying any server-advised Retry-After delay.
+type retryableHTTPError struct {
+	status     int
+	retryAfter time.Duration
+	hasAfter   bool
+}
+
+func (e *retryableHTTPError) Error() string {
+	return fmt.Sprintf("the daemon is temporarily unavailable (%d)", e.status)
+}
+
+func (e *retryableHTTPError) Unwrap() error { return ErrNotDelivered }
+
+// parseMCPRetryAfter parses an HTTP Retry-After header (delay-seconds or HTTP-date).
+func parseMCPRetryAfter(val string, now time.Time) (time.Duration, bool) {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(val); err == nil {
+		if secs < 0 {
+			return 0, true
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(val); err == nil {
+		d := t.Sub(now)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
+}
 
 // post sends one message. A request (withID) returns the result; a
 // notification returns nil.
@@ -129,6 +167,10 @@ func (m *MCP) post(ctx context.Context, method string, params any, withID bool) 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("the daemon refused the session token (%d)", resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		after, ok := parseMCPRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		return nil, &retryableHTTPError{status: resp.StatusCode, retryAfter: after, hasAfter: ok}
+	}
 	if !withID {
 		return nil, nil
 	}
@@ -163,7 +205,8 @@ func urlFree(err error) string {
 	return err.Error()
 }
 
-// retryConnect runs f, trying again while the daemon is unreachable.
+// retryConnect runs f, trying again while the daemon is unreachable or refuses
+// pre-dispatch with HTTP 503 Service Unavailable (respecting Retry-After).
 func (m *MCP) retryConnect(ctx context.Context, f func() (json.RawMessage, error)) (json.RawMessage, error) {
 	wait := m.ConnectWait
 	if wait <= 0 {
@@ -173,13 +216,31 @@ func (m *MCP) retryConnect(ctx context.Context, f func() (json.RawMessage, error
 	delay := 250 * time.Millisecond
 	for {
 		out, err := f()
-		if !errors.Is(err, ErrNotDelivered) || time.Now().After(deadline) {
+		if !errors.Is(err, ErrNotDelivered) {
 			return out, err
 		}
-		select {
-		case <-ctx.Done():
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return out, err
+		}
+		waitDelay := delay
+		var httpRetry *retryableHTTPError
+		if errors.As(err, &httpRetry) && httpRetry.hasAfter {
+			waitDelay = httpRetry.retryAfter
+		}
+		if waitDelay > remaining {
+			waitDelay = remaining
+		}
+		if waitDelay > 0 {
+			timer := time.NewTimer(waitDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		} else if ctx.Err() != nil {
 			return nil, ctx.Err()
-		case <-time.After(delay):
 		}
 		if delay < 2*time.Second {
 			delay *= 2
@@ -205,7 +266,9 @@ func (m *MCP) Initialize(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if _, err := m.post(ctx, "notifications/initialized", nil, false); err != nil {
+	if _, err := m.retryConnect(ctx, func() (json.RawMessage, error) {
+		return m.post(ctx, "notifications/initialized", nil, false)
+	}); err != nil {
 		return err
 	}
 	m.inited = true

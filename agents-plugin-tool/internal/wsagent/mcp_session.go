@@ -661,13 +661,16 @@ func (r *Runner) markMCPConvHistoryAccess(id string, on bool) {
 	}
 }
 
-// recordMCPWaitMissLocked only tracks misses while rejoin can still restore
-// a worker. Cap the table because the bearer is untrusted until it matches.
+// recordMCPWaitMissLocked tracks early timeouts while startup recovery or a
+// per-token pending recovery entry can still restore the session. Cap the
+// table because the bearer is untrusted until it matches.
 func (r *Runner) recordMCPWaitMissLocked(token string) {
-	select {
-	case <-r.rejoined:
-		return
-	default:
+	if r.mcpPending[token] == nil {
+		select {
+		case <-r.rejoined:
+			return
+		default:
+		}
 	}
 	const maxMisses = 256
 	if len(r.mcpWaitMisses) >= maxMisses {
@@ -692,10 +695,32 @@ func (r *Runner) takeMCPWaitMiss(token string) bool {
 }
 
 func (r *Runner) finishMCPRejoin() {
+	r.finishMCPRejoinWithActive(nil)
+}
+
+// finishMCPRejoinWithActive closes the startup publication barrier (r.rejoined)
+// and clears pending recovery entries for conversations that are no longer
+// actively reattaching, while preserving entries for conversations in keep
+// (e.g. a worker still awaiting an incomplete census or detached holder) until
+// their own terminal restore/failure/shutdown event.
+func (r *Runner) finishMCPRejoinWithActive(keep map[string]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.clearAllPendingMCPRecoveryLocked()
-	r.mcpWaitMisses = nil
+	for token, p := range r.mcpPending {
+		if keep[p.replyID] {
+			continue
+		}
+		delete(r.mcpPending, token)
+		if r.mcpPendingByID[p.replyID] == token {
+			delete(r.mcpPendingByID, p.replyID)
+		}
+		close(p.done)
+	}
+	if len(r.mcpPending) == 0 {
+		r.mcpPending = nil
+		r.mcpPendingByID = nil
+		r.mcpWaitMisses = nil
+	}
 	r.rejoinOnce.Do(func() { close(r.rejoined) })
 }
 

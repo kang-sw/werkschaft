@@ -460,10 +460,11 @@ type conv struct {
 	crossHarnessRetiring bool
 	// rejoinIncompleteLogged limits checkReattach's incomplete-census wait
 	// message to one line per conversation instead of one per heartbeat;
-	// rejoinIncompleteSince bounds how long checkReattach waits on an
-	// incomplete census for this holder before treating it as gone.
-	rejoinIncompleteLogged bool
-	rejoinIncompleteSince  time.Time
+	// rejoinIncompleteSince tracks when the incomplete-census wait began;
+	// rejoinIncompleteTimeoutLogged limits the live-process deadline notice.
+	rejoinIncompleteLogged        bool
+	rejoinIncompleteTimeoutLogged bool
+	rejoinIncompleteSince         time.Time
 	mcpChecking            bool
 	mcpAgain               bool
 	mcpAgainNames          []string

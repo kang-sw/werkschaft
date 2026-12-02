@@ -204,3 +204,87 @@ func TestMCPDoesNotFollowToolCallRedirect(t *testing.T) {
 		t.Fatalf("call error = %v, followed redirect = %v", err, redirected.Load())
 	}
 }
+
+func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
+	t.Run("retries_503_on_tools_call_and_succeeds", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			if n <= 2 {
+				w.Header().Set("Retry-After", "0")
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"recovered"}],"isError":false}}`)
+		}))
+		defer srv.Close()
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 2 * time.Second}
+		m.inited = true
+		res, err := m.Call(context.Background(), "tickets.query", nil)
+		if err != nil {
+			t.Fatalf("Call after 503 retries failed: %v", err)
+		}
+		if res.Text != "recovered" || res.IsError {
+			t.Fatalf("Call result = %+v, want recovered", res)
+		}
+		if got := attempts.Load(); got != 3 {
+			t.Fatalf("attempts = %d, want 3 (2x 503 + 1x 200)", got)
+		}
+	})
+
+	t.Run("exhausted_503_returns_ErrNotDelivered_not_ErrDeliveryUnknown", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 30 * time.Millisecond}
+		m.inited = true
+		_, err := m.Call(context.Background(), "tickets.query", nil)
+		if !errors.Is(err, ErrNotDelivered) {
+			t.Fatalf("exhausted 503 err = %v, want ErrNotDelivered", err)
+		}
+		if errors.Is(err, ErrDeliveryUnknown) {
+			t.Fatalf("pre-dispatch 503 must not be classified as ErrDeliveryUnknown: %v", err)
+		}
+		if attempts.Load() < 1 {
+			t.Fatalf("attempts = %d, want >= 1", attempts.Load())
+		}
+	})
+
+	t.Run("fails_fast_on_401_without_retrying", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 2 * time.Second}
+		m.inited = true
+		_, err := m.Call(context.Background(), "tickets.query", nil)
+		if err == nil || !strings.Contains(err.Error(), "refused the session token (401)") {
+			t.Fatalf("401 err = %v, want refused the session token (401)", err)
+		}
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("401 attempts = %d, want 1 (no retry)", got)
+		}
+	})
+
+	t.Run("parseMCPRetryAfter", func(t *testing.T) {
+		base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+		if d, ok := parseMCPRetryAfter("1", base); !ok || d != time.Second {
+			t.Fatalf("parseMCPRetryAfter(1) = (%v, %v), want (1s, true)", d, ok)
+		}
+		if d, ok := parseMCPRetryAfter("0", base); !ok || d != 0 {
+			t.Fatalf("parseMCPRetryAfter(0) = (%v, %v), want (0, true)", d, ok)
+		}
+		if d, ok := parseMCPRetryAfter(base.Add(3*time.Second).Format(http.TimeFormat), base); !ok || d != 3*time.Second {
+			t.Fatalf("parseMCPRetryAfter(HTTP-date) = (%v, %v), want (3s, true)", d, ok)
+		}
+		if _, ok := parseMCPRetryAfter("", base); ok {
+			t.Fatal("parseMCPRetryAfter(empty) unexpectedly succeeded")
+		}
+	})
+}

@@ -860,3 +860,68 @@ func TestMCPTokenRestoredBetweenLookupAndWait(t *testing.T) {
 		t.Fatalf("an already-finished rejoin was waited for: %v", time.Since(begin))
 	}
 }
+
+// TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete verifies
+// that closing r.rejoined (startup publication) does NOT wipe pending MCP
+// recovery entries for workers whose reattach is still incomplete (e.g.
+// incomplete holder census). Requests arriving after startup publication still
+// wait and succeed 200 once the worker reattaches, while unknown tokens fail
+// 401 immediately.
+func TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendCodex, true)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+	token := h.record(id).MCPToken
+	if token == "" {
+		t.Fatal("worker has no persisted MCP token")
+	}
+	h.runner.Close()
+	h.holders.restart()
+	// Hide the holder during the initial startup scan under an incomplete census
+	// so startup publication (r.rejoined) completes while the worker is still reattaching.
+	var hide atomic.Bool
+	hide.Store(true)
+	h.opts.Holders = &hideHolderListing{HolderHost: h.holders, hideID: holder, hide: &hide}
+	h.opts.heartbeat = time.Hour
+	h.startAt("http://127.0.0.1:1")
+	wait(t, "startup publication (rejoined)", h.runner.rejoined)
+
+	// After startup publication, an unknown token must still fail 401 immediately.
+	begin := time.Now()
+	if _, _, reason, attemptID, transient := h.runner.ResolveMCPTokenContext(context.Background(), "unknown-after-pub"); reason != "token unknown" || attemptID != "" || transient || time.Since(begin) > time.Second {
+		t.Fatalf("unknown token after publication = (reason=%q attempt=%q transient=%v elapsed=%v)", reason, attemptID, transient, time.Since(begin))
+	}
+
+	// Meanwhile, the still-recovering worker's persisted token MUST remain pending
+	// and wait cleanly until the holder census completes and restores it.
+	entered := make(chan struct{})
+	prevHook := mcpAfterMiss
+	mcpAfterMiss = func() { close(entered) }
+	t.Cleanup(func() { mcpAfterMiss = prevHook })
+
+	type res struct {
+		reason    string
+		attemptID string
+		transient bool
+	}
+	done := make(chan res, 1)
+	go func() {
+		_, _, reason, attemptID, transient := h.runner.ResolveMCPTokenContext(context.Background(), token)
+		done <- res{reason: reason, attemptID: attemptID, transient: transient}
+	}()
+	wait(t, "post-publication pending recovery wait", entered)
+
+	// Complete the holder census and run heartbeat -> checkReattach -> restoreWorkerMCP.
+	hide.Store(false)
+	c := h.runner.conv(id)
+	if c == nil || !c.do(c.heartbeat) {
+		t.Fatal("worker conversation unavailable for recovery heartbeat")
+	}
+	select {
+	case got := <-done:
+		if got.reason != "" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
+			t.Fatalf("post-publication restored token = %+v, want success with rec- attempt ID", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending token request did not resolve after post-publication reattach")
+	}
+}

@@ -21,6 +21,7 @@ func (c *conv) clearWorkerRejoin() {
 	c.workerRejoined = false
 	c.workerMCPEnv = nil
 	c.rejoinIncompleteLogged = false
+	c.rejoinIncompleteTimeoutLogged = false
 	c.rejoinIncompleteSince = time.Time{}
 }
 

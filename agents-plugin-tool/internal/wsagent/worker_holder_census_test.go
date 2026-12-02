@@ -96,18 +96,46 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 		aliveAll := func(int) bool { return true }
 		deadAll := func(int) bool { return false }
 
-		// Unrelated stale upgraded Core generation fails: Core worker in genA does not wait.
+		// Unrelated stale upgraded Core generation fails:
+		// - If worker hostPID is dead, Core worker in genA settles immediately.
+		// - If worker hostPID is alive and genA has no attached sibling, do not
+		//   assume failedCoreGens is exhaustive (a global discovery error could
+		//   have omitted genA too).
 		unrelatedCore := wsholder.Listing{
 			Incomplete: true,
 			Holders: []wsholder.Info{
 				{ID: "genB", PID: 5001, Attached: false},
 			},
 		}
-		if incompleteCensusCoversHolder("gc-genA-1", 4001, unrelatedCore, aliveAll) {
-			t.Fatal("Core worker in genA waited for unrelated failed Core generation genB")
+		if incompleteCensusCoversHolder("gc-genA-1", 4001, unrelatedCore, deadAll) {
+			t.Fatal("dead Core worker in genA waited for unrelated failed Core generation genB")
+		}
+		if !incompleteCensusCoversHolder("gc-genA-1", 4001, unrelatedCore, aliveAll) {
+			t.Fatal("live Core worker in unenumerated genA assumed unrelated placeholders were exhaustive")
 		}
 
-		// Own Core generation has an attached sibling: own generation is complete, so gc-genA-1 is gone.
+		// Mid-pagination failure: sibling gc-genA-2 IS attached, AND own generation
+		// genA ALSO has a failed placeholder. Attached sibling MUST NOT override
+		// own-generation failure!
+		midPaginationFail := wsholder.Listing{
+			Incomplete: true,
+			Holders: []wsholder.Info{
+				{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
+				{ID: "genA", PID: 5000, Attached: false},
+			},
+		}
+		if !incompleteCensusCoversHolder("gc-genA-1", 4001, midPaginationFail, aliveAll) {
+			t.Fatal("attached sibling overrode own-generation mid-pagination failure")
+		}
+
+		// Global discovery error (no failed placeholders at all): must treat as incomplete.
+		globalDiscoveryErr := wsholder.Listing{Incomplete: true}
+		if !incompleteCensusCoversHolder("gc-genA-1", 4001, globalDiscoveryErr, aliveAll) {
+			t.Fatal("global discovery error did not protect Core worker")
+		}
+
+		// Own Core generation has an attached sibling and NO failed placeholder for genA:
+		// genA's full paginated census succeeded cleanly, so gc-genA-1 is absent.
 		healthyOwnGen := wsholder.Listing{
 			Incomplete: true,
 			Holders: []wsholder.Info{
@@ -116,7 +144,7 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 			},
 		}
 		if incompleteCensusCoversHolder("gc-genA-1", 4001, healthyOwnGen, aliveAll) {
-			t.Fatal("Core worker waited even though its own Core generation had an attached sibling")
+			t.Fatal("Core worker waited even though its own Core generation had a clean complete census")
 		}
 
 		// Own Core generation failed and PID is alive: must wait (do not assume dead).
@@ -136,12 +164,124 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 		}
 
 		// Legacy holder with stale Core failure: dead worker PID settles immediately,
-		// live worker PID still waits (bounded by deadline).
+		// live worker PID still waits without prematurely assuming dead.
 		if incompleteCensusCoversHolder("h1", 4001, unrelatedCore, deadAll) {
 			t.Fatal("dead legacy worker waited on an unrelated failed Core record")
 		}
 		if !incompleteCensusCoversHolder("h1", 4001, unrelatedCore, aliveAll) {
 			t.Fatal("live legacy worker prematurely assumed dead during incomplete census")
+		}
+	})
+
+	t.Run("mid_pagination_failure_and_global_discovery_error_preserve_live_worker", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			listing []wsholder.Info
+		}{
+			{
+				name: "mid_pagination_own_gen_failure_with_attached_sibling",
+				listing: []wsholder.Info{
+					{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
+					{ID: "genA", PID: 5000, Attached: false},
+				},
+			},
+			{
+				name:    "global_discovery_error_with_no_placeholders",
+				listing: nil,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h, _ := workerRecoveryHarness(t, BackendCodex)
+				id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+				h.runner.Close()
+				h.holders.restart()
+				h.holders.vanish(holder)
+				rec := h.record(id)
+				rec.HolderID = "gc-genA-1"
+				rec.MCPHolder = "gc-genA-1"
+				if err := writeRecord(wsdashboard.SessionDir(h.dir, id), rec); err != nil {
+					t.Fatal(err)
+				}
+				h.opts.Alive = func(pid int) bool { return pid == rec.HostPID || pid == 5000 }
+				h.opts.Holders = failedCoreGenHolders{
+					HolderHost: h.holders,
+					extras:     tc.listing,
+				}
+				h.opts.heartbeat = time.Hour
+				h.startAt("http://127.0.0.1:1")
+				wait(t, "incomplete holder scan", h.runner.rejoined)
+
+				if got := h.record(id); got.HolderID != "gc-genA-1" || !got.TurnOpen {
+					t.Fatalf("%s wrongly called processGone: %+v", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("live_worker_survives_30s_incomplete_deadline_without_duplicate_and_reattaches", func(t *testing.T) {
+		h, got := workerRecoveryHarness(t, BackendCodex, true)
+		id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+		origRec := h.record(id)
+		h.runner.Close()
+		h.holders.restart()
+		launches := h.holders.opCount("launch")
+		// Hide the holder under an incomplete census while keeping its process alive.
+		var hide atomic.Bool
+		hide.Store(true)
+		h.opts.Holders = &hideHolderListing{HolderHost: h.holders, hideID: holder, hide: &hide}
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+		h.opts.Now = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+		h.opts.Alive = func(pid int) bool { return pid == origRec.HostPID }
+		h.opts.heartbeat = time.Hour
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "incomplete holder scan", h.runner.rejoined)
+
+		// Enqueue follow-up input that MUST NOT trigger a duplicate launch while
+		// the real worker is still alive under an incomplete census.
+		if _, err := h.runner.Send(id, "queued follow-up"); err != nil {
+			t.Fatal(err)
+		}
+		c := h.runner.conv(id)
+		if c == nil || !c.do(c.heartbeat) {
+			t.Fatal("worker did not survive initial incomplete scan")
+		}
+		// Advance well past the 30s incomplete-census deadline and tick again.
+		clockMu.Lock()
+		now = now.Add(workerRejoinIncompleteWait + 10*time.Second)
+		clockMu.Unlock()
+		if !c.do(c.heartbeat) || !c.do(c.heartbeat) {
+			t.Fatal("worker loop ended past incomplete-census deadline")
+		}
+		afterTimeout := h.record(id)
+		if afterTimeout.HolderID != holder || afterTimeout.HostPID != origRec.HostPID || !afterTimeout.TurnOpen {
+			t.Fatalf("30s deadline erased live worker holder/turn metadata: %+v", afterTimeout)
+		}
+		if n := h.holders.opCount("launch"); n != launches {
+			t.Fatalf("30s deadline launched duplicate worker process: %v", h.holders.opList())
+		}
+		if len(got.list()) != 0 {
+			t.Fatalf("30s deadline prematurely settled live worker turn: %+v", got.list())
+		}
+		// Confirm the worker was genuinely still awaiting reattach (not already restored).
+		var stillReplaying bool
+		c.do(func() { stillReplaying = c.replaying && !c.workerRejoined })
+		if !stillReplaying {
+			t.Fatal("worker was not waiting in incomplete-census reattach state")
+		}
+
+		// Once the holder census recovers, the live worker reattaches cleanly
+		// and restores its MCP token.
+		hide.Store(false)
+		if !c.do(c.heartbeat) {
+			t.Fatal("worker loop ended during recovery")
+		}
+		if _, _, ok := h.runner.ResolveMCPToken(origRec.MCPToken); !ok {
+			t.Fatal("live worker failed to reattach and restore MCP token after census recovery")
 		}
 	})
 
@@ -183,7 +323,7 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 			t.Fatalf("incomplete wait launched duplicate process: %v", h.holders.opList())
 		}
 
-		// Past deadline: settles absence cleanly instead of waiting indefinitely.
+		// Past deadline with provably dead PID: settles absence cleanly instead of waiting indefinitely.
 		clockMu.Lock()
 		now = now.Add(2 * time.Second)
 		clockMu.Unlock()
@@ -214,7 +354,7 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 		}
 		h.opts.Holders = failedCoreGenHolders{
 			HolderHost: h.holders,
-			extra:      wsholder.Info{ID: "genB", PID: 7777, Attached: false},
+			extras:     []wsholder.Info{{ID: "genB", PID: 7777, Attached: false}},
 		}
 		h.opts.heartbeat = time.Hour
 		h.startAt("http://127.0.0.1:1")
@@ -228,13 +368,36 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 
 type failedCoreGenHolders struct {
 	HolderHost
-	extra wsholder.Info
+	extras []wsholder.Info
 }
 
 func (f failedCoreGenHolders) List() wsholder.Listing {
 	out := f.HolderHost.List()
 	out.Incomplete = true
-	out.Holders = append(out.Holders, f.extra)
+	out.Holders = append(out.Holders, f.extras...)
+	return out
+}
+
+type hideHolderListing struct {
+	HolderHost
+	hideID string
+	hide   *atomic.Bool
+}
+
+func (h *hideHolderListing) List() wsholder.Listing {
+	out := h.HolderHost.List()
+	if !h.hide.Load() {
+		return out
+	}
+	out.Incomplete = true
+	filtered := make([]wsholder.Info, 0, len(out.Holders))
+	for _, info := range out.Holders {
+		if info.ID == h.hideID {
+			continue
+		}
+		filtered = append(filtered, info)
+	}
+	out.Holders = filtered
 	return out
 }
 
