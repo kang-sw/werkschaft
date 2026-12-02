@@ -93,7 +93,7 @@ type markdown struct {
 	inlineText    goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
-	raw, panel, reply goldmark.Markdown
+	raw, panel, reply, viewArticle goldmark.Markdown
 }
 
 func newMarkdown(p *pageData) *markdown {
@@ -126,6 +126,39 @@ func newMarkdown(p *pageData) *markdown {
 	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain}
 }
 
+type blockMarkdownOpts struct {
+	rawHTML        bool
+	panel          bool
+	noIndentedCode bool
+}
+
+// indentedParagraphParser lets 4+ space indented lines open paragraphs when
+// indented code blocks are disabled (viewArticleMarkdown); Goldmark's default
+// paragraph parser returns CanAcceptIndentedLine() == false and would drop
+// 4+ space lines after a blank line.
+type indentedParagraphParser struct{ parser.BlockParser }
+
+func (indentedParagraphParser) CanAcceptIndentedLine() bool { return true }
+
+// indentedRawTextHTMLBlock lets 4+ space indented HTML blocks open cleanly
+// when indented code blocks are disabled, avoiding spurious <p>/<br> wrappers
+// around pretty-printed HTML inside <v:article>.
+type indentedRawTextHTMLBlock struct{ rawTextHTMLBlock }
+
+func (indentedRawTextHTMLBlock) CanAcceptIndentedLine() bool { return true }
+
+func (b indentedRawTextHTMLBlock) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	l, pos := reader.Position()
+	if pc.BlockIndent() > 3 && pc.BlockOffset() > 0 {
+		reader.Advance(pc.BlockOffset())
+	}
+	node, state := b.rawTextHTMLBlock.Open(parent, reader, pc)
+	if node == nil {
+		reader.SetPosition(l, pos)
+	}
+	return node, state
+}
+
 // blockMarkdown is the block pipeline with hard-wrapped lines. Without
 // rawHTML it has goldmark's default block parsers minus the HTML block parser,
 // which would also let a line starting with a tag swallow the markdown after
@@ -134,32 +167,49 @@ func newMarkdown(p *pageData) *markdown {
 // parser, and html.WithUnsafe are on, so typed HTML is written as is (but for
 // a framed body's raw <img> paths, rawHTMLRenderer).
 func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
+	return blockMarkdownWith(p, blockMarkdownOpts{
+		rawHTML: rawHTML,
+		panel:   len(panel) > 0 && panel[0],
+	})
+}
+
+func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
+	paragraph := parser.NewParagraphParser()
+	if opts.noIndentedCode {
+		paragraph = indentedParagraphParser{paragraph}
+	}
 	blocks := []util.PrioritizedValue{
 		util.Prioritized(parser.NewSetextHeadingParser(), 100),
 		util.Prioritized(parser.NewThematicBreakParser(), 200),
 		util.Prioritized(parser.NewListParser(), 300),
 		util.Prioritized(parser.NewListItemParser(), 400),
-		util.Prioritized(parser.NewCodeBlockParser(), 500),
 		util.Prioritized(parser.NewATXHeadingParser(), 600),
 		util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
 		util.Prioritized(mathBlockParser{}, 750),
 		util.Prioritized(parser.NewBlockquoteParser(), 800),
-		util.Prioritized(parser.NewParagraphParser(), 1000),
+		util.Prioritized(paragraph, 1000),
+	}
+	if !opts.noIndentedCode {
+		blocks = append(blocks, util.Prioritized(parser.NewCodeBlockParser(), 500))
 	}
 	options := []renderer.Option{
 		html.WithHardWraps(),
 		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p}, 100)),
 	}
-	inlineTags := !rawHTML && !p.noInlineTags
+	inlineTags := !opts.rawHTML && !p.noInlineTags
 	parserOptions := []parser.Option{
-		parser.WithInlineParsers(inlineParsers(rawHTML, inlineTags, true)...),
+		parser.WithInlineParsers(inlineParsers(opts.rawHTML, inlineTags, true)...),
 		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 	}
-	if rawHTML {
-		blocks = append(blocks, util.Prioritized(newRawTextHTMLBlockParser(), 900))
+	if opts.rawHTML {
+		htmlBlock := newRawTextHTMLBlockParser()
+		if opts.noIndentedCode {
+			htmlBlock = indentedRawTextHTMLBlock{rawTextHTMLBlock{parser.NewHTMLBlockParser()}}
+		}
+		blocks = append(blocks, util.Prioritized(htmlBlock, 900))
 		options = append(options, html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(&rawHTMLRenderer{page: p}, 100)))
 	}
-	if len(panel) > 0 && panel[0] {
+	if opts.panel {
 		blocks = append(blocks, util.Prioritized(wsViewParser{}, 50))
 		options = append(options, renderer.WithNodeRenderers(util.Prioritized(&wsViewRenderer{page: p}, 50)))
 	}
@@ -227,6 +277,16 @@ func (p *pageData) panelMarkdown() goldmark.Markdown {
 		md.panel = blockMarkdown(p, true, true)
 	}
 	return md.panel
+}
+
+// viewArticleMarkdown is rawMarkdown without indented code blocks, so
+// pretty-printed prose or HTML inside <v:article> never turns into <pre><code>.
+func (p *pageData) viewArticleMarkdown() goldmark.Markdown {
+	md := p.markdown()
+	if md.viewArticle == nil {
+		md.viewArticle = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true})
+	}
+	return md.viewArticle
 }
 
 // renderDoc renders a topic body: block markdown with raw HTML written as
@@ -374,7 +434,11 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 			return ast.WalkContinue, nil
 		})
 	}
-	refs := prepareReferenceText(s, p.References, protected)
+	var refParser parser.Parser
+	if md == p.markdown().viewArticle {
+		refParser = md.Parser()
+	}
+	refs := prepareReferenceText(s, p.References, protected, refParser)
 	prefix := refs.prefix
 	if prefix == "" && p.replyViewKey != "" {
 		prefix = "WSWREFTOKEN"

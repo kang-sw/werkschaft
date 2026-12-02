@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	xhtml "golang.org/x/net/html"
 )
@@ -298,7 +299,7 @@ func PrepareReferenceText(source string, lookup ReferenceLookup) ReferenceText {
 	return prepareReferenceText(source, lookup, nil)
 }
 
-func prepareReferenceText(source string, lookup ReferenceLookup, protected []text.Segment) ReferenceText {
+func prepareReferenceText(source string, lookup ReferenceLookup, protected []text.Segment, refParser ...parser.Parser) ReferenceText {
 	r := ReferenceText{Source: source}
 	if !strings.Contains(source, "<ws:wref") {
 		return r
@@ -309,7 +310,11 @@ func prepareReferenceText(source string, lookup ReferenceLookup, protected []tex
 		r.prefix += "X"
 	}
 	src := []byte(source)
-	_ = ast.Walk(docParser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	parse := docParser
+	if len(refParser) > 0 && refParser[0] != nil {
+		parse = refParser[0]
+	}
+	_ = ast.Walk(parse.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
