@@ -288,7 +288,7 @@ check("worktrees keep the shell origin and query guards", [S.framed(new URL("htt
 check("a route the shell does not frame", S.framed(U("/tracker/stores/x/view"), O), null);
 check("src", S.src({ path: "/s/abc123", hash: "#files" }), "/s/abc123?frame=1#files");
 check("no hidden-session cache helpers", ["touch" in S, "LIMIT" in S], [false, false]);
-check("alpha", [S.alpha("rgb(0, 0, 0)"), S.alpha("rgba(0, 0, 0, 0.4)"), S.alpha("rgb(0 0 0 / 50%)"), S.alpha("transparent"), S.alpha("")], [1, 0.4, 0.5, 0, 0]);
+check("alpha", [S.alpha("rgb(0, 0, 0)"), S.alpha("rgba(0, 0, 0, 0.4)"), S.alpha("rgb(0 0 0 / 50%)"), S.alpha("color(srgb 0.078 0.082 0.094 / 0.88)"), S.alpha("color(srgb 0 0 0)"), S.alpha("transparent"), S.alpha("")], [1, 0.4, 0.5, 0.88, 1, 0, 0]);
 if (bad.length) console.log(bad.join("\n"));
 `
 

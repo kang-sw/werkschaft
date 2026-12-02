@@ -226,6 +226,139 @@ test('nested lists inside scannable lists and card bodies avoid duplicate custom
   assert.equal(rules.some(r=>/\.wsv-card-body\s*>\s*ul\s*>\s*li::before\b/.test(r.selector)),true,'direct-child .wsv-card-body > ul > li::before');
   const cardNested=rules.find(r=>r.selector.includes('.wsv-card-body :is(ul, ol) :is(ul, ol)'));
   assert.ok(cardNested,'nested ul/ol spacing rule inside .wsv-card-body');
+  assert.equal(cardNested.body !== undefined, true);
   assert.doesNotMatch(cardNested.body,/list-style\s*:\s*none/i);
   assert.match(cardNested.body,/padding-left\s*:/);
+});
+
+test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles rejection cleanly', async () => {
+  const h = harness();
+  h.view();
+  const f = h.ctx.helpers;
+  for (const key of [
+    'js.wb.view.cam.reset',
+    'js.wb.view.cam.reset_title',
+    'js.wb.view.cam.zoomout',
+    'js.wb.view.cam.fit',
+    'js.wb.view.cam.fit_title',
+    'js.wb.view.cam.zoomin',
+    'js.wb.view.cam.expand',
+    'js.wb.view.cam.fullscreen',
+    'js.wb.view.cam.exit_fullscreen',
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(f.VIEW_I18N, key), key);
+    assert.equal(f.viewT(key), f.VIEW_I18N[key], key);
+  }
+
+  // Exercise focusDiagram rejection handling and doc-frame diagram-init catch path.
+  const rootClasses = new Set();
+  const makeClassList = (set) => ({
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    contains: (c) => set.has(c),
+  });
+  const docEl = {
+    getAttribute: () => 'dark',
+    classList: makeClassList(rootClasses),
+  };
+  const makeNode = (tag) => {
+    const classes = new Set();
+    const children = [];
+    return {
+      tagName: tag,
+      style: {},
+      classList: makeClassList(classes),
+      children,
+      parentNode: null,
+      nextSibling: null,
+      setAttribute() {},
+      getAttribute() { return ''; },
+      hasAttribute() { return false; },
+      appendChild(c) { c.parentNode = this; children.push(c); return c; },
+      insertBefore(c) { c.parentNode = this; children.push(c); return c; },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  };
+  const shellEl = makeNode('div');
+  const viewEl = makeNode('div');
+  const mountParent = makeNode('div');
+  mountParent.appendChild(viewEl);
+  viewEl.appendChild(shellEl);
+  const bodyEl = makeNode('body');
+  const ctx2 = vm.createContext({
+    document: {
+      documentElement: docEl,
+      body: bodyEl,
+      querySelectorAll: (sel) => sel === '.wsv-canvas-shell' ? [shellEl] : [],
+      createElement: (tag) => makeNode(tag),
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    console,
+    Promise,
+    Set,
+    setTimeout,
+    mermaid: { startOnLoad: false },
+    MutationObserver: class { observe() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'system-ui' }),
+  });
+  ctx2.window = ctx2;
+  const instrumented = viewSource.replace(
+    '  global.WsView = {',
+    '  global.__testActiveViews = activeViews;\n  global.WsView = {'
+  );
+  vm.runInContext(instrumented, ctx2);
+  ctx2.__testActiveViews.push({
+    el: viewEl,
+    state: {},
+    diagrams: [{ el: shellEl, focus: () => Promise.reject(new Error('focus boom')) }],
+    ready: Promise.resolve(),
+    sync() {},
+  });
+  const ok = await ctx2.WsView.focusDiagram({ diagramIndex: 0 });
+  assert.equal(ok, false);
+  assert.equal(rootClasses.has('wsv-focused'), false);
+  assert.equal(viewEl.classList.contains('wsv-focus-root'), false);
+  assert.equal(shellEl.classList.contains('wsv-focused-diagram'), false);
+
+  const docFrameSource = fs.readFileSync(path.join(__dirname, '../assets/doc-frame.js'), 'utf8');
+  const posted = [];
+  const winListeners = {};
+  const parentWin = { postMessage: (msg) => posted.push(msg) };
+  const dfCtx = vm.createContext({
+    window: null,
+    parent: parentWin,
+    document: {
+      documentElement: { getAttribute: () => 'dark', setAttribute() {}, hasAttribute: () => false, toggleAttribute() {} },
+      querySelector: (sel) => sel === '.doc-body' ? { getBoundingClientRect: () => ({ height: 100 }) } : sel === 'meta[name="wb-doc-key"]' ? { getAttribute: () => 'k1' } : null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    CustomEvent: class {},
+    navigator: { userAgent: '' },
+    Promise,
+    Set,
+    setTimeout,
+    clearTimeout,
+    wbWatchChanges() {},
+  });
+  dfCtx.window = dfCtx;
+  dfCtx.window.parent = parentWin;
+  dfCtx.window.addEventListener = (k, fn) => { (winListeners[k] = winListeners[k] || []).push(fn); };
+  dfCtx.window.WsView = { focusDiagram: () => Promise.reject(new Error('init boom')) };
+  vm.runInContext(docFrameSource, dfCtx);
+  posted.length = 0;
+  winListeners.message.forEach(fn => fn({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-close', docKey: 'k1' }]);
+  posted.length = 0;
+  dfCtx.window.WsView = { focusDiagram: () => Promise.resolve(true) };
+  winListeners.message.forEach(fn => fn({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-focused', docKey: 'k1' }]);
 });
