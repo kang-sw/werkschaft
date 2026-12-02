@@ -60,13 +60,6 @@
     return Math.max(0, Math.min(elbowY - prop.keyboardY, clearance, bustSpan * 0.4));
   }
 
-  // The palm frame starts at the knuckle/wrist plane. Give the thenar pad and
-  // loose cuffs room below the entire tilted handset, including its camera.
-  const GRIP_PALM_DEPTH = 0.774;
-  const GRIP_SCALE = 5.248;
-  const GRIP_PITCH = 0.3094, GRIP_TILT = 0.3654, GRIP_ROLL = 1.2888;
-  const PHONE_BEVEL = 0.0038;
-  const PHONE_BACK_DEPTH = 0.024;
   const SCREEN_BOUNCE_BASE = Object.freeze([224, 236, 255]);
   const OFFSET_KEYS = Object.freeze(["dx", "dy", "dz", "rx", "ry", "rz"]);
   const POSE_KEYS = Object.freeze(["x", "y", "z", "rx", "ry", "rz"]);
@@ -250,19 +243,13 @@
     // Preallocated palm-grip scratch (zero allocation per frame).
     const hasQuat = !!(THREE && typeof THREE.Quaternion === "function" && typeof THREE.Euler === "function" && typeof THREE.Matrix4 === "function" && typeof THREE.Vector3 === "function");
     const palmFrame = { palmX: { x: 0, y: 0, z: 0 }, palmY: { x: 0, y: 0, z: 0 }, palmZ: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 } };
-    const gripBasis = hasQuat ? new THREE.Matrix4() : null;
     const gripQuat = hasQuat ? new THREE.Quaternion() : null;
-    const leftGripRotation = hasQuat ? new THREE.Quaternion().setFromEuler(new THREE.Euler(GRIP_PITCH, GRIP_TILT, GRIP_ROLL, "ZYX")) : null;
-    const rightGripRotation = hasQuat ? new THREE.Quaternion().setFromEuler(new THREE.Euler(GRIP_PITCH, -GRIP_TILT, -GRIP_ROLL, "ZYX")) : null;
+    // Palm-fitted grip math lives in props-models so the clip/v2 rig shares it.
+    const phoneGrip = hasQuat && C.vrmPropModels?.createPhoneGrip ? C.vrmPropModels.createPhoneGrip(THREE) : null;
+    const gripSolved = hasQuat ? { position: new THREE.Vector3(), quaternion: gripQuat } : null;
     const gripAxisX = hasQuat ? new THREE.Vector3() : null;
     const gripAxisY = hasQuat ? new THREE.Vector3() : null;
     const gripAxisZ = hasQuat ? new THREE.Vector3() : null;
-    const phoneDims = C.vrmPropModels?.PHONE_DIMS;
-    // Support of the tilted phone along the palm normal. Roll is in-plane.
-    const tiltCos = Math.cos(GRIP_TILT);
-    const gripPhoneDepth = phoneDims ? (phoneDims.w * 0.5 + PHONE_BEVEL) * Math.sin(GRIP_TILT) +
-      (phoneDims.h * 0.5 + PHONE_BEVEL) * tiltCos * Math.sin(GRIP_PITCH) +
-      PHONE_BACK_DEPTH * tiltCos * Math.cos(GRIP_PITCH) : 0;
     // origin/axisX/axisY/axisZ: live (post-blend) phone frame; screenDepth/halfW/halfH:
     // scaled screen plate (models: 0.194 x 0.374 at local z 0.0145) for the tap IK.
     const palmGrip = {
@@ -542,24 +529,15 @@
       const probe = input?.wrist ? input : null;
       const holdBlend = easeInOutCubic(w);
       const computePalm = C.vrmCoLeadPose?.computePalmFrame;
-      if (w > 0.01 && probe?.hasFingers && hasQuat && typeof computePalm === "function" &&
+      if (w > 0.01 && probe?.hasFingers && hasQuat && phoneGrip && typeof computePalm === "function" &&
           computePalm(probe.wrist, probe.index, probe.middle, probe.little, probe.side || "left", palmFrame)) {
-        const px = palmFrame.palmX, py = palmFrame.palmY, pz = palmFrame.palmZ, pc = palmFrame.center;
-        const right = palmFrame.side === "right";
-        gripAxisX.set(px.x, px.y, px.z);
-        gripAxisY.set(py.x, py.y, py.z);
-        gripAxisZ.set(pz.x, pz.y, pz.z);
-        gripBasis.makeBasis(gripAxisX, gripAxisY, gripAxisZ);
-        gripQuat.setFromRotationMatrix(gripBasis).multiply(right ? rightGripRotation : leftGripRotation);
-        const scale = palmFrame.length * GRIP_SCALE * calibration.smartphone.scale;
+        const scale = phoneGrip.solve(palmFrame, calibration.smartphone.scale, gripSolved);
+        const cx = gripSolved.position.x, cy = gripSolved.position.y, cz = gripSolved.position.z;
         const blendedScale = (1 - holdBlend) * deskScale + holdBlend * scale;
         phoneGroup.scale.setScalar(blendedScale);
-        const lift = palmFrame.width * GRIP_PALM_DEPTH + gripPhoneDepth * scale;
-        const across = palmFrame.length * (right ? -0.312 : 0.312);
-        const along = palmFrame.length * -0.166;
-        const cx = pc.x + px.x * across + py.x * along + pz.x * lift;
-        const cy = pc.y + px.y * across + py.y * along + pz.y * lift;
-        const cz = pc.z + px.z * across + py.z * along + pz.z * lift;
+        gripAxisX.set(palmFrame.palmX.x, palmFrame.palmX.y, palmFrame.palmX.z);
+        gripAxisY.set(palmFrame.palmY.x, palmFrame.palmY.y, palmFrame.palmY.z);
+        gripAxisZ.set(palmFrame.palmZ.x, palmFrame.palmZ.y, palmFrame.palmZ.z);
         phoneGroup.position.set(
           lerp(livePhonePose.x, cx, holdBlend),
           lerp(livePhonePose.y, cy, holdBlend),
@@ -1011,6 +989,7 @@
       applyAccentVisuals,
       setCalibration,
       getPropCalibration,
+      getPhoneScale: () => calibration.smartphone.scale,
       getPropAnchorWorld,
       applyLaptopTransform,
       applyPhoneTransform,
