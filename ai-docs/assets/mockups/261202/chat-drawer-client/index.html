@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 범용 상단 드로어 + 플러그형 채팅·메일 클라이언트 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- ===== Mockup Preview Controls Bar (outside the simulated Variant D shell) ===== -->
+  <aside class="mk-controls" aria-label="목업 프리뷰 제어 바">
+    <div class="mk-ctrl-group mk-ctrl-brand">
+      <span class="mk-tag">MOCKUP PREVIEW</span>
+      <span class="mk-ctrl-title">드로어 기능 레벨 &amp; 미지원 정책 시뮬레이터</span>
+    </div>
+
+    <div class="mk-ctrl-group" role="group" aria-label="Capability 레벨 프리셋">
+      <span class="mk-ctrl-lbl">기능 프리셋</span>
+      <div class="mk-seg" id="level-presets">
+        <button type="button" class="mk-seg-btn" data-level="1">Lv.1 기본 채팅</button>
+        <button type="button" class="mk-seg-btn" data-level="2">Lv.2 표준 메신저</button>
+        <button type="button" class="mk-seg-btn active" data-level="3">Lv.3 풀 기능 + 조직도·초안승인</button>
+        <button type="button" class="mk-seg-btn" data-level="4">Lv.4 채팅 + 메일 통합</button>
+      </div>
+    </div>
+
+    <div class="mk-ctrl-group" role="group" aria-label="미지원 기능 표시 정책">
+      <span class="mk-ctrl-lbl">미지원 기능</span>
+      <div class="mk-seg" id="policy-toggle">
+        <button type="button" class="mk-seg-btn active" data-policy="hide">숨김 (Hide)</button>
+        <button type="button" class="mk-seg-btn" data-policy="disabled">비활성 플레이스홀더 (Disabled + Tooltip)</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===== Simulated Variant D IDE Shell ===== -->
+  <div class="ws-shell" id="ws-shell">
+    <!-- 36px Variant D Topbar -->
+    <header class="ws-topbar">
+      <div class="ws-top-left">
+        <div class="ws-brand" title="Werkschaft IDE Shell (Variant D)">
+          <svg class="i" viewBox="0 0 18 18" aria-hidden="true">
+            <rect x="2" y="2" width="6" height="6" rx="1.6" fill="currentColor" opacity=".95"/>
+            <rect x="10" y="2" width="6" height="6" rx="1.6" fill="currentColor" opacity=".45"/>
+            <rect x="2" y="10" width="6" height="6" rx="1.6" fill="currentColor" opacity=".45"/>
+            <rect x="10" y="10" width="6" height="6" rx="1.6" fill="currentColor" opacity=".75"/>
+          </svg>
+          <span>Werkschaft</span>
+        </div>
+        <span class="ws-sep" aria-hidden="true">/</span>
+        <span class="ws-ctx-pill">
+          <span class="ws-dot ok"></span>
+          <span>workspace-demo · develop</span>
+        </span>
+        <span class="ws-crumb">화이트보드 · 채팅·메일 드로어 설계</span>
+      </div>
+
+      <!-- Generalized Top-Right Drawer Strip (#tkhandles) -->
+      <div class="tk-handles" id="tkhandles" role="toolbar" aria-label="상단 드로어 핸들">
+        <!-- Dynamically rendered by app.js -->
+      </div>
+    </header>
+
+    <!-- Shell Body: Left Session Rail + Inset 12px-rounded Stage Well -->
+    <div class="ws-main">
+      <!-- Subtle Dimmed Variant D Left Session Rail -->
+      <aside class="ws-rail" aria-label="세션 레일 (배경)">
+        <div class="ws-rail-hd">
+          <span>세션</span>
+          <span class="ws-rail-cnt">3</span>
+        </div>
+        <div class="ws-rail-item cur">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-reply">응답</span>
+            <span class="ws-rail-name">리드 세션 · 드로어 UX</span>
+          </div>
+          <div class="ws-rail-r2">develop · 2분 전</div>
+        </div>
+        <div class="ws-rail-item">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-tool">도구</span>
+            <span class="ws-rail-name">워커 · 어댑터 스키마</span>
+          </div>
+          <div class="ws-rail-r2">impl/chat-ext · 8분 전</div>
+        </div>
+        <div class="ws-rail-item">
+          <div class="ws-rail-r1">
+            <span class="ws-phase ph-think">대기</span>
+            <span class="ws-rail-name">리뷰어 · 보안 경계 점검</span>
+          </div>
+          <div class="ws-rail-r2">read-only · 14분 전</div>
+        </div>
+        <div class="ws-rail-foot">
+          <span class="ws-dot ok"></span>
+          <span>로컬 SQLite FTS5 인덱스 정상</span>
+        </div>
+      </aside>
+
+      <!-- Variant D Inset Stage Well (only element using 1px --stage-rim) -->
+      <main class="ws-stage-well">
+        <div class="ws-stage-bg" id="stage-bg">
+          <div class="ws-stage-card">
+            <div class="ws-stage-tbar">화이트보드 · 플러그형 채팅·메일 드로어 아키텍처</div>
+            <div class="ws-stage-body">
+              <p class="ws-stage-lead">
+                상단 우측 드로어 핸들(<code>#tkhandles</code>)은 기존 Tracker 저장소와 동일한 <code>26px</code> 플랫 필 규격으로 채팅·메일 플러그인을 수용합니다.
+              </p>
+              <div class="ws-stage-grid">
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">단일 드로어 호스트</div>
+                  <div class="ws-stage-mini-p">Tracker, 채팅, 메일 어댑터가 같은 드롭다운 시트와 <code>+</code> 추가 메뉴를 공유합니다.</div>
+                </div>
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">Capability 점진적 UI</div>
+                  <div class="ws-stage-mini-p">어댑터별 지원 기능(Lv.1~Lv.4)에 따라 탭·액션을 숨기거나 비활성 툴팁으로 안내합니다.</div>
+                </div>
+                <div class="ws-stage-mini">
+                  <div class="ws-stage-mini-h">에이전트 안전 경계</div>
+                  <div class="ws-stage-mini-p">채널별 <code>agent_read_opt_in</code> 기본 OFF 및 자율 발송 금지(1-클릭 승인 초안)를 유지합니다.</div>
+                </div>
+              </div>
+              <div class="ws-stage-hint" id="stage-hint">
+                상단 우측 드로어 필(<strong>팀 메신저</strong>, <strong>업무 메일</strong>, <strong>Tasks</strong>)을 클릭하거나 <strong>+</strong> 버튼으로 새 플러그인을 추가해 보세요.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== Drop-Down Drawer Sheet (matching .tk-drawer geometry) ===== -->
+        <section class="tk-drawer open" id="tk-drawer" aria-label="활성 드로어 시트">
+          <div class="tk-dr-clip">
+            <div class="tk-dr-sheet" id="tk-dr-sheet">
+              <!-- Populated dynamically by app.js for active Chat / Mail / Tracker drawer -->
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- 26px Variant D Bottom Status Bar -->
+    <footer class="ws-botbar">
+      <div class="ws-bot-left">
+        <span class="ws-bot-item"><span class="ws-dot ok"></span> ws-mcp 연결됨</span>
+        <span class="ws-bot-item" id="bot-drawer-count">드로어 3개 활성</span>
+        <span class="ws-bot-item" id="bot-cap-summary">Lv.3 · 18개 기능 활성</span>
+      </div>
+      <div class="ws-bot-right">
+        <span class="ws-bot-item">FTS5 로컬 검색 상시 활성</span>
+        <span class="ws-bot-item">UTF-8 · Variant D Dark</span>
+      </div>
+    </footer>
+
+    <!-- Generalized '+' Popover Menu -->
+    <div class="ws-popover" id="add-popover" hidden role="menu" aria-label="플러그인 드로어 추가 메뉴">
+      <div class="ws-pop-lbl">드로어 플러그인 추가</div>
+      <button type="button" class="ws-pop-item" data-add-kind="chat" role="menuitem">
+        <span class="ws-pop-ic ic-chat" aria-hidden="true">
+          <svg class="i" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.2l-3.2 2.3v-2.3h-.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg>
+        </span>
+        <span class="ws-pop-txt">
+          <strong>새 채팅 플러그인</strong>
+          <small>설치된 메신저 어댑터로 커스텀 드로어 추가</small>
+        </span>
+      </button>
+      <button type="button" class="ws-pop-item" data-add-kind="tracker" role="menuitem">
+        <span class="ws-pop-ic ic-tracker" aria-hidden="true">
+          <svg class="i" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M4.5 3.5h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Zm1.5 3h4m-4 2.5h4m-4 2.5h2.5"/></svg>
+        </span>
+        <span class="ws-pop-txt">
+          <strong>새 Tracker 저장소</strong>
+          <small>기존 이슈·작업 트래커 보드 저장소 등록</small>
+        </span>
+      </button>
+      <button type="button" class="ws-pop-item" data-add-kind="mail" role="menuitem">
+        <span class="ws-pop-ic ic-mail" aria-hidden="true">
+          <svg class="i" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M2.2 4h11.6a.8.8 0 0 1 .8.8v6.4a.8.8 0 0 1-.8.8H2.2a.8.8 0 0 1-.8-.8V4.8a.8.8 0 0 1 .8-.8Zm.3.6L8 8.7l5.5-4.1"/></svg>
+        </span>
+        <span class="ws-pop-txt">
+          <strong>새 메일 어댑터</strong>
+          <small>업무 메일함·스레드·폴더 어댑터 연결</small>
+        </span>
+      </button>
+      <div class="ws-pop-div" role="separator"></div>
+      <button type="button" class="ws-pop-item" data-add-kind="marketplace" role="menuitem">
+        <span class="ws-pop-ic ic-gear" aria-hidden="true">
+          <svg class="i" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Zm5.4 2.4-.9-.5.1-1-1-.6-.8.6-.9-.3-.4-1h-1l-.4 1-.9.3-.8-.6-1 .6.1 1-.9.5v1l.9.5-.1 1 1 .6.8-.6.9.3.4 1h1l.4-1 .9-.3.8.6 1-.6-.1-1 .9-.5V8Z"/></svg>
+        </span>
+        <span class="ws-pop-txt">
+          <strong>플러그인 마켓플레이스 관리</strong>
+          <small>Settings → Extensions</small>
+        </span>
+      </button>
+    </div>
+
+    <!-- Drawer Overflow Menu Popover -->
+    <div class="ws-popover" id="drawer-menu-popover" hidden role="menu" aria-label="드로어 설정 메뉴"></div>
+
+    <!-- Modal Overlay (Add Plugin / Marketplace / Capabilities Inspector) -->
+    <div class="ws-modal-backdrop" id="modal-backdrop" hidden>
+      <div class="ws-modal" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+    </div>
+
+    <!-- Floating Borderless Tooltip -->
+    <div class="ws-tooltip" id="ws-tooltip" hidden role="tooltip"></div>
+
+    <!-- Subtle Bottom-Right Toast -->
+    <div class="ws-toast-host" id="toast-host" aria-live="polite"></div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
