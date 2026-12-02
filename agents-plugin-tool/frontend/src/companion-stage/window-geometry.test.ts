@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { palette } from "./palette.ts";
-import { focalLength, horizon, isFixedWindowMode, projection, scrollElevation, scrollLock, toWindowMode } from "./window-geometry.ts";
+import { PANORAMA_ASPECT, focalLength, frameHeight, horizon, isFixedWindowMode, projection, scrollElevation, scrollLock, toWindowMode } from "./window-geometry.ts";
 
 test("scroll lock tracks the distance from the bottom within the aperture", () => {
   assert.deepEqual(scrollLock(1228, 428, 800, 240), { distance: 0, elevation: 0 });
@@ -74,4 +74,11 @@ test("palette wraps local hours and transitions between the sun and moon", () =>
   assert.ok(night.moonCol[0] > 0 && night.moonDir[1] > 0);
   assert.ok(palette(6.5).mist > day.mist);
   assert.ok(Math.abs(palette(23.999).zen[0] - palette(0).zen[0]) < 1e-12);
+});
+
+test("frameHeight keeps a pinned tall panel at the panorama dock's horizontal span", () => {
+  assert.equal(frameHeight(280, 898, true), 280 / PANORAMA_ASPECT);
+  assert.equal(frameHeight(280, 898, false), 898, "the inline dock is unchanged");
+  assert.equal(frameHeight(400, 220, true), 220, "a landscape pinned panel is unchanged");
+  assert.equal(frameHeight(0, 100, true), 100);
 });
