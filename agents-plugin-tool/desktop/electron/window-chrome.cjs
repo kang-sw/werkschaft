@@ -201,14 +201,23 @@ function attachTitleStrip({
     listeners.push([emitter, name, fn]);
   };
   try { strip.setWindowOpenHandler(() => ({ action: 'deny' })); } catch {}
-  try { strip.setVisualZoomLevelLimits(1, 1); } catch {}
+  // Electron's setVisualZoomLevelLimits resolves against RenderFrameMain and
+  // rejects asynchronously if the frame is swapped or disposed first; swallow
+  // transient rejections and re-apply once the strip finishes loading.
+  const applyZoomLimits = () => {
+    try { Promise.resolve(strip.setVisualZoomLevelLimits(1, 1)).catch(() => {}); } catch {}
+  };
+  applyZoomLimits();
   listen(strip, 'will-navigate', (event, url) => {
     const target = typeof url === 'string' ? url : event && event.url;
     if (target !== pageUrl) event.preventDefault();
   });
   listen(strip, 'will-redirect', (event) => event.preventDefault());
   listen(strip, 'zoom-changed', () => { try { strip.setZoomLevel(0); } catch {} });
-  listen(strip, 'did-finish-load', () => send(STRIP_CHANNELS.STATE, state.json()));
+  listen(strip, 'did-finish-load', () => {
+    applyZoomLimits();
+    send(STRIP_CHANNELS.STATE, state.json());
+  });
 
   // Keys: a lone Alt tap, F10 and Alt+letter open a menu, from either view.
   const tap = new AltTap();
@@ -372,7 +381,8 @@ function attachTitleStrip({
 
   layout();
   syncTitlebar();
-  try { strip.loadFile(page); } catch (error) { say(`Could not load the title strip: ${error && error.message ? error.message : error}`); }
+  const reportLoadError = (error) => say(`Could not load the title strip: ${error && error.message ? error.message : error}`);
+  try { Promise.resolve(strip.loadFile(page)).catch(reportLoadError); } catch (error) { reportLoadError(error); }
 
   let disposed = false;
   return {

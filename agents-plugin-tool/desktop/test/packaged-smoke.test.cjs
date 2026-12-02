@@ -61,3 +61,62 @@ test('Windows endpoint cleanup requires the fresh smoke cache, not a shared cach
     assert.equal(isolatedDaemonCache(base, cache), false);
   }
 });
+
+test('removeTree retries transient Windows locks until removal succeeds', async () => {
+  const { removeTree } = require('../scripts/smoke-electron.cjs');
+  let attempts = 0;
+  const waits = [];
+  const err = await removeTree('C:\\temp\\work', {
+    timeoutMs: 2000,
+    intervalMs: 25,
+    wait: async (ms) => { waits.push(ms); },
+    remove: () => {
+      attempts += 1;
+      if (attempts < 3) {
+        const lock = new Error('operation not permitted');
+        lock.code = attempts === 1 ? 'EPERM' : 'EBUSY';
+        throw lock;
+      }
+    },
+  });
+  assert.equal(err, null);
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [25, 25]);
+
+  let fatalCalls = 0;
+  const fatal = await removeTree('C:\\temp\\work', {
+    timeoutMs: 2000,
+    intervalMs: 25,
+    wait: async () => { throw new Error('should not wait on non-transient errors'); },
+    remove: () => {
+      fatalCalls += 1;
+      const permission = new Error('access denied');
+      permission.code = 'EACCES';
+      throw permission;
+    },
+  });
+  assert.equal(fatal.code, 'EACCES');
+  assert.equal(fatalCalls, 1);
+});
+
+test('run fails when outer cleanup permanently fails, without masking a launch failure', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-smoke-cleanup-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const input = path.join(base, 'source'), file = path.join(base, 'app.zip');
+  fs.writeFileSync(input, 'fake exe');
+  fs.writeFileSync(file, packZip([{ rel: 'Werkschaft/werkschaft-desktop.exe', file: input }]));
+  const permanentLock = (dir, opts) => {
+    fs.rmSync(dir, opts);
+    const err = new Error('operation not permitted');
+    err.code = 'EPERM';
+    throw err;
+  };
+  await assert.rejects(
+    run({ app: file }, { launch: async () => ({ ok: true }), remove: permanentLock, wait: async () => {}, cleanupTimeoutMs: 0 }),
+    /operation not permitted/,
+  );
+  await assert.rejects(
+    run({ app: file }, { launch: async () => { throw new Error('launch failed'); }, remove: permanentLock, wait: async () => {}, cleanupTimeoutMs: 0 }),
+    /launch failed/,
+  );
+});

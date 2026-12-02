@@ -362,3 +362,36 @@ test('unified Alt tap, F10 and menu initials open the whole menu at measured CSS
   assert.equal(a.strip.sentOn(STRIP_CHANNELS.OPEN).length, 0);
   a.chrome.dispose();
 });
+
+test('async rejections from setVisualZoomLevelLimits and loadFile are caught and re-applied after load', async () => {
+  const rejected = [];
+  const onUnhandled = (reason) => rejected.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const zoomCalls = [];
+    class AsyncRejectView extends FakeView {
+      constructor(options) {
+        super(options);
+        this.webContents.setVisualZoomLevelLimits = (...limits) => {
+          zoomCalls.push(limits);
+          return Promise.reject(new Error('Render frame was disposed before WebFrameMain could be accessed'));
+        };
+        this.webContents.loadFile = (file) => {
+          this.webContents.loaded = file;
+          return Promise.reject(new Error('ERR_ABORTED'));
+        };
+      }
+    }
+    const logs = [];
+    const a = attach({ WebContentsView: AsyncRejectView, log: (line) => logs.push(line) });
+    assert.deepEqual(zoomCalls, [[1, 1]]);
+    a.strip.emit('did-finish-load');
+    assert.deepEqual(zoomCalls, [[1, 1], [1, 1]]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(rejected, []);
+    assert.ok(logs.some((line) => line.includes('ERR_ABORTED')));
+    a.chrome.dispose();
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
