@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, shots, mockup, titlebarMockup] = process.argv.slice(2);
+const [base, shots, mockup, titlebarMockup, titlebarOnly] = process.argv.slice(2);
 
 const at = Date.now();
 const usage = { warnPercent: 80, critPercent: 95, entries: [
@@ -70,7 +70,7 @@ function checkStrip(label, g) {
   const browser = await chromium.launch({ headless: true });
   const report = [];
   try {
-    if (mockup && shots) {
+    if (mockup && shots && !titlebarOnly) {
       // The approved mockup's states, for the side-by-side look.
       const page = await browser.newPage({ viewport: { width: 1680, height: 900 } });
       await page.goto(pathToFileURL(mockup).href);
@@ -118,6 +118,61 @@ function checkStrip(label, g) {
       await page.locator('.usage-number').first().waitFor();
       await page.waitForTimeout(300);
 
+      if (titlebarOnly) {
+        // Negotiate chrome independently of historical legacy layout assertions.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        assert.equal(await page.locator('#desktop-home').isVisible(), false);
+        await page.evaluate(() => {
+          document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
+          window.__wsDesktopTitlebar = {popup: p => { window.titlebarPopup = p; }};
+          window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}}));
+        });
+        assert.equal(await page.locator('#desktop-home').isVisible(), true);
+        await page.waitForFunction(() => {
+          const root = document.querySelector('.sframe.on').contentDocument.documentElement;
+          return root.style.getPropertyValue('--desktop-caption-inset') === '138px';
+        });
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}})));
+        await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '92px');
+
+        await page.locator('#desktop-menu').click();
+        assert.ok(await page.evaluate(() => window.titlebarPopup.y > 0 && window.titlebarPopup.y <= 36));
+        const drag = await page.evaluate(() => {
+          const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
+          const top = document.querySelector('.dwrap > .top');
+          return {top: css(top), menu: css(document.getElementById('desktop-menu')),
+            reserved: getComputedStyle(document.getElementById('slot-top-right'), '::after').getPropertyValue('-webkit-app-region')};
+        });
+        assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
+        for (const attr of ['data-fpopover', 'data-fdim']) {
+          assert.equal(await page.evaluate(attr => {
+            document.documentElement.setAttribute(attr, '');
+            const result = getComputedStyle(document.querySelector('.dwrap > .top')).getPropertyValue('-webkit-app-region');
+            document.documentElement.removeAttribute(attr); return result;
+          }, attr), 'no-drag');
+        }
+        assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+        await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '138px');
+        for (const width of [1680, 1280, 960, 800]) {
+          await page.setViewportSize({width, height: 900});
+          await shot(page, 'titlebar-unified-' + theme + '-' + width);
+        }
+        const headerlessControls = await page.evaluate(() => {
+          const top = document.querySelector('.dwrap > .top'), own = top.classList.contains('sh-own');
+          top.classList.add('sh-own');
+          const shown = ['desktop-home', 'desktop-menu'].map(id => getComputedStyle(document.getElementById(id)).display);
+          top.classList.toggle('sh-own', own);
+          return shown;
+        });
+        assert.deepEqual(headerlessControls, ['inline-flex', 'inline-flex'], 'headerless Home keeps unified app controls visible');
+        await page.locator('#desktop-home').click();
+        await page.waitForURL(url => url.pathname === '/');
+
+        assert.deepEqual(errors, [], theme + ': page errors');
+        await context.close();
+        continue;
+      }
       // Wide: the Variant D topbar spans full width (0..vw) while the docked rail
       // sits flush on the left below the 36px topbar and ends above the 26px bottom bar;
       // #railbtn stays visible in Top-Left to toggle wide collapse.
@@ -254,45 +309,6 @@ function checkStrip(label, g) {
         assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, 'dark/1920 again: plan usage shows in full');
       }
       assert.deepEqual(errors, [], theme + ': page errors ' + JSON.stringify(errors));
-      // Exercise negotiated chrome after the unchanged browser assertions/captures.
-      await page.setViewportSize({ width: 1280, height: 900 });
-      assert.equal(await page.locator('#desktop-home').isVisible(), false);
-      await page.evaluate(() => {
-        document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
-        window.__wsDesktopTitlebar = {popup: p => { window.titlebarPopup = p; }};
-        window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}}));
-      });
-      assert.equal(await page.locator('#desktop-home').isVisible(), true);
-      await page.waitForFunction(() => {
-        const root = document.querySelector('.sframe.on').contentDocument.documentElement;
-        return root.style.getPropertyValue('--desktop-caption-inset') === '138px';
-      });
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}})));
-      await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '92px');
-
-      await page.locator('#desktop-menu').click();
-      assert.ok(await page.evaluate(() => window.titlebarPopup.y > 0 && window.titlebarPopup.y <= 36));
-      const drag = await page.evaluate(() => {
-        const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
-        const top = document.querySelector('.dwrap > .top');
-        return {top: css(top), menu: css(document.getElementById('desktop-menu')),
-          reserved: getComputedStyle(document.getElementById('slot-top-right'), '::after').getPropertyValue('-webkit-app-region')};
-      });
-      assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
-      for (const attr of ['data-fpopover', 'data-fdim']) {
-        assert.equal(await page.evaluate(attr => {
-          document.documentElement.setAttribute(attr, '');
-          const result = getComputedStyle(document.querySelector('.dwrap > .top')).getPropertyValue('-webkit-app-region');
-          document.documentElement.removeAttribute(attr); return result;
-        }, attr), 'no-drag');
-      }
-      assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
-      for (const width of [1680, 1280, 960, 800]) {
-        await page.setViewportSize({width, height: 900});
-        await shot(page, 'titlebar-unified-' + theme + '-' + width);
-      }
-      await page.locator('#desktop-home').click();
-      await page.waitForURL(url => url.pathname === '/');
       await context.close();
     }
     console.log(JSON.stringify(report));

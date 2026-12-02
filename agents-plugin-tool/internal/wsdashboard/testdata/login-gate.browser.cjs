@@ -370,7 +370,10 @@ async function mint(next = '/s/livesession') {
       assert.equal(await page.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
       await page.locator('#desktop-menu').click();
       assert.ok(await page.evaluate(() => window.titlebarPopup.y <= 36));
-      await capture(page, theme, 'unified-titlebar');
+      for (const width of [1680, 1280, 960, 800]) {
+        await page.setViewportSize({width, height: 900});
+        await capture(page, theme, 'unified-titlebar-' + width);
+      }
       await context.close();
     }
 
