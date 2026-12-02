@@ -49,7 +49,7 @@ function attach(overrides = {}) {
   window.setMenuBarVisibility = (visible) => menuVisibility.push(visible);
   const chrome = attachTitleStrip({
     window, WebContentsView: FakeView, ipcMain, platform: 'win32',
-    nativeTheme: { shouldUseDarkColors: true }, onMenu: () => menu, onMinimize: (r) => minimized.push(r), ...overrides,
+    nativeTheme: { shouldUseDarkColors: false } /* ignored: unpinned is dark, never the OS */, onMenu: () => menu, onMinimize: (r) => minimized.push(r), ...overrides,
   });
   const strip = chrome && chrome.view.webContents;
   return { ipcMain, window, chrome, strip, popups, minimized, menuVisibility, event: strip && senderEvent(strip) };

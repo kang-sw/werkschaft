@@ -425,8 +425,8 @@
       S.renderer.shadowMap.enabled = false;
       S.renderer.setClearColor(0x000000, 0);
 
-      // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme /
-      // prefers-color-scheme) with a prop-only PMREM env; avatar MToon untouched.
+      // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme)
+      // with a prop-only PMREM env; avatar MToon untouched.
       S.studio = C.vrmStudio?.createStudioLighting?.({ THREE, scene: S.scene, renderer: S.renderer }) || null;
       S.studio?.setSceneLightingOverride?.(S.sceneLighting);
       // Werkschaft CI lapel pin: raycast-fitted once per VRM load (avatar.js).

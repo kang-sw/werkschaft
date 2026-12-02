@@ -83,9 +83,7 @@
   }
 
   function isDarkTheme() {
-    var pinned = rootEl.getAttribute("data-theme");
-    if (pinned) return pinned === "dark";
-    return !!(global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches);
+    return rootEl.getAttribute("data-theme") !== "light";
   }
 
   function resolvePalette(dark) {

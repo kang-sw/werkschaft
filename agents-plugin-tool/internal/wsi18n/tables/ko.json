@@ -199,8 +199,6 @@
   "gear.motion.on.sub": "실시간 도구·토큰 잉크 모션 (기본)",
   "gear.saved": "이 브라우저에 저장됩니다.",
   "gear.theme": "테마",
-  "gear.theme.auto": "시스템 설정 따르기",
-  "gear.theme.auto.sub": "시스템의 라이트·다크 설정을 따릅니다",
   "gear.theme.dark": "다크",
   "gear.theme.light": "라이트",
   "gear.title": "입력, 테마, 언어",

@@ -220,33 +220,31 @@
   --wb-log-well-sep: color-mix(in srgb, var(--wb-fg) 7.5%, transparent);
   --wb-log-code-bg: color-mix(in srgb, var(--wb-muted) 86%, var(--wb-card));
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --wb-qcap-policy: 224 163 108;
-    --wb-qcap-technical: 122 162 255;
-    --wb-qcap-announced: 108 195 154;
-    --wb-qcap-check: 168 140 245;
-    --wb-qcap-bg-a: .09;
-    --wb-qcap-bd-a: .16;
-    --wb-qcap-hover-bg-a: .15;
-    --wb-qcap-hover-bd-a: .26;
-    --wb-qcap-settled-bg-a: .06;
-    --wb-qcap-settled-bd-a: .12;
-    --wb-qcap-id-a: .88;
-    --wb-qcap-cls-bg-a: .16;
-    --wb-qcap-cls-fg-a: .95;
-    --wb-qcap-ans-dim: rgba(154, 159, 168, .72);
-    --wb-qcap-ans-staged: rgba(156, 187, 255, .86);
-    --wb-qcap-ans-ok: rgba(132, 212, 164, .88);
-    --wb-qcap-ans-no: rgba(244, 150, 160, .88);
-    --wb-qcap-ans-held: rgba(232, 182, 114, .85);
-    --wb-qcap-ans-sent: rgba(200, 174, 248, .85);
-    --wb-qcap-ans-settled: rgba(134, 206, 166, .82);
-    --wb-log-well-bg: color-mix(in srgb, var(--wb-bg) 52%, var(--wb-card));
-    --wb-log-well-hover: color-mix(in srgb, var(--wb-fg) 4.5%, var(--wb-log-well-bg));
-    --wb-log-well-sep: color-mix(in srgb, var(--wb-fg) 7.5%, transparent);
-    --wb-log-code-bg: color-mix(in srgb, var(--wb-muted) 86%, var(--wb-card));
-  }
+:root:not([data-theme="light"]) {
+  --wb-qcap-policy: 224 163 108;
+  --wb-qcap-technical: 122 162 255;
+  --wb-qcap-announced: 108 195 154;
+  --wb-qcap-check: 168 140 245;
+  --wb-qcap-bg-a: .09;
+  --wb-qcap-bd-a: .16;
+  --wb-qcap-hover-bg-a: .15;
+  --wb-qcap-hover-bd-a: .26;
+  --wb-qcap-settled-bg-a: .06;
+  --wb-qcap-settled-bd-a: .12;
+  --wb-qcap-id-a: .88;
+  --wb-qcap-cls-bg-a: .16;
+  --wb-qcap-cls-fg-a: .95;
+  --wb-qcap-ans-dim: rgba(154, 159, 168, .72);
+  --wb-qcap-ans-staged: rgba(156, 187, 255, .86);
+  --wb-qcap-ans-ok: rgba(132, 212, 164, .88);
+  --wb-qcap-ans-no: rgba(244, 150, 160, .88);
+  --wb-qcap-ans-held: rgba(232, 182, 114, .85);
+  --wb-qcap-ans-sent: rgba(200, 174, 248, .85);
+  --wb-qcap-ans-settled: rgba(134, 206, 166, .82);
+  --wb-log-well-bg: color-mix(in srgb, var(--wb-bg) 52%, var(--wb-card));
+  --wb-log-well-hover: color-mix(in srgb, var(--wb-fg) 4.5%, var(--wb-log-well-bg));
+  --wb-log-well-sep: color-mix(in srgb, var(--wb-fg) 7.5%, transparent);
+  --wb-log-code-bg: color-mix(in srgb, var(--wb-muted) 86%, var(--wb-card));
 }
 .wbupdate-items.wbupdate-hydrated { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 3px; margin-top: 2px; padding: 2px 2px 0; }
 .wbupdate-qitem { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; }
@@ -329,13 +327,11 @@
   --ucmd-add-chip-fg: #5a4dd0;
   background: color-mix(in srgb, var(--ucmd-add-accent) 12%, var(--wb-card));
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .ucmd-req.is-add {
-    --ucmd-add-accent: #8b88f8;
-    --ucmd-add-ink: #c8c6ff;
-    --ucmd-add-chip: color-mix(in srgb, #b89cff 13%, transparent);
-    --ucmd-add-chip-fg: #c4b5e6;
-  }
+:root:not([data-theme="light"]) .ucmd-req.is-add {
+  --ucmd-add-accent: #8b88f8;
+  --ucmd-add-ink: #c8c6ff;
+  --ucmd-add-chip: color-mix(in srgb, #b89cff 13%, transparent);
+  --ucmd-add-chip-fg: #c4b5e6;
 }
 :root[data-theme="dark"] .ucmd-req.is-add {
   --ucmd-add-accent: #8b88f8;

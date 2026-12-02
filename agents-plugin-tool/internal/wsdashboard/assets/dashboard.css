@@ -31,33 +31,31 @@
   --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
 }
 /* Dark variants: the same OS-or-pinned rule as the whiteboard sheet. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;
-    --wb-ph-reply: #1b4a4f;  --wb-on-ph-reply: #c5ecef;
-    --wb-ph-tool: #26385e;   --wb-on-ph-tool: #d2dcf6;
-    --wb-ph-perm: #55400f;   --wb-on-ph-perm: #f6dfae;
-    --wb-ph-compact: #4f2342; --wb-on-ph-compact: #f5d2e7;
-    --wb-perm-ink: var(--wb-on-ph-perm);
-    --wb-compact-ink: var(--wb-on-ph-compact);
-    --pv-bg: #3d2f6b; --pv-fg: #ddd3fb; --pv-line: #6a4fc4;
-    --conv-trigger: #6ccbc2;
-    --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-bg));
-    --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 86%, var(--wb-bg));
-    --conv-trace-accent: color-mix(in srgb, var(--wb-primary) 74%, var(--wb-muted-fg));
-    --wb-ok: #6cc39a; --wb-fail: #f0797e;
-    --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
-    --wb-toast-warn: #9a5a00;
-    --ring-think: #967af7;
-    --ring-tool: #38bdf8;
-    --d-hud-ring-tool-tip: #7dd3fc;
-    --ring-hold: #2dd4bf;
-    --ring-perm: #f59e0b;
-    --ring-fail: #f0797e;
-    --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
-    --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
-    --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
-  }
+:root:not([data-theme="light"]) {
+  --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;
+  --wb-ph-reply: #1b4a4f;  --wb-on-ph-reply: #c5ecef;
+  --wb-ph-tool: #26385e;   --wb-on-ph-tool: #d2dcf6;
+  --wb-ph-perm: #55400f;   --wb-on-ph-perm: #f6dfae;
+  --wb-ph-compact: #4f2342; --wb-on-ph-compact: #f5d2e7;
+  --wb-perm-ink: var(--wb-on-ph-perm);
+  --wb-compact-ink: var(--wb-on-ph-compact);
+  --pv-bg: #3d2f6b; --pv-fg: #ddd3fb; --pv-line: #6a4fc4;
+  --conv-trigger: #6ccbc2;
+  --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-bg));
+  --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 86%, var(--wb-bg));
+  --conv-trace-accent: color-mix(in srgb, var(--wb-primary) 74%, var(--wb-muted-fg));
+  --wb-ok: #6cc39a; --wb-fail: #f0797e;
+  --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
+  --wb-toast-warn: #9a5a00;
+  --ring-think: #967af7;
+  --ring-tool: #38bdf8;
+  --d-hud-ring-tool-tip: #7dd3fc;
+  --ring-hold: #2dd4bf;
+  --ring-perm: #f59e0b;
+  --ring-fail: #f0797e;
+  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }
 :root[data-theme="dark"] {
   --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;

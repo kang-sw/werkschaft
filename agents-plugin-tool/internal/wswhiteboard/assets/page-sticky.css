@@ -3,8 +3,7 @@
 .oq-wrap.wb-oq-top { top: calc(10px + var(--wb-rail-h, 0px)); }
 .oq-wrap.wb-oq-bot { bottom: 10px; }
 .oq-pill { --board-amber: #9a5b00; position: absolute; left: 50%; translate: -50% 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; height: 28px; padding: 3px; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: 0 0 0 2px var(--wb-bg), var(--wb-shadow-hi); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap; transition: background-color .3s, box-shadow .3s; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .oq-pill { --board-amber: #f2b632; } }
-:root[data-theme="dark"] .oq-pill { --board-amber: #f2b632; }
+:root:not([data-theme="light"]) .oq-pill { --board-amber: #f2b632; }
 .oq-pill[hidden], .oq-seg[hidden], .oq-updates[hidden] { display: none; }
 .oq-wrap.wb-oq-top .oq-pill { top: 0; }
 .oq-wrap.wb-oq-bot .oq-pill { bottom: 0; }

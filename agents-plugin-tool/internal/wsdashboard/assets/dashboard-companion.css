@@ -7,16 +7,14 @@
   --companion-fab-ring: #42a5f5;
   --companion-fab-shadow: 0 2px 8px rgb(26 115 232 / .24), 0 1px 3px rgb(0 0 0 / .14);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
-    --companion-fab-bg: rgb(26 115 232 / .88);
-    --companion-fab-bg-hover: rgb(26 115 232 / .96);
-    --companion-fab-bg-active: #1557b0;
-    --companion-fab-fg: rgb(255 255 255 / .95);
-    --companion-fab-ring: #42a5f5;
-    --companion-fab-shadow: 0 3px 10px rgb(0 0 0 / .38), 0 1px 4px rgb(26 115 232 / .24);
-  }
+:root:not([data-theme="light"]) {
+  --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
+  --companion-fab-bg: rgb(26 115 232 / .88);
+  --companion-fab-bg-hover: rgb(26 115 232 / .96);
+  --companion-fab-bg-active: #1557b0;
+  --companion-fab-fg: rgb(255 255 255 / .95);
+  --companion-fab-ring: #42a5f5;
+  --companion-fab-shadow: 0 3px 10px rgb(0 0 0 / .38), 0 1px 4px rgb(26 115 232 / .24);
 }
 :root[data-theme="dark"] {
   --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));

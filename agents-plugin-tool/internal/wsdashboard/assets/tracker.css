@@ -10,10 +10,9 @@
    and may set --tkmaxw (the page's maximum width, which the drawer and its
    handle row align with; 1680px when unset) and --tkml (the drawer's left
    margin: 0px for a left-aligned page; auto, centred, when unset).
-   The tracker's own tones are the --tk-* properties below. Light and dark follow
-   the OS (prefers-color-scheme) unless the root carries data-theme="light" or
-   data-theme="dark", so the dark block is written twice: under the media query
-   for an unset root, and for data-theme="dark". */
+   The tracker's own tones are the --tk-* properties below. Dark is the
+   default; data-theme="light" selects the light tones, and the dark block is
+   written twice (unset root, data-theme="dark"). */
 :root {
   --tk-ok: #1d7348; --tk-fail: #c0262d; --tk-on-fail: #ffffff; --tk-warn: #a35f00;
   --tk-teal: #0e7a83;                                     /* pending, requests, mentions */
@@ -30,23 +29,21 @@
   --tk-toast-fail: #ffb4b8;
   --tk-backdrop: rgb(0 0 0 / .28);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --tk-ok: #6cc39a; --tk-fail: #f0797e; --tk-on-fail: #2a0d0f; --tk-warn: #e0a36c;
-    --tk-teal: #6fcdd4;
-    --tk-av-u1: #e3b341; --tk-av-u2: #f0883e; --tk-av-u3: #f0797e;
-    --tk-av-d1: #6cc39a; --tk-av-d2: #8fcdb0; --tk-av-d3: #a9c9b8;
-    --tk-agent: #3d2f6b; --tk-on-agent: #ddd3fb; --tk-agent-ink: #b9a6f5;
-    --tk-conc: #d1a239; --tk-on-conc: #1b1d21;
-    --tk-topic: #d9dbe0; --tk-on-topic: #1b1d21;
-    --tk-blu-bg: #1f3550; --tk-blu: #5b9bf0; --tk-blu-fg: #cfe0fb;
-    --tk-amb-bg: #4a3a1c; --tk-amb: #e0a84a;
-    --tk-grn-bg: #1e3b2e; --tk-grn: #6cc39a;
-    --tk-pur-bg: #33264d; --tk-pur: #a57bf0; --tk-pur-fg: #ddd3fb;
-    --tk-sys: #7d8189; --tk-sys-cc: #8fb0e8;
-    --tk-toast-fail: #b0202a;
-    --tk-backdrop: rgb(0 0 0 / .5);
-  }
+:root:not([data-theme="light"]) {
+  --tk-ok: #6cc39a; --tk-fail: #f0797e; --tk-on-fail: #2a0d0f; --tk-warn: #e0a36c;
+  --tk-teal: #6fcdd4;
+  --tk-av-u1: #e3b341; --tk-av-u2: #f0883e; --tk-av-u3: #f0797e;
+  --tk-av-d1: #6cc39a; --tk-av-d2: #8fcdb0; --tk-av-d3: #a9c9b8;
+  --tk-agent: #3d2f6b; --tk-on-agent: #ddd3fb; --tk-agent-ink: #b9a6f5;
+  --tk-conc: #d1a239; --tk-on-conc: #1b1d21;
+  --tk-topic: #d9dbe0; --tk-on-topic: #1b1d21;
+  --tk-blu-bg: #1f3550; --tk-blu: #5b9bf0; --tk-blu-fg: #cfe0fb;
+  --tk-amb-bg: #4a3a1c; --tk-amb: #e0a84a;
+  --tk-grn-bg: #1e3b2e; --tk-grn: #6cc39a;
+  --tk-pur-bg: #33264d; --tk-pur: #a57bf0; --tk-pur-fg: #ddd3fb;
+  --tk-sys: #7d8189; --tk-sys-cc: #8fb0e8;
+  --tk-toast-fail: #b0202a;
+  --tk-backdrop: rgb(0 0 0 / .5);
 }
 :root[data-theme="dark"] {
   --tk-ok: #6cc39a; --tk-fail: #f0797e; --tk-on-fail: #2a0d0f; --tk-warn: #e0a36c;

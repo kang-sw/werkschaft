@@ -625,7 +625,6 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   width: 28px; height: 28px; padding: 4px; border-radius: 6px; cursor: pointer;
 }
 .desktop-fallback svg { width: 20px; height: 20px; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --desktop-fallback-bg: #111216; --desktop-fallback-fg: #a2a6ad; } }
-:root[data-theme="dark"] { --desktop-fallback-bg: #111216; --desktop-fallback-fg: #a2a6ad; }
+:root:not([data-theme="light"]) { --desktop-fallback-bg: #111216; --desktop-fallback-fg: #a2a6ad; }
 :root[data-desktop-titlebar] .desktop-fallback { background: var(--desktop-fallback-bg, #e7e7e2); color: var(--desktop-fallback-fg, #5f646b); }
 :root[data-desktop-titlebar][data-mode="rig-studio"] .rs-app { height: calc(100vh - 36px); }

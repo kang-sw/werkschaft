@@ -672,7 +672,7 @@
     }
     function replyTheme(frame) {
       frame.contentWindow?.postMessage({ wbDoc: "theme", docKey: frame.getAttribute("data-doc-key"),
-        theme: docRef().documentElement.getAttribute("data-theme") || "" }, "*");
+        theme: docRef().documentElement.getAttribute("data-theme") === "light" ? "light" : "dark" }, "*");
     }
     function replyMessage(event) {
       for (const frame of replyFrames) {

@@ -41,26 +41,24 @@
       --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
       color-scheme: dark;
     }
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --wb-bg: #111317;
-      --wb-fg: #e7e7e4;
-      --wb-card: #1a1c22;
-      --wb-muted: #262930;
-      --wb-muted-fg: #9ea3ac;
-      --wb-primary: #7aa2ff;
-      --wb-primary-fg: #0c1424;
-      --wb-ok: #6cc39a;
-      --wb-warn: #e0a36c;
-      --wb-warn-ink: #e0a36c;
-      --wb-fail: #f0797e;
-      --wb-hot: #fb923c;
-      --wb-ph-think: #3d2f6b;
-      --wb-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 3px 10px rgb(0 0 0 / .28);
-      --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
-      color-scheme: dark;
-    }
-}
+:root:not([data-theme="light"]) {
+    --wb-bg: #111317;
+    --wb-fg: #e7e7e4;
+    --wb-card: #1a1c22;
+    --wb-muted: #262930;
+    --wb-muted-fg: #9ea3ac;
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-warn-ink: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-hot: #fb923c;
+    --wb-ph-think: #3d2f6b;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .45), 0 3px 10px rgb(0 0 0 / .28);
+    --wb-shadow-hi: 0 4px 12px rgb(0 0 0 / .52), 0 10px 26px rgb(0 0 0 / .36);
+    color-scheme: dark;
+  }
 
 
 
@@ -124,46 +122,44 @@
   container-name: wsv;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .wsv-view {
-    --wsv-blue: var(--wb-primary, #7aa2ff);
-    --wsv-amber: var(--wb-warn-ink, #e0a36c);
-    --wsv-green: var(--wb-ok, #6cc39a);
-    --wsv-purple: #b59eff;
-    --wsv-red: var(--wb-fail, #f0797e);
-    --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
+:root:not([data-theme="light"]) .wsv-view {
+  --wsv-blue: var(--wb-primary, #7aa2ff);
+  --wsv-amber: var(--wb-warn-ink, #e0a36c);
+  --wsv-green: var(--wb-ok, #6cc39a);
+  --wsv-purple: #b59eff;
+  --wsv-red: var(--wb-fail, #f0797e);
+  --wsv-muted-accent: var(--wb-muted-fg, #a2a6ad);
 
-    /* Plane 0: Architectural deep charcoal dot-grid canvas (Dark) */
-    --wsv-canvas-bg: #121418;
-    --wsv-canvas-dot: rgb(255 255 255 / .058);
-    --wsv-canvas-wash: radial-gradient(ellipse 80% 52% at 50% 0%, rgb(120 150 210 / .05), transparent 72%);
-    --wsv-canvas-rim: rgb(255 255 255 / .055);
+  /* Plane 0: Architectural deep charcoal dot-grid canvas (Dark) */
+  --wsv-canvas-bg: #121418;
+  --wsv-canvas-dot: rgb(255 255 255 / .058);
+  --wsv-canvas-wash: radial-gradient(ellipse 80% 52% at 50% 0%, rgb(120 150 210 / .05), transparent 72%);
+  --wsv-canvas-rim: rgb(255 255 255 / .055);
 
-    /* Plane 1: Machined tactile surfaces (Dark — borderless Material + top specular bevel) */
-    --wsv-surface: #21242b;
-    --wsv-surface-lifted: #282c35;
-    --wsv-surface-recessed: #17191e;
-    --wsv-tile-bg: linear-gradient(180deg, #262a33 0%, #1e2128 100%);
-    --wsv-tile-specular: inset 0 1px 0 rgb(255 255 255 / .085);
-    --wsv-tile-shadow: 0 4px 12px rgb(0 0 0 / .30), 0 1px 2px rgb(0 0 0 / .38);
-    --wsv-tile-shadow-hi: 0 10px 26px rgb(0 0 0 / .44), 0 2px 6px rgb(0 0 0 / .38);
-    --wsv-tile-rim: rgb(255 255 255 / .045);
+  /* Plane 1: Machined tactile surfaces (Dark — borderless Material + top specular bevel) */
+  --wsv-surface: #21242b;
+  --wsv-surface-lifted: #282c35;
+  --wsv-surface-recessed: #17191e;
+  --wsv-tile-bg: linear-gradient(180deg, #262a33 0%, #1e2128 100%);
+  --wsv-tile-specular: inset 0 1px 0 rgb(255 255 255 / .085);
+  --wsv-tile-shadow: 0 4px 12px rgb(0 0 0 / .30), 0 1px 2px rgb(0 0 0 / .38);
+  --wsv-tile-shadow-hi: 0 10px 26px rgb(0 0 0 / .44), 0 2px 6px rgb(0 0 0 / .38);
+  --wsv-tile-rim: rgb(255 255 255 / .045);
 
-    /* Plane 2: Frosted glass overlays (Dark) */
-    --wsv-glass-bg: rgb(24 27 34 / .86);
-    --wsv-glass-rim: rgb(255 255 255 / .09);
-    --wsv-glass-specular: inset 0 1px 0 rgb(255 255 255 / .11);
-    --wsv-glass-shadow: 0 18px 42px rgb(0 0 0 / .50), 0 2px 8px rgb(0 0 0 / .35);
+  /* Plane 2: Frosted glass overlays (Dark) */
+  --wsv-glass-bg: rgb(24 27 34 / .86);
+  --wsv-glass-rim: rgb(255 255 255 / .09);
+  --wsv-glass-specular: inset 0 1px 0 rgb(255 255 255 / .11);
+  --wsv-glass-shadow: 0 18px 42px rgb(0 0 0 / .50), 0 2px 8px rgb(0 0 0 / .35);
 
-    --wsv-hairline: transparent;
-    --wsv-hairline-strong: rgb(255 255 255 / .11);
-    --wsv-kv-sep: rgb(255 255 255 / .06);
-    --wsv-tint-strength: 10%;
-    --wsv-tint-hover: 14%;
-    --wsv-tint-active: 11%;
-    --wsv-ring-strength: 0%;
-    --wsv-badge-ring: 0%;
-  }
+  --wsv-hairline: transparent;
+  --wsv-hairline-strong: rgb(255 255 255 / .11);
+  --wsv-kv-sep: rgb(255 255 255 / .06);
+  --wsv-tint-strength: 10%;
+  --wsv-tint-hover: 14%;
+  --wsv-tint-active: 11%;
+  --wsv-ring-strength: 0%;
+  --wsv-badge-ring: 0%;
 }
 
 :root[data-theme="dark"] .wsv-view {
@@ -1600,27 +1596,25 @@
   color: #cfb7ff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .wsv-em-red {
-    background: color-mix(in srgb, var(--wsv-red) 18%, transparent);
-    color: #ff9da2;
-  }
-  :root:not([data-theme="light"]) .wsv-em-blue {
-    background: color-mix(in srgb, var(--wsv-blue) 17%, transparent);
-    color: #9dc5ff;
-  }
-  :root:not([data-theme="light"]) .wsv-em-green {
-    background: color-mix(in srgb, var(--wsv-green) 16%, transparent);
-    color: #8ee09a;
-  }
-  :root:not([data-theme="light"]) .wsv-em-amber {
-    background: color-mix(in srgb, var(--wsv-amber) 17%, transparent);
-    color: #f3c87b;
-  }
-  :root:not([data-theme="light"]) .wsv-em-purple {
-    background: color-mix(in srgb, var(--wsv-purple) 18%, transparent);
-    color: #cfb7ff;
-  }
+:root:not([data-theme="light"]) .wsv-em-red {
+  background: color-mix(in srgb, var(--wsv-red) 18%, transparent);
+  color: #ff9da2;
+}
+:root:not([data-theme="light"]) .wsv-em-blue {
+  background: color-mix(in srgb, var(--wsv-blue) 17%, transparent);
+  color: #9dc5ff;
+}
+:root:not([data-theme="light"]) .wsv-em-green {
+  background: color-mix(in srgb, var(--wsv-green) 16%, transparent);
+  color: #8ee09a;
+}
+:root:not([data-theme="light"]) .wsv-em-amber {
+  background: color-mix(in srgb, var(--wsv-amber) 17%, transparent);
+  color: #f3c87b;
+}
+:root:not([data-theme="light"]) .wsv-em-purple {
+  background: color-mix(in srgb, var(--wsv-purple) 18%, transparent);
+  color: #cfb7ff;
 }
 
 /* Inline Knowledge Chips (<v:term>) + Floating Popover + Narrow Inline Card */

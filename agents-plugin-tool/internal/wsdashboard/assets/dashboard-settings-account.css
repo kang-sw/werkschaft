@@ -20,10 +20,8 @@
 :root[data-theme="dark"] .account-panel {
   --acc-well: color-mix(in srgb, var(--wb-bg) 74%, var(--wb-card));
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .account-panel {
-    --acc-well: color-mix(in srgb, var(--wb-bg) 74%, var(--wb-card));
-  }
+:root:not([data-theme="light"]) .account-panel {
+  --acc-well: color-mix(in srgb, var(--wb-bg) 74%, var(--wb-card));
 }
 
 /* ===== Level 0 — Purpose Group tonal cards (borderless Material elevation) ===== */

@@ -2,9 +2,7 @@
 /* Sticky-paper tokens: light values here, dark by the same OS-or-pinned rule
    as dashboard.css. The pad itself stays the neutral card colour. */
 :root { --memo-hue: #f6da75; --memo-paper: #fbf1c6; --memo-paper-hi: #f7e8ae; --memo-paper-edit: #fffaea; --memo-ink: #3b331c; --memo-ink-soft: #7a6d45; --memo-link: #2457c5; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --memo-paper: #443e2c; --memo-paper-hi: #4e482f; --memo-paper-edit: #332f22; --memo-ink: #efe6c8; --memo-ink-soft: #b9b08f; --memo-link: #a9c1ff; }
-}
+:root:not([data-theme="light"]) { --memo-paper: #443e2c; --memo-paper-hi: #4e482f; --memo-paper-edit: #332f22; --memo-ink: #efe6c8; --memo-ink-soft: #b9b08f; --memo-link: #a9c1ff; }
 :root[data-theme="dark"] { --memo-paper: #443e2c; --memo-paper-hi: #4e482f; --memo-paper-edit: #332f22; --memo-ink: #efe6c8; --memo-ink-soft: #b9b08f; --memo-link: #a9c1ff; }
 /* The memo pad slides from behind the rail, after its entrance. The same
    rail-open state lifts a permanent column above the scrim on wide screens. */

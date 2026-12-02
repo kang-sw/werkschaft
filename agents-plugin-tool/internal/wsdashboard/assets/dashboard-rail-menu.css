@@ -15,15 +15,13 @@
   --lm-tip-fg: var(--wb-bg);
   --lm-seg: 0 1px 3px rgb(0 0 0 / .10), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .rpop.lmenu-pop, :root:not([data-theme="light"]) .rpop.lmenu-solo {
-    --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
-    --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
-    --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-    --lm-tip-bg: var(--wb-bg);
-    --lm-tip-fg: var(--wb-fg);
-    --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
-  }
+:root:not([data-theme="light"]) .rpop.lmenu-pop, :root:not([data-theme="light"]) .rpop.lmenu-solo {
+  --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
+  --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
+  --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --lm-tip-bg: var(--wb-bg);
+  --lm-tip-fg: var(--wb-fg);
+  --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
 }
 :root[data-theme="dark"] .rpop.lmenu-pop, :root[data-theme="dark"] .rpop.lmenu-solo {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
