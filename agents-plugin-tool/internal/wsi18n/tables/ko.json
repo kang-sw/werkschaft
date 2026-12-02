@@ -5384,6 +5384,7 @@
   "wb.stream.older": "이전 더 보기",
   "wb.stream.owner": "오너 답변",
   "wb.stream.panels": "패널",
+  "wb.topics.related": "연관 토픽 {0}개",
   "wb.tickets": "연관 티켓 {0}개",
   "wb.tickets.done": "완료",
   "wb.tickets.open": "열림",
