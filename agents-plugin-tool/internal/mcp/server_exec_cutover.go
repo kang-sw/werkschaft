@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 )
@@ -37,12 +38,62 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
-	return canonicalName == "call" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName))
+	return canonicalName == "call" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName))
+}
+
+func rigStudioAllowsTool(name string) bool {
+	switch name {
+	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write":
+		return true
+	}
+	return false
+}
+
+func (s *Server) isRigStudioConnection() bool {
+	key := s.hostedSessionKey()
+	if key == "" {
+		return false
+	}
+	entry, ok := s.lookupSession(key)
+	return ok && entry.companionRole == CompanionRoleRigStudio
 }
 
 // fsReadTools requires a trusted cutover binding to a backend that declares
-// the daemon read tools. A supplied session key cannot grant this surface.
+// the daemon read tools, or a Rig Studio session (whose calls are confined to
+// Record.Root). A non-Rig-Studio supplied session key cannot grant this surface.
 func (s *Server) fsReadTools() bool {
+	if key := s.hostedSessionKey(); key != "" {
+		if entry, ok := s.lookupSession(key); ok {
+			return s.fsReadToolsForRole(entry)
+		}
+	}
+	return s.fsReadToolsForRole(sessionEntry{})
+}
+
+func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
+	key, _ := args["session_key"].(string)
+	if strings.TrimSpace(key) == "" {
+		key = s.hostedSessionKey()
+	}
+	if strings.TrimSpace(key) != "" {
+		if entry, ok := s.lookupSession(key); ok {
+			return entry
+		}
+	}
+	return sessionEntry{}
+}
+
+func (s *Server) fsReadToolsForArgs(args map[string]any) bool {
+	return s.fsReadToolsForRole(s.sessionEntryForArgs(args))
+}
+
+func (s *Server) fsReadToolsForRole(entry sessionEntry) bool {
+	if entry.companionRole == CompanionRoleRigStudio {
+		if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
+			return s.fileWrites.CurrentAuthority().Valid()
+		}
+		return true
+	}
 	if s.conversation == "" {
 		return false
 	}
@@ -55,11 +106,19 @@ func (s *Server) fsReadTools() bool {
 // cutoverListed reports whether a tool permanentlyHiddenTool hides is
 // listed on this connection anyway.
 func (s *Server) cutoverListed(name string) bool {
+	var hostedEntry sessionEntry
+	if key := s.hostedSessionKey(); key != "" {
+		hostedEntry, _ = s.lookupSession(key)
+	}
+	return s.cutoverListedForRole(name, hostedEntry)
+}
+
+func (s *Server) cutoverListedForRole(name string, entry sessionEntry) bool {
 	switch {
 	case isFSWriteTool(name):
-		return s.fileWriteTools()
+		return s.fileWriteToolsForRole(entry)
 	case isFSReadTool(name):
-		return s.fsReadTools()
+		return s.fsReadToolsForRole(entry)
 	case isWebFetchTool(name):
 		return s.webFetchTools()
 	case slices.Contains(cutoverExecTools, name):

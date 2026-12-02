@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage-bay", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -1207,8 +1207,15 @@ test("quick menu gates scene choices, preserves foreign views and reports failed
   assert.equal(toasts[0][0], "js.companion.settings_failed");
   assert.equal(selects()[0].value, "colosseum");
   for (const scene of ["moraine", "off", "ocean"]) {
-    cfg = {...cfg, stageScene: scene}; controls.rebuild(); assert.equal(selects().length, 1);
+    cfg = {...cfg, stageScene: scene}; controls.rebuild(); assert.equal(selects().length, scene === "off" ? 1 : 2);
   }
+  cfg = {...cfg, stageScene: "ocean"}; controls.rebuild();
+  const modeSelect = selects()[1];
+  assert.equal(modeSelect.dataset.configKey, "dashboard.companion_window_mode");
+  modeSelect.value = "menu-full";
+  await modeSelect.listeners.change[0]();
+  assert.deepEqual(writes.at(-1), {key: "dashboard.companion_window_mode", value: "menu-full"});
+  assert.equal(toasts.at(-1)[0], "js.companion.settings_failed");
   let focused = false; hit.focus = () => {focused = true;};
   hit.listeners.keydown[0]({key: "F10", shiftKey: true, preventDefault() {}});
   doc.listeners.keydown[0]({key: "Escape"});
@@ -1258,11 +1265,19 @@ test("quick menu preserves select focus across changes and rebuilds without stal
 
   cfg = {stageScene: "moraine", stageSceneView: "sunbeam"};
   controls.rebuild();
-  assert.equal(selects().length, 1);
+  assert.equal(selects().length, 2);
   assert.equal(doc.activeElement, selects()[0]);
+
+  const modeSel = selects()[1];
+  modeSel.focus(); modeSel.value = "menu-full";
+  await modeSel.listeners.change[0]();
+  cfg = {...cfg, windowMode: "menu-full"}; controls.rebuild();
+  assert.equal(doc.activeElement, selects()[1]);
+  assert.equal(selects()[1].value, "menu-full");
 
   // Failed write reverts value and restores focus to the rebuilt select.
   failWrite = true;
+  selects()[0].focus();
   selects()[0].value = "colosseum";
   await selects()[0].listeners.change[0]();
   assert.equal(selects()[0].value, "moraine");
@@ -1280,6 +1295,8 @@ test("stage scene writes use the global config endpoint and reject HTTP failures
   assert.equal(calls[0][0], "/api/config/set");
   assert.equal(calls[0][1].method, "POST");
   assert.deepEqual(JSON.parse(calls[0][1].body), {scope: "global", key: "dashboard.companion_stage_scene", value: "moraine"});
+  await writer.setConfig("dashboard.companion_window_mode", "menu-full");
+  assert.deepEqual(JSON.parse(calls[1][1].body), {scope: "global", key: "dashboard.companion_window_mode", value: "menu-full"});
   ok = false;
   await assert.rejects(writer.setConfig("dashboard.companion_stage_scene_view", "outlook"));
 });

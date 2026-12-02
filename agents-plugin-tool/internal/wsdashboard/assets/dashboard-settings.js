@@ -489,6 +489,7 @@ var wsSettingsChoiceLabels = {
     if (key === "dashboard.companion_stage_scene_quality") choiceKey = window.WsSettingsCompanion?.stageSceneQualityLabels?.[value];
     if (key === "dashboard.companion_stage_scene_tod") choiceKey = window.WsSettingsCompanion?.stageSceneTodLabels?.[value];
     if (key === "dashboard.companion_stage_scene_view") choiceKey = window.WsCompanionScenes?.viewLabelKey(value);
+    if (key === "dashboard.companion_window_mode") choiceKey = window.WsSettingsCompanion?.windowModeLabels?.[value];
     if (choiceKey) return tr(choiceKey);
     if (value === null || value === undefined || value === "") return tr("js.settings.empty_value");
     if (typeof value === "object") {

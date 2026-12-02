@@ -94,7 +94,7 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 			if !strings.HasPrefix(id, "js.settings.") {
 				continue
 			}
-			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
+			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
 			if strings.Contains(script, strconv.Quote(id)) != keep {
 				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
 			}

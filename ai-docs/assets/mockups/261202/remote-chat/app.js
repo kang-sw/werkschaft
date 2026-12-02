@@ -29,7 +29,7 @@
       'mobile': {}                    // Mobile: all expanded by default
     },
     composerDrafts: {},
-    draggingSessionId: null,
+    dragPayload: null, // { kind: 'session'|'branch'|'workspace', id, label, dirName?, branchName?, sessionIds: [] }
     ctxMenuSessionId: null,
     modal: null // null | { kind: 'pair' | 'create-group' | 'add-member' | 'snapshot', ... }
   };
@@ -54,6 +54,76 @@
       case 'werk': return 'Wk';
       default: return 'Ws';
     }
+  }
+
+  function sessionLabelOf(ses) {
+    return ses ? (ses.sessionLabel || ses.name || '') : '';
+  }
+
+  function sessionDirOf(ses) {
+    return ses ? (ses.dirName || ses.repo || '') : '';
+  }
+
+  function sessionBranchOf(ses) {
+    return ses ? (ses.branchName || ses.branch || '') : '';
+  }
+
+  function renderRepoBranchHtml(dirName, branchName) {
+    return (
+      '<span class="meta-repo-branch">' +
+        '<svg class="meta-svg" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-repo"/></svg>' +
+        '<span class="meta-txt">' + esc(dirName) + '</span>' +
+        '<span class="meta-sep" aria-hidden="true">·</span>' +
+        '<svg class="meta-svg" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-branch"/></svg>' +
+        '<span class="meta-txt">' + esc(branchName) + '</span>' +
+      '</span>'
+    );
+  }
+
+  function getDragSubLabel(payload) {
+    if (!payload || !payload.sessionIds || !payload.sessionIds.length) {
+      return '여기에 놓아 새 채팅방을 만듭니다';
+    }
+    return payload.label + ' (' + payload.sessionIds.length + '개 세션)으로 새 채팅방 만들기';
+  }
+
+  function syncDragVisualState() {
+    var coreMount = document.getElementById('desktop-core-mount');
+    if (!coreMount) return;
+    var shell = coreMount.querySelector('.rc-shell');
+    if (!shell) return;
+    var active = Boolean(ui.dragPayload);
+    shell.classList.toggle('is-rail-dragging', active);
+    var subEl = shell.querySelector('.rc-new-room-drop-sub');
+    if (subEl) {
+      subEl.textContent = getDragSubLabel(ui.dragPayload);
+    }
+  }
+
+  function readDragPayload(e) {
+    if (ui.dragPayload && Array.isArray(ui.dragPayload.sessionIds) && ui.dragPayload.sessionIds.length) {
+      return ui.dragPayload;
+    }
+    if (e && e.dataTransfer) {
+      try {
+        var raw = e.dataTransfer.getData('application/x-ws-drag');
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.sessionIds)) return parsed;
+        }
+      } catch (err) {}
+      var sid = e.dataTransfer.getData('text/ws-session-id') || e.dataTransfer.getData('text/plain');
+      if (sid) {
+        var ses = api.getSession(sid);
+        return {
+          kind: 'session',
+          id: sid,
+          label: ses ? sessionLabelOf(ses) : sid,
+          sessionIds: [sid]
+        };
+      }
+    }
+    return null;
   }
 
   function showToast(msg) {
@@ -225,8 +295,7 @@
     var currentSession = localSessions.find(function (s) { return s.current; }) || localSessions[0];
     var stageLabel = document.getElementById('stage-active-session-label');
     if (stageLabel && currentSession) {
-      stageLabel.textContent = '활성 세션: ' + currentSession.name +
-        (currentSession.isHosted ? ' (Hosted)' : ' (CLI)') +
+      stageLabel.textContent = '활성 세션: ' + sessionLabelOf(currentSession) +
         ' · ' + api.BINDING_LABELS[currentSession.bindingMode];
     }
 
@@ -241,9 +310,22 @@
     repoOrder.forEach(function (repoKey) {
       var grp = repoMap[repoKey];
       var count = grp.wtOrder.reduce(function (acc, k) { return acc + grp.worktrees[k].sessions.length; }, 0);
+      var wsActiveIds = [];
+      grp.wtOrder.forEach(function (k) {
+        grp.worktrees[k].sessions.forEach(function (s) {
+          if (s.status !== 'stopped') wsActiveIds.push(s.id);
+        });
+      });
+
       html += '<section class="rws">';
       html +=
-        '<div class="wsbar">' +
+        '<div class="wsbar" draggable="' + String(wsActiveIds.length > 0) + '"' +
+          ' data-drag-kind="workspace"' +
+          ' data-drag-id="' + esc(grp.repo) + '"' +
+          ' data-drag-label="' + esc(grp.repo) + '"' +
+          ' data-drag-sids="' + esc(wsActiveIds.join(',')) + '"' +
+          ' title="드래그해 ' + esc(grp.repo) + ' 전체 활성 세션(' + wsActiveIds.length + '개)을 채팅방에 추가">' +
+          '<span class="drgrip" aria-hidden="true"><svg class="i" viewBox="0 0 16 16"><use href="#i-grip"/></svg></span>' +
           '<div class="wstog">' +
             '<span class="wsi"><svg class="i" viewBox="0 0 16 16"><use href="#i-repo"/></svg></span>' +
             '<span class="nm">' + esc(grp.repo) + '</span>' +
@@ -254,9 +336,22 @@
 
       grp.wtOrder.forEach(function (wtKey) {
         var wt = grp.worktrees[wtKey];
+        var brActiveIds = wt.sessions
+          .filter(function (s) { return s.status !== 'stopped'; })
+          .map(function (s) { return s.id; });
+        var brLabel = grp.repo + ' · ' + wt.branch;
+
         html += '<div class="rwt">';
         html +=
-          '<div class="wthd">' +
+          '<div class="wthd" draggable="' + String(brActiveIds.length > 0) + '"' +
+            ' data-drag-kind="branch"' +
+            ' data-drag-id="' + esc(grp.repo + '/' + wt.branch) + '"' +
+            ' data-drag-dir="' + esc(grp.repo) + '"' +
+            ' data-drag-branch="' + esc(wt.branch) + '"' +
+            ' data-drag-label="' + esc(brLabel) + '"' +
+            ' data-drag-sids="' + esc(brActiveIds.join(',')) + '"' +
+            ' title="드래그해 ' + esc(wt.branch) + ' 브랜치 활성 세션(' + brActiveIds.length + '개)을 채팅방에 추가">' +
+            '<span class="drgrip" aria-hidden="true"><svg class="i" viewBox="0 0 16 16"><use href="#i-grip"/></svg></span>' +
             '<svg class="i" viewBox="0 0 16 16"><use href="#i-branch"/></svg>' +
             '<span class="wt-label"><span class="br">' + esc(wt.branch) + '</span><span class="wf">· ' + esc(wt.worktreeLabel) + '</span></span>' +
           '</div>';
@@ -285,7 +380,13 @@
             : '';
 
           html +=
-            '<div class="' + cls + '" draggable="true" data-rail-session-id="' + esc(ses.id) + '" tabindex="0" title="드래그해 단톡방 추가 / 우클릭으로 원격 노출 설정">' +
+            '<div class="' + cls + '" draggable="true"' +
+              ' data-rail-session-id="' + esc(ses.id) + '"' +
+              ' data-drag-kind="session"' +
+              ' data-drag-id="' + esc(ses.id) + '"' +
+              ' data-drag-label="' + esc(sessionLabelOf(ses)) + '"' +
+              ' data-drag-sids="' + esc(ses.id) + '"' +
+              ' tabindex="0" title="드래그해 채팅방 추가 / 우클릭으로 원격 노출 설정">' +
               '<span class="drgrip" aria-hidden="true"><svg class="i" viewBox="0 0 16 16"><use href="#i-grip"/></svg></span>' +
               '<div class="drbody">' +
                 '<div class="s1">' +
@@ -294,14 +395,14 @@
                       '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
                       nonHostedBadge +
                     '</span>' +
-                    '<span class="rid lbl">' + esc(ses.name) + '</span>' +
+                    '<span class="rid lbl">' + esc(sessionLabelOf(ses)) + '</span>' +
                     hostedMarkup +
                     localOnlyChip +
                   '</div>' +
                   '<div class="drtail">' +
                     '<span class="drslot"><time class="when">' + esc(ses.when) + '</time></span>' +
                     '<span class="dracts">' +
-                      '<button type="button" class="rail-more-btn" data-open-ctx="' + esc(ses.id) + '" aria-label="' + esc(ses.name) + ' 원격 메뉴 열기">⋯</button>' +
+                      '<button type="button" class="rail-more-btn" data-open-ctx="' + esc(ses.id) + '" aria-label="' + esc(sessionLabelOf(ses)) + ' 원격 메뉴 열기">⋯</button>' +
                     '</span>' +
                   '</div>' +
                 '</div>' +
@@ -317,7 +418,7 @@
 
     rail.innerHTML = html;
 
-    // Bind row interactions: select, contextmenu, ⋯ button, HTML5 dragstart/dragend
+    // Bind row selection & contextmenu on session rows
     rail.querySelectorAll('[data-rail-session-id]').forEach(function (row) {
       var sid = row.getAttribute('data-rail-session-id');
 
@@ -331,23 +432,46 @@
         e.preventDefault();
         openRailContextMenu(sid, e.clientX, e.clientY);
       });
+    });
 
-      row.addEventListener('dragstart', function (e) {
-        ui.draggingSessionId = sid;
-        row.classList.add('is-dragging');
+    // Multi-level HTML5 dragstart/dragend on session, branch, and workspace rows
+    rail.querySelectorAll('[data-drag-kind]').forEach(function (el) {
+      el.addEventListener('dragstart', function (e) {
+        e.stopPropagation();
+        var sidsRaw = el.getAttribute('data-drag-sids') || '';
+        var sids = sidsRaw ? sidsRaw.split(',').filter(Boolean) : [];
+        if (!sids.length) {
+          e.preventDefault();
+          showToast('드래그할 수 있는 활성 세션이 없습니다.');
+          return;
+        }
+        var payload = {
+          kind: el.getAttribute('data-drag-kind'),
+          id: el.getAttribute('data-drag-id') || '',
+          label: el.getAttribute('data-drag-label') || '',
+          dirName: el.getAttribute('data-drag-dir') || '',
+          branchName: el.getAttribute('data-drag-branch') || '',
+          sessionIds: sids
+        };
+        ui.dragPayload = payload;
+        el.classList.add('is-dragging');
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = 'copy';
-          e.dataTransfer.setData('text/ws-session-id', sid);
-          e.dataTransfer.setData('text/plain', sid);
+          e.dataTransfer.setData('application/x-ws-drag', JSON.stringify(payload));
+          e.dataTransfer.setData('text/ws-session-id', sids[0]);
+          e.dataTransfer.setData('text/plain', payload.label);
         }
+        syncDragVisualState();
       });
 
-      row.addEventListener('dragend', function () {
-        ui.draggingSessionId = null;
-        row.classList.remove('is-dragging');
-        document.querySelectorAll('.drop-target-active').forEach(function (el) {
-          el.classList.remove('drop-target-active');
+      el.addEventListener('dragend', function (e) {
+        e.stopPropagation();
+        ui.dragPayload = null;
+        el.classList.remove('is-dragging');
+        document.querySelectorAll('.drop-target-active').forEach(function (t) {
+          t.classList.remove('drop-target-active');
         });
+        syncDragVisualState();
       });
     });
 
@@ -432,6 +556,90 @@
   /* ========================================================================
      Shared 3-Column Drawer / Mobile Stacked Renderer
      ======================================================================== */
+  function renderConversationCardHtml(conv, state) {
+    var isSelected = conv.conv_id === state.selectedConvId;
+    var lastMsg = conv.messages[conv.messages.length - 1];
+    var preview = lastMsg ? lastMsg.text : '대화 없음';
+    var members = conv.memberSessionIds.map(function (id) {
+      return state.sessions.find(function (s) { return s.id === id; });
+    }).filter(Boolean);
+
+    var muteIcon = conv.muted
+      ? '<span class="rc-mute-icon" title="음소거"><svg class="meta-svg" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-mute"/></svg></span>'
+      : '';
+    var unreadPill = conv.unreadCount > 0
+      ? '<span class="badge-chip badge-unread">' + conv.unreadCount + '</span>'
+      : '';
+
+    if (conv.kind === 'group') {
+      var memberNames = members.map(sessionLabelOf).join(', ');
+      var lastPrefix = '';
+      if (lastMsg && lastMsg.senderType === 'agent' && lastMsg.sessionId) {
+        var ls = state.sessions.find(function (s) { return s.id === lastMsg.sessionId; });
+        if (ls) lastPrefix = sessionLabelOf(ls) + ': ';
+      } else if (lastMsg && lastMsg.senderType === 'user') {
+        lastPrefix = '나: ';
+      }
+
+      return (
+        '<button type="button" class="rc-conv-item' + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '" data-drop-conv="' + esc(conv.conv_id) + '">' +
+          '<div class="rc-conv-top">' +
+            '<span class="rc-conv-title-row">' +
+              '<span class="rc-group-icon" aria-hidden="true"><svg class="meta-svg" viewBox="0 0 16 16"><use href="#i-group"/></svg></span>' +
+              '<span class="rc-conv-name">' + esc(conv.title) + '</span>' +
+              '<span class="rc-member-count">' + members.length + '명</span>' +
+            '</span>' +
+            '<span class="rc-conv-badges">' +
+              '<span class="rc-conv-drop-cue">이 채팅방에 추가</span>' +
+              (conv.loopPaused ? '<span class="badge-chip badge-loop">max_hops=' + conv.maxHops + '</span>' : '') +
+              (conv.autoFlush ? '<span class="badge-chip badge-flush">Auto-Flush</span>' : '') +
+              muteIcon +
+              unreadPill +
+            '</span>' +
+          '</div>' +
+          '<div class="rc-conv-sub">' +
+            '<span class="rc-conv-context">' + esc(memberNames) + '</span>' +
+          '</div>' +
+          '<div class="rc-conv-preview">' + esc(lastPrefix + preview) + '</div>' +
+        '</button>'
+      );
+    }
+
+    var ses = members[0];
+    var host = ses ? state.hosts.find(function (x) { return x.id === ses.hostId; }) : null;
+    var sesLabel = ses ? sessionLabelOf(ses) : conv.title;
+    var contextText = '';
+    if (ses) {
+      contextText = (host && !host.isLocal)
+        ? host.name + ' · ' + sessionDirOf(ses) + ' / ' + sessionBranchOf(ses)
+        : sessionDirOf(ses) + ' · ' + sessionBranchOf(ses);
+    }
+    var isStopped = Boolean(conv.readOnly || (ses && ses.status === 'stopped'));
+    var isCli = Boolean(ses && ses.adapterType === 'manual-poll');
+
+    return (
+      '<button type="button" class="rc-conv-item' + (isStopped ? ' is-stopped' : '') + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '"' + (isStopped ? '' : ' data-drop-conv="' + esc(conv.conv_id) + '"') + '>' +
+        '<div class="rc-conv-top">' +
+          '<span class="rc-conv-title-row">' +
+            (ses ? '<span class="hb hb-sm" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' : '') +
+            '<span class="rc-conv-name">' + esc(sesLabel) + '</span>' +
+          '</span>' +
+          '<span class="rc-conv-badges">' +
+            (isStopped ? '' : '<span class="rc-conv-drop-cue">이 채팅방에 추가</span>') +
+            (isCli ? '<span class="badge-chip badge-cli" title="CLI 수동 폴링">CLI</span>' : '') +
+            (isStopped ? '<span class="badge-chip">종료됨</span>' : '') +
+            muteIcon +
+            unreadPill +
+          '</span>' +
+        '</div>' +
+        (contextText
+          ? '<div class="rc-conv-sub"><span class="rc-conv-context">' + esc(contextText) + '</span></div>'
+          : '') +
+        '<div class="rc-conv-preview">' + esc(preview) + '</div>' +
+      '</button>'
+    );
+  }
+
   function renderChatListCol(state, isDesktop) {
     var viewportKey = isDesktop ? 'desktop' : 'mobile';
     var visible = api.getVisibleConversations(viewportKey);
@@ -445,63 +653,22 @@
           '<button type="button" class="rc-chip-btn is-primary" data-action="open-create-group">+ 새 단톡방</button>' +
         '</div>' +
       '</div>' +
-      '<div class="rc-mid-scroll">';
+      '<div class="rc-mid-scroll">' +
+        (isDesktop
+          ? '<div class="rc-new-room-dropzone" data-drop-new-room="1">' +
+              '<span class="rc-new-room-drop-title">+ 여기에 놓아 새 채팅방 만들기</span>' +
+              '<span class="rc-new-room-drop-sub">' + esc(getDragSubLabel(ui.dragPayload)) + '</span>' +
+            '</div>'
+          : '');
 
     activeConvs.forEach(function (conv) {
-      var isSelected = conv.conv_id === state.selectedConvId;
-      var lastMsg = conv.messages[conv.messages.length - 1];
-      var preview = lastMsg ? lastMsg.text : '대화 없음';
-      var members = conv.memberSessionIds.map(function (id) {
-        return state.sessions.find(function (s) { return s.id === id; });
-      }).filter(Boolean);
-
-      var hasLocalOnly = members.some(function (m) { return m.bindingMode === 'local_only'; });
-      var hostTags = [];
-      members.forEach(function (m) {
-        var h = state.hosts.find(function (x) { return x.id === m.hostId; });
-        var label = h ? h.shortName : m.hostId;
-        if (hostTags.indexOf(label) === -1) hostTags.push(label);
-      });
-
-      html +=
-        '<button type="button" class="rc-conv-item' + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '" data-drop-conv="' + esc(conv.conv_id) + '">' +
-          '<div class="rc-conv-top">' +
-            '<span class="rc-conv-name">' + esc(conv.title) + '</span>' +
-            '<span class="rc-conv-badges">' +
-              (conv.unreadCount > 0 ? '<span class="badge-chip badge-unread">' + conv.unreadCount + '</span>' : '') +
-              (conv.muted ? '<span class="badge-chip badge-mute" title="음소거">Mute</span>' : '') +
-            '</span>' +
-          '</div>' +
-          '<div class="rc-conv-sub">' +
-            (conv.kind === 'group'
-              ? '<span class="badge-chip">단톡방 ' + members.length + '명</span>'
-              : '<span class="badge-chip">1:1</span>') +
-            (conv.kind === 'group' && conv.autoFlush
-              ? '<span class="badge-chip badge-flush">Auto-Flush</span>'
-              : '') +
-            (conv.loopPaused
-              ? '<span class="badge-chip badge-loop">max_hops=4</span>'
-              : '') +
-            (hasLocalOnly ? '<span class="badge-chip">로컬전용 포함</span>' : '') +
-            '<span>' + esc(hostTags.join(' · ')) + '</span>' +
-          '</div>' +
-          '<div class="rc-conv-preview">' + esc(preview) + '</div>' +
-        '</button>';
+      html += renderConversationCardHtml(conv, state);
     });
 
     if (stoppedConvs.length) {
       html += '<div class="rc-section-label">종료됨 (읽기 전용)</div>';
       stoppedConvs.forEach(function (conv) {
-        var isSelected = conv.conv_id === state.selectedConvId;
-        var lastMsg = conv.messages[conv.messages.length - 1];
-        html +=
-          '<button type="button" class="rc-conv-item is-stopped' + (isSelected ? ' is-selected' : '') + '" data-select-conv="' + esc(conv.conv_id) + '">' +
-            '<div class="rc-conv-top">' +
-              '<span class="rc-conv-name">' + esc(conv.title) + '</span>' +
-              '<span class="badge-chip">종료됨</span>' +
-            '</div>' +
-            '<div class="rc-conv-preview">' + esc(lastMsg ? lastMsg.text : '') + '</div>' +
-          '</button>';
+        html += renderConversationCardHtml(conv, state);
       });
     }
 
@@ -523,7 +690,7 @@
         '</div>' +
       '</div>' +
       '<div class="rc-mid-scroll">' +
-        '<div class="ab-summary">' + hostCount + ' PC : ' + sessionCount + ' Session (m PC : n Session)</div>';
+        '<div class="ab-summary">' + hostCount + ' PC · ' + sessionCount + ' 세션</div>';
 
     state.hosts.forEach(function (host) {
       var hostSessions = state.sessions.filter(function (s) {
@@ -537,9 +704,7 @@
           '<button type="button" class="ab-host-toggle" data-toggle-host="' + esc(host.id) + '" aria-expanded="' + String(expanded) + '">' +
             '<div class="ab-host-meta">' +
               '<span class="ab-host-name">' + esc(host.name) + '</span>' +
-              '<span class="ab-host-sub">' + esc(host.os) + ' · ' + hostSessions.length + '세션' +
-                (host.isLocal && isDesktop && !expanded ? ' (클릭해 펼치기)' : '') +
-              '</span>' +
+              '<span class="ab-host-sub">' + esc(host.os) + ' · ' + hostSessions.length + '세션</span>' +
             '</div>' +
             '<span class="badge-chip' + (host.online ? ' badge-ok' : '') + '">' + (expanded ? '▾' : '▸') + '</span>' +
           '</button>';
@@ -550,15 +715,37 @@
           html += '<div style="font-size:11px;color:var(--wb-subtle-fg);padding:4px 8px;">노출된 원격 세션이 없습니다.</div>';
         }
         hostSessions.forEach(function (ses) {
+          var isLocalRemote = host.isLocal && ses.bindingMode === 'remote_bound';
+          var isLocalOnly = host.isLocal && ses.bindingMode === 'local_only';
+          var isCli = ses.adapterType === 'manual-poll';
+          var isStopped = ses.status === 'stopped';
+
+          var tagsHtml = '';
+          if (isCli) {
+            tagsHtml += '<span class="badge-chip badge-cli" title="CLI 수동 폴링 (mailbox.recv)">CLI</span>';
+          }
+          if (isLocalOnly) {
+            tagsHtml += '<span class="badge-chip badge-local-only" title="로컬 단톡방 전용">로컬전용</span>';
+          }
+          if (isStopped) {
+            tagsHtml += '<span class="badge-chip">종료됨</span>';
+          }
+
           html +=
-            '<button type="button" class="ab-session-row" data-ab-open-session="' + esc(ses.id) + '">' +
-              '<span class="ab-session-left">' +
-                '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
-                '<span class="ab-session-title">' + esc(ses.name) + '</span>' +
-              '</span>' +
-              '<span class="badge-chip' + (ses.bindingMode === 'remote_bound' ? ' badge-ok' : '') + '">' +
-                esc(api.BINDING_LABELS[ses.bindingMode]) +
-              '</span>' +
+            '<button type="button" class="ab-session-row' + (isStopped ? ' is-stopped' : '') + '" data-ab-open-session="' + esc(ses.id) + '">' +
+              '<div class="ab-session-line1">' +
+                '<span class="ab-session-left">' +
+                  '<span class="hiw">' +
+                    '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
+                    (isLocalRemote ? '<span class="ab-remote-dot" title="원격 노출 ON"></span>' : '') +
+                  '</span>' +
+                  '<span class="ab-session-title">' + esc(sessionLabelOf(ses)) + '</span>' +
+                '</span>' +
+                (tagsHtml ? '<span class="ab-session-tags">' + tagsHtml + '</span>' : '') +
+              '</div>' +
+              '<div class="ab-session-line2">' +
+                renderRepoBranchHtml(sessionDirOf(ses), sessionBranchOf(ses)) +
+              '</div>' +
             '</button>';
         });
         html += '</div>';
@@ -652,14 +839,17 @@
 
         // 4. Local Session Remote Exposure list synchronized with Rail
         '<div class="serve-card">' +
-          '<h3 class="serve-card-title">로컬 세션 원격 노출</h3>' +
+          '<h3 class="serve-card-title">이 PC 세션 원격 노출</h3>' +
           localSessions.map(function (ses) {
             var isOn = ses.bindingMode === 'remote_bound';
             return (
               '<div class="serve-expose-row">' +
                 '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
                   '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
-                  '<span style="font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(ses.name) + '</span>' +
+                  '<div style="min-width:0;display:flex;flex-direction:column;gap:1px;">' +
+                    '<span style="font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(sessionLabelOf(ses)) + '</span>' +
+                    '<span style="font-size:10px;color:var(--wb-subtle-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(sessionDirOf(ses) + ' · ' + sessionBranchOf(ses)) + '</span>' +
+                  '</div>' +
                 '</div>' +
                 '<button type="button" data-serve-toggle-session="' + esc(ses.id) + '" aria-pressed="' + String(isOn) + '" title="원격 채팅 노출 토글">' +
                   '<span class="switch-pill' + (isOn ? ' is-on' : '') + '"></span>' +
@@ -685,19 +875,45 @@
       return state.sessions.find(function (s) { return s.id === sid; });
     }).filter(Boolean);
 
-    var hostNames = [];
-    members.forEach(function (m) {
-      var h = state.hosts.find(function (x) { return x.id === m.hostId; });
-      if (h && hostNames.indexOf(h.shortName) === -1) hostNames.push(h.shortName);
-    });
+    var titleHtml = '';
+    if (conv.kind === 'dm') {
+      var dmSes = members[0];
+      var dmHost = dmSes ? state.hosts.find(function (x) { return x.id === dmSes.hostId; }) : null;
+      var dmLabel = dmSes ? sessionLabelOf(dmSes) : conv.title;
+      var dmCli = dmSes && dmSes.adapterType === 'manual-poll';
+      var dmStopped = Boolean(conv.readOnly || (dmSes && dmSes.status === 'stopped'));
+      titleHtml =
+        '<div class="rc-chat-title-stack">' +
+          '<div class="rc-chat-title-line">' +
+            (dmSes ? '<span class="hb hb-sm" data-h="' + esc(dmSes.harness) + '">' + esc(harnessShort(dmSes.harness)) + '</span>' : '') +
+            '<h3 class="rc-chat-title">' + esc(dmLabel) + '</h3>' +
+            (dmCli ? '<span class="badge-chip badge-cli">CLI</span>' : '') +
+            (dmStopped ? '<span class="badge-chip">종료됨</span>' : '') +
+          '</div>' +
+          (dmSes
+            ? '<div class="rc-chat-subtitle">' +
+                (dmHost && !dmHost.isLocal
+                  ? '<span class="rc-chat-subtitle-host">' + esc(dmHost.name) + '</span><span class="meta-sep" aria-hidden="true">·</span>'
+                  : '') +
+                renderRepoBranchHtml(sessionDirOf(dmSes), sessionBranchOf(dmSes)) +
+              '</div>'
+            : '') +
+        '</div>';
+    } else {
+      titleHtml =
+        '<div class="rc-chat-title-line">' +
+          '<span class="rc-group-icon" aria-hidden="true"><svg class="meta-svg" viewBox="0 0 16 16"><use href="#i-group"/></svg></span>' +
+          '<h3 class="rc-chat-title">' + esc(conv.title) + '</h3>' +
+          '<span class="rc-member-count">' + members.length + '명</span>' +
+        '</div>';
+    }
 
     var headerHtml =
       '<div class="rc-chat-header">' +
         '<div class="rc-chat-head-top">' +
           '<div class="rc-chat-title-wrap">' +
             '<button type="button" class="rc-mobile-back" data-action="mobile-back">← 목록</button>' +
-            '<h3 class="rc-chat-title">' + esc(conv.title) + '</h3>' +
-            '<span class="badge-chip">' + esc(hostNames.join(' · ')) + '</span>' +
+            titleHtml +
           '</div>' +
           '<div class="rc-chat-controls">' +
             '<button type="button" class="rc-toggle-pill' + (conv.muted ? ' is-warn' : '') + '" data-action="toggle-mute">' +
@@ -717,21 +933,23 @@
       members.forEach(function (m) {
         var h = state.hosts.find(function (x) { return x.id === m.hostId; });
         var isLocalOnly = m.bindingMode === 'local_only';
+        var dir = sessionDirOf(m);
+        var br = sessionBranchOf(m);
+        var pillTooltip = (h && !h.isLocal ? h.name + ' · ' : '') + dir + ' · ' + br + (isLocalOnly ? ' (로컬 전용)' : '');
+        var pillSubHint = (h && !h.isLocal) ? (h.shortName + ' · ' + dir) : (dir + ' · ' + br);
         headerHtml +=
-          '<span class="member-pill">' +
+          '<span class="member-pill" title="' + esc(pillTooltip) + '">' +
             '<span class="hb" data-h="' + esc(m.harness) + '" style="width:18px;height:13px;font-size:8.5px;">' + esc(harnessShort(m.harness)) + '</span>' +
-            '<strong>' + esc(m.name) + '</strong>' +
-            '<span class="member-pill-host">' + esc(h ? h.shortName : '') + '</span>' +
-            '<span class="member-pill-mode' + (isLocalOnly ? ' is-local' : '') + '">' +
-              (isLocalOnly ? '로컬 전용' : '원격 ON') +
-            '</span>' +
-            '<button type="button" class="member-pill-remove" data-remove-member="' + esc(m.id) + '" title="멤버 제외" aria-label="' + esc(m.name) + ' 제외">×</button>' +
+            '<strong>' + esc(sessionLabelOf(m)) + '</strong>' +
+            '<span class="member-pill-sub">' + esc(pillSubHint) + '</span>' +
+            (isLocalOnly ? '<span class="member-pill-mode is-local">로컬 전용</span>' : '') +
+            '<button type="button" class="member-pill-remove" data-remove-member="' + esc(m.id) + '" title="멤버 제외" aria-label="' + esc(sessionLabelOf(m)) + ' 제외">×</button>' +
           '</span>';
       });
       if (isDesktop) {
         headerHtml +=
           '<div class="rc-drop-zone" data-drop-conv="' + esc(conv.conv_id) + '">' +
-            '+ 여기에 드래그해 단톡방 추가' +
+            '+ 세션·브랜치·워크스페이스 드래그' +
           '</div>';
       }
       headerHtml += '</div>';
@@ -784,8 +1002,8 @@
       msgHtml +=
         '<div class="msg-row ' + (isUser ? 'is-user' : 'is-agent') + '">' +
           '<div class="msg-meta">' +
-            '<strong>' + esc(isUser ? msg.senderName : (senderSession ? senderSession.name : '에이전트')) + '</strong>' +
-            (host ? '<span>· ' + esc(host.shortName) + '</span>' : '') +
+            '<strong>' + esc(isUser ? msg.senderName : (senderSession ? sessionLabelOf(senderSession) : '에이전트')) + '</strong>' +
+            (host && !host.isLocal ? '<span>· ' + esc(host.name) + '</span>' : '') +
             '<span>· ' + esc(msg.ts) + '</span>' +
             '<span>· <code>' + esc(msg.event_id) + '</code></span>' +
           '</div>' +
@@ -1132,13 +1350,46 @@
       });
     }
 
-    // HTML5 Drag & Drop targets onto conversations & group drop-zone
+    // HTML5 Drag & Drop targets onto Column 2 new-room placeholder, existing conversations, & Column 3 timeline
     if (isDesktop) {
+      var newRoomDrop = mountEl.querySelector('[data-drop-new-room]');
+      if (newRoomDrop) {
+        newRoomDrop.addEventListener('dragover', function (e) {
+          if (!ui.dragPayload) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+          newRoomDrop.classList.add('drop-target-active');
+        });
+
+        newRoomDrop.addEventListener('dragleave', function (e) {
+          if (e.relatedTarget && newRoomDrop.contains(e.relatedTarget)) return;
+          newRoomDrop.classList.remove('drop-target-active');
+        });
+
+        newRoomDrop.addEventListener('drop', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          newRoomDrop.classList.remove('drop-target-active');
+          var payload = readDragPayload(e);
+          ui.dragPayload = null;
+          if (!payload) return;
+          var res = api.createConversationFromDrag(payload);
+          if (res.ok) {
+            showToast(res.toastMessage || '새 채팅방을 만들었습니다.');
+            renderAll();
+          } else {
+            showToast(res.error);
+            syncDragVisualState();
+          }
+        });
+      }
+
       mountEl.querySelectorAll('[data-drop-conv]').forEach(function (dropEl) {
         var targetConvId = dropEl.getAttribute('data-drop-conv');
 
         dropEl.addEventListener('dragover', function (e) {
-          if (!ui.draggingSessionId) return;
+          if (!ui.dragPayload) return;
           e.preventDefault();
           e.stopPropagation();
           if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
@@ -1154,19 +1405,29 @@
           e.preventDefault();
           e.stopPropagation();
           dropEl.classList.remove('drop-target-active');
-          var sid = (e.dataTransfer && e.dataTransfer.getData('text/ws-session-id')) || ui.draggingSessionId;
-          if (!sid) return;
-          var res = api.addSessionToGroup(targetConvId, sid, true);
-          ui.draggingSessionId = null;
+          var payload = readDragPayload(e);
+          ui.dragPayload = null;
+          if (!payload || !payload.sessionIds.length) return;
+          var res = api.addSessionsToGroup(targetConvId, payload.sessionIds, {
+            viaDragDrop: true,
+            kind: payload.kind,
+            label: payload.label,
+            branchName: payload.branchName
+          });
           if (res.ok) {
             if (res.conversation) api.selectConversation(res.conversation.conv_id);
             showToast(res.alreadyMember
-              ? '이미 이 단톡방에 참여 중인 세션입니다.'
-              : (res.toastMessage || '단톡방에 세션을 추가했습니다.'));
+              ? '이미 이 채팅방에 참여 중인 세션입니다.'
+              : (res.toastMessage || '채팅방에 세션을 추가했습니다.'));
             renderAll();
+          } else {
+            showToast(res.error);
+            syncDragVisualState();
           }
         });
       });
+
+      syncDragVisualState();
     }
 
     // Scroll timeline to bottom
@@ -1257,15 +1518,16 @@
           '<div class="modal-pick-list">' +
             selectable.map(function (ses) {
               var host = state.hosts.find(function (h) { return h.id === ses.hostId; });
+              var ctx = (host && !host.isLocal ? host.name + ' · ' : '') + sessionDirOf(ses) + ' · ' + sessionBranchOf(ses);
               return (
                 '<label class="modal-pick-item">' +
-                  '<span style="display:flex;align-items:center;gap:6px;">' +
+                  '<span style="display:flex;align-items:center;gap:6px;min-width:0;">' +
                     '<input type="checkbox" data-group-pick="' + esc(ses.id) + '" />' +
                     '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
-                    '<strong>' + esc(ses.name) + '</strong>' +
-                    '<span style="font-size:11px;color:var(--wb-subtle-fg);">' + esc(host ? host.shortName : '') + '</span>' +
+                    '<strong style="white-space:nowrap;">' + esc(sessionLabelOf(ses)) + '</strong>' +
+                    '<span style="font-size:11px;color:var(--wb-subtle-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(ctx) + '</span>' +
                   '</span>' +
-                  '<span class="badge-chip">' + esc(api.BINDING_LABELS[ses.bindingMode]) + '</span>' +
+                  (ses.bindingMode === 'unbound' ? '<span class="badge-chip">미연결</span>' : '') +
                 '</label>'
               );
             }).join('') +
@@ -1310,12 +1572,13 @@
             (candidates.length
               ? candidates.map(function (ses) {
                   var host = state.hosts.find(function (h) { return h.id === ses.hostId; });
+                  var ctx = (host && !host.isLocal ? host.name + ' · ' : '') + sessionDirOf(ses) + ' · ' + sessionBranchOf(ses);
                   return (
                     '<div class="modal-pick-item">' +
-                      '<span style="display:flex;align-items:center;gap:6px;">' +
+                      '<span style="display:flex;align-items:center;gap:6px;min-width:0;">' +
                         '<span class="hb" data-h="' + esc(ses.harness) + '">' + esc(harnessShort(ses.harness)) + '</span>' +
-                        '<strong>' + esc(ses.name) + '</strong>' +
-                        '<span style="font-size:11px;color:var(--wb-subtle-fg);">' + esc(host ? host.shortName : '') + ' · ' + esc(api.BINDING_LABELS[ses.bindingMode]) + '</span>' +
+                        '<strong style="white-space:nowrap;">' + esc(sessionLabelOf(ses)) + '</strong>' +
+                        '<span style="font-size:11px;color:var(--wb-subtle-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(ctx) + '</span>' +
                       '</span>' +
                       '<button type="button" class="btn-solid" data-pick-add-member="' + esc(ses.id) + '">추가</button>' +
                     '</div>'
@@ -1499,6 +1762,20 @@
       drawerToggle.addEventListener('click', function () {
         ui.drawerOpen = !ui.drawerOpen;
         renderAll();
+      });
+    }
+
+    // Auto-switch Column 2 to '채팅' when dragging from Left Rail over Drawer while on AddressBook/Serve
+    var drawerEl = document.getElementById('slot-top-right-drawer');
+    if (drawerEl) {
+      drawerEl.addEventListener('dragover', function (e) {
+        if (!ui.dragPayload) return;
+        e.preventDefault();
+        if (ui.desktopTab !== 'chats') {
+          ui.desktopTab = 'chats';
+          renderRemoteChatCore(document.getElementById('desktop-core-mount'), true);
+          syncDragVisualState();
+        }
       });
     }
 

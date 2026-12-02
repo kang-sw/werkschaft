@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"maps"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -21,6 +22,10 @@ type PermissionPolicy struct {
 	// RigStudioMode is an adapter-proved mode that asks before each native write.
 	// Empty refuses Studio launches; approval support alone is insufficient.
 	RigStudioMode string
+	// ParseRigStudioMCPApproval extracts (canonicalizable tool name, args, handled)
+	// from adapter-specific MCP approval requests. When handled is true and tool
+	// is empty, the approval is refused fail-closed.
+	ParseRigStudioMCPApproval func(ApprovalRequest) (tool string, input json.RawMessage, handled bool)
 	// NativeModes maps a common lead level to the native mode a launch opens
 	// in for it. Empty: the backend derives no native mode from a level, and
 	// its native mode is never observed or reconciled against a selection.

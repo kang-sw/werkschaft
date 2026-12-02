@@ -82,7 +82,7 @@ const (
 var manifestGlobalOnlyKeys = map[string]struct{}{
 	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
-	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},
+	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionWindowModeKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},
 	wsdashboard.CompanionAttachmentsKey: {}, wsdashboard.CompanionPaletteKey: {},
 	wsauditstore.KeySessionCapMiB: {}, wsauditstore.KeyTotalCapMiB: {},

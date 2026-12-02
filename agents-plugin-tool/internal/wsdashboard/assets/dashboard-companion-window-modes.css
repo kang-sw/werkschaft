@@ -1,0 +1,175 @@
+/* ============================================================================
+   Companion rail window modes (scene-front, menu-slot, menu-full)
+   ============================================================================
+   dashboard-companion-stage-window.js hangs the scenic bay off
+   .rail-session-panel in the pinned modes and drops #rlist's
+   [data-companion-window]; dashboard-companion-stage-bay.js mirrors the mode
+   onto .ws-companion[data-window-mode] and writes --companion-scene-bay.
+   Every rule names a pinned mode, so bottom (Mode 1) renders exactly as the
+   rail and companion sheets define it. Layer order inside the panel:
+     scene-front: header/caption 25 > bay 20 > #rlist 10
+     menu-slot, menu-full: header/caption 25 > #rlist 20 > scrim 1 > bay 0
+   The character overlay (.ws-companion) is a body-level layer above all. */
+
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel {
+  isolation: isolate;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-window {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 0;
+  margin: 0;
+  border-radius: 0;
+  height: var(--companion-scene-bay, 320px);
+  pointer-events: none;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rhd {
+  position: relative;
+  z-index: 25;
+}
+/* The caption and admission feedback stay above the bay and the card rail; the
+   (0,5,0) caption selector outranks the shell's rail-slot .rcap z-index. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel .rcap {
+  z-index: 25;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .admission-feedback {
+  position: relative;
+  z-index: 25;
+}
+
+/* Scrim: a child of the bay, painted only under the menu-priority modes. */
+.ws-companion-window-scrim {
+  display: none;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .ws-companion-window-scrim {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--wb-bg) 18%, transparent);
+  pointer-events: none;
+}
+
+/* ===== scene-front: feathered bay in front of the rail ===== */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="scene-front"] .rail-session-panel > .rail-companion-window {
+  z-index: 20;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 72px) * 0.45), #000 var(--fade-h, 72px), #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 72px) * 0.45), #000 var(--fade-h, 72px), #000 100%);
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="scene-front"] .rlist:not([data-companion-window]) {
+  z-index: 10;
+  padding-bottom: max(calc(var(--companion-scene-bay, 320px) - 16px), var(--companion-slot, 0px));
+  scroll-padding-bottom: max(calc(var(--companion-scene-bay, 320px) - 16px), var(--companion-slot, 0px));
+}
+
+/* ===== menu-slot / menu-full: frosted card rail over the scene ===== */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-window {
+  z-index: 0;
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-slot"] .rail-session-panel > .rail-companion-window {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
+}
+/* The header lives inside the panel, so the full-panel scene would paint
+   under it; it keeps the rail's own surface. */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd {
+  background: var(--wb-card);
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rail-companion-window {
+  top: 0;
+  bottom: 0;
+  height: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* A classic scrollbar already leaves a right gutter of its own width; an overlay
+   (macOS) or hidden one leaves none. stage-bay.js measures it into
+   --companion-list-scrollbar, so the cards keep equal gutters either way. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rlist:not([data-companion-window]) {
+  z-index: 20;
+  padding-top: 8px;
+  padding-left: var(--gutter, 8px);
+  padding-right: max(0px, calc(var(--gutter, 8px) - var(--companion-list-scrollbar, 0px)));
+  gap: 8px;
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-slot"] .rlist:not([data-companion-window]) {
+  padding-bottom: max(calc(var(--companion-scene-bay, 320px) + 14px), calc(var(--companion-slot, 0px) + 16px));
+  scroll-padding-bottom: max(calc(var(--companion-scene-bay, 320px) + 14px), calc(var(--companion-slot, 0px) + 16px));
+}
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rlist:not([data-companion-window]) {
+  padding-bottom: calc(var(--companion-slot, 0px) + 16px);
+  scroll-padding-bottom: calc(var(--companion-slot, 0px) + 16px);
+}
+/* Frosted cards: tonal surface tokens at 72%, so light and dark themes both
+   read; paint containment keeps the 8px blur from re-rasterizing neighbours
+   over the live scene canvas. Card spacing comes from the list gap. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) :is(.rws, details.rws-unreg) {
+  flex: none;
+  margin-top: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--wb-card) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  contain: layout style paint;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .wsbar {
+  background: color-mix(in srgb, var(--wb-topic) 84%, transparent);
+}
+/* The rail and shell hover grounds mix into an opaque card; on a frosted card
+   they would punch a solid hole, so they mix into transparency instead. */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rs:hover {
+  background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
+}
+
+/* ===== Overlay: bay grip and character crown handle ===== */
+/* The rail grip sits on the bay's top edge while it sizes the bay, with its
+   handle visible at rest. In scene-front the list's scroll end runs 16px into
+   the bay's fade, so the grip's hit band starts just below that line and the
+   last row stays clickable; the drag is delta-based, so the offset is free. */
+.ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"]) .ws-companion-resize {
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - var(--companion-scene-bay, 320px));
+}
+.ws-companion[data-window-mode="scene-front"] .ws-companion-resize {
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - var(--companion-scene-bay, 320px) + 20px);
+}
+:root:not([data-companion-resizing="1"]) .ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"]) .ws-companion-resize:not(:hover, :focus-visible)::after {
+  opacity: .28;
+}
+.ws-companion[data-window-mode="menu-full"] .ws-companion-resize {
+  display: none;
+}
+.ws-companion-crown-resize {
+  display: none;
+  position: absolute;
+  left: calc(var(--companion-slot-left, 0px) + var(--companion-slot-width, 0px) / 2);
+  top: var(--companion-slot-top, 0px);
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  width: 44px;
+  height: 10px;
+  border-radius: 999px;
+  cursor: ns-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+.ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"], [data-window-mode="menu-full"]) .ws-companion-crown-resize:not([hidden]) {
+  display: block;
+}
+.ws-companion-crown-resize::after {
+  content: "";
+  position: absolute;
+  left: 8px; right: 8px; top: 4px; height: 2px;
+  border-radius: 999px;
+  background: var(--wb-muted-fg);
+  opacity: .35;
+}
+.ws-companion-crown-resize:is(:hover, :focus-visible)::after,
+:root[data-companion-resizing="1"] .ws-companion-crown-resize::after { opacity: .65; }
+.ws-companion-crown-resize:focus-visible { outline: none; background: var(--wb-wash); }
+:root[data-shell][data-fdim] .ws-companion-crown-resize {
+  pointer-events: none !important;
+}

@@ -410,3 +410,115 @@ test("hosted pill measurements publish after readers and retained steps stop at 
   assert.equal(c.host.children.length,0,'retained setup observes cancellation');
   assert.equal(writes.length,0);
 });
+
+test("mermaid processed pre bypasses admission/spinner across reset, preserves mid-load guard, and unwatches sync onChange",()=>{
+  const w=scheduler(),c=w.c;
+  const scripts=[];
+  let wbMermaidCalls=0,unwatchCalls=0;
+  function makePre(svgText,processed){
+    const attrs=new Map();
+    if(processed)attrs.set("data-processed","true");
+    return {
+      isConnected:true,matches:()=>true,style:{},innerHTML:svgText,textContent:svgText,
+      hasAttribute:k=>attrs.has(k),getAttribute:k=>attrs.get(k)??null,
+      setAttribute:(k,v)=>attrs.set(k,String(v)),removeAttribute:k=>attrs.delete(k),
+      replaceChildren(node){this.innerHTML=node&&node.className?`<span class="${node.className}"></span>`:"";}
+    };
+  }
+  c.wbMermaidFile="/mermaid.js";
+  c.wbMermaid=()=>{wbMermaidCalls++;};
+  c.doc.createElement=tag=>{
+    if(tag==="script"){const s={tag,src:"",onload:null,onerror:null,remove(){}};return s;}
+    return {className:"",setAttribute(){}};
+  };
+  c.doc.head={appendChild(s){scripts.push(s);}};
+  c.IntersectionObserver=function(){};
+  c.q=()=>[];
+  const nav=source("dashboard-conv-navigation.js");
+  vm.runInContext("(function(){\n"+nav.slice(nav.indexOf("  var mermaidLoading"),nav.indexOf("  // --- closed topics"))+"\nwindow.__testMermaid=mermaid;\n})();",c);
+  const runMermaid=c.__testMermaid;
+
+  // 1. Synchronous watch onChange still triggers unwatch, and mid-load session reset preserves mermaidLoading.
+  const fresh=makePre("graph TD; A-->B",false);
+  c.wbHistory={watch(_node,o){o.onChange({visible:true,rect:{height:75}});return {unwatch(){unwatchCalls++;}};}};
+  runMermaid(fresh);
+  w.frame();w.frame();w.slice();
+  assert.equal(unwatchCalls,1,"sync onChange must still unwatch the observer");
+  assert.equal(fresh.style.minHeight,"75px");
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,1,"first mermaid script load started");
+
+  // Reset session mid-load: second mermaidDraw must not append a duplicate script, and first onload still triggers wbMermaid.
+  w.reset();
+  const second=makePre("graph TD; C-->D",false);
+  runMermaid(second);
+  w.frame();w.frame();w.slice();
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,1,"session reset mid-load must not cause duplicate script load");
+  c.mermaid={};
+  scripts[0].onload();
+  assert.equal(wbMermaidCalls,1,"onload after session reset still runs wbMermaid");
+
+  // 2. Processed <pre> (cloned or retained across session reset) bypasses admission and never gets replaced with a spinner.
+  const drawn=makePre("<svg>drawn</svg>",true);
+  drawn.setAttribute("data-wb-src","graph TD; X-->Y");
+  drawn.setAttribute("data-wb-tone","dark");
+  assert.equal(c.wbMermaidAllowed(drawn),true,"processed pre bypasses admission");
+  runMermaid(drawn);
+  w.frame();w.frame();w.slice();
+  assert.equal(drawn.innerHTML,"<svg>drawn</svg>","processed pre SVG must not be replaced by spinner");
+  assert.equal(drawn.hasAttribute("data-loading"),false);
+});
+
+test("mermaid async watch completion followed by session reset calls unwatch once and failed script load resets mermaidLoading",()=>{
+  const w=scheduler(),c=w.c;
+  const scripts=[];
+  let unwatchCalls=0,onChangeCb=null;
+  function makePre(svgText){
+    const attrs=new Map();
+    return {
+      isConnected:true,matches:()=>true,style:{},innerHTML:svgText,textContent:svgText,
+      hasAttribute:k=>attrs.has(k),getAttribute:k=>attrs.get(k)??null,
+      setAttribute:(k,v)=>attrs.set(k,String(v)),removeAttribute:k=>attrs.delete(k),
+      replaceChildren(node){this.innerHTML=node&&node.className?`<span class="${node.className}"></span>`:"";}
+    };
+  }
+  c.wbMermaidFile="/mermaid.js";
+  c.wbMermaid=()=>{};
+  c.doc.createElement=tag=>{
+    if(tag==="script"){return {tag,src:"",onload:null,onerror:null,remove(){}};}
+    return {className:"",setAttribute(){}};
+  };
+  c.doc.head={appendChild(s){scripts.push(s);}};
+  c.IntersectionObserver=function(){};
+  c.q=()=>[];
+  c.wbHistory={watch(_node,o){onChangeCb=o.onChange;return {unwatch(){unwatchCalls++;}};}};
+  const nav=source("dashboard-conv-navigation.js");
+  vm.runInContext("(function(){\n"+nav.slice(nav.indexOf("  var mermaidLoading"),nav.indexOf("  // --- closed topics"))+"\nwindow.__testMermaid=mermaid;\n})();",c);
+
+  const pre=makePre("graph TD; A-->B");
+  c.__testMermaid(pre);
+  w.frame();w.frame();w.slice();
+  assert.equal(typeof onChangeCb,"function","watch registered onChange");
+  assert.equal(unwatchCalls,0,"not unwatched before async completion");
+
+  onChangeCb({visible:true,rect:{height:64}});
+  assert.equal(unwatchCalls,1,"async completion unwatches once");
+
+  // Failed script load resets mermaidLoading so a later draw retries.
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,1,"script load started");
+  scripts[0].onerror();
+
+  // Session reset after async completion must not call unwatch a second time.
+  w.reset();
+  assert.equal(unwatchCalls,1,"session reset after async completion must not call unwatch again");
+
+  // Retry after failed script load appends a new script.
+  const retryPre=makePre("graph TD; C-->D");
+  c.__testMermaid(retryPre);
+  w.frame();w.frame();w.slice();
+  onChangeCb({visible:true,rect:{height:48}});
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,2,"failed script load resets mermaidLoading so retry appends script");
+});

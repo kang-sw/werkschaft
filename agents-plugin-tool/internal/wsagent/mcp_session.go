@@ -257,6 +257,9 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 		current, workerLevel := c.rec, c.workerPermissionLevel
 		c.mu.Unlock()
 		if current.Lead {
+			if current.CompanionRole == companionRoleRigStudio {
+				return wsfs.AuthorityWorkdirWrite
+			}
 			selected, explicit, readErr := c.r.cachedPermissionSelection(current.ReplyID, c.dir)
 			level, _, err := c.r.resolveLeadPermission(current, selected, explicit, readErr)
 			if err != nil {

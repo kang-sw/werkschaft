@@ -182,8 +182,8 @@
       hosts: [
         {
           id: 'host-0',
-          name: '이 PC (로컬 · Host #0)',
-          shortName: '로컬 · Host #0',
+          name: '이 PC',
+          shortName: '이 PC',
           os: 'macOS arm64',
           isLocal: true,
           online: true,
@@ -225,9 +225,12 @@
         {
           id: 'ses-local-main',
           hostId: 'host-0',
+          sessionLabel: '메인',
           name: '메인',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: '~/work/devenv',
+          branchName: 'develop',
           branch: 'develop',
           worktreeLabel: 'root',
           harness: 'claude',
@@ -243,9 +246,12 @@
         {
           id: 'ses-local-remote',
           hostId: 'host-0',
+          sessionLabel: '원격채팅',
           name: '원격채팅',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: '~/work/devenv',
+          branchName: 'impl/remote-chat-v2',
           branch: 'impl/remote-chat-v2',
           worktreeLabel: 'wt-1',
           harness: 'codex',
@@ -261,9 +267,12 @@
         {
           id: 'ses-local-sub',
           hostId: 'host-0',
+          sessionLabel: '서브',
           name: '서브',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: '~/work/devenv',
+          branchName: 'impl/relay-guard',
           branch: 'impl/relay-guard',
           worktreeLabel: 'wt-2',
           harness: 'agy',
@@ -279,9 +288,12 @@
         {
           id: 'ses-local-cli',
           hostId: 'host-0',
+          sessionLabel: 'External CLI',
           name: 'External CLI',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: '~/work/devenv',
+          branchName: 'develop',
           branch: 'develop',
           worktreeLabel: 'cli-tty1',
           harness: 'pi-rpc',
@@ -297,9 +309,12 @@
         {
           id: 'ses-local-worker',
           hostId: 'host-0',
+          sessionLabel: 'Worker',
           name: 'Worker',
+          dirName: 'payments-api',
           repo: 'payments-api',
           repoPath: '~/work/payments-api',
+          branchName: 'fix/webhook-retry',
           branch: 'fix/webhook-retry',
           worktreeLabel: 'cli-tty2',
           harness: 'codex',
@@ -315,9 +330,12 @@
         {
           id: 'ses-local-stopped',
           hostId: 'host-0',
+          sessionLabel: '릴레이 초기점검',
           name: '릴레이 초기점검',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: '~/work/devenv',
+          branchName: 'archive/v1-spike',
           branch: 'archive/v1-spike',
           worktreeLabel: 'root',
           harness: 'claude',
@@ -334,10 +352,13 @@
         {
           id: 'ses-win-builder',
           hostId: 'host-win11',
+          sessionLabel: 'Win-CI-빌더',
           name: 'Win-CI-빌더',
-          repo: 'devenv',
-          repoPath: 'C:\\src\\devenv',
-          branch: 'feat/win-tray-badge',
+          dirName: 'werkschaft',
+          repo: 'werkschaft',
+          repoPath: 'C:\\src\\werkschaft',
+          branchName: 'release/0.54',
+          branch: 'release/0.54',
           worktreeLabel: 'win-wt',
           harness: 'codex',
           isHosted: true,
@@ -352,9 +373,12 @@
         {
           id: 'ses-win-tester',
           hostId: 'host-win11',
+          sessionLabel: 'Playwright-E2E',
           name: 'Playwright-E2E',
+          dirName: 'devenv',
           repo: 'devenv',
           repoPath: 'C:\\src\\devenv',
+          branchName: 'feat/win-tray-badge',
           branch: 'feat/win-tray-badge',
           worktreeLabel: 'e2e',
           harness: 'pi-rpc',
@@ -370,9 +394,12 @@
         {
           id: 'ses-win-stopped',
           hostId: 'host-win11',
+          sessionLabel: 'Win-릴리스-0.54',
           name: 'Win-릴리스-0.54',
-          repo: 'devenv',
-          repoPath: 'C:\\src\\devenv',
+          dirName: 'werkschaft',
+          repo: 'werkschaft',
+          repoPath: 'C:\\src\\werkschaft',
+          branchName: 'release/0.54.1',
           branch: 'release/0.54.1',
           worktreeLabel: 'rel',
           harness: 'claude',
@@ -389,10 +416,13 @@
         {
           id: 'ses-linux-bench',
           hostId: 'host-linux',
+          sessionLabel: 'Relay-부하테스트',
           name: 'Relay-부하테스트',
-          repo: 'ws-relay',
-          repoPath: '/opt/ws-relay',
-          branch: 'main',
+          dirName: 'devenv',
+          repo: 'devenv',
+          repoPath: '/opt/devenv',
+          branchName: 'impl/relay-load',
+          branch: 'impl/relay-load',
           worktreeLabel: 'bench',
           harness: 'claude',
           isHosted: true,
@@ -407,10 +437,13 @@
         {
           id: 'ses-linux-sec',
           hostId: 'host-linux',
+          sessionLabel: 'Cloudflare-감사',
           name: 'Cloudflare-감사',
-          repo: 'ws-relay',
-          repoPath: '/opt/ws-relay',
-          branch: 'sec/token-rotation',
+          dirName: 'infra-ops',
+          repo: 'infra-ops',
+          repoPath: '/opt/infra-ops',
+          branchName: 'main',
+          branch: 'main',
           worktreeLabel: 'audit',
           harness: 'agy',
           isHosted: true,
@@ -505,7 +538,7 @@
         {
           conv_id: 'conv-dm-main',
           kind: 'dm',
-          title: '메인 (Hosted)',
+          title: '메인',
           memberSessionIds: ['ses-local-main'],
           unreadCount: 0,
           muted: false,
@@ -544,7 +577,7 @@
         {
           conv_id: 'conv-dm-cli',
           kind: 'dm',
-          title: 'External CLI (수동 폴링)',
+          title: 'External CLI',
           memberSessionIds: ['ses-local-cli'],
           unreadCount: 1,
           muted: false,
@@ -617,7 +650,7 @@
         {
           conv_id: 'conv-stopped-1',
           kind: 'dm',
-          title: '릴레이 초기점검 (종료됨)',
+          title: '릴레이 초기점검',
           memberSessionIds: ['ses-local-stopped'],
           unreadCount: 0,
           muted: false,
@@ -700,7 +733,7 @@
     var created = {
       conv_id: nextId('conv-dm'),
       kind: 'dm',
-      title: session.name + (session.isHosted ? '' : ' (CLI)'),
+      title: session.sessionLabel || session.name,
       memberSessionIds: [session.id],
       unreadCount: 0,
       muted: false,
@@ -928,9 +961,12 @@
       var newSession = {
         id: nextId('ses'),
         hostId: hostId,
+        sessionLabel: hostName + '-메인',
         name: hostName + '-메인',
+        dirName: params.get('repo') || 'edge-service',
         repo: params.get('repo') || 'edge-service',
         repoPath: '~/workspace/edge-service',
+        branchName: 'main',
         branch: 'main',
         worktreeLabel: 'remote',
         harness: 'claude',
@@ -1019,68 +1055,168 @@
     },
 
     /**
-     * Add a session member to a group room (via drag-drop or + 멤버 추가 picker).
+     * Add a session member (or batch of sessions from workspace/branch drag) to a room.
      * KEY RULE (1563=a, 1564=a): Dropping an unbound local session sets bindingMode='local_only'
      * and NEVER turns Serve remote exposure ('remote_bound') ON.
      */
     addSessionToGroup: function (convId, sessionId, viaDragDrop) {
-      var conv = getConversation(convId);
-      var session = getSession(sessionId);
-      if (!conv || !session) return { ok: false, error: '대상 단톡방 또는 세션을 찾을 수 없습니다.' };
+      return this.addSessionsToGroup(convId, [sessionId], {
+        viaDragDrop: Boolean(viaDragDrop),
+        kind: 'session'
+      });
+    },
 
-      // If target conversation is a DM, allow upgrading/opening a group room from DM + dropped session
+    addSessionsToGroup: function (convId, sessionIds, meta) {
+      meta = meta || {};
+      var conv = getConversation(convId);
+      if (!conv) return { ok: false, error: '대상 채팅방을 찾을 수 없습니다.' };
+
+      var validSessions = [];
+      (sessionIds || []).forEach(function (sid) {
+        var s = getSession(sid);
+        if (s && s.status !== 'stopped' && validSessions.every(function (x) { return x.id !== s.id; })) {
+          validSessions.push(s);
+        }
+      });
+      if (!validSessions.length) {
+        return { ok: false, error: '추가할 수 있는 활성 세션이 없습니다.' };
+      }
+
+      // If target conversation is a DM, upgrade into a new Group Room with DM member + dragged sessions
       if (conv.kind !== 'group') {
         var combined = [conv.memberSessionIds[0]];
-        if (combined.indexOf(sessionId) === -1) combined.push(sessionId);
+        validSessions.forEach(function (s) {
+          if (combined.indexOf(s.id) === -1) combined.push(s.id);
+        });
+        if (combined.length === 1) {
+          return { ok: true, alreadyMember: true, conversation: clone(conv), session: clone(validSessions[0]) };
+        }
         var hostSession = getSession(conv.memberSessionIds[0]);
-        var newTitle = (hostSession ? hostSession.name : '세션') + ' + ' + session.name;
+        var baseLabel = hostSession ? (hostSession.sessionLabel || hostSession.name) : '세션';
+        var addedLabel = meta.label || (validSessions.length === 1
+          ? (validSessions[0].sessionLabel || validSessions[0].name)
+          : (validSessions.length + '개 세션'));
+        var newTitle = baseLabel + ' + ' + addedLabel;
         var res = this.createGroupConversation(newTitle, combined);
+        var anyLocalOnly = validSessions.some(function (s) { return getSession(s.id).bindingMode === 'local_only'; });
         return {
           ok: res.ok,
           createdNewGroup: true,
-          keptRemoteOff: session.bindingMode !== 'remote_bound',
+          keptRemoteOff: anyLocalOnly,
+          addedCount: validSessions.length,
           conversation: res.conversation,
-          session: this.getSession(sessionId),
-          toastMessage: session.bindingMode === 'local_only'
-            ? '로컬 전용으로 단톡방 참여 · 원격 노출 OFF 유지'
-            : session.name + ' 멤버로 새 단톡방을 만들었습니다.'
+          session: this.getSession(validSessions[0].id),
+          toastMessage: res.promotedLocalOnly && res.promotedLocalOnly.length
+            ? (meta.kind === 'branch' && meta.branchName
+                ? meta.branchName + ' 브랜치 세션 ' + validSessions.length + '개를 로컬 전용으로 새 단톡방에 추가 · 원격 노출 OFF 유지'
+                : (meta.kind === 'workspace' && meta.label
+                    ? meta.label + ' 워크스페이스 세션 ' + validSessions.length + '개를 로컬 전용으로 새 단톡방에 추가 · 원격 노출 OFF 유지'
+                    : '로컬 전용으로 단톡방 참여 · 원격 노출 OFF 유지'))
+            : addedLabel + ' 멤버로 새 단톡방을 만들었습니다.'
         };
       }
 
-      if (conv.memberSessionIds.indexOf(sessionId) !== -1) {
-        return { ok: true, alreadyMember: true, conversation: clone(conv), session: clone(session) };
+      var added = [];
+      var promoted = [];
+      validSessions.forEach(function (session) {
+        if (conv.memberSessionIds.indexOf(session.id) !== -1) return;
+        if (session.bindingMode === 'unbound') {
+          session.bindingMode = 'local_only';
+          promoted.push(session.sessionLabel || session.name);
+        }
+        conv.memberSessionIds.push(session.id);
+        added.push(session);
+      });
+
+      if (!added.length) {
+        return { ok: true, alreadyMember: true, conversation: clone(conv), session: clone(validSessions[0]) };
       }
 
-      var keptRemoteOff = false;
-      if (session.bindingMode === 'unbound') {
-        session.bindingMode = 'local_only';
-        keptRemoteOff = true;
-      } else if (session.bindingMode === 'local_only') {
-        keptRemoteOff = true;
-      }
-
-      conv.memberSessionIds.push(sessionId);
+      var keptRemoteOff = added.some(function (s) { return s.bindingMode === 'local_only'; });
+      var joinedNames = added.map(function (s) { return s.sessionLabel || s.name; }).join(', ');
       conv.messages.push({
         event_id: nextId('evt'),
         senderType: 'system',
-        hostId: session.hostId,
-        text: session.name + ' 합류 (' +
-          (session.bindingMode === 'local_only' ? '로컬 전용 `local_only` · 원격 노출 OFF 유지' : '원격 연결 `remote_bound`') +
-          (viaDragDrop ? ' · 드래그 앤 드롭' : '') + ')',
+        hostId: added[0].hostId,
+        text: joinedNames + ' 합류 (' +
+          (promoted.length ? '로컬 전용 `local_only` · 원격 노출 OFF 유지' : '그룹 참여') +
+          (meta.viaDragDrop ? ' · 드래그 앤 드롭' : '') + ')',
         ts: formatNowClock(),
         deliveryState: 'delivered',
         consumed_by_cli: 'n/a'
       });
 
+      var toastMsg;
+      if (promoted.length) {
+        if (meta.kind === 'branch' && meta.branchName) {
+          toastMsg = meta.branchName + ' 브랜치 세션 ' + added.length + '개를 로컬 전용으로 단톡방에 추가 · 원격 노출 OFF 유지';
+        } else if (meta.kind === 'workspace' && meta.label) {
+          toastMsg = meta.label + ' 워크스페이스 세션 ' + added.length + '개를 로컬 전용으로 단톡방에 추가 · 원격 노출 OFF 유지';
+        } else {
+          toastMsg = '로컬 전용으로 단톡방 참여 · 원격 노출 OFF 유지';
+        }
+      } else {
+        toastMsg = added.length === 1
+          ? (added[0].sessionLabel || added[0].name) + ' 세션이 단톡방에 참여했습니다.'
+          : (meta.label ? meta.label + ' (' + added.length + '개 세션)이 단톡방에 참여했습니다.' : added.length + '개 세션이 단톡방에 참여했습니다.');
+      }
+
       return {
         ok: true,
         alreadyMember: false,
         keptRemoteOff: keptRemoteOff,
+        addedCount: added.length,
         conversation: clone(conv),
-        session: clone(session),
-        toastMessage: keptRemoteOff
-          ? '로컬 전용으로 단톡방 참여 · 원격 노출 OFF 유지'
-          : session.name + ' 세션이 단톡방에 참여했습니다.'
+        session: clone(added[0]),
+        toastMessage: toastMsg
+      };
+    },
+
+    /**
+     * Create a brand-new room directly from dropping a session, branch, or workspace
+     * onto the Column 2 blue dashed drop placeholder.
+     */
+    createConversationFromDrag: function (payload) {
+      payload = payload || {};
+      var validSessions = [];
+      (payload.sessionIds || []).forEach(function (sid) {
+        var s = getSession(sid);
+        if (s && s.status !== 'stopped' && validSessions.every(function (x) { return x.id !== s.id; })) {
+          validSessions.push(s);
+        }
+      });
+      if (!validSessions.length) {
+        return { ok: false, error: '새 채팅방을 만들 활성 세션이 없습니다.' };
+      }
+
+      var title = payload.label || (validSessions[0].sessionLabel || validSessions[0].name);
+      if (payload.kind === 'branch' && payload.dirName && payload.branchName) {
+        title = payload.dirName + ' · ' + payload.branchName;
+      } else if (payload.kind === 'workspace' && payload.label) {
+        title = payload.label;
+      }
+
+      var res = this.createGroupConversation(title, validSessions.map(function (s) { return s.id; }));
+      if (!res.ok) return res;
+
+      var toastMsg;
+      if (res.promotedLocalOnly && res.promotedLocalOnly.length) {
+        if (payload.kind === 'branch' && payload.branchName) {
+          toastMsg = payload.branchName + ' 브랜치 세션 ' + validSessions.length + '개로 새 채팅방 생성 (로컬 전용 · 원격 노출 OFF 유지)';
+        } else if (payload.kind === 'workspace' && payload.label) {
+          toastMsg = payload.label + ' 워크스페이스 세션 ' + validSessions.length + '개로 새 채팅방 생성 (로컬 전용 · 원격 노출 OFF 유지)';
+        } else {
+          toastMsg = title + ' 새 채팅방 생성 (로컬 전용 · 원격 노출 OFF 유지)';
+        }
+      } else {
+        toastMsg = title + ' (' + validSessions.length + '개 세션) 새 채팅방을 만들었습니다.';
+      }
+
+      return {
+        ok: true,
+        conversation: res.conversation,
+        promotedLocalOnly: res.promotedLocalOnly,
+        toastMessage: toastMsg
       };
     },
 
@@ -1413,9 +1549,12 @@
           store.sessions.push({
             id: nextId('ses'),
             hostId: newHostId,
+            sessionLabel: importedHost.name + '-메인',
             name: importedHost.name + '-메인',
+            dirName: 'restored-repo',
             repo: 'restored-repo',
             repoPath: '~/workspace/restored',
+            branchName: 'main',
             branch: 'main',
             worktreeLabel: 'remote',
             harness: 'claude',
