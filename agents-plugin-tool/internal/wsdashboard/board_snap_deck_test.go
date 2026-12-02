@@ -79,6 +79,10 @@ func TestBoardCvSkipsAsksContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/board-cv-asks.test.cjs")
 }
 
+func TestBoardViewportModelContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/board-viewport-model.test.cjs")
+}
+
 func TestBoardScrollControllerContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/board-scroll-controller.test.cjs")
 	runNodeTestSuite(t, "testdata/board-scroll-ownership.test.cjs")

@@ -12,8 +12,11 @@ function fn(file, name, pkg = 'wsdashboard') {
   return found[0];
 }
 
+// options.originY/clientTop place #bcol's rect and border (the scrollport
+// origin); options.boardY offsets the board region inside the scroll content.
 function createWorld(count = 24, options = {}) {
   let c, now = 1000, next = 0, top = 0, dirty = true, phase = '', flushes = 0;
+  const OY = options.originY || 0, CT = options.clientTop || 0, BY = options.boardY || 0;
   const frames = new Map(), timers = new Map(), observers = [], mutations = [], events = [];
   const log = [], writes = [], stats = { rect: 0, top: 0, height: 0, dimensions: 0, dom: 0, finalReads: 0, captures: 0, layouts: 0, hydrate: 0 };
   const read = name => { if (dirty) { flushes++; dirty = false; } if (phase === 'applyWrites') stats.finalReads++; log.push('r:' + name); };
@@ -72,7 +75,7 @@ function createWorld(count = 24, options = {}) {
       for (const ch of n.parentNode.children) { if (ch === n) break; if (!ch.hidden && !ch.classList.contains('doc-frame-next')) y += ch.actualHeight(); }
       return y;
     };
-    n.getBoundingClientRect = () => { read((n.id || tag) + ':rect'); stats.rect++; const h = n === bcol ? 800 : height(), y = n.actualY() - (board.contains(n) ? top : 0); return { x: 0, y, top: y, bottom: y + h, left: 0, right: 1000, width: 1000, height: h }; };
+    n.getBoundingClientRect = () => { read((n.id || tag) + ':rect'); stats.rect++; const h = n === bcol ? 800 : height(), y = n.actualY() + (board.contains(n) ? OY + CT + BY - top : 0); return { x: 0, y, top: y, bottom: y + h, left: 0, right: 1000, width: 1000, height: h }; };
     n.checkVisibility = () => { read((n.id || tag) + ':visibility'); for (let p = n; p; p = p.parentNode) if (p.hidden || p.style.display === 'none' || p !== n && p.tagName === 'DETAILS' && !p.open || p.getAttribute('data-wb-offwindow') === 'hidden' || p.getAttribute('data-wb-offwindow') === 'parked') return false; return n.isConnected; };
     n.getClientRects = () => { read((n.id || tag) + ':rects'); return n.checkVisibility() ? [n.getBoundingClientRect()] : []; };
     Object.defineProperties(n, {
@@ -104,9 +107,11 @@ function createWorld(count = 24, options = {}) {
   const bcol = el('div', { attrs: { id: 'bcol' }, clientHeight: 800, overflowY: 'auto' });
   const board = el('div', { attrs: { id: 'r-board', 'data-region': 'board', 'data-h': 'initial' } });
   root.appendChild(html); html.appendChild(body); body.appendChild(bcol); bcol.appendChild(board);
-  Object.defineProperty(bcol, 'scrollTop', { get() { stats.top++; read('outer:top'); return top; }, set(v) { top = Math.max(0, Math.min(Math.max(0, (parseFloat(board.style.minHeight) || 100000) - 800), v)); writes.push({ top, wanted: v, phase, why: c?.BoardScroll?.last }); log.push('outer:' + top); } });
-  Object.defineProperty(bcol, 'scrollHeight', { get() { read('outer:scrollHeight'); return Math.max(800, parseFloat(board.style.minHeight) || 100000); } });
-  bcol.getBoundingClientRect = () => { read('outer:rect'); stats.rect++; return { top: 0, bottom: 800, left: 0, right: 1000, width: 1000, height: 800 }; };
+  const contentH = () => BY + (parseFloat(board.style.minHeight) || 100000);
+  Object.defineProperty(bcol, 'scrollTop', { get() { stats.top++; read('outer:top'); return top; }, set(v) { top = Math.max(0, Math.min(Math.max(0, contentH() - 800), v)); writes.push({ top, wanted: v, phase, why: c?.BoardScroll?.last }); log.push('outer:' + top); } });
+  Object.defineProperty(bcol, 'scrollHeight', { get() { read('outer:scrollHeight'); return Math.max(800, contentH()); } });
+  bcol.clientTop = CT;
+  bcol.getBoundingClientRect = () => { read('outer:rect'); stats.rect++; return { top: OY, bottom: OY + 800, left: 0, right: 1000, width: 1000, height: 800 }; };
   bcol.scrollTo = o => { events.push(['scrollTo', o.top, o.behavior]); if (o.behavior !== 'smooth') bcol.scrollTop = o.top; };
   function card(key, widget = false, rev = 'r1') {
     const n = el(widget ? 'div' : 'section', { cls: [widget ? 'bcard' : 'topic'], attrs: widget ? { 'data-card': key, id: 'widget-' + key } : { 'data-topic': key, 'data-th': rev, id: 'topic-' + key }, offsetHeight: options.cardHeight ? options.cardHeight - 280 : 60 });
@@ -171,7 +176,8 @@ function createWorld(count = 24, options = {}) {
   function fire(type, data = {}, target = bcol) { const e = { type, target, ...data }; for (let n = target; n; n = type === 'load' ? n.parentNode : null) for (const f of [...(n.listeners?.get(type) || [])]) f(e); for (const f of [...(listeners.get(type) || [])]) f(e); }
   function resetStats() { for (const key of Object.keys(stats)) stats[key] = 0; log.length = writes.length = 0; flushes = 0; dirty = true; }
   function select(i = 3, opt = {}) { c.WsBoardAnchor.select(c.anchorCards()[i], { smooth: false, ...opt }); drain(); advance(1600); drain(); resetStats(); return c.anchorCards()[i]; }
-  function offset(n) { return n.actualY() - top; }
+  // A board node's offset below the scrollport origin (#bcol rect top + clientTop).
+  function offset(n) { return n.actualY() + BY - top; }
   function resize(n) { const entry = { target: n, borderBoxSize: [{ blockSize: n.actualHeight() }], contentRect: { height: n.actualHeight() } }; for (const o of observers) if (o.targets.has(n)) o.cb([entry]); }
   function notify(n, kind = 'mutation') { if (kind === 'load') { fire('load', {}, n); return; } for (const o of mutations) if ([...o.targets].some(([t, opt]) => t === n || opt.subtree && t.contains(n))) o.cb([{ target: n, type: 'childList', addedNodes: [], removedNodes: [] }]); }
   function input(revs = {}, order = c.anchorCards().map(n => c.topicKey(n)).filter(k => k !== null)) {

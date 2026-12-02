@@ -546,8 +546,13 @@ package-asset generate/`--check`, `GOOS=windows go vet ./...`, and all 225 Node
 board tests pass (including board-anchor, viewport-first-switch, perf-switch-scroll,
 loaf-phase1, board-viewport-model). The develop-side `session-swap-layout` toolbar
 test needed a `closest` stub on its MutationObserver target. Go
-`TestDashboardAssetSourceAssembly` passes. Not run: the Chromium browser runners
-(`TestBoardToolbarCollapseBrowser`, `TestBoardSnapDeckP2Browser`,
-`TestSessionSwapBrowser`, session-swap-board, board-viewport-live-blank) skip
-without `WS_PLAYWRIGHT_MODULE`; the w5090 acceptance matrix, per-action counts
-and LOOK observation remain outstanding.
+`TestDashboardAssetSourceAssembly` passes. At merge (`582fba9e1`) the Chromium
+runners ran live headless with `WS_PLAYWRIGHT_MODULE` and passed: SnapDeckP2,
+ToolbarCollapse, BoardViewportLiveBlank and SessionSwap
+board-restore-1/280/1000. The w5090 acceptance matrix, per-action counts and
+LOOK observation remain outstanding.
+
+Sweep 6 followups: `BoardViewportDOM.reset` drops stale board content except
+the toolbar and zeroes `#bcol` scroll in the same task (Decisions 3, 14);
+`boardOffsetSave` writes ANCHOR_STORE through `BoardViewport.storeKey`;
+fallback, nonzero-origin, Frame-2 and session-swap gap coverage restored.

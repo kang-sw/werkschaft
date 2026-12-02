@@ -70,12 +70,28 @@ const TOLERANCE = 0.5;
       }
       throw new Error('board never settled on ' + path + ': ' + JSON.stringify(last));
     }
+    // resetSession() runs in the task that starts the fragment fetch, so the
+    // board as fetch() sees it is what every fetch-gap frame paints.
+    const armGap = () => f.evaluate(() => {
+      window.__gap = null;
+      const fetch0 = window.__fetch0 || (window.__fetch0 = window.fetch);
+      window.fetch = function (url) {
+        if (!window.__gap && /\/fragment\?/.test(String(url))) {
+          const col = document.getElementById('bcol'), board = document.querySelector('[data-region="board"]'), bar = window.WsCards && window.WsCards.toolbar();
+          window.__gap = { stale: [...board.childNodes].filter(n => n !== bar).length, toolbar: bar ? bar.parentNode === board : null, top: col.scrollTop, free: col.hasAttribute('data-board-free') };
+        }
+        return fetch0.apply(this, arguments);
+      };
+    });
     async function swap(id) {
+      await armGap();
       const n = await tab.evaluate(() => window.msgs.length);
       await tab.evaluate(id => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, hash: '', anchor: '' }, location.origin), id);
       let done = null;
       for (let i = 0; i < 400 && !done; i++) { done = await tab.evaluate(n => window.msgs.slice(n).find(m => m.wsShell === 'swapped'), n); if (!done) await wait(25); }
       assert.deepEqual(done && { ok: done.ok, rid: done.rid }, { ok: true, rid: id }, 'swap to ' + id);
+      const gap = await f.evaluate(() => window.__gap);
+      assert.ok(gap && gap.stale === 0 && gap.top === 0 && !gap.free && gap.toolbar !== false, 'fetch gap holds no stale board, #bcol at 0: ' + JSON.stringify(gap));
       return settled('/s/' + id);
     }
     const noReparenting = (s, label) => {
