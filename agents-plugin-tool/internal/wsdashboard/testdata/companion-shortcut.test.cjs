@@ -53,7 +53,8 @@ test('focus message is admitted by shell schema', () => {
 test('settings and doc-frame shortcut listeners guard typing and composition', () => {
   const docSource = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'), 'utf8');
   for (const source of [
-    block(read('dashboard-settings.js'), '  document.addEventListener("keydown", function (e)', '  if (modal) document.addEventListener'),
+    block(read('dashboard-settings.js'), '  document.addEventListener("keydown", function (e)', '  document.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey'),
     block(docSource, '  d.addEventListener("keydown", function (e) {\n    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey', '  // Like the session document')
   ]) {
     let handler, posts = 0;

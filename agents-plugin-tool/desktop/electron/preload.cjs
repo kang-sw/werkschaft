@@ -27,6 +27,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = Object.freeze({
+  COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
   BROWSER_STATE: 'ws:browser-state',
@@ -89,6 +90,9 @@ function installCaps(caps) {
 
 // update-bridge.js + the contract's runtimeUpdate / login / daemon.
 function installDesktop(init) {
+  const onCompanionShortcut = (callback) => {
+    ipcRenderer.on(CHANNELS.COMPANION_SHORTCUT, () => callback());
+  };
   const channel = init.update?.channel ?? null;
   const send = (command) => {
     if (navigator.userActivation?.isActive === false) return;
@@ -143,7 +147,7 @@ function installDesktop(init) {
     replace: () => (activated() ? ipcRenderer.invoke(CHANNELS.DAEMON_REPLACE) : refused()),
   });
   // An unconfigured updater (init.update null) exposes no `update` at all.
-  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon } : { runtimeUpdate, login, daemon }));
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut } : { runtimeUpdate, login, daemon, onCompanionShortcut }));
   if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
 }
 

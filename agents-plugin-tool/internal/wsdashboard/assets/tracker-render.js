@@ -954,7 +954,7 @@
   function qShortcut(e) {
     if (e.isComposing || e.keyCode === 229 || e.altKey) return false;
     var t = e.target && e.target.closest ? e.target : null, k = (e.key || '').toLowerCase() === 'k';
-    if (e.ctrlKey || e.metaKey) return !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k || e.code === 'Space' || e.key === ' ') &&
+    if (e.ctrlKey || e.metaKey) return !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k) &&
       !(t && t.closest('.xterm'));
     return e.key === '/' && !(t && t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
   }

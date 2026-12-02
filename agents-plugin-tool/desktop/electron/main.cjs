@@ -275,6 +275,7 @@ function applyZoom(contents) {
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(contents, isMainWindow) {
+  if (isMainWindow) require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
     const verdict = policy.navigationVerdict({ url: target, pin: state.pin, isMainWindow });

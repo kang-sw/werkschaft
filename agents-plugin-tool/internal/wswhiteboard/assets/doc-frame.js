@@ -375,9 +375,19 @@
     var k = (e.key || "").toLowerCase() === "k";
     if (e.metaKey ? e.ctrlKey || !k : !k && e.code !== "Space" && e.key !== " ") return;
     e.preventDefault();
-    post({ wbDoc: "search" });
+    if (e.target?.closest?.(".xterm, .tm-host")) return;
+    post({ wbDoc: k ? "search" : "ctrl-space" });
   });
   d.addEventListener("keydown", function (e) {
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (root.hasAttribute("data-animation-paused")) return;
+      e.preventDefault();
+      post({ wbDoc: "companion" });
+      return;
+    }
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || !e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
     var t = e.target;
     if (root.hasAttribute("data-animation-paused") || (t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host"))))) return;
