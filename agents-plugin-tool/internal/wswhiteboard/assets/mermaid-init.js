@@ -450,6 +450,7 @@
           if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
           if (!written) return;
           job.pre.removeAttribute("data-loading");
+          if (job.pre.style) job.pre.style.minHeight = "";
           job.pre.setAttribute("data-processed", "true");
         });
       });

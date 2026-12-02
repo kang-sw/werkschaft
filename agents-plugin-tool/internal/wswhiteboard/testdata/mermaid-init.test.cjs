@@ -228,3 +228,15 @@ test('svg-view lightbox keeps edge-label pill styling', () => {
   const names = m[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
   for (const n of ['background-color', 'padding', 'border-radius']) assert.ok(names.includes(n), n);
 });
+
+test('spinner data-loading and minHeight are cleared once render completes', async () => {
+  const h = harness();
+  const p = h.pre('graph TD; A-->B', 'rgb(30, 32, 36)');
+  p.setAttribute('data-wb-src', 'graph TD; A-->B');
+  p.setAttribute('data-loading', '');
+  p.style.minHeight = '120px';
+  h.run(); await h.settle();
+  assert.equal(p.hasAttribute('data-loading'), false);
+  assert.equal(p.style.minHeight, '');
+  assert.equal(p.getAttribute('data-processed'), 'true');
+});
