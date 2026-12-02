@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 271e5abc3579337e
 sage-review-completeness-reviewed: 271e5abc3579337e
+completed: 2026-12-03
 ---
 
 # Daemon Remote Bridge Engine (`RemoteTransport`, X25519+AEAD E2E, Cloudflare OAuth Auto-Deploy, Direct VAPID Web Push & Local Drawer API)
@@ -186,3 +187,45 @@ This ticket implements the PC daemon (`ws-mcp`) bridging engine that connects `w
      - **Localhost security & zero-relay tests:** `/api/remote/*` rejects LAN viewers, cross-origin/cross-site requests, and forged `"local-drawer"` over remote transport; `LocalDirectTransport` supports local 1:N chat with no relay configured.
      - **Performance & T0 tests:** structural counter test verifying zero SQL reads and zero file opens on cached bridge reads/heartbeats, plus rollback test proving `remote-mailbox.sqlite` remains `user_version = 1` and untouched by bridge state.
    - `GOOS=windows go vet ./...` passes cleanly.
+
+### Result (aed973ed9) - 2026-12-03
+
+Implemented the complete daemon remote chat bridge engine across 11 commits (`7add2219d..aed973ed9`) on `impl/develop/prune-lens-taste` (45 changed files under `agents-plugin-tool/`; zero edits to protected B2 `internal/wsremote/{contracts,hooks,ingress,store}.go`, `internal/wsmailbox/`, `internal/mcp/`, `internal/wsagent/`, `cmd/ws-mcp/remote_mail.go`, or `agents-plugin-wsflow/`):
+
+- **Relay CORS parity & embedded CF Workers template (`7add2219d`):**
+  - Added additive CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type, Authorization`, `Access-Control-Max-Age: 86400`, no credentials) on success and error responses (`200`/`400`/`404`/`409`/`410`/`429`/`503`) plus `OPTIONS` `204` preflight on `/v1/health`, `/v1/hosts/{hostId}/pair/redeem`, and `/v1/hosts/{hostId}/pair/status` in both `agents-plugin-tool/internal/wsremoterelay/http.go` and `agents-plugin-tool/deploy/cf-remote-relay/src/worker.js`, locked by `protocol_vectors.json` case #12 and Go/Node header assertions (`cors_test.go`, `vectors_test.go`, `test/protocol.test.js`).
+  - Added `agents-plugin-tool/deploy/cf-remote-relay/embed.go` (`package cfremoterelay`, `TemplateFS`) embedding strictly `wrangler.toml`, `package.json`, and `src/*.js` (verified by `embed_test.go`).
+- **Transports, Type 2 `BridgeStore` sidecar, SVG QR & CF OAuth deploy (`8190c0367`, `4170fea5a`, `96b484f77`, `0bf25e0ce`, `69d33c3c1`):**
+  - Added pure-Go deterministic inline SVG QR encoder (`qr.go`, `qr_test.go`).
+  - Added single-flight `CFDeployRunner` (`cf_deploy.go`, `cf_deploy_proc_unix.go`, `cf_deploy_proc_windows.go`, `cf_deploy_test.go`) staging `TemplateFS` with deterministic `ws-remote-relay-<8-hex-sha256(host_id)>` worker naming, OAuth URL surfacing, `pending_host_token` persistence prior to `wrangler deploy`, stdin-only `wrangler secret put HOST_TOKEN`, authenticated `/v1/health` + `/v1/hosts/{hostId}/slots` verification prior to token promotion, typed error codes (`missing_node_toolchain`, `multiple_accounts_select`, `subdomain_required`, `oauth_timeout`, `cancelled`, `deploy_failed`), and cross-platform process-tree cancellation.
+  - Added `RemoteTransport` boundary (`transport.go`), `RelayWSTransport` + `RelayHTTPClient` + `CheckRelayHealth` (`transport_relay_ws.go`; `wss://` or loopback `ws://` only, literal `"ping"`/`"pong"` heartbeat, exponential backoff reconnect, `?after_seq=` flush, explicit `up_to_seq` ACKs, non-fatal per-frame error delivery), and `LocalDirectTransport` (`transport_local.go`; multi-drawer fan-out + owning-drawer ACK semantics for `ClientID: "local-drawer"`, `TrustedLocal: true`).
+  - Added isolated Type 2 SQLite sidecar `BridgeStore` (`remote-bridge.sqlite`, `bridge_store.go`, `bridge_store_unix.go`, `bridge_store_windows.go`, `bridge_store_test.go`) with single held connection, `EXCLUSIVE`/`WAL`/`NORMAL`, Unix `0600` / Windows owner-only DACL, memory-first cached reads, delta WAL commits, and structural I/O counters.
+- **E2E crypto, shared vectors, pairing, direct VAPID Web Push, session directory & `Bridge` (`560f3ce9c`, `e7355ff84`, `19edcc777`, `bec9dba2b`):**
+  - Promoted `golang.org/x/crypto v0.35.0` directly in `agents-plugin-tool/go.mod` / `go.sum` (verified by `go mod verify` and `-mod=readonly`).
+  - Added directional `X25519` + `HKDF-SHA256` (`h2d`/`d2h`) + `XChaCha20-Poly1305` AEAD with canonical JSON AAD, `NormalizeWireEnvelopeID` (`hex(sha256)` for non-conforming `gap:*` IDs), sealed `client_blob`/`host_reply_blob` `ws-pair://v1` pairing, and committed cross-language `testdata/e2e_vectors.json` (`crypto.go`, `pairing.go`, tests).
+  - Added direct outbound RFC 8291 (`aes128gcm`) + RFC 8292 (device-owned ES256 VAPID) neutral Web Push (`webpush.go`, `webpush_test.go`) with independent decrypt/signature verification and target-only `404`/`410` subscription cleanup.
+  - Added `SessionDirectoryProvider` / `SessionDirectoryEntry` (`directory.go`) and `Bridge` engine (`bridge.go`, `bridge_test.go`) covering real in-process `wsremoterelay.NewServer` + `wsremote.Store` + `BridgeStore` pairing/reconnect/reopen/revocation (`4001` close + `RevokeClient` + queue purge), ACK-gated `AckOutbox`, terminal `invalid_envelope_id` drop, zero offline ephemeral queueing, non-HTTP mock transport proof, multi-drawer fan-out/owning ACK, and cached-read/heartbeat zero-SQL/zero-file-open assertions.
+- **Localhost `/api/remote/*` dashboard routes, RAM-only directory provider & `cmd/ws-mcp` wiring (`aed973ed9`):**
+  - Mounted all 12 localhost-only endpoints and `/api/remote/local/ws` on `wsdashboard.Daemon.Handler()` (`remote_chat_routes.go`, `daemon_http.go`, `daemon.go`, `daemon_runtime.go`, `live_hosted.go`, `railworktrees.go`, `remote_chat_routes_test.go`) with `localViewer` + `!crossSiteFetch` + same-origin + `Cache-Control: no-store` + uniform `APIError` JSON guards, blocked-socket shutdown handling, and zero-git/zero-disk `RemoteSessionDirectory` reads from in-memory `d.index`, cached `d.rail.repos`, and `d.snapshots.lastKnown`.
+  - Wired `remoteBridge` lifecycle in `agents-plugin-tool/cmd/ws-mcp/remote_bridge.go` + `dashboard.go` (`remote_bridge_test.go`) without touching `cmd/ws-mcp/remote_mail.go`.
+
+Decisions & notes:
+- Promoted `golang.org/x/crypto v0.35.0` directly in `go.mod`/`go.sum` (pre-populated in local module cache by lead; verified via `go mod verify` and `-mod=readonly`) instead of running `go mod tidy` offline, which fails on unrelated absent `chroma/v2` test dependency zips.
+- Placed `remoteBridge` wiring in a dedicated `cmd/ws-mcp/remote_bridge.go` file (same `package main`, calling `remoteMail.available()`/`remoteMail.classify` directly) so `cmd/ws-mcp/remote_mail.go` stayed untouched alongside the parallel B2 review-hardening branch.
+- B1 review item `esquire-opponent-sake` (`410` vs `404` after immediate pair prune) was explicitly deferred by the lead out of B3 for a separate follow-up.
+
+Independent `code-review-lite` (`id:bliprepulsiveoutletgrueling`, artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/cd765c43-01-findings.md`) returned `clean` (0 Critical, 0 Important, 0 Minor).
+
+Verification (run from `agents-plugin-tool/` unless noted; full outputs read):
+- `env -u WS_MCP_NAMESPACE go mod verify` -> `all modules verified` (exit 0)
+- `env -u WS_MCP_NAMESPACE go build -mod=readonly ./...` -> exit 0
+- `env -u WS_MCP_NAMESPACE go test -mod=readonly -race -count=1 ./internal/wsremoterelay/... ./deploy/cf-remote-relay/... ./internal/wsremote/...` -> PASS (`wsremoterelay` 8.222s, `cf-remote-relay` 1.435s, `wsremote` 23.948s)
+- `env -u WS_MCP_NAMESPACE go test -mod=readonly -race -count=1 ./internal/wsdashboard -run '^Test(Daemon|Live|Rail|Access|Host|Security|Shutdown|Remote|MinorFloor)'` -> PASS (65.930s)
+- `env -u WS_MCP_NAMESPACE go test -mod=readonly -race -count=1 ./cmd/ws-mcp -run '^Test(Dashboard|Remote)'` -> PASS (18.987s)
+- `env -u WS_MCP_NAMESPACE go test -mod=readonly -count=1 -short ./internal/wstestutil -run '^TestTestwaitRatchet$'` -> PASS (0.888s)
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet -mod=readonly ./...` -> exit 0 (no warnings/errors)
+- `/private/tmp/node-v24.22.3-darwin-arm64/bin/node --test` (in `agents-plugin-tool/deploy/cf-remote-relay/`) -> PASS (`35 pass, 0 fail`, 8822ms)
+- `git diff --check da1bba57126332098fc14adecc1c52549abfd340..HEAD` -> exit 0 (clean)
+- Unfiltered package-wide `-race` note: running unfiltered `go test -race ./internal/wsdashboard/... ./cmd/ws-mcp/...` failed on pre-existing untouched fixtures outside B3 scope (9 JS harness tests missing `cancelComposerFlush`/`pumpComposerFlush`/`math`/`root.getAttribute`, Go's 10m default timeout during `wsdashboard` race suite — `TestMinorFloorRefusedCandidateNeverDrainsLiveDaemon` passed in 3.8s when run directly — and `TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild` missing gitignored generated `wspackage/inventory.json`). All B3 and Go daemon/route/lifecycle regression tests passed under `-race`; Windows runtime execution and native Windows AV latency profiling were unavailable on macOS (Windows static vet and structural SQL/file-open counter assertions passed).
+
+T0 evidence: `remote-bridge.sqlite` is an isolated new sidecar (`bridge_store.go`); `remote-mailbox.sqlite` remains `user_version = 1` with zero bridge tables (verified by `bridge_test.go`), and `internal/wsmailbox/`, `internal/mcp/`, `internal/wsagent/`, `cmd/ws-mcp/remote_mail.go`, and `agents-plugin-wsflow/` are untouched. Relay CORS additions are strictly additive response headers + `OPTIONS` preflight.
