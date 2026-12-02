@@ -37,7 +37,7 @@
     } catch (_) {}
     return false;
   }
-  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!remoteRailDrag || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
+  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
   var RAIL_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null;
   var RAIL_SCROLL_KEY = "ws.dashboard.railscroll";
   // rp is the open rail popover (the next blocks): its controller P, kind,

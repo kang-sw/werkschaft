@@ -80,8 +80,23 @@ test('drawer keydown ignores composing and consumed Escape', () => {
   const handler = source.match(/doc\.addEventListener\("keydown", function \(event\) \{[\s\S]*?\n[ ]{2,4}\}\);/)[0];
   let listener, count = 0;
   vm.runInNewContext(handler, { doc: { addEventListener: (_, fn) => { listener = fn; } }, rcEscape() { count++; return true; } });
-  for (const flags of [{ isComposing: true }, { defaultPrevented: true }]) listener({ key: 'Escape', ...flags });
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) listener({ key: 'Escape', ...flags });
   assert.equal(count, 0);
   const event = { key: 'Escape', preventDefault() { this.defaultPrevented = true; } };
   listener(event); assert.equal(count, 1); assert.equal(event.defaultPrevented, true);
+});
+test('framed Escape relay ignores composing, IME key code and consumed events', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-shell-bridge.js'), 'utf8');
+  const start = source.indexOf('      // Escape and the rail hotkey reach the shell');
+  const handler = source.slice(start).match(/doc\.addEventListener\("keydown", function \(e\) \{[\s\S]*?\n[ ]{2,6}\}\);/)[0];
+  let listener;
+  const calls = [];
+  vm.runInNewContext(handler, {
+    doc: { addEventListener: (_, fn) => { listener = fn; }, querySelector: () => null },
+    shPost: (type, message) => calls.push([type, message.key]),
+  });
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) listener({ key: 'Escape', ...flags });
+  assert.deepEqual(calls, []);
+  listener({ key: 'Escape', isComposing: false, keyCode: 27 });
+  assert.deepEqual(calls, [['key', 'esc']]);
 });

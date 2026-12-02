@@ -144,7 +144,7 @@
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
         if (rcEditableTarget(event.target) || rcEditableTarget(doc.activeElement)) return;
         event.preventDefault(); rcToggle();
-      } else if (event.key === "Escape" && rcEscape()) {
+      } else if (event.key === "Escape" && event.keyCode !== 229 && rcEscape()) {
         event.preventDefault();
       }
     });

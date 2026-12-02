@@ -75,7 +75,9 @@ test('empty titlebar space drags while search and iframe handles retain client h
   assert.match(css, /\.top :is\(button, a, input, select, textarea, \[role="button"\], \[contenteditable\]\) \{ -webkit-app-region: no-drag/);
   assert.match(rule(':root[data-shell] .dwrap > .top > .top-right'), /pointer-events: none/);
   const handles = rule(desktop + ' .top-right::after');
-  assert.match(handles, /width: var\(--sh-right-w, 0px\)/);
+  // The bridge measures handle widths without their new 34px trigger inset;
+  // shell padding already clears caption controls to the right of this region.
+  assert.match(handles, /width: calc\(var\(--sh-right-w, 0px\) \+ 34px\)/);
   assert.match(handles, /-webkit-app-region: no-drag/);
   assert.match(shellCSS, /\.top-center > \* \{ pointer-events: auto/);
   const bridge = fs.readFileSync(path.join(assets, 'dashboard-shell-bridge.js'), 'utf8');

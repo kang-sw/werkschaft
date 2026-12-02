@@ -475,7 +475,7 @@
       // rail's own handler is the shell's).
       doc.addEventListener("keydown", function (e) {
         if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) { e.preventDefault(); railKey(); }
-        else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing
+        else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
           && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
       });
       // A press in the page reaches the shell, whose rail popovers and row
