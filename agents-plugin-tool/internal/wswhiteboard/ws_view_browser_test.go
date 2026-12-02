@@ -84,16 +84,22 @@ flowchart LR
 	cases["orbital"] = string(orbital)
 	cases["article-extras"] = `<ws:view>
 <v:article title="Article extras">
-<v:beat num="01" title="Editorial beat"><v:lead>Readable **Markdown** thesis.</v:lead>
+Direct article ` + "`inline`" + ` text.
+<v:beat num="01" title="Editorial beat"><v:lead>Readable **Markdown** ` + "`thesis`" + `.</v:lead>
 
 - Kept bullet with <v:em tone="ok">semantic emphasis</v:em>.
 
 </v:beat>
 <v:steps>
-<v:step title="First step" tone="warn">First **step**.</v:step>
+<v:step title="First step" tone="warn">Run ` + "`go test`" + ` with **flag**.</v:step>
 <v:step title="Second step" tone="accent">Second step.</v:step>
 <v:step num="09" title="Explicit step" tone="danger">Explicit number.</v:step>
 </v:steps>
+<v:callout title="Inline callout" tone="blue">Pass ` + "`-count=1`" + ` flag.</v:callout>
+<v:deep summary="Inline deep" open>Check ` + "`deep`" + ` mode.</v:deep>
+<v:card title="Inline card">Use ` + "`card`" + ` layout.</v:card>
+<v:side>Side ` + "`inline`" + ` note.</v:side>
+<v:box>Box ` + "`inline`" + ` note.</v:box>
 <v:metric label="Energy" value="13.6" unit="eV" delta="−2.0" tone="ok"/>
 <v:future-block>Kept inner text</v:future-block>
 

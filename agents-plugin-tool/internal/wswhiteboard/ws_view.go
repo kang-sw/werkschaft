@@ -117,6 +117,44 @@ var viewInlineTags = map[string]bool{
 func isInlineViewTag(tag string) bool { return viewInlineTags[tag] }
 func isBlockViewTag(tag string) bool  { return strings.HasPrefix(tag, "v:") && !viewInlineTags[tag] }
 
+// isPhrasingBlockViewTag reports block-boundary <v:*> tags whose body renders
+// inside an HTML phrasing container (<p class="wsv-beat-lead"> or <span>) and
+// therefore drops a single paragraph's <p> wrapper.
+func isPhrasingBlockViewTag(tag string) bool {
+	switch tag {
+	case "v:lead", "v:kv", "v:metric":
+		return true
+	}
+	return false
+}
+
+// indentedParagraphParser lets 4+ space indented lines open paragraphs when
+// indented code blocks are disabled (viewArticleMarkdown); Goldmark's default
+// paragraph parser returns CanAcceptIndentedLine() == false and would drop
+// 4+ space lines after a blank line.
+type indentedParagraphParser struct{ parser.BlockParser }
+
+func (indentedParagraphParser) CanAcceptIndentedLine() bool { return true }
+
+// indentedRawTextHTMLBlock lets 4+ space indented HTML blocks open cleanly
+// when indented code blocks are disabled, avoiding spurious <p>/<br> wrappers
+// around pretty-printed HTML inside <v:article>.
+type indentedRawTextHTMLBlock struct{ rawTextHTMLBlock }
+
+func (indentedRawTextHTMLBlock) CanAcceptIndentedLine() bool { return true }
+
+func (b indentedRawTextHTMLBlock) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	l, pos := reader.Position()
+	if pc.BlockIndent() > 3 && pc.BlockOffset() > 0 {
+		reader.Advance(pc.BlockOffset())
+	}
+	node, state := b.rawTextHTMLBlock.Open(parent, reader, pc)
+	if node == nil {
+		reader.SetPosition(l, pos)
+	}
+	return node, state
+}
+
 func isLiteralHTMLTag(tag string) bool {
 	switch tag {
 	case "code", "pre", "script", "style", "textarea":
@@ -303,7 +341,11 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		if stackDiagramSource(vstack) {
 			out.WriteString(s[segStart:pos])
 		} else {
-			out.WriteString(c.renderMarkdownRun(s[segStart:pos]))
+			keepSingleP := stopAtArticleClose
+			if len(vstack) > 0 {
+				keepSingleP = !isPhrasingBlockViewTag(vstack[len(vstack)-1])
+			}
+			out.WriteString(c.renderMarkdownRun(s[segStart:pos], keepSingleP))
 		}
 	}
 	for i := start; i < end; {
@@ -484,7 +526,7 @@ type viewMaskEntry struct {
 	comment     bool
 }
 
-func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
+func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string {
 	if strings.TrimSpace(raw) == "" {
 		return raw
 	}
@@ -600,7 +642,11 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string) string {
 
 	c.runSeq++
 	salt := "wsview-" + strconv.Itoa(c.runSeq)
-	rendered := string(c.child.convertWith(c.child.viewArticleMarkdown(), masked.String(), salt, nil))
+	md := c.child.viewArticleInlineMarkdown()
+	if keepSingleP {
+		md = c.child.viewArticleMarkdown()
+	}
+	rendered := string(c.child.convertWith(md, masked.String(), salt, nil))
 	restored := restoreViewMasks(rendered, prefix, masks)
 
 	if leadNL {

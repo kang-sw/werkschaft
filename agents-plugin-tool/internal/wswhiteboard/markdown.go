@@ -89,11 +89,12 @@ func KaTeXAsset() (name string, data []byte) {
 // markdown holds a page's goldmark pipelines; all resolve item references
 // and link targets against that page.
 type markdown struct {
-	block, inline goldmark.Markdown
-	inlineText    goldmark.Markdown
+	block, inline                  goldmark.Markdown
+	inlineText                     goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
-	raw, panel, reply, viewArticle goldmark.Markdown
+	raw, panel, reply              goldmark.Markdown
+	viewArticle, viewArticleInline goldmark.Markdown
 }
 
 func newMarkdown(p *pageData) *markdown {
@@ -130,33 +131,7 @@ type blockMarkdownOpts struct {
 	rawHTML        bool
 	panel          bool
 	noIndentedCode bool
-}
-
-// indentedParagraphParser lets 4+ space indented lines open paragraphs when
-// indented code blocks are disabled (viewArticleMarkdown); Goldmark's default
-// paragraph parser returns CanAcceptIndentedLine() == false and would drop
-// 4+ space lines after a blank line.
-type indentedParagraphParser struct{ parser.BlockParser }
-
-func (indentedParagraphParser) CanAcceptIndentedLine() bool { return true }
-
-// indentedRawTextHTMLBlock lets 4+ space indented HTML blocks open cleanly
-// when indented code blocks are disabled, avoiding spurious <p>/<br> wrappers
-// around pretty-printed HTML inside <v:article>.
-type indentedRawTextHTMLBlock struct{ rawTextHTMLBlock }
-
-func (indentedRawTextHTMLBlock) CanAcceptIndentedLine() bool { return true }
-
-func (b indentedRawTextHTMLBlock) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
-	l, pos := reader.Position()
-	if pc.BlockIndent() > 3 && pc.BlockOffset() > 0 {
-		reader.Advance(pc.BlockOffset())
-	}
-	node, state := b.rawTextHTMLBlock.Open(parent, reader, pc)
-	if node == nil {
-		reader.SetPosition(l, pos)
-	}
-	return node, state
+	keepSingleP    bool
 }
 
 // blockMarkdown is the block pipeline with hard-wrapped lines. Without
@@ -194,7 +169,7 @@ func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
 	}
 	options := []renderer.Option{
 		html.WithHardWraps(),
-		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p}, 100)),
+		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, keepSingleP: opts.keepSingleP}, 100)),
 	}
 	inlineTags := !opts.rawHTML && !p.noInlineTags
 	parserOptions := []parser.Option{
@@ -281,12 +256,24 @@ func (p *pageData) panelMarkdown() goldmark.Markdown {
 
 // viewArticleMarkdown is rawMarkdown without indented code blocks, so
 // pretty-printed prose or HTML inside <v:article> never turns into <pre><code>.
+// Single-paragraph runs keep <p> so flex-column <v:*> containers stay inline.
 func (p *pageData) viewArticleMarkdown() goldmark.Markdown {
 	md := p.markdown()
 	if md.viewArticle == nil {
-		md.viewArticle = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true})
+		md.viewArticle = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true, keepSingleP: true})
 	}
 	return md.viewArticle
+}
+
+// viewArticleInlineMarkdown drops single-paragraph <p> wrappers inside
+// phrasing-only <v:*> tags (<v:lead>, <v:em>, <v:term>, <v:badge>, <v:trigger>,
+// <v:kv>, <v:metric>).
+func (p *pageData) viewArticleInlineMarkdown() goldmark.Markdown {
+	md := p.markdown()
+	if md.viewArticleInline == nil {
+		md.viewArticleInline = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true})
+	}
+	return md.viewArticleInline
 }
 
 // renderDoc renders a topic body: block markdown with raw HTML written as
@@ -435,7 +422,7 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		})
 	}
 	var refParser parser.Parser
-	if md == p.markdown().viewArticle {
+	if md == p.markdown().viewArticle || md == p.markdown().viewArticleInline {
 		refParser = md.Parser()
 	}
 	refs := prepareReferenceText(s, p.References, protected, refParser)
@@ -717,8 +704,9 @@ func (p *pageData) fileHref(path, suffix string) string {
 // mdRenderer overrides goldmark's HTML renderer for every node that carries
 // a destination, for mermaid fences, for item references, and for paragraphs.
 type mdRenderer struct {
-	page   *pageData
-	inline bool
+	page        *pageData
+	inline      bool
+	keepSingleP bool
 }
 
 func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -744,7 +732,7 @@ func (r *mdRenderer) paragraph(w util.BufWriter, _ []byte, n ast.Node, entering 
 		}
 		return ast.WalkContinue, nil
 	}
-	if n.Parent().Kind() == ast.KindDocument && n.PreviousSibling() == nil && n.NextSibling() == nil {
+	if !r.keepSingleP && n.Parent().Kind() == ast.KindDocument && n.PreviousSibling() == nil && n.NextSibling() == nil {
 		return ast.WalkContinue, nil
 	}
 	if entering {

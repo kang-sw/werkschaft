@@ -398,9 +398,9 @@ func TestWSViewArticleInnerMarkdownAndPrimitives(t *testing.T) {
 		`<pre><code class="language-xml">&lt;v:deep summary=&quot;literal inside fence&quot;&gt;- not parsed&lt;/v:deep&gt;`,
 		`<div class="ws-math ws-math-block" data-ws-math="block">v = \sqrt{\frac{GM}{r}}</div>`,
 		`<v:kv k="LEO" v="7.8 km/s" mono/>`,
-		`<v:step title="Launch">Accelerate <strong>horizontally</strong>.</v:step>`,
-		`<v:card title="Fast">Enters <em>orbit</em>.</v:card>`,
-		`<v:callout title="Takeaway" tone="green">Stay above <code>7.8 km/s</code>.</v:callout>`,
+		`<v:step title="Launch"><p>Accelerate <strong>horizontally</strong>.</p></v:step>`,
+		`<v:card title="Fast"><p>Enters <em>orbit</em>.</p></v:card>`,
+		`<v:callout title="Takeaway" tone="green"><p>Stay above <code>7.8 km/s</code>.</p></v:callout>`,
 		`A[*literal*] --> B[$x^2$]`,
 		`%% <ws:wref q="123"/>`,
 		`Detail with <strong>bold</strong>, <span class="ws-math ws-math-inline" data-ws-math="inline">a_1 + b_2</span>, and `+chip+`.`,
@@ -549,4 +549,49 @@ func TestWSViewArticleMathAssetOnDemand(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWSViewArticleSingleParagraphInlineCode(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Inline code containers">
+    Article ` + "`root`" + ` prose.
+    <v:beat num="01" title="Lead beat">
+      <v:lead>Lead ` + "`thesis`" + ` stays unwrapped.</v:lead>
+      Beat ` + "`body`" + ` with <v:em tone="ok">inline ` + "`em`" + `</v:em>.
+    </v:beat>
+    <v:steps>
+      <v:step title="Run">Run ` + "`go test`" + ` now.</v:step>
+    </v:steps>
+    <v:callout title="Note" tone="blue">Use ` + "`--short`" + ` flag.</v:callout>
+    <v:side>Side ` + "`panel`" + ` note.</v:side>
+    <v:deep summary="Details" open>Deep ` + "`detail`" + ` text.</v:deep>
+    <v:card title="Card">Card ` + "`item`" + ` text.</v:card>
+    <v:box>Box ` + "`wrap`" + ` text.</v:box>
+  </v:article>
+</ws:view>`
+
+	assertRendered := func(t *testing.T, got string) {
+		t.Helper()
+		wantAll(t, got,
+			"<p>Article <code>root</code> prose.</p>",
+			"<v:lead>Lead <code>thesis</code> stays unwrapped.</v:lead>",
+			"<p>Beat <code>body</code> with <v:em tone=\"ok\">inline <code>em</code></v:em>.</p>",
+			"<v:step title=\"Run\"><p>Run <code>go test</code> now.</p></v:step>",
+			"<v:callout title=\"Note\" tone=\"blue\"><p>Use <code>--short</code> flag.</p></v:callout>",
+			"<v:side><p>Side <code>panel</code> note.</p></v:side>",
+			"<v:deep summary=\"Details\" open><p>Deep <code>detail</code> text.</p></v:deep>",
+			"<v:card title=\"Card\"><p>Card <code>item</code> text.</p></v:card>",
+			"<v:box><p>Box <code>wrap</code> text.</p></v:box>",
+		)
+		wantNone(t, got, "<v:lead><p>", "<v:em tone=\"ok\"><p>")
+	}
+
+	p := &pageData{}
+	assertRendered(t, capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}}))))
+
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{HTML: true, ViewKey: "reply:inline:0"})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	assertRendered(t, capturedView(t, frames[0]["data-srcdoc"]))
 }
