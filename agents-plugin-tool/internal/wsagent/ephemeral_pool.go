@@ -507,6 +507,26 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		}
 	}()
 
+	// Gate handoff can win against cancellation, and the pool's AfterFunc
+	// propagation is asynchronous. Check both sources before touching a process.
+	err = ctx.Err()
+	if err == nil {
+		err = readyCtx.Err()
+	}
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if err == nil && (closed || p.ctx.Err() != nil) {
+		err = context.Canceled
+	}
+	if err != nil {
+		st, code := classifyContextOutcome(readyCtx, err)
+		p.callLog.finish(callID, ephemeralFinishSpec{
+			status: st, errorCode: code, errText: err.Error(), hasError: true,
+		})
+		return "", err
+	}
+
 	if slot.proc != nil && p.slotStale(slot) {
 		// The harness was invalidated while this slot was busy or queued; a
 		// warm process from before the change must not serve a new call.

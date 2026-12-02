@@ -49,7 +49,7 @@ async function landing(page) {
     const bb = box.getBoundingClientRect();
     return {
       dark: vis(document.querySelector('.dlogo-d')), light: vis(document.querySelector('.dlogo-l')),
-      card: vis(card), guide: vis(document.querySelector('#guide .dguide')),
+      card: vis(card), noGuide: !document.querySelector('.dguide'),
       chapters: [...document.querySelectorAll('.wob-toc-item')].map(b => b.dataset.chapter),
       dx: Math.abs((l.left + l.right) / 2 - bx), gx: Math.abs((cr.left + cr.right) / 2 - bx),
       order: l.bottom <= cr.top, scrolls: box.scrollHeight > box.clientHeight + 1, across: box.scrollWidth > box.clientWidth,
@@ -66,7 +66,7 @@ async function landing(page) {
 // (the card fits it and scrolls its own chapter body), never across.
 function root(r, what, wide = true) {
   assert.equal(r.card, true, what + ': no setup card');
-  assert.equal(r.guide, false, what + ': the landing\'s own guide shows beside the card');
+  assert.equal(r.noGuide, true, what + ': deprecated landing guide is absent');
   assert.deepEqual(r.chapters, ['harness', 'vrm', 'tour'], what + ': chapters');
   assert.ok(r.dx < 2, what + ': lockup off centre horizontally by ' + r.dx);
   assert.ok(r.gx < 2, what + ': card off centre horizontally by ' + r.gx);
@@ -273,10 +273,6 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     s = await span(page);
     await barShot('dark', 700, 'landing-dark-700.png');
     spans(s, 'root dark 700');
-    // An earlier /#guide address lands on the same page.
-    await page.goto(base + '/#guide');
-    await shows(page, '/', '#guide');
-    root(await landing(page), '/#guide', false);
     await c.close();
 
     // Wide, the rail standing: the scroll box spans the main area to the

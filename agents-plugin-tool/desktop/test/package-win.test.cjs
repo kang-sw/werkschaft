@@ -151,26 +151,36 @@ test('tool discovery and invocations', () => {
   const candle = win.candleArgs({ version: '0.55.0-canary.3', icon: 'I.ico', objDir: path.join('o', 'msi'), sources: ['a.wxs', 'b.wxs'] });
   assert.deepEqual(candle, ['-nologo', '-arch', 'x64', '-dVersion=0.55.0', '-dFullVersion=0.55.0-canary.3', '-dIconFile=I.ico',
     '-out', path.join('o', 'msi') + path.sep, 'a.wxs', 'b.wxs']);
-  assert.deepEqual(win.lightArgs({ outFile: 'W.msi', objects: ['a.wixobj'] }), ['-nologo', '-out', 'W.msi', 'a.wixobj']);
+  assert.deepEqual(win.lightArgs({ outFile: 'W.msi', objects: ['a.wixobj'] }), ['-nologo', '-spdb', '-out', 'W.msi', 'a.wixobj']);
 });
 
 test('buildNsis and buildMsi drive the tools and check the produced installers', (t) => {
   const { tree, work } = assemble(t);
+  const outDir = path.join(work, 'out');
+  fs.mkdirSync(outDir);
   const calls = [];
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
     if (args.includes('/V3')) fs.writeFileSync(args.find(a => a.startsWith('/DOUTFILE=')).slice(10), Buffer.from('MZ....'));
-    if (cmd === 'light') fs.writeFileSync(args[args.indexOf('-out') + 1], Buffer.from('d0cf11e0a1b11ae1', 'hex'));
+    if (cmd === 'light') {
+      const msiOut = args[args.indexOf('-out') + 1];
+      fs.writeFileSync(msiOut, Buffer.from('d0cf11e0a1b11ae1', 'hex'));
+      if (!args.includes('-spdb')) {
+        fs.writeFileSync(msiOut.replace(/\.msi$/i, '.wixpdb'), 'wixpdb');
+      }
+    }
     return Buffer.alloc(0);
   };
-  const setup = path.join(work, 'Werkschaft-win32-x64-setup.exe');
+  const setup = path.join(outDir, 'Werkschaft-win32-x64-setup.exe');
   win.buildNsis({ source: tree, work, outFile: setup, version: '0.55.0', env: { WERKSCHAFT_MAKENSIS: 'makensis' }, run });
   assert.equal(calls[0][0], 'makensis');
   assert.equal(calls[0].at(-1), path.join(desktop, 'installer', 'bridge.nsi'));
   assert.match(fs.readFileSync(path.join(work, 'uninstall-list.nsh'), 'utf8'), /Delete "\$INSTDIR\\werkschaft-desktop\.exe"/);
-  const msi = path.join(work, 'Werkschaft-win32-x64.msi');
+  const msi = path.join(outDir, 'Werkschaft-win32-x64.msi');
   win.buildMsi({ source: tree, work, outFile: msi, version: '0.55.0', env: {}, run });
   assert.deepEqual(calls.slice(1).map(call => call[0]), ['candle', 'light']);
+  assert.ok(calls[2].includes('-spdb'), 'light must receive -spdb so no .wixpdb leaks into release output');
+  assert.deepEqual(fs.readdirSync(outDir).sort(), ['Werkschaft-win32-x64-setup.exe', 'Werkschaft-win32-x64.msi'].sort());
   assert.equal(fs.readFileSync(path.join(work, 'msi', 'bundle-type'), 'utf8'), 'msi');
   assert.ok(calls[1].includes(path.join(desktop, 'installer', 'werkschaft.wxs')));
   assert.ok(calls[1].includes(path.join(work, 'msi', 'files.wxs')));

@@ -94,8 +94,19 @@ test('combines and independently verifies the complete stable release with Tauri
   fs.writeFileSync(feedFile, originalFeed);
   const retired = path.join(output, 'Werkschaft-desktop-SHA256SUMS');
   fs.writeFileSync(retired, '');
-  await assert.rejects(verifyRelease(output, version, key), /Unexpected release files/);
+  await assert.rejects(verifyRelease(output, version, key), /Unexpected release files.*unexpected: Werkschaft-desktop-SHA256SUMS/);
   fs.unlinkSync(retired);
+  const wixpdb = path.join(root, 'tauri-win32-x64', 'Werkschaft-win32-x64.wixpdb');
+  fs.writeFileSync(wixpdb, 'wixpdb');
+  await assert.rejects(combine(root, path.join(root, 'with-wixpdb'), version, key),
+    /Unexpected release files.*unexpected: Werkschaft-win32-x64\.wixpdb/);
+  fs.unlinkSync(wixpdb);
+  const missingSetup = path.join(root, 'tauri-win32-x64', 'Werkschaft-win32-x64-setup.exe');
+  const setupBytes = fs.readFileSync(missingSetup);
+  fs.unlinkSync(missingSetup);
+  await assert.rejects(combine(root, path.join(root, 'missing-setup'), version, key),
+    /Unexpected release files.*missing: Werkschaft-win32-x64-setup\.exe/);
+  fs.writeFileSync(missingSetup, setupBytes);
   fs.appendFileSync(path.join(output, 'Werkschaft-win32-x64-setup.exe'), 'changed');
   await assert.rejects(verifyRelease(output, version, key), /verify/);
   fs.appendFileSync(path.join(root, 'tauri-win32-x64', 'Werkschaft-win32-x64-setup.exe'), 'changed');

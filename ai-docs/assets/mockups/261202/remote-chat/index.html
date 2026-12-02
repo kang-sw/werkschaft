@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Werkschaft 원격 채팅 v2 — 인터랙티브 목업</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Inline SVG sprite mirroring Werkschaft dashboard sprite.svg symbols + v2 icons -->
+  <svg class="svg-sprite" width="0" height="0" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <defs>
+      <symbol id="i-hosted" viewBox="0 0 16 16">
+        <rect class="hosted-rect-top" x="2.5" y="2.8" width="11" height="4.4" rx="1.2"/>
+        <rect class="hosted-rect-bot" x="2.5" y="8.8" width="11" height="4.4" rx="1.2"/>
+        <path class="hosted-dots" d="M5 5h.01M5 11h.01"/>
+      </symbol>
+      <symbol id="i-branch" viewBox="0 0 16 16">
+        <circle cx="4.5" cy="3.6" r="1.5"/>
+        <circle cx="4.5" cy="12.4" r="1.5"/>
+        <circle cx="11.5" cy="6" r="1.5"/>
+        <path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/>
+      </symbol>
+      <symbol id="i-repo" viewBox="0 0 16 16">
+        <path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/>
+        <path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/>
+        <path d="M6 5h4"/>
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 16 16">
+        <circle cx="5.8" cy="3.6" r=".6" fill="currentColor" stroke="none"/>
+        <circle cx="10.2" cy="3.6" r=".6" fill="currentColor" stroke="none"/>
+        <circle cx="5.8" cy="8" r=".6" fill="currentColor" stroke="none"/>
+        <circle cx="10.2" cy="8" r=".6" fill="currentColor" stroke="none"/>
+        <circle cx="5.8" cy="12.4" r=".6" fill="currentColor" stroke="none"/>
+        <circle cx="10.2" cy="12.4" r=".6" fill="currentColor" stroke="none"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="mk-shell">
+    <!-- Top Interactive Demo Switcher & Simulation Bar -->
+    <header class="mk-controls" aria-label="목업 컨트롤 바">
+      <div class="mk-controls-left">
+        <span class="mk-brand-dot" aria-hidden="true"></span>
+        <strong class="mk-brand-title">Werkschaft 원격 채팅 v2</strong>
+        <span class="mk-tag">interactive-mock</span>
+      </div>
+
+      <div class="mk-controls-center" role="tablist" aria-label="뷰포트 전환">
+        <button type="button" class="mk-seg-btn is-active" data-viewport="desktop" aria-selected="true">
+          데스크톱 대시보드
+        </button>
+        <button type="button" class="mk-seg-btn" data-viewport="mobile" aria-selected="false">
+          모바일 PWA (390×844)
+        </button>
+      </div>
+
+      <div class="mk-controls-right">
+        <div class="mk-theme-switch" role="group" aria-label="테마 전환">
+          <button type="button" class="mk-theme-btn is-active" data-theme-val="dark" aria-pressed="true">다크</button>
+          <button type="button" class="mk-theme-btn" data-theme-val="light" aria-pressed="false">라이트</button>
+        </div>
+
+        <button type="button" class="mk-sim-btn" id="btn-sim-reconnect" title="오프라인 중 도착한 2건의 단톡방 응답 재수신 시뮬레이션">
+          재접속 Flush 시뮬레이션
+        </button>
+        <button type="button" class="mk-sim-btn" id="btn-sim-turn-end" title="1:1 DM에서 별도 답장 없이 턴 종료 표시">
+          답신 없는 턴 종료
+        </button>
+        <button type="button" class="mk-sim-btn" id="btn-sim-push" title="잠금화면 중립 Web Push 미리보기">
+          중립 Web Push
+        </button>
+      </div>
+    </header>
+
+    <!-- Desktop Dashboard View: Left Session Rail + Stage Well + Right Top Drawer -->
+    <main class="mk-stage-viewport" id="desktop-host">
+      <div class="dash-app">
+        <!-- Faithful Left Session Rail -->
+        <aside class="rail" id="desktop-rail" aria-label="세션 레일"></aside>
+
+        <!-- Center Stage Well -->
+        <section class="stage-well" id="ws-stage-well" aria-label="대시보드 스테이지">
+          <div class="stage-topbar">
+            <div class="stage-crumbs">
+              <span class="stage-ws-pill">devenv</span>
+              <span class="stage-branch-pill">develop</span>
+              <span class="stage-active-hint" id="stage-active-session-label">활성 세션: 메인 (Hosted)</span>
+            </div>
+            <div class="stage-topbar-right">
+              <button type="button" class="slot-toggle-btn" id="btn-toggle-drawer" aria-expanded="true">
+                원격 채팅 서랍 <span class="slot-key">Alt+R</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stage-canvas">
+            <div class="stage-welcome">
+              <div class="stage-eyebrow">실시간 상호작용 안내</div>
+              <h1 class="stage-title">좌측 세션 레일 × 우측 원격 채팅 Drawer v2</h1>
+              <p class="stage-desc">
+                좌측 레일의 세션을 <strong>우클릭</strong>(또는 <code>⋯</code>)해 <strong>원격 채팅 노출 (Remote Serve)</strong>을 전환하거나,
+                세션 행을 오른쪽 <strong>단톡방 타임라인·드롭존으로 드래그</strong>해 <code>local_only</code>로 합류시켜 보세요.
+              </p>
+
+              <div class="stage-callouts">
+                <div class="stage-callout">
+                  <div class="stage-callout-head">
+                    <span class="hosted-sample-icon remote-on" aria-hidden="true">
+                      <svg class="i" viewBox="0 0 16 16"><use href="#i-hosted"/></svg>
+                    </span>
+                    <strong>Hosted 초록 채움 = 원격 노출 ON</strong>
+                  </div>
+                  <p><code>remote_bound</code> 세션만 Hosted 아이콘 내부가 초록색으로 채워집니다. 드래그로 단톡방에 합류한 <code>local_only</code>는 비어 있습니다.</p>
+                </div>
+
+                <div class="stage-callout">
+                  <div class="stage-callout-head">
+                    <span class="badge-chip badge-loop">max_hops = 4</span>
+                    <strong>단톡방 루프 가드 &amp; Auto-Flush</strong>
+                  </div>
+                  <p>에이전트 연속 응답 4회 도달 시 자동 일시정지되며, 오프라인 재접속 시 <code>Auto-Flush</code> 설정에 따라 1탭 전달 확인 바가 뜹니다.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- #slot-top-right Docked 3-Column Drawer -->
+            <aside class="tk-drawer is-open" id="slot-top-right-drawer" aria-label="원격 채팅 서랍 (#slot-top-right)">
+              <div class="tk-drawer-resize" aria-hidden="true"></div>
+              <div class="drawer-core-host" id="desktop-core-mount"></div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Mobile PWA View (390x844 phone frame or full width) -->
+    <main class="mk-mobile-viewport is-hidden" id="mobile-host" aria-label="모바일 PWA 뷰">
+      <div class="mobile-toolbar">
+        <div class="mobile-frame-switch" role="group" aria-label="모바일 화면 크기">
+          <button type="button" class="mk-frame-btn is-active" data-frame="phone">390×844 폰 프레임</button>
+          <button type="button" class="mk-frame-btn" data-frame="full">전체 너비</button>
+        </div>
+        <div class="mobile-quick-demos">
+          <button type="button" class="mk-sim-btn" id="btn-mobile-reconnect">재접속 Flush 실행</button>
+          <button type="button" class="mk-sim-btn" id="btn-mobile-push">Web Push 미리보기</button>
+        </div>
+      </div>
+
+      <div class="phone-bezel" id="mobile-phone-bezel">
+        <div class="phone-statusbar">
+          <span>21:44</span>
+          <span class="phone-pwa-pill">Werkschaft PWA · ws-pair://v1</span>
+          <span>5G · 94%</span>
+        </div>
+        <div class="mobile-core-host" id="mobile-core-mount"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Shared Floating Overlays -->
+  <div class="rail-ctx-menu is-hidden" id="rail-ctx-menu" role="menu" aria-label="세션 원격 작업 메뉴"></div>
+  <div class="modal-backdrop is-hidden" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  <div class="push-host is-hidden" id="push-host" role="status" aria-live="polite"></div>
+  <div class="toast-host" id="toast-host" role="status" aria-live="polite"></div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

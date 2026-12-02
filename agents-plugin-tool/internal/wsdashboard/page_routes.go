@@ -185,10 +185,6 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveHarnessFont(w)
 		return
 	}
-	if data, ok := GuideAsset(rest); ok {
-		serveGuideAsset(w, data)
-		return
-	}
 	if rest == companionRigStudioAuthorModule || strings.HasPrefix(rest, "companion-rig-studio-author-") {
 		serveCompanionRigStudioAuthorModule(w, r, rest)
 		return
