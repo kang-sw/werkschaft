@@ -712,6 +712,33 @@ implied. Implementation and feasible verification are complete, while owner
 acceptance and the release gate remain outstanding; Windows AV readiness and
 speedup are deliberately not claimed.
 
+#### Edition (4d03b8a21) - 2026-12-03
+
+This clarification supersedes ambiguous wording in the frozen Result; no prior
+Result, plan, Decision, or Constraint bytes were edited.
+
+- The zero warm holder-state-wrapper count covers only connected spawn, input,
+  resize, status/list, replay, stop, and ack actions. It excludes reconnect,
+  explicit census, and scan; those are not zero-file-operation claims. The
+  supporting Linux observation recorded 22 holder-scope events for each
+  census/reconnect observation, with cold costs separate. These are
+  source-wrapper observations, not full syscall measurements.
+- The precise current launch coordinates are
+  `internal/wsholder/manager_launch.go:42,47` for `Launch`/`LaunchWith` and
+  `internal/wsholder/holder.go:129` for `StageScript`; this supersedes the
+  broader earlier source-coordinate shorthand.
+- The old-reader T0 row is source analysis, not execution of a historical
+  pre-PTY Go binary against mixed new PTY records. Actual generation acceptance
+  built two distinct version-stamped images of the current implementation;
+  actual tests exercised legacy-v1 server coexistence/reopen and unknown-record
+  byte preservation. The historical `5d59d31b4293` baseline ran in a separate
+  root before its workload, not as mixed-record old-reader proof. The earlier
+  phrase “old-reader/new-writer coexistence” is superseded by this scope.
+- Windows immediately escaped its own permissive Job, while a higher ancestor
+  Job still contained the service, so `restart_safe=false`. Only the nested
+  `globally-uncontained=true` assertion was skipped; deny-breakaway and the
+  remaining native Job/ConPTY checks ran as recorded.
+
 ## Implementation Checkpoint (086c36d42) - 2026-12-02
 
 This is an incomplete Phase 1 checkpoint, not a phase Result. Neither phase is
