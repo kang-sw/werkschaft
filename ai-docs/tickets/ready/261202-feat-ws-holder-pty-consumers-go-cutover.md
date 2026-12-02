@@ -323,6 +323,149 @@ Phase 1 is complete when:
 - native Windows ConPTY results are either recorded or listed as an
   unresolved gap carried into Phase 2's Windows row.
 
+### Result (88ca0bcc1) - 2026-12-02
+
+Completed the independent PTY runtime in `f0210745c`, native lifecycle and
+fixture corrections in `dabbde7ee`, and the fresh lite review correction in
+`88ca0bcc1`. This supersedes the incomplete checkpoint below for Phase 1.
+Phase 2 remains unimplemented and explicitly on HOLD while the lead lands
+`impl/develop/fix-holderhub-wsagent-hotswap-survival`; no production
+terminal/pi-login routing or Python launch retirement is claimed.
+
+#### What landed and review
+
+- Kind-parameterized ensure/serve/discovery/bootstrap keep Core wrapper APIs,
+  `core-v1-<hash>` identities and the Core directory unchanged. Independent
+  PTY records, owner/start locks and temporary records stay in
+  `holders-go/pty/`. CLI early dispatch supports `holder serve --kind=pty`
+  without starting a dashboard.
+- Linux/Darwin controlling PTYs and Windows ConPTY implement dimensions,
+  input/EOF, resize, output, retained exits and targeted tree cleanup. V1
+  hello Kind plus `pty_spawn`/`resize` capabilities gate client requests;
+  Core continues to reject PTY modes and consumer kinds.
+- Windows INT enters the bounded serialized child input queue. Blocking pipe
+  writes cannot hold the process lifecycle mutex. HPCON is detached under
+  that mutex and closed after unlocking; final output readers remain active.
+  Production service preparation clears inherited ignore-Ctrl+C after
+  detaching. The fixture workaround was removed, and an untouched
+  `PING.EXE` exits with `STATUS_CONTROL_C_EXIT` through the real service.
+- PTY output reads respect the per-child ring budget. Unacknowledged exits
+  apply admission backpressure instead of eviction, with the existing 24h
+  default UnconsumedGrace bound. Internal typed kind policy and platform
+  EOF/signal helpers centralize differences. The exported Generation
+  compatibility wrapper retains its no-argument Core call shape.
+- Real-service tests cover interactive concurrent terminal/pi-login children,
+  repeated resize, reconnect, ordered final output, EOF/launch failure,
+  malformed/auth/capability refusal, slow viewers, idle admission, retained
+  exits, descendant death and PTY-service failure while Core
+  lead/worker/exec children survive. Two distinct compiled executable
+  generations coexist and the older live child remains interactive.
+- Independent lite artifact:
+  `df2d39e3-01-findings.md`, reviewed
+  `5d59d31b4293..dabbde7ee`: zero Critical, one Important, zero Minor.
+  The Important Unix Dup/CloseOnExec race is fixed by atomic
+  `F_DUPFD_CLOEXEC` in `88ca0bcc1`. Four parallel workers run four
+  real PTY/exec cycles each, checking descriptor flags and identity-based
+  noninheritance, final output and cleanup. No re-review: allocated lite is
+  one pass. No review finding remains open.
+
+#### Verification
+
+The lead authorized native macOS, OrbStack Linux and ThinkPad execution in
+place of unavailable w5090 on 2026-12-02T11:39:51Z, superseding that host and
+no-local-heavy restriction for this run. Commands below run from
+`agents-plugin-tool/`, with `CI=1` and `WS_MCP_NAMESPACE` unset.
+The implementer read every full output; the orchestrator read the complete
+review artifact, final native Windows output, focused race/build/vet outputs
+and both handoffs, and inspected the correction diff and regression.
+
+| Command / environment | Outcome |
+|---|---|
+| macOS: `go test -race -count=1 -timeout 10m -v ./internal/wsholdergo` after review fix | PASS 87.822s, full non-short suite |
+| macOS: `go test -short -race -count=1 -timeout 8m -v ./cmd/ws-mcp -run '^TestHolder'` | PASS 8.401s |
+| OrbStack Linux amd64: same full runtime and focused CMD race commands | PASS 152.256s / 9.820s |
+| ThinkPad native Go 1.26.2 Windows amd64: `go test -count=1 -timeout 10m -v ./internal/wsholdergo` | PASS 14.808s |
+| ThinkPad native: `go vet ./internal/wsholdergo` after final native suite | PASS exit 0, no diagnostics |
+| ThinkPad native: `go test -short -count=1 -timeout 8m -v ./cmd/ws-mcp -run '^TestHolder'` | PASS 3.028s |
+| `GOOS=windows GOARCH=amd64 go vet ./...` | PASS exit 0, entire module |
+| `GOOS=<os> GOARCH=<arch> go build -o /tmp/ws-child-d-pty-cloexec-evidence/ws-mcp-<os>-<arch> ./cmd/ws-mcp` | PASS all six: darwin/linux/windows, arm64/amd64 |
+| `go test -short -count=1 ./internal/wstestutil -run '^TestTestwaitRatchet$'` | PASS 0.928s |
+| `git diff --check` | PASS, empty output |
+
+Linux runs used `docker run --rm --platform linux/amd64`,
+`devenv-pre-ci-linux:ubuntu2404-amd64`, read-only checkout at `/src`,
+read-only module cache at `/go/pkg/mod`, `GOMODCACHE=/go/pkg/mod`,
+`GOCACHE=/tmp/go-build`, `CI=1`, cwd `/src/agents-plugin-tool`.
+Both commands explicitly unset the namespace. Full logs, exact launcher
+argv/environment and executable verification scripts are retained under
+`/tmp/ws-child-d-pty-completion-evidence/` and
+`/tmp/ws-child-d-pty-cloexec-evidence/` (`handoff.md`, `commands.md`).
+The Unix-only review fix did not rerun unchanged native Windows code.
+Earlier failures and their diagnoses are preserved in the first evidence
+directory, rather than being presented as passes.
+
+Goroutines returned from 2 to 2 after twelve full PTY lifecycles on all three
+OSes. Thirteen native Windows lifecycle checks verified each captured owned
+process/Job/completion-port/pipe handle was invalid after cleanup, ownership
+fields cleared and the inheritable sentinel absent from children. Raw total
+handles were 663 to 663 in the final run; earlier type censuses distinguished
+Go runtime Thread/Event/timer growth from holder resources, so aggregate
+counts are diagnostic only. Descendant tests use separate readiness and
+root-release sockets; Windows fixture explicitly supplies SYSTEMROOT for
+Winsock initialization under its otherwise minimal requested environment.
+Actual descendant death and root-final output are asserted on each OS.
+
+#### Windows nested-Job evidence and accepted gap
+
+Native allow proves `IsProcessInJob(service, ownJob)=false`,
+global membership true and `restart_safe=false`. Native deny proves
+ownJob true, global true and `restart_safe=false`; real ConPTY launch/stop
+passes in both. The lead approved this exact boundary at
+2026-12-02T12:39:21Z. Only the nested
+`allow/globally-uncontained` assertion for `restart_safe=true` skips
+under the observed ancestor Job. An uncontained runner executes it normally;
+an outright failed breakaway launch handles ERROR_ACCESS_DENIED separately.
+No successful partial breakaway is mislabeled access denied.
+
+Microsoft's [nested Jobs documentation](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs)
+and [AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)
+explain escape stopping at a nonpermitting ancestor. Production Ctrl+C
+inheritance follows [SetConsoleCtrlHandler](https://learn.microsoft.com/en-us/windows/console/setconsolectrlhandler)
+and [process creation flags](https://learn.microsoft.com/en-us/windows/desktop/ProcThread/process-creation-flags).
+No globally-uncontained native execution is claimed. The abandoned isolated
+Scheduled Task attempt produced no completion artifact or observed
+LastTaskResult and was unregistered; no further attempts were made.
+
+#### T0 runtime namespace and operation evidence
+
+Source coordinates are relative to `agents-plugin-tool/internal/`.
+The full production-consumer compatibility matrix remains Phase 2 work.
+
+| Direction | Runtime evidence |
+|---|---|
+| Legacy-only reader/writer | `wsholder/holder.go:30` and `manager_scan.go:33` use `holders/` and descriptor.json. They do not enumerate or rewrite `holders-go/`; live legacy coexistence and reopen tests pass. |
+| B/C Go reader/writer | Baseline `5d59d31b4293:wsholdergo/discovery.go:201` scans the Core root and line 219 skips directories. It cannot parse, mark unsupported or erase PTY records in the new subdirectory. Core names/lock paths and frozen v1 bytes are unchanged. |
+| New runtime / reopen | `wsholdergo/discovery.go:166` selects the isolated kind directory, `:223` performs nonrecursive discovery and preserves unknown records, `:267` publishes only that generation. Ensure/attach reconnect the retained live generation without conversion; actual dual-binary/reopen and Core coexistence tests pass. |
+| Old endpoint / new PTY request | `wsholdergo/client.go:285` and `:357` require hello Kind plus capabilities before spawn/resize; `child.go:65` enforces service-specific child kinds. Core v1 golden frames, discovery and ensure regressions pass. |
+
+State remains bounded in memory; external per-generation discovery is
+storage type 5. No per-child files or helper processes were introduced.
+The scoped observer reports zero holder-state file wrappers and helper
+starts for warm spawn, input/output, resize, replay, reconnect, targeted
+stop/exit and ack. Cold service: 13 wrappers (including ACL, coordination
+and identity categories); cold manager: 8; retirement: 4. These exclude
+PTY device/library calls, executable loading, child I/O and AV observations.
+No Windows AV timing or speedup claim follows from these counts.
+
+omitted: actual globally-uncontained Windows restart_safe=true execution
+(accepted ancestor-Job gap), native Windows race and actual AV measurement.
+Phase 2 production routing, integrated consumer/controller/Core regressions,
+frozen Python full suite, final project lite/smoke checks and complete
+production compatibility/performance evidence remain on HOLD. Own Windows
+scratch `C:/Users/ki608/AppData/Local/Temp/ws-child-d-pty-completion` and
+local evidence are retained; final inventory found zero own processes,
+the exact own scheduled task absent, and own --rm containers absent.
+
 ### Phase 2: Production PTY cutover and permanent legacy drain boundary
 
 Depends on Phase 1. Extend the existing holderhub/daemon wiring with a PTY
