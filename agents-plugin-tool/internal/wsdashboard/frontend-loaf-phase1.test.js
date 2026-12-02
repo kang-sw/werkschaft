@@ -469,3 +469,56 @@ test("mermaid processed pre bypasses admission/spinner across reset, preserves m
   assert.equal(drawn.innerHTML,"<svg>drawn</svg>","processed pre SVG must not be replaced by spinner");
   assert.equal(drawn.hasAttribute("data-loading"),false);
 });
+
+test("mermaid async watch completion followed by session reset calls unwatch once and failed script load resets mermaidLoading",()=>{
+  const w=scheduler(),c=w.c;
+  const scripts=[];
+  let unwatchCalls=0,onChangeCb=null;
+  function makePre(svgText){
+    const attrs=new Map();
+    return {
+      isConnected:true,matches:()=>true,style:{},innerHTML:svgText,textContent:svgText,
+      hasAttribute:k=>attrs.has(k),getAttribute:k=>attrs.get(k)??null,
+      setAttribute:(k,v)=>attrs.set(k,String(v)),removeAttribute:k=>attrs.delete(k),
+      replaceChildren(node){this.innerHTML=node&&node.className?`<span class="${node.className}"></span>`:"";}
+    };
+  }
+  c.wbMermaidFile="/mermaid.js";
+  c.wbMermaid=()=>{};
+  c.doc.createElement=tag=>{
+    if(tag==="script"){return {tag,src:"",onload:null,onerror:null,remove(){}};}
+    return {className:"",setAttribute(){}};
+  };
+  c.doc.head={appendChild(s){scripts.push(s);}};
+  c.IntersectionObserver=function(){};
+  c.q=()=>[];
+  c.wbHistory={watch(_node,o){onChangeCb=o.onChange;return {unwatch(){unwatchCalls++;}};}};
+  const nav=source("dashboard-conv-navigation.js");
+  vm.runInContext("(function(){\n"+nav.slice(nav.indexOf("  var mermaidLoading"),nav.indexOf("  // --- closed topics"))+"\nwindow.__testMermaid=mermaid;\n})();",c);
+
+  const pre=makePre("graph TD; A-->B");
+  c.__testMermaid(pre);
+  w.frame();w.frame();w.slice();
+  assert.equal(typeof onChangeCb,"function","watch registered onChange");
+  assert.equal(unwatchCalls,0,"not unwatched before async completion");
+
+  onChangeCb({visible:true,rect:{height:64}});
+  assert.equal(unwatchCalls,1,"async completion unwatches once");
+
+  // Failed script load resets mermaidLoading so a later draw retries.
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,1,"script load started");
+  scripts[0].onerror();
+
+  // Session reset after async completion must not call unwatch a second time.
+  w.reset();
+  assert.equal(unwatchCalls,1,"session reset after async completion must not call unwatch again");
+
+  // Retry after failed script load appends a new script.
+  const retryPre=makePre("graph TD; C-->D");
+  c.__testMermaid(retryPre);
+  w.frame();w.frame();w.slice();
+  onChangeCb({visible:true,rect:{height:48}});
+  w.frame();w.frame();w.slice();
+  assert.equal(scripts.length,2,"failed script load resets mermaidLoading so retry appends script");
+});

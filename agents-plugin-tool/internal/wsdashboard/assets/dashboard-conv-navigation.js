@@ -592,11 +592,22 @@
           if (!pre.isConnected || pre.hasAttribute("data-processed")) return;
           var watch = window.wbHistory && window.wbHistory.watch;
           if (!watch || !window.IntersectionObserver) { mermaidDraw(pre); return; }
-          var handle, unwatched = false;
+          var handle, unwatched = false, disposeWatch = null;
+          function unwatch() {
+            if (!handle) return;
+            var h = handle;
+            handle = null;
+            h.unwatch();
+          }
           handle = watch(pre, { margin: "800px", onChange: function (report) {
             if (unwatched || !current() || !report.visible) return;
             unwatched = true;
-            if (handle) handle.unwatch();
+            if (disposeWatch) {
+              if (typeof sessionUnscope === "function") sessionUnscope(disposeWatch);
+              disposeWatch();
+            } else {
+              unwatch();
+            }
             if (pre.hasAttribute("data-processed")) return;
             if (!pre.hasAttribute("data-wb-src")) pre.setAttribute("data-wb-src", pre.textContent);
             if (!pre.hasAttribute("data-loading")) {
@@ -608,8 +619,8 @@
             }
             sessionAfterPaint(function () { mermaidDraw(pre); });
           } });
-          if (unwatched && handle) handle.unwatch();
-          else if (handle) sessionScoped(function () { handle.unwatch(); });
+          if (unwatched) unwatch();
+          else if (handle) disposeWatch = sessionScoped(unwatch);
         });
       });
     });
