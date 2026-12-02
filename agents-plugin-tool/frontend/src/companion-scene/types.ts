@@ -30,6 +30,9 @@ export interface SceneInstance {
   anchor: Object3D;
   dock: { dist: number; height: number; fov: number };
   far: number;
+  // Reference aspect of the authored framing. When set and the pane is narrower,
+  // the camera uses a bottom-anchored shift-lens projection instead of widening fov.
+  shiftRefAspect?: number;
   tod?: TodPresets;
   hazeBase?: number;
   sky?: ReturnType<typeof import("./sky.ts").createSky>;

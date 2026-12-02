@@ -115,6 +115,7 @@ test("Colosseum disposal frees all prototype, sky, console and instance allocati
   const f = fixture(t);
   const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "high" });
   assert.deepEqual(scene.dock, { dist: 1.7, height: 1.38, fov: 26 });
+  assert.equal(scene.shiftRefAspect, 0.75);
   assert.equal(scene.anchor.parent?.name, "cabin");
   assert.equal(scene.anchor.parent?.position.y, 15);
   assert.equal(scene.interiorLight?.parent, scene.anchor.parent);

@@ -386,6 +386,26 @@ test("3D mode set before bind applies at bind", async t => {
   assert.deepEqual(f.observers.map(o => o.root),[f.panel]);
 });
 
+test("a scene declaring shiftRefAspect shifts the frustum and the next scene restores symmetry", async t => {
+  const f=fixture(t,{mode:"menu-full",panel:true}); await flush();
+  let seen: Frame["camera"] | undefined;
+  f.setCreate((ctx,id) => {
+    const s=f.makeScene(ctx,id); if (id==="moraine") s.shiftRefAspect=1.0;
+    s.beforeRender=frame => { seen=frame.camera; }; return Promise.resolve(s);
+  });
+  f.handle.setPreset("moraine"); await flush();
+  f.panel.getBoundingClientRect=f.bay.getBoundingClientRect=() => ({width:280,height:898,top:0,bottom:898,left:0});
+  f.handle.refresh(true);
+  assert.equal(seen!.fov,26,"shift lens keeps the base fov");
+  assert.notEqual(seen!.projectionMatrix.elements[9],0);
+  assert.notEqual(seen!.projectionMatrixInverse.elements[13],0);
+  f.handle.setPreset("colosseum"); await flush();
+  f.handle.refresh(true);
+  assert.equal(seen!.projectionMatrix.elements[9],0);
+  assert.equal(seen!.projectionMatrixInverse.elements[13],0);
+  assert.ok(seen!.fov>26,"scene without shiftRefAspect falls back to the portrait fov");
+});
+
 test("tall pinned panels widen the vertical fov to hold the portrait horizontal field", async t => {
   for (const aspect of [PORTRAIT_ASPECT,0.86,1.25,2]) assert.equal(portraitFov(26,aspect),26);
   for (const aspect of [0,NaN,-1]) assert.equal(portraitFov(26,aspect),26);
