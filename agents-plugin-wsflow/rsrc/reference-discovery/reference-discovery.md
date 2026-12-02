@@ -1,4 +1,5 @@
 ---
+description: Find relevant references and report evidence for the requested topic.
 kind: render
 delegates: false
 role: delegate

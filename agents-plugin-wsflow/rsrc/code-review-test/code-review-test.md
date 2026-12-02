@@ -1,4 +1,5 @@
 ---
+description: Review test coverage, assertions, fixtures, and regression protection.
 kind: render
 delegates: true
 role: reviewer

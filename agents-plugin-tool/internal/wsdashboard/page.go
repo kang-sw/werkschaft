@@ -131,6 +131,8 @@ type PageContent struct {
 	// epoch milliseconds (wswhiteboard.State.ReaskTimes); the page's sent
 	// marks drop answers sent before it. Nil when no item was re-asked.
 	Reasked map[int]int64
+	// BoardItemStates is projected from the loaded board, including capped history.
+	BoardItemStates map[string]BoardItemState
 	// BoardTargets maps item/entry/panel anchors to topics from loaded state.
 	BoardTargets  map[string]string             `json:"-"`
 	References    wswhiteboard.ReferenceLookup  `json:"-"`

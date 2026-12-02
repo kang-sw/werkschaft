@@ -1,4 +1,5 @@
 ---
+description: Coordinate implementation, review, and verification across remaining ticket phases.
 kind: render
 delegates: true
 role: worker

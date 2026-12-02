@@ -34,7 +34,7 @@
 }
 .feat-chapters {
   display:flex; flex-direction:column; gap:16px;
-  padding:4vh 0 8vh;
+  padding:4vh 0 max(8vh, var(--feat-tail, 8vh));
 }
 .feat-chap {
   position:relative; width:100%; text-align:left;

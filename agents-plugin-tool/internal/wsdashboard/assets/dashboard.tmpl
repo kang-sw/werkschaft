@@ -34,6 +34,7 @@
 {{end}}<div id="bcol" class="bcol">{{region . "board"}}</div>
 </main></div></div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
+<script type="application/json" id="wb-item-states">{{.BoardItemStates}}</script>
 {{if .Frame}}<script src="/s/{{.Assets.TextFileFile}}"></script>{{else}}<script>{{.Assets.TextFileScript}}</script>{{end}}
 {{if .Frame}}<script src="/s/{{index .Assets.FrameI18nFiles lang}}"></script>
 <script src="/s/{{.Assets.FrameScriptFile}}"></script>{{if .Terminal}}
@@ -67,6 +68,7 @@ window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
+{{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
 </body></html>
 {{end}}

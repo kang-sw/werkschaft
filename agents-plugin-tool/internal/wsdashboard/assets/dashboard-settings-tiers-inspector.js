@@ -120,6 +120,8 @@
     if (node.size) head.append(el("span", "sz", M.sh(node.size)));
     head.append(el("span", "sp"), close);
     box.append(head);
+    const description = G.roleDescription(node);
+    if (description) box.append(el("p", "playbook-description", description));
     const body = el("div", "insp-body");
     if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
     body.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));

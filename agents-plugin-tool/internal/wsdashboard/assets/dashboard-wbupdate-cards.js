@@ -116,6 +116,7 @@
         return;
       }
       q(".wbupdate-items", rootEl).forEach(hydrateWbUpdateGroup);
+      q("template[data-history-gap]", rootEl).forEach(function (tpl) { hydrateWbUpdateItems(tpl.content); });
     } finally {
       if (qApi && qApi.endPass) qApi.endPass();
     }
@@ -156,6 +157,8 @@
         if (!pid) continue;
         var ppad = pid.length < 2 ? "0" + pid : pid;
         var ph = hints && (hints[pid] || hints[ppad] || hints[ids[pi]]);
+        var known = typeof wbUpdateItemStates !== "undefined" && wbUpdateItemStates && wbUpdateItemStates[pid];
+        if (known && known.state === "settled") continue;
         if (!ph || !ph.skipVirtual) { needPass = true; break; }
       }
     }
@@ -175,7 +178,10 @@
         var pad = id.length < 2 ? "0" + id : id;
         var sel = '.wbupdate-item-id[data-wb-item-id="' + id + '"], .wbupdate-item-id[data-wb-jump="item-' + id + '"]';
         if (pad !== id) sel += ', .wbupdate-item-id[data-wb-jump="item-' + pad + '"]';
-        var targets = q(sel, box);
+        var targets = Array.prototype.slice.call(q(sel, box));
+        q("template[data-history-gap]", box).forEach(function (tpl) {
+          targets = targets.concat(Array.prototype.slice.call(q(sel, tpl.content)));
+        });
         if (!targets.length) continue;
         var hint = hints && (hints[id] || hints[pad]);
         var meta = (!hint || !hint.fallbackMeta) ? (typeof wbUpdateChipMeta === "function" ? wbUpdateChipMeta(targets[0]) : null) : hint.fallbackMeta;
@@ -236,7 +242,9 @@
     }
     if (wbUpdateQueued) return;
     wbUpdateQueued = true;
+    var epoch = wbUpdateEpoch;
     Promise.resolve().then(function () {
+      if (epoch !== wbUpdateEpoch) return;
       wbUpdateQueued = false;
       var all = wbUpdatePendingAll, ids = wbUpdatePendingIds, hints = wbUpdatePendingHints;
       wbUpdatePendingAll = false;
@@ -267,7 +275,7 @@
           var host = m.target.closest ? m.target.closest(".card[data-id], .arow[data-id], .ckrow[data-id]") : null;
           if (host) {
             var hid = wbUpdateNormID(host.getAttribute("data-id"));
-            if (hid) wbUpdateQueueSync(hid, { openEl: host, skipVirtual: true });
+            if (hid) wbUpdateQueueSync(hid);
             continue;
           }
           var aid = wbUpdateNodeItemID(m.target);
@@ -278,7 +286,7 @@
           var chost = m.target.closest ? m.target.closest(".card[data-id], .arow[data-id], .ckrow[data-id]") : null;
           if (chost) {
             var cid = wbUpdateNormID(chost.getAttribute("data-id"));
-            if (cid) wbUpdateQueueSync(cid, { openEl: chost, skipVirtual: true });
+            if (cid) wbUpdateQueueSync(cid);
             continue;
           }
           var tid = wbUpdateNodeItemID(m.target);
@@ -317,14 +325,14 @@
         var acks = boardQ(".arow[data-id]");
         for (var i = 0; i < acks.length; i++) {
           var aid = wbUpdateNormID(acks[i].getAttribute("data-id"));
-          if (aid) wbUpdateQueueSync(aid, { openEl: acks[i], skipVirtual: true });
+          if (aid) wbUpdateQueueSync(aid);
         }
         return;
       }
       var host = t.closest ? t.closest(".card[data-id], .arow[data-id], .ckrow[data-id]") : null;
       if (host) {
         var hid = wbUpdateNormID(host.getAttribute("data-id"));
-        if (hid) wbUpdateQueueSync(hid, { openEl: host, skipVirtual: true });
+        if (hid) wbUpdateQueueSync(hid);
         return;
       }
       var id = wbUpdateNodeItemID(t);
@@ -333,6 +341,13 @@
   });
 
   function initWbUpdateCards() {
+    var initial = doc.getElementById("wb-item-states");
+    if (initial && !wbUpdateItemStates) {
+      try {
+        var states = JSON.parse(initial.textContent || "{}");
+        if (states) wbUpdateApplyItemStates({ reset: true, items: states });
+      } catch (e) {}
+    }
     watchWbUpdateBoard();
     hydrateWbUpdateItems(entriesBox() || doc);
   }

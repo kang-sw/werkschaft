@@ -1,4 +1,5 @@
 ---
+description: Review how changes fit project conventions, architecture, and existing patterns.
 kind: render
 delegates: true
 role: reviewer

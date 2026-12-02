@@ -166,7 +166,7 @@ func assertExploreWorkerContract(t *testing.T, body string) {
 		"You are a read-only exploration worker",
 		"Stop immediately if the task requests a mutation",
 		"Use final output as the sole report",
-		"Do not call `mailbox.send`",
+		"report and finish without waiting for a reply.",
 		"checkout-relative `path:line`",
 		"## Answer\n## Evidence\n## Assumptions / Gaps\n## Omitted / Deferred\n## Follow-ups",
 	)

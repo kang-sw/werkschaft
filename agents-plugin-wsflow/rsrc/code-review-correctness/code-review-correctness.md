@@ -1,4 +1,5 @@
 ---
+description: Review logic, error handling, concurrency, and edge cases for correctness.
 kind: render
 delegates: true
 role: reviewer

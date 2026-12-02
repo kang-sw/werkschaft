@@ -455,3 +455,30 @@ func TestDashboardTierRoutingViewHidesRetiredPiButKeepsStoredPi(t *testing.T) {
 		t.Fatalf("stored pi bundle = %+v, want preserved harness pi", view.Bundles)
 	}
 }
+
+func TestDashboardTierRoutingDescriptions(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingView(rsrc, opts, nil, "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range view.Nodes {
+		if node.Kind == wsconfig.TierNodeRole && strings.TrimSpace(node.Description) == "" {
+			t.Errorf("role %s has no description", node.Name)
+		}
+		if node.Kind != wsconfig.TierNodeRole && node.Description != "" {
+			t.Errorf("non-role %s has description", node.Name)
+		}
+	}
+	encoded, err := json.Marshal(tierViewNode(t, view, "ticket-worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields["description"]) == 0 {
+		t.Fatalf("description missing from JSON: %s", encoded)
+	}
+}

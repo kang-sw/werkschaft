@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -262,6 +263,10 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	body, err = s.applyLegacyLeadTicketAutoAck(callerKey, name, body)
 	if err != nil {
 		return "", "", err
+	}
+
+	if !selfExecuted && !pb.Meta.Mailbox {
+		body = wsagent.PlaybookNoMailboxMarker + "\n" + body
 	}
 
 	// A daemon-agent caller is recommended the playbook's role tier, which

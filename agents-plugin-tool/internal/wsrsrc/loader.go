@@ -307,11 +307,15 @@ func loadAndVerify(root fs.FS, relPath string, manifest Manifest) ([]byte, error
 // metaFromFrontmatter converts a raw frontmatter map to a PlaybookMeta.
 func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 	if fm == nil {
-		return PlaybookMeta{Extra: map[string]any{}}
+		return PlaybookMeta{Mailbox: true, Extra: map[string]any{}}
 	}
-	meta := PlaybookMeta{Extra: map[string]any{}}
+	meta := PlaybookMeta{Mailbox: true, Extra: map[string]any{}}
 	for k, v := range fm {
 		switch k {
+		case "description":
+			if s, ok := v.(string); ok {
+				meta.Description = strings.TrimSpace(s)
+			}
 		case "kind":
 			if s, ok := v.(string); ok {
 				meta.Kind = s
@@ -319,6 +323,10 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 		case "delegates":
 			if s, ok := v.(string); ok {
 				meta.Delegates = s == "true"
+			}
+		case "mailbox":
+			if s, ok := v.(string); ok {
+				meta.Mailbox = s != "false"
 			}
 		case "role":
 			if s, ok := v.(string); ok {

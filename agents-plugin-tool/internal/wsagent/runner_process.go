@@ -233,6 +233,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			}
 			c.systemPrompt = string(raw)
 		}
+		def = playbookProfile(def, c.systemPrompt)
 		var err error
 		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec))
 		if err != nil {

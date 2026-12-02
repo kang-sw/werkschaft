@@ -206,3 +206,10 @@
 .tr-card .bm-preview-cell .bm-cell-txt { max-width: 100%; }
 .tr-card .bm-preview-cell .is-sink { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .tr-card .insp[data-tier-inspector="bundle"], .tr-card .insp[data-tier-inspector="newbundle"] { width: min(460px, calc(100vw - 16px)); }
+
+/* Playbook help stays outside the pointer path used by routing ports. */
+.tr-card .playbook-tip { position: fixed; z-index: var(--z-popovers, 60); width: 320px; max-width: calc(100vw - 32px); padding: 12px 14px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+.tr-card .playbook-tip[hidden] { display: none; }
+.tr-card .playbook-tip-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.tr-card .playbook-tip-description { margin: 7px 0 0; color: var(--wb-muted-fg); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tr-card .playbook-description { margin: 0; padding: 12px 14px; background: var(--wb-muted); color: var(--wb-fg); font-size: 12px; line-height: 1.6; }

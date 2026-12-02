@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// Compare computed browser styles with the approved specimen, rather than
-// pinning a regex that would miss inheritance, specificity or theme mistakes.
+// Numeric pills retain the approved tonal specimen. Topics and long paired
+// labels now follow Option B inline wrapping, checked separately below.
 func TestWrefTonalAppearanceBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium appearance acceptance")
@@ -39,17 +39,17 @@ func TestWrefTonalAppearanceBrowser(t *testing.T) {
 	defer cancel()
 	script := `const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);const {pathToFileURL}=require('node:url');const path=require('node:path');const assert=require('node:assert/strict');
  (async()=>{const browser=await chromium.launch({headless:true});try{const page=await browser.newPage({viewport:{width:620,height:560}});
- async function snapshot(name,theme){await page.mouse.move(600,500);await page.goto(pathToFileURL(path.join(process.argv[1],name+'.html')).href);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(180);return await page.locator('main > p:first-child .wbref').evaluateAll(nodes=>nodes.map(n=>{const c=getComputedStyle(n),i=getComputedStyle(n.querySelector('svg'));return {background:c.backgroundColor,color:c.color,border:c.borderWidth,radius:c.borderRadius,padding:c.padding,font:c.fontFamily,weight:c.fontWeight,height:c.height,gap:c.gap,icon:[i.width,i.height,i.strokeWidth]}}));}
+ async function snapshot(name,theme){await page.mouse.move(600,500);await page.goto(pathToFileURL(path.join(process.argv[1],name+'.html')).href);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(180);return await page.locator('main > p:first-child .wbref:not([data-kind="topic"]):not(.is-inline)').evaluateAll(nodes=>nodes.map(n=>{const c=getComputedStyle(n),i=getComputedStyle(n.querySelector('svg'));return {background:c.backgroundColor,color:c.color,border:c.borderWidth,radius:c.borderRadius,padding:c.padding,font:c.fontFamily,weight:c.fontWeight,height:c.height,gap:c.gap,icon:[i.width,i.height,i.strokeWidth]}}));}
  for(const theme of ['dark','light']){const expected=await snapshot('reference',theme);const actual=await snapshot('actual',theme);assert.deepEqual(actual,expected,theme+' tonal parity');
  const wrapping=await page.locator('main > p:last-child .wbref').evaluateAll(nodes=>new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().top))).size);assert.ok(wrapping>1,'chips wrap onto multiple rows');
- const clipped=await page.locator('main > p:first-child .is-paired .wbref-lbl').evaluate(n=>({clipped:n.scrollWidth>n.clientWidth,overflow:getComputedStyle(n).textOverflow}));assert.deepEqual(clipped,{clipped:true,overflow:'ellipsis'});
+ const flowing=await page.locator('main > p:last-child .is-inline').evaluate(n=>{const s=getComputedStyle(n),r=document.createRange();r.selectNodeContents(n.querySelector('.wbref-lbl'));return {display:s.display,clone:s.boxDecorationBreak,lines:r.getClientRects().length}});assert.equal(flowing.display,'inline');assert.equal(flowing.clone,'clone');assert.ok(flowing.lines>1,'long paired label wraps');
  // Inline code may span lines: its union box includes unpainted space.
- const adjacency=await page.locator('main > p:first-child').evaluate(n=>{const rect=r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom});const chips=[...n.querySelectorAll('.wbref')].map(x=>rect(x.getBoundingClientRect())),code=[...n.querySelector('code').getClientRects()].map(rect);const overlaps=[];code.forEach((c,i)=>chips.forEach((a,j)=>{if(c.left<a.right&&a.left<c.right&&c.top<a.bottom&&a.top<c.bottom)overlaps.push([i,j])}));return {chips,code,overlaps}});console.log(theme+' adjacency '+JSON.stringify(adjacency));assert.deepEqual(adjacency.overlaps,[],'each code fragment stays clear of every chip');
+ const adjacency=await page.locator('main > p:first-child').evaluate(n=>{const rect=r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom});const chips=[...n.querySelectorAll('.wbref')].flatMap(x=>[...x.getClientRects()].map(rect)),code=[...n.querySelector('code').getClientRects()].map(rect);const overlaps=[];code.forEach((c,i)=>chips.forEach((a,j)=>{if(c.left<a.right&&a.left<c.right&&c.top<a.bottom&&a.top<c.bottom)overlaps.push([i,j])}));return {chips,code,overlaps}});console.log(theme+' adjacency '+JSON.stringify(adjacency));assert.deepEqual(adjacency.overlaps,[],'each code fragment stays clear of every chip');
  const first=page.locator('main > p:first-child a.wbref').first();await first.focus();assert.equal(await first.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');await page.mouse.move(600,500);await first.hover();await page.waitForTimeout(180);assert.notEqual(await first.evaluate(n=>getComputedStyle(n).transform),'none');
  const missing=page.locator('main > p:first-child [data-missing]').first();assert.equal(await missing.getAttribute('href'),null);assert.equal(await missing.getAttribute('tabindex'),null);assert.equal(await missing.evaluate(n=>getComputedStyle(n).cursor),'default');
  const cbar=await page.locator('.cbar .wbref').first().evaluate(n=>({background:getComputedStyle(n).backgroundColor,color:getComputedStyle(n).color,shadow:getComputedStyle(n).boxShadow}));
  await snapshot('reference',theme);assert.deepEqual(cbar,await page.locator('.cbar .wbref').first().evaluate(n=>({background:getComputedStyle(n).backgroundColor,color:getComputedStyle(n).color,shadow:getComputedStyle(n).boxShadow})),theme+' policy contrast');
- console.log(theme+': q/p/topic/e, paired Unicode/long label, missing, focus, hover, wrapped prose, code adjacency and cbar parity PASS');
+ console.log(theme+': numeric pill parity; topic/long paired inline wrap; missing, focus, hover, code adjacency and cbar parity PASS');
  } }finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});`
 	cmd := exec.CommandContext(ctx, "node", "-e", script, dir)
 	out, err := cmd.CombinedOutput()

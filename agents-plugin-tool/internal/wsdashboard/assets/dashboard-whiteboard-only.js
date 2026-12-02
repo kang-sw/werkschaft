@@ -1,6 +1,6 @@
 // Whiteboard-only mode: a per-session composer toggle. While ON, a send
 // carries whiteboard_first (the daemon adds a model-only directive) and the
-// lead's replies fold into their turn's drawer except the completed tail reply.
+// lead's replies fold into their turn's drawer except the tail and the last completed reply before each user turn.
 // Hidden reply nodes stay in place for the entries merge's one-node-per-entry
 // contract; clones fill the drawers. The toggle exists only on a session with an
 // <ws-ambient> (the page renders #wbonly then); without the button the mode
@@ -132,6 +132,16 @@
       turns.forEach(function (turn) {
         if (!turn.matches(".d-turn-live")) turn.getAttribute("data-replies").split(" ").forEach(function (key) { completedReplies[key] = true; });
       });
+      // Ownership, rather than rendered visibility, keeps exemptions stable
+      // across folding ticks without adding computed-style probes.
+      var beforeUsers = new Set(), preceding = null;
+      Array.prototype.forEach.call(box.children, function (row) {
+        if (row.matches(".msg.user")) {
+          if (preceding) beforeUsers.add(preceding);
+        } else if (replies[row.getAttribute("data-entry")] === row &&
+            completedReplies[row.getAttribute("data-entry")] &&
+            !row.matches(".exec-notice, .streaming")) preceding = row;
+      });
       var desiredFolded = typeof Set === "function" ? new Set() : null;
       var desiredShown = typeof Set === "function" ? new Set() : null;
       turns.forEach(function (turn) {
@@ -157,6 +167,7 @@
         var ownClose = closings[turn.getAttribute("data-turn-key")];
         if (!turn.matches(".d-turn-live") && !liveResult && last &&
             (tail === last || ((tail === ownHost || tail === ownClose) && beforeTail === last))) sources.pop();
+        sources = sources.filter(function (reply) { return !beforeUsers.has(reply); });
         if (!sources.length) {
           if (prev && prev.clones) prev.clones.forEach(function (n) { n.remove(); });
           else if (drawer.querySelectorAll) drawer.querySelectorAll("[data-wb-clone]").forEach(function (n) { n.remove(); });

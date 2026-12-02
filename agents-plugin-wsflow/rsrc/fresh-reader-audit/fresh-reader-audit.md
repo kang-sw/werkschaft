@@ -1,4 +1,5 @@
 ---
+description: Review a document independently for clarity and a complete reader experience.
 kind: render
 delegates: true
 role: auditor

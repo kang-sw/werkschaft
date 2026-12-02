@@ -70,6 +70,7 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 	page.Seq = record.Whiteboard.Seq
 	page.BoardIncarnation = record.Whiteboard.LoadedAt
 	page.Reasked = record.Whiteboard.ReaskTimes()
+	page.BoardItemStates = wsdashboard.BoardItemStates(record.Whiteboard)
 	page.BoardTargets = wsdashboard.BoardNavigationTargets(record.Whiteboard)
 	page.References = wswhiteboard.NewReferenceLookup(record.Whiteboard)
 	page.SystemEntries = map[string]wswhiteboard.Entry{}

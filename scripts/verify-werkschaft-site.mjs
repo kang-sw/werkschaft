@@ -41,6 +41,55 @@ let browser;
 const results = [];
 try {
   browser = await chromium.launch({ headless: true });
+  // Check the real sticky release boundary, not just which tab remains active
+  // after its preview has already started leaving the viewport.
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 700 }, { width: 390, height: 844 }]) {
+    for (const lang of ['en', 'ko']) {
+      for (const reducedMotion of ['reduce', 'no-preference']) {
+        const name = `storyboard-${viewport.width}-${lang}-${reducedMotion}`;
+        const context = await browser.newContext({ viewport, locale: lang, reducedMotion });
+        const page = await context.newPage();
+        await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
+        await page.locator(`[data-lang="${lang}"]`).click();
+        if (viewport.width >= 900) {
+          const geometry = await page.evaluate(() => {
+            const chapters = [...document.querySelectorAll('.feat-chap')].map((c) => {
+              const r = c.getBoundingClientRect();
+              return r.top + scrollY + r.height / 2;
+            });
+            const deck = document.querySelector('.feat-deck').getBoundingClientRect();
+            const stage = document.querySelector('.feat-stage-wrap');
+            const top = parseFloat(getComputedStyle(stage).top);
+            return { chapters, top, release: deck.bottom + scrollY - stage.offsetHeight - top, focal: innerHeight * 0.44 };
+          });
+          const mids = geometry.chapters;
+          const start = (mids[3] + mids[4]) / 2 - geometry.focal;
+          const siblingDwell = (mids[4] - mids[2]) / 2;
+          const dwell = geometry.release - start;
+          assert.ok(dwell >= siblingDwell * 0.95, `${name}: final sticky dwell ${dwell} vs sibling ${siblingDwell}`);
+          // Sample both ends of the final reading interval using actual scroll
+          // events and animation frames, including normal-motion choreography.
+          for (const fraction of [0.05, 0.95]) {
+            await page.evaluate(async (y) => {
+              scrollTo({ top: y, behavior: 'instant' });
+              await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            }, start + siblingDwell * fraction);
+            assert.equal(await page.locator('.feat-chap[aria-current="step"]').getAttribute('data-title-key'), 'feat.5.t', name);
+            const top = await page.locator('.feat-stage-wrap').evaluate((el) => el.getBoundingClientRect().top);
+            assert.ok(Math.abs(top - geometry.top) <= 1, `${name}: preview unstuck at ${fraction}`);
+          }
+        } else {
+          assert.equal(await page.locator('.feat-stage-wrap').evaluate((el) => getComputedStyle(el).position), 'static', name);
+          await page.locator('.feat-chap').nth(4).click();
+          assert.equal(await page.locator('.feat-chap').nth(4).getAttribute('aria-current'), 'step', name);
+          assert.equal(await page.locator('.feat-panel.is-active').count(), 1, name);
+          assert.equal(await page.locator('.feat-panel.is-active #fp-vrm-fig').count(), 1, name);
+        }
+        console.log(`PASS ${name}: balanced final sticky dwell / mobile selection`);
+        await context.close();
+      }
+    }
+  }
   for (const [scenario, data] of [['actual', current], ['complete-fixture', fixture]]) {
     for (const [size, viewport] of [['desktop', { width: 1440, height: 1000 }], ['mobile', { width: 390, height: 844 }]]) {
       for (const lang of ['en', 'ko']) {
