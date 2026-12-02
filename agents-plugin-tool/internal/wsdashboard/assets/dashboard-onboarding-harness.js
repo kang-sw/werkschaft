@@ -73,7 +73,7 @@
     var st = {
       disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null,
       raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: "",
-      tierOpen: null, tierHarness: "", tierDrafts: {}
+      tierOpen: null, tierHarness: "", tierCtrl: null
     };
     if (st.raw) st.data = aggregate(st.raw.choices, st.raw.status);
     var root = el("div", "wob-step wob-harness");
@@ -338,6 +338,10 @@
         return;
       }
       if (!st.data.choicesOk) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
+      if (st.tierCtrl && typeof st.tierCtrl.dispose === "function") {
+        st.tierCtrl.dispose();
+        st.tierCtrl = null;
+      }
       initTierSelection();
       var cards = el("div", "wob-cards");
       st.data.harnesses.forEach(function (h) { cards.appendChild(card(h)); });
@@ -345,14 +349,13 @@
       if (NS.tiers && st.tierOpen) {
         var tierSlot = el("div", "wob-tiers-slot");
         root.appendChild(tierSlot);
-        NS.tiers.mount(ctx, tierSlot, {
+        st.tierCtrl = NS.tiers.mount(ctx, tierSlot, {
           harness: st.tierHarness,
           harnesses: st.data.harnesses,
           choices: st.raw && st.raw.choices,
-          drafts: st.tierDrafts,
           onSelect: function (id) { st.tierHarness = id; syncTierCards(); },
           onClose: function () { st.tierOpen = false; render(); },
-          onMutated: function () { syncTierCards(); }
+          onMutated: function () { if (!st.disposed) syncTierCards(); }
         });
       }
       root.appendChild(piRow(st.data.pi));
@@ -376,6 +379,7 @@
       dispose: function () {
         st.disposed = true;
         stopPoll();
+        if (st.tierCtrl && typeof st.tierCtrl.dispose === "function") { st.tierCtrl.dispose(); st.tierCtrl = null; }
         if (st.off) { st.off(); st.off = null; }
         root.remove();
       },

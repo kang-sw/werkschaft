@@ -196,7 +196,15 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
       .filter(el => !el.closest('.wob-sr') && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
       .map(el => el.className));
     assert.deepEqual(tierOverflow, [], 'Harnesses + Option A tier drawer never overflows horizontally');
-    await home.locator('[data-onboarding-tiers-settings]').evaluate(el => !!el);
+    const settingsBtn = home.locator('[data-onboarding-tiers-settings]');
+    assert.equal(await settingsBtn.isVisible(), true, 'All agent settings link is visible');
+    await settingsBtn.click();
+    await page.locator('#workflow-settings[open] iframe').waitFor();
+    const settingsSrc = await page.locator('#workflow-settings iframe').getAttribute('src');
+    assert.match(settingsSrc || '', /\/settings\?section=agents\b/, 'All agent settings opens /settings?section=agents');
+    await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
+    await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
+    await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
     await shot(page, 'v2-step1-harness-dark-1440.png', home);
     await page.emulateMedia({ colorScheme: 'light' });
     await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);

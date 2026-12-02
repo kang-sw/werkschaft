@@ -281,3 +281,108 @@ test("save error preserves draft and surfaces status; read-only rows lock inputs
   assert.equal(q(p, "[data-onboarding-tier-model=large]").value, "sonnet", "failed save keeps edited draft");
   assert.equal(q(p, "[data-onboarding-tier-save]").disabled, false);
 });
+
+test("busy lock persists across Close/Reopen during delayed save and preserves newer draft revisions", async () => {
+  let resolveSet = null;
+  let setCalls = 0;
+  const p = openHarnessPage();
+  // Override fetch only for delayed POST /api/config/set so the promise can be held open cleanly.
+  const origFetch = p.win.fetch;
+  p.win.fetch = (url, opts) => {
+    if (opts && opts.method === "POST" && url === "/api/config/set") {
+      setCalls++;
+      p.log.push({ url, method: "POST", opts, body: JSON.parse(opts.body) });
+      return new Promise((resolve) => {
+        resolveSet = () => resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(JSON.stringify({
+            affected_entries: [{
+              key: TIER_KEY,
+              selectors: { harness: "claude", tier: "medium" },
+              value: { backend: "claude", model: "haiku", effort: "medium" },
+              default: { backend: "claude", model: "sonnet", effort: "medium" },
+              editable: true,
+              source_scope: "global",
+              layers: [
+                { scope: "builtin", selected: { backend: "claude", model: "sonnet", effort: "medium" } },
+                { scope: "global", selected: { backend: "claude", model: "haiku", effort: "medium" } }
+              ]
+            }]
+          }))
+        });
+      });
+    }
+    return origFetch(url, opts);
+  };
+
+  await flush();
+  p.win.WsOnboarding.open("harness");
+  await flush();
+
+  const medModel = q(p, "[data-onboarding-tier-model=medium]");
+  medModel.value = "haiku";
+  medModel.dispatchEvent({ type: "change" });
+  q(p, "[data-onboarding-tier-save]").click();
+  await Promise.resolve();
+  assert.equal(setCalls, 1, "first save starts in-flight request");
+
+  // Busy while in-flight: close drawer then reopen it.
+  q(p, "[data-onboarding-tier-close]").click();
+  assert.equal(q(p, "[data-onboarding-tier-drawer]"), null);
+  q(p, "[data-onboarding-tier-toggle=claude]").click();
+  assert.ok(q(p, "[data-onboarding-tier-drawer=claude]"));
+  assert.equal(q(p, "[data-onboarding-tier-save]").disabled, true, "Save stays locked after reopen while busy");
+  assert.equal(q(p, "[data-onboarding-tier-model=medium]").disabled, true, "Model select stays locked after reopen");
+  assert.equal(q(p, ".wob-ht-status").textContent, "js.onboarding.tiers.saving");
+  q(p, "[data-onboarding-tier-save]").click();
+  await Promise.resolve();
+  assert.equal(setCalls, 1, "reopened drawer blocks duplicate save while in-flight");
+
+  // Simulate newer draft revision created while original save is still in flight.
+  const newMed = q(p, "[data-onboarding-tier-model=medium]");
+  newMed.value = "opus";
+  newMed.dispatchEvent({ type: "change" });
+
+  resolveSet();
+  await flush();
+
+  assert.equal(q(p, "[data-onboarding-tier-save]").disabled, false, "newer revision remains unsaved & enabled after unlock");
+  assert.equal(q(p, "[data-onboarding-tier-model=medium]").value, "opus", "newer revision draft was not clobbered");
+  assert.equal(q(p, "[data-onboarding-tier-row=medium] .wob-ht-state").textContent, "js.onboarding.tiers.state_modified");
+});
+
+test("harness tabs support roving tabindex, ARIA tabpanel linkage, and Arrow/Home/End keyboard switching", async () => {
+  const p = openHarnessPage();
+  await flush();
+  p.win.WsOnboarding.open("harness");
+  await flush();
+
+  const tab = (id) => q(p, `[data-onboarding-tier-tab=${id}]`);
+  const panel = () => q(p, "#wob-ht-panel");
+  assert.equal(panel().getAttribute("role"), "tabpanel");
+  assert.equal(panel().getAttribute("aria-labelledby"), "wob-ht-tab-claude");
+  assert.equal(tab("claude").getAttribute("aria-controls"), "wob-ht-panel");
+  assert.equal(tab("claude").getAttribute("tabindex"), "0");
+  assert.equal(tab("codex").getAttribute("tabindex"), "-1");
+  assert.equal(tab("agy").getAttribute("tabindex"), "-1");
+
+  tab("claude").dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  assert.equal(q(p, "[data-onboarding-tier-drawer]").getAttribute("data-onboarding-tier-drawer"), "codex");
+  assert.equal(p.doc.activeElement, tab("codex"));
+  assert.equal(panel().getAttribute("aria-labelledby"), "wob-ht-tab-codex");
+  assert.equal(tab("codex").getAttribute("tabindex"), "0");
+  assert.equal(tab("claude").getAttribute("tabindex"), "-1");
+
+  tab("codex").dispatchEvent({ type: "keydown", key: "End" });
+  assert.equal(q(p, "[data-onboarding-tier-drawer]").getAttribute("data-onboarding-tier-drawer"), "agy");
+  assert.equal(p.doc.activeElement, tab("agy"));
+
+  tab("agy").dispatchEvent({ type: "keydown", key: "Home" });
+  assert.equal(q(p, "[data-onboarding-tier-drawer]").getAttribute("data-onboarding-tier-drawer"), "claude");
+  assert.equal(p.doc.activeElement, tab("claude"));
+
+  tab("claude").dispatchEvent({ type: "keydown", key: "ArrowLeft" });
+  assert.equal(q(p, "[data-onboarding-tier-drawer]").getAttribute("data-onboarding-tier-drawer"), "agy");
+  assert.equal(p.doc.activeElement, tab("agy"));
+});

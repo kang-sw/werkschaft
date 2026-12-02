@@ -190,28 +190,51 @@
   function mount(ctx, host, opts) {
     opts = opts || {};
     var t = ctx.t, el = ctx.el, button = ctx.button;
-    var drafts = opts.drafts || {};
+    var ts = ctx.state.tierState;
+    if (!ts) {
+      ts = ctx.state.tierState = {
+        drafts: {},
+        revSeq: 0,
+        busy: false,
+        feedback: null,
+        onMutated: null,
+        activeSync: null
+      };
+    }
+    if (opts.drafts && opts.drafts !== ts.drafts) {
+      Object.keys(opts.drafts).forEach(function (k) {
+        if (!(k in ts.drafts)) ts.drafts[k] = opts.drafts[k];
+      });
+    }
+    if (typeof opts.onMutated === "function") ts.onMutated = opts.onMutated;
     var st = {
+      disposed: false,
       harnessId: opts.harness || "claude",
       choices: opts.choices || null,
       harnesses: opts.harnesses || [],
-      busy: false,
-      feedback: null,
       rowsUI: {},
+      tabEls: {},
       saveBtn: null,
       statusEl: null
     };
 
     function keyOf(hId, tier) { return hId + ":" + tier; }
     function getDraft(hId, r) {
-      return drafts[keyOf(hId, r.tier)] || clone(r.saved);
+      return ts.drafts[keyOf(hId, r.tier)] || clone(r.saved);
     }
     function setDraft(hId, r, next) {
-      if (next.model === r.saved.model && next.effort === r.saved.effort) delete drafts[keyOf(hId, r.tier)];
-      else drafts[keyOf(hId, r.tier)] = next;
+      var k = keyOf(hId, r.tier);
+      next._rev = ++ts.revSeq;
+      if (next.model === r.saved.model && next.effort === r.saved.effort) delete ts.drafts[k];
+      else ts.drafts[k] = next;
+    }
+    function clearMatchingDraft(k, sentRev) {
+      var cur = ts.drafts[k];
+      if (!cur) return;
+      if (sentRev && cur._rev === sentRev) delete ts.drafts[k];
     }
     function isDirty(hId, r) {
-      var d = drafts[keyOf(hId, r.tier)];
+      var d = ts.drafts[keyOf(hId, r.tier)];
       return !!(d && (d.model !== r.saved.model || d.effort !== r.saved.effort));
     }
 
@@ -250,22 +273,26 @@
       var tone = !r.editable ? "locked" : dirty ? "dirty" : r.globalOverride ? "custom" : "default";
       ui.stateEl.textContent = label;
       ui.stateEl.setAttribute("data-tone", tone);
-      ui.modelSel.disabled = st.busy || !r.editable;
-      ui.effortSel.disabled = st.busy || !r.editable || (!draft.model && !ui.effortChoices.length);
-      ui.resetBtn.disabled = st.busy || !r.editable || (!dirty && !r.globalOverride);
+      ui.modelSel.disabled = ts.busy || !r.editable;
+      ui.effortSel.disabled = ts.busy || !r.editable || (!draft.model && !ui.effortChoices.length);
+      ui.resetBtn.disabled = ts.busy || !r.editable || (!dirty && !r.globalOverride);
     }
 
     function syncFooter(rows) {
       rows = rows || currentRows();
       var dirtyRows = rows.filter(function (r) { return isDirty(st.harnessId, r); });
       if (st.saveBtn) {
-        st.saveBtn.disabled = st.busy || dirtyRows.length === 0;
-        st.saveBtn.textContent = st.busy ? t("js.onboarding.tiers.saving") : t("js.onboarding.tiers.save");
+        st.saveBtn.disabled = ts.busy || dirtyRows.length === 0;
+        st.saveBtn.textContent = ts.busy ? t("js.onboarding.tiers.saving") : t("js.onboarding.tiers.save");
       }
       if (st.statusEl) {
-        if (st.feedback) {
-          st.statusEl.textContent = st.feedback.text;
-          st.statusEl.setAttribute("data-kind", st.feedback.kind);
+        var fb = ts.feedback && ts.feedback.harnessId === st.harnessId ? ts.feedback : null;
+        if (ts.busy) {
+          st.statusEl.textContent = t("js.onboarding.tiers.saving");
+          st.statusEl.setAttribute("data-kind", "dirty");
+        } else if (fb) {
+          st.statusEl.textContent = fb.text;
+          st.statusEl.setAttribute("data-kind", fb.kind);
         } else if (dirtyRows.length > 0) {
           st.statusEl.textContent = t("js.onboarding.tiers.dirty_count", dirtyRows.length);
           st.statusEl.setAttribute("data-kind", "dirty");
@@ -277,73 +304,84 @@
       }
     }
 
+    function notifyActive() {
+      if (typeof ts.activeSync === "function") ts.activeSync();
+    }
+
     function saveDirty() {
+      var harnessId = st.harnessId;
       var rows = currentRows();
-      var dirty = rows.filter(function (r) { return isDirty(st.harnessId, r); });
-      if (!dirty.length || st.busy) return Promise.resolve();
-      st.busy = true;
-      st.feedback = null;
-      render();
+      var dirty = rows.filter(function (r) { return isDirty(harnessId, r); });
+      if (!dirty.length || ts.busy) return Promise.resolve();
+      ts.busy = true;
+      ts.feedback = null;
+      notifyActive();
       var chain = Promise.resolve({ ok: true });
       dirty.forEach(function (r) {
         chain = chain.then(function (prev) {
           if (!prev.ok) return prev;
-          var d = getDraft(st.harnessId, r);
-          var val = { backend: d.backend || st.harnessId, model: d.model, effort: d.effort };
+          var k = keyOf(harnessId, r.tier);
+          var d = getDraft(harnessId, r);
+          var sentRev = d._rev || 0;
+          var val = { backend: d.backend || harnessId, model: d.model, effort: d.effort };
           if (d.provider) val.provider = d.provider;
           return ctx.postJson("/api/config/set", {
             scope: "global",
             key: TIER_KEY,
-            selectors: { harness: st.harnessId, tier: r.tier },
+            selectors: { harness: harnessId, tier: r.tier },
             value: val
           }).then(function (res) {
             if (!res.ok) return { ok: false, error: (res.data && res.data.error) || String(res.status || "error") };
             if (!ctx.state.snapshot) ctx.state.snapshot = { scope: "global", entries: [] };
-            upsertSnapshotEntry(ctx.state.snapshot, st.harnessId, r.tier, val, false, res.data);
-            delete drafts[keyOf(st.harnessId, r.tier)];
+            upsertSnapshotEntry(ctx.state.snapshot, harnessId, r.tier, val, false, res.data);
+            clearMatchingDraft(k, sentRev);
             return { ok: true };
           });
         });
       });
       return chain.then(function (out) {
-        st.busy = false;
-        st.feedback = out.ok
-          ? { kind: "ok", text: t("js.onboarding.tiers.saved") }
-          : { kind: "err", text: t("js.onboarding.tiers.save_failed", out.error) };
-        if (typeof opts.onMutated === "function") opts.onMutated();
-        render();
+        ts.busy = false;
+        ts.feedback = out.ok
+          ? { harnessId: harnessId, kind: "ok", text: t("js.onboarding.tiers.saved") }
+          : { harnessId: harnessId, kind: "err", text: t("js.onboarding.tiers.save_failed", out.error) };
+        if (typeof ts.onMutated === "function") ts.onMutated();
+        notifyActive();
       });
     }
 
     function resetRow(r) {
-      if (st.busy || !r.editable) return Promise.resolve();
-      var dirty = isDirty(st.harnessId, r);
+      var harnessId = st.harnessId;
+      if (ts.busy || !r.editable) return Promise.resolve();
+      var k = keyOf(harnessId, r.tier);
+      var d = ts.drafts[k];
+      var sentRev = d && d._rev ? d._rev : 0;
+      var dirty = isDirty(harnessId, r);
       if (dirty && !r.globalOverride) {
-        delete drafts[keyOf(st.harnessId, r.tier)];
-        st.feedback = null;
-        render();
+        clearMatchingDraft(k, sentRev);
+        ts.feedback = null;
+        notifyActive();
         return Promise.resolve();
       }
-      st.busy = true;
-      st.feedback = null;
-      render();
+      ts.busy = true;
+      ts.feedback = null;
+      notifyActive();
       return ctx.postJson("/api/config/reset", {
         scope: "global",
         key: TIER_KEY,
-        selectors: { harness: st.harnessId, tier: r.tier }
+        selectors: { harness: harnessId, tier: r.tier }
       }).then(function (res) {
-        st.busy = false;
+        ts.busy = false;
         if (!res.ok) {
           var err = (res.data && res.data.error) || String(res.status || "error");
-          st.feedback = { kind: "err", text: t("js.onboarding.tiers.reset_failed", err) };
-          render();
+          ts.feedback = { harnessId: harnessId, kind: "err", text: t("js.onboarding.tiers.reset_failed", err) };
+          notifyActive();
           return;
         }
-        if (ctx.state.snapshot) upsertSnapshotEntry(ctx.state.snapshot, st.harnessId, r.tier, null, true, res.data);
-        delete drafts[keyOf(st.harnessId, r.tier)];
-        st.feedback = { kind: "ok", text: t("js.onboarding.tiers.reset_done") };
-        if (typeof opts.onMutated === "function") opts.onMutated();
-        render();
+        if (ctx.state.snapshot) upsertSnapshotEntry(ctx.state.snapshot, harnessId, r.tier, null, true, res.data);
+        clearMatchingDraft(k, sentRev);
+        ts.feedback = { harnessId: harnessId, kind: "ok", text: t("js.onboarding.tiers.reset_done") };
+        if (typeof ts.onMutated === "function") ts.onMutated();
+        notifyActive();
       });
     }
 
@@ -406,7 +444,7 @@
         var next = clone(getDraft(st.harnessId, r));
         next.model = String(modelSel.value || "");
         setDraft(st.harnessId, r, next);
-        st.feedback = null;
+        ts.feedback = null;
         var nextChosen = findModelChoice(models, next.model);
         var nextEfforts = effortChoicesFor(hChoice, allRows, r, next, nextChosen);
         st.rowsUI[r.tier].effortChoices = nextEfforts;
@@ -418,16 +456,29 @@
         var next = clone(getDraft(st.harnessId, r));
         next.effort = String(effortSel.value || "");
         setDraft(st.harnessId, r, next);
-        st.feedback = null;
+        ts.feedback = null;
         syncRowUI(r);
         syncFooter();
       });
       return row;
     }
 
+    function selectTab(harnessId, focusTab) {
+      if (st.harnessId === harnessId || ts.busy) return;
+      st.harnessId = harnessId;
+      ts.feedback = null;
+      if (typeof opts.onSelect === "function") opts.onSelect(harnessId);
+      render();
+      if (focusTab && st.tabEls[harnessId]) st.tabEls[harnessId].focus();
+    }
+
     function render() {
+      if (st.disposed) return;
       host.textContent = "";
       st.rowsUI = {};
+      st.tabEls = {};
+      var panelId = "wob-ht-panel";
+      var activeTabId = "wob-ht-tab-" + st.harnessId;
       var drawer = el("section", "wob-ht-drawer");
       drawer.setAttribute("data-onboarding-tier-drawer", st.harnessId);
 
@@ -439,21 +490,30 @@
       var tabs = el("div", "wob-ht-tabs");
       tabs.setAttribute("role", "tablist");
       tabs.setAttribute("aria-label", t("js.onboarding.tiers.title"));
-      st.harnesses.forEach(function (h) {
+      st.harnesses.forEach(function (h, idx) {
         var active = h.id === st.harnessId;
         var label = HARNESS_NAME[h.id] ? t(HARNESS_NAME[h.id]) : h.id;
-        var tab = button("wob-ht-tab", label, function () {
-          if (st.harnessId === h.id || st.busy) return;
-          st.harnessId = h.id;
-          st.feedback = null;
-          if (typeof opts.onSelect === "function") opts.onSelect(h.id);
-          render();
-        });
+        var tab = button("wob-ht-tab", label, function () { selectTab(h.id, false); });
+        tab.id = "wob-ht-tab-" + h.id;
         tab.setAttribute("role", "tab");
         tab.setAttribute("aria-selected", active ? "true" : "false");
+        tab.setAttribute("aria-controls", panelId);
         tab.setAttribute("data-onboarding-tier-tab", h.id);
         tab.setAttribute("data-state", h.state);
+        tab.tabIndex = active ? 0 : -1;
         if (active) tab.setAttribute("data-active", "true");
+        tab.addEventListener("keydown", function (e) {
+          if (ts.busy || e.altKey || e.ctrlKey || e.metaKey || !st.harnesses.length) return;
+          var n = st.harnesses.length, nextIdx = -1;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % n;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + n) % n;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = n - 1;
+          if (nextIdx < 0) return;
+          e.preventDefault();
+          selectTab(st.harnesses[nextIdx].id, true);
+        });
+        st.tabEls[h.id] = tab;
         tabs.appendChild(tab);
       });
       head.appendChild(tabs);
@@ -465,17 +525,22 @@
       head.appendChild(closeBtn);
       drawer.appendChild(head);
 
-      drawer.appendChild(el("p", "wob-ht-notice", t("js.onboarding.tiers.notice")));
+      var panel = el("div", "wob-ht-panel");
+      panel.id = panelId;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", activeTabId);
+
+      panel.appendChild(el("p", "wob-ht-notice", t("js.onboarding.tiers.notice")));
 
       var hChoice = findHarnessChoice(st.choices, st.harnessId);
       if (!hChoice || !hChoice.available || !arr(hChoice.models).length) {
-        drawer.appendChild(el("p", "wob-ht-subnote", t("js.onboarding.tiers.no_choices")));
+        panel.appendChild(el("p", "wob-ht-subnote", t("js.onboarding.tiers.no_choices")));
       }
 
       var rows = currentRows();
       var list = el("div", "wob-ht-rows");
       rows.forEach(function (r) { list.appendChild(buildRow(r, rows, hChoice)); });
-      drawer.appendChild(list);
+      panel.appendChild(list);
 
       var foot = el("div", "wob-ht-foot");
       var statusEl = el("span", "wob-ht-status");
@@ -493,21 +558,28 @@
       st.saveBtn = saveBtn;
       footActs.appendChild(saveBtn);
       foot.appendChild(footActs);
-      drawer.appendChild(foot);
 
       syncFooter(rows);
+      panel.appendChild(foot);
+      drawer.appendChild(panel);
       host.appendChild(drawer);
     }
 
+    ts.activeSync = render;
     render();
     return {
       render: function (nextOpts) {
+        if (st.disposed) return;
         if (nextOpts) {
           if (nextOpts.harness) st.harnessId = nextOpts.harness;
           if ("choices" in nextOpts) st.choices = nextOpts.choices;
           if (nextOpts.harnesses) st.harnesses = nextOpts.harnesses;
         }
         render();
+      },
+      dispose: function () {
+        st.disposed = true;
+        if (ts.activeSync === render) ts.activeSync = null;
       }
     };
   }
