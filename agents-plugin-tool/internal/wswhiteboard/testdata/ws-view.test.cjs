@@ -192,6 +192,15 @@ test('term block bodies stay outside the HTML parser until compiled as definitio
   assert.equal(sc.html,'<p>Self <v:term label="a" title="x > 0" formula="x^2"></v:term> text <v:term label="b" title="p > q" data-wsv-term-idx="0"></v:term> end</p>');
 });
 
+test('dark view emphasis follows semantic tokens without neon overrides', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
+  for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
+    assert.ok(css.includes(theme + ' :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover) {\n  transform: none;'));
+    assert.ok(css.includes(theme + ' .wsv-em-red {\n' + (theme.includes('not(') ? '    ' : '  ') + 'background: color-mix(in srgb, var(--wsv-red) 11%, transparent);'));
+  }
+});
+
 test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
   const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
   const rules=cssRules(css);
