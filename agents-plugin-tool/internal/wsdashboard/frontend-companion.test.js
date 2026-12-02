@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage-bay", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -577,7 +577,7 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   // The helper closes over its own window, so load it with a storage-backed window.
   let raf;
   const context = vm.createContext({requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; }, window: {WsCompanion: C, localStorage: storage}});
-  for (const name of ["stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["stage-signals", "stage-geometry", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, `assets/dashboard-companion-${name}.js`), "utf8"), context);
   }
   const grip = {addEventListener: (name, fn) => { listeners[name] = fn; }, setAttribute: (name, value) => { attrs[name] = value; }, setPointerCapture: id => captures.push(id)};

@@ -163,7 +163,7 @@ function layoutContext() {
   const data = new Map();
   const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
   const base = vm.createContext({ window: {}, URLSearchParams, AbortController });
-  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"]) {
     vm.runInContext(asset(`dashboard-companion-${name}.js`), base);
   }
   const C = base.window.WsCompanion;
@@ -174,7 +174,7 @@ function layoutContext() {
     MutationObserver: class { constructor(fn) { this.fn = fn; observers.push(this); } observe(target) { this.target = target; } disconnect() { this.target = null; } },
     window: { WsCompanion: C, localStorage: storage }
   });
-  for (const name of ["stage-signals", "stage-layout", "stage-bay"]) {
+  for (const name of ["stage-signals", "stage-geometry", "stage-layout", "stage-bay"]) {
     vm.runInContext(asset(`dashboard-companion-${name}.js`), context);
   }
   return { C, data, observers, win: context.window, frame() { const fn = raf; raf = null; fn?.(); } };

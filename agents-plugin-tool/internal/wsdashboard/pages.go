@@ -200,6 +200,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
+	"dashboard-companion-stage-geometry.js",
 	"dashboard-companion-stage-layout.js",
 	"dashboard-companion-stage-bay.js",
 	"dashboard-companion-stage-window.js",
