@@ -27,6 +27,35 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     }
     assert(!fetched.includes('item-42'), 'DOM preview performs zero requests');
     for (const id of ['p2','e8','topic-706c616e']) assert.equal(fetched.filter(x => x === id).length, 1, `fallback ${id} cached across chat and board`);
+    // Board ticks invalidate future lookups without dismissing a connected chat
+    // anchor. A frame boundary lets the MutationObserver deliver before checking.
+    const stable = page.locator('.chat .wbref[data-kind="p"]').first();
+    await stable.hover(); await pop.waitFor({state:'visible'});
+    const before = fetched.filter(x => x === 'p2').length;
+    await page.evaluate(async () => {
+      document.getElementById('r-board').appendChild(document.createElement('span'));
+      await new Promise(requestAnimationFrame);
+      document.getElementById('r-board').dispatchEvent(new Event('scroll'));
+    });
+    assert.equal(await pop.isVisible(),true,'board ticks and unrelated scroll preserve chat preview');
+    await dismiss();
+    await stable.hover(); await pop.waitFor({state:'visible'});
+    assert.equal(fetched.filter(x => x === 'p2').length,before+1,'tick invalidates the next lookup');
+    await page.locator('.chat').dispatchEvent('scroll');
+    await pop.waitFor({state:'hidden'});
+    await dismiss();
+    await stable.hover(); await pop.waitFor({state:'visible'});
+    const anchorBox = await stable.boundingBox(), previewBox = await pop.boundingBox();
+    const below = await pop.getAttribute('data-side') === 'bottom';
+    await page.mouse.move(Math.max(anchorBox.x, previewBox.x)+2, below ? previewBox.y-4 : previewBox.y+previewBox.height+4);
+    // Observe beyond the 240ms exit grace: the bridge must cancel dismissal.
+    await page.waitForTimeout(300);
+    assert.equal(await pop.isVisible(),true,'gap bridge keeps hover alive');
+    await dismiss();
+    await stable.hover(); await pop.waitFor({state:'visible'});
+    await stable.evaluate(n => n.replaceWith(n.cloneNode(true)));
+    await pop.waitFor({state:'hidden'});
+    await dismiss();
     // Sandboxed panel bodies use the production document relay and host tooltip.
     await page.evaluate(() => window.postMessage({wbDoc:'ref-preview',docKey:'entry:e9',target:'e8',rect:{left:1,top:1,right:10,bottom:10}},'*'));
     await page.waitForTimeout(160); assert.equal(await pop.isVisible(),false,'page cannot impersonate a document frame');
@@ -35,7 +64,11 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     // cancel every pending close, including across distinct targets in one frame.
     for (const kind of ['q','p','topic','e']) {
       await frame.locator(`.wbref[data-kind="${kind}"]`).first().hover();
-      await pop.waitFor({state:'visible'}); assert.match(await pop.textContent(),kind==='q'?/DOM-first summary/:kind==='e'?/Retained entry summary/:/Panel summary/);
+      await pop.waitFor({state:'visible'});
+      const refBox = await frame.locator(`.wbref[data-kind="${kind}"]`).first().boundingBox();
+      const previewBox = await pop.boundingBox();
+      assert(previewBox.y+previewBox.height <= refBox.y || previewBox.y >= refBox.y+refBox.height,'frame preview never covers its reference');
+      assert.match(await pop.textContent(),kind==='q'?/DOM-first summary/:kind==='e'?/Retained entry summary/:/Panel summary/);
       await frame.locator(`.wbref[data-kind="${kind}"]`).first().focus();
       await page.keyboard.press('Escape'); await pop.waitFor({state:'hidden'}); await page.mouse.move(620,10);
     }
@@ -68,12 +101,13 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     }
     await page.evaluate(() => document.getElementById('r-board').insertAdjacentHTML('beforeend','<article id="e8"><span class="entry-text">Fresh DOM entry</span></article>'));
     await entry.hover(); await pop.waitFor({state:'visible'}); assert.match(await pop.textContent(),/Fresh DOM entry/); await dismiss();
+    const entryRequests = fetched.filter(x=>x==='e8').length;
     await page.evaluate(() => document.getElementById('e8').remove());
-    await entry.hover(); await pop.waitFor({state:'visible'}); assert.equal(fetched.filter(x=>x==='e8').length,2); await dismiss();
+    await entry.hover(); await pop.waitFor({state:'visible'}); assert.equal(fetched.filter(x=>x==='e8').length,entryRequests+1); await dismiss();
     await page.route('**/board/ref?*', route => route.fulfill({json:{title:'<img src=x onerror=alert(1)>',summary:'<script>bad()</script>',status:'closed'}}));
     await page.evaluate(() => document.getElementById('r-board').setAttribute('data-th','new'));
     await entry.hover(); await pop.waitFor({state:'visible'}); assert.equal(await pop.locator('img,script').count(),0); await dismiss();
     assert.deepEqual(errors,[]);
-    console.log('PASS: q/p/topic/e/named-panel hover in chat+board; DOM-first zero requests; cached memory fallback; iframe hover/focus/Escape/pointer exit; keyboard/Escape/cancellation; viewport clamp; dark/light inline wrapping+word joiner and short numeric paired pills; live invalidation; escaped summary');
+    console.log('PASS: q/p/topic/e/named-panel hover in chat+board; DOM-first zero requests; cached memory fallback; iframe hover/focus/Escape/pointer exit; keyboard/Escape/cancellation; viewport clamp; dark/light inline wrapping+word joiner and short numeric paired pills; live invalidation without dismissal; unrelated/ancestor scroll; detached anchor; hover bridge; frame non-overlap; escaped summary');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
