@@ -518,6 +518,15 @@ test('setDaemonGrants mounts pane pill, messenger strip above composer (banner a
   t.useFrame(fb);
   assert.equal(fa.sbwrap.querySelector('.dc-grant-slot'), null, 'old frame slot removed');
   assert.ok(fb.sbwrap.querySelector('.dc-grant-slot'), 'new frame slot mounted');
+
+  // Opening grant popover inside session iframe lifts shell .frames via data-dc-grant-pop
+  // so the popover stacks above shell overlays (z-index: 60), and clears on Escape.
+  fb.sbwrap.querySelector('.dc-grant-trigger').handlers.click({ isTrusted: true });
+  assert.equal(t.root.hasAttribute('data-dc-grant-pop'), true, 'in-frame grant popover lifts .frames');
+  assert.equal(t.banner.getAttribute('data-dc-dock'), null, 'simultaneous banner docks to shell strip while popover is open');
+  t.dispatchDoc('keydown', { key: 'Escape' });
+  assert.equal(t.root.hasAttribute('data-dc-grant-pop'), false, 'shell lift cleared on popover close');
+  assert.equal(t.banner.getAttribute('data-dc-dock'), 'pane', 'banner returns to pane dock after popover close');
 });
 
 test('local expiry drop (Decision 162): updates MM:SS in-place, sets expiring tone <=60s, and unmounts when expired', () => {

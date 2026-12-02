@@ -188,7 +188,7 @@
     if (!dcBanner || !dcActive || dcBanner.hidden) return;
     // An in-frame popover/modal lifts .frames above the pane overlay (z 60/70 vs
     // 40): never dock under it, fall back to the shell strip above .frames.
-    var lifted = root.hasAttribute("data-fpopover") || root.hasAttribute("data-fdim");
+    var lifted = root.hasAttribute("data-fpopover") || root.hasAttribute("data-fdim") || root.hasAttribute("data-dc-grant-pop");
     var m = dcMessengerOpen(), pane = m || lifted ? null : dcPaneBox();
     var kind = m ? "messenger" : pane ? "pane" : "shell";
     var keep = doc.activeElement && dcBanner.contains(doc.activeElement) ? doc.activeElement : null;
@@ -265,7 +265,7 @@
     dcMOTarget = m; dcMOGrids = grids;
     if (doc.body) dcMO.observe(doc.body, { childList: true });
     if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
-    dcMO.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "data-rail-collapsed", "style"] });
+    dcMO.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "data-dc-grant-pop", "data-rail-collapsed", "style"] });
     grids.forEach(function (g) { dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab", "data-ctab"] }); });
   }
 
@@ -656,7 +656,10 @@
     var node = dcGrantContainers[surface];
     if (node && node.parentNode) node.parentNode.removeChild(node);
     dcGrantContainers[surface] = null;
-    if (surface === "pane") dcGrantPaneParent = null;
+    if (surface === "pane") {
+      dcGrantPaneParent = null;
+      dcSyncGrantPopShellLift();
+    }
   }
 
   function dcUnmountAllGrantSurfaces() {
@@ -695,7 +698,17 @@
     dcSyncGrantPopListeners();
   }
 
+  function dcSyncGrantPopShellLift() {
+    var paneNode = dcGrantContainers.pane;
+    var inFrameOpen = Boolean(dcGrantPopOpen.pane && paneNode && paneNode.ownerDocument && paneNode.ownerDocument !== doc);
+    var had = root.hasAttribute("data-dc-grant-pop");
+    if (inFrameOpen) root.setAttribute("data-dc-grant-pop", "");
+    else root.removeAttribute("data-dc-grant-pop");
+    if (inFrameOpen !== had) dcPlace();
+  }
+
   function dcSyncGrantPopListeners() {
+    dcSyncGrantPopShellLift();
     for (var i = 0; i < dcGrantPopDocs.length; i++) {
       try {
         dcGrantPopDocs[i].removeEventListener("click", dcOnGrantDocClick);

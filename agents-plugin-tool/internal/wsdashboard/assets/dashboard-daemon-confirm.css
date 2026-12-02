@@ -67,10 +67,12 @@
   white-space: nowrap;
 }
 .dc-caller-badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 140px;
   height: 19px;
+  line-height: 19px;
   padding: 0 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card));
@@ -347,6 +349,19 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
 }
 
 /* Narrow dock (<= 400px pane or [data-dc-dock="messenger"]): 2-row controls */
+.daemon-confirm-banner[data-dc-dock="messenger"] .daemon-confirm-hd,
+.daemon-confirm-banner[data-dc-narrow="1"] .daemon-confirm-hd {
+  gap: 4px 5px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-caller-badge,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-caller-badge {
+  max-width: 104px;
+  padding: 0 6px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-queue-badge,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-queue-badge {
+  padding: 0 6px;
+}
 .daemon-confirm-banner[data-dc-dock="messenger"] .daemon-confirm-controls,
 .daemon-confirm-banner[data-dc-narrow="1"] .daemon-confirm-controls {
   flex-direction: column;
@@ -423,6 +438,9 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
 }
 .composer:has(.dc-grant-pop),
 .cbadges:has(.dc-grant-pop) {
+  z-index: var(--z-popovers, 60);
+}
+:root[data-shell][data-dc-grant-pop] .frames {
   z-index: var(--z-popovers, 60);
 }
 .dc-grant-pill {
