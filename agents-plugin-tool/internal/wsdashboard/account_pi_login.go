@@ -84,20 +84,21 @@ type piLoginAttempt struct {
 	stopMu        sync.Mutex
 	holderStopped bool // guarded by stopMu
 
-	mu        sync.Mutex
-	viewers   map[*termViewer]struct{}
-	cursor    uint64
-	head      uint64
-	replaying bool
-	again     bool
-	exited    bool
-	exitCode  *int
-	signal    *int
-	rows      int
-	cols      int
-	active    *termViewer
-	ended     bool
-	finalized bool
+	mu          sync.Mutex
+	viewers     map[*termViewer]struct{}
+	cursor      uint64
+	head        uint64
+	replaying   bool
+	again       bool
+	exited      bool
+	exitCode    *int
+	signal      *int
+	rows        int
+	cols        int
+	active      *termViewer
+	ended       bool
+	finalized   bool
+	finalizedCh chan struct{} // guarded by piLoginController.mu; closed when finalization completes
 
 	maxTimer   *time.Timer
 	idleTimer  *time.Timer
@@ -493,13 +494,13 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		defer c.finalMu.Unlock()
 		c.mu.Lock()
 		c.starting = false
-		owned := publishedAtt == nil || c.active == publishedAtt
-		if publishedAtt != nil && c.active == publishedAtt {
+		owned := publishedAtt == nil || (c.active == publishedAtt && publishedAtt.finalizedCh == nil)
+		if owned && publishedAtt != nil && c.active == publishedAtt {
 			c.active = nil
 		}
 		c.mu.Unlock()
 		if !owned {
-			// Already finalized by stop(); avoid double-stopping or removing again.
+			// Already finalized or finalizing by stop(); avoid double-stopping or removing again.
 			return
 		}
 		if publishedAtt != nil {
@@ -601,7 +602,7 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	c.mu.Lock()
 	c.starting = false
 	closed := c.closed
-	stillActive := c.active == att
+	stillActive := c.active == att && att.finalizedCh == nil
 	var exited bool
 	if stillActive {
 		att.mu.Lock()
@@ -669,15 +670,30 @@ func (d *Daemon) handleAccountPiLoginComplete(w http.ResponseWriter, r *http.Req
 	c.finalMu.Lock()
 	defer c.finalMu.Unlock()
 
-	c.mu.Lock()
-	starting := c.starting
-	att := c.active
-	st := clonePiLoginStatus(c.state)
-	c.mu.Unlock()
+	var att *piLoginAttempt
+	var st piLoginStatus
+	for {
+		c.mu.Lock()
+		starting := c.starting
+		att = c.active
+		st = clonePiLoginStatus(c.state)
+		var finalizingDone <-chan struct{}
+		if att != nil {
+			finalizingDone = att.finalizedCh
+		}
+		c.mu.Unlock()
 
-	if starting {
-		accountError(w, http.StatusConflict, "login_in_progress")
-		return
+		if starting {
+			accountError(w, http.StatusConflict, "login_in_progress")
+			return
+		}
+		if finalizingDone != nil {
+			c.finalMu.Unlock()
+			<-finalizingDone
+			c.finalMu.Lock()
+			continue
+		}
+		break
 	}
 	if att == nil {
 		if attempt != "" && st.Attempt == attempt && st.State == "succeeded" {
@@ -734,15 +750,30 @@ func (d *Daemon) handleAccountPiLoginCancel(w http.ResponseWriter, r *http.Reque
 	c.finalMu.Lock()
 	defer c.finalMu.Unlock()
 
-	c.mu.Lock()
-	starting := c.starting
-	att := c.active
-	st := clonePiLoginStatus(c.state)
-	c.mu.Unlock()
+	var att *piLoginAttempt
+	var st piLoginStatus
+	for {
+		c.mu.Lock()
+		starting := c.starting
+		att = c.active
+		st = clonePiLoginStatus(c.state)
+		var finalizingDone <-chan struct{}
+		if att != nil {
+			finalizingDone = att.finalizedCh
+		}
+		c.mu.Unlock()
 
-	if starting {
-		accountError(w, http.StatusConflict, "login_in_progress")
-		return
+		if starting {
+			accountError(w, http.StatusConflict, "login_in_progress")
+			return
+		}
+		if finalizingDone != nil {
+			c.finalMu.Unlock()
+			<-finalizingDone
+			c.finalMu.Lock()
+			continue
+		}
+		break
 	}
 	if att == nil {
 		if attempt != "" && st.Attempt != "" && st.Attempt != attempt {
@@ -841,7 +872,8 @@ func (d *Daemon) onPiLoginDisconnectTimeout(att *piLoginAttempt) {
 // finalizePiLoginLocked transitions att out of active state, stops its timers
 // and holder, closes WebSocket viewers, releases any temp deny registration,
 // removes uncommitted staging directories, and updates status. Caller holds
-// d.piLogin.finalMu.
+// d.piLogin.finalMu, which is released across holder-stop I/O/backoff and
+// directory cleanup and re-acquired before returning.
 func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string, authReady *bool, keepDir, emitChange bool) piLoginStatus {
 	c := &d.piLogin
 	c.mu.Lock()
@@ -850,13 +882,32 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 		c.mu.Unlock()
 		return st
 	}
+	if att.finalizedCh != nil {
+		done := att.finalizedCh
+		c.mu.Unlock()
+		c.finalMu.Unlock()
+		<-done
+		c.finalMu.Lock()
+		c.mu.Lock()
+		st := clonePiLoginStatus(c.state)
+		c.mu.Unlock()
+		return st
+	}
+	done := make(chan struct{})
+	att.finalizedCh = done
 	c.mu.Unlock()
 
 	att.stopTimersAndEnd()
 
+	// Release finalMu across stopHolder I/O, retry backoff, and directory cleanup
+	// so concurrent finalize/cancel/complete/start-cleanup callers do not block
+	// on up to ~300 ms of holder stop retries.
+	c.finalMu.Unlock()
+
+	stopped := true
 	if att.host != nil && att.holderID != "" {
 		const maxStopAttempts = 3
-		stopped := false
+		stopped = false
 		for attempt := 0; attempt < maxStopAttempts; attempt++ {
 			err := att.stopHolder()
 			if err == nil {
@@ -876,9 +927,6 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 				}
 			}
 		}
-		if !stopped {
-			c.pendingStop = append(c.pendingStop, att)
-		}
 	}
 	if att.releaseTempDeny != nil {
 		att.releaseTempDeny()
@@ -891,6 +939,11 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 	}
 	// The PTY login may have rewritten auth.json: drop the memoized provider list.
 	piSlotProviders.invalidate(att.dir)
+
+	c.finalMu.Lock()
+	if !stopped {
+		c.pendingStop = append(c.pendingStop, att)
+	}
 
 	var readyCopy *bool
 	if authReady != nil {
@@ -912,6 +965,7 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 		c.active = nil
 		c.state = finalStatus
 	}
+	close(done)
 	c.mu.Unlock()
 	if emitChange {
 		d.accountChanged()

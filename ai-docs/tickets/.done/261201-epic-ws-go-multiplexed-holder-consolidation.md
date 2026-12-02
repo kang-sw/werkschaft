@@ -13,6 +13,7 @@ related:
   261117-research-ws-daemon-file-touch-map: "file-touch budget the exec path must shrink under"
   261119-epic-ws-daemon-sqlite-storage: "holders/<id>/ descriptor/exit/log files listed as daemon-side storage"
 sage-review-design: required
+completed: 2026-12-03
 ---
 
 # Go multiplexed holder consolidation
@@ -243,3 +244,8 @@ drain and the T0 requirement are settled above.
   path remains permanently drainable across arbitrary version jumps.
 - Windows local census and before/after spawn cost and V3 scan measurements
   remain verification work; 30–60 is an owner observation.
+
+
+## Resolution (2026-12-03)
+
+All four child tickets are completed in .done/: 261201-bug-ws-terminal-holder-reap-on-exit (Child A terminal reap-on-exit), 261202-feat-ws-go-multiplexed-core-holder (Child B Go Core multiplexed holder service and discovery), 261202-feat-ws-holder-pipe-consumers-go-core-cutover (Child C pipe consumers onto Core and permanent legacy drain boundary), and 261202-feat-ws-holder-pty-consumers-go-cutover (Child D PTY consumers onto Go PTY holder, ending new production holder.py spawns, owner accepted (60)=ok). All epic completion criteria are met under T0 compatibility.
