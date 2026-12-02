@@ -27,10 +27,21 @@ func (h *Hub) scanCore() {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	records, err := h.opts.Core.Discover(ctx)
+	h.mu.Lock()
+	h.incomplete = false
+	h.mu.Unlock()
+	h.scanManager(ctx, h.opts.Core, "core")
+	h.scanManager(ctx, h.opts.PTY, "pty")
+}
+
+func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind string) {
+	if manager == nil {
+		return
+	}
+	records, err := manager.Discover(ctx)
 	completeDiscovery := err == nil
 	h.mu.Lock()
-	h.incomplete = err != nil
+	h.incomplete = h.incomplete || err != nil
 	h.mu.Unlock()
 	seen := map[string]bool{}
 	for _, d := range records {
@@ -47,7 +58,11 @@ func (h *Hub) scanCore() {
 			}
 			g := h.generations[id]
 			if g == nil {
-				g = &generation{record: d.Record}
+				record := d.Record
+				if record.Kind == "" {
+					record.Kind = kind
+				}
+				g = &generation{record: record}
 				h.generations[id] = g
 			}
 			g.err = d.Err
@@ -79,6 +94,9 @@ func (h *Hub) scanCore() {
 	if completeDiscovery {
 		h.mu.Lock()
 		for id, g := range h.generations {
+			if g.record.Kind != kind {
+				continue
+			}
 			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
 				delete(h.generations, id)
 				for _, e := range h.entries {
@@ -143,7 +161,7 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 				}
 			}
 			h.mu.Lock()
-			retry := e.exitSeen && !st.Acked
+			retry := e.generation.record.Kind != "pty" && e.exitSeen && !st.Acked
 			h.mu.Unlock()
 			if retry {
 				_ = h.persistExit(e)
@@ -180,6 +198,9 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.updateStatusLocked(f.Status)
 	e.attachedClient = c
 	e.attachedNext = f.NextSeq
+	if e.replay != nil {
+		e.replay.epoch = f.AttachmentEpoch
+	}
 	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
 	// still be in flight on c, and the new, higher epoch passes the filter.
 	h.mu.Unlock()
@@ -209,7 +230,7 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 		h.mu.Lock()
 		e := h.entries[h.rawIDs[ev.ChildID]]
 		if e != nil && g.client == c {
-			e.enqueueLocked(delivery{ev, c})
+			e.enqueueLocked(delivery{event: ev, client: c})
 		}
 		h.mu.Unlock()
 	}
@@ -302,6 +323,9 @@ func (h *Hub) resync(e *entry) {
 	}
 	e.resyncPending = false
 	from := e.seq + 1
+	if e.replay != nil && e.replay.reset {
+		from = e.replay.from
+	}
 	h.mu.Unlock()
 	ctx, cancel := callContext()
 	err := h.attach(ctx, e, c, from, true)
@@ -328,6 +352,19 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		return
 	}
 	ev := d.event
+	if e.generation.record.Kind == "pty" {
+		if ev.AttachmentEpoch != e.status.AttachmentEpoch {
+			h.mu.Unlock()
+			return
+		}
+		if r := e.replay; r != nil && r.epoch == ev.AttachmentEpoch && r.reset {
+			e.seq = 0
+			if r.from > 0 {
+				e.seq = r.from - 1
+			}
+			r.reset = false
+		}
+	}
 	if ev.Seq != 0 && ev.Seq <= e.seq {
 		if e.replayPending == 0 || ev.AttachmentEpoch != e.replayEpoch {
 			h.mu.Unlock()
@@ -381,8 +418,12 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			close(e.exitDelivered)
 		}
 	}
+	if ev.Op == "replay_done" && e.replay != nil && e.replay.epoch == ev.AttachmentEpoch {
+		close(e.replay.done)
+		e.replay = nil
+	}
 	h.mu.Unlock()
-	if ev.Op == "exit" {
+	if ev.Op == "exit" && e.generation.record.Kind != "pty" {
 		_ = h.persistExit(e)
 	}
 }
@@ -430,7 +471,7 @@ func (h *Hub) persistExit(e *entry) error {
 		durable.Reason = exit.Signal
 	}
 	var err error
-	if h.opts.OnExit != nil {
+	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
 	}
 	if err == nil {

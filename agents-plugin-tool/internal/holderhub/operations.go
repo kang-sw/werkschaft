@@ -2,7 +2,6 @@ package holderhub
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -16,6 +15,9 @@ func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
 	defer h.mu.Unlock()
 	e := h.entries[id]
 	if e == nil {
+		if IsPTYID(id) {
+			return nil, nil, 0, wsholder.ErrDetached
+		}
 		if h.incomplete {
 			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
 		}
@@ -51,12 +53,12 @@ func (h *Hub) withEpoch(e *entry, c *core.Client, epoch uint64, op func(uint64) 
 	return op(current)
 }
 func (h *Hub) Input(id string, data []byte, eof bool) error {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.ErrDetached
 		}
-		return c.Input(data, eof)
+		return legacyError(c, c.Input(data, eof))
 	}
 	e, c, epoch, err := h.target(id)
 	if err != nil {
@@ -68,7 +70,7 @@ func (h *Hub) Input(id string, data []byte, eof bool) error {
 		return h.withEpoch(e, c, epoch, func(current uint64) error {
 			epoch = current
 			_, err := c.Stdin(ctx, e.raw, current, chunk, eof)
-			return err
+			return consumerError(id, c, err)
 		})
 	}
 	// Legacy accepts large writes; Core caps each accepted input operation.
@@ -81,12 +83,13 @@ func (h *Hub) Input(id string, data []byte, eof bool) error {
 	return write(data, eof)
 }
 func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.AttachInfo{}, wsholder.ErrDetached
 		}
-		return c.Status()
+		st, err := c.Status()
+		return st, legacyError(c, err)
 	}
 	e, c, epoch, err := h.target(id)
 	if err != nil {
@@ -96,7 +99,7 @@ func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
 	defer cancel()
 	st, err := c.Status(ctx, e.raw)
 	if err != nil {
-		return wsholder.AttachInfo{}, err
+		return wsholder.AttachInfo{}, consumerError(id, c, err)
 	}
 	h.mu.Lock()
 	e.updateStatusLocked(st)
@@ -104,14 +107,23 @@ func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
 	h.mu.Unlock()
 	return wsholder.AttachInfo{Protocol: 1, Child: childStatus(st), FirstSeq: st.FirstSeq, NextSeq: st.NextSeq, Audit: st.Audit, Conn: epoch}, nil
 }
-func (h *Hub) Replay(id string) error {
-	if !IsCoreID(id) {
+func (h *Hub) Replay(id string) error { return h.ReplayFrom(id, 0) }
+
+func (h *Hub) ReplayFrom(id string, from uint64) error {
+	if IsPTYID(id) {
+		return h.replayPTY(id, from)
+	}
+	return h.replayCore(id, from)
+}
+
+func (h *Hub) replayCore(id string, from uint64) error {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.ErrDetached
 		}
-		_, _, err := c.Replay(0)
-		return err
+		_, _, err := c.Replay(from)
+		return legacyError(c, err)
 	}
 	e, c, epoch, err := h.target(id)
 	if err != nil {
@@ -132,11 +144,11 @@ func (h *Hub) Replay(id string) error {
 	}
 	e.replayPending++
 	h.mu.Unlock()
-	_, err = c.Replay(ctx, e.raw, epoch, 0)
+	_, err = c.Replay(ctx, e.raw, epoch, from)
 	return err
 }
 func (h *Hub) AuditAttach(id string) (wsholder.Event, bool) {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		return h.opts.Legacy.AuditAttach(id)
 	}
 	h.mu.Lock()
@@ -148,12 +160,13 @@ func (h *Hub) AuditAttach(id string) (wsholder.Event, bool) {
 	return wsholder.Event{Event: wsholder.EventAuditAttached, Next: e.status.NextSeq, Conn: e.status.AttachmentEpoch}, true
 }
 func (h *Hub) CaptureNote(id, text string) (bool, error) {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return false, wsholder.ErrDetached
 		}
-		return c.CaptureNote(text)
+		captured, err := c.CaptureNote(text)
+		return captured, legacyError(c, err)
 	}
 	e, c, _, err := h.target(id)
 	if err != nil {
@@ -161,15 +174,21 @@ func (h *Hub) CaptureNote(id, text string) (bool, error) {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	return c.CaptureNote(ctx, e.raw, text)
+	captured, err := c.CaptureNote(ctx, e.raw, text)
+	return captured, consumerError(id, c, err)
 }
 func (h *Hub) Stop(id string) error {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		return h.opts.Legacy.Stop(id)
 	}
 	e, c, epoch, err := h.target(id)
 	if err != nil {
 		return err
+	}
+	if IsPTYID(id) {
+		// A previously delivered exit does not prove a current replay drained.
+		e.replayMu.Lock()
+		defer e.replayMu.Unlock()
 	}
 	h.mu.Lock()
 	reserved := e.status.State == "reserved"
@@ -183,7 +202,7 @@ func (h *Hub) Stop(id string) error {
 	ctx, cancel := callContext()
 	defer cancel()
 	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
-		return err
+		return consumerError(id, c, err)
 	}
 	select {
 	case <-e.exitDelivered:
@@ -192,15 +211,15 @@ func (h *Hub) Stop(id string) error {
 	case <-h.done:
 		return wsholder.ErrDetached
 	}
-	return h.persistExit(e)
+	return consumerError(id, c, h.persistExit(e))
 }
 func (h *Hub) RequestStop(id string) error {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.ErrDetached
 		}
-		return c.Stop()
+		return legacyError(c, c.Stop())
 	}
 	e, c, epoch, err := h.target(id)
 	if err != nil {
@@ -208,7 +227,7 @@ func (h *Hub) RequestStop(id string) error {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	return h.withEpoch(e, c, epoch, func(current uint64) error { return c.RequestStop(ctx, e.raw, current) })
+	return consumerError(id, c, h.withEpoch(e, c, epoch, func(current uint64) error { return c.RequestStop(ctx, e.raw, current) }))
 }
 func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	st := e.status
@@ -233,7 +252,7 @@ func (h *Hub) list(retryExits bool) wsholder.Listing {
 			continue
 		}
 		result.Holders = append(result.Holders, h.infoLocked(id, e))
-		if retryExits && e.exitSeen && e.persistErr != nil {
+		if retryExits && e.generation.record.Kind != "pty" && e.exitSeen && e.persistErr != nil {
 			retry = append(retry, e)
 		}
 	}
@@ -292,7 +311,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		err, c := g.err, g.client
 		h.mu.Unlock()
 		if err != nil || c == nil {
-			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: "Core holder inventory is unavailable"})
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: "Go holder inventory is unavailable"})
 		}
 	}
 	if len(result.Remaining) > 0 {
@@ -322,7 +341,7 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		stopped, err := c.Shutdown(ctx, core.ShutdownOptions{})
 		cancel()
 		if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) > 0) {
-			err = errors.New("Core holder shutdown is incomplete")
+			err = errors.New("Go holder shutdown is incomplete")
 		}
 		if err != nil {
 			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
@@ -339,7 +358,7 @@ func finalInventory(ctx context.Context, c *core.Client) error {
 		}
 		for _, st := range inv.Children {
 			if st.State != "reserved" && (st.State != "exited" || !st.Acked) {
-				return fmt.Errorf("Core child %s remains live or unacknowledged", mapped(st.ChildID))
+				return fmt.Errorf("Go child %s remains live or unacknowledged", mappedKind(c.Endpoint().Kind, st.ChildID))
 			}
 		}
 		if inv.Next == "" {
@@ -349,7 +368,92 @@ func finalInventory(ctx context.Context, c *core.Client) error {
 	}
 }
 
-func (h *Hub) Launch(session json.RawMessage) (string, error) { return h.opts.Legacy.Launch(session) }
-func (h *Hub) Client(id string) *wsholder.Client              { return h.opts.Legacy.Client(id) }
+func (h *Hub) Client(id string) *wsholder.Client { return h.opts.Legacy.Client(id) }
 
 func (h *Hub) RetainsExits() bool { return true }
+
+// legacyError preserves protocol errors while giving id-addressed consumers the
+// same transport-loss signal as Go children.
+func legacyError(c *wsholder.Client, err error) error {
+	if err != nil {
+		select {
+		case <-c.Done():
+			return errors.Join(wsholder.ErrDetached, err)
+		default:
+		}
+	}
+	return err
+}
+
+func consumerError(id string, c *core.Client, err error) error {
+	if err == nil || !IsPTYID(id) {
+		return err
+	}
+	var protocol *core.Error
+	if c == nil || c.Err() != nil || (errors.As(err, &protocol) &&
+		(protocol.Code == "detached" || protocol.Code == "result_expired" || protocol.Code == "not_found" || protocol.Code == "closed" || protocol.Code == "disconnected")) {
+		return errors.Join(wsholder.ErrDetached, err)
+	}
+	return err
+}
+
+func (h *Hub) Resize(id string, rows, cols int) error {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ErrDetached
+		}
+		return legacyError(c, c.Resize(rows, cols))
+	}
+	e, c, epoch, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Resize(ctx, e.raw, current, rows, cols) })
+	return consumerError(id, c, err)
+}
+
+// replayPTY uses a fresh attachment to separate queued live frames from the
+// requested range. The bounded delivery queue owns completion, not the reply
+// reader: replay_done follows every replay record through the sinks.
+func (h *Hub) replayPTY(id string, from uint64) error {
+	e, _, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	e.replayMu.Lock()
+	defer e.replayMu.Unlock()
+	_, c, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	e.transportMu.Lock()
+	f, err := c.Attach(ctx, e.raw, from)
+	if err != nil {
+		e.transportMu.Unlock()
+		return consumerError(id, c, err)
+	}
+	r := &replayBarrier{epoch: f.AttachmentEpoch, from: from, reset: true, done: make(chan struct{})}
+	h.mu.Lock()
+	e.updateStatusLocked(f.Status)
+	e.attachedClient, e.attachedNext = c, f.NextSeq
+	e.replay = r
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	select {
+	case <-r.done:
+		return nil
+	case <-c.Done():
+		return wsholder.ErrDetached
+	case <-e.done:
+		return wsholder.ErrDetached
+	case <-h.done:
+		return wsholder.ErrDetached
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

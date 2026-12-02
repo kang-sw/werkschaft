@@ -1,4 +1,4 @@
-// Package holderhub joins permanent legacy draining with multiplexed Core pipe children.
+// Package holderhub joins permanent legacy draining with multiplexed Go children.
 package holderhub
 
 import (
@@ -19,6 +19,7 @@ import (
 type Options struct {
 	Legacy *wsholder.Manager
 	Core   *core.Manager
+	PTY    *core.Manager
 	OnExit func(wsholder.Descriptor, wsholder.Exit) error
 }
 type Hub struct {
@@ -44,7 +45,16 @@ type delivery struct {
 	event  core.Event
 	client *core.Client
 }
+type replayBarrier struct {
+	epoch uint64
+	from  uint64
+	reset bool
+	done  chan struct{}
+}
+
 type entry struct {
+	replayMu         sync.Mutex
+	replay           *replayBarrier
 	id               string
 	done, workerDone chan struct{}
 	// overflowClient/overflowEpoch name the attachment whose event did not fit
@@ -82,6 +92,14 @@ func New(o Options) *Hub {
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
+func IsPTYID(id string) bool   { return strings.HasPrefix(id, "gp-") }
+func isGoID(id string) bool    { return IsCoreID(id) || IsPTYID(id) }
+func mappedKind(kind, raw string) string {
+	if kind == "pty" {
+		return "gp-" + strings.ReplaceAll(raw, ":", "-")
+	}
+	return mapped(raw)
+}
 func callContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
@@ -135,7 +153,12 @@ func (h *Hub) Close() {
 		c.Close()
 	}
 	h.opts.Legacy.Close()
-	_ = h.opts.Core.Close()
+	if h.opts.Core != nil {
+		_ = h.opts.Core.Close()
+	}
+	if h.opts.PTY != nil {
+		_ = h.opts.PTY.Close()
+	}
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
 	h.opMu.Lock()
@@ -143,12 +166,18 @@ func (h *Hub) Close() {
 	h.wg.Wait()
 }
 func (h *Hub) ensure(ctx context.Context) (*generation, error) {
-	c, err := h.opts.Core.Ensure(ctx)
+	return h.ensureManager(ctx, h.opts.Core, "core")
+}
+func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
+	if manager == nil {
+		return nil, errors.New(kind + " holder manager is unavailable")
+	}
+	c, err := manager.Ensure(ctx)
 	if err != nil {
 		return nil, err
 	}
-	r := core.Record{ID: c.Endpoint().ID, Kind: "core"}
-	for _, d := range h.opts.Core.Index() {
+	r := core.Record{ID: c.Endpoint().ID, Kind: kind}
+	for _, d := range manager.Index() {
 		if d.Record.ID == r.ID {
 			r = d.Record
 			break
@@ -192,7 +221,7 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 	id := h.rawIDs[st.ChildID]
 	if id == "" {
-		id = mapped(st.ChildID)
+		id = mappedKind(g.record.Kind, st.ChildID)
 	}
 	e := h.entries[id]
 	if e == nil {
@@ -215,6 +244,21 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	close(e.done)
 }
 func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
+	return h.launch(spec, h.opts.Core, "core")
+}
+func (h *Hub) Launch(session json.RawMessage) (string, error) {
+	var v struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(session, &v); err != nil {
+		return "", err
+	}
+	if v.Kind != "terminal" && v.Kind != "pi-login" {
+		return "", errors.New("PTY session kind must be terminal or pi-login")
+	}
+	return h.launch(wsholder.LaunchSpec{Session: session}, h.opts.PTY, "pty")
+}
+func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind string) (string, error) {
 	h.mu.Lock()
 	stopping := h.stopping || h.closed
 	h.mu.Unlock()
@@ -235,7 +279,7 @@ func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	}
 	ctx, cancel := callContext()
 	defer cancel()
-	g, err := h.ensure(ctx)
+	g, err := h.ensureManager(ctx, manager, kind)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +294,7 @@ func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
 	e.launch = spec
 	h.mu.Unlock()
-	return mapped(raw), nil
+	return e.id, nil
 }
 
 // normalizeEnvironment follows os/exec's last-entry-wins rule, dropping the
@@ -278,12 +322,13 @@ func normalizeEnvironment(env []string, windows bool) []string {
 	return out
 }
 func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildStatus, spawnErr error) {
-	if !IsCoreID(id) {
+	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
 			return wsholder.ChildStatus{}, wsholder.ErrDetached
 		}
-		return c.Spawn(spec)
+		st, err := c.Spawn(spec)
+		return st, legacyError(c, err)
 	}
 	h.opMu.Lock()
 	defer h.opMu.Unlock()
@@ -295,6 +340,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e := h.entries[id]
 	if e == nil {
 		h.mu.Unlock()
+		if IsPTYID(id) {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
 	launch, c := e.launch, e.generation.client
@@ -302,6 +350,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	e.spawnAttempted = true
 	submitted := false
 	h.mu.Unlock()
+	defer func() { spawnErr = consumerError(id, c, spawnErr) }()
 	defer func() {
 		if spawnErr == nil {
 			return
@@ -317,6 +366,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		}
 		h.mu.Unlock()
 	}()
+	if c == nil {
+		return wsholder.ChildStatus{}, wsholder.ErrDetached
+	}
 	var session struct {
 		Kind string `json:"kind"`
 	}
@@ -325,6 +377,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	}
 	kind := "worker"
 	if session.Kind == "lead" || session.Kind == "exec" {
+		kind = session.Kind
+	}
+	if IsPTYID(id) {
 		kind = session.Kind
 	}
 	env := os.Environ()
@@ -356,7 +411,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	if len(initial) > core.MaxInputBytes {
 		initial, rest = initial[:core.MaxInputBytes], initial[core.MaxInputBytes:]
 	}
-	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Rows: spec.Rows, Cols: spec.Cols, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
 	if spec.HTTP2Capture != nil {
 		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
 	}
@@ -403,7 +458,11 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 	if state == "cleanup_pending" || state == "pending" {
 		state = "running"
 	}
-	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: "pipe", InputClosed: &st.InputClosed}
+	mode := "pipe"
+	if st.Kind == "terminal" || st.Kind == "pi-login" {
+		mode = "pty"
+	}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: mode, InputClosed: &st.InputClosed}
 	if st.Exit != nil {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code
