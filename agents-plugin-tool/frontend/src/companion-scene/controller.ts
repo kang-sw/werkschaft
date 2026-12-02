@@ -45,7 +45,7 @@ export function mount(opts: Options, initial: Initial): Handle {
   let disposed = false, lost = false, unavailable = false, visible = false;
   let time = 0, lastTime = -Infinity, frames = 0, blend = 0;
   let width = 1, height = 1, px = 0, py = 0, tx = 0, ty = 0;
-  let lightingActive = false, scrollDirty = false, clipped = false;
+  let lightingActive = false, scrollDirty = false, clipped = false, offscreenCheck = 0;
   const clip = { x: 0, y: 0, w: 1, h: 1 };
   const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 14000);
   camera.layers.enable(particles.FX_LAYER);
@@ -77,7 +77,8 @@ export function mount(opts: Options, initial: Initial): Handle {
     visible = true;
     // Visible slice inside the clip viewport (CSS px, top-left origin in the bay).
     const sliceTop = Math.max(pane.top, viewport.top), sliceBottom = Math.min(pane.bottom, clipBottom);
-    clip.y = sliceTop - pane.top; clip.h = sliceBottom - sliceTop; clip.w = pane.width;
+    // The slice is full-width: only the vertical extent is clipped by the rail.
+    clip.x = 0; clip.y = sliceTop - pane.top; clip.h = sliceBottom - sliceTop; clip.w = pane.width;
     clipped = clip.h < pane.height - 0.5;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
     if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
@@ -258,7 +259,11 @@ export function mount(opts: Options, initial: Initial): Handle {
         opts.activity();
         scrollDirty = true;
         if (visible && scene) scheduler.poke(motion.matches);
-        else refresh();
+        else if (!offscreenCheck) {
+          // Not drawing: measuring per scroll event would force layout at the
+          // input rate. One re-check per frame finds the bay coming back.
+          offscreenCheck = win.requestAnimationFrame(() => { offscreenCheck = 0; if (!disposed) refresh(); });
+        }
         if (wasIdle) scheduler.wake();
       }, { passive: true, signal: listEvents.signal });
       size.observe(current);

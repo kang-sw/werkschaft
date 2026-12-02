@@ -20,9 +20,10 @@ export function createScheduler(clock: Clock, draw: (now: number) => void, idle:
     frame = timer = pending = 0;
     last = -Infinity;
   }
-  function pokeFrame(time: number) {
+  function pokeFrame() {
     pending = 0;
     if (!running) return;
+    const time = clock.now();
     if (Number.isFinite(last) && time - last < MIN_POKE_MS) { pending = clock.request(pokeFrame); return; }
     // Ramp back to the active cadence: drop any idle-length wait before the draw.
     if (timer) { clock.clear(timer); timer = 0; }

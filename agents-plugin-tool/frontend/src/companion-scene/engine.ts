@@ -146,12 +146,15 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
   // outside it are scrolled out of the rail and never drawn: the exact slice
   // bounds the final composite, and the HDR scene pass keeps a margin so the
   // bloom/ray taps near the cut still see lit pixels.
-  const SCENE_MARGIN_CSS = 32;
+  // The composite keeps an overscan so a compositor scroll that outruns the next
+  // draw never exposes an undrawn edge; the HDR pass adds the bloom footprint.
+  const COMPOSITE_MARGIN_CSS = 64, SCENE_MARGIN_CSS = COMPOSITE_MARGIN_CSS + 32;
   function render(scene: Scene, camera: Camera, time: number, clip?: ClipRect | null) {
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    const exact = backingScissor(clip, size.pr, size.W, size.H);
-    if (exact?.empty) return;
+    const visibleSlice = backingScissor(clip, size.pr, size.W, size.H);
+    if (visibleSlice?.empty) return;
+    const exact = visibleSlice && backingScissor(clip, size.pr, size.W, size.H, COMPOSITE_MARGIN_CSS);
     const withScissor = (s: { x: number; bottom: number; w: number; h: number } | null, draw: () => void) => {
       if (!s) { draw(); return; }
       renderer.setScissor(s.x / size.pr + 1e-6, s.bottom / size.pr + 1e-6, s.w / size.pr, s.h / size.pr);
@@ -166,9 +169,14 @@ export function createEngine(THREE: Three, canvas: HTMLCanvasElement, initialQua
       return;
     }
     const wide = backingScissor(clip, size.pr, size.W, size.H, SCENE_MARGIN_CSS);
-    if (wide) { hdr.scissor.set(wide.x, wide.bottom, wide.w, wide.h); hdr.scissorTest = true; } else hdr.scissorTest = false;
-    renderTo(hdr, scene, camera);
-    hdr.scissorTest = false;
+    try {
+      // Clear the whole target first so pixels outside the scissor never carry
+      // luminance from an earlier scroll offset into the bloom/ray/streak taps.
+      hdr.scissorTest = false;
+      renderer.setRenderTarget(hdr); renderer.setClearColor(0x000000, 0); renderer.clear(true, true, false);
+      if (wide) { hdr.scissor.set(wide.x, wide.bottom, wide.w, wide.h); hdr.scissorTest = true; }
+      renderTo(hdr, scene, camera, false);
+    } finally { hdr.scissorTest = false; }
     // Bloom chain.
     M.prefilter.uniforms.tSrc.value = hdr.texture;
     M.prefilter.uniforms.uTexel.value.set(1 / size.W, 1 / size.H);

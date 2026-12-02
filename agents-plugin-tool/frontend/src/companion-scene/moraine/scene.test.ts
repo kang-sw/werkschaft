@@ -179,6 +179,25 @@ test("balanced refreshes the reflection every 3rd draw, high every draw, and bot
   assert.deepEqual(counts, { balanced: 3, high: 9 });
 });
 
+test("balanced reflection re-renders at once when the camera rises back above the waterline by a small step", t => {
+  const quality="balanced" as const;
+  const f = fixture(t, quality), resources = sceneResources(f.THREE), T = resources.THREE;
+  const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), quality);
+  t.after(() => { water.dispose(); resources.dispose(); });
+  water.resize({ w: 240, h: 280, pr: 1, W: 240, H: 280 }, quality);
+  const camera = new T.PerspectiveCamera(); camera.position.y = 0.06;
+  const frame: BeforeRender = { dt: 0, time: 0, idle: false, reducedMotion: false, scroll: 0, view: "", quality,
+    camera, sunDir: new T.Vector3(0, 1, 0), preset: tod.DEFAULT_PRESETS.day, renderer: f.api.renderer, engineApi: f.api };
+  let draws = 0; const renderTo = f.api.renderTo;
+  f.api.renderTo = (...args) => { draws++; renderTo(...args); };
+  water.beforeRender(frame); water.beforeRender(frame);
+  assert.equal(draws, 1, "steady above the waterline is throttled");
+  camera.position.y = 0.01; water.beforeRender(frame);
+  assert.equal(draws, 1, "below the waterline draws nothing");
+  camera.position.y = 0.06; water.beforeRender(frame);
+  assert.equal(draws, 2, "a sub-epsilon rise re-renders immediately instead of staying off");
+});
+
 test("reflection restores water, clip uniform and renderer state even if the reflection draw throws", t => {
   const f = fixture(t), resources = sceneResources(f.THREE), T = resources.THREE;
   const scene = new T.Scene(), water = createWater(T, f.api, scene, createShaders(f.api), "balanced");

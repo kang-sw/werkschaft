@@ -58,7 +58,11 @@ export function createWater(THREE: Three, api: EngineApi, scene: Scene, shaders:
     U.uRefl.value = target.texture; U.uReflOn.value = 0;
   }
   function beforeRender(frame: BeforeRender) {
-    if (disposed || !target || frame.camera.position.y < 0.05) { U.uReflOn.value = 0; return; }
+    if (disposed || !target || frame.camera.position.y < 0.05) {
+      // Below the waterline the mirror is off; forget the last pose so the first
+      // frame back above it re-renders instead of waiting for the throttle.
+      U.uReflOn.value = 0; gate.reset(); return;
+    }
     const source = frame.camera, renderer = frame.renderer;
     // Throttle: re-render the mirror every Nth draw (balanced: 3rd), or at once
     // when the camera, sun or target moved past an epsilon (scroll altitude,

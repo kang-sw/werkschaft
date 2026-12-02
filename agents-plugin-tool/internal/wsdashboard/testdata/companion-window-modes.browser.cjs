@@ -147,9 +147,14 @@ function scrollTo(page, distance) {
   return page.evaluate(async distance => {
     const list = document.getElementById('rlist');
     const max = list.scrollHeight - list.clientHeight;
+    const key = () => JSON.stringify([modeQA.win && [...modeQA.win], modeQA.windows.at(-1).debugState().scroll]);
+    const before = key(), top = list.scrollTop;
     list.scrollTop = Math.max(0, max - distance);
     list.dispatchEvent(new Event('scroll'));
     for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    // A loaded machine can delay the coalesced frame: wait until the stage
+    // consumed the new offset (bounded), then let it settle.
+    for (let i = 0; i < 80 && list.scrollTop !== top && key() === before; i++) await new Promise(resolve => setTimeout(resolve, 25));
     await new Promise(resolve => setTimeout(resolve, 60));
     const state = modeQA.windows.at(-1).debugState();
     return { max, distance: max - list.scrollTop, win: modeQA.win && [...modeQA.win], scroll: state.scroll,

@@ -42,6 +42,17 @@ test("poke coalesces a scroll burst into one draw per frame, caps the rate, and 
   clock.advance(20); assert.equal(draws,r+1); assert.equal(clock.pending,0);
 });
 
+test("a poke inside the 14ms spacing window lands exactly one trailing draw after it", () => {
+  const clock=fakeClock(); let draws=0;
+  const scheduler=createScheduler(clock,() => draws++,() => false);
+  scheduler.poke(false); assert.equal(draws,1);
+  clock.advance(5); scheduler.poke(false); assert.equal(draws,1,"too soon: nothing synchronous");
+  scheduler.poke(false);
+  clock.advance(7); assert.equal(draws,1,"still inside the spacing window");
+  clock.advance(13); assert.equal(draws,2,"exactly one trailing draw once the window passed");
+  scheduler.stop(); assert.equal(clock.pending,0);
+});
+
 test("scheduler shares the guarded slot math: bad intervals, non-finite and backward timestamps never draw", () => {
   for (const interval of [0, -1, NaN, Infinity]) assert.equal(dueSlot(0, 100, interval), null, String(interval));
   let draws = 0;

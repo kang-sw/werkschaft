@@ -1,6 +1,8 @@
 import type { Quality } from "./types.ts";
 
 export const QUALITY = {
+  // low intentionally disables HDR MSAA (msaa: 0): with dpr 1, no bloom and no
+  // reflection, it is the minimum-GPU tier and renders straight to the canvas.
   low: { dpr: 1, bloom: 0, msaa: 0, reflectionEvery: 1, cascades: [512], reflection: 0, particles: 0.35 },
   // balanced: 1.25 DPR, 2x MSAA, 3 down / 2 up bloom, reflection refreshed every 3rd draw.
   balanced: { dpr: 1.25, bloom: 3, msaa: 2, reflectionEvery: 3, cascades: [1024, 512], reflection: 512, particles: 0.65 },

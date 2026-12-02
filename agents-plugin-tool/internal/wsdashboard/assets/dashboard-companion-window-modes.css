@@ -119,7 +119,7 @@
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .wsbar {
   background: color-mix(in srgb, var(--wb-topic) 88%, transparent);
 }
-/* The rail and shell hover grounds mix into an opaque card; on a frosted card
+/* The rail and shell hover grounds mix into an opaque card; on a translucent card
    they would punch a solid hole, so they mix into transparency instead. */
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rs:hover {
   background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
