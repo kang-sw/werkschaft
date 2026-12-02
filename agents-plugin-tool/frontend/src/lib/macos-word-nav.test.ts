@@ -4,48 +4,86 @@ import { test } from "node:test";
 import * as nav from "./macos-word-nav.ts";
 
 // The module reads window, document and Event as globals at call time; each
-// load() installs a fresh fake set, as a new page would see.
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Any = any;
+// load() installs a fresh fake set, as a new page would see. The stubs below
+// model only the members the module touches and cross into its DOM-typed API
+// through the as* helpers.
+type ExecCall = [string, unknown];
+type Mods = { [key: string]: boolean | number | undefined };
+interface FakeNode {
+  nodeType: number; nodeName: string;
+  value: string; selectionStart: number; selectionEnd: number; selectionDirection: string;
+  disabled: boolean; readOnly: boolean; isContentEditable: boolean; events: string[];
+  getAttribute(name?: string): string | null;
+  setSelectionRange(a: number, b: number, d?: string): void;
+  setRangeText(t: string, a: number, b: number): void;
+  contains(n: unknown): boolean;
+  dispatchEvent(e: { type: string }): void;
+}
+type NodeInit = Partial<FakeNode>;
+interface FakeSelection {
+  rangeCount: number; anchorNode: string; isCollapsed: boolean;
+  modify?(alter: string, direction: string, granularity: string): void;
+  deleteFromDocument(): void;
+}
+interface FakeDoc {
+  listeners: [string, unknown, boolean][];
+  addEventListener(t: string, fn: unknown, cap: boolean): void;
+  execCommand(name: string, ui: boolean, val?: unknown): boolean;
+  execOk: boolean;
+  apply: ((name: string, val?: unknown) => boolean) | null;
+  sel?: FakeSelection;
+}
+interface FakeKey {
+  key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean;
+  isComposing: boolean; keyCode: number; defaultPrevented: boolean; target: FakeNode; prevented: boolean;
+  preventDefault(): void;
+}
+interface Loaded { nav: typeof nav; doc: FakeDoc; calls: ExecCall[] }
 
-function load(platform: string): { nav: typeof nav; doc: Any; calls: Any[]; win: Any } {
-  const calls: Any[] = [];
-  const win: Any = {};
-  const doc: Any = {
-    listeners: [] as Any[],
-    addEventListener(t: string, fn: Any, cap: boolean) { this.listeners.push([t, fn, cap]); },
-    execCommand(name: string, _ui: boolean, val?: unknown) { calls.push([name, val]); return doc.execOk !== false && doc.apply ? doc.apply(name, val) : doc.execOk !== false; },
+const asDoc = (d: FakeDoc) => d as unknown as Pick<Document, "addEventListener">;
+const asKey = (e: FakeKey) => e as unknown as KeyboardEvent;
+
+function load(platform: string): Loaded {
+  const calls: ExecCall[] = [];
+  const doc: FakeDoc = {
+    listeners: [],
+    addEventListener(t, fn, cap) { this.listeners.push([t, fn, cap]); },
+    execCommand(name, _ui, val) { calls.push([name, val]); return doc.execOk && doc.apply ? doc.apply(name, val) : doc.execOk; },
     execOk: true,
+    apply: null,
   };
-  win.document = doc;
-  win.navigator = { platform };
-  win.getSelection = () => doc.sel;
-  win.Event = class { type: string; constructor(type: string) { this.type = type; } };
-  const g: Any = globalThis;
+  const win = {
+    document: doc,
+    navigator: { platform },
+    getSelection: () => doc.sel,
+    Event: class { type: string; constructor(type: string) { this.type = type; } },
+  };
+  const g = globalThis as unknown as Record<string, unknown>;
   g.window = win;
   g.document = doc;
   g.Event = win.Event;
   Object.defineProperty(g, "navigator", { value: win.navigator, configurable: true, writable: true });
-  nav.install(doc);
-  return { nav, doc, calls, win };
+  nav.install(asDoc(doc));
+  return { nav, doc, calls };
 }
 
-function field(value: string, s: number, f: number, dir?: string, extra?: Any): Any {
-  const el: Any = Object.assign({
+function field(value: string, s: number, f: number, dir?: string, extra?: NodeInit): FakeNode {
+  const el: FakeNode = Object.assign({
     nodeType: 1, nodeName: "TEXTAREA", value, selectionStart: s, selectionEnd: f, selectionDirection: dir || "none",
-    disabled: false, readOnly: false, events: [] as string[],
+    disabled: false, readOnly: false, isContentEditable: false, events: [] as string[],
     getAttribute() { return null; },
-    setSelectionRange(a: number, b: number, d?: string) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = d || "none"; },
-    setRangeText(t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
-    dispatchEvent(e: Any) { this.events.push(e.type); },
+    setSelectionRange(this: FakeNode, a: number, b: number, d?: string) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = d || "none"; },
+    setRangeText(this: FakeNode, t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
+    contains: () => false,
+    dispatchEvent(this: FakeNode, e: { type: string }) { this.events.push(e.type); },
   }, extra);
   return el;
 }
-function key(target: Any, k: string, mods?: Any): Any {
+function key(target: FakeNode, k: string, mods?: Mods): FakeKey {
   return Object.assign({ key: k, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, isComposing: false, keyCode: 0, defaultPrevented: false, target,
-    prevented: false, preventDefault() { this.prevented = true; } }, mods);
+    prevented: false, preventDefault(this: FakeKey) { this.prevented = true; } }, mods);
 }
-function run(_h: Any, el: Any, k: string, mods?: Any): Any { const e = key(el, k, mods); nav.onKeyDown(e); return e; }
+function run(_h: Loaded, el: FakeNode, k: string, mods?: Mods): FakeKey { const e = key(el, k, mods); nav.onKeyDown(asKey(e)); return e; }
 
 // A lone surrogate is a UTF-16 unit whose pair partner is missing.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -61,10 +99,10 @@ test("install is a no-op off macOS and registers a capture listener on macOS", (
   assert.equal(load("Linux x86_64").doc.listeners.length, 0);
   const mac = load("MacIntel");
   assert.equal(mac.doc.listeners.length, 1);
-  assert.deepEqual([mac.doc.listeners[0][0], mac.doc.listeners[0][2]], ["keydown", true]);
+  assert.deepEqual(mac.doc.listeners.map(([type, , capture]) => [type, capture]), [["keydown", true]]);
   const forced = load("Win32");
-  assert.equal(forced.nav.install(forced.doc, { isMac: true }), true);
-  assert.equal(forced.nav.install(forced.doc, { isMac: false }), false);
+  assert.equal(forced.nav.install(asDoc(forced.doc), { isMac: true }), true);
+  assert.equal(forced.nav.install(asDoc(forced.doc), { isMac: false }), false);
   assert.equal(nav.isMac({ platform: "MacIntel" }), true);
   assert.equal(nav.isMac({ userAgentData: { platform: "macOS" }, platform: "Win32" }), true);
   assert.equal(nav.isMac({ platform: "Win32" }), false);
@@ -125,7 +163,7 @@ test("textarea ctrl+arrows and shift selection with direction reversal", () => {
 
 test("textarea ctrl+backspace/delete use execCommand delete and fall back to setRangeText", () => {
   const h = load("MacIntel");
-  let el: Any = null;
+  let el = field("", 0, 0);
   // Simulates a browser whose execCommand("delete") removes the selection.
   h.doc.apply = (name: string, val?: unknown) => {
     assert.equal(name, "delete");
@@ -190,14 +228,14 @@ test("execCommand delete that changes the value is trusted without a fallback", 
 
 test("exclusions: modifiers, other keys, composing, readonly, disabled, input types", () => {
   const h = load("MacIntel");
-  const cases = [
+  const cases: [string, Mods][] = [
     ["ArrowLeft", { metaKey: true }], ["ArrowLeft", { altKey: true }], ["ArrowUp", {}], ["ArrowDown", {}],
     ["a", {}], ["e", {}], ["k", {}], ["d", {}], ["h", {}], ["w", {}],
     ["Backspace", { metaKey: true }], ["Backspace", { altKey: true }], ["Backspace", { shiftKey: true }],
     ["ArrowLeft", { isComposing: true }], ["ArrowLeft", { keyCode: 229 }], ["ArrowLeft", { defaultPrevented: true }],
     ["ArrowLeft", { ctrlKey: false }],
   ];
-  for (const [k, m] of cases as [string, Any][]) {
+  for (const [k, m] of cases) {
     const el = field("foo bar", 7, 7);
     const e = run(h, el, k, m);
     assert.equal(e.prevented, false, k + JSON.stringify(m));
@@ -207,7 +245,7 @@ test("exclusions: modifiers, other keys, composing, readonly, disabled, input ty
     field("foo bar", 7, 7, "none", { readOnly: true }), field("foo bar", 7, 7, "none", { disabled: true }),
     ...["checkbox", "radio", "button", "submit", "range", "number", "date", "color", "file", "hidden", "email"].map((t: string) =>
       field("foo bar", 7, 7, "none", { nodeName: "INPUT", getAttribute: () => t })),
-    { nodeType: 1, nodeName: "DIV", isContentEditable: false, getAttribute: () => null },
+    field("foo bar", 7, 7, "none", { nodeName: "DIV" }),
   ];
   for (const el of blocked) assert.equal(run(h, el, "ArrowLeft").prevented, false);
   const text = field("foo bar", 7, 7, "none", { nodeName: "INPUT", getAttribute: () => "search" });
@@ -217,12 +255,12 @@ test("exclusions: modifiers, other keys, composing, readonly, disabled, input ty
 
 test("contenteditable uses Selection.modify and execCommand delete", () => {
   const h = load("MacIntel");
-  const mods: Any[] = [];
-  const sel = { rangeCount: 1, anchorNode: "n", isCollapsed: true,
-    modify(this: Any, a: string, d: string, g: string) { mods.push([a, d, g]); if (a === "extend") this.isCollapsed = false; },
+  const mods: unknown[] = [];
+  const sel: FakeSelection = { rangeCount: 1, anchorNode: "n", isCollapsed: true,
+    modify(this: FakeSelection, a: string, d: string, g: string) { mods.push([a, d, g]); if (a === "extend") this.isCollapsed = false; },
     deleteFromDocument() { mods.push("del"); } };
   h.doc.sel = sel;
-  const el = { nodeType: 1, nodeName: "DIV", isContentEditable: true, getAttribute: () => "true", contains: () => true, dispatchEvent() {} };
+  const el = field("", 0, 0, "none", { nodeName: "DIV", isContentEditable: true, getAttribute: () => "true", contains: () => true });
   run(h, el, "ArrowLeft");
   run(h, el, "ArrowRight", { shiftKey: true });
   assert.deepEqual(mods, [["move", "backward", "word"], ["extend", "forward", "word"]]);
@@ -233,7 +271,7 @@ test("contenteditable uses Selection.modify and execCommand delete", () => {
   mods.length = 0; sel.isCollapsed = true; h.doc.execOk = false;
   run(h, el, "Delete");
   assert.deepEqual(mods, [["extend", "forward", "word"], "del"]);
-  const noModify = Object.assign({}, sel, { modify: undefined });
+  const noModify: FakeSelection = { ...sel, modify: undefined };
   h.doc.sel = noModify;
   assert.equal(run(h, el, "ArrowLeft").prevented, false);
 });
@@ -321,11 +359,11 @@ test("every caret offset keeps edits and selections on pair boundaries", () => {
   const h = load("MacIntel");
   h.doc.execOk = false;
   const texts = ["foo 😀 bar", "😀😀x", "a𝐀b c", "x👍🏽 y"];
-  const moves: [string, Any?][] = [["Backspace"], ["Delete"], ["ArrowLeft"], ["ArrowRight"],
+  const moves: [string, Mods?][] = [["Backspace"], ["Delete"], ["ArrowLeft"], ["ArrowRight"],
     ["ArrowLeft", { shiftKey: true }], ["ArrowRight", { shiftKey: true }]];
   for (const t of texts) {
     for (let i = 0; i <= t.length; i++) {
-      for (const [k, m] of moves as [string, Any?][]) {
+      for (const [k, m] of moves) {
         const el = field(t, i, i);
         run(h, el, k, m);
         const where = JSON.stringify([t, i, k, m || {}]);
