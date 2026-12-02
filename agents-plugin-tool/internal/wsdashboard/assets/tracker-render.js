@@ -946,11 +946,7 @@
     }
     if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); qEsc(); }
   }
-  // Editors keep their own keys: a terminal card (its .xterm helper textarea),
-  // the composer, and any textarea or contenteditable never lose Ctrl+K or
-  // Ctrl+Space to the palette; / also stays typed in inputs and selects.
-  // Ctrl+K, Ctrl+Space and Cmd+K open it from anywhere but a terminal, which
-  // keeps its own keys; '/' only outside a text field.
+  // Ctrl+K and Cmd+K open search outside terminals; / stays typed in editors.
   function qShortcut(e) {
     if (e.isComposing || e.keyCode === 229 || e.altKey) return false;
     var t = e.target && e.target.closest ? e.target : null, k = (e.key || '').toLowerCase() === 'k';

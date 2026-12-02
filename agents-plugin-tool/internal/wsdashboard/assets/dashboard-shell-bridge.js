@@ -312,7 +312,7 @@
     });
     // The shell's hotkeys besides the rail's: the search palette's keys
     // (tracker.js qShortcut) open the shown frame's palette; Ctrl+K,
-    // Ctrl+Space and Cmd+K stay with a terminal by qShortcut's target rule.
+    // and Cmd+K stay with a terminal by qShortcut's target rule.
     doc.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
       var t = e.target, typing = !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])"));

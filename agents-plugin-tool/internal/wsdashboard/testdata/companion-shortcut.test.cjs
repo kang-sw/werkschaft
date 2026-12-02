@@ -50,24 +50,24 @@ test('focus message is admitted by shell schema', () => {
   vm.runInContext(read('shell.js'), ctx);
   assert.ok(ctx.window.WsShell.message({wsShell:'companion-focus'}));
 });
-test('settings and doc-frame shortcut listeners guard typing and composition', () => {
+test('settings and doc-frame companion shortcuts preserve editable and terminal guards', () => {
   const docSource = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'), 'utf8');
-  for (const source of [
-    block(read('dashboard-settings.js'), '  document.addEventListener("keydown", function (e)', '  document.addEventListener("keydown", function (e) {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey'),
-    block(docSource, '  d.addEventListener("keydown", function (e) {\n    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey', '  // Like the session document')
+  for (const [source, marker, end] of [
+    [read('dashboard-settings.js'), '  document.addEventListener("keydown", function (e)', '  if (modal) document.addEventListener'],
+    [docSource, '  d.addEventListener("keydown", function (e) {\n\n    if (!e.defaultPrevented', '  // Like the session document']
   ]) {
-    let handler, posts = 0;
-    const doc = {addEventListener:(_, fn)=>handler=fn};
-    const ctx = vm.createContext({document:doc, d:doc, root:{hasAttribute:()=>false},
-      send:()=>posts++, post:()=>posts++});
-    vm.runInContext(source, ctx);
-    assert.equal(typeof handler, 'function');
-    handler(event()); assert.equal(posts, 1);
-    for (const attrs of [{isComposing:true}, {keyCode:229}, {defaultPrevented:true},
-      {ctrlKey:true}, {altKey:true}, {metaKey:true}, {target:{closest:()=>({})}}]) {
-      handler(event(attrs)); assert.equal(posts, 1);
-    }
+    const handlers = [], posts = [];
+    const doc = {addEventListener:(_, fn)=>handlers.push(fn)};
+    vm.runInNewContext(block(source, marker, end), {document:doc, d:doc,
+      root:{hasAttribute:()=>false}, send:(_,m)=>posts.push(m.key), post:m=>posts.push(m.wbDoc)});
+    const fire = e => handlers.forEach(fn=>fn(e));
+    fire(event()); assert.deepEqual(posts, ['companion']);
+    const input = {closest:s=>s.includes('input') ? {} : null};
+    fire(event({target:input})); assert.equal(posts.length, 1);
+    fire(event({key:'1', code:'Digit1', ctrlKey:true, shiftKey:false, target:input}));
+    assert.deepEqual(posts, ['companion','companion']);
+    fire(event({key:'1', code:'Digit1', ctrlKey:true, shiftKey:false, target:{closest:()=>({})}}));
+    assert.equal(posts.length, 2);
   }
 });
 test('doc relay admits visible current frames and rejects hidden/pending frames', () => {
@@ -107,4 +107,38 @@ test('compact focus receiver only focuses the visible compact composer', () => {
   vm.runInContext(src, ctx); assert.equal(focus, 1);
   ctx.shHidden = true; vm.runInContext(src, ctx); assert.equal(focus, 1);
   ctx.shHidden = false; ctx.compact = false; vm.runInContext(src, ctx); assert.equal(focus, 1);
+});
+test('shell Ctrl+1 works in editors; capture Ctrl+Space emits only cancelable hook', () => {
+  const handlers = [], emitted = [], posted = [];
+  let calls = 0;
+  const doc = {addEventListener:(kind, fn, capture)=>handlers.push({fn,capture}), dispatchEvent:e=>emitted.push(e)};
+  const ctx = {doc, shell:true, framed:false, shHidden:false, shSettingsEntry:null,
+    CustomEvent:class {constructor(type, options) {this.type=type; Object.assign(this, options);}},
+    window:{WsCompanionMessenger:{isMounted:()=>true,keyboardToggle:()=>calls++}},
+    shPost:(kind,m)=>posted.push(m.key), shSearch:()=>assert.fail('search must not open'),
+    tkSearch:()=>assert.fail('search must not open')};
+  vm.runInNewContext(block(bridge, '  function companionShortcut()', '  if (shell && window.WsShell)'), ctx);
+  const fire = e => {handlers.filter(h=>h.capture).forEach(h=>h.fn(e)); handlers.filter(h=>!h.capture).forEach(h=>h.fn(e));};
+  const editor = {closest:s=>s.includes('input') ? {} : null};
+  const one = event({key:'1',code:'Digit1',ctrlKey:true,shiftKey:false,target:editor});
+  fire(one); assert.equal(calls,1); assert.ok(one.defaultPrevented);
+  const space = event({ctrlKey:true,shiftKey:false,target:editor});
+  fire(space); assert.ok(space.defaultPrevented); assert.equal(emitted.length,1);
+  assert.equal(emitted[0].type,'ws-ctrl-space'); assert.equal(emitted[0].cancelable,true);
+  for (const attrs of [{key:'1',code:'Digit1'}, {key:' ',code:'Space'}]) {
+    const term=event({...attrs,ctrlKey:true,shiftKey:false,target:{closest:()=>({})}});
+    fire(term); assert.ok(!term.defaultPrevented);
+  }
+  assert.equal(calls,1); assert.equal(emitted.length,1);
+  ctx.shell=false; ctx.framed=true;
+  fire(event({ctrlKey:true,shiftKey:false})); assert.deepEqual(posted,['ctrl-space']);
+});
+test('doc Ctrl+Space relays hook while terminals retain native keys', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'),'utf8');
+  const start = source.indexOf('  // Ctrl+K and Cmd+K');
+  const end = source.indexOf('  d.addEventListener("keydown", function (e) {',source.indexOf('  d.addEventListener("keydown", function (e) {',start)+1);
+  let handler; const posts=[];
+  vm.runInNewContext(source.slice(start,end),{d:{addEventListener:(_,fn)=>handler=fn},post:m=>posts.push(m.wbDoc)});
+  const e=event({ctrlKey:true,shiftKey:false}); handler(e); assert.ok(e.defaultPrevented); assert.deepEqual(posts,['ctrl-space']);
+  const term=event({ctrlKey:true,shiftKey:false,target:{closest:()=>({})}});handler(term);assert.ok(!term.defaultPrevented);
 });
