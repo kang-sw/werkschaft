@@ -20,8 +20,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsremoterelay"
 )
 
-// Only the external OAuth process is deterministic. HTTP, sockets, pairing,
-// crypto, directory projections and mailbox persistence all use production code.
+// External OAuth and agent/CLI processes are deterministic. HTTP, sockets,
+// pairing, crypto, directory projections and mailbox persistence use production code.
 type remoteE2ECommands struct {
 	mu     sync.Mutex
 	logins int

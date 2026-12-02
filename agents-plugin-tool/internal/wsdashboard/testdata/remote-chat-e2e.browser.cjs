@@ -1,5 +1,5 @@
 // Real Go daemon + bridge + relay. Only the external agent/CLI and OAuth process
-// are driven through the Go fixture's control seam; production requests are never routed.
+// are driven through the Go fixture's control seam; production requests are never intercepted.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -201,7 +201,9 @@ async function backup(page) {
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
     assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'false');
+    assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▸'));
     await pc.locator('.rc-ab-toggle').first().click();
+    assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▾'));
     await pc.waitForFunction(() => [...document.querySelectorAll('.rc-ab-line2')].some(e => e.title === 'Project · topic'));
     await address(pc, '지난 작업');
     await pc.locator('.rc-composer-input:disabled').waitFor();

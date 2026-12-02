@@ -105,3 +105,17 @@ test("neutral turn-end notices remain absent in group timelines", () => {
   timeline.update([divider], room, { contacts: [contact], hosts: [host] });
   assert.equal((timeline.element as unknown as StubNode).children[0]?.textContent, "응답 없이 작업이 완료되었습니다");
 });
+
+
+test("timeline headers show local HH:MM, retain the exact timestamp tooltip and fall back for invalid dates", () => {
+  const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+  const timeline = createTimeline(doc, t);
+  const iso = "2026-12-02T20:26:33.719685Z", date = new Date(iso);
+  const expected = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const valid = { ...message(0), ts: iso }, invalid = { ...message(1), ts: "unparseable timestamp" };
+  timeline.update([valid, invalid], room, { contacts: [contact], hosts: [host] });
+  const rows = timeline.element.children;
+  assert.equal((rows[0] as HTMLElement).dataset.meta, `나 · ${expected}`);
+  assert.equal((rows[0] as HTMLElement).title, iso);
+  assert.equal((rows[1] as HTMLElement).dataset.meta, "나 · unparseable timestamp");
+});

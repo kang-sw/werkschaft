@@ -29,7 +29,10 @@ export function createTimeline(doc: Document, t: Translate) {
         return el(doc, "article", "rc-msg-row");
       }, (row, { message, sender, receipt }) => {
         row.className = `rc-msg-row rc-msg-${message.role}`; row.dataset.eventId = message.event_id;
-        row.dataset.meta = message.role === "divider" ? "" : `${sender} · ${message.ts}`;
+        const date = new Date(message.ts);
+        const time = Number.isNaN(date.getTime()) ? message.ts : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+        row.dataset.meta = message.role === "divider" ? "" : `${sender} · ${time}`;
+        row.title = message.ts;
         setText(row, message.role === "divider" ? t("응답 없이 작업이 완료되었습니다") : message.text);
         row.dataset.receipt = receipt;
         row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);

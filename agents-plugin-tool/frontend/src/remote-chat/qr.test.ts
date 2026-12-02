@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import encodeQR, { Bitmap } from "@paulmillr/qr";
+import encodeQR from "qr";
+import { createHash } from "node:crypto";
 
 import { decodeQRFromImageBlob, decodeQRFromRGBA, startCameraQRScanner } from "./qr.ts";
 
 const uri = "ws-pair://v1?relay=https%3A%2F%2Frelay.example&host=host-vector&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&code=pair-vector-code&name=Work+PC";
-function qrImage(value = uri): { width: number; height: number; data: Uint8ClampedArray } {
-  const matrix = encodeQR(value, "raw", { scale: 4, border: 4 });
-  const bitmap = new Bitmap({ width: matrix[0]!.length, height: matrix.length });
-  bitmap.data = matrix;
-  const image = bitmap.toImage();
-  return { width: image.width, height: image.height, data: new Uint8ClampedArray(image.data) };
+function qrImage(value = uri, scale = 4, themed = false): { width: number; height: number; data: Uint8ClampedArray } {
+  const matrix = encodeQR(value, "raw", { scale, border: 4, ecc: "low" });
+  const width = matrix[0]!.length, height = matrix.length;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const color = matrix[y]![x] ? themed ? [20, 21, 24] : [0, 0, 0] : themed ? [231, 231, 228] : [255, 255, 255];
+    data.set([...color, 255], (y * width + x) * 4);
+  }
+  return { width, height, data };
 }
 
 function replaceGlobal(t: TestContext, name: string, value: unknown): void {
@@ -61,8 +65,11 @@ function browser(t: TestContext, image = qrImage()) {
   });
   let draws = 0;
   let readError: Error | undefined;
+  const canvasOperations: string[] = [];
   const context = {
-    drawImage: () => { draws++; },
+    fillStyle: "",
+    fillRect: (x: number, y: number, width: number, height: number) => { canvasOperations.push(`fill ${context.fillStyle} ${x},${y},${width},${height}`); },
+    drawImage: () => { draws++; canvasOperations.push("draw"); },
     getImageData: () => { if (readError) throw readError; return image; },
   };
   const track = new FakeTrack();
@@ -76,7 +83,7 @@ function browser(t: TestContext, image = qrImage()) {
   replaceGlobal(t, "navigator", { mediaDevices });
   return {
     video, element: video as unknown as HTMLVideoElement, track, secondTrack, stream, mediaDevices, documentMock,
-    draws: () => draws,
+    draws: () => draws, canvasOperations,
     failRead: () => { readError = new Error("Canvas read failed"); },
   };
 }
@@ -93,6 +100,21 @@ test("real generated QR matrices roundtrip through the bundled decoder", () => {
   }
 });
 
+test("dense pairing symbols with themed Go QR colors decode at integer scales without finder misses", () => {
+  // Deterministic dense byte-mode symbols vary data around finder-like patterns.
+  // The retired decoder occasionally stopped before the true bottom-left finder.
+  for (let index = 0; index < 64; index++) {
+    const key = createHash("sha256").update(`dense-key-${index}`).digest("base64url");
+    const code = createHash("sha256").update(`dense-code-${index}`).digest("base64url");
+    const value = "ws-pair://v1?" + new URLSearchParams({ relay: "https://relay-acceptance.example/remote", host: `host-${code.slice(0, 16)}`,
+      pk: key, code, name: `작업 PC ${index}` });
+    for (const scale of [5, 8]) {
+      const image = qrImage(value, scale, true);
+      assert.equal(decodeQRFromRGBA(image.data, image.width, image.height), value, `dense symbol ${index} at scale ${scale}`);
+    }
+  }
+});
+
 test("image bitmap decoding releases the bitmap on success and failure", async (t) => {
   const image = qrImage();
   const env = browser(t, image);
@@ -100,6 +122,7 @@ test("image bitmap decoding releases the bitmap on success and failure", async (
   replaceGlobal(t, "createImageBitmap", async () => ({ width: image.width, height: image.height, close: () => { closes++; } }));
   assert.equal(await decodeQRFromImageBlob(new Blob(["fixture"])), uri);
   assert.equal(closes, 1);
+  assert.deepEqual(env.canvasOperations, [`fill #ffffff 0,0,${image.width},${image.height}`, "draw"], "transparent uploads composite onto a white quiet zone before decoding");
   env.failRead();
   await assert.rejects(decodeQRFromImageBlob(new Blob(["fixture"])), /Canvas read failed/);
   assert.equal(closes, 2);

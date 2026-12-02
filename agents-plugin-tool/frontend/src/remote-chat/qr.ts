@@ -1,4 +1,4 @@
-import decodeQR from "@paulmillr/qr/decode.js";
+import decodeQR from "qr/decode.js";
 
 const maxImagePixels = 16 * 1024 * 1024;
 
@@ -21,6 +21,8 @@ function decodeImage(source: CanvasImageSource, width: number, height: number): 
   canvas.height = height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("QR image canvas is unavailable");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
   context.drawImage(source, 0, 0);
   return decodeQRFromRGBA(context.getImageData(0, 0, width, height).data, width, height);
 }

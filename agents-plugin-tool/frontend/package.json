@@ -13,9 +13,9 @@
   "devDependencies": {
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
-    "@paulmillr/qr": "0.3.0",
     "@types/node": "24.19.4",
     "esbuild": "0.28.2",
+    "qr": "0.7.2",
     "typescript": "7.0.2"
   },
   "engines": {

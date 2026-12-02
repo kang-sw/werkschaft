@@ -49,11 +49,15 @@ export function createDirectory(doc: Document, mode: "desktop" | "mobile", t: Tr
         const section = el(doc, "section", "rc-ab-host");
         const list = el(doc, "div", "rc-ab-list");
         let expanded = mode === "mobile" || !host.is_local;
-        const header = button(doc, "", () => { expanded = !expanded; list.hidden = !expanded; header.setAttribute("aria-expanded", String(expanded)); }, "rc-ab-toggle");
+        let label = "", warning = "";
+        const renderHeader = () => setText(header, `${label} ${expanded ? "▾" : "▸"}${warning}`);
+        const header = button(doc, "", () => { expanded = !expanded; list.hidden = !expanded; header.setAttribute("aria-expanded", String(expanded)); renderHeader(); }, "rc-ab-toggle");
         header.setAttribute("aria-expanded", String(expanded)); list.hidden = !expanded;
         section.append(header, list);
         hosts.set(section, { header, list, update(h, entries) {
-          setText(header, `${h.is_local ? t("이 PC") : h.host_name} · ${entries.length} ▾${h.status === "unpaired" || h.status === "revoked" ? ` · ${t("재페어링 필요")}` : ""}`);
+          label = `${h.is_local ? t("이 PC") : h.host_name} · ${entries.length}`;
+          warning = h.status === "unpaired" || h.status === "revoked" ? ` · ${t("재페어링 필요")}` : "";
+          renderHeader();
           reconcileKeyedChildren(list, entries, memberKey, createRow, (row, entry) => rows.get(row)?.(entry, h.is_local));
         } });
         return section;
