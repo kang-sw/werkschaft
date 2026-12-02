@@ -70,11 +70,13 @@ func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive fun
 }
 
 // incompleteCensusCoversHolder reports whether an incomplete holder listing
-// could still hide holder id. It checks generation failures and global
-// discovery incompleteness BEFORE attached siblings (because paginated Core
-// census can attach earlier siblings before failing a later page), and never
-// assumes unrelated placeholders are exhaustive for a live process whose own
-// generation was not cleanly enumerated.
+// could still hide holder id. While inventory.Incomplete is true, an attached
+// sibling in the same generation cannot prove completeness (holderhub clears
+// g.err before starting a paginated rescan, and a global discovery error can
+// coexist with unrelated failed placeholders). Absence is only treated as
+// proven during an incomplete census when unrelated/dead Core failure records
+// are present and the worker's own process (and any matching failed Core
+// generation PID) is provably dead.
 func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Listing, alive func(int) bool) bool {
 	if !inventory.Incomplete {
 		return false
@@ -92,10 +94,10 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 		return true
 	}
 	if gen, isCore := coreHolderGeneration(id); isCore {
-		// Check own-generation failure placeholders FIRST: mid-pagination
+		// Check own-generation failure placeholders first: mid-pagination
 		// failures leave earlier siblings attached while still emitting a
-		// failed placeholder for gen. An attached sibling must never override
-		// a failed own-generation census.
+		// failed placeholder for gen. Only settle immediately when both the
+		// failed Core generation PID and the recorded worker PID are provably dead.
 		for _, fg := range failedCoreGens {
 			if fg.ID == gen || strings.ReplaceAll(fg.ID, ":", "-") == gen {
 				if fg.PID > 0 && alive != nil && !alive(fg.PID) && (hostPID <= 0 || !alive(hostPID)) {
@@ -104,29 +106,10 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 				return true
 			}
 		}
-		// Own generation has no failed placeholder. If an attached sibling from
-		// gen is present, gen's full paginated census succeeded cleanly (g.err == nil),
-		// proving id is absent from its own generation even if other generations failed.
-		for _, info := range inventory.Holders {
-			if !info.Attached {
-				continue
-			}
-			if otherGen, ok := coreHolderGeneration(info.ID); ok && otherGen == gen {
-				return false
-			}
-		}
-		// Neither own-gen failure nor own-gen attached sibling is present: a
-		// global Core discovery or first-time attach error could still have
-		// omitted gen alongside unrelated failedCoreGens. Only treat as absent
-		// when the recorded worker process is provably dead.
-		if hostPID > 0 && alive != nil && !alive(hostPID) {
-			return false
-		}
-		return true
 	}
-	// Legacy per-process holder: if the incompleteness came from failed Core
-	// generation placeholder(s) and the recorded worker process is provably
-	// dead, do not stall on the unrelated Core failure.
+	// Never let an attached sibling in the same generation override
+	// inventory.Incomplete while the worker's own process is alive or its
+	// liveness is unknown: settle immediately only when hostPID is provably dead.
 	if hostPID > 0 && alive != nil && !alive(hostPID) {
 		return false
 	}

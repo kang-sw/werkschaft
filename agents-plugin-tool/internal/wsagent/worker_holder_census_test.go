@@ -134,17 +134,30 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 			t.Fatal("global discovery error did not protect Core worker")
 		}
 
-		// Own Core generation has an attached sibling and NO failed placeholder for genA:
-		// genA's full paginated census succeeded cleanly, so gc-genA-1 is absent.
-		healthyOwnGen := wsholder.Listing{
+		// Mid-rescan / mixed-placeholder case: attached same-gen sibling gc-genA-2
+		// plus only an unrelated failed placeholder genB while Incomplete == true.
+		// Because holderhub clears g.err before starting a paginated rescan (and a
+		// global discovery error can coexist with unrelated placeholders), an
+		// attached sibling MUST NOT override Incomplete while HostPID is alive or
+		// liveness is unknown; a provably dead HostPID still retires promptly.
+		midRescanOrMixed := wsholder.Listing{
 			Incomplete: true,
 			Holders: []wsholder.Info{
 				{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
 				{ID: "genB", PID: 5001, Attached: false},
 			},
 		}
-		if incompleteCensusCoversHolder("gc-genA-1", 4001, healthyOwnGen, aliveAll) {
-			t.Fatal("Core worker waited even though its own Core generation had a clean complete census")
+		if !incompleteCensusCoversHolder("gc-genA-1", 4001, midRescanOrMixed, aliveAll) {
+			t.Fatal("attached sibling overrode Incomplete for live worker during mid-rescan/mixed-placeholder census")
+		}
+		if !incompleteCensusCoversHolder("gc-genA-1", 4001, midRescanOrMixed, nil) {
+			t.Fatal("attached sibling overrode Incomplete when worker liveness is unknown")
+		}
+		if !incompleteCensusCoversHolder("gc-genA-1", 0, midRescanOrMixed, deadAll) {
+			t.Fatal("attached sibling overrode Incomplete when worker HostPID is unknown")
+		}
+		if incompleteCensusCoversHolder("gc-genA-1", 4001, midRescanOrMixed, deadAll) {
+			t.Fatal("dead Core worker waited on unrelated failed Core generation genB")
 		}
 
 		// Own Core generation failed and PID is alive: must wait (do not assume dead).
@@ -183,6 +196,13 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 				listing: []wsholder.Info{
 					{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
 					{ID: "genA", PID: 5000, Attached: false},
+				},
+			},
+			{
+				name: "mid_rescan_attached_sibling_with_unrelated_failure_live_worker",
+				listing: []wsholder.Info{
+					{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
+					{ID: "genB", PID: 5001, Attached: false},
 				},
 			},
 			{
@@ -335,6 +355,35 @@ func TestWorkerRejoinIncompleteCensusScopedAndBounded(t *testing.T) {
 		}
 		if h.holders.opCount("stop") != 0 {
 			t.Fatalf("absent holder was stopped: %v", h.holders.opList())
+		}
+	})
+
+	t.Run("mid_rescan_attached_sibling_with_unrelated_failure_retires_dead_worker", func(t *testing.T) {
+		h, _ := workerRecoveryHarness(t, BackendCodex)
+		id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+		h.runner.Close()
+		h.holders.restart()
+		h.holders.vanish(holder)
+		rec := h.record(id)
+		rec.HolderID = "gc-genA-1"
+		rec.MCPHolder = "gc-genA-1"
+		if err := writeRecord(wsdashboard.SessionDir(h.dir, id), rec); err != nil {
+			t.Fatal(err)
+		}
+		h.opts.Alive = func(int) bool { return false }
+		h.opts.Holders = failedCoreGenHolders{
+			HolderHost: h.holders,
+			extras: []wsholder.Info{
+				{ID: "gc-genA-2", PID: 5000, Attached: true, Child: &wsholder.ChildStatus{PID: 4002}},
+				{ID: "genB", PID: 5001, Attached: false},
+			},
+		}
+		h.opts.heartbeat = time.Hour
+		h.startAt("http://127.0.0.1:1")
+		wait(t, "incomplete holder scan", h.runner.rejoined)
+
+		if got := h.record(id); got.HolderID == "gc-genA-1" {
+			t.Fatalf("dead Core worker in genA stalled on unrelated failed genB: %+v", got)
 		}
 	})
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -101,22 +102,43 @@ func (e *retryableHTTPError) Error() string {
 
 func (e *retryableHTTPError) Unwrap() error { return ErrNotDelivered }
 
-// parseMCPRetryAfter parses an HTTP Retry-After header (delay-seconds or HTTP-date).
+// parseMCPRetryAfter parses a positive HTTP Retry-After header (delay-seconds
+// or HTTP-date). Zero, negative, malformed, or past values return (0, false).
+// Positive delay-seconds values that would overflow time.Duration saturate to
+// math.MaxInt64 instead of wrapping negative.
 func parseMCPRetryAfter(val string, now time.Time) (time.Duration, bool) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return 0, false
 	}
-	if secs, err := strconv.Atoi(val); err == nil {
-		if secs < 0 {
-			return 0, true
+	allDigits := true
+	for i := 0; i < len(val); i++ {
+		if val[i] < '0' || val[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		const maxRetryAfterSeconds = int64(math.MaxInt64 / time.Second)
+		secs, err := strconv.ParseInt(val, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) {
+				return time.Duration(math.MaxInt64), true
+			}
+			return 0, false
+		}
+		if secs <= 0 {
+			return 0, false
+		}
+		if secs > maxRetryAfterSeconds {
+			return time.Duration(math.MaxInt64), true
 		}
 		return time.Duration(secs) * time.Second, true
 	}
 	if t, err := http.ParseTime(val); err == nil {
 		d := t.Sub(now)
-		if d < 0 {
-			d = 0
+		if d <= 0 {
+			return 0, false
 		}
 		return d, true
 	}
@@ -219,28 +241,29 @@ func (m *MCP) retryConnect(ctx context.Context, f func() (json.RawMessage, error
 		if !errors.Is(err, ErrNotDelivered) {
 			return out, err
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return out, err
-		}
 		waitDelay := delay
 		var httpRetry *retryableHTTPError
-		if errors.As(err, &httpRetry) && httpRetry.hasAfter {
+		if errors.As(err, &httpRetry) && httpRetry.hasAfter && httpRetry.retryAfter > waitDelay {
 			waitDelay = httpRetry.retryAfter
 		}
-		if waitDelay > remaining {
-			waitDelay = remaining
+		now := time.Now()
+		// Never shorten a required backoff or server Retry-After into an early
+		// attempt, and never issue another attempt at or after the deadline.
+		if !now.Before(deadline) || waitDelay >= deadline.Sub(now) {
+			return out, err
 		}
-		if waitDelay > 0 {
-			timer := time.NewTimer(waitDelay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		} else if ctx.Err() != nil {
+		timer := time.NewTimer(waitDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
 			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			return out, err
 		}
 		if delay < 2*time.Second {
 			delay *= 2
