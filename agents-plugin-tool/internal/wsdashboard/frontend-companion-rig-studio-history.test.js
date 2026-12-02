@@ -330,6 +330,11 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-pip.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(
+    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"),
+    context,
+    { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
+  );
+  vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,
     { filename: "dashboard-companion-rig-studio-stage.js" }
@@ -612,6 +617,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
 
   for (const file of [
     "dashboard-companion-vrm-variants.js",
+    "dashboard-companion-vrm-pose-beats.js",
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",

@@ -10,7 +10,7 @@ const { pathToFileURL } = require("node:url");
 
 const DEG = Math.PI / 180;
 const ASSETS = path.join(__dirname, "..", "assets");
-const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
+const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
 
 function loadModules(names = MODULES) {
   const win = { WsCompanion: {} };
@@ -41,7 +41,7 @@ function loadModules(names = MODULES) {
 const num = a => Array.from(a, v => v + 0);
 
 test("phone_hold off-hand floats outward/forward of the torso; phone-typing keeps its IK base", () => {
-  const P = loadModules(["vrm-variants", "vrm-pose"]).vrmCoLeadPose;
+  const P = loadModules(["vrm-variants", "vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   const at = over => P.computeCoLeadTargets({ elapsed: 1.7, ...over });
   const idle = at({});
   const hold = at({ phoneHoldWeight: 1 });
@@ -67,7 +67,7 @@ test("phone_hold off-hand floats outward/forward of the torso; phone-typing keep
 });
 
 test("phone typing tucks the right thumb while preserving the left grip and pointing fingers", () => {
-  const P = loadModules(["vrm-pose"]).vrmCoLeadPose;
+  const P = loadModules(["vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   const at = (phoneTypingWeight, fingerPreset) =>
     P.computeCoLeadTargets({ elapsed: 1.7, phoneHoldWeight: 1, phoneTypingWeight, fingerPreset });
   const [hold, halfway, tap, forcedPoint] = [at(0), at(0.5), at(1), at(1, "point")];
@@ -91,7 +91,7 @@ test("phone typing tucks the right thumb while preserving the left grip and poin
 });
 
 test("typing/working shoulders, chest and head are livelier but bounded and smooth", () => {
-  const P = loadModules(["vrm-variants", "vrm-pose"]).vrmCoLeadPose;
+  const P = loadModules(["vrm-variants", "vrm-pose-beats", "vrm-pose"]).vrmCoLeadPose;
   const run = over => {
     const out = [];
     for (let i = 0; i < 60 * 24; i++) out.push(P.computeCoLeadTargets({ elapsed: i / 60, typingWeight: 1, workingWeight: 1, ...over }));

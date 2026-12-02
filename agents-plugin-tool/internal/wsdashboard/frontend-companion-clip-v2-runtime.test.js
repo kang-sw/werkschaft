@@ -13,7 +13,7 @@ const response = (status, body = "") => ({ status, ok: status === 200, text: asy
 function loadModules(fetch) {
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C }, fetch });
-  for (const name of ["vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
+  for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
     const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }

@@ -3,7 +3,8 @@
 
   // ============================================================================
   // Co-Lead Prop Math: framing solvers, accent palette and color helpers, damping
-  // utilities, and the stateless laptop measurement / projection / anchor helpers.
+  // utilities, and laptop measurement / projection / anchor helpers. Holds no mutable
+  // module-level state: only constants and frozen tables; scratch objects are caller-supplied.
   // Loaded before dashboard-companion-vrm-props.js, which owns the prop lifecycle.
   // ============================================================================
 

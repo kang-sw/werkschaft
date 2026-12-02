@@ -12,6 +12,7 @@ function loadRigStudio() {
   });
   for (const file of [
     "dashboard-companion-vrm-variants.js",
+    "dashboard-companion-vrm-pose-beats.js",
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",
@@ -462,6 +463,11 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
+  vm.runInContext(
+    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"),
+    context,
+    { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
+  );
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,

@@ -129,6 +129,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
@@ -440,7 +441,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     console
   });
   for (const f of [
-    "dashboard-companion-vrm-variants.js", "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
+    "dashboard-companion-vrm-variants.js", "dashboard-companion-vrm-pose-beats.js", "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
     "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
     "dashboard-companion-rig-studio-timeline.js", "dashboard-companion-rig-studio-inspector.js",
     "dashboard-companion-rig-studio.js"

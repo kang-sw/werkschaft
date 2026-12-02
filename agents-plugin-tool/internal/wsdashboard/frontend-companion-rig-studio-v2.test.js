@@ -92,6 +92,7 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), context, { filename: file });
   for (const file of [
     "dashboard-companion-vrm-variants.js",
+    "dashboard-companion-vrm-pose-beats.js",
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",
