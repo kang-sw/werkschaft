@@ -74,7 +74,7 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
             && task.required.has(node.key)
             && task.items.some(({ cue, previous }) => cue.kind === "prop"
               && cue.placement.kind === "attach" && anchorOwner(cue.placement.socket) === node.key
-              && cue.duration > 0 && previous?.kind === "prop"
+              && (cue.duration > 0 || node.items.every(item => item.cue.kind === "ik_off")) && previous?.kind === "prop"
               && !previous.anchors.some(anchor => anchorOwner(anchor.name) === node.key))));
           if (!eligible.length || eligible.length !== blocked.length) return false;
           handoffs = eligible;

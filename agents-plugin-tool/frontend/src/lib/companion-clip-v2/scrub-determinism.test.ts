@@ -46,8 +46,9 @@ function createRig() {
   };
   const mixer = createMixer(host);
   return {
-    eval(playback: ReturnType<typeof createPlayback>, total: number): Snapshot {
-      mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
+    eval(playback: ReturnType<typeof createPlayback>, total: number, dt?: number): Snapshot {
+      if (dt === undefined) mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
+      else mixer.frame(playback.eval(total, host).sources, { total, dt });
       return { hand: [...hand.point], handRot: [...hand.rotation], phone: [...phone.position], phoneRot: [...phone.rotation], look: [...look] };
     },
   };
@@ -65,22 +66,33 @@ async function phoneCheck() {
   return createPlayback(compileClosure(closure));
 }
 
-async function synthetic() {
+async function synthetic(attach: Record<string, unknown> = { dur: 0.1 }) {
   const text = JSON.stringify({ schema: "ws-companion-clip/v2", key: "root", dur: 3, steps: [
     ["prop", "phone", ["attach", "desk#spot"], { show: true, rot_of: "desk#spot" }],
     ["at", 0.15], ["ik", "hand_l", ["pos_of", "phone#grip"], { rot_of: "phone#grip", dur: 0.25 }],
-    ["at", 0.42], ["prop", "phone", ["attach", "palm_l"], { dur: 0.1 }], ["ik_off", "hand_l", { dur: 0.3 }],
+    ["at", 0.42], ["prop", "phone", ["attach", "palm_l"], attach], ["ik_off", "hand_l", { dur: 0.3 }],
   ] });
   return createPlayback(compileClosure(await loadClipClosure("root", (source, ref) => (
     source === "v2" && ref === "root" ? text : undefined))));
 }
 
-for (const [name, make] of [["phone_check", phoneCheck], ["synthetic ik -> attach + ik_off", synthetic]] as const) {
+const zeroDuration = () => synthetic({});
+const deskGrip = [desk.position[0], desk.position[1] + 0.01, desk.position[2]];
+const clips = [["phone_check", phoneCheck], ["synthetic ik -> attach + ik_off", synthetic], ["dur 0 attach + ik_off", zeroDuration]] as const;
+
+// While ik_off fades, the hand target must come from the pinned desk grip, never the palm-attached phone.
+function assertDesk(name: string, T: number, got: Snapshot): void {
+  const d = Math.hypot(...got.hand.map((v, i) => v - deskGrip[i]!));
+  assert.ok(d < 0.1, `${name} T=${T} hand target is ${d} from the desk grip`);
+}
+
+for (const [name, make] of clips) {
   test(`${name}: scrub result is independent of direction and history`, async () => {
     const playback = await make();
     const worst: Record<string, number> = {};
     for (const T of [0.45, 0.55, 0.65, 1.0, 1.5]) {
       const fresh = createRig().eval(playback, T);
+      if (T < 0.72) assertDesk(name, T, fresh);
       const forward = createRig();
       for (const t of [0, 0.2, 0.4, T]) forward.eval(playback, t);
       const forwardAt = forward.eval(playback, T);
@@ -97,5 +109,20 @@ for (const [name, make] of [["phone_check", phoneCheck], ["synthetic ik -> attac
       }
     }
     console.log(`${name} worst deviation`, JSON.stringify(worst));
+  });
+}
+
+for (const [name, make] of clips) {
+  test(`${name}: live playback keeps phone#grip pinned to the desk through ik_off`, async () => {
+    const playback = await make();
+    const rig = createRig();
+    let last = 0;
+    for (const t of [0, 0.15, 0.42, 0.45, 0.6, 0.72]) {
+      const got = rig.eval(playback, t, Math.max(t - last, 1e-3));
+      last = t;
+      if (t >= 0.42 && t < 0.72) assertDesk(name, t, got);
+    }
+    const seek = createRig().eval(playback, 0.55, 0.016);
+    assertDesk(name, 0.55, seek);
   });
 }

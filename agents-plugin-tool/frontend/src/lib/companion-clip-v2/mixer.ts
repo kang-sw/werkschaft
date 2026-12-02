@@ -367,7 +367,7 @@ export function createMixer(host: MixerHost) {
         amounts.set(name, amount);
       }
       host.expressions?.(amounts, reflexes);
-      // Manual drags (dt 0) always rebuild spring state from rest so direction and step size never matter.
+      // Static scrub and inspector evaluations (dt 0) always rebuild spring state from rest so direction and step size never matter.
       const reset = time.scrub === true && (time.dt === 0 || priorScrub === undefined || time.total < priorScrub || time.total - priorScrub > 0.1);
       priorScrub = time.scrub ? time.total : undefined;
       host.spring?.({ dt: time.dt, reset, settleTicks: reset ? 10 : 0, state: reflexes.get("spring") ?? "auto" });
