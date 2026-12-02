@@ -7,6 +7,7 @@ related:
   261127-feat-ws-companion-layered-agents-and-naming: companion-work dispatch approval gate consumer
 sage-review-design-reviewed: e50069590159d5c6
 sage-review-completeness-reviewed: e50069590159d5c6
+completed: 2026-12-02
 ---
 
 # Timed Auto-Approval (TTL) for Dashboard Control Actions and Proactive Permission Requests (`daemon.request_permission`)
@@ -554,6 +555,20 @@ Implement the full server-side timed approval & proactive permission engine with
   - `go test ./internal/wsagent/... -run "Test.*DashboardControlAccess.*|Test.*Close.*"`
 - Verify: exact scope normalization & wildcard/forbidden-path rejection (including `/api/daemon/grants*`), caller-session isolation (`sessionA` grant never approves `sessionB`), fast-pass on sufficient remaining TTL, bundle approval granting all listed scopes and auto-approving matching queued confirmations, explicit `deny` revoking existing scope grants, instant revocation on `POST /api/daemon/grants/revoke`, `setDashboardControlAccess(false)`, session close, and process exit/crash (161), a matching grant with no visible tab still failing `no_active_tab` (159), `caller_label` populated on confirm payloads and grant snapshots with reply-ID fallback (158), the (160) tool result shape for fast-pass, shorter-preset approval and each failure code, and T0 backward-compatibility (omitted `ttl_sec` = 1-shot approval in single mode), and `invalid_ttl` rejection leaving the request pending for out-of-preset `ttl_sec` and for an omitted/`0` `ttl_sec` approve on a bundle.
 
+### Result (a61b372b) - 2026-12-02
+
+- **Landed commits:** `f7f78709` (in-memory TTL grant store, scope normalization, `/api/daemon/grants` & `/api/daemon/grants/revoke`, bridge contract, Companion Brain prompt guidance), `ede2d4b7` (`daemon.request_permission` MCP registration, `s.conversation` caller binding, `wsagent` revocation hooks and `AgentRecordSnapshot.Label`, `cmd/ws-mcp` wiring), `813d5114` & `a61b372b` (hardened `RevokeDaemonGrantsForSession` to cancel pending confirmations for the revoked session with lock-safe tab liveness check, documented `/api/daemon/grants*` in `daemon.curl` description, and `gofmt` alignment).
+- **Decisions:**
+  - `RevokeDaemonGrantsForSession` cancels any still-pending confirmation belonging to the revoked session (`daemon-confirm-clear` + dismissed waiter) so a late approval click after session exit/revocation returns `409 Conflict` and never mints an orphaned grant for a resumed `ReplyID` (Decision 161).
+  - Kept `newAgentRunner` and `newAgentRunnerWithHired` signatures unchanged in `cmd/ws-mcp` by threading `OnRevokeDaemonGrants` through `newAgentRunnerWithHooks`.
+- **Verification (remote on `w5090`):**
+  - `go vet ./...`: PASS
+  - `go test -race ./internal/wsdashboard/... -run "TestDaemon.*|TestCompanionBrainPrompt.*|TestIdeShellDaemonConfirmOverlayCSS"`: PASS (25.168s; includes `TestDaemonRevokeSessionCancelsPendingConfirmation`)
+  - `go test -race ./internal/mcp/... -run "TestDaemon.*|TestCompanionWork.*|TestListedToolSchemasFitByteCap"`: PASS (4.673s)
+  - `go test ./internal/wsagent/... -run "Test.*DashboardControlAccess.*|Test.*Close.*|Test.*RevokeDaemonGrants.*"`: PASS (14.470s)
+  - `go test -count=1 -short ./internal/wstestutil`: PASS (3.932s)
+  - `go test -c ./cmd/ws-mcp`: PASS
+
 ### Phase 2: Unified Common-Chat UI, Active-TTL Pill/Strip & Popover, 11-Locale i18n & Visual Verification
 
 Builds on Phase 1's landed HTTP/SSE/MCP contract to port the approved mockup (`752d42d23`) into production dashboard assets:
@@ -583,6 +598,17 @@ Builds on Phase 1's landed HTTP/SSE/MCP contract to port the approved mockup (`7
 **Phase 2 Verification Boundary:**
 - All Phase 2 unit, i18n, browser, and visual checks listed in `## Verification` pass.
 
+### Result (1b28a886) - 2026-12-02
+
+- **Landed commits:** `4c567972` (unified single/bundle confirmation banner, active-TTL pane pill / messenger slim strip / shell fallback dock, upward `.dc-grant-pop` popover, SSE `daemon-grant-state` & `GET /api/daemon/grants` hydration in `dashboard-stream.js`, Node unit tests), `d6fd8ba5` (all 21 new `js.dc.confirm.*` and `js.dc.grants.*` keys across all 11 `wsi18n` locale tables), `1b28a886` (narrow caller-badge truncation polish and `data-dc-grant-pop` shell `.frames` lift when the pane grant popover opens inside a session iframe).
+- **Decisions:**
+  - Secondary timed-preset buttons (`5m`, `15m`, `{M}m only`) use `data-daemon-confirm-action="approve-ttl"` with `data-ttl-sec` while keeping primary approve on `data-daemon-confirm-action="approve"`, preserving existing Playwright strict single-locator compatibility (`[data-daemon-confirm-action="approve"]`).
+  - Pane `.dc-grant-slot` mounts inside `.composer > .cbadges > .sbwrap` (falling back to `.cbadges`) to fit the production 2-column `.cbadges` grid cleanly beside `#sbadge`, and opening `.dc-grant-pop` inside a session iframe sets `data-dc-grant-pop` on shell `:root` to lift `.frames` to `z-index: 60` (`var(--z-popovers)`) matching `data-fpopover`.
+- **Verification:**
+  - Remote on `w5090`: `go test ./internal/wsi18n/...` PASS (6.558s), `TestIdeShellDaemonConfirmOverlayCSS` PASS (inside `wsdashboard` `-race` run), `node --test internal/wsdashboard/testdata/daemon-confirm-dock.test.cjs internal/wsdashboard/testdata/daemon-guide.test.cjs` PASS (28/28, 99.16ms).
+  - Headless Chrome side-by-side visual verification (all 4 scenarios on 520px Regular Session pane & 360px Companion Messenger + 360px narrow pane breakpoint, trusted 1-click Revoke & untrusted click rejection; temporary screenshots under `D:/Temp/dc-timed-approval-verify/` deleted after visual inspection): `compared D:/Temp/dc-timed-approval-verify/prod-{pane,msg}-{1..4}.png vs ai-docs/assets/mockups/261202/control-action-timed-approval/index.html: match` (11/11 DOM geometry assertions passed: zero horizontal overflow, 1-row vs 2-row controls, `18px` `.dc-pane-host[data-has-grants="1"]` clearance with `11px` gap above pill, `z-index: 60` upward `.dc-grant-pop`).
+  - Independent `code-review-lite` over `9be370eb2..1b28a8867`: clean (0 Critical, 0 Important, 4 Minor; 3 minors addressed in `813d5114`/`a61b372b`).
+
 ## Verification
 
 1. **Remote Go & JS Test Suites (run on `w5090` via `D:/sys_lock.sh remote w5090 run` from `agents-plugin-tool/`, never local Windows):**
@@ -602,3 +628,8 @@ Builds on Phase 1's landed HTTP/SSE/MCP contract to port the approved mockup (`7
    - Anti-self-approval: `data-ws-dom-exclude="1"` on all banner/pill/strip/popover nodes and `event.isTrusted === true` on all decision/revoke handlers.
 3. **Headless Chrome Side-by-Side Visual Verification (Required):**
    - Capture live dashboard screenshots across all 4 approved mockup scenarios — (1) reactive single-action banner on `520px` Regular Session pane & `360px` Companion Messenger, (2) proactive `daemon.request_permission` bundle banner, (3) active-TTL pill (`.composer > .cbadges`) / slim strip (above `.ws-cm-composer`) + expanded upward `.dc-grant-pop` + 1-click Revoke, and (4) queued `+N` badge — and inspect them side-by-side against the approved visual reference mockup at [index.html](ai-docs/assets/mockups/261202/control-action-timed-approval/index.html) (commit `752d42d2385990ea070c05b1dc6327dd56ed5100`) to confirm layout fidelity, zero clipping or overlap at `360px` and `520px`, `18px` `.dc-pane-host` clearance when grants are active, and `z-index: 60` popover stacking.
+
+
+## Resolution (2026-12-02)
+
+Implemented Phase 1 (in-memory TTL grant store, exact scope normalization, daemon.request_permission MCP tool, HTTP/SSE contract, instant revocation hooks across wsagent and cmd/ws-mcp, Companion Brain prompt guidance) and Phase 2 (unified single/bundle confirmation banner, active-TTL pane pill / messenger slim strip / shell fallback dock, upward scope popover, 11-locale wsi18n tables, headless Chrome side-by-side visual verification matching the approved mockup, and lite code review hardening). All remote Go (-race, go vet, wsi18n, wstestutil) and Node tests pass.
