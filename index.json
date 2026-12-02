@@ -537,17 +537,7 @@
       }
     },
     "261202-feat-ws-remote-chat-pwa-and-drawer": {
-      "registered_at": "2026-12-02T12:17:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-02T18:17:04Z",
-        "impl": {
-          "branch": "impl/develop/roman-ultra-slang"
-        }
-      }
+      "registered_at": "2026-12-02T12:17:27Z"
     },
     "261202-refactor-ws-dashboard-board-viewport-controller": {
       "registered_at": "2026-12-02T02:57:52Z",
