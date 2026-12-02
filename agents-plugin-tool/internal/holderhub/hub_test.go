@@ -93,8 +93,10 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error, 
 		specs <- s
 		return p, nil
 	}), Hooks: core.Hooks{Ready: func(context.Context, core.Endpoint) error { close(ready); return nil }, Cleanup: func(context.Context, core.Endpoint) error { return os.Remove(recordPath) }}}
-	for _,change := range configure { change(&options) }
-	svc,err:=core.NewService(options)
+	for _, change := range configure {
+		change(&options)
+	}
+	svc, err := core.NewService(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,11 @@ func TestKindMappingEnvironmentAndChildMetrics(t *testing.T) {
 			t.Fatal("child absent")
 		}
 		p.finish()
-		wstestutil.Wait(t, "exit acknowledged", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id] == nil, "entry still retained" })
+		wstestutil.Wait(t, "exit acknowledged", func() (bool, string) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.entries[id] == nil, "entry still retained"
+		})
 	}
 	env := normalizeEnvironment([]string{"=C:=C:\\work", "Path=first", "PATH=last", "A="}, true)
 	if len(env) != 2 || env[0] != "PATH=last" || env[1] != "A=" {
@@ -398,7 +404,11 @@ func TestFinalInventoryChecksEveryPage(t *testing.T) {
 		spawn(t, h, id)
 		<-specs
 		(<-processes).finish()
-		wstestutil.Wait(t, "exit acked", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id] == nil, "entry still retained" })
+		wstestutil.Wait(t, "exit acked", func() (bool, string) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.entries[id] == nil, "entry still retained"
+		})
 	}
 	ctx, cancel := callContext()
 	defer cancel()

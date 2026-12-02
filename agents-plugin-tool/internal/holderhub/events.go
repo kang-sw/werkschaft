@@ -28,7 +28,11 @@ func (h *Hub) Scan() {
 	h.mu.Unlock()
 	seen := map[string]bool{}
 	for _, d := range records {
-		id := d.Record.ID; if id == "" { id = d.Name }; seen[id] = true
+		id := d.Record.ID
+		if id == "" {
+			id = d.Name
+		}
+		seen[id] = true
 		if !d.Authenticated {
 			h.mu.Lock()
 			id := d.Record.ID
@@ -62,20 +66,24 @@ func (h *Hub) Scan() {
 			}
 			g = h.adopt(d.Record, c)
 		}
-		h.census(ctx,g,c)
- }
- // Complete discovery plus an absent record and dead connection proves that
- // the generation retired. End reconnect rather than leaving a ghost census.
- if completeDiscovery {
-  h.mu.Lock()
-  for id,g := range h.generations {
-   if !seen[id] && (g.client == nil || g.client.Err()!=nil) {
-    delete(h.generations,id)
-    for _,e := range h.entries { if e.generation==g { h.retireEntryLocked(e) } }
-   }
-  }
-  h.mu.Unlock()
- }
+		h.census(ctx, g, c)
+	}
+	// Complete discovery plus an absent record and dead connection proves that
+	// the generation retired. End reconnect rather than leaving a ghost census.
+	if completeDiscovery {
+		h.mu.Lock()
+		for id, g := range h.generations {
+			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
+				delete(h.generations, id)
+				for _, e := range h.entries {
+					if e.generation == g {
+						h.retireEntryLocked(e)
+					}
+				}
+			}
+		}
+		h.mu.Unlock()
+	}
 }
 func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 	h.mu.Lock()
@@ -96,17 +104,24 @@ func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
 			}
 			h.mu.Lock()
 			e := h.entries[h.rawIDs[st.ChildID]]
-   if e == nil {
-    h.mu.Unlock()
-    // Inventory may precede a durable Ack that already reclaimed the entry.
-    current,err := c.Status(ctx,st.ChildID)
-    if err!=nil { h.mu.Lock(); g.err,h.incomplete=err,true; h.mu.Unlock(); continue }
-    if current.Acked { continue }
-    st=current
-    h.mu.Lock()
-    e=h.newEntryLocked(g,st)
-   }
-   owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
+			if e == nil {
+				h.mu.Unlock()
+				// Inventory may precede a durable Ack that already reclaimed the entry.
+				current, err := c.Status(ctx, st.ChildID)
+				if err != nil {
+					h.mu.Lock()
+					g.err, h.incomplete = err, true
+					h.mu.Unlock()
+					continue
+				}
+				if current.Acked {
+					continue
+				}
+				st = current
+				h.mu.Lock()
+				e = h.newEntryLocked(g, st)
+			}
+			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
 			e.updateStatusLocked(st)
 			st = e.status
 			from := e.seq + 1
@@ -149,11 +164,19 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64)
 	h.mu.Unlock()
 	return nil
 }
+
 // Once an event is missing, later buffered frames must not advance the cursor.
 func (e *entry) enqueueLocked(d delivery) bool {
- if e.overflowClient == d.client { return false }
- select { case e.queue <- d: return true
- default: e.overflowClient=d.client; return false }
+	if e.overflowClient == d.client {
+		return false
+	}
+	select {
+	case e.queue <- d:
+		return true
+	default:
+		e.overflowClient = d.client
+		return false
+	}
 }
 func (h *Hub) demux(g *generation, c *core.Client) {
 	defer h.wg.Done()
@@ -161,9 +184,11 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 		h.mu.Lock()
 		e := h.entries[h.rawIDs[ev.ChildID]]
 		current := g.client == c
-		if e!=nil && current && e.overflowClient!=c {
-   if !e.enqueueLocked(delivery{ev,c}) { go c.Close() }
-  }
+		if e != nil && current && e.overflowClient != c {
+			if !e.enqueueLocked(delivery{ev, c}) {
+				go c.Close()
+			}
+		}
 		h.mu.Unlock()
 	}
 	h.mu.Lock()
@@ -193,7 +218,7 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 			h.Scan()
 			h.mu.Lock()
 			connected := g.client != nil && g.client.Err() == nil
-			closed := h.closed || h.generations[g.record.ID]!=g
+			closed := h.closed || h.generations[g.record.ID] != g
 			h.mu.Unlock()
 			if closed || connected {
 				return
@@ -315,12 +340,19 @@ func (h *Hub) persistExit(e *entry) error {
 	h.mu.Unlock()
 	exit := st.Exit
 	if st.StartedAt == "" {
-  ctx,cancel:=callContext(); current,err:=c.Status(ctx,e.raw); cancel()
-  if err!=nil { return err }
-  h.mu.Lock(); e.updateStatusLocked(current); st=e.status; h.mu.Unlock()
- }
- started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
- desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
+		ctx, cancel := callContext()
+		current, err := c.Status(ctx, e.raw)
+		cancel()
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		e.updateStatusLocked(current)
+		st = e.status
+		h.mu.Unlock()
+	}
+	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
+	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
 	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal

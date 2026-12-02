@@ -109,26 +109,40 @@ func TestCoalesceBufferedDeliveryRace(t *testing.T) {
 			s.mu.Unlock()
 		}
 	}()
- var received []byte
- check:=func(frame outbound){
-  var e Event
-  if err:=json.Unmarshal(frame.data,&e);err!=nil{t.Fatal(err)}
-  if e.Op=="output"{
-   if e.StreamOffset!=uint64(len(received)) || e.CombinedOffset!=uint64(len(received)){t.Fatal("non-contiguous delivery")}
-   received=append(received,e.Data...)
-  }
- }
- for i:=0;i<5000;i++{
-  s.mu.Lock()
+	var received []byte
+	check := func(frame outbound) {
+		var e Event
+		if err := json.Unmarshal(frame.data, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Op == "output" {
+			if e.StreamOffset != uint64(len(received)) || e.CombinedOffset != uint64(len(received)) {
+				t.Fatal("non-contiguous delivery")
+			}
+			received = append(received, e.Data...)
+		}
+	}
+	for i := 0; i < 5000; i++ {
+		s.mu.Lock()
 		frame, ok := conn.nextLocked()
 		s.mu.Unlock()
 		if ok {
 			check(frame)
 		}
 	}
- wg.Wait()
- for{s.mu.Lock();frame,ok:=conn.nextLocked();s.mu.Unlock();if !ok{break};check(frame)}
- if !bytes.Equal(received,bytes.Repeat([]byte{120,10},5000)){t.Fatalf("lost/duplicated bytes: %d",len(received))}
+	wg.Wait()
+	for {
+		s.mu.Lock()
+		frame, ok := conn.nextLocked()
+		s.mu.Unlock()
+		if !ok {
+			break
+		}
+		check(frame)
+	}
+	if !bytes.Equal(received, bytes.Repeat([]byte{120, 10}, 5000)) {
+		t.Fatalf("lost/duplicated bytes: %d", len(received))
+	}
 }
 func TestParityFilteringCaptureAuditAndTimes(t *testing.T) {
 	p := newProcess()
@@ -280,41 +294,69 @@ func TestParityGoldenFrames(t *testing.T) {
 }
 
 func TestLargeLogicalLineFitsClientFrames(t *testing.T) {
- p:=newProcess()
- s:=testService(t,Options{Starter:StartFunc(func(context.Context,SpawnSpec)(Process,error){return p,nil})})
- c:=testClient(t,s);ctx:=testContext(t)
- id,err:=c.Reserve(ctx);if err!=nil{t.Fatal(err)}
- spec:=fakeSpec(t,id);spec.Kind="lead"
- if _,err=c.Spawn(ctx,spec);err!=nil{t.Fatal(err)}
- data:=append(bytes.Repeat([]byte("x"),900<<10),byte(10))
- written:=make(chan error,1)
- go func(){_,err:=p.outWriter.Write(data);p.finish();written<-err}()
- var got []byte
- for{select{
- case ev:=<-c.Events():
-  if ev.Op=="gap"{t.Fatal("large line caused a gap")}
-  if ev.Op=="output"{
-   if ev.StreamOffset!=uint64(len(got)) || ev.CombinedOffset!=uint64(len(got)){t.Fatal("output offset hole")}
-   got=append(got,ev.Data...)
-  }
-  if ev.Op=="exit"{
-   if err:=<-written;err!=nil{t.Fatal(err)}
-   if !bytes.Equal(got,data){t.Fatalf("long line got %d want %d",len(got),len(data))}
-   return
-  }
- case <-ctx.Done():t.Fatal(ctx.Err())
- }}
+	p := newProcess()
+	s := testService(t, Options{Starter: StartFunc(func(context.Context, SpawnSpec) (Process, error) { return p, nil })})
+	c := testClient(t, s)
+	ctx := testContext(t)
+	id, err := c.Reserve(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := fakeSpec(t, id)
+	spec.Kind = "lead"
+	if _, err = c.Spawn(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	data := append(bytes.Repeat([]byte("x"), 900<<10), byte(10))
+	written := make(chan error, 1)
+	go func() { _, err := p.outWriter.Write(data); p.finish(); written <- err }()
+	var got []byte
+	for {
+		select {
+		case ev := <-c.Events():
+			if ev.Op == "gap" {
+				t.Fatal("large line caused a gap")
+			}
+			if ev.Op == "output" {
+				if ev.StreamOffset != uint64(len(got)) || ev.CombinedOffset != uint64(len(got)) {
+					t.Fatal("output offset hole")
+				}
+				got = append(got, ev.Data...)
+			}
+			if ev.Op == "exit" {
+				if err := <-written; err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, data) {
+					t.Fatalf("long line got %d want %d", len(got), len(data))
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 }
-func TestCoalesceCannotMutatePreviouslySentSequenceOnReattach(t *testing.T){
- s,err:=NewService(Options{Endpoint:endpoint()});if err!=nil{t.Fatal(err)}
- c:=&child{id:"child",coalesce:true,ring:outputRing{next:1,limit:2<<20}}
- conn:=newServerConn(s,nil)
- s.mu.Lock();defer s.mu.Unlock()
- s.appendOutputLocked(c,"stdout",[]byte("first"),true)
- sub:=s.attachLocked(conn,c,1);sub.ready=true
- if _,ok:=conn.nextLocked();!ok{t.Fatal("initial delivery missing")}
- // A reconnect sampled from before the first sink finished sequence 1.
- sub=s.attachLocked(conn,c,1);sub.ready=true
- s.appendOutputLocked(c,"stdout",[]byte("second"),false)
- if len(c.ring.records)!=2 || string(c.ring.records[0].event.Data)!="first" || c.ring.records[1].event.Seq!=2{t.Fatal("stale cursor mutated sent bytes")}
+func TestCoalesceCannotMutatePreviouslySentSequenceOnReattach(t *testing.T) {
+	s, err := NewService(Options{Endpoint: endpoint()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &child{id: "child", coalesce: true, ring: outputRing{next: 1, limit: 2 << 20}}
+	conn := newServerConn(s, nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appendOutputLocked(c, "stdout", []byte("first"), true)
+	sub := s.attachLocked(conn, c, 1)
+	sub.ready = true
+	if _, ok := conn.nextLocked(); !ok {
+		t.Fatal("initial delivery missing")
+	}
+	// A reconnect sampled from before the first sink finished sequence 1.
+	sub = s.attachLocked(conn, c, 1)
+	sub.ready = true
+	s.appendOutputLocked(c, "stdout", []byte("second"), false)
+	if len(c.ring.records) != 2 || string(c.ring.records[0].event.Data) != "first" || c.ring.records[1].event.Seq != 2 {
+		t.Fatal("stale cursor mutated sent bytes")
+	}
 }

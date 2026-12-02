@@ -253,7 +253,9 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			continue
 		}
 		// Encoded sequences stay immutable across detach and stale replay cursors.
-		if event.Op == "output" { ch.sentThrough = max(ch.sentThrough, event.Seq) }
+		if event.Op == "output" {
+			ch.sentThrough = max(ch.sentThrough, event.Seq)
+		}
 		return outbound{data: b}, true
 	}
 	return outbound{}, false

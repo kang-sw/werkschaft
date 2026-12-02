@@ -45,23 +45,23 @@ type delivery struct {
 	client *core.Client
 }
 type entry struct {
-	id string
+	id               string
 	done, workerDone chan struct{}
-	overflowClient *core.Client
-	spawnAttempted bool
-	generation     *generation
-	raw            string
-	launch         wsholder.LaunchSpec
-	transportMu    sync.Mutex
-	attachedClient *core.Client
-	attachedNext   uint64
-	status         core.Status
-	seq            uint64
-	queue          chan delivery
-	exitDelivered  chan struct{}
-	exitSeen       bool
-	persistMu      sync.Mutex
-	persistErr     error
+	overflowClient   *core.Client
+	spawnAttempted   bool
+	generation       *generation
+	raw              string
+	launch           wsholder.LaunchSpec
+	transportMu      sync.Mutex
+	attachedClient   *core.Client
+	attachedNext     uint64
+	status           core.Status
+	seq              uint64
+	queue            chan delivery
+	exitDelivered    chan struct{}
+	exitSeen         bool
+	persistMu        sync.Mutex
+	persistErr       error
 }
 
 func New(o Options) *Hub {
@@ -165,7 +165,9 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 }
 func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 	id := h.rawIDs[st.ChildID]
-	if id == "" { id = mapped(st.ChildID) }
+	if id == "" {
+		id = mapped(st.ChildID)
+	}
 	e := h.entries[id]
 	if e == nil {
 		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
@@ -176,12 +178,15 @@ func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 	}
 	return e
 }
+
 // The caller holds Hub.mu. Durable exits have drained through their sinks.
 func (h *Hub) retireEntryLocked(e *entry) {
- if h.entries[e.id] != e { return }
- delete(h.entries,e.id)
- delete(h.rawIDs,e.raw)
- close(e.done)
+	if h.entries[e.id] != e {
+		return
+	}
+	delete(h.entries, e.id)
+	delete(h.rawIDs, e.raw)
+	close(e.done)
 }
 func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	h.mu.Lock()
@@ -267,19 +272,25 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
 	launch, c := e.launch, e.generation.client
- firstAttempt := !e.spawnAttempted
- e.spawnAttempted = true
- submitted := false
- h.mu.Unlock()
- defer func() {
-  if spawnErr == nil { return }
-  var protocol *core.Error
-  // Ambiguous mutation outcomes can hide a child: retain them for census.
-  if submitted && (!errors.As(spawnErr,&protocol) || !protocol.PreAdmission) { return }
-  h.mu.Lock()
-  if e.status.State == "reserved" { h.retireEntryLocked(e) }
-  h.mu.Unlock()
- }()
+	firstAttempt := !e.spawnAttempted
+	e.spawnAttempted = true
+	submitted := false
+	h.mu.Unlock()
+	defer func() {
+		if spawnErr == nil {
+			return
+		}
+		var protocol *core.Error
+		// Ambiguous mutation outcomes can hide a child: retain them for census.
+		if submitted && (!errors.As(spawnErr, &protocol) || !protocol.PreAdmission) {
+			return
+		}
+		h.mu.Lock()
+		if e.status.State == "reserved" {
+			h.retireEntryLocked(e)
+		}
+		h.mu.Unlock()
+	}()
 	var session struct {
 		Kind string `json:"kind"`
 	}
@@ -328,23 +339,25 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	ctx, cancel := callContext()
 	defer cancel()
 	submitted = true
- st, err := c.Spawn(ctx, request)
- var expired *core.Error
- if firstAttempt && errors.As(err,&expired) && expired.Code == "result_expired" {
-  // Only authoritative expiry of a never-spawned reservation can allocate anew.
-  // Preserve consumer bindings without periodic refresh I/O or wire changes.
-  replacement, reserveErr := c.Reserve(ctx)
-  if reserveErr != nil { return wsholder.ChildStatus{}, reserveErr }
-  h.mu.Lock()
-  delete(h.rawIDs,e.raw)
-  e.raw = replacement
-  h.rawIDs[replacement] = id
-  e.status.ChildID = replacement
-  h.mu.Unlock()
-  request.ChildID = replacement
-  st, err = c.Spawn(ctx,request)
- }
- if err != nil {
+	st, err := c.Spawn(ctx, request)
+	var expired *core.Error
+	if firstAttempt && errors.As(err, &expired) && expired.Code == "result_expired" {
+		// Only authoritative expiry of a never-spawned reservation can allocate anew.
+		// Preserve consumer bindings without periodic refresh I/O or wire changes.
+		replacement, reserveErr := c.Reserve(ctx)
+		if reserveErr != nil {
+			return wsholder.ChildStatus{}, reserveErr
+		}
+		h.mu.Lock()
+		delete(h.rawIDs, e.raw)
+		e.raw = replacement
+		h.rawIDs[replacement] = id
+		e.status.ChildID = replacement
+		h.mu.Unlock()
+		request.ChildID = replacement
+		st, err = c.Spawn(ctx, request)
+	}
+	if err != nil {
 		return wsholder.ChildStatus{}, err
 	}
 	h.mu.Lock()
