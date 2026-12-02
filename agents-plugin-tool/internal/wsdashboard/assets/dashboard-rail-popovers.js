@@ -1210,7 +1210,7 @@
   }
 
   // --- rail worktree delete ----------------------------------------------------
-  // A linked worktree row's trash button (.rdel) opens the delete modal: a
+  // A linked worktree row's delete button (.rdel) opens the delete modal: a
   // <dialog> shown modal, made once outside the rail region (which every
   // update replaces). It reads the daemon's check (the preview route) and
   // shows it: the folder, the branch the delete keeps, the changed files, a
