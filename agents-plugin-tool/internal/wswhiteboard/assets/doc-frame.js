@@ -367,17 +367,27 @@
     e.preventDefault();
     post({ wbDoc: "rail" });
   });
-  // Ctrl+K, Ctrl+Space and Cmd+K (the host palette's keys, by tracker.js
+  // Ctrl+K and Cmd+K (the host palette's keys, by tracker.js
   // qShortcut: only a terminal keeps them, and a body has none) open the
   // host's search palette ({wbDoc: "search"}).
   d.addEventListener("keydown", function (e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     var k = (e.key || "").toLowerCase() === "k";
     if (e.metaKey ? e.ctrlKey || !k : !k && e.code !== "Space" && e.key !== " ") return;
+    if (e.target?.closest?.(".xterm, .tm-host")) return;
     e.preventDefault();
-    post({ wbDoc: "search" });
+    post({ wbDoc: k ? "search" : "ctrl-space" });
   });
   d.addEventListener("keydown", function (e) {
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (root.hasAttribute("data-animation-paused")) return;
+      e.preventDefault();
+      post({ wbDoc: "companion" });
+      return;
+    }
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || !e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
     var t = e.target;
     if (root.hasAttribute("data-animation-paused") || (t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host"))))) return;

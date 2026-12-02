@@ -79,6 +79,29 @@ IDs, unique within the conversation so the user can cite any item:
   items to fresh IDs in every ticket carrying them, update the last-ID line,
   and state the mapping once: `(04) -> (15), (05) -> (16)`.
 
+### Discussion
+
+When direction or design is open:
+
+- Stress-test premises and trade-offs before endorsing; evaluate claims
+  alone, raise a risk once with reasoning, then follow the user's call
+  (prevents false consensus).
+- When docs and code disagree or rationale is unclear, have
+  {{.ExploreAgent}} trace `{{.McpNamespace}}/rationale.query` or `git log`
+  (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching
+  topics; state gaps instead of guessing.
+- Never infer unstated intent, invent requirements, or assume ambiguous
+  preferences are settled: ask explicitly. Batch independent policy asks,
+  hold dependent ones, and in chat prose use `(nn)` IDs with no queue
+  (announced/technical need no ack).
+- For UI or visual interaction design, propose
+  `{{.SkillNamespace}}:lead-mockup` before ticketing or delegating UI code
+  unless settled or non-visual.
+- Edit no files or tickets while open. Once settled, capture via
+  `{{.SkillNamespace}}:lead-ticket`, run via `{{.SkillNamespace}}:lead-delegate`
+  or `{{.SkillNamespace}}:lead-run`, or propose the follow-up so work never
+  stalls.
+
 ### Spawning helpers
 
 - Direct search for a known target. For scoped questions that benefit from an

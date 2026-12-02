@@ -148,6 +148,7 @@ function attachTitleStrip({
     },
   });
   const strip = view.webContents;
+  require('./companion-shortcut.cjs').attachCompanionShortcut(strip, (dashboard && dashboard.webContents) || window.webContents, platform);
   const dashboardContents = () => (dashboard && dashboard.webContents) || window.webContents || null;
   const focusDashboard = () => {
     try { const contents = dashboardContents(); if (contents && !contents.isDestroyed()) contents.focus(); } catch {}

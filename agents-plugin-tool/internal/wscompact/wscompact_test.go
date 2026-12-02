@@ -16,7 +16,7 @@ func TestBuildCheckpointOmitChildren(t *testing.T) {
 		Lead:     true,
 		Ticket:   "261124-feat-ws-managed-compaction",
 		Phase:    "1",
-		Playbook: "lead-discuss",
+		Playbook: "lead-ticket",
 		State: CompactionState{
 			ChildrenInFlight: []string{"id:child1 · Worker · running"},
 			ChildrenFinished: []string{"id:child2 · Reviewer · idle · ok"},
@@ -29,7 +29,7 @@ func TestBuildCheckpointOmitChildren(t *testing.T) {
 	full := BuildCheckpoint(in)
 	for _, want := range []string{
 		`<compaction-checkpoint role="lead">`,
-		"<session>\n## Session\n- Active ticket: 261124-feat-ws-managed-compaction, phase 1\n- Active playbook: lead-discuss\n</session>",
+		"<session>\n## Session\n- Active ticket: 261124-feat-ws-managed-compaction, phase 1\n- Active playbook: lead-ticket\n</session>",
 		"<lead-summary>\n## Carried forward by the lead",
 		"### User preferences and style\npref\n",
 		"</lead-summary>",

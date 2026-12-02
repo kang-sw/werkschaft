@@ -21,7 +21,7 @@ func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	on := read(t, f, "ticket-handler")
 	leadOn := read(t, f, "lead-ticket")
-	discussOn := read(t, f, "lead-discuss")
+	discussOn := read(t, f, "lead-workflow-manual")
 	for _, scope := range []string{"session", "project", "repo"} {
 		t.Run(scope, func(t *testing.T) {
 			g := newWhiteboardFixture(t)
@@ -38,7 +38,7 @@ func TestPlaybookReadLeadTicketReviewAutoAckFollowsKnob(t *testing.T) {
 			if got := read(t, g, "lead-ticket"); got != leadOn {
 				t.Fatalf("%s-scope off must leave the lead's relay unchanged", scope)
 			}
-			if got := read(t, g, "lead-discuss"); got != discussOn {
+			if got := read(t, g, "lead-workflow-manual"); got != discussOn {
 				t.Fatalf("%s-scope off must leave other playbooks unchanged", scope)
 			}
 		})

@@ -58,6 +58,7 @@ catalog, Mermaid targets, state expressions, and compact responsive authoring ex
   `interactive-mock` mockups through `mockup-writer`.
 - Confirmed decisions reach a ticket only through
   `{{.SkillNamespace}}:lead-ticket`, once the user moves to capture.
+  Authoritative topic folders remain after the session key expires; do not treat key expiry as board deletion.
 
 ## Calls
 
@@ -131,6 +132,8 @@ it.
 - Inside a topic, use `<wb:relate agent="id:<reply-id>" role="..."/>`,
   `<wb:relate ticket="<stem>"/>`, or `<wb:relate topic="<stem>" role="..."/>`.
   Each tag takes exactly one target; role is optional for agents and topics.
+  Use a short user-facing role tag in the conversation language
+  (`workflow.lang` when set).
   Remove a reference with `<wb:unrelate agent|ticket|topic="..."/>`
   (choose one attribute).
 - Agent targets must descend from the board's lead; lifecycle badges retain

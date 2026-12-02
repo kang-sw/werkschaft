@@ -167,7 +167,9 @@ Settled order (44)=a; each child is T0 transparent.
 - B (planned): `ws-mcp holder serve --kind=core|pty`, Core implementation,
   separate `<cache>/holders-go/` namespace, race-free ensure, idle exit,
   discovery and reconnect protocol.
-- C (planned): migrate pipe consumers `exec`, `lead`, `worker`.
+- C: `261202-feat-ws-holder-pipe-consumers-go-core-cutover` — migrate pipe
+  consumers `exec`, `lead`, `worker` onto the Go Core holder through a
+  dual-source adapter; legacy Python pipe holders become drain-only.
 - D (planned): migrate PTY consumers `terminal`, `pi-login`; retire only
   spawning new `holder.py`. Permanently retain isolated legacy drain client
   and frozen regression tests. Use existing SignPath signing pipeline.

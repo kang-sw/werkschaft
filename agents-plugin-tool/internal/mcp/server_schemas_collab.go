@@ -310,6 +310,14 @@ func mailboxCronDashboardTools() []map[string]any {
 			},
 		},
 		{
+			"name":        "mailbox.workspace_peers",
+			"description": "Discover mailbox destinations from the dashboard daemon. Leads see listed root sessions in their workspace across worktrees; child agents see their parent and direct siblings. Excludes self and closed, hidden or unlisted peers. Rows contain mailbox (id:<reply-id>), label, worktree, branch, harness and status (running/idle/stopped); child results also contain role (parent/sibling). Read-only; does not open a reply channel. Use mailbox.send to message a destination.",
+			"inputSchema": objectSchema(map[string]any{
+				"session_key": stringProperty(sessionKeyPropertyDescription),
+				"format":      stringProperty(formatPropertyDescription),
+			}, "session_key"),
+		},
+		{
 			"name":        "mailbox.history",
 			"description": `Read-only: list recent messages this session (its session key) sent or received via mailbox.send/recv (up to 100 kept in RAM, newest first) without consuming anything. Returns id, direction (recv/sent), counterparty, time, and title (first sender line, cut at 120 chars). Optional direction, peer, since, offset, and limit (default 10) filters apply.`,
 			"inputSchema": map[string]any{

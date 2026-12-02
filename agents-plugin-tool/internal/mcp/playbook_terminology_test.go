@@ -142,9 +142,9 @@ func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
 	piTerm := terminologyForHarness("pi", RuntimeNamespace())
 
 	cases := map[string][]string{
-		"lead-discuss":  {"ExploreAgent", "ContinueIdiom"},
-		"lead-run":      {"SpawnIdiom"},
-		"ticket-worker": {"ExploreAgent", "SpawnIdiom", "ContinueIdiom"},
+		"lead-workflow-manual": {"ExploreAgent"},
+		"lead-run":             {"SpawnIdiom"},
+		"ticket-worker":        {"ExploreAgent", "SpawnIdiom", "ContinueIdiom"},
 	}
 	for name, variableNames := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -583,7 +583,7 @@ func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
 }
 
 // whiteboardEnabled reads the knob that adds the whiteboard section to the
-// workflow manual and the knob-on variants of lead-discuss and lead-ticket,
+// workflow manual and the knob-on variant of lead-ticket,
 // for this server's session harness. resolver carries the reader's scopes:
 // the lead's session resolver, or a root-anchored one for a bootstrap render
 // that has no session yet; it must be built with builtinConfigDefaults so the

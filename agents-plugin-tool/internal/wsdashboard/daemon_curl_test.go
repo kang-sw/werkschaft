@@ -39,6 +39,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 
 	constValues := map[string]string{
 		"ProxyPath":                ProxyPath,
+		"SessionPeersPath":         SessionPeersPath,
 		"ProxyHTTPPath":            ProxyHTTPPath,
 		"FullStopPath":             FullStopPath,
 		"companionChangedPath":     companionChangedPath,
@@ -191,6 +192,7 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 	// Forbidden paths rejected for EVERY method (including GET and POST without even asking confirmation).
 	forbidden := []string{
 		DaemonBridgeReplyPath,
+		SessionPeersPath,
 		DaemonBridgeReplyPath + "/extra",
 		"/settings",
 		"/settings/",

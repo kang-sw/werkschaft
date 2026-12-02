@@ -192,6 +192,17 @@ func splitDeclaredRenderContext(callerContext map[string]string, declared map[st
 // knob variants and recommended tier, without the trailing newline the tool
 // result adds.
 func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]string) (string, error) {
+	// Old installed skill shims still read this stem from a newer daemon.
+	// Resolve skillRef after the connection's namespace/command selection;
+	// the retired resource must not be needed to serve this T0 redirect.
+	if name == "lead-discuss" {
+		return fmt.Sprintf("# Discuss (Retired)\n\n"+
+			"`%s` has been retired into the workflow manual's\n"+
+			"`### Discussion` section. Apply `### Discussion` and `### Asking the user`\n"+
+			"from the manual already in your lead instructions (or load it via\n"+
+			"`%s/workflow_manual` if absent); no separate playbook read is\n"+
+			"needed.", s.skillRef(name), s.runtimeNamespace()), nil
+	}
 	rsrcRoot, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return "", err
@@ -223,7 +234,7 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if err != nil {
 		return "", err
 	}
-	// The remaining manual/discussion knob variants run after rendering;
+	// The remaining manual knob variants run after rendering;
 	// ticket knob markers resolve in the shared render core.
 	knobResolver := s.sessionResolver(keyStr, builtinConfigDefaults())
 	whiteboardOn, err := s.whiteboardEnabled(&knobResolver, keyStr)

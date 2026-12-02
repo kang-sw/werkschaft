@@ -3,6 +3,7 @@
 // sandboxed preload cannot require this file, so preload.cjs repeats the
 // names; test/preload.test.cjs asserts the two lists stay equal.
 const DASHBOARD = Object.freeze({
+  COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
   BROWSER: 'ws:browser', // send { op, ...fields }
   BROWSER_STATE: 'ws:browser-state', // main -> page: state

@@ -311,7 +311,7 @@ test('Linux main startup publishes actual tray/speech caps and keeps a no-tray w
       './zoom.cjs': { openZoom: () => ({ current: () => 1, finish() {} }) },
       './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
     };
-    const core = new Set(['./ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs']);
+    const core = new Set(['./companion-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs']);
     require('node:vm').runInNewContext(source, {
       require(name) {
         if (Object.hasOwn(stubs, name)) return stubs[name];
