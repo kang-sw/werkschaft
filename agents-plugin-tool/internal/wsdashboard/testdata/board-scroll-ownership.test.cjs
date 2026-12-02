@@ -115,16 +115,15 @@ test('cold boot and warm swap bind before the first real history init keep', () 
 
 test('free-canvas writer families all attribute their outer writes to BoardScroll', () => {
   const w = world(20), { ctx: c, bcol, nodes } = w;
-  // Methods call their private writer; the public last reason is also asserted.
   c.WsBoardAnchor.select(nodes[6], { smooth: false }); assert.equal(c.BoardScroll.last, 'jump');
-  c.freeReleasePin(); c.freeShiftScroll(bcol, 10); assert.equal(c.BoardScroll.last, 'runway-shift');
-  c.WsBoardAnchor.select(nodes[6], { smooth: false }); w.flushRaf();
-  const p = c.freePin;
-  c.freeOffset = () => p.offset + 15;
-  c.freePinSync(); assert.equal(c.BoardScroll.last, 'geometry');
-  c.freePinLayout(); w.flushRaf(); assert.equal(c.BoardScroll.last, 'geometry');
-  p.recheck = () => bcol.scrollTop + 10;
-  c.freeStartPinWindow(true); assert.equal(c.BoardScroll.last, 'landing-recheck');
+  w.fireCardResize(nodes[4], nodes[4].offsetHeight + 40); w.flushRaf();
+  assert.equal(c.BoardScroll.last, 'geometry');
+  const h = c.BoardScroll.keep(nodes[6]);
+  nodes[6].getBoundingClientRect = () => ({ top: 200, bottom: 500, left: 0, right: 800, width: 800, height: 300 });
+  h.apply(); assert.equal(c.BoardScroll.last, 'history');
+  const saved = bcol.scrollTop; bcol.scrollTop = 0;
+  c.WsBoardAnchor.restore(); assert.equal(c.BoardScroll.last, 'restore');
+  assert.equal(bcol.scrollTop, saved);
   assert.ok(bcol.scrollWrites.length > 0);
 });
 
@@ -142,13 +141,10 @@ test('toolbar, sheet ancestor and non-free anchor aliases use the outer funnel',
     var inner=board.add(new El('inner'));
     shrink({el:a,topic:false,scroll:[[bcol,400],[inner,90]]});
     assert.equal(bcol.scrollTop,400); assert.equal(inner.scrollTop,90); assert.equal(b.last,'geometry');
-    var anchorPhased=false,anchorProg=null;
-    function anchorScroller(){return bcol;} function anchorLandingTop(){return 0;} function anchorId(n){return n.id;}
-  `+fn(dashboard('dashboard-board-anchor.js'),'anchorAlign')+`
-    anchorProg={key:a.id};
-    assert.equal(anchorAlign(bcol,a,false,true),true); assert.equal(b.last,'jump');
-    assert.ok(anchorProg,'alignment retains its current navigation handle');
-    b.jump(0); assert.equal(anchorProg,null,'generic replacement retires the old alignment');
+    var anchorSized={bounded:false,padTop:0,bar:0,inset:0};
+    function anchorId(n){return n.id;} function anchorRailInset(){return 0;}
+    assert.equal(window.WsBoardViewport.select(a,{smooth:false}),true); assert.equal(b.last,'jump');
+    b.jump(0); assert.equal(b.last,'jump');
   `,c);
 });
 test('host and iframe find resolve inner panes without moving the outer owner; document origin is zero',()=>{
@@ -226,7 +222,7 @@ test('non-free pin observes siblings and the reference parent so growth above it
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
     var above=bcol.add(new El('above')), a=topic(board,'a',bcol,100), p=k.pin(a);
     assert.ok(observed.includes(above)); assert.ok(observed.includes(board)); assert.ok(observed.includes(a));
-    bcol.scrollHeight+=800; a.y+=600; notify();
+    bcol.scrollHeight+=800; a.y+=600; notify(); advance(16);
     assert.equal(bcol.scrollTop,600); assert.equal(b.last,'geometry');
     p.end();
   `,c);

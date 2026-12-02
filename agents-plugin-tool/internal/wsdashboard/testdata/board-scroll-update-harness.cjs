@@ -67,7 +67,8 @@ function createWorld(count = 24, options = {}) {
     n.actualY = () => {
       if (n === bcol || n === root || n === body || n === board) return 0;
       if (!n.parentNode) return 0;
-      if (n.parentNode === board || n.style.top && n.matches('section.topic[data-topic], .bcard[data-card]')) return parseFloat(n.style.top) || 0;
+      if (n.parentNode === board || n.hasAttribute('data-wb-slot-host')) return parseFloat(n.style.top) || 0;
+      if (n.parentNode && n.parentNode.hasAttribute && n.parentNode.hasAttribute('data-wb-slot-host')) return parseFloat(n.parentNode.style.top) || 0;
       let y = n.parentNode.actualY() - n.parentNode.ownTop;
       for (const ch of n.parentNode.children) { if (ch === n) break; if (!ch.hidden && !ch.classList.contains('doc-frame-next')) y += ch.actualHeight(); }
       return y;
@@ -161,7 +162,7 @@ function createWorld(count = 24, options = {}) {
   // frame batching remain shipped; live frame documents belong to Chromium.
   c.mountFrames = () => {}; c.mountFramesPaced = () => {}; c.unmountFrames = () => {};
   const morph = c.morphBoard; c.morphBoard = (...args) => { log.push('morph'); return morph(...args); };
-  const layout = c.freeLayout; c.freeLayout = (...args) => { stats.layouts++; log.push('layout'); return layout(...args); };
+  const layout = c.BoardViewport.flush; c.BoardViewport.flush = (...args) => { stats.layouts++; log.push('layout'); return layout(...args); };
   const begin = c.BoardScroll.beginUpdate; c.BoardScroll.beginUpdate = (...args) => { log.push('begin:' + args[0]); return begin(...args); };
   const capture = c.boardReadingCapture; c.boardReadingCapture = (...args) => { stats.captures++; log.push('capture'); return capture(...args); };
   const hydrate = c.virtualHydrate; c.virtualHydrate = (...args) => { stats.hydrate++; return hydrate(...args); };

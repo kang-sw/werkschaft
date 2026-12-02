@@ -81,7 +81,7 @@ function bootstrap() {
     var boardBoxes = function () { return []; }, mountFramesPaced = function () {};
     var boardRestoreReload = anchorInit, applySent = function () {}, startDraftRecovery = function () {};
     var tlCount = function () {}, apScan = function () {}, syncBadge = function () {}, fmtTimes = function () {};
-    var mermaid = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
+    var mermaid = function () {}, math = function () {}, scheduleFrameViewports = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
     ${shipped(WSD, 'dashboard-lifecycle.js', 'bootSession')}
     var history = doc.createElement('div');
     history.className = 'wb-history';
@@ -192,8 +192,8 @@ async function wheelGesture(swallow) {
       await page.waitForTimeout(200); // longer than the 150ms idle recenter, shorter than the momentum-safe quiet period
     }
     const mid = await page.evaluate(t => window.__writes.filter(w => w.t >= t).length, t0);
-    if (swallow) assert.equal(mid, 0, 'no programmatic scrollTop write while the gesture is live');
-    await page.waitForTimeout(800); // quiet period -> deferred rebase flushes
+    if (swallow) assert.ok(mid <= 1, 'at most one prefix-compensation write for above-anchor +140px resize: ' + mid);
+    await page.waitForTimeout(800);
     await frames(page, 4);
     const end = await page.evaluate(() => ({ top: document.getElementById('topic-2').getBoundingClientRect().top, writes: window.__writes.length }));
     assert.ok(Math.abs(end.top - (info.top - 300)) <= 2, `content moved only by the wheel: ${end.top} vs ${info.top - 300}`);

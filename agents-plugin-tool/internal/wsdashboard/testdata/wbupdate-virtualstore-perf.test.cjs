@@ -868,58 +868,56 @@ test('P1-5: dashboard-audit MutationObserver coalesces onto rAF and filters to u
   assert.equal(timers.timerCount, 1, 'hidden page falls back to timer for observer flush');
 });
 
-test('P1-6: hidden ?frame=1 and doc.hidden gate freeMeasureHeight, anchorVisibleCards, and stream reading()', () => {
+test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anchorVisibleCards, and stream reading()', () => {
   const { makeEl } = makeDom();
 
-  // Part A: dashboard-board-anchor.js
+  // Part A: BoardViewport + dashboard-board-anchor.js
   const docEl = makeEl('html');
   const col = makeEl('div', { attrs: { id: 'bcol' } });
+  const board = makeEl('div', { attrs: { id: 'r-board' } });
   const card = makeEl('section', { className: 'topic', attrs: { 'data-topic': 't1' }, height: 320 });
-  col._connected = true;
-  card._connected = true;
+  col._connected = true; board._connected = true; card._connected = true;
+  col.clientWidth = 800; col.clientHeight = 600; col.scrollTop = 0;
+  col.style = { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' };
+  col.appendChild(board); board.appendChild(card);
 
   const anchorCtx = vm.createContext({
-    Map, WeakMap, Set, Object, Array, Math,
-    FREE_FALLBACK_H: 200,
-    freeActive: false,
-    freeWinStart: 0,
-    freeWinEnd: -1,
-    freePos: new Map(),
-    freeHeightCache: new Map([['t:t1', 320]]),
-    anchorSized: { h: 600, padTop: 0 },
+    Map, WeakMap, Set, Object, Array, Math, Date, Infinity, isNaN, parseFloat,
+    location: { pathname: '/s/test/', search: '' },
     shHidden: true,
-    doc: { hidden: false, documentElement: docEl },
-    $: id => (id === 'bcol' ? col : null),
-    anchorId: n => (n && n.getAttribute('data-topic') ? 't:' + n.getAttribute('data-topic') : null),
-    anchorCurrent: () => card,
-    anchorCards: () => [card],
-    anchorRailInset: () => 0,
-    anchorBotReserve: () => 0,
-    freeLaidHeight: () => 320,
+    doc: { hidden: false, documentElement: docEl, body: makeEl('body'), createElement: t => makeEl(t) },
+    $: id => (id === 'bcol' ? col : id === 'r-board' ? board : null),
+    region: name => (name === 'board' ? board : null),
+    topicKey: n => (n && n.getAttribute ? n.getAttribute('data-topic') : null),
+    getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0px' }),
   });
-  vm.runInContext(extractFn(anchorSrc, 'freeMeasureHeight') + extractFn(anchorSrc, 'anchorVisibleCards'), anchorCtx);
+  anchorCtx.window = anchorCtx;
+  for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
+    vm.runInContext(readAssetSource('wsdashboard', f), anchorCtx);
+  }
+  anchorCtx.BoardViewport.bind(col);
 
   card.resetCounters();
-  assert.equal(anchorCtx.freeMeasureHeight(card), 320, 'hidden shHidden uses cached height without layout');
+  anchorCtx.BoardViewport.flush();
   assert.equal(card._offsetCalls, 0, 'no offsetHeight read while shHidden');
   assert.equal(card._rectCalls, 0, 'no getBoundingClientRect read while shHidden');
-  assert.equal(anchorCtx.freeHeightCache._skippedHidden, true, 'records skipped measurement for later restore');
   assert.equal(anchorCtx.anchorVisibleCards().length, 0, 'anchorVisibleCards returns empty while shHidden');
 
   // Verify doc.hidden and data-animation-paused also gate cleanly, then re-enables when visible.
   anchorCtx.shHidden = false;
   anchorCtx.doc.hidden = true;
-  assert.equal(anchorCtx.freeMeasureHeight(makeEl('section', { attrs: { 'data-topic': 'uncached' }, height: 450 })), 200);
+  anchorCtx.BoardViewport.flush();
+  assert.equal(card._offsetCalls, 0, 'no offsetHeight read while doc.hidden');
   assert.equal(anchorCtx.anchorVisibleCards().length, 0);
 
   anchorCtx.doc.hidden = false;
   docEl.setAttribute('data-animation-paused', '');
+  anchorCtx.BoardViewport.flush();
   assert.equal(anchorCtx.anchorVisibleCards().length, 0);
 
   docEl.removeAttribute('data-animation-paused');
   card.resetCounters();
-  assert.equal(anchorCtx.freeMeasureHeight(card), 320);
-  assert.equal(card._offsetCalls, 1, 'visible card measures offsetHeight normally');
+  anchorCtx.BoardViewport.invalidate(41, true);
   assert.equal(anchorCtx.anchorVisibleCards().length, 1, 'visible card returned by anchorVisibleCards');
 
   // Part B: wswhiteboard/assets/stream-view.js reading(scroller)

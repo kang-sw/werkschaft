@@ -162,7 +162,7 @@ test('board heights and reading offset survive a frame reload through the top sh
   const bcol = { scrollTop: 50380 };
   const first = frame(top, '/s/abc', {
     $: id => (id === 'bcol' ? bcol : null),
-    anchorKey: 't:A', anchorLast: node, freeActive: true, freePos: new Map([[node, 50500]]),
+    BoardViewport: { snapshot: () => ({ key: 't:A', cardOffset: 120, scrollTop: 50380 }) },
   });
   const heights = first.boardHeightCache();
   heights.set('t:A', 480);

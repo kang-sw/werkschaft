@@ -11,6 +11,7 @@ const gallerySrc = readAssetSource('wsdashboard', 'gallery.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const anchorSrc = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -434,7 +435,11 @@ function bootCards({ freeCanvas = false, reduced = false, collapsed = true, boar
     railInsetCss: '24px',
     rect: () => ({ left: 0, top: 0, right: 900, bottom: 800, width: 900, height: 800 }),
   });
-  const board = makeEl('div', { attrs: { id: 'r-board' }, cls: ['r-board'] });
+  const board = makeEl('div', {
+    attrs: { id: 'r-board' },
+    cls: ['r-board'],
+    rect: () => ({ left: 0, top: -bcol.scrollTop, right: 900, bottom: 5000 - bcol.scrollTop, width: 900, height: 5000 }),
+  });
   bcol.appendChild(board);
   document.body.appendChild(bcol);
 
@@ -697,7 +702,11 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
     rect: () => ({ left: 0, top: 0, right: 900, bottom: 800, width: 900, height: 800 }),
   });
   bcol.style.setProperty('--wb-rail-inset', '12px');
-  const board = makeEl('div', { attrs: { id: 'r-board' }, cls: ['r-board'] });
+  const board = makeEl('div', {
+    attrs: { id: 'r-board' },
+    cls: ['r-board'],
+    rect: () => ({ left: 0, top: -bcol.scrollTop, right: 900, bottom: 5000 - bcol.scrollTop, width: 900, height: 5000 }),
+  });
   const toolbar = makeEl('div', { cls: ['board-toolbar'], offsetHeight: 40 });
   board.appendChild(toolbar);
 
@@ -805,7 +814,7 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
 
   // Scroll partway down inside tall-anchor so it is the active anchor (index 2).
   bcol.scrollTop = tallTop + 420;
-  ctx.freeOnScroll();
+  ctx.BoardViewport.invalidate(4, true);
   while (rafs.length) rafs.shift()();
   info = ctx.WsBoardAnchor.windowInfo();
   assert.equal(info.anchorIdx, 2, 'tall-anchor is active anchor while scrolled 420px inside it');
@@ -814,14 +823,13 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
   fireClickGesture(document, tall.tname, { flush: flushZero });
   while (rafs.length) rafs.shift()();
   const topAfterReduced = ctx.WsBoardAnchor.windowInfo().posOf(tall.sec);
-  const railInset = parseFloat(bcol.style.getPropertyValue('--wb-rail-inset')) || 0;
-  const topClear = railInset; // live --wb-rail-inset: heads stick at the inset, no capsule stack
+  const topClear = ctx.BoardViewport.model().railInset;
   assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterReduced - topClear)), 'reduced-motion click aligns already-anchored card top below topClear');
 
-  // Smooth animation: pointerdown runs anchorCancelProg, click launches smooth jump back to card top.
+  // Smooth animation: pointerdown cancels nav, click launches smooth jump back to card top.
   state.reduced = false;
   bcol.scrollTop = topAfterReduced + 500;
-  ctx.freeOnScroll();
+  ctx.BoardViewport.invalidate(4, true);
   while (rafs.length) rafs.shift()();
   fireClickGesture(document, tall.tname, { flush: flushZero });
   let safety = 0;

@@ -27,27 +27,25 @@
     if (!host && window.WsShell && window.WsShell.memo) host = window.WsShell;
     return host ? host.memo(name, maxEntries, maxSize) : null;
   }
-  // The free canvas's measured card heights (dashboard-board-anchor.js
-  // freeHeightCache) live in a shell-made table per session page, so a
-  // reloaded frame lays its runway out with real heights rather than
-  // FREE_FALLBACK_H. Called while the anchor module initializes.
+  // Measured card heights live in a shell-made table per session page.
   function boardHeightCache() {
     var m = shellMemo("ws.board-heights", 32, 0), t = m ? m.table(location.pathname) : new Map();
     if (t.size > 4096) t.clear();
     return t;
   }
-  // The current card's offset from the board's scroll edge, kept beside the
-  // card key (ANCHOR_STORE) for one reload: anchorSettle lands the restored
-  // card at the same reading line (boardOffsetTake).
+  // Reading snapshot saved via BoardViewport.snapshot() for one reload.
   function boardOffsetSave() {
-    var m = shellMemo("ws.board-offset", 32, 0), col = $("bcol");
-    if (!m || !col || anchorKey === null || !anchorLast || !freeActive || !freePos.has(anchorLast)) return;
-    m.set(location.pathname, anchorKey + "\n" + Math.round(freePos.get(anchorLast) - col.scrollTop));
+    var m = shellMemo("ws.board-offset", 32, 0), snap = typeof BoardViewport !== "undefined" && BoardViewport.snapshot ? BoardViewport.snapshot() : null;
+    if (!m || !snap || !snap.key) return;
+    m.set(location.pathname, JSON.stringify({ key: snap.key, cardOffset: Math.round(snap.cardOffset), scrollTop: Math.round(snap.scrollTop) }));
   }
   function boardOffsetTake(key) {
     var m = shellMemo("ws.board-offset", 32, 0), v = m ? m.get(location.pathname) : undefined;
     if (m) m.delete(location.pathname);
     if (typeof v !== "string") return null;
+    if (v.charAt(0) === "{") {
+      try { var o = JSON.parse(v); return o && o.key === key && Number.isFinite(o.cardOffset) ? o.cardOffset : null; } catch (e) { return null; }
+    }
     var at = v.lastIndexOf("\n"), offset = Number(v.slice(at + 1));
     return at > 0 && v.slice(0, at) === key && Number.isFinite(offset) ? offset : null;
   }

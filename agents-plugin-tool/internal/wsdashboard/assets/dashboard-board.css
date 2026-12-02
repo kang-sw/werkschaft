@@ -519,26 +519,19 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .wc-badge[hidden] { display: none; }
 .ibtn.wc-att:has(.wc-badge:not([hidden])) { opacity: 1; color: var(--wb-fail); }
 .tnew + .tnew { margin-left: 2px; }
-/* Designated-Y free-canvas virtual scrolling (dashboard-board-anchor.js).
-   #bcol is the single native scroll container (scrollbar hidden; #bdial is
-   the index-based navigation rail). Active window cards lay out at
-   position: absolute; top: Ypx inside #r-board (radiating downward below the
-   anchor and upward above it) so cards keep natural variable heights and
-   sticky headers (.tophead / .bc-hd) without transform/paint containment
-   traps. Off-window ordinary topics take display: none ("hidden") while
-   exempt live cards (.bcard widgets, active-edit topics) park off-screen
-   ("parked" + inert, never display: none). Overview mode and maximized
-   sheets lift free-canvas positioning cleanly. */
+/* Single-owner virtual board viewport (BoardViewport). Slot hosts reserve
+   prefix-sum Y/height while inner cards keep natural height and sticky headers. */
 .dgrid:is(.live, .history, .worktree) > #bcol { scrollbar-width: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol::-webkit-scrollbar { display: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol .board-toolbar .board-toolbar-face::before { content: ""; position: absolute; inset: calc(-12px - var(--toolbar-top, 0px)) 0 0; background: var(--wb-bg); z-index: -1; pointer-events: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] { overflow-anchor: none; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] > .r-board { position: relative; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board .closed-page { position: static; }
-:root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card]):not([data-max]) { position: absolute; left: 0; right: 0; margin-bottom: 0; contain: layout style; }
+:root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board .wb-slot-host { position: absolute; left: 0; right: 0; margin: 0; }
+:root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board .wb-slot-host > :is(section.topic[data-topic], .bcard[data-card]):not([data-max]) { position: relative; left: auto; right: auto; top: auto; width: 100%; margin-bottom: 0; contain: layout style; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board section.topic[data-topic]:not([data-max])[data-has-panel-max] { contain: none; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card])[data-wb-offwindow="hidden"]:not([data-max]) { display: none; }
-:root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card])[data-wb-offwindow="parked"]:not([data-max]) { left: -200vw; right: auto; width: 100%; top: 0 !important; visibility: hidden; pointer-events: none; }
+:root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card])[data-wb-offwindow="parked"]:not([data-max]) { position: absolute; left: -200vw; right: auto; width: 100%; top: 0 !important; visibility: hidden; pointer-events: none; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board button[data-closed-next] { position: absolute; left: 0; right: 0; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board button[data-closed-next][data-wb-offwindow="hidden"] { display: none; }
 :root[data-overview] .dgrid:is(.live, .history, .worktree) > #bcol .r-board { min-height: 0 !important; }

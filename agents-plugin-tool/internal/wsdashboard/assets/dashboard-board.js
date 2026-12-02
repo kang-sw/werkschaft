@@ -383,6 +383,7 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", "morphBoard") : null;
     try {
     var docked = window.WsCards.docked();
+    if (typeof boardUnwrapSlots === "function") boardUnwrapSlots(el);
     Array.prototype.forEach.call(el.children, function (n) {
       var k = topicKey(n);
       if (k !== null) { live["t:" + k] = n; if (n.classList.contains("closed")) liveClosed.push(n); }

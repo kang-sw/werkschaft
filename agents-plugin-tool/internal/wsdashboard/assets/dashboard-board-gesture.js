@@ -1,620 +1,327 @@
-  // Session-bound outer board owner. Native handlers only record input; geometry
-  // and native scroll attribution share the free-canvas frame's sampled top.
-  var BOARD_GESTURE_QUIET_MS = 280;
-  function createBoardScroll() {
-    var col = null, epoch = 0, intent = 0, mode = "IDLE", top = 0, max = Infinity;
-    var expected = [], jump = null, timer = 0, frame = 0, pending = false;
-    var endPending = false, measured = false;
-    var held = {}, lastInput = 0, dirty = false, tasks = {}, depth = 0, handles = new Set();
-    var listeners = [], lastPane = true, cancelNative = false, drag = null, dragFrame = 0, contact = null, pinHandle = null;
-    var api = {};
-    var reading = null, batch = null, generation = 0, queued = false, applying = false, preparing = false, projection = null;
-    var readingMO = null, readingCard = null, rebaseReading = false;
-    function observeReading() {
-      var card = reading && reading.primary.node;
-      if (card === readingCard) return;
-      if (readingMO) readingMO.disconnect();
-      readingCard = card;
-      if (!card || typeof MutationObserver !== "function") return;
-      if (!readingMO) readingMO = new MutationObserver(function () { applyGeometryDelta("render", { layout: true }); });
-      readingMO.observe(card, { subtree: true, childList: true, characterData: true,
-        attributes: true, attributeFilter: ["src", "open", "hidden", "id", "data-entry", "data-key", "data-doc-key"] });
-    }
-    function capture(ref, offset) {
-      if (!col || !measured || typeof boardReadingCapture !== "function") return null;
-      return boardReadingCapture(col, top, ref, offset);
-    }
-    function remember(ref, offset) {
-      if (mode === "IDLE" || api.blocked() || batch || applying) return;
-      reading = capture(ref, offset); observeReading();
-    }
-    function ensureBatch(reason, ref, offset) {
-      if (!batch) batch = { session: epoch, intent: intent, generation: ++generation,
-        reason: reason, reading: reading || capture(ref, offset), layout: false, structural: /^(board|hydrate|graft|dock|filter|sheet|restore|maximize)/.test(reason || "") };
-      return batch;
-    }
-    function readBatch(b, synchronous) {
-      if (!col || b !== batch || b.session !== epoch || depth || mode === "IDLE" || api.blocked()) return null;
-      var saved = b.reading;
-      var resolved = typeof boardReadingResolve === "function" ? boardReadingResolve(saved, col) : null;
-      if (b.restore) {
-        var target = anchorNode(b.restore.key);
-        if (target && col.contains(target) && !target.hidden && !target.hasAttribute("data-max")) {
-          resolved = { node: target, card: target, fresh: true,
-            offset: col.getBoundingClientRect().top + (typeof b.restore.offset === "number" ? b.restore.offset : anchorRailInset(col)) };
-        }
-      }
-      var p = { batch: b, intent: intent, generation: b.generation, resolved: resolved, top: top, delta: 0, synchronous: synchronous };
-      // Hydrate entering slots before the shared geometry probe. Final writes
-      // consume their prepared bodies and collapse snapshots without reads.
-      if (b.layout && typeof freeComputeWindow === "function" && typeof freeActive !== "undefined") {
-        var prepList = anchorCards(), prepNode = resolved && resolved.card || anchorCurrent();
-        var prepIdx = Math.max(0, anchorCache && anchorCache.indexByNode.has(prepNode) ? anchorCache.indexByNode.get(prepNode) : 0);
-        var prepWindow = { start: Math.max(0, prepIdx - FREE_MAX_WINDOW), end: Math.min(prepList.length - 1, prepIdx + FREE_MAX_WINDOW) };
-        preparing = true;
-        try {
-          for (var hi = prepWindow.start; hi <= prepWindow.end; hi++) {
-            var hn = prepList[hi]; freeSetOffWindow(hn, null);
-            if (hn.hasAttribute("data-wb-virtual")) virtualHydrate(hn, { immediate: hi === prepIdx });
-          }
-        } finally { preparing = false; }
-        for (var mh = prepWindow.start; mh <= prepWindow.end; mh++) {
-          var measuredCard = prepList[mh];
-          if (boardReadingEligible(measuredCard, col)) freeLaidH.set(measuredCard, freeMeasureHeight(measuredCard));
-        }
-        var finalWindow = freeComputeWindow(prepList, prepIdx, anchorSized.h);
-        p.collapse = new Map(); p.departing = [];
-        var departing = new Set(freePos.keys());
-        for (var dh = prepWindow.start; dh <= prepWindow.end; dh++) departing.add(prepList[dh]);
-        if (b.structural) prepList.forEach(function (n, idx) { if (idx < prepWindow.start || idx > prepWindow.end) departing.add(n); });
-        departing.forEach(function (n) {
-          var idx = anchorCache && anchorCache.indexByNode.get(n);
-          if (idx >= finalWindow.start && idx <= finalWindow.end) return;
-          p.departing.push(n);
-          var desc = virtualDescribeNode(n);
-          if (!desc.collapsed && !virtualIsItemExempt(desc) && n.querySelector(":scope > .tophead")) {
-            p.collapse.set(n, virtualCaptureForCollapse(n, false));
-          }
-        });
-      }
-      if (resolved && !resolved.fresh) {
-        p.actual = synchronous && typeof freePin !== "undefined" && freePin && resolved.node === freePin.node && typeof freeOffset === "function"
-          ? freeOffset(resolved.node, col) + col.getBoundingClientRect().top + (col.clientTop || 0)
-          : resolved.node.getBoundingClientRect().top;
-        p.y = resolved.y;
-        p.delta = p.actual - resolved.offset;
-      }
-      if (resolved && resolved.fresh) b.layout = true;
-      if (b.layout && typeof anchorSized !== "undefined") {
-        var board = region("board");
-        p.topPad = freeTopPad(board);
-        p.boardOffset = board && col ? board.getBoundingClientRect().top - col.getBoundingClientRect().top - (col.clientTop || 0) + top : 0;
-        var more = board && board.querySelector("button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])");
-        p.moreHeight = more ? more.offsetHeight || 36 : 36;
-        var list = anchorCards();
-        for (var i = Math.max(0, freeWinStart); i <= Math.min(list.length - 1, freeWinEnd); i++) {
-          var card = list[i];
-          if (boardReadingEligible(card, col)) freeLaidH.set(card, freeMeasureHeight(card));
-        }
-      }
-      if (b.restore && resolved && typeof b.restore.offset === "number") {
-        var restoreHeight = freeLaidHeight(resolved.card);
-        p.restoreOffset = b.restore.offset;
-        if (p.restoreOffset < 0 && -p.restoreOffset >= restoreHeight - 1) p.restoreOffset = -Math.max(0, restoreHeight - 120);
-      }
-      if (resolved) {
-        p.publish = boardReadingCapture(col, top, resolved.node);
-        if (!p.publish || p.publish.primary.key !== anchorId(resolved.card)) {
-          p.publish = { primary: { key: anchorId(resolved.card), node: resolved.card, inner: resolved.node,
-            offset: resolved.node.getBoundingClientRect().top, cardOffset: resolved.card.getBoundingClientRect().top,
-            relative: 0, refs: [], y: resolved.y }, next: [], previous: [], top: top };
-        }
-      }
-      if (p.publish && resolved && typeof p.y === "number") p.publish.primary.y = p.y;
-      if (p.publish && resolved && resolved.fresh) p.publish.primary.y = p.publish.primary.cardOffset + top - p.boardOffset;
-      p.max = Math.max(0, col.scrollHeight - col.clientHeight);
-      return p;
-    }
-    function writeBatch(p) {
-      if (!p || p.batch !== batch || p.batch.session !== epoch) return;
-      if (p.intent !== intent || p.generation !== batch.generation) { scheduleBatch(); return; }
-      if (depth || api.blocked() || mode === "IDLE") return;
-      var b = batch, r = p.resolved, priorPhased = typeof anchorPhased !== "undefined" && anchorPhased;
-      applying = true; projection = p;
-      try {
-        if (b.layout && typeof anchorSettle === "function") {
-          anchorPhased = true; anchorBootScrollTop = p.top; anchorBootTopPad = p.topPad;
-          anchorBootBoardOffset = p.boardOffset; anchorBootMoreHeight = p.moreHeight;
-          if (r && freeEnabled(col, anchorCards())) {
-            if (r.fresh) { if (typeof freeReleasePin === "function") freeReleasePin(); freeJump = null; }
-            anchorMark(r.card, { skipVirtual: true });
-            var list = anchorCards(), idx = anchorCache && anchorCache.indexByNode.has(r.card) ? anchorCache.indexByNode.get(r.card) : -1;
-            freeLayout({ anchorIdx: idx, anchorY: r.fresh ? (idx === 0 ? p.topPad : FREE_RUNWAY_MID) : p.y,
-              forceFull: !!b.structural || !!r.fresh, list: list, collapseSnapshots: p.collapse, preparedDepartures: p.departing });
-          } else anchorSettle(null);
-        }
-        var destination = p.top + (p.shift || 0) + p.delta;
-        if (r && typeof freePos !== "undefined" && freeActive) {
-          var y = freePos.get(r.card);
-          if (b.restore && typeof p.restoreOffset === "number" && typeof y === "number") destination = y - p.restoreOffset;
-          else if (r.fresh && typeof y === "number") destination = y + p.boardOffset - r.offset;
-          else if (typeof y === "number" && typeof p.y === "number") destination = p.top + p.delta + y - p.y;
-        }
-        // Shrink only the unused runway. The retained reading point may need
-        // trailing viewport space after its last following card was removed.
-        if (r && typeof freeActive !== "undefined" && freeActive && destination > freeStageWant - anchorSized.h) {
-          freeStageWant = Math.ceil(destination + anchorSized.h);
-        }
-        var bound = typeof freeActive !== "undefined" && freeActive ? Math.max(0, freeStageWant - anchorSized.h) : p.max;
-        set(destination, "geometry", { knownTop: p.top, max: bound });
-        if (typeof freeJump !== "undefined" && freeJump && !freeJump.moving) freeJump.top = top;
-        // Publish measured references projected through planned positions and
-        // the single write. Fallback landings retain this baseline for late work.
-        reading = p.publish || null;
-        if (reading) {
-          [reading.primary].concat(reading.next, reading.previous).forEach(function (ref) {
-            var currentY = freePos.get(ref.node), originalY = ref.y;
-            var shift = (typeof currentY === "number" && typeof originalY === "number" ? currentY - originalY : 0) - (top - p.top);
-            ref.offset += shift;
-            if (typeof ref.cardOffset === "number") ref.cardOffset += shift;
-            if (ref.refs) ref.refs.forEach(function (key) { key.offset += shift; });
-            ref.y = currentY;
-          });
-          reading.top = top;
-        }
-        if (typeof freeActive !== "undefined" && freeActive && freeStagePending && !api.blocked()) {
-          var board = region("board");
-          if (board && board.style.minHeight !== freeStageWant + "px") board.style.minHeight = freeStageWant + "px";
-          freeStagePending = false; max = Math.max(0, freeStageWant - anchorSized.h);
-        }
-        if (queued === b) queued = false;
-        batch = null; dirty = false;
-      } finally { projection = null; applying = false; if (typeof anchorPhased !== "undefined") anchorPhased = priorPhased; }
-      observeReading();
-    }
-    function scheduleBatch() {
-      if (depth || !batch || queued === batch || !col || mode === "IDLE" || api.blocked()) return;
-      queued = batch;
-      var session = epoch, scheduled = batch;
-      var read = function () {
-        if (queued === scheduled) queued = false;
-        if (session !== epoch || scheduled !== batch) return;
-        var plan = readBatch(batch, false);
-        if (!plan) return;
-        if (typeof wsWritePhase === "function") wsWritePhase(function () { writeBatch(plan); });
-        else writeBatch(plan);
-      };
-      if (typeof wsReadPhase === "function") wsReadPhase(read);
-      else raf(read);
-    }
-    function applyGeometryDelta(source, value) {
-      if (!col || applying || mode === "IDLE") return;
-      var b = ensureBatch(source || "geometry");
-      b.layout = b.layout || !!(value && value.layout);
-      dirty = true;
-      scheduleBatch();
-    }
-    function syncGeometry() {
-      if (depth || !col || mode === "IDLE" || api.blocked()) return;
-      var b = ensureBatch("resize"), p = readBatch(b, true);
-      writeBatch(p);
-    }
-    function now() { return Date.now(); }
-    function listen(el, type, fn, opt) {
-      if (!el || !el.addEventListener) return;
-      el.addEventListener(type, fn, opt);
-      listeners.push(function () { el.removeEventListener(type, fn, opt); });
-    }
-    function raf(fn) { return requestAnimationFrame(fn); }
-    function schedule() {
-      if (typeof freeActive !== "undefined" && freeActive && !freeSuspended && typeof freeOnScroll === "function") freeOnScroll();
-      else if (!frame) frame = raf(function () { frame = 0; if (col) sample(col.scrollTop); });
-    }
-    function arm(ms) {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(quiet, ms === undefined ? BOARD_GESTURE_QUIET_MS : ms);
-    }
-    function holding() { return Object.keys(held).length > 0; }
-    function flush() {
-      scheduleBatch();
-      var work = tasks; tasks = {};
-      var geometry = dirty; dirty = false;
-      if (geometry && !batch && typeof freeIdleRecenter === "function") {
-        if (freeIdleTimer) clearTimeout(freeIdleTimer);
-        freeIdleTimer = 0;
-        freeIdleRecenter();
-      }
-      Object.keys(work).forEach(function (key) { work[key](); });
-    }
-    function settle() {
-      if (mode !== "GESTURING" || holding()) return;
-      if (timer) clearTimeout(timer);
-      timer = 0; mode = "READING";
-      flush();
-      if (batch) syncGeometry();
-      else remember();
-    }
-    function endJump(reason) {
-      var previous = jump; jump = null;
-      if (previous && previous.onEnd) previous.onEnd(reason);
-    }
-    function quiet() {
-      timer = 0;
-      if (mode === "JUMPING") {
-        if (jump && now() < jump.until) { arm(jump.until - now()); return; }
-        mode = measured ? "READING" : "IDLE"; endJump("cap"); flush(); return;
-      }
-      // A missed release cannot retain a board forever. Active moves refresh
-      // lastInput; two seconds without input releases the stale contact.
-      if (holding()) {
-        if (now() - lastInput < 2000) { arm(2000 - (now() - lastInput)); return; }
-        held = {}; drag = null; contact = null;
-      }
-      settle();
-    }
-    function editable(n) {
-      return !!(n && (n.isContentEditable || (n.closest && n.closest("input, textarea, select, [contenteditable]"))));
-    }
-    function inner(n) {
-      for (var p = n; p && p !== col && p !== doc.body; p = p.parentElement) {
-        if (p.wbScrollOwner || (p.classList && (p.classList.contains("bc-body") || p.classList.contains("gal-pbody")))) return true;
-        // Inner topic scrollers advertise ownership through viewKit. No layout
-        // probes belong in an input listener.
-      }
-      return false;
-    }
-    function eligible(e) {
-      if (!col || !measured || mode === "IDLE") return false;
-      if (!e) return true;
-      if (e.defaultPrevented || inner(e.target)) return false;
-      if (e.type === "wheel") return !e.ctrlKey && Math.abs(e.deltaY || 0) > Math.abs(e.deltaX || 0);
-      if (e.type === "keydown") {
-        if (!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key) || editable(e.target)) return false;
-        var focus = doc.activeElement;
-        if (focus && focus !== doc.body && focus !== doc.documentElement && !col.contains(focus)) return false;
-        return col.contains(e.target) || lastPane;
-      }
-      return true;
-    }
-    function takeover() {
-      if (mode !== "GESTURING" && !batch) rebaseReading = true;
-      intent++; mode = "GESTURING"; endJump("user");
-      if (pinHandle) pinHandle.end();
-      if (typeof anchorCancelNavigation === "function") anchorCancelNavigation();
-    }
-    function input(e) {
-      if (!eligible(e)) return false;
-      lastPane = true; lastInput = now();
-      if (e && e.type === "pointerdown") held.pointer = e.pointerId === undefined ? true : e.pointerId;
-      if (e && e.type === "touchstart") held.touch = true;
-      if (e && e.type === "keydown") held.key = e.key;
-      if (mode === "JUMPING") { cancelNative = true; pending = true; schedule(); }
-      takeover(); arm(); return true;
-    }
-    function release(e) {
-      if (e && e.type === "keyup") {
-        if (held.key !== e.key) return;
-        delete held.key;
-      } else if (e && /^touch/.test(e.type)) {
-        if (e.touches && e.touches.length) return;
-        delete held.touch;
-      } else {
-        if (e && e.pointerId !== undefined && contact !== null && e.pointerId !== (Object.prototype.hasOwnProperty.call(held, "pointer") ? held.pointer : contact)) return;
-        delete held.pointer; drag = null; contact = null;
-      }
-      if (mode === "GESTURING") { lastInput = now(); arm(); }
-    }
-    function own(t) {
-      var at = now(), hit = -1;
-      expected = expected.filter(function (r) { return at - r.at <= 800 && r.session === epoch; });
-      for (var i = 0; i < expected.length; i++) {
-        var r = expected[i];
-        if (Math.abs(r.top - t) <= 1 || (r.intent === intent && Math.abs(Math.max(0, Math.min(max, r.top)) - t) <= 1)) hit = i;
-      }
-      if (hit < 0) return false;
-      expected.splice(0, hit + 1); return true;
-    }
-    function sample(t, bound) {
-      if (!col) return;
-      if (typeof bound === "number" && bound >= 0) max = bound;
-      var moved = Math.abs(t - top) > 0.5;
-      var attributed = pending && own(t);
-      // A stale projected runway can be clamped by the browser. Reconcile in
-      // this read phase only, never by reading back from the final writer.
-      if (pending && !jump && !attributed && expected.some(function (r) { return r.intent === intent && r.session === epoch; })) {
-        max = Math.max(0, col.scrollHeight - col.clientHeight);
-        attributed = own(t);
-      }
-      pending = false;
-      var displacement = t - top;
-      if (moved && !attributed && !jump) {
-        var baselines = new Set([reading, batch && batch.reading]);
-        baselines.forEach(function (saved) {
-          if (!saved) return;
-          var refs = [saved.primary].concat(saved.next, saved.previous);
-          refs.forEach(function (r) {
-            r.offset -= displacement;
-            if (typeof r.cardOffset === "number") r.cardOffset -= displacement;
-            if (r.refs) r.refs.forEach(function (k) { k.offset -= displacement; });
-          });
-          saved.top = t;
-        });
-      }
-      top = t;
-      if (cancelNative) { cancelNative = false; set(t, "cancel", { force: true, knownTop: t }); attributed = true; }
-      if (jump && now() > jump.until) {
-        mode = measured ? "READING" : "IDLE"; endJump("cap");
-        if (timer) clearTimeout(timer);
-        timer = 0; attributed = true; flush();
-      }
-      if (jump && jump.intent === intent) {
-        if (Math.abs(t - jump.top) <= 1) {
-          mode = !measured ? "IDLE" : jump.pin ? "PINNED" : "READING"; endJump("landed");
-          if (timer) clearTimeout(timer);
-          timer = 0; flush();
-        } else if (t >= jump.low - 1 && t <= jump.high + 1) attributed = true;
-        else { takeover(); arm(); }
-      } else if (mode !== "IDLE" && moved && !attributed) {
-        takeover(); lastInput = now(); arm();
-      }
-      api.sampledTop = top;
-      if (endPending) { endPending = false; settle(); }
-    }
-    function set(t, why, opt) {
-      opt = opt || {};
-      if (!col || !isFinite(t)) return false;
-      if (typeof opt.max === "number") max = Math.max(0, opt.max);
-      var before = typeof opt.knownTop === "number" ? opt.knownTop : top;
-      t = Math.max(0, Math.min(max, t));
-      var automatic = /^(runway-shift|landing-recheck|geometry|history)$/.test(why);
-      if (automatic && (mode === "GESTURING" || mode === "JUMPING" || mode === "IDLE")) { dirty = true; return false; }
-      if (opt.drag && (!drag || !Object.prototype.hasOwnProperty.call(held, "pointer") || drag.epoch !== intent)) return false;
-      // Native scroll rounding can leave exactly half a pixel of residual drift.
-      // Suppress it so a late RO cannot repeat the frame correction.
-      if (Math.abs(t - before) <= 0.5 && !opt.force) return false;
-      expected.push({ top: t, at: now(), why: why, session: epoch, intent: intent });
-      if (expected.length > 8) expected.shift();
-      api.last = why;
-      if (opt.behavior === "smooth" || opt.force) col.scrollTo({ top: t, behavior: opt.behavior === "smooth" ? "smooth" : "instant" });
-      else col.scrollTop = t;
-      if (opt.behavior !== "smooth") top = t;
-      api.sampledTop = top;
-      return true;
-    }
-    function navigate(t, opt) {
-      opt = opt || {};
-      if (!col || !isFinite(t)) return false;
-      // Intent/read phase: generic navigation may follow non-free content growth.
-      // The final writer only receives this measured (or caller-projected) bound.
-      max = Math.max(0, typeof opt.max === "number" ? opt.max : col.scrollHeight - col.clientHeight);
-      t = Math.max(0, Math.min(max, t));
-      var replacing = !!jump;
-      endJump("replaced");
-      if (!opt.freeLanding && typeof freeReleasePin === "function") {
-        freeReleasePin(); freeJump = null;
-      }
-      if (!opt.anchorAlign && typeof anchorProg !== "undefined") anchorProg = null;
-      if (replacing) opt = Object.assign({}, opt, { force: true });
-      intent++; held = {}; drag = null;
-      reading = null; if (batch) { batch.reading = null; batch.intent = intent; batch.generation = ++generation; }
-      if (pinHandle) pinHandle.end();
-      if (timer) clearTimeout(timer);
-      timer = 0; mode = "READING";
-      var from = typeof opt.knownTop === "number" ? opt.knownTop : top;
-      var smooth = opt.behavior === "smooth";
-      set(t, "jump", opt);
-      if (smooth && Math.abs(from - t) > 1) {
-        mode = "JUMPING";
-        jump = { top: Math.max(0, Math.min(max, t)), low: Math.min(from, t), high: Math.max(from, t), intent: intent, until: now() + 2000, pin: opt.pin !== false, onEnd: opt.onEnd };
-        arm(2000);
-      } else { mode = !measured ? "IDLE" : opt.pin === false ? "READING" : "PINNED"; flush(); if (opt.onEnd) opt.onEnd("landed"); }
-      return true;
-    }
-    function scrollEnd(e) {
-      if (e && e.target !== col) return;
-      // Settlement happens in a frame: scrollend itself cannot read geometry.
-      if (mode === "GESTURING" && !holding()) { endPending = true; schedule(); }
-    }
-    function dispose() {
-      endJump("reset");
-      if (pinHandle) pinHandle.end();
-      epoch++; intent++;
-      listeners.splice(0).forEach(function (off) { off(); });
-      if (timer) clearTimeout(timer);
-      if (frame) cancelAnimationFrame(frame);
-      if (dragFrame) cancelAnimationFrame(dragFrame);
-      if (readingMO) readingMO.disconnect();
-      readingMO = readingCard = reading = batch = projection = null; queued = applying = false;
-      generation++;
-      handles.clear(); depth = 0; timer = frame = dragFrame = 0;
-      col = null; contact = null; top = 0; max = Infinity; mode = "IDLE"; held = {}; expected = [];
-      tasks = {}; dirty = pending = cancelNative = endPending = measured = false; jump = drag = null;
-    }
-    function bind(node) {
-      if (node === col) return api;
-      dispose();
-      if (!node || !node.addEventListener) return api;
-      col = node; mode = "IDLE"; lastPane = true; measured = false;
-      col.wbScrollOwner = true;
-      col.style.overflowAnchor = "none";
-      if (col.wbViewOwner && col.wbViewOwner.adopt) col.wbViewOwner.adopt();
-      ["wheel", "touchstart", "touchmove", "pointerdown"].forEach(function (type) { listen(col, type, input, { passive: true }); });
-      listen(window, "pointermove", function (e) {
-        if (!Object.prototype.hasOwnProperty.call(held, "pointer")) return;
-        if (e.buttons === 0) release(e); else { lastInput = now(); arm(); }
-      }, { passive: true });
-      listen(col, "scroll", function () { pending = true; schedule(); }, { passive: true });
-      listen(col, "scrollend", scrollEnd, { passive: true });
-      listen(col, "load", function () { applyGeometryDelta("load", { layout: true }); }, true);
-      listen(window, "keydown", input, true);
-      ["pointerup", "pointercancel", "lostpointercapture", "touchend", "touchcancel", "keyup"].forEach(function (type) { listen(window, type, release, true); });
-      listen(window, "pointerdown", function (e) {
-        if (!Object.prototype.hasOwnProperty.call(held, "pointer")) contact = e.pointerId === undefined ? true : e.pointerId;
-        if (!col.contains(e.target)) lastPane = false;
-      }, true);
-      listen(window, "blur", function () { held = {}; drag = null; contact = null; if (mode === "GESTURING") arm(); });
-      return api;
-    }
-    function beginUpdate(reason, ref, offset) {
-      if (!applying && col && measured && mode !== "IDLE" && typeof boardReadingCapture === "function") {
-        if (!batch && !reading && !dirty && !api.blocked()) reading = capture(ref, offset);
-        ensureBatch(reason, ref, offset);
-      }
-      var h = { session: epoch, intent: intent, reason: reason, done: false, depth: depth + 1 };
-      handles.add(h); depth++; return h;
-    }
-    function commitUpdate(h) {
-      if (!handles.has(h) || h.done || h.session !== epoch) return;
-      h.done = true; handles.delete(h); depth--;
-      if (!depth) scheduleBatch();
-    }
-    function keep(node, opt, inspect, ref, offset) {
-      if (opt.capture === false) return inspect;
-      if (typeof boardReadingCapture !== "function") {
-        var session = epoch, used = false, legacyHandle = beginUpdate("history");
-        inspect.apply = function () {
-          if (used) return;
-          used = true; commitUpdate(legacyHandle);
-          if (session !== epoch || !ref || ref.isConnected === false || !api.ready()) return;
-          var delta = ref.getBoundingClientRect().top - offset;
-          set(top + delta, "history", { knownTop: top });
-        };
-        inspect.end = function () { used = true; commitUpdate(legacyHandle); };
-        return inspect;
-      }
-      var h = beginUpdate("history", ref, offset);
-      inspect.apply = function () { commitUpdate(h); };
-      inspect.end = function () { commitUpdate(h); };
-      return inspect;
-    }
-    function restoreNode(el, offset) {
-      if (!col || !el || el.isConnected === false || !col.contains(el)) return false;
-      if (typeof boardReadingResolve !== "function") {
-        var anchor = window.WsBoardAnchor;
-        if (!anchor || !anchor.settle) return false;
-        anchor.settle();
-        var info = anchor.windowInfo && anchor.windowInfo(), y = info && info.posOf(el);
-        if (typeof y !== "number" || typeof offset !== "number") return false;
-        set(y - offset, "geometry", { knownTop: top }); return true;
-      }
-      var key = typeof anchorId === "function" ? anchorId(el) : null;
-      if (!key || anchorNode(key) !== el || el.hidden || el.hasAttribute("data-max") || typeof freeActive === "undefined" || !freeActive) return false;
-      if (typeof offset === "number" && !isFinite(offset)) return false;
-      var h = beginUpdate("restore");
-      try {
-        var b = ensureBatch("restore");
-        b.layout = true;
-        b.restore = { key: key, offset: offset };
-        return true;
-      } finally { commitUpdate(h); }
-    }
-    function pin(ref) {
-      if (!col || !ref || !api.ready()) return { apply: function () {}, end: function () {} };
-      if (pinHandle) pinHandle.end();
-      var a = window.WsBoardAnchor, session = epoch, targetPin = null;
-      if (a && a.free && a.free() && a.land) {
-        a.land(ref);
-        targetPin = typeof freePin !== "undefined" ? freePin : null;
-      }
-      var offset = ref.getBoundingClientRect().top, ro = null, cap = 0, done = false;
-      var h = {
-        apply: function () {
-          if (done || session !== epoch || !ref.isConnected) return;
-          if (targetPin) { if (typeof freePinSync === "function") freePinSync(); return; }
-          var delta = ref.getBoundingClientRect().top - offset;
-          if (Math.abs(delta) >= 0.5) set(col.scrollTop + delta, "geometry", { knownTop: col.scrollTop, max: col.scrollHeight - col.clientHeight });
-        },
-        end: function () {
-          if (done) return;
-          done = true;
-          if (ro) ro.disconnect();
-          if (cap) clearTimeout(cap);
-          if (pinHandle === h) pinHandle = null;
-          if (targetPin && typeof freePin !== "undefined" && freePin === targetPin && a.disposePin) a.disposePin();
-        }
-      };
-      pinHandle = h;
-      if (!targetPin && typeof ResizeObserver === "function") {
-        ro = new ResizeObserver(h.apply);
-        Array.prototype.forEach.call(col.children, function (n) { ro.observe(n); });
-        if (ref.parentElement && ref.parentElement !== col) ro.observe(ref.parentElement);
-        ro.observe(ref);
-      }
-      cap = setTimeout(h.end, 1500);
-      return h;
-    }
-    api.measure = function (t, bound) { top = api.sampledTop = t; max = Math.max(0, bound); measured = true; if (mode === "IDLE") mode = "READING"; };
-    api.bounds = function (bound) { max = Math.max(0, bound); };
-    api.suspend = function () {
-      if (readingMO) readingMO.disconnect();
-      readingCard = null; batch = null; queued = false; generation++;
-      handles.clear(); depth = 0;
-      mode = "IDLE"; held = {}; drag = null; contact = null; endJump("hidden"); if (timer) clearTimeout(timer); timer = 0; };
-    api.bind = bind; api.dispose = dispose; api.owns = function (n) { return !!col && n === col; };
-    api.set = set; api.jump = navigate; api.sample = sample; api.input = input; api.release = release;
-    api.active = function () { return mode === "GESTURING"; };
-    api.blocked = function () { return mode === "GESTURING" || mode === "JUMPING"; };
-    api.hold = function (key, fn) { if (!api.blocked()) return false; if (key === "idle" || key === "geometry") dirty = true; else tasks[key] = fn; return true; };
-    api.ready = function () { return measured && (mode === "READING" || mode === "PINNED"); };
-    api.state = function () { return mode === "PINNED" && typeof freePin !== "undefined" && !freePin ? "READING" : mode; };
-    api.keeping = function () { return depth ? api : null; };
-    api.beginUpdate = beginUpdate; api.commitUpdate = commitUpdate; api.keep = keep; api.pin = pin; api.restoreNode = restoreNode;
-    api.applyGeometryDelta = applyGeometryDelta;
-    api.syncGeometry = syncGeometry;
-    api.remember = remember;
-    api.beforeLayout = function () {
-      if (!rebaseReading || batch || !reading) return;
-      var saved = capture();
-      if (saved) reading = saved;
-      rebaseReading = false; api.beforeResize();
-    };
-    api.beforeResize = function () {
-      // The coordinate cache is the pre-delivery snapshot. An admitted layout
-      // can update it before its styles become observable (including RO).
-      if (!reading || batch) return;
-      var p = reading.primary, y = freePos.get(p.node);
-      var styled = parseFloat(p.node.style.top);
-      if (typeof y === "number" && isFinite(styled) && Math.abs(y - styled) > 0.5) {
-        var shift = y - styled;
-        p.offset += shift; p.cardOffset += shift;
-        p.refs.forEach(function (r) { r.offset += shift; });
-      }
-    };
-    api.hasReading = function () { return !!reading || !!(batch && batch.reading); };
-    api.seedReading = function (saved, shift) {
-      if (!saved || batch) return;
-      [saved.primary].concat(saved.next, saved.previous).forEach(function (r) {
-        r.offset += shift;
-        if (typeof r.cardOffset === "number") r.cardOffset += shift;
-        if (r.refs) r.refs.forEach(function (k) { k.offset += shift; });
-      });
-      saved.top = top; reading = saved; observeReading();
-    };
-    api.transaction = function () { return !!batch || applying; };
-    api.applying = function () { return applying || preparing; };
-    api.projectShift = function (delta) { if (!projection) return !!batch; projection.shift = (projection.shift || 0) + delta; return true; };
-    api.layout = function () {
-      if (applying || !batch || (typeof swapBoot !== "undefined" && swapBoot)) return false;
-      batch.layout = true; batch.structural = true; scheduleBatch(); return !api.blocked();
-    };
-    api.drag = function (owner, delta) {
-      if (!col || !owner || !owner.on || !owner.edge || owner.scr !== col || !measured) return false;
-      if (!Object.prototype.hasOwnProperty.call(held, "pointer")) {
-        if (contact === null || owner.id !== contact || !owner.on || !owner.edge || owner.scr !== col) return false;
-        held.pointer = contact; takeover();
-      }
-      if (mode !== "GESTURING" || dragFrame) return false;
-      lastInput = now(); arm();
-      drag = { owner: owner, epoch: intent };
-      dragFrame = raf(function () { dragFrame = 0; });
-      return set(col.scrollTop + delta, "jump", { drag: true, knownTop: col.scrollTop, max: col.scrollHeight - col.clientHeight });
-    };
-    api.adoptCancel = function () { cancelNative = true; pending = true; schedule(); };
-    return api;
+// --- single-owner BoardViewport controller & stateless BoardScroll facade ---
+function vpElH(e){return e&&!e.hidden&&typeof e.offsetHeight==="number"?e.offsetHeight:0;}
+function vpTop(e){return e?.getBoundingClientRect?e.getBoundingClientRect().top:null;}
+function vpHas(e,a){return !!e?.hasAttribute?.(a);}
+
+var {viewport:BoardViewport,scroll:BoardScroll}=(()=>{
+var EPS=typeof VP_RESIZE_EPS==="number"?VP_RESIZE_EPS:0.5;
+var F="function",N="number",U="undefined",G="GESTURING",R="READING",J="JUMPING",P="PINNED",S="SUSPENDED",M="MOUNTING",D="DETACHED",I="instant",SM="smooth",FR="free",FL="flow",GM="geometry",RY="READY",ID="IDLE";
+var noop=()=>{},retF=()=>false,abs=Math.abs,mx=Math.max,mn=Math.min;
+var gen=1,intent=0,lc=D,pres=FL,mode=R,col=null,bound=[],model=null;
+var hCache=typeof boardHeightCache===F?boardHeightCache():new Map();
+var nodes=[],nbk=new Map(),kbn=new WeakMap(),mS=0,mE=-1,mSet=new Set(),vS=0,vE=-1;
+var selK=null,rdg=null,tRdg=null,lIn=null,jmp=null,pinS=null,pinRO=null,keepS=null,vpP=null,pH=new Map();
+var sTop=0,lTop=0,maxH=NaN,oTop=NaN,oRaw=NaN,oAt=-Infinity,cS=false,lW=null;
+var dirty=0,raf=0,iT=0,dT=0,pT=0,app=false,upD=0,dU=false,endP=false,needF=false;
+var held=new Map(),keys=new Set(),pIn=new Set(),pAll=new Set(),tch=false;
+
+const num=v=>typeof v===N&&isFinite(v),clm=(v,hi)=>mx(0,isFinite(hi)?mn(hi,v):v),
+  dmOf=()=>typeof BoardViewportDOM!==U?BoardViewportDOM:null,szOf=()=>typeof anchorSized!==U?anchorSized:null,
+  hidOf=()=>!!(typeof shHidden!==U&&shHidden)||!!(doc?.hidden||vpHas(doc?.documentElement,"data-animation-paused")),
+  mdlOf=()=>(!model&&typeof createBoardViewportModel===F&&(model=createBoardViewportModel()),model),
+  bdOf=()=>typeof region===F?region("board"):null,dead=s=>lc===D||lc==="RESET"||(s&&lc===S),
+  clr=id=>(id&&clearTimeout(id),0),cRaf=()=>{if(raf&&typeof cancelAnimationFrame===F)cancelAnimationFrame(raf);raf=0;},
+  cAll=()=>{cRaf();iT=clr(iT);dT=clr(dT);pT=clr(pT);},
+  on=(t,evs,fn)=>{if(t?.addEventListener)evs.split(" ").forEach(ev=>{t.addEventListener(ev, fn, { passive: true });bound.push([t,ev,fn]);});},
+  unbind=()=>{for(var [t,ev,f] of bound)t?.removeEventListener?.(ev,f,{passive:true});bound=[];},
+  hC=()=>!!(keys.size||pIn.size||tch),cIn=()=>{keys.clear();pIn.clear();pAll.clear();tch=false;},
+  pid=e=>e?.pointerId??"_",kOf=n=>kbn.get(n)||(typeof anchorId===F?anchorId(n):null),
+  oOf=c=>dmOf()?.origin(c)??0,skp=n=>!n||vpHas(n,"data-max")||vpHas(n,"data-wb-offwindow"),
+  iOwn=t=>{for(var p=t;p&&p!==col;p=p.parentElement)if(p.wbScrollOwner||p.classList?.contains("bc-body"))return true;return false;},
+  rHld=()=>{if(!held.size)return;var fs=[...held.values()];held.clear();fs.forEach(f=>{try{f();}catch{}});},
+  maxOf=ov=>{if(num(ov))return mx(0,ov);var m=mdlOf(),mh=!isNaN(maxH)?maxH:(m&&nodes.length?m.maxScroll():Infinity);return isFinite(mh)?mx(0,mh):Infinity;},
+  wr=(t,beh,frc,why,raw)=>{
+    lW=why||lW;var dm=dmOf();
+    if(dm)dm.scroll(col,t,beh,frc);
+    else if(col){if((beh===SM||frc)&&col.scrollTo)col.scrollTo({top:t,behavior:beh||I});else col.scrollTop=t;}
+    if(beh!==SM){sTop=lTop=oTop=t;oRaw=raw??t;oAt=Date.now();}
+  },
+  endPin=()=>{pT=clr(pT);pinRO?.disconnect();pinRO=null;if(pinS){pinS.done=true;pinS=null;}if(mode===P)mode=R;},
+  keyIdx=(k,m)=>((m=m||mdlOf())&&k&&m.indexByKey.has(k)?m.indexByKey.get(k):-1),
+  idxOf=n=>{var i=keyIdx(kOf(n));return i>=0?i:nodes.indexOf(n);},rIdx=()=>{var i=rdg?keyIdx(rdg.key):-1;return i>=0?i:mx(0,vS);},
+  cBnd=()=>{var cs=col&&typeof getComputedStyle===F?getComputedStyle(col):null;return !!(col?.clientHeight>0&&(!cs||/auto|scroll/.test(cs.overflowY)));},
+  fOr=()=>{if(!upD)flush();},mIdl=()=>{if(!hC())aIdl();},act=()=>mode===G||mode===J,
+  capR=(pref,off)=>{
+    var oo=oOf(col),rc=typeof boardReadingCapture===F?boardReadingCapture(col,col.scrollTop,pref,num(off)?oo+off:undefined):null;
+    if(rc?.primary?.inner)lIn=rc.primary.inner;
+    return rc?{key:rc.primary.key,cardOffset:rc.primary.cardOffset-oo,saved:rc,orig:oo,st:col.scrollTop||0}:null;
+  },
+  extS=t=>{sTop=lTop=t;endPin();if(mode!==G)tRdg=null;},
+  aIdl=()=>{
+    iT=clr(iT);var g=gen;
+    iT=setTimeout(()=>{
+      iT=0;if(g!==gen||hC())return;
+      if(mode===G)mode=R;rHld();if(needF)sched();
+      if(typeof freeFlushScrolledOutHeld===F)freeFlushScrolledOutHeld();
+      if(typeof CustomEvent===F)doc?.dispatchEvent?.(new CustomEvent("ws-board-scroll-idle"));
+      try{if(window.parent!==window)window.parent.wsBoardScrollIdle?.();}catch{}
+    },280);
+  },
+  aDed=()=>{dT=clr(dT);var g=gen;dT=setTimeout(()=>{dT=0;if(g===gen){cIn();if(act()){jmp=null;mode=R;rHld();}}},2000);},
+  cNav=u=>{if(jmp?.smooth&&u)cS=true;jmp=null;endPin();if(u&&typeof anchorCancelNavigation===F)anchorCancelNavigation();if(mode===J||mode===P)mode=u?G:R;},
+  onWP=e=>{var id=pid(e);pAll.add(id);if(col&&e?.target&&(e.target===col||col.contains?.(e.target)))pIn.add(id);},
+  onRel=e=>{
+    var t=e?.type,id=pid(e);
+    if(t==="keyup")keys.delete(e.key);
+    else if(t==="pointerup"||t==="pointercancel"){if(e.pointerId!=null){pIn.delete(id);pAll.delete(id);}else{pIn.clear();pAll.clear();}}
+    else if(t==="touchend"||t==="touchcancel")tch=false;else cIn();
+    if(!hC()&&mode===G){dT=clr(dT);aIdl();}
+  };
+function onIn(e){
+  if(!col||dead(true))return false;
+  var t=e?.type;
+  if(t==="wheel"){if(e.ctrlKey||(!e.deltaY&&abs(e.deltaX||0)>0)||iOwn(e.target))return false;}
+  else if(t==="keydown"){
+    if(!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| |Spacebar)$/.test(e.key||""))return false;
+    var tg=e.target,ac=doc?.activeElement;
+    if(tg&&(/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName)||tg.isContentEditable))return false;
+    if(ac&&ac!==doc.body&&ac!==doc.documentElement&&ac!==col&&!col.contains?.(ac))return false;
+    keys.add(e.key);aDed();
+  }else if(t==="pointerdown"||t==="touchstart"){
+    if(iOwn(e.target))return false;
+    if(t==="pointerdown"){var id=pid(e);pIn.add(id);pAll.add(id);}else tch=true;
+    aDed();
   }
-  var BoardScroll = createBoardScroll();
-  window.WsBoardScroll = BoardScroll;
-  function boardGestureActive() { return BoardScroll.active(); }
-  function boardGestureHold(key, fn) { return BoardScroll.hold(key, fn); }
-  function boardGestureInit(col) { return BoardScroll.bind(col); }
-  function boardGestureDispose() { BoardScroll.dispose(); }
+  intent++;if(typeof anchorUserScroll===N)anchorUserScroll++;
+  var sm=!!jmp?.smooth;oTop=oRaw=NaN;tRdg=null;if(rdg)rdg.saved=null;cNav(true);mode=G;
+  if(sm)sched();mIdl();return true;
+}
+const onScr=()=>{
+  if(!col||dead(true))return;
+  dirty|=4;sched();
+  if(mode===G){oTop=oRaw=NaN;mIdl();return;}
+  if(jmp?.smooth||(!isNaN(oTop)&&Date.now()-oAt<=450))return;
+  mode=G;mIdl();
+};
+const onEnd=e=>{if(!col||dead(true)||(e?.target&&e.target!==col))return;endP=true;dirty|=4;sched();};
+function bind(el){
+  var same=el===col&&!dead(false);
+  if(!same){unbind();col=el||null;if(!col){lc=D;return null;}if(col.wbViewOwner?.off){col.wbViewOwner.off();delete col.wbViewOwner;}}
+  col.wbScrollOwner=true;if(col.style)col.style.overflowAnchor="none";
+  if(same)return col;
+  if(dead(false))lc=M;if(mode===ID)mode=R;
+  on(col,"scroll",onScr);on(col,"scrollend",onEnd);on(col,"wheel touchstart pointerdown",onIn);
+  on(window,"keydown",onIn);on(window,"pointerdown",onWP);on(window,"keyup pointerup pointercancel touchend touchcancel blur",onRel);
+  return col;
+}
+const sched=()=>{if(raf||dead(true))return;var g=gen;if(typeof requestAnimationFrame===F)raf=requestAnimationFrame(()=>{raf=0;dU=false;if(g===gen)viewport.flush();});else{dU=false;viewport.flush();}};
+const recordCardSizes=(es,rg)=>{
+  if(rg!==gen||dead(true)||!es)return;
+  var any=false;
+  for(var e of es){var t=e?.target,k=!skp(t)&&kOf(t),h=k&&(e.borderBoxSize?.[0]?.blockSize??e.contentRect?.height??0);if(h>0&&isFinite(h)){pH.set(k,{height:h,gen:rg});any=true;}}
+  if(any){dirty|=2;sched();}
+};
+const invalidate=(fl,sync)=>{
+  if(lc===S&&(fl&8)&&!hidOf()&&!vpHas(doc?.documentElement,"data-overview")){lc=M;mode=R;}
+  if(!dead(true)){dirty|=fl||32;if(sync&&!upD)flush();else sched();}
+};
+
+function flush(){
+  cRaf();dU=false;if(!col||dead(true)||upD>0)return;
+  var g=gen,fl=dirty||32,hid=hidOf();dirty=0;
+  if(cS){cS=false;wr(sTop,I,true,"cancel");if(!bdOf())return;}
+
+  // 1. MEASURE
+  var bd=bdOf(),m=mdlOf(),sz=bd?anchorSized:null;
+  var vw=sz?.w||0,vh=sz?.h||0,bnd=!!sz?.bounded,pTop=sz?.padTop||0;
+  if(bd&&(vpP||(((fl&41)||!sz.h)&&!hid&&col.clientHeight>0&&col.clientWidth!==0))){
+    var cs=typeof getComputedStyle===F?getComputedStyle(col):null;
+    bnd=cs?/auto|scroll/.test(cs.overflowY):(vpP?bnd:true);
+    pTop=(cs&&parseFloat(cs.paddingTop))||(vpP?pTop:0);
+    if(vpP){if(vpP.w>0)vw=vpP.w;if(vpP.h>0)vh=bnd?vpP.h:0;if(num(vpP.bar))sz.bar=vpP.bar;if(num(vpP.reply))sz.reply=vpP.reply;vpP=null;}
+    else{vw=col.clientWidth;vh=bnd?col.clientHeight:0;}
+  }
+  var nRd=!bd||bnd||pres===FR||!!(fl&4)||!!jmp||!!pinS||!!keepS,cTop=nRd?col.scrollTop||0:sTop;
+  if(fl&4){
+    if(jmp?.smooth){sTop=lTop=cTop;if(abs(cTop-jmp.tT)<=2&&!jmp.key){jmp=null;dT=clr(dT);mode=R;rHld();}}
+    else if(!isNaN(oTop)&&Date.now()-oAt<=450&&mode!==G){
+      var dM=col.scrollHeight>col.clientHeight?col.scrollHeight-col.clientHeight:maxH,eq=x=>!isNaN(x)&&abs(cTop-x)<=1.5;
+      if(eq(oTop)||(!isNaN(oRaw)&&(eq(clm(oRaw,maxH))||eq(clm(oRaw,dM))))){if(!isNaN(dM))maxH=dM;oTop=oRaw=NaN;fl&=~4;sTop=lTop=cTop;}
+      else{oTop=oRaw=NaN;extS(cTop);mode=G;mIdl();}
+    }else extS(cTop);
+  }else if(nRd&&abs(cTop-lTop)>=EPS){fl|=4;extS(cTop);}
+  var ep=endP;if(endP){endP=false;if(jmp&&!jmp.key){jmp=null;dT=clr(dT);}if(!hC()){mode=R;iT=clr(iT);dT=clr(dT);rHld();}}
+  if(!bd||!m){if(pinS&&!pinS.done&&mode!==G)pinS.apply();return;}
+
+  var frL=bnd||pres===FR,orig=frL||keepS||pinS||tRdg?oOf(col):0,ins=sz.bar>0?sz.bar+6:sz.inset||0,dm=BoardViewportDOM;
+  if(!sz.bar&&frL){var fh=vpElH(anchorToolbarFace());if(fh>0){sz.bar=fh;ins=fh+6;}}
+  var lo=dm.measureLayout(bd,orig,sTop,m,fl,!nodes.length,hid,frL),ns=(fl&1)||!nodes.length?anchorCards(true):nodes;
+  var pre=!hid&&bnd&&pres===FL&&ns.length?new Map():null;
+  if(pre)for(var pn of ns){var pk=anchorId(pn),ph=pk&&!skp(pn)&&!hCache.has(pk)?vpElH(pn):0;if(ph>0)pre.set(pk,ph);}
+  Object.assign(sz,{w:vw,h:vh,bounded:bnd,padTop:pTop,inset:ins});
+  var nPres=bnd&&vh>0&&ns.length>0&&!vpHas(doc.documentElement,"data-overview")?FR:FL;
+  var iD=!!(fl&1)||ns!==nodes||m.count!==ns.length,ks=m.keys;
+  if(iD){
+    ks=[];nbk=new Map();kbn=new WeakMap();nodes=ns;
+    ns.forEach((n,j)=>{var k=anchorId(n)||"i:"+j;ks.push(k);nbk.set(k,n);kbn.set(n,k);});
+    m.setItems(ks,k=>{var v=pre?.get(k);return v?(hCache.set(k,v),v):(hCache.get(k)||0);});
+  }
+  m.setLayout({boardOriginY:lo.bY,topPadding:lo.tPad,bottomPadding:VP_BOT_PAD,moreHeight:lo.mH,moreVisible:!!lo.more,railInset:ins,viewH:vh});
+  if(nPres===FR&&pres===FR&&!hid&&(iD||tRdg||keepS?.ap))dm.measureMounted(ns,ks,mSet,mS,mE,iD,pH,g,kOf,skp);
+  var rFix=null,fresh=false,isK=!!(keepS?.ap&&keepS.frozen),aTx=!!(isK||tRdg);
+  var src=isK?{saved:keepS.frozen.saved,orig:keepS.orig,why:"history",tx:true,ds:0}:tRdg?{saved:tRdg.saved,orig:tRdg.orig,why:GM,tx:true,ds:sTop-tRdg.st}:(rdg?.saved&&mode!==G&&!(fl&4)&&(fl&3))?{saved:rdg.saved,orig:rdg.orig,why:GM,tx:false,ds:0}:null;
+  const mkF=(c,nd,off,why,res)=>{var i=c?keyIdx(anchorId(c),m):-1,t1=vpTop(nd),t2=vpTop(c);return i>=0&&t1!=null&&t2!=null?{idx:i,rel:t1-t2,off,why,res,alt:isK?t1-orig-off:0}:null;};
+  if(!jmp&&nPres===FR&&!hid){
+    if(!isK&&!(fl&4)&&pinS&&!pinS.done&&pinS.ref?.isConnected&&mode!==G)rFix=mkF(anchorOwner(pinS.ref),pinS.ref,pinS.offset,GM);
+    else if(src&&pres===FR&&(src.tx||!(fl&4))&&(mode!==G||src.tx)){
+      var res=boardReadingResolve(src.saved,col);
+      if(res?.card)rFix=mkF(res.card,res.node,res.offset-src.orig-src.ds,src.why,res);
+      else if(src.tx&&ns.length){if(mode===G)needF=true;else fresh=true;}
+    }
+    if(needF&&mode!==G&&ns.length){fresh=true;needF=false;}
+  }
+  if(!upD)tRdg=null;if(keepS?.ap)keepS.ap=false;
+
+  // 2. COMPUTE & 3. APPLY
+  var cp=vpComputeFrame(m,{fl,rdg,sTop,vh,ins,pTop,pH,g,hCache,jmp,endP:ep,rFix,fresh,gest:mode===G,skipD:needF,orig,nPres,pres,mS,mE,ns,mSet});
+  if(cp.clrJ){jmp=null;dT=clr(dT);if(mode===J)mode=R;}else if(cp.armJ){mode=J;aDed();}
+  app=true;
+  try{
+    anchorApplySizes(col);
+    if(nPres===FR){dm.applyFree(col,bd,ns,ks,cp.mnt,m,lo.bY,lo.tPad,lo.more,mS,mE,pres!==FR||iD);vpSyncObserved(cp.nSet,g);}
+    else if(pres===FR||vpHas(col,"data-board-free")){dm.applyFlow(col,bd,ns,lo.more);vpSyncObserved(null,g);}
+    if(cp.doW&&(cp.frc||abs(cp.nTop-sTop)>=EPS||cp.beh===SM))wr(cp.nTop,cp.beh,cp.frc,cp.why);
+    else if(nPres!==FR&&pinS&&!pinS.done&&mode!==G)pinS.apply();
+    pres=nPres;mS=cp.mnt.start;mE=cp.mnt.end;mSet=cp.nSet;vS=cp.vis.start;vE=cp.vis.end;lc=vh>0?RY:M;
+    if(!ns.length||vh<=0){endPin();mode=ID;}else if(mode===ID)mode=R;
+  }finally{app=false;}
+
+  // 4. PUBLISH
+  var nt=cp.nTop;
+  if(fresh&&ns[0]){rdg=capR(ns[0],ins+pTop)||{key:ks[0],cardOffset:m.cardY(0)-nt};selK=ks[0];anchorMark(ns[0],true);}
+  else if(rFix?.res){var rk0=anchorId(rFix.res.card);if(aTx||!rdg?.saved||rdg.key!==rk0)rdg=capR(rFix.res.node,rFix.off)||{key:rk0,cardOffset:m.cardY(rFix.idx)-nt};}
+  else if(rdg?.saved&&!(fl&4)&&!cp.clrJ&&!jmp&&mode!==G){var rki=keyIdx(rdg.key,m);if(rki>=0)rdg.cardOffset=m.cardY(rki)-nt;}
+  else if(cp.tVis>=0&&ns[cp.tVis]){var rK=ks[cp.tVis];rdg={key:rK,cardOffset:m.cardY(cp.tVis)-nt,saved:null,orig};if(selK===null||((fl&4)&&!(fl&16)))selK=rK;anchorMark((selK&&nbk.get(selK))||ns[cp.tVis],true);}
+  else rdg=null;
+  if(nPres===FR){if(typeof boardDialScroll===F)boardDialScroll(m.fractionalIndex(nt,ins));if(typeof virtualReconcile===F)virtualReconcile({nearSet:mSet,leaving:cp.lvg,full:!!(fl&1)});}
+}
+
+const goTop=(raw,cl,sm,frc,why)=>{
+  if(!bdOf()||pres!==FR){
+    if(sm)oTop=oRaw=NaN;wr(cl,sm?SM:I,frc||sm,why,raw);
+    if(sm){jmp={key:null,rawTop:raw,tT:cl,smooth:true,token:intent};mode=J;aDed();}else if(why==="jump"){jmp=null;dT=clr(dT);mode=R;}
+    return true;
+  }
+  jmp={key:null,rawTop:raw,smooth:sm,force:frc,why,token:intent};dirty|=16;fOr();return true;
+};
+function select(t,o={}){
+  var isS=typeof t==="string",n=isS?nbk.get(t):t,k=isS?t:kOf(n);
+  if(!k)return false;
+  selK=k;try{if(typeof ANCHOR_STORE==="string")window.sessionStorage.setItem(ANCHOR_STORE,k);}catch{}
+  if(n&&typeof anchorMark===F)anchorMark(n,true);
+  if(!o.still){
+    intent++;tRdg=null;needF=false;
+    var hasB=!!bdOf(),sz=szOf(),bndN=hasB&&(lc===RY?!!sz?.bounded:cBnd()),nt=vpTop(n);
+    if((!hasB||(pres!==FR&&!bndN))&&col&&nt!=null){
+      var dt=nt-(oOf(col)+(sz?.padTop||0)+(typeof anchorRailInset===F?anchorRailInset():0));
+      if(abs(dt)>=EPS)wr(mx(0,(col.scrollTop||0)+dt),o.smooth?SM:I,true,o.why||"jump");
+    }else{jmp={key:k,alignTop:!!o.alignTop,smooth:!!o.smooth,jumpOffset:num(o.jumpOffset)?o.jumpOffset:undefined,force:!!o.force,why:o.why||"jump",token:intent};dirty|=17;}
+  }else dirty|=1;
+  fOr();return true;
+}
+function jumpRaw(top,o={}){
+  if(!col||dead(true))return false;
+  intent++;var sm=o.behavior===SM,wSm=!!jmp?.smooth,cur=num(o.knownTop)?o.knownTop:sTop;
+  if(o.pin===false)endPin();
+  var gr=col.scrollHeight>col.clientHeight?col.scrollHeight-col.clientHeight:NaN;
+  var cl=clm(top,num(o.max)?mx(0,o.max):(!isNaN(gr)?mx(gr,isNaN(maxH)?0:maxH):maxOf()));
+  if(!o.force&&!wSm&&abs(cl-cur)<=EPS){if(sm){jmp=null;dT=clr(dT);}return false;}
+  return goTop(top,cl,sm,!!(o.force||wSm),"jump");
+}
+const setRaw=(t,r,o={})=>{if(!col||dead(true)||dU)return false;var cl=clm(t,maxOf(o.max));if(!o.force&&abs(cl-sTop)<=EPS)return false;intent++;return goTop(cl,cl,false,!!o.force,r||GM);};
+function keep(n,o={},ins,ref,off){
+  var h=ins||{scroller:col,apply:noop,end:noop},g=gen;
+  if(!col||o.capture===false||dead(true))return h;
+  var fr=!!(bdOf()&&pres===FR),rn=ref||n,oo=oOf(col),eo=num(off)?off:num(o.offset)?o.offset:undefined;
+  if(!keepS){
+    var raw=fr?boardReadingCapture(col,col.scrollTop,rn,eo!=null?oo+eo:undefined):null;
+    if(raw?.primary?.inner)lIn=raw.primary.inner;
+    keepS={d:0,done:false,ap:false,gen:g,fr,rn,orig:oo,bo:eo??(vpTop(rn)||0)-oo,frozen:raw?boardFreezeReading(raw,oo,col.scrollTop):null};
+  }
+  var r=keepS,u=false;r.d++;
+  const done=()=>{r.done=true;if(keepS===r)keepS=null;};
+  h.apply=()=>{
+    if(u||r.done||g!==gen)return;u=true;r.ap=true;
+    if(r.fr&&r.frozen)rdg={key:r.frozen.key,cardOffset:r.frozen.cardOffset,saved:r.frozen.saved,orig:r.orig};
+    if(--r.d>0)return;
+    if(r.fr)fOr();else{var nt=vpTop(r.rn),d=nt!=null?nt-oOf(col)-r.bo:0;if(abs(d)>=EPS)wr(clm(sTop+d,maxOf()),I,false,"history");}
+    done();
+  };
+  h.end=()=>{if(!u){u=true;if(!r.done&&--r.d<=0)done();}};
+  return h;
+}
+function pin(ref,off){
+  endPin();if(!col||!ref||dead(true))return{done:true,apply:noop,end:noop};
+  lIn=ref;var rt=vpTop(ref),g=gen,p={ref,offset:num(off)?off:(rt!=null?rt-oOf(col):0),done:false};
+  p.apply=()=>{if(p.done||g!==gen||mode===G)return;if(bdOf()&&pres===FR){invalidate(32,false);return;}var nt=vpTop(ref),pd=nt!=null?nt-oOf(col)-p.offset:0;if(abs(pd)>=EPS)wr(clm(sTop+pd,maxOf()),I,false,GM);};
+  p.end=()=>{if(pinS===p)endPin();else p.done=true;};
+  pinS=p;mode=P;pT=setTimeout(()=>{if(g===gen)endPin();},1500);
+  if(pres!==FR&&typeof ResizeObserver===F){
+    pinRO=new ResizeObserver(()=>{if(!p.done&&g===gen)sched();});pinRO.observe(ref);
+    var par=ref.parentElement;if(par&&par!==col){pinRO.observe(par);for(var c of col.children||[])if(c!==par)pinRO.observe(c);}
+  }
+  return p;
+}
+const cCor=()=>{cAll();endPin();cIn();dU=endP=needF=false;keepS=jmp=tRdg=lIn=null;mode=ID;};
+function reset(){
+  gen++;intent++;vpDisconnectObservers();unbind();
+  var b=bdOf(),dm=dmOf();if((col||b)&&dm)dm.reset(col,b,window.WsCards?.toolbar?.());
+  cCor();pH.clear();held.clear();cS=false;selK=rdg=lW=null;
+  upD=dirty=sTop=lTop=mS=vS=0;mE=vE=-1;oTop=oRaw=maxH=NaN;
+  nodes=[];nbk=new Map();kbn=new WeakMap();mSet=new Set();
+  model=createBoardViewportModel();lc="RESET";pres=FL;
+  if(typeof virtualReset===F)virtualReset();
+  hCache=typeof boardHeightCache===F?boardHeightCache():new Map();
+}
+function suspend(){
+  if(lc===S)return;lc=S;mode=ID;cAll();endPin();jmp=null;
+  var b=bdOf(),dm=dmOf();if(col&&b&&dm)dm.applyFlow(col,b,nodes,null);
+  if(typeof vpSyncObserved===F)vpSyncObserved(null,gen);pres=FL;
+}
+var sh={
+  bind,dispose:()=>{gen++;unbind();col=null;lc=D;cCor();},owns:e=>!!col&&e===col,
+  beginUpdate:r=>{
+    if(++upD===1&&!tRdg&&col&&pres===FR&&!dead(true)&&mode!==ID&&bdOf()){var pn=rdg?.saved?.primary?.inner||lIn;tRdg=capR(pn?.isConnected&&col.contains(pn)?pn:null);}
+    return{id:++intent,g:gen,reason:r||"update",done:false};
+  },
+  commitUpdate:t=>{if(t&&!t.done&&t.g===gen){t.done=true;if(upD>0&&--upD===0){dirty|=32;sched();}}},
+  keep,pin,hold:(k,fn)=>act()?(held.set(k,fn),true):false,active:act,applying:()=>app
+};
+var viewport=Object.assign({},sh,{
+  reset,flush,invalidate,recordCardSizes,select,endPin,suspendForOverview:suspend,
+  restore:()=>{if(!col||dead(true))return;var c=col.scrollTop||0;if(c===0&&sTop>EPS){wr(sTop,I,false,"restore");invalidate(40,true);}else sTop=lTop=c;},
+  resumeFromOverview:()=>{if(lc===S){lc=M;mode=R;dirty|=41;flush();}},
+  recordViewportSizes:p=>{if(!dead(false)){vpP=Object.assign(vpP||{},p||{});dirty|=8;sched();}},
+  releaseNode:(n,o)=>{if(!n)return;dmOf()?.unwrapSlot(n);dmOf()?.clearOffwindow(n);vpUnobserveNode(n);if(!o?.keepCoords){var k=kOf(n);if(k)pH.delete(k);}mSet.delete(n);},
+  isNear:(n,s)=>{if(!n)return true;var i=idxOf(n);return num(s)?i<0||abs(i-rIdx())<=s:pres!==FR||mSet.has(n);},
+  snapshot:()=>{var m=mdlOf(),i=rdg?keyIdx(rdg.key,m):-1;return col&&rdg&&m?{key:rdg.key,cardOffset:i>=0?m.cardY(i)-col.scrollTop:rdg.cardOffset,scrollTop:col.scrollTop}:null;},
+  windowInfo:()=>{var m=mdlOf(),l=nodes,a=pres===FR,si=keyIdx(selK,m),at=(n,fn,fb)=>{var i=idxOf(n);return m&&i>=0?fn(i):fb;};return{active:a,start:a?mS:0,end:a?mE:l.length-1,visStart:vS,visEnd:vE,anchorIdx:si>=vS&&si<=vE?si:rIdx(),list:l,railBefore:0,railList:l,railTotal:l.length,indexOf:idxOf,posOf:n=>at(n,i=>m.cardY(i)),heightOf:n=>at(n,i=>m.heights[i],320)};},
+  model:mdlOf,generation:()=>gen,lifecycle:()=>lc,presentation:()=>pres,mode:()=>mode,
+  bounded:()=>!!szOf()?.bounded,free:()=>pres===FR,ready:()=>lc===RY,
+  pinning:()=>!!(pinS&&!pinS.done),scrolling:()=>!!(raf||iT),selectedKey:()=>selK,reading:()=>rdg,mountedSet:()=>mSet,
+  visibleNodes:()=>hidOf()?[]:pres===FR?(vE>=vS&&nodes.length?nodes.slice(vS,vE+1):[]):(typeof anchorCurrent===F&&anchorCurrent()?[anchorCurrent()]:[]),
+  notifyResize:c=>{var k=col&&c?kOf(c):null,h=k?vpElH(c):0;if(h>0){pH.set(k,{height:h,gen});dirty|=2;sched();}}
+});
+var scroll=Object.assign({},sh,{
+  jump:jumpRaw,set:setRaw,input:onIn,suspend,transaction:retF,layout:retF,sample:noop,remember:noop,
+  drag:(d,st)=>{if(!col||dead(true)||!d?.on||d.scr!==col||!(d.id!=null?pAll.has(d.id):pAll.size)||dU)return false;dU=true;mode=G;aDed();wr(clm(sTop+st,maxOf()),I,false,"jump");sched();return true;},
+  keeping:()=>(keepS&&!keepS.done)?keepS:(upD>0?scroll:null),state:()=>mode,bounds:m=>{if(num(m))maxH=m;},
+  measure:(t,m)=>{if(lc===S){lc=M;mode=R;}if(num(t))sTop=lTop=t;if(num(m))maxH=m;invalidate(8,false);},
+  applyGeometryDelta:(r,o)=>invalidate(o?.layout?33:32,false),syncGeometry:()=>invalidate(32,false),
+  release:()=>{if(mode===G)invalidate(4,false);},adoptCancel:()=>cNav(true),
+  restoreNode:(el,off)=>{
+    if(!el||(off!=null&&!num(off)))return false;
+    var k=kOf(el),m=mdlOf(),adj=h=>num(off)?mx(-mx(0,h-120),off):undefined;
+    if(!k||!bdOf()){var wi=window.WsBoardAnchor?.windowInfo?.(),py=wi?.posOf?.(el);return num(py)?setRaw(py-(adj(wi.heightOf?.(el)??320)||0),GM):false;}
+    return select(el,{keep:true,why:GM,jumpOffset:adj(keyIdx(k,m)>=0?m.heights[keyIdx(k,m)]:320)});
+  },
+  blocked:()=>mode===G,ready:()=>lc===RY&&mode===R,hasReading:()=>!!rdg
+});
+Object.defineProperties(scroll,{sampledTop:{get:()=>sTop},last:{get:()=>lW}});
+return{viewport,scroll};
+})();
+function boardGestureActive(){return BoardScroll.active();}
+function boardGestureHold(k,f){return BoardScroll.hold(k,f);}
+function boardGestureInit(c){return BoardScroll.bind(c);}
+function boardGestureDispose(){BoardScroll.dispose();}
+window.WsBoardScroll=BoardScroll;window.WsBoardViewport=BoardViewport;

@@ -11,6 +11,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const src = [
   'dashboard-board-virtual.js',
   'dashboard-board-stub.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -201,6 +202,11 @@ function world(names, whole, opts = {}) {
   ctx.boardLatest = { hash: 'h', html: canon() };
   return {
     ctx, nodes, docked, board, server, calls, clock,
+    markNear(idx) {
+      ctx.anchorMark(nodes[idx]);
+      const nearSet = new Set(nodes.slice(Math.max(0, idx - 2), Math.min(nodes.length, idx + 3)));
+      ctx.virtualReconcile({ nearSet });
+    },
     runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; },
     runFrame() { const f = calls.frames.splice(0); f.forEach(fn => fn()); return f.length; },
   };
@@ -215,7 +221,7 @@ test('the idle fill installs every stub body in one request: near stubs mount, f
   const w = world(names, 4);
   // Loading the page schedules the fill; its timer runs at idle.
   assert.equal(w.calls.timers.length, 1);
-  w.ctx.anchorMark(w.nodes[1]); // t0..t3 near: no stub near
+  w.markNear(1); // t0..t3 near: no stub near
   assert.equal(w.calls.fetches.length, 0, 'no stub near: nothing fetched before idle');
   w.runTimers();
   assert.equal(w.calls.fetches.length, 1);
@@ -234,7 +240,7 @@ test('the idle fill installs every stub body in one request: near stubs mount, f
   assert.equal(w.calls.timers.length, 0, 'no stub left: no further fill');
   // Scrolling near a filled stub mounts its body synchronously: no fetch,
   // no frame between the head and the body (zero visual jump).
-  w.ctx.anchorMark(w.nodes[8]);
+  w.markNear(8);
   assert.equal(collapsed(w.nodes[8]), false);
   assert.equal(body(w.nodes[8]), true);
   assert.equal(w.nodes[8].children[1].getAttribute('data-rev'), 'v1');
@@ -243,7 +249,7 @@ test('the idle fill installs every stub body in one request: near stubs mount, f
 
 test('a stub wanted before the fill (scrolled near) fetches at once, shares one request, and mounts on arrival', async () => {
   const w = world(names, 3);
-  w.ctx.anchorMark(w.nodes[2]); // t3, t4 near and still stubs
+  w.markNear(2); // t3, t4 near and still stubs
   assert.equal(w.calls.fetches.length, 1, 'near stubs fetch at once');
   assert.equal(w.ctx.virtualHydrate(w.nodes[3]), false, 'a stub without its body stays collapsed');
   w.runTimers(); // the idle fill shares the request in flight
@@ -338,20 +344,20 @@ test('a stub the board placed outside its region (docked) fills in place, its no
 
 test('a stream update to a stub is never dropped: far stubs stash it, and the fill never overwrites it', async () => {
   const w = world(names, 4, { server: { t9: 'v1' } });
-  w.ctx.anchorMark(w.nodes[0]);
+  w.markNear(0);
   // The stream brings t9 v2 before the fill: morphBoard stashes it on the far
   // collapsed card, which stops being a stub.
   assert.equal(w.ctx.virtualStashUpdate(w.nodes[9], fullTopic('t9', 'v2')), true);
   assert.equal(stub(w.nodes[9]), false, 'the stashed update strips data-wb-stub');
   assert.equal(w.nodes[9].getAttribute('data-th'), 'v2');
   // A near stub is not stashed: morphBoard replaces it with the full topic.
-  w.ctx.anchorMark(w.nodes[5]);
+  w.markNear(5);
   const near = w.nodes[4];
   assert.equal(w.ctx.virtualStashUpdate(near, fullTopic('t4', 'v2')), false);
   w.runTimers();
   await flush();
   assert.ok(!new URL(w.calls.fetches[0], 'http://x').searchParams.getAll('name').includes('t9'), 'a stashed update is no stub to fill');
-  w.ctx.anchorMark(w.nodes[9]);
+  w.markNear(9);
   assert.equal(w.nodes[9].children[1].getAttribute('data-rev'), 'v2', 'the stream revision mounts, not the fill');
   // An answer naming a topic that is no longer a stub is ignored.
   assert.equal(w.ctx.boardStubInstall([{ name: 't9', hash: 'v1', html: '<x>' }]), 0);
@@ -450,7 +456,7 @@ test('a frame page with &anchor= keeps the anchor store key of its plain frame U
 
 test('the paced install fills near stubs at once and the rest in budgeted slices, one per frame', async () => {
   const w = world(many(40), 4, { raf: true, parseMs: 2 });
-  w.ctx.anchorMark(w.nodes[4]); // t4..t6 near: wanted at once
+  w.markNear(4); // t4..t6 near: wanted at once
   w.calls.frames.length = 0;
   const reconciles = () => w.ctx.virtualStats.fullReconciles;
   w.runTimers();
@@ -480,11 +486,11 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
 
 test('a queued stub scrolled near or asked for installs at once without waiting for its slice', async () => {
   const w = world(many(40), 4, { raf: true, parseMs: 2 });
-  w.ctx.anchorMark(w.nodes[1]);
+  w.markNear(1);
   w.runTimers();
   await flush();
   assert.equal(stub(w.nodes[30]), true, 't30 is queued');
-  w.ctx.anchorMark(w.nodes[30]); // the virtualization hydrates t29..t31: boardStubWant
+  w.markNear(30); // the virtualization hydrates t29..t31: boardStubWant
   await flush();
   assert.equal(w.calls.fetches.length, 1, 'a queued body is never fetched again');
   assert.equal(stub(w.nodes[30]) || collapsed(w.nodes[30]), false, 'the wanted stub fills and mounts');
@@ -501,7 +507,7 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
 
 test('search flushes queued stubs so their bodies are searchable', async () => {
   const w = world(many(30), 4, { raf: true, parseMs: 2 });
-  w.ctx.anchorMark(w.nodes[1]);
+  w.markNear(1);
   w.runTimers();
   await flush();
   assert.ok(stubsLeft(w) > 0);
@@ -515,7 +521,7 @@ test('search flushes queued stubs so their bodies are searchable', async () => {
 
 test('a stream update to a queued stub wins over its stale queued body', async () => {
   const w = world(many(40), 4, { raf: true, parseMs: 2 });
-  w.ctx.anchorMark(w.nodes[1]);
+  w.markNear(1);
   w.runTimers();
   await flush();
   assert.equal(stub(w.nodes[30]) && stub(w.nodes[31]) && stub(w.nodes[32]), true);

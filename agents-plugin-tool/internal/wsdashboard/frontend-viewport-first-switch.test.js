@@ -27,48 +27,39 @@ function extractFunc(source, name, indent = '  ') {
 // --- 1. one coalesced reveal per shown:true ----------------------------------
 function revealCtx() {
   const rafs = [], docH = {};
-  const calls = { settle: 0, apply: 0, style: 0 };
+  const calls = { invalidate: [] };
   const col = { clientHeight: 700, clientWidth: 900 };
   const ctx = {
     calls, rafs, docH, col,
     doc: { hidden: false, documentElement: { hasAttribute: () => false }, addEventListener: (t, f) => { (docH[t] ||= []).push(f); } },
     shHidden: false,
-    anchorSized: { w: 0, h: 0, bar: 0, padTop: 0, bounded: false },
-    freeHeightCache: Object.assign(new Map(), { _skippedHidden: false }),
     $: id => (id === 'bcol' ? col : null),
-    getComputedStyle: () => { calls.style++; return { overflowY: 'auto', paddingTop: '10px', paddingBottom: '6px', paddingLeft: '0px', paddingRight: '0px' }; },
-    anchorApplySizes: () => { calls.apply++; },
-    anchorCards: () => [{}],
-    freeEnabled: () => true,
+    BoardViewport: { invalidate: (f, s) => calls.invalidate.push({ f, s }) },
     requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame: id => { rafs[id - 1] = null; },
     flush() { for (let i = 0; i < 10 && rafs.some(Boolean); i++) rafs.splice(0).forEach(f => f && f()); },
   };
-  ctx.window = { WsBoardAnchor: { settle: () => { calls.settle++; } }, addEventListener() {} };
+  ctx.window = { WsBoardAnchor: { settle: () => calls.invalidate.push('settle') }, addEventListener() {} };
   vm.createContext(ctx);
   vm.runInContext(revealSrc + '\nboardRevealInit();', ctx);
   return ctx;
 }
 
-test('shown:true runs at most one boardRevealRemeasure, in a rAF after the style writes', () => {
+test('shown:true coalesces to one BoardViewport.invalidate in a rAF after style writes', () => {
   const ctx = revealCtx();
   // The shown handler: syncPageVisibility emits ws-page-visibility, then boardRevealSchedule().
   ctx.docH['ws-page-visibility'].forEach(f => f());
-  assert.equal(ctx.calls.style, 0, 'no getComputedStyle inside syncPageVisibility / the event');
-  assert.equal(ctx.col.clientHeightReads, undefined);
+  assert.equal(ctx.calls.invalidate.length, 0, 'no viewport work inside syncPageVisibility / the event');
   vm.runInContext('boardRevealSchedule();', ctx);
-  assert.equal(ctx.calls.style, 0, 'scheduling reads nothing');
+  assert.equal(ctx.calls.invalidate.length, 0, 'scheduling reads nothing');
   assert.equal(ctx.rafs.filter(Boolean).length, 1, 'the event and the explicit schedule merge into one pending pass');
   ctx.flush();
-  assert.equal(ctx.calls.style, 1, 'exactly one remeasure');
-  assert.equal(ctx.calls.settle, 1);
-  assert.equal(ctx.calls.apply, 1);
+  assert.equal(ctx.calls.invalidate.length, 1, 'exactly one coalesced invalidate');
   // Repeated edges inside one burst still coalesce.
   for (let i = 0; i < 4; i++) ctx.docH['ws-page-visibility'].forEach(f => f());
   vm.runInContext('boardRevealSchedule();', ctx);
   ctx.flush();
-  assert.equal(ctx.calls.style, 2);
-  assert.equal(ctx.calls.settle, 2);
+  assert.equal(ctx.calls.invalidate.length, 2);
 });
 
 test('a hidden edge schedules nothing, and a pass landing hidden is dropped', () => {
@@ -80,8 +71,7 @@ test('a hidden edge schedules nothing, and a pass landing hidden is dropped', ()
   ctx.docH['ws-page-visibility'].forEach(f => f());
   ctx.shHidden = true;
   ctx.flush();
-  assert.equal(ctx.calls.style, 0);
-  assert.equal(ctx.calls.settle, 0);
+  assert.equal(ctx.calls.invalidate.length, 0);
 });
 
 test('the pinned shown:true anchor survives and syncPageVisibility reads no layout itself', () => {
@@ -108,7 +98,7 @@ function framesCtx(opts = {}) {
   });
   const ctx = {
     posts, bands, mounted, shHidden: false, topicNear: {},
-    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(),
+    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(), frameVpRaf: 0, frameVpEpoch: 0,
     clearTimeout() {}, cancelAnimationFrame() {},
     frameInOverviewPreview: () => false,
     root: { hasAttribute: () => false },
@@ -121,6 +111,7 @@ function framesCtx(opts = {}) {
     mountFramesPaced: t => { mounted.push(t.name); },
     unmountFrames: () => {},
     frameReveal: () => {},
+    scheduleFrameViewports: () => {},
     postDoc: (f, m) => { posts.push([f.id, m.wbDoc, m.paused]); },
     frameList: [],
     q: sel => (sel === 'iframe.doc-frame[data-srcdoc]' || sel === 'iframe.doc-frame' ? ctx.frameList.slice() : []),
@@ -467,13 +458,13 @@ test('boardRevealNow sweeps near topics after settle and wakes their parked fram
   const order = [], woken = [];
   const mk = (name, near) => ({ name, wbNear: near });
   const topics = [mk('a', true), mk('b', false), mk('c', undefined), mk('d', true)];
-  ctx.window.WsBoardAnchor.settle = () => order.push('settle');
+  ctx.BoardViewport.invalidate = () => order.push('invalidate');
   ctx.wakeFrames = t => { order.push('wake:' + t.name); woken.push(t.name); };
   ctx.q = sel => (sel === 'section.topic[data-topic]' ? topics : []);
   ctx.docH['ws-page-visibility'].forEach(f => f());
   assert.deepEqual(woken, [], 'nothing wakes inside the event: the sweep rides the coalesced pass');
   ctx.flush();
-  assert.deepEqual(order, ['settle', 'wake:a', 'wake:d'], 'only topics the bands reported near wake, after the anchor settles');
+  assert.deepEqual(order, ['invalidate', 'wake:a', 'wake:d'], 'only topics the bands reported near wake, after the viewport invalidates');
   // A hidden pass wakes nothing.
   ctx.shHidden = true;
   vm.runInContext('boardRevealNow();', ctx);

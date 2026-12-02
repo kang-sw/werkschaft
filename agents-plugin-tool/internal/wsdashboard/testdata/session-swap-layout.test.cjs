@@ -514,13 +514,31 @@ test('reset drops a queued board settle and clears its dedupe and measurement gu
   assert.equal(settled, true, 'the next board can schedule a settle');
 });
 
-test('phased free-canvas rebasing uses the measured scroll offset after writes', () => {
-  const c = { anchorPhased: true, anchorBootScrollTop: 210, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
-  vm.createContext(c); vm.runInContext(fn('dashboard-board-free-canvas.js', 'freeShiftScroll'), c);
-  let result;
-  const col = { get scrollTop() { assert.fail('apply must reuse the scroll snapshot'); }, set scrollTop(v) { result = v; } };
-  c.freeShiftScroll(col, 75);
-  assert.equal(result, 285); assert.equal(c.freeLastShift, 75); assert.equal(c.freeJump.top, 285);
+test('BoardViewport flush writes scrollTop once in APPLY with zero post-write geometry reads', () => {
+  const w = world(), c = w.ctx;
+  const col = w.node('bcol'), board = w.node('r-board');
+  col.clientHeight = 600; col.clientWidth = 800;
+  col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
+  board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
+  const topics = Array.from({ length: 6 }, (_, i) => {
+    const t = w.node('t' + i);
+    t.tagName = 'SECTION'; t.setAttribute('data-topic', 't' + i); t.classList = { contains: k => k === 'topic', add() {}, remove() {} };
+    t.offsetHeight = 320; t.parentNode = board; board.children.push(t); return t;
+  });
+  Object.assign(c, {
+    location: { pathname: '/s/test', search: '' }, topicKey: n => n && n.getAttribute && n.getAttribute('data-topic'),
+    getComputedStyle: () => { w.read('bcol:style'); return { overflowY: 'auto', paddingTop: '0px' }; },
+    doc: { hidden: false, body: w.node('body'), documentElement: w.node('root'), createElement: tag => w.node(tag) },
+    Map, Set, WeakMap,
+  });
+  for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
+    vm.runInContext(asset(f), c);
+  }
+  c.BoardViewport.bind(col);
+  c.BoardViewport.select(topics[3], { smooth: false });
+  const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
+  assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
+  assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');
 });
 
 test('initial module failure releases boot flags and flushes pending work on its first frame', () => {

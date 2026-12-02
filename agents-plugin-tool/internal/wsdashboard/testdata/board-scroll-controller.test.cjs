@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource: asset } = require('./asset-source.cjs');
-const { world, driftedTop } = require('./board-scroll-stability.test.cjs');
+const { world, landed } = require('./board-scroll-stability.test.cjs');
 
 function clockWorld() {
   let now = 0, id = 0, actual = 0, reads = 0, cancels = 0;
@@ -139,28 +139,32 @@ test('history tokens close once, reset invalidates handles, and old callbacks ca
   assert.equal(w.col.wbScrollOwner, true); assert.equal(w.col.style.overflowAnchor, 'none');
 });
 
-for (const delta of [-50, 50]) for (const scrollend of [false, true]) {
-  test('forceFull mutation keeps hydration/coordinates while rebase waits, sign=' + delta + ', scrollend=' + scrollend, () => {
-    const w = driftedTop(delta), { ctx: c, bcol, nodes } = w;
+for (const scrollend of [false, true]) {
+  test('live gesture preserves displacement across anchorSettle and flushes held work once on settle, scrollend=' + scrollend, () => {
+    const w = landed(10, 4), { ctx: c, bcol, nodes } = w;
+    let heldFlushes = 0;
     const from = bcol.scrollTop;
     w.fire('wheel', { deltaY: 10, deltaX: 0 });
+    assert.equal(c.boardGestureHold('after', () => heldFlushes++), true);
+    bcol.scrollWrites.length = 0;
     c.anchorSettle(null); w.fireMs(150);
-    c.freeLayout({ anchorIdx: c.freeAnchorIdx, anchorY: c.freePos.get(nodes[c.freeAnchorIdx]), forceFull: true });
     assert.equal(bcol.scrollTop, from); assert.deepEqual(bcol.scrollWrites, []);
-    for (let i = c.freeWinStart; i <= c.freeWinEnd; i++) assert.equal(parseFloat(nodes[i].style.top), Math.round(c.freePos.get(nodes[i])));
-    assert.equal(c.freeTopRebasePending, true);
+    const wi = c.WsBoardAnchor.windowInfo();
+    for (let i = wi.start; i <= wi.end; i++) {
+      const host = nodes[i].parentNode;
+      assert.ok(host && host.hasAttribute('data-wb-slot-host'));
+      assert.equal(parseFloat(host.style.top), wi.posOf(nodes[i]));
+    }
     w.fire('scroll'); w.flushRaf(); w.fireMs(150);
-    assert.deepEqual(bcol.scrollWrites, [], '150ms pause cannot settle momentum');
+    assert.equal(heldFlushes, 0, '150ms pause cannot settle momentum');
     if (scrollend) { w.fire('scrollend'); w.flushRaf(); } else w.fireMs(280);
-    assert.equal(bcol.scrollTop, from - delta, 'one residual correction preserves user displacement');
-    assert.equal(bcol.scrollWrites.filter(t => t === from - delta).length, 1);
-    const n = bcol.scrollWrites.length; c.freeIdleRecenter(); assert.equal(bcol.scrollWrites.length, n);
+    assert.equal(heldFlushes, 1, 'held work flushes once on settle');
   });
 }
 
 test('ordinary native handlers have zero reads; scroll frame samples top once, measures no card height', () => {
   const w = world(30), { ctx: c, bcol, nodes } = w;
-  c.WsBoardAnchor.select(nodes[10], { smooth: false }); c.freeReleasePin(); w.flushRaf();
+  c.WsBoardAnchor.select(nodes[10], { smooth: false }); c.BoardViewport.endPin(); w.flushRaf();
   let reads = 0, value = bcol.scrollTop;
   Object.defineProperty(bcol, 'scrollTop', { get() { reads++; return value; }, set(v) { value = v; } });
   for (const node of nodes) Object.defineProperty(node, 'offsetHeight', { get() { assert.fail('scroll frame measured a card height'); } });
@@ -190,13 +194,14 @@ test('docked drag adopts the live pointer including id zero, refreshes edge hold
   assert.equal(w.b.state(),'GESTURING');
   w.win.fire('pointerup',{pointerId:0}); assert.equal(w.b.drag(d,8),false);
 });
-for(const delta of [-50,50]) test('calm forceFull geometry settles immediately and duplicate idle is inert '+delta,()=>{
-  const w=driftedTop(delta), before=w.bcol.scrollTop;
+test('calm anchorSettle preserves scroll position and duplicate flush is inert', () => {
+  const w = landed(10, 4), before = w.bcol.scrollTop;
+  w.bcol.scrollWrites.length = 0;
   w.ctx.anchorSettle(null);
-  assert.equal(w.bcol.scrollTop,before-delta);
-  const count=w.bcol.scrollWrites.length;
-  w.ctx.freeIdleRecenter(); w.ctx.freeIdleRecenter();
-  assert.equal(w.bcol.scrollWrites.length,count);
+  assert.equal(w.bcol.scrollTop, before);
+  const count = w.bcol.scrollWrites.length;
+  w.ctx.BoardViewport.flush(); w.ctx.BoardViewport.flush();
+  assert.equal(w.bcol.scrollWrites.length, count);
 });
 
 test('navigation refreshes a grown bound and replacement at the sampled top cancels native smooth motion',()=>{
@@ -219,15 +224,14 @@ test('a second pointer outside the board cannot strand the primary release',()=>
   w.win.fire('pointerup',{pointerId:1}); w.advance(281);
   assert.equal(w.b.state(),'READING');
 });
-test('generic navigation retires a free landing, while a new free landing retains its own pin',()=>{
+test('generic navigation cancels a smooth jump, while a new free select sets its target cleanly',()=>{
   const w=world(20),c=w.ctx;
   c.WsBoardAnchor.select(w.nodes[6],{smooth:true});
-  assert.ok(c.freePin);
+  assert.equal(c.BoardScroll.state(),'JUMPING');
   c.BoardScroll.jump(w.bcol.scrollTop,{pin:false});
-  assert.equal(c.freePin,null); assert.equal(c.freeJump,null);
-  c.freeIdleRecenter(); assert.equal(c.freePin,null);
+  assert.notEqual(c.BoardScroll.state(),'JUMPING');
   c.WsBoardAnchor.select(w.nodes[8],{smooth:false});
-  assert.equal(c.freePin.card,w.nodes[8]);
+  assert.equal(c.WsBoardAnchor.key(),'t:t8');
 });
 
 

@@ -37,6 +37,7 @@ function makeEl(tag, opts = {}) {
     get id() { return attrs.get('id') || ''; },
     get parentElement() { return el.parentNode; },
     get className() { return Array.from(cls).join(' '); },
+    set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => cls.add(c)); },
     get isConnected() { let p = el; while (p.parentNode) p = p.parentNode; return p.tagName === 'ROOT'; },
     get children() { return el.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return el.childNodes[0] || null; },
@@ -62,13 +63,17 @@ function makeEl(tag, opts = {}) {
       return ch;
     },
     removeChild(ch) { const i = el.childNodes.indexOf(ch); if (i >= 0) el.childNodes.splice(i, 1); ch.parentNode = null; return ch; },
+    remove() { if (el.parentNode) el.parentNode.removeChild(el); },
     contains(o) { for (let p = o; p; p = p.parentNode) if (p === el) return true; return false; },
     addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
     removeEventListener(t, fn) { const l = listeners.get(t), i = l ? l.indexOf(fn) : -1; if (i >= 0) l.splice(i, 1); },
     scrollTo(o) { if (o && typeof o.top === 'number') el.scrollTop = o.top; },
     getBoundingClientRect() {
-      const y = parseFloat(el.style.top) || 0, h = el.offsetHeight || el.clientHeight || 0;
-      return { top: y - (el.isCard ? el.parentNode.parentNode.scrollTop : 0), bottom: y + h, left: 0, right: 800, width: h ? 800 : 0, height: h };
+      const host = el.parentNode && el.parentNode.hasAttribute && el.parentNode.hasAttribute('data-wb-slot-host') ? el.parentNode : null;
+      const y = parseFloat(host ? host.style.top : el.style.top) || 0, h = el.offsetHeight || el.clientHeight || 0;
+      const scr = host ? (host.parentNode && host.parentNode.parentNode) : (el.isCard ? el.parentNode && el.parentNode.parentNode : null);
+      const st = scr ? (scr.scrollTop || 0) : 0;
+      return { top: y - st, bottom: y + h - st, left: 0, right: 800, width: h ? 800 : 0, height: h };
     },
     matches(sel) {
       return sel.split(',').some(part => {
@@ -114,17 +119,17 @@ function world(count, viewH = 800) {
   });
   bcol.appendChild(board); body.appendChild(bcol); html.appendChild(body); root.appendChild(html);
   // The browser clamps scrollTop whenever the board stage shrinks under it.
-  let minH = '';
+  let stageH = '';
   Object.defineProperty(board.style, 'minHeight', {
-    get: () => minH,
-    set: v => { minH = v; board.runway = parseFloat(v); if (bcol.scrollTop > Math.max(0, board.runway - viewH)) bcol.scrollTop = Math.max(0, board.runway - viewH); },
+    get: () => stageH,
+    set: v => { stageH = v; board.stageH = parseFloat(v) || 0; bcol.scrollHeight = board.stageH; if (board.stageH > 0 && bcol.scrollTop > Math.max(0, board.stageH - viewH)) bcol.scrollTop = Math.max(0, board.stageH - viewH); },
   });
   let nextTimer = 1;
-  const timers = new Map(), rafs = [];
-  class FakeRO { constructor(cb) { this.cb = cb; this.observed = new Set(); } observe(n) { this.observed.add(n); } unobserve(n) { this.observed.delete(n); } disconnect() {} }
+  const timers = new Map(), rafs = [], ros = [];
+  class FakeRO { constructor(cb) { this.cb = cb; this.observed = new Set(); ros.push(this); } observe(n) { this.observed.add(n); } unobserve(n) { this.observed.delete(n); } disconnect() { this.observed.clear(); } }
   const ctx = {
     window: null, location: { pathname: '/s/x/', search: '' },
-    doc: { activeElement: null, documentElement: html, body, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+    doc: { activeElement: null, documentElement: html, body, createElement: tag => makeEl(tag), querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {} },
     $: id => (id === 'bcol' ? bcol : id === 'r-board' ? board : null),
     region: name => (name === 'board' ? board : null),
     topicKey: n => (n && n.getAttribute ? n.getAttribute('data-topic') : null),
@@ -149,14 +154,20 @@ function world(count, viewH = 800) {
   ctx.anchorInit();
   const fire = (type, e) => (bcol.listeners.get(type) || []).slice().forEach(fn => fn(Object.assign({ type, target: bcol }, e)));
   const fireMs = ms => Array.from(timers.entries()).filter(([, t]) => t.ms === ms).forEach(([id, t]) => { timers.delete(id); t.fn(); });
-  return { ctx, bcol, board, nodes, timers, rafs, fire, fireMs, flushRaf() { while (rafs.length) rafs.shift()(); } };
+  const fireCardResize = (node, h) => {
+    node.offsetHeight = h;
+    const ro = ros.find(r => r.observed.has(node));
+    assert.ok(ro, 'card observed by cardRO');
+    ro.cb([{ target: node, borderBoxSize: [{ blockSize: h }] }]);
+  };
+  return { ctx, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushRaf() { while (rafs.length) rafs.shift()(); } };
 }
 
 // Free-canvas world landed on card i, scroller parked, no pin.
 function landed(count, i) {
   const w = world(count);
   w.ctx.WsBoardAnchor.select(w.nodes[i], { smooth: false });
-  w.ctx.freeReleasePin();
+  w.ctx.BoardViewport.endPin();
   return w;
 }
 
@@ -168,7 +179,7 @@ test('A: revealPanes restores the board only on a hidden->shown transition, neve
 test('A: restore() keeps the reader offset inside the card, with no pin, recenter or scrollTop write', () => {
   const w = landed(20, 10);
   const { ctx, bcol, nodes } = w;
-  const y = ctx.freePos.get(nodes[10]);
+  const y = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
   bcol.scrollTop = y + 90; // reading 90px into the card, not at the landing line
   bcol.scrollWrites.length = 0;
   ctx.WsBoardAnchor.restore();
@@ -181,54 +192,43 @@ test('A: restore() keeps the reader offset inside the card, with no pin, recente
 test('A: restore() after a hide reset returns to the last known offset', () => {
   const w = landed(20, 10);
   const { ctx, bcol, nodes } = w;
-  const y = ctx.freePos.get(nodes[10]);
-  ctx.freeLastScrollTop = y + 40;
+  const y = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
+  bcol.scrollTop = y + 40;
+  w.fire('scroll'); w.flushRaf();
   bcol.scrollTop = 0; // display:none reset
   ctx.WsBoardAnchor.restore();
   assert.equal(bcol.scrollTop, y + 40);
   assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
 
-// Top-boundary drift: window starts at card 0 and its y0 sits off the top pad.
-function driftedTop(delta) {
+test('B: gesture hold waits across a >150ms scroll burst and flushes once when the gesture settles', () => {
   const w = landed(8, 3);
-  const { ctx, nodes, bcol, board } = w;
-  assert.equal(ctx.freeWinStart, 0);
-  const pad = ctx.freeTopPad(board);
-  const off = pad + delta - ctx.freePos.get(nodes[0]);
-  for (let i = 0; i <= ctx.freeWinEnd; i++) ctx.freePos.set(nodes[i], ctx.freePos.get(nodes[i]) + off);
-  bcol.scrollWrites.length = 0;
-  return w;
-}
-
-test('B: idle recenter waits across a >150ms scroll burst and flushes once when the gesture settles', () => {
-  const w = driftedTop(-50);
   const { ctx, bcol } = w;
-  const before = bcol.scrollTop;
+  let flushed = 0;
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
-  w.fire('scroll');
   assert.equal(ctx.boardGestureActive(), true);
+  assert.equal(ctx.boardGestureHold('after', () => flushed++), true);
+  w.fire('scroll'); w.flushRaf();
   w.fireMs(150); // momentum pause: looks idle
-  w.fire('scroll');
+  w.fire('scroll'); w.flushRaf();
   w.fireMs(150);
-  assert.equal(bcol.scrollTop, before);
-  assert.deepEqual(bcol.scrollWrites, [], 'no scrollTop write mid-gesture');
+  assert.equal(flushed, 0, 'held work does not flush mid-gesture');
   w.fireMs(280); // quiet period elapsed
   assert.equal(ctx.boardGestureActive(), false);
-  assert.ok(bcol.scrollWrites.length >= 1, 'deferred rebase flushed on settle');
-  assert.equal(bcol.scrollTop, before + 50, 'rebase shift applied once');
+  assert.equal(flushed, 1, 'held work flushed once on settle');
 });
 
 test('B: scrollend settles the gesture immediately; dispose removes listeners and drops queued work', () => {
-  const w = driftedTop(-50);
+  const w = landed(8, 3);
   const { ctx, bcol } = w;
+  let flushed = 0;
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
-  w.fire('scroll');
-  w.fireMs(150);
-  assert.deepEqual(bcol.scrollWrites, []);
+  ctx.boardGestureHold('after', () => flushed++);
+  w.fire('scroll'); w.flushRaf();
+  assert.equal(flushed, 0);
   w.fire('scrollend'); w.flushRaf();
   assert.equal(ctx.boardGestureActive(), false);
-  assert.ok(bcol.scrollWrites.length >= 1, 'flushed by scrollend');
+  assert.equal(flushed, 1, 'flushed by scrollend');
   const wheels = bcol.listeners.get('wheel').length;
   w.fire('touchstart');
   assert.equal(ctx.boardGestureActive(), true);
@@ -238,71 +238,42 @@ test('B: scrollend settles the gesture immediately; dispose removes listeners an
   assert.equal(Array.from(w.timers.values()).some(t => t.ms === 280), false, 'quiet timer cleared');
 });
 
-test('B: a positive top-rebase shift from a card resize is deferred while a gesture is live, then applied', () => {
-  const w = driftedTop(-30);
-  const { ctx, bcol, nodes, board } = w;
-  const entry = { target: nodes[5], borderBoxSize: [{ blockSize: nodes[5].offsetHeight + 60 }] };
-  w.fire('wheel', { deltaY: 40, deltaX: 0 });
-  const before = bcol.scrollTop;
-  ctx.freeOnCardResize([entry]);
-  assert.deepEqual(bcol.scrollWrites, [], 'gesture owns scrollTop');
-  assert.equal(ctx.freeTopRebasePending, true);
-  w.fire('scrollend'); w.flushRaf();
-  w.fireMs(150); // the idle pass the deferral scheduled
-  assert.ok(Math.abs(ctx.freePos.get(nodes[0]) - ctx.freeTopPad(board)) < 1, 'rebase completed after settle');
-  assert.equal(bcol.scrollTop, before + 30);
-});
-
-test('B: without a live gesture the same positive rebase shifts scrollTop immediately', () => {
-  const w = driftedTop(-30);
+test('B: above-reference resize compensation applies on rAF even during a live gesture (no RO writes, never suppressed)', () => {
+  const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
+  w.fire('wheel', { deltaY: 40, deltaX: 0 });
+  bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
-  ctx.freeOnCardResize([{ target: nodes[5], borderBoxSize: [{ blockSize: nodes[5].offsetHeight + 60 }] }]);
-  assert.equal(bcol.scrollTop, before + 30);
+  w.fireCardResize(nodes[2], nodes[2].offsetHeight + 60);
+  assert.deepEqual(bcol.scrollWrites, [], 'ZERO synchronous scrollTop writes inside ResizeObserver');
+  w.flushRaf();
+  assert.equal(bcol.scrollTop, before + 60, 'prefix compensation applied on rAF during live gesture');
 });
 
-test('B: a scroll-tick layout defers a top rebase while a gesture is live, and applies it otherwise', () => {
-  const tick = w => {
-    const list = w.ctx.anchorCards(), a = w.ctx.freeAnchorIdx;
-    w.ctx.freeLayout({ anchorIdx: a, anchorY: w.ctx.freePos.get(list[a]), list, scrollTick: true, scrollTop: w.bcol.scrollTop });
-  };
-  const live = driftedTop(-30);
-  live.fire('wheel', { deltaY: 40, deltaX: 0 });
-  tick(live);
-  assert.deepEqual(live.bcol.scrollWrites, []);
-  assert.equal(live.ctx.freeTopRebasePending, true);
-  const calm = driftedTop(-30), before = calm.bcol.scrollTop;
-  tick(calm);
-  assert.equal(calm.bcol.scrollTop, before + 30);
-});
-
-test('C: a jump reads scrollTop before the runway shrinks, and shrinks only after landing', () => {
+test('C: prefix-sum stage height matches exact model height (no 100k runway) and tail jump lands inside extent', () => {
   const w = landed(20, 10);
   const { ctx, bcol, board, nodes } = w;
-  bcol.scrollTop = ctx.freePos.get(nodes[10]); // deep in the old runway
-  const from = bcol.scrollTop, runwayBefore = board.runway;
-  const seen = [], orig = ctx.freeLand;
-  ctx.freeLand = function (col) { seen.push({ top: col.scrollTop, minH: board.style.minHeight }); return orig.apply(this, arguments); };
+  const m = ctx.BoardViewport.model();
+  assert.equal(parseFloat(board.style.minHeight), Math.ceil(m.boardHeight()), 'stage height is exact prefix sum');
+  assert.ok(m.boardHeight() < 20000, 'no 50k/100k artificial runway');
   ctx.WsBoardAnchor.select(nodes[19], { smooth: false });
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0].top, from, 'freeLand sees the unclamped scrollTop');
-  assert.ok(runwayBefore > board.runway, 'runway shrank after landing');
-  assert.ok(bcol.scrollTop <= board.runway, 'landed inside the new runway');
-  assert.equal(ctx.freeStagePending, false);
+  assert.ok(bcol.scrollTop <= m.maxScroll() + 1, 'landed inside model extent');
+  assert.ok(ctx.WsBoardAnchor.windowInfo().posOf(nodes[19]) >= bcol.scrollTop, 'target card visible');
 });
 
-test('D: pinned top-boundary rebase compensates scrollTop inside the ResizeObserver callback', () => {
-  const w = world(8);
+test('D: ResizeObserver callback performs ZERO sync writes; rAF compensates only cards above reading reference', () => {
+  const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
-  ctx.WsBoardAnchor.select(nodes[2], { smooth: false });
-  assert.equal(ctx.WsBoardAnchor.pinning(), true);
-  assert.equal(ctx.freeWinStart, 0);
+  bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
-  ctx.freeOnCardResize([{ target: nodes[0], borderBoxSize: [{ blockSize: nodes[0].offsetHeight + 100 }] }]);
-  assert.equal(bcol.scrollTop, before + 100, 'no frame between the shift and its compensation');
-  assert.equal(ctx.WsBoardAnchor.pinning(), true);
+  w.fireCardResize(nodes[1], nodes[1].offsetHeight + 100);
+  w.fireCardResize(nodes[6], nodes[6].offsetHeight + 150);
+  assert.deepEqual(bcol.scrollWrites, [], 'zero sync writes inside RO');
   w.flushRaf();
-  assert.equal(bcol.scrollTop, before + 100, 'rAF settle pass is a no-op');
+  assert.equal(bcol.scrollTop, before + 100, 'only above-reference growth compensated on rAF');
+  bcol.scrollWrites.length = 0;
+  w.flushRaf();
+  assert.deepEqual(bcol.scrollWrites, [], 'subsequent rAF is a no-op');
 });
 
 test('A: the shipped revealPanes restores #bcol only on hide->show, never on a resize while shown', () => {
@@ -321,7 +292,7 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   const visible = el => el === bcol ? shown : false;
   const revealPanes = run(id => els[id], visible, ['bcol', 'r-tree', 'convo'], {}, {}, els.convo, { revealed() {} }, { WsBoardAnchor: anchor, WsTerm: null },
     () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} });
-  const y = ctx.freePos.get(nodes[10]);
+  const y = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
   bcol.scrollTop = y + 90;
   w.fire('scroll'); w.flushRaf(); // the reader's own scroll is tracked
   bcol.scrollWrites.length = 0;
@@ -342,4 +313,4 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
 
-module.exports = { world, landed, driftedTop, makeEl };
+module.exports = { world, landed, makeEl };
