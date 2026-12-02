@@ -1,8 +1,0 @@
-{
-  "key": "handoff.stop-1930",
-  "value": "Owner directive from home Mac (2026-12-02 18:48 KST): immediately stop the 19:30 deadline job and hand off cleanly.",
-  "priority": 90,
-  "written_at": "2026-12-02T09:49:18Z",
-  "visible": true,
-  "expose_to_workers": false
-}
