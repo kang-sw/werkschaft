@@ -9,12 +9,10 @@
   --wb-warn-ink: #f6c76b;
   --wb-fail: #f1888e;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --wb-warn: #e0a741;
-    --wb-warn-ink: #f6c76b;
-    --wb-fail: #f1888e;
-  }
+:root:not([data-theme="light"]) {
+  --wb-warn: #e0a741;
+  --wb-warn-ink: #f6c76b;
+  --wb-fail: #f1888e;
 }
 
 [data-settings-view] { flex: 1 1 0; }

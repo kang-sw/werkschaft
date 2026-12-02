@@ -289,8 +289,7 @@ var wsSettingsChoiceLabels = {
       case "sync": syncShell(); break;
       case "companion-gate": if (message.active) publishCompanionContext(); break;
       case "theme":
-        if (message.theme) document.documentElement.dataset.theme = message.theme;
-        else delete document.documentElement.dataset.theme;
+        document.documentElement.dataset.theme = message.theme === "light" ? "light" : "dark";
         break;
       case "search": search.focus(); break;
       case "daemon-bridge-req": handleSettingsDaemonBridgeReq(message); break;

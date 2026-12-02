@@ -107,7 +107,7 @@ function applicationSubmenu(Menu, name) {
 }
 
 function attachTitleStrip({
-  window, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
+  window, WebContentsView, ipcMain, Menu, platform = process.platform,
   isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
   if (platform !== 'win32') return null;
@@ -116,7 +116,6 @@ function attachTitleStrip({
   // Suppress the native menu row without enabling Electron's Alt auto-hide path.
   try { window.setMenuBarVisibility(false); } catch {}
   const pageUrl = pathToFileURL(page).href;
-  const dark = () => { try { return !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch { return false; } };
   let unified = false;
   let attached = false;
   let reported = false;
@@ -143,7 +142,7 @@ function attachTitleStrip({
     try { const contents = dashboardContents(); if (contents && !contents.isDestroyed()) contents.focus(); } catch {}
   };
   const paint = (theme) => {
-    try { view.setBackgroundColor(BACKGROUND[theme || (dark() ? 'dark' : 'light')]); } catch {}
+    try { view.setBackgroundColor(BACKGROUND[theme === 'light' ? 'light' : 'dark']); } catch {}
   };
   paint(null);
 
@@ -182,7 +181,7 @@ function attachTitleStrip({
     const value = titlebarState();
     let zoom = 1;
     try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
-    const tone = theme || (dark() ? 'dark' : 'light');
+    const tone = theme === 'light' ? 'light' : 'dark';
     try { window.setTitleBarOverlay({
       height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
       color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
@@ -312,7 +311,6 @@ function attachTitleStrip({
     if (!reported) { unified = false; reported = true; layout(); }
     syncTitlebar();
   });
-  listen(nativeTheme, 'updated', () => syncTitlebar());
 
   // Commands, from the strip's own webContents only.
   const fromStrip = (event) => {

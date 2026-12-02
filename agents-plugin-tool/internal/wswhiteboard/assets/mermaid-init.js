@@ -395,8 +395,7 @@
     return { colors: p, font: font };
   }
   if (!state.config) state.config = function (surface) {
-    var pinned = root.getAttribute("data-theme");
-    var dark = pinned ? pinned === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var dark = root.getAttribute("data-theme") !== "light";
     var resolved = nativePalette(dark ? "dark" : "light");
     return configure(dark, surface || "card", resolved.colors, resolved.font);
   };
@@ -404,9 +403,8 @@
   function pass() {
     var mm = window.mermaid;
     if (!mm) return Promise.resolve();
-    // A page that pins its theme (data-theme on the root) decides; else the OS does.
-    var pinned = root.getAttribute("data-theme");
-    var dark = pinned ? pinned === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    // The root's data-theme decides: "light" is light, anything else is dark.
+    var dark = root.getAttribute("data-theme") !== "light";
     var tone = dark ? "dark" : "light";
     // A block keeps its source and the tone it was drawn in; one drawn in the
     // other tone gets its source back and is drawn again below.
@@ -486,20 +484,6 @@
   if (window.wbDocMermaid) window.wbDocMermaid(request);
   else request();
 
-  // Under "auto" the OS decides: redraw when it flips. One listener per
-  // window however often this script runs; it calls the latest pass, and a
-  // page with a pinned theme ignores it. A pass that finds every block already
-  // drawn in the current tone does no work.
+  // A pass that finds every block already drawn in the current tone does no work.
   state.pass = request;
-  if (!state.listening && window.matchMedia) {
-    var mq = window.matchMedia("(prefers-color-scheme: dark)");
-    var onChange = function () {
-      if (root.getAttribute("data-theme")) return;
-      if (!window.innerWidth) return; // a collapsed frame draws when it is laid out
-      state.pass();
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onChange);
-    else if (mq.addListener) mq.addListener(onChange);
-    state.listening = true;
-  }
 })();

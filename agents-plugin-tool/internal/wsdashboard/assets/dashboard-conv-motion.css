@@ -76,14 +76,12 @@
 :root[data-theme="dark"] .clive .activity[data-motion-cat="file"]     { --d-motion-dot: #8ea6c8; }
 :root[data-theme="dark"] .clive .activity[data-motion-cat="thinking"] { --d-motion-dot: #96a8e8; }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="exec"]     { --d-motion-dot: #e5b567; }
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="tickets"]  { --d-motion-dot: #7aa2ff; }
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="agent"]    { --d-motion-dot: #b392f0; }
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="git"]      { --d-motion-dot: #5ccfe6; }
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="file"]     { --d-motion-dot: #8ea6c8; }
-  :root:not([data-theme="light"]) .clive .activity[data-motion-cat="thinking"] { --d-motion-dot: #96a8e8; }
-}
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="exec"]     { --d-motion-dot: #e5b567; }
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="tickets"]  { --d-motion-dot: #7aa2ff; }
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="agent"]    { --d-motion-dot: #b392f0; }
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="git"]      { --d-motion-dot: #5ccfe6; }
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="file"]     { --d-motion-dot: #8ea6c8; }
+:root:not([data-theme="light"]) .clive .activity[data-motion-cat="thinking"] { --d-motion-dot: #96a8e8; }
 
 /* Inline hover quick-disable ("모션 끄기") micro-button beside the live activity row. */
 .clive .activity .d-motion-mute {

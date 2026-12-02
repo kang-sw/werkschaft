@@ -254,7 +254,7 @@
       railPopClose(false);
       var entry = { el: frame, href: dest.href, focus: focus };
       frame.addEventListener("load", function () {
-        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") || "" });
+        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
       });
       shSettingsEntry = entry;
       frame.src = dest.src;
@@ -659,7 +659,7 @@
       ent.settingsSent = true;
       shSettings(ent);
       if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent);
-      if (ent.cached) shSend(ent, "theme", { theme: root.getAttribute("data-theme") || "" });
+      if (ent.cached) shSend(ent, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
       ent.cached = false;
     }
     var gen = ++shShowGen;

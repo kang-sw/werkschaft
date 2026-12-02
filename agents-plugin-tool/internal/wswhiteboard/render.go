@@ -825,19 +825,17 @@ func staleClass(stale bool) string {
 // root ThemeFrames pins a theme on.
 const frameDocStart = `<!DOCTYPE html><html>`
 
-// ThemeFrames pins theme ("light" or "dark") on the root of every topic-body
-// frame in board, as the host page pins it on its own root: a frame is a
-// separate document whose stylesheet otherwise follows the OS, under a
-// transparent background that shows the host's pinned card. Any other theme
-// returns board unchanged (the frames follow the OS, as the page does). The
-// daemon applies it per request, from the request's theme cookie, so the
-// board itself renders theme-free; the page script carries a later switch
-// to the frames (doc-frame.js). The match is a plain substring, so it pins
-// a placeholder's data-srcdoc document (framedDoc) just as a frame's srcdoc
-// one: the document must open with frameDocStart, nothing before it.
+// ThemeFrames pins theme ("light", else "dark") on the root of every
+// topic-body frame in board, as the host page pins it on its own root: a frame
+// is a separate document under a transparent background that shows the host's
+// pinned card. The daemon applies it per request, from the request's theme
+// cookie, so the board itself renders theme-free; the page script carries a
+// later switch to the frames (doc-frame.js). The match is a plain substring,
+// so it pins a placeholder's data-srcdoc document (framedDoc) just as a
+// frame's srcdoc one: the document must open with frameDocStart.
 func ThemeFrames(board template.HTML, theme string) template.HTML {
-	if theme != "light" && theme != "dark" {
-		return board
+	if theme != "light" {
+		theme = "dark"
 	}
 	from := `srcdoc="` + template.HTMLEscapeString(frameDocStart)
 	to := `srcdoc="` + template.HTMLEscapeString(`<!DOCTYPE html><html data-theme="`+theme+`">`)

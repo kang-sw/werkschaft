@@ -129,6 +129,8 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     page.on('response', r => { if (r.status() >= 400) problems.push('http ' + r.status() + ' ' + r.url()); });
     await page.goto(login);
     await page.locator('#frames iframe.sframe.on').waitFor();
+    // The OS scheme no longer matters: a theme is the root's data-theme (dark by default).
+    const pinTheme = (pg, theme) => Promise.all(pg.frames().map(f => f.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)));
     let home = await homeFrame(page);
     const pref = await page.evaluate(() => localStorage.getItem('ws.dashboard.railCollapsed'));
 
@@ -206,11 +208,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
     await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
     await shot(page, 'v2-step1-harness-dark-1440.png', home);
-    await page.emulateMedia({ colorScheme: 'light' });
-    await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+    await pinTheme(page, 'light');
     await shot(page, 'v2-step1-harness-light-1440.png', home);
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    await pinTheme(page, 'dark');
 
     // --- Companion: off / messenger / avatar, the official cast, bring your own ---------
     // bothThemes keeps a Dark and a Light capture of the Companion step.
@@ -222,11 +222,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
       assert.deepEqual(across, [], name + ': nothing in the card scrolls across');
       await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
       await shot(page, name + '-dark.png', home);
-      await page.emulateMedia({ colorScheme: 'light' });
-      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+      await pinTheme(page, 'light');
       await shot(page, name + '-light.png', home);
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+      await pinTheme(page, 'dark');
     };
     await home.locator('.wob-next').click();
     const vrm = home.locator('.wob-vrm[data-state="empty"]');

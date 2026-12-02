@@ -271,7 +271,7 @@
         case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
         case "theme":
           setTheme(m.theme, true);
-          shBroadcastTheme(root.getAttribute("data-theme") || "", ent);
+          shBroadcastTheme(root.getAttribute("data-theme") === "light" ? "light" : "dark", ent);
           break;
         case "settings":
           var broadcastSettings = false;

@@ -199,8 +199,6 @@
   "gear.motion.on.sub": "Live tool & token ink motion (default)",
   "gear.saved": "Saved in this browser.",
   "gear.theme": "Theme",
-  "gear.theme.auto": "Follow the system",
-  "gear.theme.auto.sub": "light or dark as the system chooses",
   "gear.theme.dark": "Dark",
   "gear.theme.light": "Light",
   "gear.title": "input, theme, and language",

@@ -73,17 +73,16 @@
   window.addEventListener("load", size);
   // The host page may register its listener after this frame first posts;
   // it then asks for the height again. It also posts its pinned theme
-  // ({wbDoc: "theme"}: "light", "dark", or "" for the OS) on a switch and in
+  // ({wbDoc: "theme"}: "light", else dark) on a switch and in
   // answer to each height, since this document follows only its own root:
   // the server pins the theme current when it rendered the frame, and a
   // switch since then reaches the frame only this way. The frame's drawn
   // diagrams redraw in the new theme.
   function theme(v) {
     var root = d.documentElement;
-    if (v !== "light" && v !== "dark") v = "";
-    if ((root.getAttribute("data-theme") || "") === v) return;
-    if (v) root.setAttribute("data-theme", v);
-    else root.removeAttribute("data-theme");
+    if (v !== "light") v = "dark";
+    if (root.getAttribute("data-theme") === v) return;
+    root.setAttribute("data-theme", v);
     if (redraw && d.querySelector("pre.mermaid[data-processed]")) window.wbDocMermaid(redraw);
   }
   // An image outside the session root: the server leaves its path text

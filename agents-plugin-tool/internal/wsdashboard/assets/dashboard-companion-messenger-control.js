@@ -214,7 +214,7 @@
 
     function currentTheme() {
       const doc = docRef();
-      return doc?.documentElement?.getAttribute?.("data-theme") || "";
+      return doc?.documentElement?.getAttribute?.("data-theme") === "light" ? "light" : "dark";
     }
 
     function postToBrainFrame(payload) {
@@ -225,7 +225,7 @@
     }
 
     function syncTheme(theme) {
-      const next = typeof theme === "string" ? theme : currentTheme();
+      const next = typeof theme === "string" ? (theme === "light" ? "light" : "dark") : currentTheme();
       if (!S.brainFrame) return;
       postToBrainFrame({ wsShell: "theme", theme: next });
     }

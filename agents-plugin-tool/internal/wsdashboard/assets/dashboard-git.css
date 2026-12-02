@@ -7,8 +7,7 @@
    highlight colours --hl-*; --gh-gold is a goal branch's trophy.
    class prefix: g (legacy names kept; new classes use gp-) */
 :root { --gh-gold: #b8860b; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --gh-gold: #e3b341; } }
-:root[data-theme="dark"] { --gh-gold: #e3b341; }
+:root:not([data-theme="light"]) { --gh-gold: #e3b341; }
 .gh-goal, .gh-impl { display: inline-flex; flex: none; }
 .gh-goal { color: var(--gh-gold); }
 .gh-impl { color: var(--wb-primary); }
@@ -45,20 +44,18 @@
   --hl-k: #a626a4; --hl-kt: #0e7a83; --hl-nb: #b25000; --hl-nf: #2457c5; --hl-s: #50701a;
   --hl-c: #6e7681; --hl-mi: #b25000; --hl-nt: #2457c5;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --gl-0: #7aa2ff; --gl-1: #6fcdd4; --gl-2: #b9a6f5; --gl-3: #e0a36c;
-    --gl-4: #6cc39a; --gl-5: #e48aae; --gl-6: #e3b341; --gl-7: #a2a6ad;
-    --df-add: color-mix(in srgb, var(--wb-ok) 10%, var(--wb-card));
-    --df-add-g: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card));
-    --df-add-x: color-mix(in srgb, var(--wb-ok) 34%, var(--wb-card));
-    --df-del: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card));
-    --df-del-g: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card));
-    --df-del-x: color-mix(in srgb, var(--wb-fail) 32%, var(--wb-card));
-    --df-hunk: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card));
-    --hl-k: #c792ea; --hl-kt: #6fcdd4; --hl-nb: #f2a76a; --hl-nf: #82aaff; --hl-s: #b5d88a;
-    --hl-c: #7f8590; --hl-mi: #f2a76a; --hl-nt: #82aaff;
-  }
+:root:not([data-theme="light"]) {
+  --gl-0: #7aa2ff; --gl-1: #6fcdd4; --gl-2: #b9a6f5; --gl-3: #e0a36c;
+  --gl-4: #6cc39a; --gl-5: #e48aae; --gl-6: #e3b341; --gl-7: #a2a6ad;
+  --df-add: color-mix(in srgb, var(--wb-ok) 10%, var(--wb-card));
+  --df-add-g: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card));
+  --df-add-x: color-mix(in srgb, var(--wb-ok) 34%, var(--wb-card));
+  --df-del: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card));
+  --df-del-g: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card));
+  --df-del-x: color-mix(in srgb, var(--wb-fail) 32%, var(--wb-card));
+  --df-hunk: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card));
+  --hl-k: #c792ea; --hl-kt: #6fcdd4; --hl-nb: #f2a76a; --hl-nf: #82aaff; --hl-s: #b5d88a;
+  --hl-c: #7f8590; --hl-mi: #f2a76a; --hl-nt: #82aaff;
 }
 :root[data-theme="dark"] {
   --gl-0: #7aa2ff; --gl-1: #6fcdd4; --gl-2: #b9a6f5; --gl-3: #e0a36c;

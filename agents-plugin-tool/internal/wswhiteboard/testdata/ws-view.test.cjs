@@ -197,7 +197,7 @@ test('dark view emphasis follows semantic tokens without neon overrides', () => 
   assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
   for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
     assert.ok(css.includes(theme + ' :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover) {\n  transform: none;'));
-    assert.ok(css.includes(theme + ' .wsv-em-red {\n' + (theme.includes('not(') ? '    ' : '  ') + 'background: color-mix(in srgb, var(--wsv-red) 11%, transparent);'));
+    assert.ok(css.includes(theme + ' .wsv-em-red {\n  background: color-mix(in srgb, var(--wsv-red) 11%, transparent);'));
   }
 });
 
