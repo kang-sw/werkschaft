@@ -499,7 +499,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T01:27:09Z"
+        "touched_at": "2026-12-02T01:37:39Z",
+        "impl": {
+          "branch": "impl/develop/lived-fifty-rally"
+        }
       }
     },
     "261202-feat-ws-view-readable-articles-and-math": {
