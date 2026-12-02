@@ -277,7 +277,7 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   b.dispose(); c.lpReset();
   if (warm) { c.bootSession(); c.swapBoot = false; c.wsLayoutFlush(); w.drain(); b.dispose(); c.lpReset(); history._wbHistoryBound = false; c.swapBoot = true; }
   w.resetStats(); c.bootSession(); c.swapBoot = false; c.wsLayoutFlush();
-  assert.ok(keeps >= 2, 'real navigation init performs outer exposure and transaction keep');
+  assert.ok(keeps >= 1, 'real navigation init performs transaction keep via BoardScroll owner');
   assert.equal(w.stats.finalReads, 0);
   assert.equal(w.bcol.listeners.get('wheel').length, 1); assert.equal(w.bcol.wbScrollOwner, true); assert.equal(w.bcol.style.overflowAnchor, 'none');
 });
