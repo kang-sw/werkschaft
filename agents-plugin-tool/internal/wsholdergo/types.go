@@ -294,8 +294,8 @@ type Event struct {
 	Partial         bool        `json:"partial,omitempty"`
 	FromSeq         uint64      `json:"from_seq,omitempty"`
 	ToSeq           uint64      `json:"to_seq,omitempty"`
-	Totals *Totals     `json:"totals,omitempty"`
-	Exit   *ExitStatus `json:"exit,omitempty"`
+	Totals          *Totals     `json:"totals,omitempty"`
+	Exit            *ExitStatus `json:"exit,omitempty"`
 	// StreamOrder is the client-local ReplyOrder at the moment Client decoded
 	// this event from the wire (never serialized).
 	StreamOrder uint64 `json:"-"`

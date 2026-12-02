@@ -26,22 +26,22 @@ type ClientOptions struct {
 // requires explicit replay from the last delivered sequence. No mutation is
 // automatically retried.
 type Client struct {
-	features   []string
-	endpoint   Endpoint
-	conn       net.Conn
-	mu         sync.Mutex
-	pending    map[uint64]chan reply
-	next       uint64
-	err        error
-	write      chan struct{}
-	slots      chan struct{}
+	features    []string
+	endpoint    Endpoint
+	conn        net.Conn
+	mu          sync.Mutex
+	pending     map[uint64]chan reply
+	next        uint64
+	err         error
+	write       chan struct{}
+	slots       chan struct{}
 	events      chan Event
 	eventMu     sync.Mutex
 	onEvent     func(Event)
 	streamOrder uint64
 	done        chan struct{}
-	readerDone chan struct{}
-	once       sync.Once
+	readerDone  chan struct{}
+	once        sync.Once
 }
 
 func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, error) {
