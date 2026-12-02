@@ -32,12 +32,12 @@ function studio(owner: StageSnapshot) {
   };
   const driver = createStageDriver(surface, (_ms, fn) => { fn(); return () => undefined; });
   // The Studio reports every selection, the driver's own included.
-  manualPick = () => { log.push(driver.manual() ? "event manual" : "event own"); };
+  manualPick = () => { log.push(driver.manual(selected) ? "event manual" : "event own"); };
   return {
     log, opens, driver, surface,
     hold: (on: boolean) => { held = on; },
     setBusy: (on: boolean) => { busy = on; },
-    pick(key: string) { selected = key; state.playing = false; log.push(driver.manual() ? "event manual" : "event own"); },
+    pick(key: string) { selected = key; state.playing = false; log.push(driver.manual(key) ? "event manual" : "event own"); },
   };
 }
 
@@ -94,6 +94,32 @@ test("the owner picking a clip stands: no restore, and a start queued behind it 
   late.pick("other");
   await queued;
   assert.ok(!late.log.includes("play true"), "a start that lost the stage never plays");
+});
+
+test("an owner pick that arrives while the driver's own load is in flight is still manual", async () => {
+  const s = studio(OWNER);
+  s.hold(true);
+  const started = s.driver.deps.start("std:motion/wave");
+  await settle();
+  s.pick("other");
+  assert.equal(s.log.at(-1), "event manual", "a different key is the owner's, not the driver's");
+  s.opens[0]!.done();
+  await started;
+  assert.ok(!s.log.includes("play true"), "the pick killed the start");
+  s.log.length = 0;
+  s.driver.deps.halt();
+  await settle();
+  assert.deepEqual(s.log, [], "and nothing is restored over it");
+});
+
+test("the restore is dropped when a drag began before it ran", async () => {
+  const s = studio(OWNER);
+  await s.driver.deps.start("std:motion/wave");
+  s.log.length = 0;
+  s.setBusy(true);
+  s.driver.deps.halt();
+  await settle();
+  assert.deepEqual(s.log, [], "no clip switch under the owner's pointer");
 });
 
 test("while the owner is mid-drag the stage is not ours: nothing resolves or starts", async () => {

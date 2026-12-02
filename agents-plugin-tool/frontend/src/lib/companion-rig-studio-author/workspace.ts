@@ -233,7 +233,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
   }
   function selection() {
-    if (driver.manual()) simulator.stop();
+    if (driver.manual(state.selectedKey)) simulator.stop();
     const item = current(); selectedStep = -1; selectedSlot = "target";
     byId("studioUnpack").hidden = !editable() || !item?.stdRef;
     if (item?.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);

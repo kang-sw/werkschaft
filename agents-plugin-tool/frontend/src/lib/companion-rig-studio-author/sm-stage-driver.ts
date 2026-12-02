@@ -28,16 +28,19 @@ export type StageSurface = {
 
 export type StageDriver = {
   deps: PlayerDeps;
-  /** A selection event from the Studio. True when the owner caused it, so playback must stop. */
-  manual(): boolean;
+  /**
+   * A selection event from the Studio, with the key now selected. True when the
+   * owner caused it, so playback must stop; false for the driver's own open.
+   */
+  manual(selectedKey?: string): boolean;
 };
 
 export function createStageDriver(surface: StageSurface, after: PlayerDeps["after"]): StageDriver {
   let epoch = 0;
   let saved: StageSnapshot | null = null;
   let chain: Promise<unknown> = Promise.resolve();
-  /** Selections the driver itself is making; the Studio reports them as events too. */
-  let own = 0;
+  /** The clip the driver is opening right now; the Studio reports that selection as an event too. */
+  let ownKey: string | null = null;
 
   const queue = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn);
@@ -45,11 +48,11 @@ export function createStageDriver(surface: StageSurface, after: PlayerDeps["afte
     return run;
   };
   async function select(key: string): Promise<void> {
-    own++;
+    ownKey = key;
     try {
       await surface.open(key);
     } finally {
-      own--;
+      ownKey = null;
     }
   }
 
@@ -73,7 +76,8 @@ export function createStageDriver(surface: StageSurface, after: PlayerDeps["afte
         const owner = saved;
         saved = null;
         void queue(async () => {
-          if (!owner) return;
+          // Mid-drag the stage is the owner's: nothing is switched back under their pointer.
+          if (!owner || surface.busy()) return;
           if (owner.key && surface.selectedKey() !== owner.key) await select(owner.key);
           surface.seek(owner.playTime, owner.v2Total);
           surface.play(owner.playing);
@@ -81,8 +85,8 @@ export function createStageDriver(surface: StageSurface, after: PlayerDeps["afte
       },
       after,
     },
-    manual() {
-      if (own > 0) return false;
+    manual(selectedKey) {
+      if (ownKey !== null && selectedKey === ownKey) return false;
       // The owner's pick stands: nothing to restore, and queued starts die.
       saved = null;
       epoch++;

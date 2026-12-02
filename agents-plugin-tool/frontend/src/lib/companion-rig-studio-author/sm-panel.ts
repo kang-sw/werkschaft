@@ -249,20 +249,18 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       if (row.intent) {
         tr.dataset.playable = "true";
         tr.tabIndex = 0;
-        tr.setAttribute("role", "button");
-        tr.title = text("js.companion.rig_studio.author.sim.row_replay");
-        tr.setAttribute("aria-label", tr.title);
       }
       const unplayed = skipOf(row.index);
-      if (unplayed) {
-        tr.dataset.skipped = "true";
-        tr.title = noClip(unplayed);
-        tr.setAttribute("aria-label", tr.title);
+      if (unplayed) tr.dataset.skipped = "true";
+      // The row keeps its table semantics; its label and tooltip carry everything it says.
+      const notes = [row.intent ? text("js.companion.rig_studio.author.sim.row_replay") : "", unplayed ? noClip(unplayed) : "", row.warnings.join("\n")].filter(Boolean);
+      if (notes.length) {
+        tr.title = notes.join(" — ");
+        if (row.intent) tr.setAttribute("aria-label", tr.title);
       }
       tr.append(studioNode("td", "", String(row.index)), studioNode("td", "", row.kind),
         studioNode("td", "", (row.summary || "—") + (unplayed ? " ⚠" : "")), studioNode("td", "", row.durationMs.toFixed(2)),
         studioNode("td", "", row.fallback ? "✕" : ""));
-      if (row.warnings.length) tr.title = row.warnings.join("\n");
       return tr;
     }));
 
