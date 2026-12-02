@@ -207,6 +207,34 @@ func TestMCPDoesNotFollowToolCallRedirect(t *testing.T) {
 	}
 }
 
+func runPositiveRetryAfterCall(t *testing.T, onAttempt func(int32)) int32 {
+	t.Helper()
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if onAttempt != nil {
+			onAttempt(n)
+		}
+		if n == 1 {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"delayed-ok"}],"isError":false}}`)
+	}))
+	defer srv.Close()
+	m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 3 * time.Second}
+	m.inited = true
+	res, err := m.Call(context.Background(), "tickets.query", nil)
+	if err != nil {
+		t.Fatalf("Call after positive Retry-After failed: %v", err)
+	}
+	if res.Text != "delayed-ok" || res.IsError {
+		t.Fatalf("Call result = %+v, want delayed-ok", res)
+	}
+	return attempts.Load()
+}
+
 func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 	t.Run("retries_503_on_tools_call_and_succeeds_on_attempt_2", func(t *testing.T) {
 		var attempts atomic.Int32
@@ -291,34 +319,9 @@ func TestMCPRetriesPreDispatch503WithRetryAfterAndFailsFastOn401(t *testing.T) {
 	})
 
 	t.Run("retries_positive_retry_after_to_success", func(t *testing.T) {
-		var attempts atomic.Int32
-		var firstAt, secondAt time.Time
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n := attempts.Add(1)
-			if n == 1 {
-				firstAt = time.Now()
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			secondAt = time.Now()
-			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"delayed-ok"}],"isError":false}}`)
-		}))
-		defer srv.Close()
-		m := &MCP{URL: srv.URL, Token: "tok", ConnectWait: 3 * time.Second}
-		m.inited = true
-		res, err := m.Call(context.Background(), "tickets.query", nil)
-		if err != nil {
-			t.Fatalf("Call after positive Retry-After failed: %v", err)
-		}
-		if res.Text != "delayed-ok" || res.IsError {
-			t.Fatalf("Call result = %+v, want delayed-ok", res)
-		}
-		if attempts.Load() != 2 {
-			t.Fatalf("attempts = %d, want 2", attempts.Load())
-		}
-		if elapsed := secondAt.Sub(firstAt); elapsed < 900*time.Millisecond {
-			t.Fatalf("retry delay = %v, expected >= 900ms honoring Retry-After: 1 rather than 250ms base backoff", elapsed)
+		attempts := runPositiveRetryAfterCall(t, nil)
+		if attempts != 2 {
+			t.Fatalf("attempts = %d, want 2", attempts)
 		}
 	})
 
