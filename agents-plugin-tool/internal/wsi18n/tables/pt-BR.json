@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Idioma da conversa",
   "js.settings.key.workflow.prefer_diagram.description": "Priorizar diagramas concisos e tabelas comparativas compactas nas explicações do quadro branco. Desativado por padrão.",
   "js.settings.key.workflow.prefer_diagram.label": "Preferir diagramas",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Emoji do registro do quadro",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Inicia cada linha wb:log com um emoji de status. Apenas nos registros do quadro, não no chat. Desativado por padrão.",
   "js.settings.key.workflow.prefer_subagent.description": "Prioriza delegar pesquisas, diagnósticos e rascunhos com escopo definido.",
   "js.settings.key.workflow.prefer_subagent.label": "Preferência de delegação",
   "js.settings.key.workflow.profile.description": "Escolhe o manual direto ou orquestrado para o líder.",

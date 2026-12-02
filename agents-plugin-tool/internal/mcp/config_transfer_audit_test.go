@@ -21,6 +21,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"workflow.lang":                              "workflow/portable",
 		"workflow.profile":                           "workflow/portable",
 		"workflow.prefer_subagent":                   "workflow/portable",
+		"workflow.whiteboard_log_emoji":              "workflow/portable",
 		"workflow.prefer_diagram":                    "workflow/portable",
 		"workflow.whiteboard_enabled":                "workflow/portable",
 		"workflow.tracker_enabled":                   "workflow/portable",

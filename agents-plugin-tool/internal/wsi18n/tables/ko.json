@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "대화 언어",
   "js.settings.key.workflow.prefer_diagram.description": "화이트보드 설명에 간결한 다이어그램과 작은 비교표를 우선 사용합니다. 기본값은 꺼짐입니다.",
   "js.settings.key.workflow.prefer_diagram.label": "다이어그램 우선",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "화이트보드 로그 이모지",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "각 wb:log 줄 앞에 상태 이모지 하나를 붙입니다. 채팅 문장이 아닌 화이트보드 로그에만 적용됩니다. 기본값은 꺼짐입니다.",
   "js.settings.key.workflow.prefer_subagent.description": "조사·진단·초안처럼 범위가 분명한 일반 작업을 서브에이전트에 우선 위임하도록 매뉴얼에 지침을 추가합니다.",
   "js.settings.key.workflow.prefer_subagent.label": "기본 위임 성향",
   "js.settings.key.workflow.profile.description": "리드 플레이북 프로필을 선택합니다. direct는 기본 플레이북, orchestrate는 다단계 오케스트레이션 변형을 사용합니다.",

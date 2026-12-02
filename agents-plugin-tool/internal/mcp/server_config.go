@@ -21,6 +21,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemWorkflowPreferSubagent:               "off",
 		wsconfig.ItemWorkflowWhiteboardEnabled:            "off",
 		wsconfig.ItemWorkflowPreferDiagram:                "off",
+		wsconfig.ItemWorkflowWhiteboardLogEmoji:           "off",
 		wsconfig.ItemWorkflowTrackerEnabled:               "off",
 		wsconfig.ItemExecNativeToolRemoval:                "on",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
@@ -400,6 +401,21 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		SelectorFields: diagramEntry.SelectorFields,
 		ValueFields:    diagramEntry.ValueFields,
 		Current:        currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowPreferDiagram),
+	})
+
+	emojiEntry := registryEntryByKey(wsconfig.ItemWorkflowWhiteboardLogEmoji)
+	appendKnob(emojiEntry, tuningKnob{
+		ID:          "workflow.whiteboard_log_emoji",
+		Kind:        "workflow_preference",
+		Description: "Status prefix emoji for wb:log lines only (builtin off). on opens each log line with one status emoji; ordinary chat prose stays unchanged. Defaults to global across harnesses; session, project, and repo overrides are supported.",
+		Writer:      tuningWriter{Tool: emojiEntry.WriterTool, FixedArguments: map[string]string{"key": emojiEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           emojiEntry.ResetTool,
+			FixedArguments: map[string]string{"key": emojiEntry.Key, "reset": "true"},
+		},
+		SelectorFields: emojiEntry.SelectorFields,
+		ValueFields:    emojiEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowWhiteboardLogEmoji),
 	})
 
 	whiteboardEntry := registryEntryByKey(wsconfig.ItemWorkflowWhiteboardEnabled)

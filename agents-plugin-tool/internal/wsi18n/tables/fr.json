@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Langue de conversation",
   "js.settings.key.workflow.prefer_diagram.description": "Privilégier des diagrammes concis et des tableaux comparatifs compacts pour les explications sur le tableau blanc. Désactivé par défaut.",
   "js.settings.key.workflow.prefer_diagram.label": "Privilégier les diagrammes",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Emoji du journal du tableau",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Commencer chaque ligne wb:log par un emoji de statut. Uniquement dans le journal du tableau, pas dans le chat. Désactivé par défaut.",
   "js.settings.key.workflow.prefer_subagent.description": "Privilégie la délégation des recherches, diagnostics et ébauches bien délimités.",
   "js.settings.key.workflow.prefer_subagent.label": "Préférence de délégation",
   "js.settings.key.workflow.profile.description": "Choisit le guide direct ou orchestré du responsable.",

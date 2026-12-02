@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Gesprächssprache",
   "js.settings.key.workflow.prefer_diagram.description": "Für Erklärungen auf dem Whiteboard kurze Diagramme und kompakte Vergleichstabellen bevorzugen. Standardmäßig ausgeschaltet.",
   "js.settings.key.workflow.prefer_diagram.label": "Diagramme bevorzugen",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Whiteboard-Log-Emoji",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Jede wb:log-Zeile mit einem Status-Emoji beginnen. Nur für Whiteboard-Logs, nicht für Chattexte. Standardmäßig aus.",
   "js.settings.key.workflow.prefer_subagent.description": "Bevorzugt Delegation für abgegrenzte Recherchen, Diagnosen und Entwürfe.",
   "js.settings.key.workflow.prefer_subagent.label": "Standard für Delegation",
   "js.settings.key.workflow.profile.description": "Wählt das direkte oder orchestrierte Playbook für den Lead aus.",

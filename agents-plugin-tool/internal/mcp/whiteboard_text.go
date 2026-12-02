@@ -68,6 +68,7 @@ func replaceOrAppend(body, old, replacement string) string {
 // return body unchanged.
 func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string) (string, error) {
 	preferDiagram := false
+	logEmoji := false
 	if name == whiteboardPlaybookName || (name == workflowManualPlaybookName && whiteboardOn) {
 		resolver := s.sessionResolver(key, builtinConfigDefaults())
 		rv, err := resolver.Get(key, wsconfig.ItemWorkflowPreferDiagram)
@@ -75,9 +76,18 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 			return "", err
 		}
 		preferDiagram = rv.Value == "on"
+		rv, err = resolver.Get(key, wsconfig.ItemWorkflowWhiteboardLogEmoji)
+		if err != nil {
+			return "", err
+		}
+		logEmoji = rv.Value == "on"
 	}
 	if name == whiteboardPlaybookName && preferDiagram {
 		body = injectDiagramRule(body)
+	}
+
+	if name == whiteboardPlaybookName && logEmoji {
+		body = injectWhiteboardRule(body, whiteboardLogEmojiRule)
 	}
 
 	if name == workflowManualPlaybookName && commandSyntaxEnabled(whiteboardOn, trackerOn) {
@@ -87,7 +97,7 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
 	}
-	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram)
+	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji)
 	if err != nil {
 		return "", err
 	}
@@ -105,14 +115,14 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 // playbook when enabled (see Server.whiteboardEnabled); a disabled knob or
 // another playbook returns body unchanged. The shared command syntax section
 // ahead of it is applyKnobVariants'.
-func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool) (string, error) {
+func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool, logEmoji bool) (string, error) {
 	if !enabled {
 		return body, nil
 	}
 	switch name {
 	case workflowManualPlaybookName:
 		body = replaceOrAppend(body, lineDiscussionNoCounter, s.namespaced(lineDiscussionStoreCounter))
-		section, err := whiteboardManualSection(s, rsrcRoot, preferDiagram)
+		section, err := whiteboardManualSection(s, rsrcRoot, preferDiagram, logEmoji)
 		if err != nil {
 			return "", err
 		}
@@ -124,13 +134,16 @@ func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabl
 // whiteboardManualSection is the manual's knob-on section: the mandate, then
 // the whiteboard playbook's own content (its title dropped, its headings
 // demoted under the section), so the lead needs no extra read.
-func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool) (string, error) {
+func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool, logEmoji bool) (string, error) {
 	playbook, _, err := renderPlaybookBody(s, rsrcRoot, whiteboardPlaybookName, nil, s.configOptions(), "", "", "", nil, "")
 	if err != nil {
 		return "", fmt.Errorf("render %s playbook: %w", whiteboardPlaybookName, err)
 	}
 	if preferDiagram {
 		playbook = injectDiagramRule(playbook)
+	}
+	if logEmoji {
+		playbook = injectWhiteboardRule(playbook, whiteboardLogEmojiRule)
 	}
 	var sb strings.Builder
 	sb.WriteString(s.namespaced(whiteboardManualMandate))
@@ -194,6 +207,12 @@ func (f *markdownFence) contains(line string) bool {
 // injectDiagramRule edits only the whiteboard playbook, before it is embedded
 // in a manual. Exact heading lines outside fences keep examples intact.
 func injectDiagramRule(body string) string {
+	return injectWhiteboardRule(body, preferDiagramRule)
+}
+
+const whiteboardLogEmojiRule = "- For wb:log only, open each line with a single scannable status prefix emoji: 🔍 investigating/diagnosing, 🔧 editing/implementing, 🧪 verifying/testing, ✅ passed/completed, ⚠️ blocked/warning. Use one prefix without extra emoji; this rule does not apply to regular chat prose or chat bubbles."
+
+func injectWhiteboardRule(body, rule string) string {
 	var fence markdownFence
 	offset := 0
 	for _, line := range strings.SplitAfter(body, "\n") {
@@ -203,7 +222,7 @@ func injectDiagramRule(body string) string {
 			if !strings.HasSuffix(line, "\n") {
 				separator = "\n\n"
 			}
-			return body[:end] + separator + preferDiagramRule + "\n" + body[end:]
+			return body[:end] + separator + rule + "\n" + body[end:]
 		}
 		offset += len(line)
 	}
@@ -211,5 +230,5 @@ func injectDiagramRule(body string) string {
 	if fence.length > 0 {
 		body = strings.TrimRight(body, "\n") + "\n" + strings.Repeat(string(fence.marker), fence.length)
 	}
-	return strings.TrimRight(body, "\n") + "\n\n## Rules\n\n" + preferDiagramRule + "\n"
+	return strings.TrimRight(body, "\n") + "\n\n## Rules\n\n" + rule + "\n"
 }

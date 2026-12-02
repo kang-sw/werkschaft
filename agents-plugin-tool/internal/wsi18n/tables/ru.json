@@ -2731,6 +2731,8 @@
   "js.settings.key.workflow.lang.label": "Язык диалога",
   "js.settings.key.workflow.prefer_diagram.description": "Предпочитать краткие диаграммы и компактные сравнительные таблицы для объяснений на доске. По умолчанию выключено.",
   "js.settings.key.workflow.prefer_diagram.label": "Предпочитать диаграммы",
+  "js.settings.key.workflow.whiteboard_log_emoji.label": "Эмодзи журнала доски",
+  "js.settings.key.workflow.whiteboard_log_emoji.description": "Начинать каждую строку wb:log с одного эмодзи статуса. Только в журнале доски, не в чате. По умолчанию выключено.",
   "js.settings.key.workflow.prefer_subagent.description": "Приоритет делегирования ограниченных исследований, диагностики и черновиков.",
   "js.settings.key.workflow.prefer_subagent.label": "Предпочтение делегирования",
   "js.settings.key.workflow.profile.description": "Выбор руководства ведущего для прямой или оркестрованной работы.",
