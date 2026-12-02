@@ -636,3 +636,21 @@ func TestHostedExecOldFileBackedRecordsStayReadable(t *testing.T) {
 		t.Fatalf("status = %s", got)
 	}
 }
+
+func TestWindowsExecLongShellAndPythonUTF8(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows pipe and Git Bash regression")
+	}
+	fx := newHostedExecFixture(t, 10*time.Second)
+	payload := strings.Repeat("long-heredoc-line\n", 800)
+	script := "cat <<'WS_END' >/dev/null\n" + payload + "WS_END\n" + `printf 'params=%s
+' "$#"; cat; echo complete`
+	text, failed := fx.call("exec.shell", map[string]any{"cmd": script, "stdin": "stdin-preserved\n"})
+	if failed || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "params=0") || !strings.Contains(text, "stdin-preserved") || !strings.Contains(text, "complete") {
+		t.Fatalf("long shell: %v %s", failed, text)
+	}
+	text, failed = fx.call("exec.run", map[string]any{"exe": "python3", "args": []string{"-c", "import sys; print(sys.stdin.read())"}, "stdin": "한국어 입력"})
+	if failed || !strings.Contains(text, "status: exited 0") || !strings.Contains(text, "한국어 입력") {
+		t.Fatalf("Python UTF-8: %v %s", failed, text)
+	}
+}

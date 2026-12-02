@@ -286,6 +286,34 @@ func (st Store) Launch(opts LaunchOptions) (Response, error) {
 	// refuses \\?\ as a current directory. A Windows working directory past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it.
+	scriptPath := ""
+	scriptArgv := append([]string{cmd.Path}, cmd.Args[1:]...)
+	if windowsScriptIndex(scriptArgv, goruntime.GOOS == "windows") >= 0 {
+		file, err := os.CreateTemp("", "ws-exec-*.sh")
+		if err != nil {
+			_ = stdout.Close()
+			_ = stderr.Close()
+			_ = combined.Close()
+			return Response{}, err
+		}
+		scriptPath = file.Name()
+		_ = file.Close()
+		args, err := spillWindowsScript(scriptArgv, true, scriptPath)
+		if err != nil {
+			_ = os.Remove(scriptPath)
+			_ = stdout.Close()
+			_ = stderr.Close()
+			_ = combined.Close()
+			return Response{}, err
+		}
+		cmd.Args = args
+	}
+	started := false
+	defer func() {
+		if !started && scriptPath != "" {
+			_ = os.Remove(scriptPath)
+		}
+	}()
 	cmd.Dir = realWd
 	cmd.Env = env
 	rec.Env = opts.Env
@@ -325,7 +353,11 @@ func (st Store) Launch(opts LaunchOptions) (Response, error) {
 	release()
 	notifyActive()
 	done := make(chan struct{})
+	started = true
 	go func() {
+		if scriptPath != "" {
+			defer os.Remove(scriptPath)
+		}
 		st.finalize(opts.Root, key, cmd, stdout, stderr, combined)
 		notifyActive() // finalize has left active and released mu
 		close(done)
@@ -694,13 +726,7 @@ func overlayEnv(base []string, env map[string]string) []string {
 	if base == nil {
 		base = os.Environ()
 	}
-	out := append([]string(nil), base...)
-	for k, v := range env {
-		if strings.TrimSpace(k) != "" {
-			out = append(out, k+"="+v)
-		}
-	}
-	return out
+	return mergeLaunchEnv(base, env, goruntime.GOOS == "windows")
 }
 
 type lockedWriter struct {
