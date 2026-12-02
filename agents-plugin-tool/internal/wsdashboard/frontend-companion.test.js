@@ -1199,6 +1199,60 @@ test("quick menu gates scene choices, preserves foreign views and reports failed
   menu.hidden = false; doc.listeners.pointerdown[0]({target: {}}); assert.equal(menu.hidden, true);
 });
 
+test("quick menu preserves select focus across changes and rebuilds without stale value flash", async () => {
+  const doc = makeStageElement("document");
+  doc.documentElement = {hasAttribute: () => true};
+  doc.createElement = tag => {
+    const el = makeStageElement(tag);
+    el.focus = () => { doc.activeElement = el; };
+    return el;
+  };
+  let cfg = {stageScene: "colosseum", stageSceneView: "grand-rim"};
+  let failWrite = false;
+  const window = {}, toasts = [];
+  window.WsToast = {show: (...args) => toasts.push(args)};
+  const C = companion({window, document: doc, wsT: k => k});
+  const node = makeStageElement("div"), hit = makeStageElement("button"), menu = makeStageElement("div");
+  menu.hidden = false;
+  node.append(hit, menu);
+  const controls = C.quickMenu(node, hit, menu, {signal: {aborted: false}}, {
+    getConfig: () => cfg,
+    setConfig: async () => { if (failWrite) throw new Error("fail"); },
+    returnHome() {}, resetSize() {}, mute() {}
+  });
+  const selects = () => menu.all().filter(n => n.tagName === "SELECT");
+  controls.rebuild();
+  const sceneSel = selects()[0];
+  sceneSel.focus();
+  sceneSel.value = "moraine";
+  // Successful write before SSE arrives keeps the chosen value and focus without reverting to stale config.
+  await sceneSel.listeners.change[0]();
+  assert.equal(sceneSel.value, "moraine");
+  assert.equal(sceneSel.disabled, false);
+  assert.equal(doc.activeElement, sceneSel);
+
+  // Live SSE rebuild while View select has focus preserves focus on View, or falls back to Scene when View disappears.
+  const viewSel = selects()[1];
+  viewSel.focus();
+  cfg = {stageScene: "colosseum", stageSceneView: "sunbeam"};
+  controls.rebuild();
+  assert.equal(doc.activeElement, selects()[1]);
+  assert.equal(selects()[1].value, "sunbeam");
+
+  cfg = {stageScene: "moraine", stageSceneView: "sunbeam"};
+  controls.rebuild();
+  assert.equal(selects().length, 1);
+  assert.equal(doc.activeElement, selects()[0]);
+
+  // Failed write reverts value and restores focus to the rebuilt select.
+  failWrite = true;
+  selects()[0].value = "colosseum";
+  await selects()[0].listeners.change[0]();
+  assert.equal(selects()[0].value, "moraine");
+  assert.equal(doc.activeElement, selects()[0]);
+  assert.equal(toasts.length, 1);
+});
+
 test("stage scene writes use the global config endpoint and reject HTTP failures", async () => {
   const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
   const method = source.match(/async setConfig\(key, value\) \{[\s\S]*?\n      \}/)[0];

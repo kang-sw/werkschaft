@@ -105,21 +105,18 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
     await engineApi.yieldBuild(signal);
     let viewId = resolveSceneView(SCENE_VIEWS.colosseum, view).id;
     let vp = VIEWPOINTS[viewId], curves = CURVES[viewId];
-    function buildElevator() {
-      const scope = engineApi.sceneResources(runtime);
-      elevatorResources = scope;
-      try {
-        const y0 = curves.y(0), y1 = curves.y(1);
-        const lift = createElevator(scope.THREE, engineApi, {
-          ...vp.shaft, baseY: groundHeight(vp.shaft.x, vp.shaft.z),
-          heading: -(vp.psiRef * Math.PI) / 180 - 0.58,
-          levels: [y0, (y0 + y1) / 2, y1], top: y1 + 6, mullions: MULLIONS_OPEN,
-        });
-        scene.add(lift.group);
-        return lift;
-      } catch (error) { scope.dispose(); throw error; }
+    function buildElevator(scope: ReturnType<typeof engineApi.sceneResources>, targetVp: typeof vp, targetCurves: typeof curves) {
+      const y0 = targetCurves.y(0), y1 = targetCurves.y(1);
+      return createElevator(scope.THREE, engineApi, {
+        ...targetVp.shaft, baseY: groundHeight(targetVp.shaft.x, targetVp.shaft.z),
+        heading: -(targetVp.psiRef * Math.PI) / 180 - 0.58,
+        levels: [y0, (y0 + y1) / 2, y1], top: y1 + 6, mullions: MULLIONS_OPEN,
+      });
     }
-    let elevator = buildElevator();
+    const initialScope = engineApi.sceneResources(runtime);
+    elevatorResources = initialScope;
+    let elevator = buildElevator(initialScope, vp, curves);
+    scene.add(elevator.group);
     function shadowCascades(): ShadowSpec[] {
       return [
         { center: new THREE.Vector3().fromArray(vp.cascade?.center ?? [0, 8, 12]), radius: vp.cascade?.radius ?? 128, range: 1200, bias: 0.12 },
@@ -204,9 +201,20 @@ export async function createScene({ THREE: runtime, engineApi, signal, view }: S
       setView(id) {
         const nextId = resolveSceneView(SCENE_VIEWS.colosseum, id).id;
         if (disposed || nextId === viewId) return false;
+        const nextVp = VIEWPOINTS[nextId], nextCurves = CURVES[nextId];
+        const nextScope = engineApi.sceneResources(runtime);
+        let nextElevator: ReturnType<typeof createElevator>;
+        try {
+          nextElevator = buildElevator(nextScope, nextVp, nextCurves);
+        } catch (error) {
+          nextScope.dispose();
+          throw error;
+        }
         elevatorResources!.dispose(); scene.remove(elevator.group);
-        viewId = nextId; vp = VIEWPOINTS[viewId]; curves = CURVES[viewId];
-        elevator = buildElevator();
+        elevatorResources = nextScope;
+        viewId = nextId; vp = nextVp; curves = nextCurves;
+        elevator = nextElevator;
+        scene.add(elevator.group);
         cascades = shadowCascades(); interiorLight.parent = elevator.cabin;
         lastY = undefined; applyScroll(scroll);
         return true;

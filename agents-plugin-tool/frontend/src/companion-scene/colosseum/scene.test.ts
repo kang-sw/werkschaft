@@ -71,9 +71,10 @@ function fixture(t: test.TestContext, abortAt = Infinity, failConsole = false) {
   const context = {
     fillRect() { draws++; }, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {},
   };
+  let consoleFails = failConsole;
   const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
-    createElement: () => ({ getContext: () => failConsole ? null : context }),
+    createElement: () => ({ getContext: () => consoleFails ? null : context }),
   } });
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, "document", previous);
@@ -91,6 +92,7 @@ function fixture(t: test.TestContext, abortAt = Infinity, failConsole = false) {
   };
   const baseline = fake.created.length;
   return { fake, THREE, api, signal, baseline, boxes,
+    setFailConsole: (next: boolean) => { consoleFails = next; },
     draws: () => draws, vectors: () => vectors, worldUpdates: () => worldUpdates, yields: () => yields, scopes: () => scopes };
 }
 
@@ -295,4 +297,23 @@ test("glass retro-glare suppression stays verbatim with the approved shader", ()
   const source = readFileSync(new URL("elevator.mjs", mockRoot), "utf8");
   const start = source.indexOf("  // Front-lit docked"), end = source.indexOf("  // anime shine streaks", start);
   assert.ok(elevatorShaders(glsl).GLASS_FRAG.includes(source.slice(start, end)));
+});
+
+test("setView preserves the active elevator on build failure and recovers on retry", async t => {
+  const f = fixture(t);
+  const scene = await createScene({ THREE: f.THREE, engineApi: f.api, signal: f.signal.signal, quality: "low", view: "grand-rim" });
+  t.after(() => scene.dispose());
+  const prevAnchor = scene.anchor, prevCascades = scene.cascades, prevLightParent = scene.interiorLight!.parent;
+  const beforeFail = f.fake.created.length;
+  f.setFailConsole(true);
+  assert.throws(() => scene.setView!("sunbeam"), /Canvas2D/);
+  assert.equal(scene.anchor, prevAnchor, "previous elevator stays active after failed switch");
+  assert.equal(scene.cascades, prevCascades);
+  assert.equal(scene.interiorLight!.parent, prevLightParent);
+  assert.deepEqual(f.fake.created.slice(beforeFail).filter(r => r.disposed !== 1), [], "failed scope resources disposed");
+  f.setFailConsole(false);
+  assert.equal(scene.setView!("sunbeam"), true, "retry of target view succeeds");
+  assert.notEqual(scene.anchor, prevAnchor);
+  scene.dispose();
+  assert.deepEqual(f.fake.created.slice(f.baseline).filter(r => r.disposed !== 1), []);
 });

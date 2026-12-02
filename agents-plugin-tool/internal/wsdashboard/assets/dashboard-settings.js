@@ -841,9 +841,16 @@ var wsSettingsChoiceLabels = {
   var transferLoading = false;
   var transferDraftSelector = "input, textarea, select, .tg, .settings-choice";
   var transferDraftInputs = new WeakSet();
-  content.addEventListener("input", function (event) {
-    if (event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
-  });
+  function markTransferDraft(event) {
+    if (event.target && event.target.matches && event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
+  }
+  content.addEventListener("input", markTransferDraft);
+  content.addEventListener("change", markTransferDraft);
+  function hasUnsavedDrafts() {
+    return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
+      Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
+      !!(extension.operations && extension.operations(selection).length);
+  }
   async function refreshAfterTransfer() {
     var cards = Array.from(content.querySelectorAll("[data-tier-routing]"));
     var graphConflicts = await Promise.all(cards.map(function (card) {
@@ -916,7 +923,11 @@ var wsSettingsChoiceLabels = {
       do {
         companionPending = false;
         var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
-        if (Array.isArray(loaded.entries)) { snapshot = loaded; renderCounts(); renderContent(); }
+        if (Array.isArray(loaded.entries)) {
+          snapshot = loaded;
+          renderCounts();
+          if (isCompanionSection(activeSection) && !hasUnsavedDrafts()) renderContent();
+        }
       } while (companionPending);
     } catch (_) { /* Keep the last snapshot on a transient failure. */ }
     finally { companionRefreshing = false; }

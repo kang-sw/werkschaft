@@ -2710,3 +2710,28 @@ test("scene view settings follow scene saves and parent live config without rewr
   await settle(h);
   assert.equal(row().dataset.dim, "1");
 });
+
+test("live companion config sync preserves unsaved settings drafts and non-companion sections", async () => {
+  const h = await mountCompanionLevel("avatar", "companion", "colosseum");
+  const sceneRow = h.content.querySelector('[data-config-key="dashboard.companion_stage_scene"]');
+  const input = sceneRow.querySelector("input");
+  const save = sceneRow.querySelector(".save-btn");
+  input.value = "moraine";
+  sceneRow.querySelector("form").dispatchEvent({type: "input"});
+  h.content.dispatchEvent({type: "input", target: input});
+  assert.equal(save.disabled, false);
+  h.values["dashboard.companion_stage_scene"] = "ocean";
+  h.doc.dispatchEvent({type: "ws-companion-config"});
+  await settle(h);
+  const afterRow = h.content.querySelector('[data-config-key="dashboard.companion_stage_scene"]');
+  assert.equal(afterRow, sceneRow, "unsaved companion draft row survives ws-companion-config");
+  assert.equal(afterRow.querySelector("input").value, "moraine");
+  assert.equal(afterRow.querySelector(".save-btn").disabled, false);
+
+  const nonComp = await mountCompanionLevel("avatar", "workflow", "colosseum");
+  const before = nonComp.content.children[0];
+  nonComp.values["dashboard.companion_stage_scene"] = "moraine";
+  nonComp.doc.dispatchEvent({type: "ws-companion-config"});
+  await settle(nonComp);
+  assert.equal(nonComp.content.children[0], before, "non-companion section is not re-rendered by ws-companion-config");
+});
