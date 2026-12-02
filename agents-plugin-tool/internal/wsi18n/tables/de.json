@@ -5419,6 +5419,7 @@
   "wb.stream.older": "Ältere laden",
   "wb.stream.owner": "Antwort des Eigentümers",
   "wb.stream.panels": "Panels",
+  "wb.topics.related": "Verwandte Themen: {0}",
   "wb.tickets": "Verknüpfte Tickets: {0}",
   "wb.tickets.done": "Erledigt",
   "wb.tickets.open": "Offen",
