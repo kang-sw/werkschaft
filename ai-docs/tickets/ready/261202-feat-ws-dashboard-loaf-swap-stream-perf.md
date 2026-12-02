@@ -988,3 +988,47 @@ under 40,960 B and leaving all four `BoardViewport` files untouched:
     `TestSessionSwapBrowser` main swap PASS, `board-restore-1` PASS,
     `board-restore-1000` PASS, `board-restore-280` pre-existing
     `BoardViewport` stub-measure/`viewPad` flake as diagnosed above.
+
+#### Edition (bfce3dc77) - 2026-12-03
+
+Resolved the two remaining `codex.large` delta-review Important findings on
+`impl/develop/loaf-phase2-stream-history`:
+
+- **Delta Important 1 (`stream-navigation.js`):** Updated `pagePaused()` to
+  match `dashboard.js` `docHidden()` precedence — keep `:root[data-animation-paused]`
+  first, then when framed (`window.top && window.top !== window`, in `try/catch`),
+  consult `window.top.wsTopVisible` before local `window.wsTopVisible` so stale
+  WKWebView `document.hidden` / local predicates do not block `ws-page-visibility`
+  slice resumption.
+- **Delta Important 2 (`stream.js`):** Retained `rehydrate()`'s `unfilled`
+  snapshot across queued `enqueueHydrate` until `hydrate + restore` finishes or
+  terminally fails/cancels via an identity guard (`unfilled.get(saved.key) === saved`),
+  and scoped `enqueueHydrate` to the target `section.topic` / deferred `<template>`
+  node so a superseded refresh's queued parse job cannot strip `data-lazy` from a
+  newer refresh's DOM shell.
+- **Regression tests (`frontend-loaf-phase2.test.js`):** Added deterministic
+  coverage for conflicting framed `window.top.wsTopVisible` vs local
+  `window.wsTopVisible` predicates (both directions + explicit gate) and for the
+  response-resolved-but-parse-queued `unfilled` interleave + stale completion
+  identity guard.
+- **Asset sizes & boundaries:** `stream.js` = `38,596 B` (< `40,960 B`),
+  `stream-navigation.js` = `35,722 B` (< `40,960 B`); all four `BoardViewport`
+  files remain untouched.
+
+**Verification (all run without `CI=1`, `env -u CI -u WS_MCP_NAMESPACE`):**
+
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-loaf-phase2.test.js`:
+  `tests 16, pass 16, fail 0, skipped 0` (`197.7ms`).
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-*.test.js agents-plugin-tool/internal/wsdashboard/testdata/board-viewport-model.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/session-swap-layout.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-update-boundary.test.cjs`:
+  `tests 865, pass 865, fail 0, skipped 0` (`7247.5ms`).
+- `cd agents-plugin-tool && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check && npm run --prefix frontend verify && node frontend/build.mjs --check`:
+  `tests 444, pass 444, fail 0`; `frontend: checked 18 bundle(s) in 62ms`.
+- `cd agents-plugin-tool && GOOS=windows go vet ./...`: PASS (exit 0).
+- `cd agents-plugin-tool && go test -count=1 -v -run 'TestCSSClassesDoNotCollideAcrossModules' ./internal/wsdashboard`:
+  `PASS ok github.com/kang-sw/devenv/internal/wsdashboard 0.986s`.
+- Local Playwright Chromium (`WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`,
+  `WS_VIEWED_PERF_PLAYWRIGHT`, `WS_VIEWED_PERF_CHROMIUM`):
+  `go test -count=1 -v -run 'TestHistoryItemTextWidthBrowser|TestViewedPerformanceBrowser' ./internal/wswhiteboard`:
+  `TestHistoryItemTextWidthBrowser` PASS (`1.45s`, `violations: []`),
+  `TestViewedPerformanceBrowser` PASS (`0.98s`, `violations: []`),
+  `ok github.com/kang-sw/devenv/internal/wswhiteboard 3.029s`.
