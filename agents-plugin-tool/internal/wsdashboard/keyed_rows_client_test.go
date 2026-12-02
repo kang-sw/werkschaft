@@ -22,7 +22,7 @@ function mergeEntries(existing, next, changed) {
   check("merge receives existing and incoming rows", [existing.rows.a, next.rows.a], ["old A", "new A"]);
   return [];
 }
-function mermaid() {} function sweepOutImgs() {}
+function mermaid() {} function math() {} function sweepOutImgs() {}
 function firstEntryEl() { return null; }
 function emitAuditEvent() {}
 `+src+`
