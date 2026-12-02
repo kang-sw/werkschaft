@@ -489,7 +489,7 @@ func agentToolDefinitions() []map[string]any {
 					"authority":          stringProperty("read-only, workdir-write or full; capped at your own level."),
 					"cwd":                stringProperty("Absolute, or relative to the session's root. Default: the session's root. Excludes worktree."),
 					"worktree":           stringProperty("Acquired worktree as cwd+root; child gets its own key. Absolute or root-relative. Excludes cwd."),
-					"label":              stringProperty("Defaults to prompt's first line."),
+					"label":              stringProperty("One-line user-facing display label in the user's language (workflow.lang when set); defaults to prompt's first line."),
 					"format":             format,
 				},
 				"required": []string{"session_key", "prompt", "tier", "authority"},

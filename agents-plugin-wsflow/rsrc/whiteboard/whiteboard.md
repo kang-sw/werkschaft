@@ -132,8 +132,9 @@ it.
 
 **Agent relations**
 - Inside a topic, `<wb:relate agent="id:<reply-id>" role="..." action="add|remove"/>`
-  relates a hosted subagent to that topic. `role` is optional; `action` defaults
-  to `add`.
+  relates a hosted subagent to that topic. `role` is an optional short
+  user-facing role tag in the conversation language (`workflow.lang` when set);
+  `action` defaults to `add`.
 - `add` accepts only an agent descended from the lead that owns the board.
   Closing or ending an agent retains its relation until an explicit
   `action="remove"`.
