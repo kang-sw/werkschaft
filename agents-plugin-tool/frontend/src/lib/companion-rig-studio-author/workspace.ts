@@ -280,6 +280,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       item = { key, kind: "clip-v2", clip: null, v2Asset: null, saved: true,
         rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false };
     }
+    // A v2 clip bound under clips_v2.sentinels replaces the built-in placeholder.
+    if (item.isSentinel && item.kind === "builtin") Object.assign(item, { kind: "clip-v2", saved: true, rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false });
     history.beginTx({ kind: "item", key });
     item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
     state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);

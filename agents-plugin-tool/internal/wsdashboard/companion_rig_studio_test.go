@@ -258,3 +258,18 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanionRigStudioSentinelScriptFollowsTimeline(t *testing.T) {
+	index := func(name string) int {
+		for i, file := range companionRigStudioScriptFiles {
+			if file == name {
+				return i
+			}
+		}
+		return -1
+	}
+	timeline, sentinel := index("dashboard-companion-rig-studio-timeline.js"), index("dashboard-companion-rig-studio-sentinel.js")
+	if timeline < 0 || sentinel < timeline {
+		t.Fatalf("sentinel script must load after timeline: timeline=%d sentinel=%d", timeline, sentinel)
+	}
+}

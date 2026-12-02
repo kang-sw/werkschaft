@@ -98,6 +98,20 @@ test("initial stream reconciliation closes the catalog gap, preserves dirty AST,
   assert.equal(f.state.rev, "ack-fresh", "catalog snapshot cannot overwrite a later PUT ACK either");
 });
 
+test("a std-seeded sentinel clip replaces the built-in placeholder as a saved v2 override", async () => {
+  const f = await fixture();
+  f.state.items.set("laptop_work", { key: "laptop_work", kind: "builtin", isSentinel: true, saved: false, clip: null, v2Asset: null });
+  const seeded = await asset("laptop_work");
+  f.event().emit("clip-v2-updated", { pack_id: "one", key: "laptop_work", source: "unpack", etag: "seeded", clip: seeded.document });
+  await tick(); await f.workspace.flush();
+  const item = f.state.items.get("laptop_work")!;
+  assert.equal(item.kind, "clip-v2");
+  assert.equal(item.saved, true);
+  assert.equal(item.isSentinel, true);
+  assert.ok(item.v2Asset, "the v2 clip is opened for editing");
+  assert.equal(JSON.stringify(item.clip), JSON.stringify(seeded.document));
+});
+
 test("SSE owns deep AST snapshots with opaque compile contexts, fresh error ETag, and sibling path errors", async () => {
   const f = await fixture(), first = f.get().v2Asset!;
   const circular = { self: {} }; circular.self = circular;
