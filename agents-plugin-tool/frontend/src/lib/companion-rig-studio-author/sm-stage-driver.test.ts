@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createStageDriver } from "./sm-stage-driver.ts";
+import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
 import type { StageSnapshot, StageSurface } from "./sm-stage-driver.ts";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -110,6 +110,56 @@ test("an owner pick that arrives while the driver's own load is in flight is sti
   s.driver.deps.halt();
   await settle();
   assert.deepEqual(s.log, [], "and nothing is restored over it");
+});
+
+test("a manual pick before a queued restore runs is never overwritten by it", async () => {
+  const s = studio(OWNER);
+  s.hold(true);
+  const started = s.driver.deps.start("std:motion/wave");
+  await settle();
+  s.driver.deps.halt();
+  s.pick("other");
+  s.hold(false);
+  s.opens[0]!.done();
+  await started;
+  await settle();
+  assert.deepEqual(s.log.filter(entry => entry.startsWith("open ")), ["open std:motion/wave"], "no restore open");
+  assert.ok(!s.log.some(entry => entry.startsWith("seek")), "no transport change over the pick");
+});
+
+test("a manual pick while the restore's own load is in flight stands", async () => {
+  const s = studio(OWNER);
+  await s.driver.deps.start("std:motion/wave");
+  s.log.length = 0;
+  s.hold(true);
+  s.driver.deps.halt();
+  await settle();
+  assert.deepEqual(s.log, ["open mine"]);
+  s.pick("other");
+  s.opens.at(-1)!.done();
+  await settle();
+  assert.ok(!s.log.some(entry => entry.startsWith("seek") || entry.startsWith("play")), "the old restore does not seek or play");
+});
+
+test("two halts in a row still restore the owner once", async () => {
+  const s = studio(OWNER);
+  await s.driver.deps.start("std:motion/wave");
+  s.log.length = 0;
+  s.driver.deps.halt();
+  s.driver.deps.halt();
+  await settle();
+  assert.deepEqual(s.log, ["open mine", "event own", "seek 1.5/3", "play true"]);
+});
+
+test("restoring a dirty legacy v1 clip or a file-less builtin sentinel selects it in place, never as a std preview", async () => {
+  const items = new Set(["legacy_v1", "idle", "v2clip"]);
+  const calls: string[] = [];
+  const open = openForStage(key => items.has(key), async key => { calls.push("select " + key); }, async ref => { calls.push("preview " + ref); });
+  await open("legacy_v1");
+  await open("idle");
+  await open("v2clip");
+  await open("std:motion/wave");
+  assert.deepEqual(calls, ["select legacy_v1", "select idle", "select v2clip", "preview std:motion/wave"]);
 });
 
 test("the restore is dropped when a drag began before it ran", async () => {

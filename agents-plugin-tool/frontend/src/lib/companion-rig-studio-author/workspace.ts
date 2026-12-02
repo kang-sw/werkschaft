@@ -13,7 +13,7 @@ import { renderStudioInspector, studioButton, studioNode, studioText } from "./i
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
-import { createStageDriver } from "./sm-stage-driver.ts";
+import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -41,7 +41,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   // selection and transport; the driver restores the owner's state afterwards.
   const driver = createStageDriver({
     has: name => state.items.get(name)?.kind === "clip-v2" || !!state.boot.stdRefs?.includes(name),
-    open: key => state.items.get(key)?.kind === "clip-v2" ? S.selectClip(key) : previewStd(key),
+    open: openForStage(key => state.items.has(key), key => S.selectClip(key), ref => previewStd(ref)),
     snapshot: () => ({ key: state.selectedKey, playTime: state.playTime, v2Total: state.v2Total, playing: state.playing }),
     selectedKey: () => state.selectedKey,
     seek(playTime, v2Total) { state.playTime = playTime; state.v2Total = v2Total; S.evaluateCurrentPose(); },

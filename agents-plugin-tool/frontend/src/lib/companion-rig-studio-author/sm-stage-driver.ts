@@ -35,8 +35,21 @@ export type StageDriver = {
   manual(selectedKey?: string): boolean;
 };
 
+/**
+ * Opens key for the stage. Any item already in the pack (v2, legacy v1, a
+ * file-less builtin sentinel) is selected in place so unsaved edits survive;
+ * only a std library ref, which has no item yet, opens as a read-only preview.
+ */
+export function openForStage(
+  inPack: (key: string) => boolean, selectClip: (key: string) => Promise<void>, previewStd: (ref: string) => Promise<void>,
+): (key: string) => Promise<void> {
+  return key => inPack(key) ? selectClip(key) : previewStd(key);
+}
+
 export function createStageDriver(surface: StageSurface, after: PlayerDeps["after"]): StageDriver {
   let epoch = 0;
+  /** Advances only on an owner pick, so a queued restore can tell it was superseded. */
+  let manualEpoch = 0;
   let saved: StageSnapshot | null = null;
   let chain: Promise<unknown> = Promise.resolve();
   /** The clip the driver is opening right now; the Studio reports that selection as an event too. */
@@ -75,10 +88,15 @@ export function createStageDriver(surface: StageSurface, after: PlayerDeps["afte
         epoch++;
         const owner = saved;
         saved = null;
+        const picked = manualEpoch;
         void queue(async () => {
           // Mid-drag the stage is the owner's: nothing is switched back under their pointer.
-          if (!owner || surface.busy()) return;
-          if (owner.key && surface.selectedKey() !== owner.key) await select(owner.key);
+          if (!owner || surface.busy() || picked !== manualEpoch) return;
+          if (owner.key && surface.selectedKey() !== owner.key) {
+            await select(owner.key);
+            // The owner picked a clip while the restore loaded: their choice stands.
+            if (picked !== manualEpoch || surface.busy()) return;
+          }
           surface.seek(owner.playTime, owner.v2Total);
           surface.play(owner.playing);
         }).catch(() => undefined);
@@ -90,6 +108,7 @@ export function createStageDriver(surface: StageSurface, after: PlayerDeps["afte
       // The owner's pick stands: nothing to restore, and queued starts die.
       saved = null;
       epoch++;
+      manualEpoch++;
       return true;
     },
   };

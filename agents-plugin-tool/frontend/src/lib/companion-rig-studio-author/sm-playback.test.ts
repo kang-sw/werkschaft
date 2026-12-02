@@ -75,8 +75,16 @@ class FakePlayer {
   }
 }
 
-function harness() {
-  const host = new CooldownHost();
+/** onEvent answers only when the test releases it, so a click can be cancelled mid-run. */
+class GatedHost extends CooldownHost {
+  gates: (() => void)[] = [];
+  override async onEvent(event: { kind: string; atMs: number }): Promise<SandboxResult> {
+    await new Promise<void>(resolve => this.gates.push(resolve));
+    return super.onEvent(event);
+  }
+}
+
+function harness(host: CooldownHost = new CooldownHost()) {
   const player = new FakePlayer();
   const deps: SimDeps = {
     async fetch(url) {
@@ -133,6 +141,32 @@ test("a preset and custom JSON play their intent on the stage, cancelling the pr
   await session.custom("{\"kind\":\"lead:state_change\",\"payload\":{\"phase\":\"replying\"}}");
   assert.equal(player.plays.length, 2, "the cooldown answer is null: nothing plays");
   assert.equal(session.view().playback.mode, "idle");
+});
+
+test("a preset or custom run that resolves after Stop or a newer click never takes the stage", async () => {
+  const host = new GatedHost();
+  const { session, player, ready } = harness(host);
+  await ready;
+  const stopped = session.preset(preset("error"));
+  await drain();
+  session.stopPlayback();
+  host.gates.shift()!();
+  await stopped;
+  assert.equal(player.plays.length, 0, "Stop before the sandbox answered wins");
+  assert.equal(session.view().playback.mode, "idle");
+
+  const custom = session.custom("{\"kind\":\"lead:state_change\",\"payload\":{\"phase\":\"replying\"}}");
+  await drain();
+  session.stopPlayback();
+  host.gates.shift()!();
+  await custom;
+  assert.equal(player.plays.length, 0, "a custom event is cancelled the same way");
+
+  const live = session.preset(preset("turn_done"));
+  await drain();
+  host.gates.shift()!();
+  await live;
+  assert.equal(player.plays.length, 1, "an uncancelled run still plays");
 });
 
 test("a rejected custom event plays nothing and cancels the running playback", async () => {
