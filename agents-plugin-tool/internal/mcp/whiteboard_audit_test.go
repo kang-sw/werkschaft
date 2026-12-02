@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -40,10 +41,23 @@ func TestWhiteboardAuditDetailsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := whiteboardBoardDir(f.root, f.key)
+	deadline := func() time.Time {
+		boards.mu.Lock()
+		defer boards.mu.Unlock()
+		return boards.slots[dir].due
+	}
+	held := deadline()
+	if held.IsZero() {
+		t.Fatal("held board has no idle deadline")
+	}
 	reqs := []wswhiteboard.AuditDetailRequest{{Kind: "topic_logs", ID: "Alpha"}, {Kind: "entry", ID: "e999"}}
 	raw, next, err := boards.AuditDetails(f.root, f.replyID(), "alpha", reqs)
 	if err != nil || next != version || !strings.Contains(string(raw), "배포 완료 확인") || !strings.Contains(string(raw), `"error":"not found"`) {
 		t.Fatalf("details %s %q %v", raw, next, err)
+	}
+	if after := deadline(); !after.Equal(held) {
+		t.Fatalf("audit details renewed the idle lease: %v -> %v", held, after)
 	}
 	if len(f.s.whiteboardSeen.sessions) != 0 {
 		t.Fatal("audit details marked lead seen-state")
