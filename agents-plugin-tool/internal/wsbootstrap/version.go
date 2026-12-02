@@ -51,7 +51,7 @@ func ParseTemplateVersionTag(content string) (int, bool) {
 		return 0, false
 	}
 	v, err := strconv.Atoi(m[1])
-	if err != nil || v <= 0 {
+	if err != nil {
 		return 0, false
 	}
 	return v, true
@@ -65,7 +65,7 @@ func ParseTemplateVersionTagBytes(raw []byte) (int, bool) {
 		return 0, false
 	}
 	v, err := strconv.Atoi(string(m[1]))
-	if err != nil || v <= 0 {
+	if err != nil {
 		return 0, false
 	}
 	return v, true

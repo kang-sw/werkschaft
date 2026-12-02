@@ -70,6 +70,13 @@ type bootstrapPrompt struct {
 	checked        map[string]bootstrapCheck // gitKey(session root) -> last disk check
 	gen            map[string]uint64         // gitKey(session root) -> invalidations so far
 	alarmOff       atomic.Bool
+	// Cached shipped template version so WS_RSRC_DEV_CHECKOUT performs 0 extra
+	// per-request disk I/O across cached checks.
+	shippedValid bool
+	shippedDev   string
+	shippedVer   int
+	shippedOK    bool
+	shippedAt    time.Time
 	// exists, readHead, shippedVersion, and now are test seams (nil in production).
 	exists         func(path string) bool
 	readHead       func(path string) ([]byte, error)
@@ -98,9 +105,10 @@ type bootstrapAnswer struct {
 	// Kind is "missing" or "stale" when Show is true (T0 optional field).
 	Kind string `json:"kind,omitempty"`
 	// InstalledVersion and ShippedVersion carry numeric template versions when
-	// Kind is "stale" (T0 optional fields).
-	InstalledVersion int `json:"installed_version,omitempty"`
-	ShippedVersion   int `json:"shipped_version,omitempty"`
+	// Kind is "stale" (T0 optional fields; InstalledVersion is *int so v0000
+	// stays distinguishable from omitted).
+	InstalledVersion *int `json:"installed_version,omitempty"`
+	ShippedVersion   int  `json:"shipped_version,omitempty"`
 }
 
 func (b *bootstrapPrompt) setAlarmOff(off bool) {
@@ -111,11 +119,28 @@ func (b *bootstrapPrompt) isAlarmOff() bool {
 	return b.alarmOff.Load()
 }
 
-func (b *bootstrapPrompt) resolveShippedVersion() (int, bool) {
+func (b *bootstrapPrompt) resolveShippedVersion(fresh bool) (int, bool) {
 	if b.shippedVersion != nil {
 		return b.shippedVersion()
 	}
-	return wsbootstrap.ShippedTemplateVersion()
+	dev := os.Getenv("WS_RSRC_DEV_CHECKOUT")
+	now := b.clock()
+	b.mu.Lock()
+	if b.shippedValid && !fresh && b.shippedDev == dev && now.Sub(b.shippedAt) < bootstrapCacheTTL {
+		ver, ok := b.shippedVer, b.shippedOK
+		b.mu.Unlock()
+		return ver, ok
+	}
+	b.mu.Unlock()
+	ver, ok := wsbootstrap.ShippedTemplateVersion()
+	b.mu.Lock()
+	b.shippedValid = true
+	b.shippedDev = dev
+	b.shippedVer = ver
+	b.shippedOK = ok
+	b.shippedAt = now
+	b.mu.Unlock()
+	return ver, ok
 }
 
 func (b *bootstrapPrompt) clock() time.Time {
@@ -152,6 +177,7 @@ func (b *bootstrapPrompt) invalidate(root string) {
 	key := gitKey(root)
 	b.mu.Lock()
 	delete(b.checked, key)
+	b.shippedValid = false
 	if b.gen == nil {
 		b.gen = map[string]uint64{}
 	}
@@ -431,7 +457,7 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 		}
 		ans.Kind = bootstrapKindMissing
 	case state.parsedVersion && !d.bootstrap.isAlarmOff():
-		shipped, ok := d.bootstrap.resolveShippedVersion()
+		shipped, ok := d.bootstrap.resolveShippedVersion(fresh)
 		if !ok || !(state.installedVersion < shipped) {
 			return bootstrapAnswer{}
 		}
@@ -439,7 +465,8 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 			return bootstrapAnswer{}
 		}
 		ans.Kind = bootstrapKindStale
-		ans.InstalledVersion = state.installedVersion
+		installed := state.installedVersion
+		ans.InstalledVersion = &installed
 		ans.ShippedVersion = shipped
 	default:
 		return bootstrapAnswer{}
@@ -549,7 +576,7 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 	case bootstrapKindStale:
 		sv := req.ShippedVersion
 		if sv <= 0 {
-			sv, _ = d.bootstrap.resolveShippedVersion()
+			sv, _ = d.bootstrap.resolveShippedVersion(true)
 		}
 		if sv <= 0 {
 			http.Error(w, "missing shipped_version", http.StatusBadRequest)

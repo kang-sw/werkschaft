@@ -20,29 +20,31 @@
   }
   function bpStoreKey(originRid) { return "wsBootstrapPrompt:" + originRid; }
   function bpFormatVersion(v) {
-    if (typeof v === "number" && v > 0) {
+    if (typeof v === "number" && isFinite(v) && v >= 0) {
       var s = String(Math.floor(v));
       while (s.length < 4) s = "0" + s;
       return "v" + s;
     }
     return v ? String(v) : "";
   }
+  function bpNormScope(scope) {
+    return scope === "1" ? "missing" : (scope || "");
+  }
   function bpScopeKey(v) {
-    return v && v.kind === "stale" ? "stale:" + (v.shipped_version || "") : "1";
+    return v && v.kind === "stale" ? "stale:" + (v.shipped_version || "") : "missing";
   }
   function bpReadStoredMute(originRid) {
     try { return window.sessionStorage.getItem(bpStoreKey(originRid)); } catch (e) { return null; }
   }
   function bpMuted(v) {
-    var stored = bpReadStoredMute(rid);
-    if (!v) return bpState.mutedScope === "1" || stored === "1";
+    if (!v) return false;
     var scope = bpScopeKey(v);
-    return bpState.mutedScope === scope || stored === scope;
+    return bpNormScope(bpState.mutedScope) === scope || bpNormScope(bpReadStoredMute(rid)) === scope;
   }
   function bpMute(originRid, scope) {
     if (originRid !== rid) return;
     bpState.muted = true;
-    bpState.mutedScope = scope || "1";
+    bpState.mutedScope = bpNormScope(scope) || "missing";
     try { window.sessionStorage.setItem(bpStoreKey(originRid), bpState.mutedScope); } catch (e) { /* in-memory mute still holds */ }
   }
   function bpRemove() {
@@ -59,7 +61,7 @@
   // bpCheck asks the daemon and draws or removes the card; a failed read
   // changes nothing, and a check asked for during one runs once after it.
   function bpCheck(fresh) {
-    if (!hostedPage || !window.fetch || bpMuted()) { bpRemove(); return; }
+    if (!hostedPage || !window.fetch) { bpRemove(); return; }
     if (bpState.busy) { bpState.again = true; bpState.againFresh = bpState.againFresh || Boolean(fresh); return; }
     bpState.busy = true;
     bpFetch(fresh, function (v) {
@@ -113,7 +115,8 @@
     var convo = $("convo"), v = bpState.answer;
     if (!convo) return;
     var stale = Boolean(v && v.kind === "stale");
-    var sig = bpScopeKey(v) + ":" + (v && v.installed_version ? v.installed_version : "");
+    var inst = v && typeof v.installed_version === "number" ? String(v.installed_version) : "";
+    var sig = bpScopeKey(v) + ":" + inst;
     if (bpState.card && bpState.card.parentNode) {
       if (bpState.cardSig === sig) return;
       bpRemove();

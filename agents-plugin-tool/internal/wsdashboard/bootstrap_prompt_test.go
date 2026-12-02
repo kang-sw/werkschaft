@@ -688,10 +688,10 @@ func TestBootstrapStaleVersionDetectionAndZeroExtraIO(t *testing.T) {
 	}
 	b.d.bootstrap.mu.Unlock()
 
-	// Unbootstrapped repo reports kind="missing" and leaves versions zero.
+	// Unbootstrapped repo reports kind="missing" and leaves versions nil/zero.
 	a := b.answer(t, "leadsession", "")
-	if !a.Show || a.Kind != bootstrapKindMissing || a.InstalledVersion != 0 || a.ShippedVersion != 0 {
-		t.Fatalf("missing repo answer = %+v, want Show=true Kind=missing zero versions", a)
+	if !a.Show || a.Kind != bootstrapKindMissing || a.InstalledVersion != nil || a.ShippedVersion != 0 {
+		t.Fatalf("missing repo answer = %+v, want Show=true Kind=missing nil InstalledVersion and 0 ShippedVersion", a)
 	}
 
 	// Bootstrapped repo with WORKFLOW.md + AGENTS.md v0050 (< v0052): fires stale card,
@@ -702,18 +702,24 @@ func TestBootstrapStaleVersionDetectionAndZeroExtraIO(t *testing.T) {
 	b.d.bootstrap.invalidate(b.top)
 	readCount, statCount = 0, 0
 	a = b.answer(t, "leadsession", "")
-	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "message" || a.Message != bootstrapFallbackText {
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "message" || a.Message != bootstrapFallbackText {
 		t.Fatalf("message-mode stale answer = %+v, want stale 50 -> 52 fallback message", a)
 	}
 	b.commands(t, bootstrapCommand)
 	for i := 0; i < 5; i++ {
 		a = b.answer(t, "leadsession", "")
-		if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "command" || a.Command != bootstrapCommand {
+		if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 50 || a.ShippedVersion != 52 || a.Mode != "command" || a.Command != bootstrapCommand {
 			t.Fatalf("iteration %d stale answer = %+v, want stale 50 -> 52 command lead-bootstrap", i, a)
 		}
 	}
 	if readCount != 1 || statCount != 0 {
 		t.Fatalf("stale cached answers did %d reads, %d stats; want 1 read (cache fill) and 0 WORKFLOW.md stats", readCount, statCount)
+	}
+
+	// Installed v0000 parses cleanly (matching internal/mcp) and is serialized explicitly (0 < 52).
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0000 -->\n")
+	if a = b.answer(t, "leadsession", "?fresh=1"); !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 0 || a.ShippedVersion != 52 {
+		t.Fatalf("installed v0000 answer = %+v, want stale 0 -> 52", a)
 	}
 
 	// Installed == shipped does NOT trigger.
@@ -762,7 +768,7 @@ func TestBootstrapStaleAlarmOff(t *testing.T) {
 	alarmOff = false
 	b.d.loadBootstrapAlarm()
 	a = b.answer(t, "leadsession", "")
-	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 52 {
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 50 || a.ShippedVersion != 52 {
 		t.Fatalf("stale prompt after reloading bootstrap_alarm=on = %+v, want stale 50 -> 52", a)
 	}
 }
@@ -791,7 +797,7 @@ func TestBootstrapStaleDismissalVersionScoped(t *testing.T) {
 	// and when shipped advances to v0053, stale modal reappears cleanly.
 	shipped = 53
 	a = b.answer(t, "leadsession", "")
-	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion != 50 || a.ShippedVersion != 53 {
+	if !a.Show || a.Kind != bootstrapKindStale || a.InstalledVersion == nil || *a.InstalledVersion != 50 || a.ShippedVersion != 53 {
 		t.Fatalf("after shipped upgrade to v0053, answer = %+v, want stale 50 -> 53", a)
 	}
 
@@ -812,5 +818,40 @@ func TestBootstrapStaleDismissalVersionScoped(t *testing.T) {
 		if reloaded.isDismissed(key) {
 			t.Fatal("stale dismissal must not mark missing-bootstrap dismissed")
 		}
+	}
+}
+
+func TestBootstrapStaleZeroIOUnderDevCheckout(t *testing.T) {
+	devRoot := t.TempDir()
+	tmplPath := filepath.Join(devRoot, "agents-plugin-wsflow", "skills", "lead-bootstrap", "AGENTS.template.md")
+	bpWriteFile(t, tmplPath, "# Template\n\n<!-- Template Version: v0052 -->\n")
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", devRoot)
+
+	b := startBootstrapFixture(t)
+	bpWriteFile(t, filepath.Join(b.top, "AGENTS.md"), "# Root\n\n<!-- Template Version: v0050 -->\n")
+
+	// First check populates both the AGENTS.md check cache and the dev-checkout shipped cache.
+	a := b.answer(t, "leadsession", "")
+	if !a.Show || a.Kind != bootstrapKindStale || a.ShippedVersion != 52 {
+		t.Fatalf("initial dev-checkout stale answer = %+v, want stale v0052", a)
+	}
+
+	// Remove AGENTS.template.md on disk; repeated non-fresh calls must perform 0 disk I/O
+	// and continue serving cached v0052 until ?fresh=1 or TTL expiry.
+	if err := os.Remove(tmplPath); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		a = b.answer(t, "leadsession", "")
+		if !a.Show || a.Kind != bootstrapKindStale || a.ShippedVersion != 52 {
+			t.Fatalf("cached dev-checkout call %d = %+v, want cached v0052 without reading deleted template", i, a)
+		}
+	}
+
+	// Write updated template and verify ?fresh=1 picks up v0054 cleanly.
+	bpWriteFile(t, tmplPath, "# Template\n\n<!-- Template Version: v0054 -->\n")
+	a = b.answer(t, "leadsession", "?fresh=1")
+	if !a.Show || a.Kind != bootstrapKindStale || a.ShippedVersion != 54 {
+		t.Fatalf("fresh dev-checkout call = %+v, want updated v0054", a)
 	}
 }

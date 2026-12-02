@@ -98,19 +98,39 @@ test('does nothing on a page that is not a hosted lead', async () => {
   assert.equal(h.ctx.bpState.card, null);
 });
 
-test('Later hides for this tab only and never calls the daemon to persist', async () => {
-  const h = setup({ answers: [SHOW_CMD] });
+test('Later hides missing prompts for this tab only and leaves stale visible', async () => {
+  const STALE_V52 = {
+    show: true, kind: 'stale', installed_version: 50, shipped_version: 52,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+  const h = setup({ answers: [SHOW_CMD, SHOW_CMD, STALE_V52] });
   h.ctx.bpCheck(false);
   await h.tick();
   h.ctx.bpState.card.find('bp-later').click();
   assert.equal(h.ctx.bpState.card, null);
-  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], '1');
-  const fetches = h.calls.fetch.length;
+  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], 'missing');
   h.ctx.bpCheck(false);
   await h.tick();
-  assert.equal(h.calls.fetch.length, fetches, 'a muted tab asks nothing');
+  assert.equal(h.ctx.bpState.card, null, 'missing mute suppresses later missing check');
   assert.equal(h.calls.fetch.filter((c) => c.method === 'POST').length, 0);
-  assert.equal(setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:leadsession': '1' } }).ctx.bpState.card, null);
+
+  // If the repo gets bootstrapped into a stale state in the same tab, the card surfaces.
+  h.ctx.bpCheck(false);
+  await h.tick();
+  assert.ok(h.ctx.bpState.card, 'missing mute does not hide a later stale prompt in the same tab');
+  assert.equal(h.ctx.bpState.card.attrs['data-kind'], 'stale');
+
+  // Legacy "1" value in sessionStorage behaves identically to "missing".
+  const legacyMissing = setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:leadsession': '1' } });
+  legacyMissing.ctx.bpCheck(false);
+  await legacyMissing.tick();
+  assert.equal(legacyMissing.ctx.bpState.card, null);
+
+  const legacyToStale = setup({ answers: [STALE_V52], stored: { 'wsBootstrapPrompt:leadsession': '1' } });
+  legacyToStale.ctx.bpCheck(false);
+  await legacyToStale.tick();
+  assert.ok(legacyToStale.ctx.bpState.card, 'legacy "1" mute does not block stale prompts');
+
   const other = setup({ answers: [SHOW_CMD], stored: { 'wsBootstrapPrompt:othersession': '1' } });
   other.ctx.bpCheck(false);
   await other.tick();
@@ -317,6 +337,16 @@ test('stale-version card displays versions, supports version-scoped Later and Di
     show: true, kind: 'stale', installed_version: 50, shipped_version: 53,
     mode: 'command', command: 'lead-bootstrap',
   };
+  const STALE_V0 = {
+    show: true, kind: 'stale', installed_version: 0, shipped_version: 52,
+    mode: 'command', command: 'lead-bootstrap',
+  };
+
+  // Renders v0000 properly when installed_version is 0.
+  const z = setup({ answers: [STALE_V0] });
+  z.ctx.bpCheck(false);
+  await z.tick();
+  assert.equal(z.ctx.bpState.card.find('bpb').textContent, 'js.bootstrap.stale.body:v0000:v0052');
 
   // Renders stale copy with installed/shipped version formatting and CTA sends /lead-bootstrap.
   const h = setup({ answers: [STALE_V52] });

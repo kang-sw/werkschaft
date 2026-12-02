@@ -27,10 +27,10 @@ func TestParseTemplateVersionTag(t *testing.T) {
 			wantOK:  true,
 		},
 		{
-			name:    "zero rejected",
+			name:    "zero accepted",
 			input:   "<!-- Template Version: v0000 -->",
 			wantVer: 0,
-			wantOK:  false,
+			wantOK:  true,
 		},
 		{
 			name:    "non-numeric rejected",
@@ -109,6 +109,9 @@ func TestLatestKnownTemplateVersionAndShipped(t *testing.T) {
 	}
 	if got := FormatVersion(52); got != "v0052" {
 		t.Fatalf("FormatVersion(52) = %q, want v0052", got)
+	}
+	if got := FormatVersion(0); got != "v0000" {
+		t.Fatalf("FormatVersion(0) = %q, want v0000", got)
 	}
 
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", filepath.Join("..", "..", ".."))
