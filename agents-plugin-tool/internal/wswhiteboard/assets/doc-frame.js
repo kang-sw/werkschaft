@@ -278,8 +278,22 @@
       if (focusedDiagram || !window.WsView) return;
       focusedDiagram = true;
       theme(e.data.theme);
-      window.WsView.focusDiagram(e.data.snapshot).then(function (ok) {
-        post({ wbDoc: ok ? "diagram-focused" : "diagram-close" });
+      var focusPromise;
+      try {
+        focusPromise = Promise.resolve(window.WsView.focusDiagram(e.data.snapshot));
+      } catch (err) {
+        focusPromise = Promise.reject(err);
+      }
+      focusPromise.then(function (ok) {
+        if (!ok) {
+          focusedDiagram = false;
+          post({ wbDoc: "diagram-close" });
+          return;
+        }
+        post({ wbDoc: "diagram-focused" });
+      }, function () {
+        focusedDiagram = false;
+        post({ wbDoc: "diagram-close" });
       });
     }
     else if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);

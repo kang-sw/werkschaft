@@ -145,6 +145,9 @@ async function overflow(page) {
             'fullscreen selects the second diagram rather than the whole document');
           assert.equal(await shell.locator('[data-cam="zoom"]').getAttribute('aria-label'), 'Exit fullscreen');
           const geometry = await viewportOverlay(page, modal, modalFrame);
+          await tab.waitForFunction(() => document.documentElement.hasAttribute('data-fdim'));
+          assert(parseFloat(await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fdim'))) < 0.2,
+            'shell dims native title strip while .wsv-fullscreen is open');
           const sourceSize = await sourceLocator.evaluate(el => ({ height: el.getBoundingClientRect().height, style: el.style.height }));
           const sourceWidth = await sourceLocator.evaluate(el => el.getBoundingClientRect().width);
           assert(geometry.width > sourceWidth + 50, hostKind + ' overlay escapes the narrow card/bubble');
@@ -200,6 +203,7 @@ async function overflow(page) {
           assert.deepEqual(await overflow(page), beforeOverflow, 'closing restores root/body overflow');
           await sourceSurvives();
           assert.equal(await page.locator('iframe.wsv-fullscreen-frame').count(), 0, 'closing releases the modal document');
+          await tab.waitForFunction(() => !document.documentElement.hasAttribute('data-fdim'));
           console.log('PASS', hostKind, exit, JSON.stringify(geometry));
         }
 

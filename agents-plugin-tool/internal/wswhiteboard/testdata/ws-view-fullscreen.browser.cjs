@@ -146,6 +146,13 @@ const base = process.argv[2];
     await page.mouse.move(viewportBox.x + viewportBox.width / 2 - 150, viewportBox.y + 90, { steps: 4 });
     await page.mouse.up();
     assert.notEqual(await world.getAttribute('style'), panBefore, 'zoomed live canvas pans by dragging');
+    assert.equal(await root.locator('[data-cam="reset"]').isVisible(), true, 'reset button is visible in focused fullscreen');
+    await root.locator('[data-cam="reset"]').click();
+    await focused.waitForFunction(() => {
+      const world = document.querySelector('.wsv-focused-diagram .wsv-cam-world');
+      const m = new DOMMatrixReadOnly(getComputedStyle(world).transform);
+      return Math.abs(m.a - 1) < 0.001 && !String(world.style.transform || '').includes('scale(');
+    });
     await root.locator('[data-cam="fit"]').click();
     await focused.locator('.wsv-focused-diagram').focus();
     await page.keyboard.press('Escape');
@@ -194,6 +201,31 @@ const base = process.argv[2];
     await closed();
     console.log('PASS rapid expansion guard, host Escape and reachable scrim close');
 
+    // Host-side diagram-cancel ignores mismatched requestId and cleanly closes on matching late-ack cancel.
+    await open(0);
+    const req = await page.evaluate(() => window.events.filter(ev => ev && ev.wbDoc === 'diagram-open').slice(-1)[0]);
+    assert(req && Number.isInteger(req.requestId), 'recorded diagram-open requestId');
+    await source.evaluate(id => parent.postMessage({
+      wbDoc: 'diagram-cancel',
+      docKey: document.querySelector('meta[name="wb-doc-key"]').content,
+      requestId: id + 999,
+    }, '*'), req.requestId);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await modal.count(), 1, 'mismatched diagram-cancel leaves active modal open');
+    await source.evaluate(id => parent.postMessage({
+      wbDoc: 'diagram-cancel',
+      docKey: document.querySelector('meta[name="wb-doc-key"]').content,
+      requestId: id,
+    }, '*'), req.requestId);
+    await modal.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.equal(await sourceLocator.evaluate(el => el.inert), false);
+    await source.waitForFunction(() => document.querySelectorAll('.wsv-canvas-shell').length > 0);
+    await open(0);
+    await page.locator('.wsv-fullscreen-close').click();
+    await closed();
+    console.log('PASS host-side diagram-cancel late-ack handling and clean reopen');
+
     // Exercise both directions through the existing validated frame-message path.
     await open(0);
     await source.evaluate(() => parent.postMessage({ wbDoc: 'view', kind: 'svg',
@@ -227,6 +259,26 @@ const base = process.argv[2];
     const legacy = await (await page.locator('iframe.doc-frame').elementHandle()).contentFrame();
     await legacy.locator('.wsv-tile').first().waitFor();
     await legacy.locator('[data-cam="zoom"]').first().click();
+    await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
+    const ackProcessed = legacy.evaluate(() => new Promise(resolve => {
+      window.addEventListener('message', function onAck(ev) {
+        if (ev.source === window.parent && ev.data && ev.data.wbDoc === 'diagram-ack') {
+          window.removeEventListener('message', onAck);
+          requestAnimationFrame(() => resolve());
+        }
+      });
+    }));
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe.doc-frame');
+      const openEv = window.events.filter(ev => ev && ev.wbDoc === 'diagram-open').slice(-1)[0];
+      if (!openEv) throw new Error('missing diagram-open from legacy frame');
+      frame.contentWindow.postMessage({
+        wbDoc: 'diagram-ack',
+        docKey: openEv.docKey,
+        requestId: openEv.requestId,
+      }, '*');
+    });
+    await ackProcessed;
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
     assert.equal(await modal.count(), 0);
     console.log('PASS Markdown lightbox regression and older-host local fallback');

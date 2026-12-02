@@ -7,6 +7,15 @@
   var activeViews = [];
 
   var VIEW_I18N = {
+    "js.wb.view.cam.exit_fullscreen": "Exit fullscreen",
+    "js.wb.view.cam.expand": "Expand",
+    "js.wb.view.cam.fit": "Fit",
+    "js.wb.view.cam.fit_title": "Fit diagram",
+    "js.wb.view.cam.fullscreen": "Fullscreen",
+    "js.wb.view.cam.reset": "Reset",
+    "js.wb.view.cam.reset_title": "Reset position",
+    "js.wb.view.cam.zoomin": "Zoom in",
+    "js.wb.view.cam.zoomout": "Zoom out",
     "js.wb.view.deep.prefix": "Details",
     "js.wb.view.depth.badge.collapsed": "🔒 Core locked",
     "js.wb.view.depth.badge.expanded": "🔒 Full detail",
@@ -1963,16 +1972,31 @@
 
       // The host opens a fresh live document for fullscreen; the local static
       // preview remains the fallback for standalone documents and older hosts.
+      function camButton(act, extraClass, text, title, ariaLabel) {
+        var btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = extraClass ? ("wsv-cam-btn " + extraClass) : "wsv-cam-btn";
+        btn.setAttribute("data-cam", act);
+        btn.textContent = text;
+        btn.title = title;
+        if (ariaLabel) btn.setAttribute("aria-label", ariaLabel);
+        return btn;
+      }
       var camBar = doc.createElement("div");
       camBar.className = "wsv-cam-bar";
-      camBar.innerHTML =
-        '<button type="button" class="wsv-cam-btn" data-cam="reset" hidden title="초기 위치로 복귀">초기 위치</button>' +
-        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="out" title="Zoom out" aria-label="Zoom out">−</button>' +
-        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="fit" title="Fit diagram">Fit</button>' +
-        '<button type="button" class="wsv-cam-btn wsv-focus-control" data-cam="in" title="Zoom in" aria-label="Zoom in">+</button>' +
-        '<button type="button" class="wsv-cam-btn" data-cam="zoom" title="Fullscreen" aria-label="Fullscreen">⤢ 확대</button>';
+      var resetTitle = viewT("js.wb.view.cam.reset_title");
+      var resetBtn = camButton("reset", "", viewT("js.wb.view.cam.reset"), resetTitle, resetTitle);
+      resetBtn.hidden = true;
+      var zoomOutLabel = viewT("js.wb.view.cam.zoomout");
+      var fitTitle = viewT("js.wb.view.cam.fit_title");
+      var zoomInLabel = viewT("js.wb.view.cam.zoomin");
+      var fullscreenTitle = viewT("js.wb.view.cam.fullscreen");
+      camBar.appendChild(resetBtn);
+      camBar.appendChild(camButton("out", "wsv-focus-control", "−", zoomOutLabel, zoomOutLabel));
+      camBar.appendChild(camButton("fit", "wsv-focus-control", viewT("js.wb.view.cam.fit"), fitTitle, fitTitle));
+      camBar.appendChild(camButton("in", "wsv-focus-control", "+", zoomInLabel, zoomInLabel));
+      camBar.appendChild(camButton("zoom", "", "⤢ " + viewT("js.wb.view.cam.expand"), fullscreenTitle, fullscreenTitle));
       main.appendChild(camBar);
-      var resetBtn = camBar.querySelector('[data-cam="reset"]');
 
       // Plane 0 Viewport & Transform World (always 100% crisp native scale, k = 1)
       var viewport = doc.createElement("div");
@@ -3126,7 +3150,7 @@
         activeBeatIdx = Number.isInteger(snapshot.activeBeatIndex) && spec.beats[snapshot.activeBeatIndex] ? snapshot.activeBeatIndex : (hasBeats ? 0 : -1);
         var expand = camBar.querySelector('[data-cam="zoom"]');
         expand.textContent = "⤡";
-        expand.title = "Exit fullscreen";
+        expand.title = viewT("js.wb.view.cam.exit_fullscreen");
         expand.setAttribute("aria-label", expand.title);
         camMode = "fit";
         refreshFocusState(false);
@@ -3220,6 +3244,8 @@
     var view = activeViews.find(function (v) { return v.diagrams.some(function (c) { return c.el === shell; }); });
     if (!view) return Promise.resolve(false);
     var controller = view.diagrams.find(function (c) { return c.el === shell; });
+    var origShellParent = shell.parentNode, origShellNext = shell.nextSibling;
+    var origViewParent = view.el.parentNode, origViewNext = view.el.nextSibling;
     // Moving DOM within this fresh document preserves its listeners and view
     // bindings. The original host iframe remains mounted and untouched.
     view.el.appendChild(shell);
@@ -3233,7 +3259,23 @@
       });
       view.sync();
     }
-    return view.ready.then(function () { return controller.focus(snapshot); }).then(function () { view.sync(); return true; });
+    return Promise.resolve(view.ready).then(function () {
+      return controller.focus(snapshot);
+    }).then(function () {
+      view.sync();
+      return true;
+    }).then(null, function () {
+      rootEl.classList.remove("wsv-focused");
+      view.el.classList.remove("wsv-focus-root");
+      shell.classList.remove("wsv-focused-diagram");
+      if (origShellParent && origShellParent.insertBefore) {
+        origShellParent.insertBefore(shell, (origShellNext && origShellNext.parentNode === origShellParent) ? origShellNext : null);
+      }
+      if (origViewParent && origViewParent.insertBefore) {
+        origViewParent.insertBefore(view.el, (origViewNext && origViewNext.parentNode === origViewParent) ? origViewNext : null);
+      }
+      return false;
+    });
   }
 
   new MutationObserver(function (muts) {

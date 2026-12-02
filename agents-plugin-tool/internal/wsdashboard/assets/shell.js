@@ -355,16 +355,31 @@
     return href;
   }
 
-  // alpha reads a computed CSS colour's alpha: 1 for rgb(), the fourth
-  // component for rgba() or rgb(... / a), 0 for anything else (transparent,
-  // none).
+  // alpha reads a computed CSS colour's alpha: 1 when opaque, the fourth /
+  // slash-separated alpha component when present (including CSS Color 4
+  // color(srgb ... / 0.88) from color-mix()), and 0 for anything else
+  // (transparent, none).
   function alpha(c) {
-    var m = /^rgba?\(([^)]*)\)$/.exec(String(c || "").trim());
-    if (!m) return 0;
-    var parts = m[1].split(/[\s,/]+/).filter(Boolean);
-    if (parts.length < 4) return 1;
-    var a = parts[3], v = a.charAt(a.length - 1) === "%" ? parseFloat(a) / 100 : parseFloat(a);
-    return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+    var s = String(c || "").trim();
+    var m = /^rgba?\(([^)]*)\)$/.exec(s);
+    if (m) {
+      var parts = m[1].split(/[\s,/]+/).filter(Boolean);
+      if (parts.length < 4) return 1;
+      var a = parts[3], v = a.charAt(a.length - 1) === "%" ? parseFloat(a) / 100 : parseFloat(a);
+      return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+    }
+    var fn = /^(color|oklab|oklch|lab|lch)\(([^)]*)\)$/i.exec(s);
+    if (!fn) return 0;
+    var slash = fn[2].split("/");
+    if (slash.length > 2) return 0;
+    var chans = slash[0].trim().split(/\s+/).filter(Boolean);
+    var minChans = fn[1].toLowerCase() === "color" ? 4 : 3;
+    if (chans.length < minChans) return 0;
+    if (slash.length < 2) return 1;
+    var ca = slash[1].trim();
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/i.test(ca)) return 0;
+    var cv = ca.charAt(ca.length - 1) === "%" ? parseFloat(ca) / 100 : parseFloat(ca);
+    return isFinite(cv) ? Math.max(0, Math.min(1, cv)) : 0;
   }
 
   // memo(name, maxEntries, maxSize) is a named in-memory LRU on this
