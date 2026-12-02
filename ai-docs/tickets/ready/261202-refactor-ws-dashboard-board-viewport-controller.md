@@ -537,3 +537,55 @@ because the browser wrapper replaces HOME.
 Resume after the lead's retry authorization: repair the Go string, complete
 Phase 1 remote acceptance and allocated review, record its Result, then execute
 Phases 2 and 3 and close only after their contracts pass.
+
+### Resumed retry checkpoint (194541cdd) - 2026-12-02
+
+This supersedes the pending baseline-exception and Go parse-defect status
+above. The lead explicitly resumed the worker: the exact session-reentry
+Node title may be skipped, along with pre-existing Go tests
+`TestBoardTopicsClientHiddenAndRecovery`, `TestEntryRowsClientRecovery`,
+`TestPanelRowsClientRecovery` and
+`TestDocFrameDesktopModifiedClickGoesToHost`. Neither targeted remote run
+included these excluded tests. The Go string was repaired in `2003f7fa1`;
+the Overview extraction fixture now supplies `window` and passes.
+
+Incomplete Phase 1 corrections are committed in
+`194541cdd7ab729f1f91b6bfa788bc6650765828`: bounded boot preparation before
+history, measured boot heights, unchanged-RO fast path, no-op document restore,
+hidden zero-height suspension and source-backed browser fixture repairs.
+The previous broad Node matrix predates these corrections. Current affected
+Node evidence is 88/88, lifecycle/coordinate/boundary 64/64, cache 4/4.
+New boot-height, unchanged-RO and no-op restore regressions failed first.
+
+Resumed remote run 2, `exec_gondola-neglector-spoiled`, exited 1 after
+8m6.6s; its full 79,861-byte output was read by the implementer. Generation
+and gofmt succeeded. Sixteen targeted Go tests passed in 3.508s, including
+ten new lifecycle/coordinate contracts and cold/warm one-flush checks.
+Chromium boundary tests passed 28/28 at both required sizes.
+`TestSwapForcedLayoutsBrowser` passed: A/B/A counts 5/5/5, limit 6.
+Required reset teardown followed by native scroll zero was preserved.
+
+The resumed audit stopped for non-convergence: Reveal's wheel-input root
+failed a second time. No further fixes or runs followed. Browser failures:
+
+- `testdata/board-reveal.browser.cjs:100`: timeout waiting for
+  `userScroll > 0 && bcol.scrollTop > 0`.
+- `board-snap-deck-feel.browser.cjs:278,405,474`: selected neighbor topic
+  3 instead of 4; post-smooth correction false; Overview topic 5 instead of 6.
+  Three of six cases passed, including the tail/runway/reversal case.
+- `board-scroll-stability.browser.cjs:263`: inner navigation expected
+  outer top 0, actual 47204 at both sizes. Four of six cases passed; these
+  two production cases passed resumed run 1, so this regression remains open.
+- `session-swap.browser.cjs:496`: first hidden reveal never reaches
+  free/READY. The new 1/280/1000 A/B/A, origin, gap, own-anchor restore and
+  superseded-swap matrix was not reached; the older A/B/A resource logs
+  do not establish that acceptance.
+
+Retry the six browser selectors from Phase 1 using the existing
+`parallel-run`/sync/freeze rules after diagnosing these failures. No
+screenshots were captured. No independent review, phase Result or closure
+is claimed; Phases 2 and 3 remain untouched. The clean retained branch was
+confirmed at `194541cdd`. Runtime files remain below 40,960 bytes and LF;
+free-canvas and scroll still need Phase 3's no-growth audit. A transient
+ws read-command holder-start timeout was bypassed with the Git Bash read
+tool; it is outside this ticket's implementation scope.
