@@ -275,3 +275,25 @@ func TestSettingsStringsAreCompleteWithoutFallback(t *testing.T) {
 		t.Fatalf("missing localized context notice was not reported: %v", err)
 	}
 }
+
+func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
+	if got := len(Languages()); got != 11 {
+		t.Fatalf("locale count = %d, want 11", got)
+	}
+	for _, lang := range Languages() {
+		for _, key := range []string{"wb.agents.related", "wb.agents.active", "wb.agents.none", "wb.agents.history", "wb.agents.show_history", "wb.agents.live"} {
+			value, ok := Table(lang.Code)[key]
+			if !ok || strings.TrimSpace(value) == "" {
+				t.Errorf("%s: missing translation for %s", lang.Code, key)
+			}
+			if lang.Code != Default && value == Table(Default)[key] {
+				t.Errorf("%s: untranslated label %s", lang.Code, key)
+			}
+			if key == "wb.agents.show_history" {
+				if strings.Count(value, "{0}") != 1 || strings.Contains(T(lang.Code, key, 3), "{0}") {
+					t.Errorf("%s: history count placeholder invalid: %q", lang.Code, value)
+				}
+			}
+		}
+	}
+}
