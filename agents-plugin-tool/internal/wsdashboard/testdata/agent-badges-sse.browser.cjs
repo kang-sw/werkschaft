@@ -7,6 +7,16 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     for (const theme of ['light', 'dark']) {
       const context = await browser.newContext({ colorScheme: theme, reducedMotion: 'reduce', viewport: { width: 1600, height: 900 } });
       context.setDefaultTimeout(12000);
+      await context.addInitScript(() => {
+        const Native = window.WebSocket;
+        window.__badgeStreamMessages = [];
+        window.WebSocket = class extends Native {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener('message', event => window.__badgeStreamMessages.push(event.data));
+          }
+        };
+      });
       const page = await context.newPage();
       const waitForLiveSSEState = async expected => {
         const updatePill = frame.locator('.wb-oq-top .oq-updates');
@@ -29,33 +39,43 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const topic = frame.locator('.topic[data-topic="work"]');
       await topic.waitFor();
       await frame.waitForFunction(() => document.querySelector('.topic[data-topic="work"] .tsub .rtext')?.textContent?.includes('agent state: running'));
-      assert.equal(await frame.locator('.wb-agent').count(), 0);
-      assert.equal(await topic.locator('a[href="/s/boardsession"]').count(), 0);
+      assert.equal(await frame.locator('.wbag .wb-agent').count(), 1);
+      assert.equal(await topic.locator('.wbag a[href="/s/boardsession"]').count(), 1);
       const documentIdentity = await frame.evaluate(() => {
         window.__badgeDocument = 'same-document';
         return document.documentElement.dataset.rid;
       });
       assert.equal(documentIdentity, 'livesession');
+      // Wait for a server event: the initial HTML can arrive before subscription.
+      await frame.waitForFunction(() => window.__badgeStreamMessages.length > 0);
       const idleRes = await page.request.get(process.argv[3] + '/?value=idle');
       assert.equal(idleRes.status(), 204);
       await waitForLiveSSEState('idle');
+      assert.equal(await frame.locator('.wbag .bd').innerText(), '1/1');
+      assert.equal(await frame.locator('.wb-agent-strip').count(), 0);
+      assert.equal(await frame.locator('.wb-agent-state').innerText(), 'idle');
       assert.equal(await frame.evaluate(() => window.__badgeDocument), 'same-document');
-      assert.equal(await frame.locator('.wb-agent').count(), 0);
-      assert.equal(await topic.locator('a[href="/s/boardsession"]').count(), 0);
+      assert.equal(await frame.locator('.wbag .wb-agent').count(), 1);
+      assert.equal(await topic.locator('.wbag a[href="/s/boardsession"]').count(), 1);
       const closedRes = await page.request.get(process.argv[3] + '/?value=closed');
       assert.equal(closedRes.status(), 204);
       await waitForLiveSSEState('closed');
+      assert.equal(await frame.locator('.wbag .bd').innerText(), '0/1');
+      assert.equal(await frame.locator('.wb-agent-strip').count(), 0);
       assert.equal(await frame.evaluate(() => window.__badgeDocument), 'same-document');
-      assert.equal(await frame.locator('.wb-agent').count(), 0);
-      assert.equal(await topic.locator('a[href="/s/boardsession"]').count(), 0);
+      assert.equal(await frame.locator('.wbag .wb-agent').count(), 1);
+      assert.equal(await topic.locator('.wbag a[href="/s/boardsession"]').count(), 1);
       await page.reload();
       await page.waitForFunction(() => document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement?.dataset.rid === 'livesession');
       const reloadedFrame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
       await reloadedFrame.locator('.topic[data-topic="work"]').waitFor();
       await reloadedFrame.waitForFunction(() => document.querySelector('.topic[data-topic="work"] .tsub .rtext')?.textContent?.includes('agent state: closed'));
-      assert.equal(await reloadedFrame.locator('.wb-agent').count(), 0);
-      assert.equal(await reloadedFrame.locator('.topic[data-topic="work"] a[href="/s/boardsession"]').count(), 0);
-      console.log(theme + ': live SSE same-document topic updates and reload omit agent badges PASS');
+      assert.equal(await reloadedFrame.locator('.wbag .wb-agent').count(), 1);
+      assert.equal(await reloadedFrame.locator('.wbag a[href="/s/boardsession"]').count(), 1);
+      await reloadedFrame.locator('.wbag .dbtn').click();
+      await reloadedFrame.locator('.wbag .wb-agent').click();
+      await page.waitForURL('**/s/boardsession');
+      console.log(theme + ': same-document SSE counts and navigation PASS');
       await context.close();
     }
   } finally { await browser.close(); }

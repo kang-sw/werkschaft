@@ -421,3 +421,15 @@ details.sx > summary > .stext { flex: 1; min-width: 0; }
 .cmprev .lbl { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; color: var(--wb-primary); }
 .cmprev .lbl .i { width: 11px; height: 11px; }
 
+
+/* Related agents share the dependency popover; the strip never grows a row. */
+.wbag .dbtn { width: auto; gap: 3px; }
+.wbag .bd { position: static; font-variant-numeric: tabular-nums; }
+.wbag .bd.muted { color: var(--wb-muted-fg); background: transparent; }
+.wbag .dbtn.warn, .wbag [data-agent-status="failed"] .st { color: var(--wb-warn); }
+.wbag-history summary { cursor: pointer; padding: 5px 6px; color: var(--wb-muted-fg); font-size: 11.5px; }
+.wb-agent-strip { display: flex; flex-wrap: nowrap; gap: 8px; height: 26px; align-items: center; overflow: hidden; white-space: nowrap; padding: 0 12px; background: var(--wb-wash); }
+.wb-agent-strip a { flex: none; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; color: var(--wb-primary); font-size: 11.5px; text-decoration: none; }
+.wb-agent-strip a[data-agent-status="failed"] { color: var(--wb-warn); }
+
+.tbar .wbag-lead { min-width: min(100%, 128px); }
