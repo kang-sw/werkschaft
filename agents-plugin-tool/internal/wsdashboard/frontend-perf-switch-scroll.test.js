@@ -261,16 +261,8 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
     extractVar(anchorSrc, 'virtualStore'),
     extractVar(anchorSrc, 'virtualStats'),
     extractVar(anchorSrc, 'VIRTUAL_ASK_SEL'),
-    extractFunc(anchorSrc, 'virtualIsItemExempt'),
-    extractFunc(anchorSrc, 'virtualHasActiveEdit'),
-    extractFunc(anchorSrc, 'virtualHasHeldFrame'),
-    extractFunc(anchorSrc, 'virtualDescribeNode'),
-    extractFunc(anchorSrc, 'virtualCaptureOpen'),
-    extractFunc(anchorSrc, 'virtualHasAskItem'),
-    extractFunc(anchorSrc, 'virtualCaptureForCollapse'),
-    extractFunc(anchorSrc, 'virtualHoldHeight'),
-    extractFunc(anchorSrc, 'virtualCollapse'),
-    extractFunc(anchorSrc, 'virtualBatchCollapse'),
+    ...['IsItemExempt', 'HasActiveEdit', 'HasHeldFrame', 'DescribeNode', 'CaptureOpen', 'HasAskItem',
+      'CaptureForCollapse', 'HoldHeight', 'Collapse', 'BatchCollapse'].map(n => extractFunc(anchorSrc, 'virtual' + n)),
   ].join('\n');
   vm.createContext(ctx);
   vm.runInContext(snippet, ctx);
