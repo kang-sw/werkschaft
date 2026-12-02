@@ -17,7 +17,8 @@ function fixture(t: test.TestContext) {
       devicePixelRatio: 2, performance: {now:clock.now}, requestAnimationFrame:clock.request,
       cancelAnimationFrame:clock.cancel, setTimeout:clock.timeout, clearTimeout:clock.clear,
     };
-    documentElement={ classList:{ contains:() => open } };
+    resizing=false;
+    documentElement={ hasAttribute: () => this.resizing, classList:{ contains:() => open } };
   }
   class Element extends EventTarget {
     ownerDocument=doc; parentElement: Element | null=null; clientHeight=400; scrollTop=0; scrollHeight=400;
@@ -69,6 +70,7 @@ function fixture(t: test.TestContext) {
     hide(v: boolean) { doc.hidden=v; doc.dispatchEvent(new Event("visibilitychange")); },
     idle(v: boolean) { idle=v; handle.wake(); },
     intersect(v: boolean) { intersection?.([{target:bay,isIntersecting:v}]); },
+    resizing(v: boolean) { doc.resizing=v; mutation?.(); },
     drawer(v: boolean) { wide.matches=false; open=v; mutation?.(); },
     context(v: boolean) { gl.setLost(v); canvas.dispatchEvent(new Event(v ? "webglcontextlost" : "webglcontextrestored",{cancelable:true})); },
   };
@@ -285,4 +287,16 @@ test("view changed during async creation is applied to the completed scene", asy
   assert.deepEqual(initial,["grand-rim"]);
   assert.deepEqual(views,["facade"]);
   assert.equal(f.handle.debugState().view,"facade");
+});
+
+test("controller defers changing GPU targets until resize drag ends", async t => {
+  const f=fixture(t); await flush();
+  let h=280;
+  f.bay.getBoundingClientRect=() => ({width:240,height:h,top:0,bottom:h,left:0});
+  const before=f.gl.created.filter(r => r.kind === "target").length;
+  f.resizing(true);
+  h=300; f.handle.wake(); h=320; f.handle.wake();
+  assert.equal(f.gl.created.filter(r => r.kind === "target").length,before);
+  f.resizing(false);
+  assert.ok(f.gl.created.filter(r => r.kind === "target").length > before);
 });

@@ -69,6 +69,7 @@ export function mount(opts: Options, initial: Initial): Handle {
     if (!pane.width || !pane.height || !viewport.height || pane.bottom <= viewport.top || pane.top >= viewport.top + list.clientHeight) return false;
     visible = true;
     const pr = pixelRatio(win.devicePixelRatio || 1, engine.quality);
+    if (doc.documentElement.hasAttribute?.("data-companion-resizing")) return false;
     const changed = width !== pane.width || height !== pane.height || pr !== engine.size.pr;
     width = pane.width; height = pane.height;
     if (changed) {
@@ -198,9 +199,10 @@ export function mount(opts: Options, initial: Initial): Handle {
   let drawerOpen = doc.documentElement.classList.contains("rail-open");
   const railClass = new MutationObserver(() => {
     const open = doc.documentElement.classList.contains("rail-open");
+    if (!doc.documentElement.hasAttribute?.("data-companion-resizing")) refresh();
     if (open !== drawerOpen) { drawerOpen = open; refresh(); }
   });
-  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
+  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "data-companion-resizing"] });
   doc.addEventListener("visibilitychange", () => refresh(true), listeners);
   wide.addEventListener("change", () => refresh(), listeners);
   motion.addEventListener("change", () => { stop(); refresh(true); }, listeners);

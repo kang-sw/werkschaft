@@ -575,7 +575,8 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
   const C = companion();
   // The helper closes over its own window, so load it with a storage-backed window.
-  const context = vm.createContext({window: {WsCompanion: C, localStorage: storage}});
+  let raf;
+  const context = vm.createContext({requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; }, window: {WsCompanion: C, localStorage: storage}});
   for (const name of ["stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, `assets/dashboard-companion-${name}.js`), "utf8"), context);
   }
@@ -586,6 +587,8 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const event = (id, x, y) => ({pointerId: id, clientX: x, clientY: y, button: 0, preventDefault() {}});
   listeners.pointerdown(event(7, 100, 100));
   listeners.pointermove(event(7, 300, 100));
+  assert.equal(size, 220, "moves wait for rAF");
+  raf();
   assert.equal(size, 360);
   assert.equal(data.size, 0);
   assert.deepEqual(captures, [7]);
@@ -603,7 +606,21 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   listeners.pointermove(event(8, -1000, 100));
   listeners.pointerup(event(8, -1000, 100));
   assert.equal(data.get("ws.companion.vrmHeight"), "152");
-  control.reset();
+  listeners.pointerdown(event(9, 100, 100));
+  listeners.pointermove(event(9, 900, 100));
+  listeners.pointercancel(event(9, 900, 100));
+  assert.equal(size, 152);
+  assert.equal(data.get("ws.companion.vrmHeight"), "152");
+  listeners.pointerdown(event(10, 100, 100));
+  listeners.pointermove(event(10, 180, 100)); raf();
+  listeners.keydown({key: "Escape"});
+  assert.equal(size, 152, "Escape reverts an applied live resize");
+  assert.equal(data.get("ws.companion.vrmHeight"), "152");
+  listeners.keydown({key: "End", preventDefault() {}});
+  assert.equal(size, 360);
+  listeners.keydown({key: "Home", preventDefault() {}});
+  assert.equal(size, 152);
+  listeners.dblclick();
   assert.equal(data.size, 0);
   assert.equal(size, 220);
   assert.ok(changes >= 4);
