@@ -215,7 +215,14 @@
       "registered_at": "2026-11-15T09:31:58Z"
     },
     "261115-feat-ws-daemon-release-auto-update": {
-      "registered_at": "2026-11-15T01:40:22Z"
+      "registered_at": "2026-11-15T01:40:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-02T06:35:39Z"
+      }
     },
     "261115-feat-ws-dashboard-conversation-rendering-consolidation": {
       "registered_at": "2026-11-14T22:47:31Z"
