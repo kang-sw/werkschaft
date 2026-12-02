@@ -1166,32 +1166,27 @@ test('optional playbook descriptions fall back safely and render text literally'
   }
 });
 
-test('click dismissal survives same-role graph replacement until pointer leaves', async () => {
-  const {card} = await mountEditor({editable: false, descriptions: {'ticket-impl': 'Description'}});
+test('click dismissal survives boundary events through empty graph until physical pointer departure', async () => {
+  const {card, win} = await mountEditor({editable: false, descriptions: {'ticket-impl': 'Description'}});
   const original = card.querySelector('[data-node="ticket-impl"]');
   const tip = card.querySelector('.playbook-tip');
   original.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, false);
   original.click();
-  assert.equal(tip.hidden, true);
   const replacement = card.querySelector('[data-node="ticket-impl"]');
-  assert.notEqual(replacement, original, 'selection replaced graph DOM');
-  for (const type of ['pointerover', 'mouseover', 'pointerover']) {
-    replacement.dispatchEvent({type, bubbles: true});
-    assert.equal(tip.hidden, true, 'replacement under stationary pointer remains dismissed');
+  assert.notEqual(replacement, original);
+  const body = card.querySelector('.body');
+  body.dispatchEvent({type: 'mouseleave'});
+  for (const target of [body, replacement]) for (const type of ['pointerover', 'mouseover']) {
+    target.dispatchEvent({type, bubbles: true});
+    assert.equal(tip.hidden, true, 'redraw boundary events must not clear dismissal');
   }
-  card.querySelector('.body').dispatchEvent({type: 'pointerover', bubbles: true});
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 0, clientY: 0});
   replacement.dispatchEvent({type: 'pointerover', bubbles: true});
-  assert.equal(tip.hidden, false, 'blank then re-entry restores help');
-  replacement.click();
-  const next = card.querySelector('[data-node="ticket-impl"]');
-  next.dispatchEvent({type: 'pointerover', bubbles: true});
-  assert.equal(tip.hidden, true);
-  card.querySelector('[data-node="implement"]').dispatchEvent({type: 'mouseover', bubbles: true});
-  next.dispatchEvent({type: 'mouseover', bubbles: true});
-  assert.equal(tip.hidden, false, 'different node then re-entry restores help');
-  next.click();
-  card.querySelector('.body').dispatchEvent({type: 'mouseleave'});
-  card.querySelector('[data-node="ticket-impl"]').dispatchEvent({type: 'pointerover', bubbles: true});
-  assert.equal(tip.hidden, false, 'leaving editor then returning restores help');
+  assert.equal(tip.hidden, true, 'unchanged pointer coordinates preserve dismissal');
+  win.dispatchEvent({type: 'pointermove', target: body, clientX: 10, clientY: 10});
+  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false, 'physical departure then re-entry restores help');
+  win.dispatchEvent({type: 'pagehide'});
+  assert.equal(win.listeners.pointermove.length, 0, 'global movement listener is disposed');
 });

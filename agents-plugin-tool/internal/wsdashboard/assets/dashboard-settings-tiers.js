@@ -77,19 +77,29 @@
     roleTip.setAttribute("role", "tooltip");
     roleTip.hidden = true;
     card.append(head, body, dock, toastBox, roleTip);
-    let tipAnchor = null, dismissedRole = "";
+    let tipAnchor = null, dismissedRole = "", dismissedX = 0, dismissedY = 0;
     function dismissRoleTip(e) {
       const role = e.target.closest(".node.kind-role");
-      if (role) dismissedRole = role.dataset.node;
+      if (role) {
+        dismissedRole = role.dataset.node;
+        dismissedX = e.clientX || 0;
+        dismissedY = e.clientY || 0;
+      }
       hideRoleTip();
+    }
+    function moveRolePointer(e) {
+      if (!dismissedRole || (e.clientX === dismissedX && e.clientY === dismissedY)) return;
+      const role = e.target.closest && e.target.closest(".node.kind-role");
+      if (role && role.dataset.node === dismissedRole) return;
+      dismissedRole = "";
+      if (body.contains(e.target)) showRoleTip(e.target);
     }
     function hideRoleTip() { roleTip.hidden = true; tipAnchor = null; }
     function showRoleTip(target) {
       const anchor = target.closest(".node.kind-role");
-      // Selection rebuilds the graph beneath a stationary pointer. Keep the
-      // dismissal by role name until pointer entry identifies another target.
+      // A graph rebuild emits boundary events through the empty body before
+      // entering the replacement node. Only physical movement clears dismissal.
       const name = anchor ? anchor.dataset.node : "";
-      if (name !== dismissedRole) dismissedRole = "";
       if (name && name === dismissedRole) { hideRoleTip(); return; }
       const node = anchor && S.view && M.findNode(S.view, anchor.dataset.node);
       const description = G.roleDescription(node);
@@ -656,12 +666,13 @@
       if (!S.drag) setHover(focusTarget(e.target));
       showRoleTip(e.target);
     });
-    body.addEventListener("mouseleave", function () { dismissedRole = ""; setHover(null); });
+    body.addEventListener("mouseleave", function () { setHover(null); });
     body.addEventListener("pointerover", function (e) { showRoleTip(e.target); });
     card.addEventListener("pointerdown", dismissRoleTip, true);
     card.addEventListener("click", dismissRoleTip, true);
     window.addEventListener("scroll", hideRoleTip, true);
     window.addEventListener("resize", hideRoleTip);
+    window.addEventListener("pointermove", moveRolePointer);
     body.addEventListener("focusin", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
     });
@@ -698,6 +709,7 @@
       hideRoleTip();
       window.removeEventListener("scroll", hideRoleTip, true);
       window.removeEventListener("resize", hideRoleTip);
+      window.removeEventListener("pointermove", moveRolePointer);
       floating.close();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();
