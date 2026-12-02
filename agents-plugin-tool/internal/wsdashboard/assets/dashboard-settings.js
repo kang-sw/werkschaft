@@ -841,16 +841,9 @@ var wsSettingsChoiceLabels = {
   var transferLoading = false;
   var transferDraftSelector = "input, textarea, select, .tg, .settings-choice";
   var transferDraftInputs = new WeakSet();
-  function markTransferDraft(event) {
-    if (event.target && event.target.matches && event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
-  }
-  content.addEventListener("input", markTransferDraft);
-  content.addEventListener("change", markTransferDraft);
-  function hasUnsavedDrafts() {
-    return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
-      Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
-      !!(extension.operations && extension.operations(selection).length);
-  }
+  content.addEventListener("input", function (event) {
+    if (event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
+  });
   async function refreshAfterTransfer() {
     var cards = Array.from(content.querySelectorAll("[data-tier-routing]"));
     var graphConflicts = await Promise.all(cards.map(function (card) {
@@ -915,6 +908,14 @@ var wsSettingsChoiceLabels = {
     control.addEventListener("click", function () { openTransfer(control.dataset.settingsTransfer, undefined, control); });
   });
 
+  content.addEventListener("change", function (event) {
+    if (event.target && event.target.matches && event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
+  });
+  function hasUnsavedDrafts() {
+    return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
+      Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
+      !!(extension.operations && extension.operations(selection).length);
+  }
   var companionRefreshing = true, companionPending = false;
   async function syncCompanion() {
     if (companionRefreshing) { companionPending = true; return; }
