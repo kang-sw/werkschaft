@@ -39,6 +39,22 @@ the resolved paths plus any paths its refusal names.
 - A behavior change with no test change is a review finding; tests are the
   behavioral contract.
 - Claim "pass" only after reading the full output of the command you ran.
+- Pre-edit contract audit: before changing a shared function, method, field,
+  or exported contract (rename; changed signature, type, or semantics; deleted
+  guard or invariant; retired helper), map every repo-wide caller, alias or
+  re-export, and non-call reader (truthiness and existence checks included); a
+  missed reader ships as a regression the diff never shows. When that check
+  spans more than one or two known files, delegate it before editing to a
+  bounded read-only `explore:small` exploration naming the symbol and paths
+  <!-- ws:hosted-only:start -->
+  (when current discovery advertises the tool:
+  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
+  authority: "read-only")`; on a capability miss use the configured explore route)
+  <!-- ws:hosted-only:end -->
+  instead of guessing or spending implementation context; do a
+  trivial single-file local edit yourself. When a test harness lacks a sibling
+  or stub, fix the harness, never add a defensive runtime check to production
+  code.
 - Linked approved visual reference → capture the result and compare it side by
   side before closing the phase: fix a mismatch or list it under
   `unresolved:`, and report `compared <capture> vs <reference>: match|mismatch`

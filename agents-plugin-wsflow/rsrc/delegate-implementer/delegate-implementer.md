@@ -46,6 +46,22 @@ Implementation Conventions whose `paths` cover your target files, and any
 relevant manual in the `# Manuals` index, so local editing requirements reach
 the implementation.
 
+Before changing a shared function, method, field, or exported contract (rename;
+changed signature, type, or semantics; deleted guard or invariant; retired
+helper), map every repo-wide caller, alias or re-export, and non-call reader
+(truthiness and existence checks included); a missed reader ships as a
+regression the diff never shows. When that check spans more than one or two
+known files and you can spawn, delegate it before editing to a bounded read-only
+`explore:small` exploration
+<!-- ws:hosted-only:start -->
+(when current discovery advertises the tool:
+`{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
+authority: "read-only")`; on a capability miss use the configured explore route)
+<!-- ws:hosted-only:end -->
+; otherwise report the open scope instead of guessing. Do a trivial single-file
+local edit yourself. When a test harness lacks a sibling or stub, fix the
+harness, never add a defensive runtime check to production code.
+
 Change only what the assignment requires, and follow the style and conventions of
 the files you edit rather than importing your own. Resolve any warning your change
 introduces; a pre-existing warning in a file you did not touch is out of scope.
