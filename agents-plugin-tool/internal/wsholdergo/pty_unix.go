@@ -41,7 +41,7 @@ func startPTY(ctx context.Context, spec SpawnSpec) (Process, error) {
 	}
 	var fd int
 	var dupErr error
-	err = raw.Control(func(handle uintptr) { fd, dupErr = unix.Dup(int(handle)) })
+	err = raw.Control(func(handle uintptr) { fd, dupErr = unix.FcntlInt(handle, unix.F_DUPFD_CLOEXEC, 0) })
 	if err == nil {
 		err = dupErr
 	}
@@ -49,7 +49,6 @@ func startPTY(ctx context.Context, spec SpawnSpec) (Process, error) {
 		master.Close()
 		return nil, err
 	}
-	unix.CloseOnExec(fd)
 	in := os.NewFile(uintptr(fd), "pty-input")
 	cmd := exec.Command(exe, spec.Argv[1:]...)
 	cmd.Args = append([]string(nil), spec.Argv...)
