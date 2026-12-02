@@ -88,135 +88,13 @@
   // read all rows without intervening writes. Surplus stays inert and never
   // binds or mounts frames. Exact whole-row windows and unknown-height waits
   // remain unchanged; 32 tiny rows cost one layout, not 32 layouts.
-  var sliceEpoch = 0, sliceRaf = 0, sliceTimer = 0, sliceResetTimer = 0, sliceParseUsed = false, activeSnap = null;
-  var hydrateQueue = [], progressQueue = [], sliceWatches = new Set(), retryTimers = new Set(), lastTopicHeights = new Map();
-  function isSlicePaused() {
-    var root = document.documentElement;
-    return !!(document.hidden || (root && root.hasAttribute && root.hasAttribute('data-animation-paused')));
-  }
-  function watchHandle(w) { if (w) sliceWatches.add(w); return w; }
-  function dropWatch(w) { if (!w) return null; sliceWatches.delete(w); if (kit.unwatch) kit.unwatch(w); return null; }
-  function clearSliceTimers() {
-    if (sliceRaf && window.cancelAnimationFrame) window.cancelAnimationFrame(sliceRaf);
-    if (sliceTimer) window.clearTimeout(sliceTimer);
-    if (sliceResetTimer) window.clearTimeout(sliceResetTimer);
-    retryTimers.forEach(function (id) { window.clearTimeout(id); });
-    retryTimers.clear();
-    sliceRaf = 0; sliceTimer = 0; sliceResetTimer = 0;
-  }
-  function topicNode(h) { return (h && h.closest && h.closest('section.topic')) || h; }
-  function rememberTopicHeight(h) {
-    var topic = topicNode(h), name = topic && topic.getAttribute && topic.getAttribute('data-topic');
-    if (name && h._wbHistoryHeight > 0) lastTopicHeights.set(name, h._wbHistoryHeight);
-  }
-  function topicVisible(h, snap) {
-    if (h._wbRevealNear) return true;
-    var topic = topicNode(h);
-    if (snap && snap.visible) return !!snap.visible(topic);
-    var s = kit.seen && kit.seen(topic);
-    if (s) return !!s.visible;
-    return true;
-  }
-  function kickSlices() {
-    if (isSlicePaused()) return;
-    if (sliceRaf || sliceTimer) return;
-    if (!hydrateQueue.length && !progressQueue.length) return;
-    var epoch = sliceEpoch;
-    function scheduleTimer() {
-      sliceRaf = 0;
-      if (epoch !== sliceEpoch || isSlicePaused()) return;
-      if (typeof window.setTimeout === 'function') {
-        sliceTimer = window.setTimeout(function () { sliceTimer = 0; runSlice(epoch); }, 0);
-      } else {
-        runSlice(epoch);
-      }
-    }
-    if (typeof window.requestAnimationFrame === 'function') sliceRaf = window.requestAnimationFrame(scheduleTimer);
-    else scheduleTimer();
-  }
-  function resetSliceFlagLater(epoch) {
-    if (sliceResetTimer || !sliceParseUsed) return;
-    if (typeof window.setTimeout === 'function') {
-      sliceResetTimer = window.setTimeout(function () {
-        sliceResetTimer = 0;
-        if (epoch === sliceEpoch && !hydrateQueue.length) sliceParseUsed = false;
-      }, 0);
-    } else {
-      sliceParseUsed = false;
-    }
-  }
-  function runSlice(epoch) {
-    if (epoch !== sliceEpoch || isSlicePaused()) return;
-    sliceParseUsed = false;
-    while (hydrateQueue.length) {
-      var job = hydrateQueue.shift();
-      if (job.epoch !== sliceEpoch || !job.valid()) { job.resolve(0); continue; }
-      sliceParseUsed = true;
-      try { job.resolve(job.run()); } catch (e) { job.reject(e); }
-      if (hydrateQueue.length || progressQueue.length) kickSlices();
-      else resetSliceFlagLater(epoch);
-      return;
-    }
-    if (progressQueue.length) {
-      var batch = progressQueue.splice(0, progressQueue.length).filter(function (item) {
-        return item.epoch === sliceEpoch && item.h.isConnected !== false && !item.op.done && !item.op.busy;
-      });
-      if (batch.length) progressBatch(batch);
-    }
-    if (hydrateQueue.length || progressQueue.length) kickSlices();
-  }
-  function queueProgress(items) {
-    items.forEach(function (item) {
-      if (progressQueue.some(function (q) { return q.op === item.op; })) return;
-      progressQueue.push({ epoch: sliceEpoch, h: item.h, op: item.op });
-    });
-    if (progressQueue.length) kickSlices();
-  }
-  function inProgressQueue(h) {
-    return progressQueue.some(function (q) { return q.h === h && q.epoch === sliceEpoch; });
-  }
-  function resetHistory() {
-    sliceEpoch++;
-    clearSliceTimers();
-    sliceParseUsed = false;
-    activeSnap = null;
-    hydrateQueue.splice(0, hydrateQueue.length).forEach(function (job) {
-      try { job.resolve(0); } catch (e) {}
-    });
-    progressQueue.length = 0;
-    Array.from(sliceWatches).forEach(function (w) { if (kit.unwatch) kit.unwatch(w); });
-    sliceWatches.clear();
-    lastTopicHeights.clear();
-    fetching.clear();
-    namesInFlight.clear();
-    nameBatch = null;
-    unfilled.clear();
-    targets.clear();
-    resumeHistories.clear();
-    resumeFrame = false;
-  }
-  if (document.addEventListener) {
-    document.addEventListener('visibilitychange', function () {
-      if (!isSlicePaused()) kickSlices();
-    });
-  }
-  if (typeof MutationObserver === 'function' && document.documentElement) {
-    new MutationObserver(function () {
-      if (!isSlicePaused()) kickSlices();
-    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-animation-paused'] });
-  }
-  if (window.addEventListener) {
-    window.addEventListener('pagehide', resetHistory);
-  }
   var initialOps = null, resumeHistories = new Set(), resumeFrame = false;
   function resume(h) {
     resumeHistories.add(h);
     if (resumeFrame) return;
     resumeFrame = true;
-    var epoch = sliceEpoch;
     window.requestAnimationFrame(function () {
       resumeFrame = false;
-      if (epoch !== sliceEpoch) { resumeHistories.clear(); return; }
       var histories = Array.from(resumeHistories).filter(function (h) { return h.isConnected !== false; });
       resumeHistories.clear();
       initialOps = [];
@@ -232,27 +110,12 @@
     if (initialOps) { initialOps.push({ h: h, op: op }); return; }
     progressBatch([{ h: h, op: op }]);
   }
-  function progressBatch(items, inheritedSnap) {
-    items = items.filter(function (item) { return !item.op.busy && !item.op.done && item.h.isConnected !== false; });
-    if (!items.length) return;
-    var snap = inheritedSnap;
-    if (!snap && kit.snapshot && items.some(function (item) { return !item.op.loaded; })) snap = kit.snapshot();
-    var offscreen = [];
-    items = items.filter(function (item) {
-      if (item.op.loaded || topicVisible(item.h, snap)) return true;
-      offscreen.push(item);
-      return false;
-    });
-    offscreen.forEach(function (item) {
-      item.h._wbHistoryPending = item.h._wbHistoryPending.filter(function (p) { return p !== item.op; });
-      if (item.h._wbHistoryFilling) { item.h._wbHistoryFilling = false; fillLater(item.h); }
-    });
-    if (!items.length) return;
+  function progressBatch(items) {
+    items = items.filter(function (item) { return !item.op.busy && !item.op.done; });
     items.forEach(function (item) {
       item.op.busy = true; item.kept = kit.keep(item.h);
       item.touched = new Set(); item.changed = false;
     });
-    var deferredRounds = [];
     try {
       var active = items.slice();
       while (active.length) {
@@ -261,12 +124,12 @@
           if (pending) rows.push(pending);
           while (rows.length < 32 && op.height < WINDOW_PX) {
             var row = take(op.gap, op.direction);
-            if (!row) { if (op.gap && !lazy(op.gap)) item.touched.add(op.gap); break; }
+            if (!row) break;
             rows.push(row); item.touched.add(op.gap);
           }
           item.pending = pending;
         });
-        // One read phase for revealed batch items.
+        // One read phase for the entire board, including all 27 topics.
         active.forEach(function (item) { item.heights = item.rows.map(readyHeight); });
         active = active.filter(function (item) {
           var op = item.op, used = 0, waiting = false;
@@ -278,25 +141,20 @@
             op.height += height;
           }
           // Undo speculative admission in reverse take order.
-          var held = op.gap && payload(op.gap), hasMore = !!(held && held.children.length);
+          var held = op.gap && payload(op.gap);
           for (var i = item.rows.length - 1; i >= used; i--) {
             if (op.direction === 'up') held.appendChild(item.rows[i]);
             else held.insertBefore(item.rows[i], held.children[0] || null);
           }
           if (waiting) return false;
-          if (op.height < WINDOW_PX && item.rows.length && (used < item.rows.length || hasMore)) {
-            if (!op.loaded) { deferredRounds.push(item); return false; }
-            return true;
-          }
+          if (op.height < WINDOW_PX && item.rows.length) return true;
           if (op.height < WINDOW_PX && op.fallback) {
-            op.gap = op.fallback; op.fallback = null; op.direction = 'up';
-            if (!op.loaded) { deferredRounds.push(item); return false; }
-            return true;
+            op.gap = op.fallback; op.fallback = null; op.direction = 'up'; return true;
           }
           op.done = true;
           item.h._wbHistoryPending = item.h._wbHistoryPending.filter(function (p) { return p !== op; });
           if (!op.loaded) {
-            if (op.height >= WINDOW_PX || !item.h.querySelector('.history-gap')) item.h._wbHistoryFilling = false;
+            if (op.height >= WINDOW_PX) item.h._wbHistoryFilling = false;
             else if (item.h._wbHistoryFilling) resume(item.h);
           }
           return false;
@@ -304,22 +162,9 @@
       }
     } finally {
       items.forEach(function (item) { item.touched.forEach(refresh); });
-      items.forEach(function (item) {
-        if (item.op.done && item.h._wbHistoryReserved) {
-          var live = item.h.querySelector('.history-live');
-          if (live) live.style.minHeight = '';
-          item.h._wbHistoryReserved = false;
-        }
-      });
       items.forEach(function (item) { if (item.changed) admitted(item.h); item.op.busy = false; });
       items.forEach(function (item) { item.kept.apply(); });
       items.forEach(function (item) { if (item.changed && item.op.pin) item.op.pin.apply(); });
-      items.forEach(function (item) {
-        if (item.op.done && !item.op.loaded && !item.h._wbHistoryFilling && item.h._wbFillWatch && !item.h.querySelector('.history-gap[data-lazy]')) {
-          item.h._wbFillWatch = dropWatch(item.h._wbFillWatch);
-        }
-      });
-      if (deferredRounds.length) queueProgress(deferredRounds);
     }
   }
   function load(h, gap, direction, fallback, pinned) {
@@ -453,48 +298,19 @@
   function hydrateSections(sections) {
     sections = sections.filter(function (s) { return s && lazyIn(s); });
     if (!sections.length) return Promise.resolve(0);
-    var epoch = sliceEpoch, nameOf = function (s) { return s.getAttribute('data-topic') || ''; };
+    var nameOf = function (s) { return s.getAttribute('data-topic') || ''; };
     var req = fetchNames(sections.map(nameOf)), marked = [];
-    sections.forEach(function (s) {
-      if (req.missing.has(nameOf(s))) marked = marked.concat(loadingParts(s));
-      var h = s.querySelector && s.querySelector('.wb-history');
-      var live = h && h.querySelector('.history-live');
-      var reserved = h && (h._wbHistoryHeight || lastTopicHeights.get(nameOf(s)));
-      if (live && reserved > 0 && !h._wbHistoryReserved) {
-        live.style.minHeight = reserved + 'px';
-        h._wbHistoryReserved = true;
-      }
-    });
+    sections.forEach(function (s) { if (req.missing.has(nameOf(s))) marked = marked.concat(loadingParts(s)); });
     marked.forEach(function (n) { n.setAttribute('data-loading', '1'); });
-    function clearLoading(force) {
-      marked.forEach(function (n) { n.removeAttribute('data-loading'); });
-      var resetList = [], kept = new Map();
-      sections.forEach(function (s) {
-        var h = s.querySelector && s.querySelector('.wb-history');
-        if (!h || !h._wbHistoryReserved || h.isConnected === false) return;
-        if (!force && ((h._wbHistoryPending && h._wbHistoryPending.length) || h._wbHistoryFilling)) return;
-        resetList.push(h);
-        var scroller = kit.keep(h, { capture: false }).scroller;
-        if (!kept.has(scroller)) kept.set(scroller, kit.keep(h));
-      });
-      resetList.forEach(function (h) {
-        var live = h.querySelector('.history-live');
-        if (live) live.style.minHeight = '';
-        h._wbHistoryReserved = false;
-      });
-      kept.forEach(function (k) { k.apply(); });
-    }
+    function done() { marked.forEach(function (n) { n.removeAttribute('data-loading'); }); }
     return req.promise.then(function (topics) {
-      if (epoch !== sliceEpoch) { clearLoading(true); return 0; }
-      return Promise.all(sections.map(function (s) {
-        if (s.isConnected === false || epoch !== sliceEpoch) return 0;
+      done();
+      return sections.reduce(function (sum, s) {
+        if (s.isConnected === false) return sum;
         var name = nameOf(s);
-        return hydrateWith(s, topics.filter(function (t) { return t && t.name === name; }));
-      })).then(function (counts) {
-        clearLoading(false);
-        return counts.reduce(function (a, b) { return a + b; }, 0);
-      }, function (e) { clearLoading(true); throw e; });
-    }, function (e) { clearLoading(true); throw e; });
+        return sum + hydrateWith(s, topics.filter(function (t) { return t && t.name === name; }));
+      }, 0);
+    }, function (e) { done(); throw e; });
   }
   function named(list, attr, name) { return Array.from(list).filter(function (n) { return n.getAttribute(attr) === name; }); }
   function fillRoots(roots, full) {
@@ -532,78 +348,34 @@
     return filled;
   }
   function fillTopic(section, full) { return fillRoots([section], full); }
-  function collectTargets(root, name, getDetachedRoots) {
-    var scope = root || document;
-    var skip = function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); };
-    var sections = named(scope.querySelectorAll('section.topic[data-topic]'), 'data-topic', name).filter(skip);
-    if (scope.matches && scope.matches('section.topic') && scope.getAttribute('data-topic') === name && skip(scope)) sections.unshift(scope);
-    var deferred = named(scope.querySelectorAll('template[data-history-topic][data-lazy]'), 'data-history-topic', name);
-    var detached = getDetachedRoots && getDetachedRoots(name);
-    return { sections: sections, deferred: deferred, getDetachedRoots: getDetachedRoots, hasDetached: !!(detached && detached.some(lazyIn)) };
-  }
-  function liveTargets(targets, name) {
-    var sections = targets.sections.filter(function (s) { return s.isConnected !== false && lazyIn(s); });
-    var deferred = targets.deferred.filter(function (slot) { return slot.isConnected !== false && lazy(slot); });
-    var detached = targets.getDetachedRoots && targets.getDetachedRoots(name);
-    var needDetached = !!(detached && detached.some(lazyIn));
-    if (!sections.length && !deferred.length && !needDetached) return null;
-    return { sections: sections, deferred: deferred, detached: needDetached ? detached : null };
-  }
-  function applyTopicTemplate(t, targets, epoch) {
-    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string' || epoch !== sliceEpoch) return 0;
-    var live = liveTargets(targets, t.name);
-    if (!live) return 0;
-    var parsed = document.createElement('template');
-    parsed.innerHTML = t.html;
-    var full = parsed.content.querySelector('section.topic');
-    if (!full) return 0;
-    var filled = 0, detached = live.detached;
-    live.deferred.forEach(function (slot) {
-      slot.content.appendChild(document.importNode(full, true));
-      slot.removeAttribute('data-lazy');
-      filled++;
-    });
-    if (live.deferred.length) removeDeferredHosts(live.deferred);
-    live.sections.forEach(function (section, i) {
-      var source = i < live.sections.length - 1 || (detached && detached.length) ? full.cloneNode(true) : full;
-      var n = fillTopic(section, source);
-      if (!n) return;
-      histories(section).forEach(admitted);
-      filled += n;
-    });
-    if (detached) filled += fillRoots(detached, full);
-    return filled;
-  }
-  function hydrateOneTopic(root, t, getDetachedRoots) {
-    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return Promise.resolve(0);
-    var epoch = sliceEpoch, targets = collectTargets(root, t.name, getDetachedRoots);
-    if (!targets.sections.length && !targets.deferred.length && !targets.hasDetached) return Promise.resolve(0);
-    var valid = function () { return epoch === sliceEpoch && !!liveTargets(targets, t.name); };
-    if (!sliceParseUsed && !hydrateQueue.length && !isSlicePaused()) {
-      sliceParseUsed = true;
-      var count = applyTopicTemplate(t, targets, epoch);
-      resetSliceFlagLater(sliceEpoch);
-      return Promise.resolve(count);
-    }
-    return new Promise(function (resolve, reject) {
-      hydrateQueue.push({
-        epoch: epoch,
-        valid: valid,
-        run: function () { return applyTopicTemplate(t, targets, epoch); },
-        resolve: resolve,
-        reject: reject
-      });
-      kickSlices();
-    });
-  }
   function hydrateWith(root, topics, getDetachedRoots) {
-    var list = (topics || []).filter(function (t) { return t && typeof t.name === 'string' && typeof t.html === 'string'; });
-    if (!list.length) return Promise.resolve(0);
-    return Promise.all(list.map(function (t) {
-      return hydrateOneTopic(root, t, getDetachedRoots);
-    })).then(function (counts) {
-      return counts.reduce(function (a, b) { return a + b; }, 0);
+    var filled = 0;
+    topics.forEach(function (t) {
+      if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return;
+      var parsed = document.createElement('template');
+      parsed.innerHTML = t.html;
+      var full = parsed.content.querySelector('section.topic');
+      if (!full) return;
+      var sections = named(root.querySelectorAll('section.topic[data-topic]'), 'data-topic', t.name);
+      if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === t.name) sections.unshift(root);
+      sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
+      var detached = getDetachedRoots && getDetachedRoots(t.name);
+      var deferred = named(root.querySelectorAll('template[data-history-topic][data-lazy]'), 'data-history-topic', t.name);
+      deferred.forEach(function (slot) {
+        slot.content.appendChild(document.importNode(full, true));
+        slot.removeAttribute('data-lazy');
+        filled++;
+      });
+      sections.forEach(function (section, i) {
+        var source = i < sections.length - 1 || (detached && detached.length) ? full.cloneNode(true) : full;
+        var n = fillTopic(section, source);
+        if (!n) return;
+        histories(section).forEach(admitted);
+        filled += n;
+      });
+      if (detached && detached.some(lazyIn)) filled += fillRoots(detached, full);
     });
+    return filled;
   }
   function hydrateTopic(section) { return hydrateSections([section]); }
   // targets holds the lazy loadTarget misses in flight by id, one per root
@@ -620,21 +392,20 @@
     return Promise.all(list.map(function (t) { return t.promise; })).then(function (r) { return r.some(Boolean) || null; });
   }
   function hydrateTarget(root, id) {
-    var epoch = sliceEpoch;
     return fetchTopics('target=' + encodeURIComponent(id)).then(function (topics) {
-      return epoch !== sliceEpoch || root.isConnected === false ? 0 : hydrateWith(root, topics);
+      return root.isConnected === false ? 0 : hydrateWith(root, topics);
     });
   }
   // hydrateAll fills every lazy topic under root in one fetch (the command
   // palette's complete entry search).
   function hydrateAll(root, getDetachedRoots) {
     root = root || document;
-    var epoch = sliceEpoch, names = new Set();
+    var names = new Set();
     Array.from(root.querySelectorAll('section.topic[data-topic]')).forEach(function (t) { if (lazyIn(t)) names.add(t.getAttribute('data-topic')); });
     Array.from(root.querySelectorAll('template[data-history-topic][data-lazy]')).forEach(function (t) { names.add(t.getAttribute('data-history-topic')); });
     if (!names.size) return Promise.resolve(0);
     return fetchNames(Array.from(names)).promise.then(function (topics) {
-      return epoch !== sliceEpoch ? 0 : hydrateWith(root, topics, getDetachedRoots);
+      return hydrateWith(root, topics, getDetachedRoots);
     });
   }
   // hydrateDetached fetches lazy history for detached topic roots (such as
@@ -644,10 +415,10 @@
   // reply through live hydrateWith admission (panel state, control binding,
   // frame mounting); otherwise it fills matching detached roots via fillRoots.
   function hydrateDetached(getRoots, names) {
-    var epoch = sliceEpoch, list = Array.from(new Set((names || []).filter(Boolean)));
+    var list = Array.from(new Set((names || []).filter(Boolean)));
     if (!list.length) return Promise.resolve(0);
     return fetchNames(list).promise.then(function (topics) {
-      return epoch !== sliceEpoch ? 0 : hydrateWith(document, topics, getRoots);
+      return hydrateWith(document, topics, getRoots);
     });
   }
   // A lazy board's deterministic file-image stamp changes even when its
@@ -733,15 +504,13 @@
   // rows the reader had loaded survive a second swap before the fill.
   var unfilled = new Map();
   function rehydrate(root, saved) {
-    var scope = root || document, epoch = sliceEpoch;
+    var scope = root || document;
     unfilled.set(saved.key, saved);
     fetchNames([saved.key]).promise.then(function (topics) {
       if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key);
-      if (epoch !== sliceEpoch || scope.isConnected === false) return;
+      if (scope.isConnected === false) return;
       // The first restore already ran this snapshot's pending loads.
-      Promise.resolve(hydrateWith(scope, topics)).then(function (filled) {
-        if (filled && epoch === sliceEpoch && scope.isConnected !== false) restore(scope, [Object.assign({}, saved, { pending: [] })]);
-      });
+      if (hydrateWith(scope, topics)) restore(scope, [Object.assign({}, saved, { pending: [] })]);
     });
   }
   function carried(record, h) {
