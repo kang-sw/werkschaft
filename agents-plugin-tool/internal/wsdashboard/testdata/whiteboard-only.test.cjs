@@ -137,7 +137,7 @@ function populate(box) {
   box.appendChild(r1);
   box.appendChild(r2);
   box.appendChild(new El("div", { class: "turn-plain-host", "data-entry": "e6" }, [plain, turnline]));
-  box.appendChild(new El("div", { class: "msg user", "data-entry": "next-user" }));
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "next-update" }));
   return { tool, plain, turnline, r1, r2 };
 }
 
@@ -325,7 +325,7 @@ test("plain folded turns cluster through their in-place host and keep their repl
   const p1 = plainTurn(1), p2 = plainTurn(2);
   box.appendChild(p1.reply); box.appendChild(p1.host);
   box.appendChild(p2.reply); box.appendChild(p2.host);
-  box.appendChild(new El("div", { class: "msg user", "data-entry": "next-user" }));
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "next-update" }));
   ctx.api.wbFoldSync();
   assert.equal(headers(box).length, 1, "the hidden replies between the hosts do not break the run");
   assert.equal(state(p1.host), "clustered");
@@ -768,12 +768,10 @@ test("plain sole reply at tail stays visible with a hidden summary and uncluster
 
   box.appendChild(new El("div", { class: "msg user", "data-entry": "next" }));
   ctx.api.wbFoldSync();
-  assert.equal(isFolded(p.reply), true);
-  assert.equal(p.sum.hidden, false);
-  assert.equal(isFolded(p.host.querySelector(".turnline")), true);
-  assert.equal(clones(p.sum).length, 1);
-  assert.equal(state(p.host), "clustered");
-  assert.equal(headers(box).length, 1);
+  assert.equal(isFolded(p.reply), false);
+  assert.equal(p.sum.hidden, true);
+  assert.equal(clones(p.sum).length, 0);
+  assert.equal(headers(box).length, 0);
 });
 
 test("silent live background tools and absorbed wake mail preserve the previous final reply", () => {
@@ -908,12 +906,12 @@ test("atomic split reply-batch is exempt and then folds as one node", () => {
 });
 
 for (const cls of ["msg user", "user-batch", "wbupdate", "msg fromlead", "reply-batch", "permwait", "boundary", "fail", "peermail", "cardref", "cmdrun", "uiline", "mailline"]) {
-  test("visible stream row " + cls + " breaks the tail exemption", () => {
+  test("visible stream row " + cls + " updates reply visibility", () => {
     const { ctx, box } = load({ stored: "on" });
     const p = appendPlain(box);
     box.appendChild(new El("div", { class: cls, "data-entry": "breaker" }));
     ctx.api.wbFoldSync();
-    assert.equal(isFolded(p.reply), true);
+    assert.equal(isFolded(p.reply), cls !== "msg user");
   });
 }
 
@@ -938,8 +936,8 @@ test("history prepend preserves the tail and warm session boot rebinds folding a
   assert.equal(h.observer.targets[1].target, convlive);
   nextBox.appendChild(new El("div", { class: "msg user", "data-entry": "next" }));
   ctx.api.wbFoldSync();
-  assert.equal(isFolded(next.reply), true);
-  assert.equal(clones(next.sum).length, 1);
+  assert.equal(isFolded(next.reply), false);
+  assert.equal(clones(next.sum).length, 0);
 });
 
 test("observer fallback recognizes live results, coalesces work, and anchors folding", () => {
@@ -1030,7 +1028,7 @@ test("own closing reasoning host preserves the tail; another turn's reasoning ho
 test("replacing an earlier source retains later clones in reply order", () => {
   const { ctx, box } = load({ stored: "on" });
   const { turn, first } = tailTool(box);
-  box.appendChild(new El("div", { class: "msg user", "data-entry": "next" }));
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "next" }));
   ctx.api.wbFoldSync();
   const kept = clones(turn)[1];
   const replacement = reply("first", "corrected intermediate");
@@ -1039,4 +1037,48 @@ test("replacing an earlier source retains later clones in reply order", () => {
   assert.deepEqual(clones(turn).map((n) => n.getAttribute("data-wb-clone-entry")), ["first", "final"]);
   assert.equal(clones(turn)[1], kept);
   assert.equal(clones(turn)[0].children[0].attrs.text, "corrected intermediate");
+});
+
+
+test("user prose and answer chips preserve completed replies across notices and live updates", () => {
+  const { ctx, box, convlive, probes } = load({ stored: "on" });
+  const first = tailTool(box);
+  ctx.api.wbFoldSync();
+  for (const cls of ["wbupdate", "sysline", "exec-notice"]) {
+    box.appendChild(new El("div", { class: cls, "data-entry": cls }));
+  }
+  const notice = reply("notice", "background completion");
+  notice.setAttribute("class", "msg fromlead exec-notice");
+  box.appendChild(notice);
+  box.appendChild(summary("notice-turn", "notice", false));
+  const answer = box.appendChild(new El("div", { class: "msg user", "data-entry": "answer" }, [new El("wb:answers")]));
+  const second = appendPlain(box, 2);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "prose" }));
+  const stream = convlive.appendChild(new El("div", { class: "msg fromlead streaming" }));
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(first.first), true);
+  assert.equal(isFolded(first.final), false);
+  assert.equal(isFolded(notice), true);
+  assert.equal(isFolded(second.reply), false);
+  assert.equal(isFolded(stream), false);
+  assert.equal(clones(first.turn).length, 1);
+  probes.n = 0;
+  const before = writes.n;
+  ctx.api.wbFoldSync();
+  assert.equal(writes.n, before);
+  assert.ok(probes.n <= 3, "anchors add no style probes");
+  stream.remove();
+  const tail = appendPlain(box, 3);
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(tail.reply), false);
+  assert.equal(isFolded(first.final), false);
+  const older = plainTurn(9);
+  box.insertBefore(older.reply, box.children[0]);
+  box.insertBefore(older.host, box.children[1]);
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(older.reply), true);
+  answer.remove();
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(first.final), true);
+  assert.equal(isFolded(second.reply), false);
 });
