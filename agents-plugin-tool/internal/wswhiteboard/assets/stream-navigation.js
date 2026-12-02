@@ -9,6 +9,7 @@
       var fragment = deferred.content.cloneNode(true), topic = fragment.querySelector('.topic');
       deferred.parentElement.insertBefore(fragment, deferred);
       if (beforeGeometry) beforeGeometry(topic);
+      removeDeferredHost(deferred);
       deferred.remove(); init(topic); admitted(topic);
       return materialize(root, id, beforeGeometry);
     }
@@ -215,6 +216,8 @@
   function fill(h) {
     var live = h.querySelector('.history-live');
     if (!live || h._wbHistoryPending.length) return;
+    if (!h.querySelector('.history-gap')) { h._wbHistoryFilling = false; return; }
+    if (!topicVisible(h, activeSnap)) { h._wbHistoryFilling = false; fillLater(h); return; }
     var acc = 0, kids = Array.from(live.children);
     for (var i = kids.length - 1; i >= 0; i--) {
       var n = kids[i];
@@ -238,25 +241,100 @@
     }
     h._wbHistoryFilling = false;
   }
+  function deferredHost(slot) {
+    if (slot._wbDeferredHost && slot._wbDeferredHost.isConnected !== false) return slot._wbDeferredHost;
+    var name = slot.getAttribute('data-history-topic') || '';
+    var details = slot.closest && slot.closest('details:not([open])');
+    if (details && details.parentElement) { slot._wbDeferredHost = details; slot._wbDeferredOwned = false; return details; }
+    var prev = slot.previousElementSibling;
+    if (prev && prev.getAttribute && prev.getAttribute('data-history-placeholder') === name) {
+      slot._wbDeferredHost = prev; slot._wbDeferredOwned = true; return prev;
+    }
+    if (!slot.parentElement) return null;
+    var host = document.createElement('div');
+    host.className = 'wb-topic-placeholder';
+    host.setAttribute('data-history-placeholder', name);
+    var reserved = lastTopicHeights.get(name) || (+(slot.getAttribute('data-height') || 0)) || 0;
+    if (reserved > 0) host.style.minHeight = reserved + 'px';
+    var spin = document.createElement('span');
+    spin.className = 'spin';
+    spin.setAttribute('aria-hidden', 'true');
+    host.appendChild(spin);
+    slot.parentElement.insertBefore(host, slot);
+    slot._wbDeferredHost = host;
+    slot._wbDeferredOwned = true;
+    return host;
+  }
+  function watchDeferred(root) {
+    Array.from((root || document).querySelectorAll('.wb-topic-placeholder')).forEach(function (ph) {
+      var next = ph.nextElementSibling, name = ph.getAttribute('data-history-placeholder');
+      if (!next || !next.matches('template[data-history-topic][data-lazy]') || next.getAttribute('data-history-topic') !== name) ph.remove();
+    });
+    Array.from((root || document).querySelectorAll('template[data-history-topic][data-lazy]')).forEach(function (slot) {
+      if (slot._wbDeferredDone || slot._wbDeferredWatch) return;
+      var host = deferredHost(slot);
+      if (!host) return;
+      slot._wbDeferredWatch = watchHandle(kit.watch(host, { margin: '800px', onChange: function (r) {
+        if (!r.visible || !slot._wbDeferredWatch) return;
+        if (slot._wbDeferredDone || slot.isConnected === false || !lazy(slot)) {
+          slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
+          return;
+        }
+        slot._wbDeferredDone = true;
+        slot._wbDeferredWatch = dropWatch(slot._wbDeferredWatch);
+        var epoch = sliceEpoch, name = slot.getAttribute('data-history-topic') || '';
+        if (slot._wbDeferredOwned) host.setAttribute('data-loading', '1');
+        fetchNames([name]).promise.then(function (topics) {
+          if (epoch !== sliceEpoch || slot.isConnected === false) return 0;
+          if (!lazy(slot)) {
+            if (slot._wbDeferredOwned) removeDeferredHost(slot);
+            else host.removeAttribute('data-loading');
+            return 0;
+          }
+          return hydrateWith(slot.parentElement || document, topics.filter(function (t) { return t && t.name === name; }));
+        }).then(function () {
+          if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
+        }, function () {
+          if (slot._wbDeferredOwned) host.removeAttribute('data-loading');
+        });
+      } }));
+    });
+  }
   // fillLater fetches the history of h's topic when the topic comes within
-  // 800px of the view, then lets fill() take the rest of its window, so a
-  // topic shows the rows an eager page would while a page far from the
-  // view fetches nothing.
+  // 800px of the view (or reveals/reaches deferred placeholders), then lets
+  // fill() take the rest of its window.
   function fillLater(h) {
     if (h._wbFillWatch) return;
-    var topic = h.closest('section.topic') || h;
-    h._wbFillWatch = kit.watch(topic, { margin: '800px', onChange: function (r) {
-      if (!r.visible || !h._wbFillWatch) return;
-      kit.unwatch(h._wbFillWatch);
-      hydrateTopic(topic).then(function () {
-        h._wbFillWatch = null;
-        // Another path may have fetched the topic first; fill once no gap
-        // is still lazy.
-        if (h.isConnected === false || h._wbHistoryPending.length || h.querySelector('.history-gap[data-lazy]')) return;
-        h._wbHistoryFilling = true;
-        fill(h);
-      });
-    } });
+    var topic = topicNode(h);
+    h._wbFillWatch = watchHandle(kit.watch(topic, { margin: '800px', onChange: function (r) {
+      h._wbRevealNear = !!r.visible;
+      if (!r.visible || !h._wbFillWatch || h._wbHydrating) return;
+      if (h.isConnected === false) { h._wbFillWatch = dropWatch(h._wbFillWatch); return; }
+      if (h.querySelector('.history-gap[data-lazy]')) {
+        h._wbHydrating = true;
+        var epoch = sliceEpoch;
+        hydrateTopic(topic).then(function () {
+          h._wbHydrating = false;
+          if (epoch !== sliceEpoch || h.isConnected === false) {
+            h._wbFillWatch = dropWatch(h._wbFillWatch);
+            return;
+          }
+          // Another path may have fetched the topic first; fill once no gap
+          // is still lazy.
+          if (h._wbHistoryPending.length || h.querySelector('.history-gap[data-lazy]')) return;
+          h._wbHistoryFilling = true;
+          fill(h);
+          if (!h._wbHistoryFilling && !h._wbHistoryPending.length) h._wbFillWatch = dropWatch(h._wbFillWatch);
+        }, function () {
+          h._wbHydrating = false;
+        });
+        return;
+      }
+      if (h._wbHistoryPending.length) return;
+      h._wbHistoryFilling = true;
+      fill(h);
+      if (!h._wbHistoryFilling && !h._wbHistoryPending.length) h._wbFillWatch = dropWatch(h._wbFillWatch);
+    } }));
   }
   function init(root) {
     if (window.wbAgo) window.wbAgo(root || document);
@@ -284,13 +362,17 @@
       if (!kept.has(scroller)) kept.set(scroller, kit.keep(h));
     });
     if (panelState) fresh.forEach(function (h) { h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore); });
-    fresh.forEach(function (h) { h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height); });
+    fresh.forEach(function (h) { h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height); rememberTopicHeight(h); });
     // Fill inside the shared capture: each fill's own keep() joins it, so
     // N histories cost one capture per scroller, not one per history.
-    initialOps = [];
-    fresh.forEach(function (h) { h._wbHistoryFilling = true; fill(h); });
+    var initSnap = kit.snapshot ? kit.snapshot() : null;
+    initialOps = []; activeSnap = initSnap;
+    try {
+      fresh.forEach(function (h) { h._wbHistoryFilling = true; fill(h); });
+    } finally { activeSnap = null; }
     var pending = initialOps; initialOps = null;
-    progressBatch(pending);
+    progressBatch(pending, initSnap);
+    watchDeferred(root);
     kept.forEach(function (k) { k.apply(); });
     fresh.forEach(function (h) {
       h.addEventListener('focusin', function (e) {
@@ -322,6 +404,7 @@
         var observer = new ResizeObserver(function () {
           if (h.isConnected === false) { observer.disconnect(); return; }
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
+          if (inProgressQueue(h) && !h._wbHistoryPending.some(function (p) { return !!p.row; })) return;
           resume(h);
         });
         observer.observe(h.querySelector('.history-live'));
