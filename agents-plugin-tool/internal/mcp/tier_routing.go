@@ -18,11 +18,15 @@ func packagedTierRoles(root fs.FS) ([]wsconfig.TierRole, error) {
 	if err != nil {
 		return nil, err
 	}
+	return tierRolesFromDeclarations(declared), nil
+}
+
+func tierRolesFromDeclarations(declared []wsrsrc.PlaybookTierRole) []wsconfig.TierRole {
 	roles := make([]wsconfig.TierRole, 0, len(declared))
 	for _, d := range declared {
 		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size)})
 	}
-	return roles, nil
+	return roles
 }
 
 // PackagedTierRoles is the daemon runner's Options.TierRoles: the role nodes

@@ -1,4 +1,5 @@
 ---
+description: Implement and verify the earliest unfinished ticket phase.
 kind: render
 delegates: true
 role: worker

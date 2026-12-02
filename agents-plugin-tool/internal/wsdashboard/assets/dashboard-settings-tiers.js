@@ -73,7 +73,39 @@
     head.append(titleLine, el("p", "kdesc", ctx.description), scopeBar, toolBar);
     const body = el("div", "body"), dock = el("div", "dock"), toastBox = el("div", "toast");
     toastBox.setAttribute("role", "status");
-    card.append(head, body, dock, toastBox);
+    const roleTip = el("div", "playbook-tip");
+    roleTip.setAttribute("role", "tooltip");
+    roleTip.hidden = true;
+    card.append(head, body, dock, toastBox, roleTip);
+    let tipAnchor = null, dismissedRole = "";
+    function dismissRoleTip(e) {
+      const role = e.target.closest(".node.kind-role");
+      if (role) dismissedRole = role.dataset.node;
+      hideRoleTip();
+    }
+    function hideRoleTip() { roleTip.hidden = true; tipAnchor = null; }
+    function showRoleTip(target) {
+      const anchor = target.closest(".node.kind-role");
+      // Selection rebuilds the graph beneath a stationary pointer. Keep the
+      // dismissal by role name until pointer entry identifies another target.
+      const name = anchor ? anchor.dataset.node : "";
+      if (name !== dismissedRole) dismissedRole = "";
+      if (name && name === dismissedRole) { hideRoleTip(); return; }
+      const node = anchor && S.view && M.findNode(S.view, anchor.dataset.node);
+      const description = G.roleDescription(node);
+      if (S.drag || target.closest("[data-port]") || !description) { hideRoleTip(); return; }
+      if (tipAnchor === anchor) return;
+      const heading = el("div", "playbook-tip-head");
+      heading.append(el("b", "mono", node.name));
+      if (node.size) heading.append(el("span", "sz", M.sh(node.size)));
+      roleTip.replaceChildren(heading, el("p", "playbook-tip-description", description));
+      roleTip.hidden = false;
+      tipAnchor = anchor;
+      const rect = anchor.getBoundingClientRect(), height = roleTip.getBoundingClientRect().height;
+      roleTip.style.left = (rect.left + 8) + "px";
+      roleTip.style.top = rect.bottom + 8 + height <= window.innerHeight
+        ? (rect.bottom + 8) + "px" : (rect.top - height - 8) + "px";
+    }
     let observer = null, dockObserver = null, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
@@ -292,6 +324,7 @@
 
     // ---- selection, hover, drop
     function select(sel) {
+      hideRoleTip();
       if (S.switching || S.saving) return;
       S.selected = sel;
       if (!sel || sel.type !== "newbundle") S.bundleDraft = null;
@@ -308,6 +341,7 @@
     }
     function toggleNode(name) { select(S.selected && S.selected.type === "node" && S.selected.name === name ? null : { type: "node", name: name }); }
     function setHover(focus) {
+      if (S.drag || !focus) hideRoleTip();
       if (JSON.stringify(focus) === JSON.stringify(S.hover)) return;
       S.hover = focus;
       applyFocus();
@@ -499,6 +533,7 @@
       return n;
     }
     function renderBody() {
+      hideRoleTip();
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
@@ -619,8 +654,14 @@
     }
     body.addEventListener("mouseover", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
+      showRoleTip(e.target);
     });
-    body.addEventListener("mouseleave", function () { setHover(null); });
+    body.addEventListener("mouseleave", function () { dismissedRole = ""; setHover(null); });
+    body.addEventListener("pointerover", function (e) { showRoleTip(e.target); });
+    card.addEventListener("pointerdown", dismissRoleTip, true);
+    card.addEventListener("click", dismissRoleTip, true);
+    window.addEventListener("scroll", hideRoleTip, true);
+    window.addEventListener("resize", hideRoleTip);
     body.addEventListener("focusin", function (e) {
       if (!S.drag) setHover(focusTarget(e.target));
     });
@@ -654,6 +695,9 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      hideRoleTip();
+      window.removeEventListener("scroll", hideRoleTip, true);
+      window.removeEventListener("resize", hideRoleTip);
       floating.close();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();

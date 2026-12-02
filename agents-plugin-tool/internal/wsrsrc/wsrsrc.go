@@ -17,6 +17,8 @@ const KindInternal = "internal"
 
 // PlaybookMeta holds the parsed frontmatter fields of a playbook file.
 type PlaybookMeta struct {
+	// Description is the English summary for dashboard display.
+	Description string
 	// Kind is "print", "render", or KindInternal.
 	Kind string
 	// Delegates indicates whether this playbook delegates to a sub-agent.

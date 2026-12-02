@@ -1,4 +1,5 @@
 ---
+description: Select the next executable ready ticket for a run cycle.
 kind: render
 delegates: false
 role: delegate
