@@ -22,7 +22,7 @@ During live discussions or meetings, the user wants to open a dedicated hosted l
   <speak who="speaker_2">...</speak>
   ```
   Support optional lightweight in-UI speaker alias renaming (e.g., mapping `speaker_1` -> `Alice`) so future chunks and UI display use human-readable names without requiring voice enrollment.
-- **MVP diarization backend behind abstractable interface (`06=b`):** Start with chunked batch diarization via OpenAI `gpt-4o-transcribe-diarize` over VAD-aligned 15–30s windows (reusing the `wscred` OpenAI Platform API key and Tauri/browser mic permissions from `261115-feat-ws-dashboard-external-stt-voice-typing`), behind a clean daemon diarizer interface so stateful streaming diarizers (e.g., Deepgram/AssemblyAI) can be added later without changing the session pipeline.
+- **MVP diarization backend behind abstractable interface (`06=b`):** Start with chunked batch diarization via OpenAI `gpt-4o-transcribe-diarize` over VAD-aligned 15–30s windows (reusing the `wscred` OpenAI Platform API key and Electron/browser mic permissions from `261115-feat-ws-dashboard-external-stt-voice-typing`), behind a clean daemon diarizer interface so stateful streaming diarizers (e.g., Deepgram/AssemblyAI) can be added later without changing the session pipeline.
 - **OpenRouter transcription as a first-class diarizer provider (`(1728)=a`..`(1730)=a`, 2026-11-29):** OpenRouter's `POST /api/v1/audio/transcriptions` is a peer of OpenAI direct `gpt-4o-transcribe-diarize`, not a later add-on. The adapter sends `response_format=verbose_json` with `diarize=true` and maps `words[].speaker` / `speaker_label` with `start` / `end` into the same `<speak who="...">` segments the OpenAI adapter emits. It reuses the `openrouter_voice` credential, or the shared `openrouter` key when `dashboard.voice_openrouter_shared_key` is on. The model comes from `dashboard.voice_openrouter_model` (set from the OpenRouter transcription catalog served by `GET /api/voice/openrouter/models`, whose `diarize` flag marks capable models such as `elevenlabs/scribe-v2`, `deepgram/nova-3`, and `openai/gpt-4o-transcribe-diarize`). Provider choice stays behind the daemon diarizer interface, so the session pipeline is unchanged.
 - **Turn-gated anti-thrash delivery & zero-token live transcript strip (auto-confirmed technical):**
   - Keep the rolling diarized transcript in a daemon in-memory buffer pushed directly to the dashboard UI via SSE (instant zero-token visibility for the user while speaking).
@@ -37,7 +37,7 @@ During live discussions or meetings, the user wants to open a dedicated hosted l
   - `ai-docs/manuals/release-compatibility.md` (T0 additive)
   - `ai-docs/manuals/performance.md` (memory-first rolling transcript buffer, zero audio disk writes, idle-safe UI animations, no `:has()` selectors)
   - `ai-docs/manuals/dashboard-style.md` (borderless tonal live-transcript strip and mode toggle chip using `--wb-*` tokens)
-- **Secure loopback only:** Meeting Minutes voice capture obeys the same secure-loopback / Tauri pinned-origin microphone gating as `261115`.
+- **Secure loopback only:** Meeting Minutes voice capture obeys the same secure-loopback / Electron pinned-origin microphone gating as `261115`.
 - **Paid API guard:** Never run live paid `gpt-4o-transcribe-diarize` API calls in automated tests or verification without explicit owner approval.
 
 ## Phases
@@ -50,7 +50,7 @@ During live discussions or meetings, the user wants to open a dedicated hosted l
    - Implement the turn-gated coalescer: accumulate finalized `<speak who="...">...</speak>` utterances while the lead is busy, and deliver one coalesced batch (with the Meeting Minutes system/envelope prompt) only when the lead is idle (never mid-turn `Steer`).
 
 2. **Dashboard UI & continuous VAD chunk capture (`internal/wsdashboard/assets/`):**
-   - Add the Meeting Minutes Mode toggle control in the session header/composer area (loopback/Tauri only).
+   - Add the Meeting Minutes Mode toggle control in the session header/composer area (loopback/Electron only).
    - On toggle ON, start continuous mic capture with client-side silence/VAD chunk segmentation (15–30s windows, hard cap to avoid oversized uploads), uploading chunks to the daemon and discarding audio buffers immediately in memory.
    - Render a compact, collapsible live diarized transcript strip fed by SSE (zero LLM tokens) with inline speaker alias rename and recording/paused/error indicators.
 
