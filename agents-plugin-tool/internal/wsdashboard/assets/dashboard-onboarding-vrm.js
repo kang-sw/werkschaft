@@ -42,6 +42,19 @@
 
   // readLevel answers the stored level, else (an older daemon) the legacy
   // enabled flag, on meaning avatar.
+  var VROID_LINKS = [["VRoid Hub ↗", "https://hub.vroid.com/"], ["VRoid Studio ↗", "https://vroid.com/studio"]];
+  // Fills `into` with the translated discovery sentence, turning {0}/{1} into the safe VRoid links.
+  function renderDiscovery(into, template, makeText, makeLink) {
+    template.split(/(\{[01]\})/).forEach(function (part) {
+      var index = part === "{0}" ? 0 : part === "{1}" ? 1 : -1;
+      if (index < 0) { into.appendChild(makeText(part)); return; }
+      var link = makeLink(VROID_LINKS[index][0]);
+      link.href = VROID_LINKS[index][1];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      into.appendChild(link);
+    });
+  }
   function readLevel(level, enabled) {
     if (LEVELS.indexOf(level) >= 0) return level;
     return enabled === true || enabled === "true" ? "avatar" : "off";
@@ -411,18 +424,8 @@
       apply.disabled = st.busy;
       c.body.appendChild(apply);
       var discovery = el("p", "wob-cast-text");
-      t("js.onboarding.vrm.discovery").split(/(\{[01]\})/).forEach(function (part) {
-        var index = part === "{0}" ? 0 : part === "{1}" ? 1 : -1;
-        if (index < 0) {
-          discovery.appendChild(el("span", "", part));
-          return;
-        }
-        var link = el("a", "wob-link", index === 0 ? "VRoid Hub ↗" : "VRoid Studio ↗");
-        link.href = index === 0 ? "https://hub.vroid.com/" : "https://vroid.com/studio";
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        discovery.appendChild(link);
-      });
+      renderDiscovery(discovery, t("js.onboarding.vrm.discovery"), function (text) { return el("span", "", text); },
+        function (label) { return el("a", "wob-link", label); });
       c.body.appendChild(discovery);
       z.addEventListener("dragover", function (e) {
         e.preventDefault();

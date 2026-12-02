@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { createScene } from "../../companion-scene-colosseum.ts";
 import { fakeThree } from "../test-support.ts";
 import { createEngine } from "../engine.ts";
@@ -14,27 +12,14 @@ import { createResources, sceneResources, disposeObject } from "../resources.ts"
 import { reflectionSize } from "../quality.ts";
 import { SCENE_VIEWS } from "../views.ts";
 import { createElevator, MULLIONS_OPEN } from "./elevator.ts";
+import { VIEWPOINTS, curve, groundHeight, GLARE_SNIPPET } from "./reference.ts";
 import { elevatorShaders } from "./elevator-shaders.ts";
 import { masonryShaders } from "./masonry-shaders.ts";
 import type { ShaderMaterial, Object3D } from "../three-types.ts";
 import type { EngineApi, Frame } from "../types.ts";
 
-type Keys = [number, number][];
-interface MockView {
-  shaft: { x: number; z: number }; psiRef: number;
-  keys: { y: Keys; psi: Keys; tilt: Keys; fov: Keys };
-  cascade: { center: [number, number, number]; radius: number } | null;
-}
-const mockRoot = new URL("../../../../../ai-docs/assets/mockups/261202/colosseum-viewpoints/", import.meta.url);
-const reference = await import(new URL("viewpoints.mjs", mockRoot).href) as {
-  VIEWPOINTS: MockView[]; curve(keys: Keys, s: number): number;
-};
-const mockWorld = readFileSync(new URL("colosseum.mjs", mockRoot), "utf8");
-const heightStart = mockWorld.indexOf("  function groundHeight(");
-const heightEnd = mockWorld.indexOf(String.fromCharCode(10) + "  }", heightStart) + 4;
-const referenceGroundHeight = runInNewContext(mockWorld.slice(heightStart, heightEnd) + "; groundHeight", {
-  ...geom, noise: geom.createNoise2D(1771),
-}) as (x: number, z: number) => number;
+const reference = { VIEWPOINTS, curve };
+const referenceGroundHeight = groundHeight;
 
 function near(actual: number, expected: number, message = "") {
   assert.ok(Math.abs(actual - expected) < 1e-10, `${message}: ${actual} ~= ${expected}`);
@@ -295,9 +280,7 @@ test("elevator console redraws only on nearest-level/direction changes and selec
 });
 
 test("glass retro-glare suppression stays verbatim with the approved shader", () => {
-  const source = readFileSync(new URL("elevator.mjs", mockRoot), "utf8");
-  const start = source.indexOf("  // Front-lit docked"), end = source.indexOf("  // anime shine streaks", start);
-  assert.ok(elevatorShaders(glsl).GLASS_FRAG.includes(source.slice(start, end)));
+  assert.ok(elevatorShaders(glsl).GLASS_FRAG.includes(GLARE_SNIPPET));
 });
 
 test("setView preserves the active elevator on build failure and recovers on retry", async t => {

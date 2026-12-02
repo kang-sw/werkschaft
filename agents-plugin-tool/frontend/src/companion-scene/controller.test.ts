@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isFixedWindowMode, scrollElevation, scrollLock, type WindowMode } from "../companion-stage/window-geometry.ts";
+import { isFixedWindowMode, type WindowMode } from "../companion-stage/window-geometry.ts";
 import { mount, portraitFov, PORTRAIT_ASPECT } from "./controller.ts";
 import { fakeClock, fakeThree } from "./test-support.ts";
 import type { SceneInstance, SceneContext, Options, Frame } from "./types.ts";
@@ -207,7 +207,8 @@ for (const id of ["colosseum", "moraine"] as const) test(id + " scroll matches l
         f.list.scrollTop=Math.max(0,maxScroll-distance);
         const frames=f.handle.debugState().frames;
         f.list.dispatchEvent(new Event("scroll"));
-        const expected=scrollLock(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280).elevation;
+        // Independent of production: pixels above the bottom is min(maxScroll,distance); legacy aperture saturates at 280.
+        const expected=Math.min(1,Math.min(maxScroll,distance)/280);
         assert.equal(f.handle.debugState().scroll,expected,"altitude follows scrollTop at once, before any draw");
         f.clock.advance(16);
         assert.ok(f.handle.debugState().frames>frames,"the scroll draw lands in the next scheduler frame");
@@ -329,7 +330,7 @@ test("a burst of scroll events coalesces into scheduler frames instead of one re
   const frames=f.handle.debugState().frames, passes=f.gl.renders;
   for (let i=1;i<=120;i++) { f.list.scrollTop=i*10; f.list.dispatchEvent(new Event("scroll")); }
   assert.equal(f.handle.debugState().frames,frames,"no synchronous draw from the burst");
-  assert.equal(f.handle.debugState().scroll,scrollLock(f.list.scrollHeight,f.list.clientHeight,1200,280).elevation,"altitude is current");
+  assert.equal(f.handle.debugState().scroll,1,"altitude is current (2800 max scroll, 1200 down = 1600px above bottom, past one 280px aperture)");
   f.clock.advance(16);
   assert.ok(f.handle.debugState().frames-frames<=2,"120 events drew "+(f.handle.debugState().frames-frames)+" frames");
   assert.ok(f.gl.renders-passes>=1);
@@ -350,7 +351,9 @@ for (const mode of ["bottom","scene-front","menu-slot","menu-full"] as const) te
     for (const distance of [0,70,140,280,1400,2800,140,0]) {
       const frames=f.handle.debugState().frames;
       scroll(f,Math.max(0,maxScroll-distance));
-      const expected=scrollElevation(f.list.scrollHeight,f.list.clientHeight,f.list.scrollTop,280,fixed).elevation;
+      // Independent of production: pinned spans the whole range, inline saturates after one 280px pane.
+      const above=Math.min(maxScroll,distance);
+      const expected=fixed ? (maxScroll>0 ? above/maxScroll : 0) : Math.min(1,above/280);
       assert.equal(f.handle.debugState().scroll,expected,"altitude is immediate");
       f.clock.advance(16);
       assert.ok(f.handle.debugState().frames>frames,"scroll draws in the next scheduler frame");

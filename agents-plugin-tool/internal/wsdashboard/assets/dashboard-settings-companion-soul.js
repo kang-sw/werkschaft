@@ -305,6 +305,18 @@
     return b > 0 ? b : PERSONA_LAUNCH_BUDGET_BYTES;
   }
 
+  // personaSheetBytes estimates the launch-prompt size of the editor value.
+  // The server measures the stored persona as embedded (parsed, quoted,
+  // comment-neutralized); an edit shifts that by its raw byte delta, so the
+  // meter starts exact and tracks typing. Without a server measurement it
+  // falls back to the raw byte count.
+  function personaSheetBytes(data, value) {
+    var raw = utf8ByteLength(value);
+    var sheet = data && Number(data.launchSheetBytes);
+    if (!(sheet >= 0) || !data || typeof data.persona !== "string") return raw;
+    return Math.max(0, sheet + raw - utf8ByteLength(data.persona));
+  }
+
   // renderPersonaByteMeter returns the persona.md byte meter, its non-blocking
   // over-budget warning, and an update(value) that refreshes both in place.
   function renderPersonaByteMeter(ctx) {
@@ -315,7 +327,7 @@
     warn.dataset.companionPersonaBytesWarn = "1";
     var update = function (value) {
       var budget = personaBudgetBytes();
-      var n = utf8ByteLength(value);
+      var n = personaSheetBytes(state.soulData, value);
       var over = n > budget;
       meter.textContent = ctx.tr("js.settings.companion.memory.persona_bytes",
         n.toLocaleString(), budget.toLocaleString());
@@ -661,6 +673,7 @@
     loadSoulState: loadSoulState,
     renderMemoryGroup: renderMemoryGroup,
     utf8ByteLength: utf8ByteLength,
+    personaSheetBytes: personaSheetBytes,
     PERSONA_LAUNCH_BUDGET_BYTES: PERSONA_LAUNCH_BUDGET_BYTES
   };
 })();

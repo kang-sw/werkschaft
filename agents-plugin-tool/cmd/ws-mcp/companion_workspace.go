@@ -163,5 +163,21 @@ func (r *companionRuntime) installLiveHook(d *wsdashboard.Daemon) {
 // outside the dedicated workspace and must migrate there by clean handoff.
 func (r *companionRuntime) brainMisplaced(replyID string) bool {
 	rec, known := r.agents.CompanionRecord(replyID)
-	return known && companionRootStale(rec.Root, r.workspaceRoot())
+	return known && companionMisplaced(rec.Root, r.dir, r.workspaceRoot())
+}
+
+// companionMisplaced is companionRootStale plus the launchRoot fallback: a
+// Brain recorded at the state dir while the workspace cannot be created or
+// does not exist is settled there, since handing off would relaunch at the
+// state dir again on every start. The stat runs only when the root is stale
+// and equals the state dir, never on the common path.
+func companionMisplaced(have, stateDir, want string) bool {
+	if !companionRootStale(have, want) {
+		return false
+	}
+	if companionRootStale(have, stateDir) {
+		return true
+	}
+	st, err := os.Stat(want)
+	return err == nil && st.IsDir()
 }
