@@ -483,9 +483,6 @@
     "261201-epic-ws-ssh-remote-workspace": {
       "registered_at": "2026-12-01T10:16:03Z"
     },
-    "261201-feat-ws-companion-3d-docked-background-scenes": {
-      "registered_at": "2026-12-01T13:44:01Z"
-    },
     "261201-feat-ws-ext-chat-mcp-integration": {
       "registered_at": "2026-12-01T08:03:11Z"
     },
@@ -494,6 +491,9 @@
     },
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
+    },
+    "261202-feat-daemon-control-timed-approval": {
+      "registered_at": "2026-12-02T01:04:41Z"
     }
   }
 }
