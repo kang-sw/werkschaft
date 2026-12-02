@@ -103,10 +103,10 @@ function relayHarness({ framed = false } = {}) {
   page.dock = new FakeNode("div", page.hit, { classes: ["ws-companion-dock"], box: { left: 420, top: 320, width: 40, height: 40 } });
   const byId = { "r-board": page.board, bgal: page.rightCol, drawer: page.drawer };
 
-  const parentState = { hover: false, hit: null };
+  const parentState = { hover: false, hit: null, point: null };
   const parentDoc = {
     querySelector: sel => (parentState.hover && sel === '.ws-companion[data-hover="1"]' ? {} : null),
-    elementFromPoint: () => parentState.hit
+    elementFromPoint: (x, y) => { parentState.point = [x, y]; return parentState.hit; }
   };
   const win = { WsShell: { companionContext: () => ({ landmarks: {} }) }, addEventListener() {}, frameElement: null };
   win.parent = framed ? { document: parentDoc } : win;
@@ -157,20 +157,23 @@ test("pointer over the right column raises hover; overlay pointers leave the hov
   h.relay.dispose();
 });
 
-test("each shipped overlay class suppresses hover, and the drawer counts only while open", () => {
+test("each shipped overlay class suppresses hover for pointerover and pointermove, and the drawer counts only while open", () => {
   const h = relayHarness();
   for (const cls of overlaySelector().split(",").map(s => s.trim().slice(1))) {
     h.dispatch(h.page.card, "pointermove");
     h.flush();
     assert.equal(h.rightCol(), true, cls + " setup");
     const overlay = new FakeNode("div", h.page.body, { classes: [cls] });
+    h.dispatch(overlay, "pointerover");
+    h.flush();
+    assert.equal(h.rightCol(), true, cls + " keeps hover on pointerover");
     h.dispatch(overlay, "pointermove");
     h.flush();
-    assert.equal(h.rightCol(), true, cls + " keeps hover");
+    assert.equal(h.rightCol(), true, cls + " keeps hover on pointermove");
   }
-  h.dispatch(h.page.board, "pointermove");
+  h.dispatch(h.page.board, "pointerover");
   h.flush();
-  assert.equal(h.rightCol(), false);
+  assert.equal(h.rightCol(), false, "pointerover on the plain page clears hover");
   h.dispatch(h.page.drawerItem, "pointermove");
   h.flush();
   assert.equal(h.rightCol(), false, "closed drawer is not the right column");
@@ -186,22 +189,30 @@ test("leaving the page clears hover unless the companion is under the pointer in
   h.dispatch(h.page.card, "pointermove");
   h.flush();
   assert.equal(h.rightCol(), true);
+  // The frame sits at (100, 50) in the parent viewport (see relayHarness), so a
+  // frame-local leave at (30, 40) is probed in the parent at (130, 90).
   const leave = { bubbles: false, clientX: 30, clientY: 40 };
   // The parent's overlay element is under the pointer: the frame's leave is ignored.
   h.parentState.hit = h.page.dock;
+  h.parentState.point = null;
   h.dispatch(h.page.html, "pointerleave", leave);
   h.flush();
+  assert.deepEqual(h.parentState.point, [130, 90], "elementFromPoint receives the frame-rect-translated leave point");
   assert.equal(h.rightCol(), true, "overlay under the pointer keeps hover");
-  // The parent's own data-hover marker also suppresses the clear.
+  // The parent's own data-hover marker also suppresses the clear, before any hit test.
   h.parentState.hit = h.page.board;
   h.parentState.hover = true;
+  h.parentState.point = null;
   h.dispatch(h.page.html, "pointerleave", leave);
   h.flush();
+  assert.equal(h.parentState.point, null, "data-hover marker short-circuits the hit test");
   assert.equal(h.rightCol(), true, "data-hover marker keeps hover");
-  // Neither marker present: the leave clears hover.
+  // Neither marker present: the leave probes the same translated point and clears hover.
   h.parentState.hover = false;
+  h.parentState.point = null;
   h.dispatch(h.page.html, "pointerleave", leave);
   h.flush();
+  assert.deepEqual(h.parentState.point, [130, 90], "the miss probes the same translated point");
   assert.equal(h.rightCol(), false, "a leave with nothing companion-shaped clears hover");
   h.relay.dispose();
 });

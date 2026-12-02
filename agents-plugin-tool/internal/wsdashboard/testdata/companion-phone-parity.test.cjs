@@ -223,6 +223,8 @@ async function rigFor(engine, THREE, C, metaVersion) {
 }
 
 const PARITY_BONES = ["leftHand", "rightHand", "leftIndexDistal", "rightIndexDistal", "leftLowerArm", "rightLowerArm"];
+// phone-grip uses the hands mask: both wrists and all 30 finger bones must match in world space.
+const GRIP_PARITY_BONES = ["leftHand", "rightHand", ...FINGER_BONES.map(b => "left" + b), ...FINGER_BONES.map(b => "right" + b)];
 
 function worldOf(THREE, object) {
   object.updateWorldMatrix(true, false);
@@ -243,22 +245,32 @@ test("Rig Studio clip rig: phone_check and phone-grip give finite, matching hand
   };
   const v0 = await rigFor(engine, THREE, C, "0");
   const v1 = await rigFor(engine, THREE, C, "1");
+  // Rest world positions before any playback, so the grip can be shown to move the fingers.
+  const restFinger = {};
+  for (const bone of FINGER_BONES) restFinger[bone] = worldOf(THREE, v0.bones["left" + bone]);
+  let gripFingerMoved = 0;
   for (const [name, playback] of Object.entries(playbacks)) {
     for (const t of SAMPLE_TIMES) {
       for (const r of [v0, v1]) {
         r.rig.frame(host => playback.eval(t, host, { scrub: true }).sources, { total: t, dt: 0, scrub: true });
         assertFiniteBones(r, `${name} t=${t} ${r.vrm.meta.metaVersion}`);
       }
-      if (name !== "check") continue;
-      for (const bone of PARITY_BONES) {
+      const parityBones = name === "check" ? PARITY_BONES : GRIP_PARITY_BONES;
+      for (const bone of parityBones) {
         const a = worldOf(THREE, v0.bones[bone]), b = worldOf(THREE, v1.bones[bone]);
-        assert.ok(finite(a.toArray()) && finite(b.toArray()), `${bone} world finite at t=${t}`);
-        assert.ok(a.distanceTo(b) < 1e-3, `${bone} matches across VRM 0.x and 1.0 at t=${t} (${a.distanceTo(b)})`);
+        assert.ok(finite(a.toArray()) && finite(b.toArray()), `${name}: ${bone} world finite at t=${t}`);
+        assert.ok(a.distanceTo(b) < 1e-3, `${name}: ${bone} matches across VRM 0.x and 1.0 at t=${t} (${a.distanceTo(b)})`);
+      }
+      if (name === "grip") {
+        for (const bone of FINGER_BONES) gripFingerMoved = Math.max(gripFingerMoved, worldOf(THREE, v0.bones["left" + bone]).distanceTo(restFinger[bone]));
+        continue;
       }
       const pa = worldOf(THREE, v0.phone), pb = worldOf(THREE, v1.phone);
       assert.ok(pa.distanceTo(pb) < 1e-3, `phone matches across skeletons at t=${t} (${pa.distanceTo(pb)})`);
     }
   }
+  // Without this, matching fingers could be two identical rest poses.
+  assert.ok(gripFingerMoved > 1e-3, `phone-grip moves the left fingers from rest (max ${gripFingerMoved})`);
   // After the grab, the phone is held near the left wrist on both skeletons.
   for (const r of [v0, v1]) {
     r.rig.frame(host => playbacks.check.eval(1.5, host, { scrub: true }).sources, { total: 1.5, dt: 0, scrub: true });
