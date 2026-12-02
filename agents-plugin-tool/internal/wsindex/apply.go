@@ -45,15 +45,15 @@ func Relate(holder, caller Owner) Relation {
 
 // NeedsOverride reports whether op by caller against holder is refused
 // without the override flag: acquire for every other owner triple,
-// move and close only in the different-email row.
+// move and close for another email or clone.
 func NeedsOverride(op string, holder, caller Owner) bool {
 	if SameOwner(holder, caller) {
 		return false
 	}
 	switch Relate(holder, caller) {
-	case RelDifferentEmail:
+	case RelDifferentEmail, RelSameEmailDifferentClone:
 		return true
-	case RelSameCloneDifferentTrack, RelSameEmailDifferentClone:
+	case RelSameCloneDifferentTrack:
 		return op == OpAcquire
 	}
 	return false
@@ -161,13 +161,23 @@ func (a *Applier) apply(idx *Index, e PendingEntry, replay bool) Outcome {
 	}
 	switch e.Op {
 	case OpRegister:
+		var lease *Lease
+		if reg := idx.Registrations[e.Stem]; reg != nil {
+			lease = reg.Lease
+		}
+		if lease != nil && NeedsOverride(OpRegister, lease.Owner(), e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "" || !SameOwner(lease.Owner(), e.Override.Holder)) {
+			return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf("%s is held by %s; moving against another person or clone needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction", e.Stem, holderString(lease))}}
+		}
 		idx.Register(e.Stem, at)
 		out := Outcome{Effect: EffectRegistered}
 		if e.Override != nil {
 			lease := idx.Registrations[e.Stem].Lease
+			if strings.TrimSpace(e.Override.Reason) == "" {
+				return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: "dangerously_override_lease_status needs a non-empty reason"}}
+			}
 			if replay && (lease == nil || !SameOwner(lease.Owner(), e.Override.Holder)) {
 				// The holder the offline move overrode no longer holds: a new
-				// different-email holder is a conflict, anything else is a
+				// remote holder is a conflict, anything else is a
 				// plain registration.
 				if lease != nil && NeedsOverride(OpRegister, lease.Owner(), e.Owner) {
 					return Outcome{Refusal: a.conflict(e, lease)}
@@ -319,21 +329,20 @@ func (a *Applier) close(idx *Index, e PendingEntry, at time.Time, replay bool) O
 		if e.Override != nil && !SameOwner(holder, e.Override.Holder) {
 			return Outcome{Refusal: a.conflict(e, reg.Lease)}
 		}
-		if e.Override == nil && Relate(holder, e.Owner) == RelDifferentEmail {
+		if NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "") {
 			return Outcome{Refusal: a.conflict(e, reg.Lease)}
 		}
 	}
-	if !replay && NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || !SameOwner(holder, e.Override.Holder)) {
+	if !replay && NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "" || !SameOwner(holder, e.Override.Holder)) {
 		// The caller's guard read a cached view; the fresh tip shows a
-		// different person holding the lease with no override naming them.
-		// Their lease stays untouched; the write still registers, flushes,
-		// and prunes.
-		why := "changing another person's lease needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction"
+		// different person or clone holding the lease with no override naming them.
+		// Their lease stays untouched and the index write is refused.
+		why := "changing another person's or clone's lease needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction"
 		if e.Override != nil {
 			why = fmt.Sprintf("the override named %s, who no longer holds it", e.Override.Holder)
 		}
-		return Outcome{Effect: EffectRegistered, Warning: fmt.Sprintf(
-			"%s is held by %s; the close left that lease unchanged (%s)", e.Stem, holderString(reg.Lease), why)}
+		return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf(
+			"%s is held by %s; the close left that lease unchanged (%s)", e.Stem, holderString(reg.Lease), why)}}
 	}
 	reg.Lease.Phase = PhaseClosed
 	audit := fmt.Sprintf("close %s: lease of %s set closed", e.Stem, holderString(reg.Lease))

@@ -342,8 +342,12 @@ func (s *Server) guardMoveClose(root, tool, stem string, args map[string]any) (i
 	}
 	if wsindex.NeedsOverride(op, holder, v.caller) {
 		if !flag {
-			return indexGuard{}, fmt.Errorf("tickets.%s refused: %s is held by %s since %s; proceeding needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction",
-				tool, stem, holder.String(), lease.TouchedAt.UTC().Format(time.RFC3339))
+			kind := "another person"
+			if wsindex.Relate(holder, v.caller) == wsindex.RelSameEmailDifferentClone {
+				kind = "another clone of the same email"
+			}
+			return indexGuard{}, fmt.Errorf("tickets.%s refused (%s): %s is held by %s since %s; proceeding needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction",
+				tool, kind, stem, holder.String(), lease.TouchedAt.UTC().Format(time.RFC3339))
 		}
 		if reason == "" {
 			return indexGuard{}, fmt.Errorf("tickets.%s: dangerously_override_lease_status needs a non-empty reason", tool)
