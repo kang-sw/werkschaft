@@ -545,13 +545,10 @@
       "registered_at": "2026-12-02T02:57:52Z",
       "lease": {
         "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
+        "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T03:57:25Z",
-        "impl": {
-          "branch": "impl/develop/herbs-elude-power"
-        }
+        "touched_at": "2026-12-02T11:21:04Z"
       }
     }
   }
