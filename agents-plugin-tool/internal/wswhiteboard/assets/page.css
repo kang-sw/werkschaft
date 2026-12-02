@@ -48,8 +48,7 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-entry.agent.current.wb-log-blink { animation: none; }
 }
-/* Dark palette. The OS preference applies it unless the page pins light
-   (data-theme="light"); data-theme="dark" applies it whatever the OS says.
+/* Dark palette: the default; data-theme="light" pins the light palette.
    The two blocks hold the same variables: change them together. */
 :root:not([data-theme="light"]) {
   --wb-bg: var(--background, #141518);

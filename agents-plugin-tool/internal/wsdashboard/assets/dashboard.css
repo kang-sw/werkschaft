@@ -30,7 +30,7 @@
   --hud-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
 }
-/* Dark variants: the same OS-or-pinned rule as the whiteboard sheet. */
+/* Dark variants: dark by default; data-theme="light" pins the light palette. */
 :root:not([data-theme="light"]) {
   --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;
   --wb-ph-reply: #1b4a4f;  --wb-on-ph-reply: #c5ecef;

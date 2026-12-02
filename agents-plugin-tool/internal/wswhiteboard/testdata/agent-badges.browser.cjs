@@ -7,6 +7,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const page = await browser.newPage({ colorScheme: theme });
       await page.request.get(process.argv[2] + '/status?value=running');
       await page.goto(process.argv[2]);
+      // OS scheme no longer switches the theme: pin the root's data-theme.
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       const topic = page.locator('.topic[data-topic="work"]');
       assert.equal(await topic.locator('.wbag .bd').innerText(), '1/1');
       for (const width of [320, 340, 520, 760]) {
@@ -30,12 +32,14 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       for (const [status, count, live] of [['done', '1/1', 0], ['failed', '0/1', 1], ['closed', '0/1', 0]]) {
         await page.request.get(process.argv[2] + '/status?value=' + status);
         await page.reload();
+        await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
         assert.equal(await topic.locator('.wbag .bd').innerText(), count);
         assert.equal(await topic.locator('.wb-agent-strip').count(), live);
         if (status === 'failed') assert.equal(await topic.locator('.wbag .dbtn.wb-ag-warn').count(), 1);
       }
       await page.request.get(process.argv[2] + '/status?value=closed&history=1');
       await page.reload();
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       assert.equal(await topic.locator('.wbag .bd').innerText(), '0/4');
       await topic.locator('.wbag .dbtn').click();
       assert.equal(await topic.locator('.wbag-history').getAttribute('open'), null);
