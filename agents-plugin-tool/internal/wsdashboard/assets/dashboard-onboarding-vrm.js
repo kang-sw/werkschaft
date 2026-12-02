@@ -40,8 +40,6 @@
     ["guide", "js.onboarding.vrm.feat_guide", "js.onboarding.vrm.feat_guide_text"]
   ];
 
-  // readLevel answers the stored level, else (an older daemon) the legacy
-  // enabled flag, on meaning avatar.
   var VROID_LINKS = [["VRoid Hub ↗", "https://hub.vroid.com/"], ["VRoid Studio ↗", "https://vroid.com/studio"]];
   // Fills `into` with the translated discovery sentence, turning {0}/{1} into the safe VRoid links.
   function renderDiscovery(into, template, makeText, makeLink) {
@@ -55,6 +53,8 @@
       into.appendChild(link);
     });
   }
+  // readLevel answers the stored level, else (an older daemon) the legacy
+  // enabled flag, on meaning avatar.
   function readLevel(level, enabled) {
     if (LEVELS.indexOf(level) >= 0) return level;
     return enabled === true || enabled === "true" ? "avatar" : "off";

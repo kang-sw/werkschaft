@@ -163,7 +163,15 @@ func (r *companionRuntime) installLiveHook(d *wsdashboard.Daemon) {
 // outside the dedicated workspace and must migrate there by clean handoff.
 func (r *companionRuntime) brainMisplaced(replyID string) bool {
 	rec, known := r.agents.CompanionRecord(replyID)
-	return known && companionMisplaced(rec.Root, r.dir, r.workspaceRoot())
+	return known && r.rootMisplaced(rec.Root)
+}
+
+// rootMisplaced is the one misplacement check for a Brain recorded at have.
+// Every ensure, reuse, and startup path calls it, never companionRootStale
+// directly, so none of them misses the launchRoot fallback and hands off a
+// settled state-dir Brain again.
+func (r *companionRuntime) rootMisplaced(have string) bool {
+	return companionMisplaced(have, r.dir, r.workspaceRoot())
 }
 
 // companionMisplaced is companionRootStale plus the launchRoot fallback: a
@@ -171,6 +179,12 @@ func (r *companionRuntime) brainMisplaced(replyID string) bool {
 // does not exist is settled there, since handing off would relaunch at the
 // state dir again on every start. The stat runs only when the root is stale
 // and equals the state dir, never on the common path.
+//
+// The final stat asks whether want is an existing directory, the only target a
+// migration can land in. A missing want, or a non-directory blocking the path,
+// is exactly what launchRoot falls back to, so the state-dir Brain settles.
+// launchRoot's fallback applies only to the dedicated workspace: an explicit
+// test root never falls back, so this settlement does not cover it.
 func companionMisplaced(have, stateDir, want string) bool {
 	if !companionRootStale(have, want) {
 		return false
