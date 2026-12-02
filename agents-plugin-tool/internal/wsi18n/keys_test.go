@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,7 +30,54 @@ var (
 	goKey = regexp.MustCompile(`wsi18n\.(?:T|Plural)\(\s*[A-Za-z_.]+,\s*"([^"]+)"`)
 	// Plural keys name the base; the tables hold ".one" and ".other".
 	pluralCall = regexp.MustCompile(`(?:\{\{-?\s*tn\s+|\bwsTn\(\s*|wsi18n\.Plural\(\s*[A-Za-z_.]+,\s*)"([^"]+)"`)
+	// The shared remote UI looks up source text; the shell supplies a table
+	// keyed by the suffix of js.remote.text.*. Quoted parentheses belong to
+	// the text, while ternary comparison literals are not lookup values.
+	remoteTextCall  = regexp.MustCompile(`\bt\(\s*((?:"(?:[^"\\]|\\.)*"|[^()"])*?)\s*\)`)
+	remoteTextValue = regexp.MustCompile(`(?:^|[?:])\s*("(?:[^"\\]|\\.)*")`)
+	remoteNavLabel  = regexp.MustCompile(`\bnav\(\s*("(?:[^"\\]|\\.)*")`)
+	remoteEnglish   = regexp.MustCompile(`(?s)\bconst\s+english\s*:\s*Record<string,\s*string>\s*=\s*\{(.*?)\};`)
+	remoteTextKey   = regexp.MustCompile(`("(?:[^"\\]|\\.)*")\s*:`)
 )
+
+func remoteUITextKeys(name, source string) ([]string, error) {
+	values := map[string]bool{}
+	add := func(quoted string) error {
+		value, err := strconv.Unquote(quoted)
+		if err != nil {
+			return err
+		}
+		values["js.remote.text."+value] = true
+		return nil
+	}
+	for _, call := range remoteTextCall.FindAllStringSubmatch(source, -1) {
+		for _, value := range remoteTextValue.FindAllStringSubmatch(call[1], -1) {
+			if err := add(value[1]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, label := range remoteNavLabel.FindAllStringSubmatch(source, -1) {
+		if err := add(label[1]); err != nil {
+			return nil, err
+		}
+	}
+	if name == "ui-strings.ts" {
+		for _, dictionary := range remoteEnglish.FindAllStringSubmatch(source, -1) {
+			for _, key := range remoteTextKey.FindAllStringSubmatch(dictionary[1], -1) {
+				if err := add(key[1]); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
 
 // sourceRoots are the directories whose templates, scripts, and Go files the
 // sweep reads, relative to this package.
@@ -77,6 +125,15 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 					keys[m[1]] = path
 				}
 			}
+			if filepath.Ext(name) == ".ts" && filepath.Base(filepath.Dir(path)) == "remote-chat" && strings.HasPrefix(name, "ui-") {
+				remoteKeys, err := remoteUITextKeys(name, string(raw))
+				if err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+				for _, key := range remoteKeys {
+					keys[key] = path
+				}
+			}
 			for _, m := range pluralCall.FindAllStringSubmatch(string(raw), -1) {
 				plural[m[1]] = path
 			}
@@ -101,6 +158,43 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 		keys["js.tiers.playbook."+role.Role+".description"] = "tier-routing role " + role.Role
 	}
 	return keys, plural
+}
+
+func TestRemoteUITextKeysFollowLookupInputs(t *testing.T) {
+	source := `
+const english: Record<string, string> = { "辞書のみ": "Dictionary only" };
+t("機器名 (任意)");
+t("Text with \"quotes\"");
+t(receipt.status === "consumed_by_cli" ? "CLI 受信" : "未受信");
+t(tab === "chats" ? "チャット" : tab === "addressbook" ? "連絡先" : "Serve");
+t(room.muted ? "音声を有効化" : "ミュート");
+nav("ナビ", "+", rail, action);
+t(label);
+const unrelated = "使われていない文字列";
+`
+	got, err := remoteUITextKeys("ui-strings.ts", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"js.remote.text.辞書のみ", "js.remote.text.機器名 (任意)", `js.remote.text.Text with "quotes"`,
+		"js.remote.text.CLI 受信", "js.remote.text.未受信", "js.remote.text.チャット",
+		"js.remote.text.連絡先", "js.remote.text.Serve", "js.remote.text.音声を有効化",
+		"js.remote.text.ミュート", "js.remote.text.ナビ",
+	}
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("remote lookup keys = %q, want %q", got, want)
+	}
+	withoutDictionary, err := remoteUITextKeys("ui-shell.ts", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range withoutDictionary {
+		if key == "js.remote.text.辞書のみ" {
+			t.Fatal("dictionary keys are only declared by ui-strings.ts")
+		}
+	}
 }
 
 func TestEveryUsedKeyIsInTheEnglishTable(t *testing.T) {

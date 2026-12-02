@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Werkschaft Remote</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Werkschaft Remote">
+<meta name="theme-color" content="#111216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e7e7e2" media="(prefers-color-scheme: light)">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+:root,html[data-theme="dark"] {
+ color-scheme:dark;--wb-bg:#141518;--wb-card:#1e2024;--wb-muted:#2b2d32;--wb-topic:#2a2d33;--wb-on-topic:#e4e5e8;
+ --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-warn:#e0a36c;--wb-fail:#f0797e;
+ --wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
+ --wb-shadow:0 1px 2px rgb(0 0 0 / .5),0 2px 8px rgb(0 0 0 / .3);
+}
+html[data-theme="light"] {
+ color-scheme:light;--wb-bg:#f3f3f0;--wb-card:#ffffff;--wb-muted:#e9e8e3;--wb-topic:#e3e4e8;--wb-on-topic:#1b1d21;
+ --wb-fg:#1b1d21;--wb-muted-fg:#5f646b;--wb-primary:#2b62d9;--wb-primary-fg:#ffffff;--wb-ok:#1d7348;--wb-warn:#c27a00;--wb-fail:#c0262d;
+ --wb-surface-0:#e7e7e2;--wb-surface-1:#fff;--wb-surface-2:#f8f8f6;--wb-surface-3:#e9e8e3;--wb-surface-4:#dedee3;
+ --wb-shadow:0 1px 2px rgb(0 0 0 / .14),0 2px 6px rgb(0 0 0 / .06);
+}
+:root { --wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);--wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);--wb-radius:12px;--wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;--wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+* { box-sizing:border-box; }
+html,body { margin:0;width:100%;height:100%;overflow:hidden;background:var(--wb-surface-0);color:var(--wb-fg);font:14px/1.5 var(--wb-sans); }
+#rc-pwa-root { height:100dvh;width:100%;min-width:0;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#rc-pwa-root > .rc-root { height:100%;min-width:0; }
+.fallback { margin:auto;padding:24px;max-width:400px; }
+.fallback p { color:var(--wb-muted-fg); }
+button { border:0;border-radius:8px;padding:12px 20px;background:var(--wb-primary);color:var(--wb-primary-fg);font:inherit;cursor:pointer; }
+button:focus-visible { outline:2px solid var(--wb-primary);outline-offset:3px; }
+</style>
+</head>
+<body>
+<div id="rc-pwa-root"><div class="fallback" role="status">Loading Werkschaft Remote…</div></div>
+<script type="module">
+const root = document.getElementById('rc-pwa-root');
+const scheme = matchMedia('(prefers-color-scheme: dark)');
+function syncTheme() {
+  let preference = new URL(location.href).searchParams.get('theme');
+  try { preference ||= localStorage.getItem('theme'); } catch { /* Storage is optional. */ }
+  document.documentElement.dataset.theme = ['dark', 'light'].includes(preference) ? preference : scheme.matches ? 'dark' : 'light';
+}
+syncTheme();
+scheme.addEventListener('change', syncTheme);
+addEventListener('storage', syncTheme);
+let registration;
+const registering = 'serviceWorker' in navigator
+  ? navigator.serviceWorker.register('./sw.js', { scope: './' }).then((value) => { registration = value; }).catch(() => {})
+  : Promise.resolve();
+async function boot() {
+  try {
+    const { bootstrapMobileRemoteChat } = await import('./app.mjs');
+    await registering;
+    await bootstrapMobileRemoteChat(root, registration ? { registration } : {});
+  } catch {
+    root.innerHTML = '<div class="fallback" role="alert"><h1>Werkschaft Remote</h1><p>The app could not load. Connect to the internet and retry.</p><button type="button">Retry</button></div>';
+    root.querySelector('button').addEventListener('click', boot, { once: true });
+  }
+}
+void boot();
+</script>
+</body>
+</html>

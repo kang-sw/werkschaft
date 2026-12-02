@@ -21,6 +21,7 @@ on:
       - main
     paths:
       - "site/**"
+      - "agents-plugin-tool/frontend/**"
       - "scripts/build-werkschaft-changelog.mjs"
       - "scripts/build-werkschaft-release-data.mjs"
       - "scripts/test-werkschaft-release-data.mjs"
@@ -96,9 +97,14 @@ jobs:
       - name: Test the release data and download contracts
         run: node --test scripts/test-werkschaft-release-data.mjs
 
+      - name: Build remote chat
+        working-directory: agents-plugin-tool/frontend
+        run: npm ci --no-audit --no-fund && node build.mjs --target=site
+
       - name: Syntax-check the site scripts
         run: |
-          for file in site/*.js; do
+          for file in site/*.js site/remote/*.js site/remote/*.mjs; do
+            [ -e "$file" ] || continue
             node --check "$file"
           done
 

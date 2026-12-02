@@ -419,7 +419,8 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 	for _, want := range []string{
 		`<div class="top-left" id="slot-top-left">`,
 		`<div class="top-center" id="slot-top-center">`,
-		`<div class="top-right" id="slot-top-right" aria-hidden="true"></div>`,
+		`<div class="top-right" id="slot-top-right"><div id="rc-trigger-wrap">`,
+		`class="rc-trigger-btn" id="rc-trigger-btn" aria-haspopup="dialog" aria-controls="rc-drawer"`,
 		`class="qsslot" id="qsslot" data-shell-qs="1"`,
 		`id="tkqs-kbd"`,
 		`class="tph tph-branch"`,

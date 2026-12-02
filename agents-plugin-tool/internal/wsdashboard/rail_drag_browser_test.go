@@ -67,7 +67,7 @@ func TestRailDragLiveBrowser(t *testing.T) {
 // out. churn(n) changes the n-th live state (working phases, subagent
 // counts) and wakes the rail stream. With an isolated HOME,
 // PLAYWRIGHT_BROWSERS_PATH must name cached browsers.
-func railDragFixture(t *testing.T) (string, func(n int)) {
+func railDragFixture(t *testing.T, pageIDs ...string) (string, func(n int)) {
 	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
@@ -113,6 +113,9 @@ func railDragFixture(t *testing.T) (string, func(n int)) {
 		}
 	}
 	src := newPageFake()
+	for _, id := range pageIDs {
+		src.setPage(id, PageContent{HasBoard: true})
+	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

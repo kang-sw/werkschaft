@@ -192,6 +192,7 @@
         if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
         if (m.wsShell === "key" && m.key === "ctrl-space") shCtrlSpace();
         else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        else if (m.wsShell === "key" && m.key === "remote-chat") rcToggle();
         else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
@@ -247,6 +248,7 @@
           if (!on) break;
           if (m.key === "ctrl-space") shCtrlSpace();
           else if (m.key === "companion") companionShortcut();
+          else if (m.key === "remote-chat") rcToggle();
           else if (m.key === "rail") railKey();
           else if (m.key === "esc" && railShown()) railOpen(false);
           break;
@@ -593,3 +595,9 @@
     if (settings) shOpenSettings(address);
   }
 
+  if (framed) doc.addEventListener("keydown", function (event) {
+    if (!event.defaultPrevented && !event.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+      event.preventDefault(); shPost("key", { key: "remote-chat" });
+    }
+  });

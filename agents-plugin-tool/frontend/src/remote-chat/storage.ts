@@ -1,0 +1,243 @@
+import type {
+  ChatMessage, ContactSession, ConversationRecord, HostRecord, VapidKeyRecord, ZeroSecretBackupV1,
+} from "./types.ts";
+
+export interface EventPatch {
+  message?: ChatMessage;
+  conversation?: ConversationRecord;
+}
+
+export interface RemoteChatStore {
+  listHosts(): Promise<HostRecord[]>;
+  getHost(id: string): Promise<HostRecord | undefined>;
+  putHost(host: HostRecord): Promise<void>;
+  deleteHost(id: string): Promise<void>;
+  listContacts(hostId?: string): Promise<ContactSession[]>;
+  putContact(contact: ContactSession): Promise<void>;
+  deleteContact(hostId: string, sessionId: string): Promise<void>;
+  listConversations(): Promise<ConversationRecord[]>;
+  getConversation(id: string): Promise<ConversationRecord | undefined>;
+  putConversation(conversation: ConversationRecord): Promise<void>;
+  deleteConversation(id: string): Promise<void>;
+  listMessages(convId?: string): Promise<ChatMessage[]>;
+  getMessage(eventId: string): Promise<ChatMessage | undefined>;
+  putMessage(message: ChatMessage): Promise<void>;
+  deleteMessage(eventId: string): Promise<void>;
+  hasSeen(eventId: string): Promise<boolean>;
+  markSeen(eventId: string): Promise<void>;
+  listSeenEvents(): Promise<string[]>;
+  // A replay marker commits with its timeline/room changes, before transport ACK.
+  commitEvent(eventId: string, patch: EventPatch): Promise<boolean>;
+  getVapidKey(): Promise<VapidKeyRecord | undefined>;
+  putVapidKey(key: VapidKeyRecord): Promise<void>;
+  close(): void;
+}
+
+export function contactKey(hostId: string, sessionId: string): string {
+  return JSON.stringify([hostId, sessionId]);
+}
+
+function chronological(a: ChatMessage, b: ChatMessage): number {
+  return a.ts.localeCompare(b.ts) || a.event_id.localeCompare(b.event_id);
+}
+
+export class MemoryStore implements RemoteChatStore {
+  private hosts = new Map<string, HostRecord>();
+  private contacts = new Map<string, ContactSession>();
+  private conversations = new Map<string, ConversationRecord>();
+  private messages = new Map<string, ChatMessage>();
+  private seen = new Set<string>();
+  private vapid: VapidKeyRecord | undefined;
+
+  async listHosts(): Promise<HostRecord[]> { return structuredClone([...this.hosts.values()]); }
+  async getHost(id: string): Promise<HostRecord | undefined> { return structuredClone(this.hosts.get(id)); }
+  async putHost(host: HostRecord): Promise<void> { this.hosts.set(host.host_id, structuredClone(host)); }
+  async deleteHost(id: string): Promise<void> { this.hosts.delete(id); }
+  async listContacts(hostId?: string): Promise<ContactSession[]> {
+    return structuredClone([...this.contacts.values()].filter((c) => hostId === undefined || c.host_id === hostId));
+  }
+  async putContact(contact: ContactSession): Promise<void> {
+    this.contacts.set(contactKey(contact.host_id, contact.session_reply_id), structuredClone(contact));
+  }
+  async deleteContact(hostId: string, sessionId: string): Promise<void> { this.contacts.delete(contactKey(hostId, sessionId)); }
+  async listConversations(): Promise<ConversationRecord[]> { return structuredClone([...this.conversations.values()]); }
+  async getConversation(id: string): Promise<ConversationRecord | undefined> { return structuredClone(this.conversations.get(id)); }
+  async putConversation(conversation: ConversationRecord): Promise<void> { this.conversations.set(conversation.conv_id, structuredClone(conversation)); }
+  async deleteConversation(id: string): Promise<void> { this.conversations.delete(id); }
+  async listMessages(convId?: string): Promise<ChatMessage[]> {
+    return structuredClone([...this.messages.values()].filter((m) => convId === undefined || m.conv_id === convId).sort(chronological));
+  }
+  async getMessage(eventId: string): Promise<ChatMessage | undefined> { return structuredClone(this.messages.get(eventId)); }
+  async putMessage(message: ChatMessage): Promise<void> { this.messages.set(message.event_id, structuredClone(message)); }
+  async deleteMessage(eventId: string): Promise<void> { this.messages.delete(eventId); }
+  async hasSeen(eventId: string): Promise<boolean> { return this.seen.has(eventId); }
+  async markSeen(eventId: string): Promise<void> { this.seen.add(eventId); }
+  async listSeenEvents(): Promise<string[]> { return [...this.seen]; }
+  async commitEvent(eventId: string, patch: EventPatch): Promise<boolean> {
+    if (this.seen.has(eventId)) return false;
+    const message = patch.message ? structuredClone(patch.message) : undefined;
+    const conversation = patch.conversation ? structuredClone(patch.conversation) : undefined;
+    if (message) this.messages.set(message.event_id, message);
+    if (conversation) this.conversations.set(conversation.conv_id, conversation);
+    this.seen.add(eventId);
+    return true;
+  }
+  async getVapidKey(): Promise<VapidKeyRecord | undefined> { return structuredClone(this.vapid); }
+  async putVapidKey(key: VapidKeyRecord): Promise<void> { this.vapid = structuredClone(key); }
+  close(): void {}
+}
+
+type Table = "hosts" | "contacts" | "conversations" | "messages" | "seen_events" | "vapid";
+
+// Small mutable metadata and queried message history use keyed IndexedDB rows.
+// The database handle stays open; each change writes only its affected records.
+export class IndexedDBStore implements RemoteChatStore {
+  private database: Promise<IDBDatabase>;
+
+  constructor(name = "ws-remote-chat", factory: IDBFactory = indexedDB) {
+    this.database = new Promise((resolve, reject) => {
+      const request = factory.open(name, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        db.createObjectStore("hosts", { keyPath: "host_id" });
+        db.createObjectStore("contacts", { keyPath: ["host_id", "session_reply_id"] }).createIndex("host", "host_id");
+        db.createObjectStore("conversations", { keyPath: "conv_id" });
+        db.createObjectStore("messages", { keyPath: "event_id" }).createIndex("conversation", "conv_id");
+        db.createObjectStore("seen_events");
+        db.createObjectStore("vapid", { keyPath: "id" });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  private async read<T>(table: Table, request: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(table, "readonly");
+      const req = request(tx.objectStore(table));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error ?? req.error ?? new Error("Storage read aborted"));
+      tx.onerror = () => reject(tx.error ?? req.error);
+    });
+  }
+
+  private async write(table: Table, run: (store: IDBObjectStore) => void): Promise<void> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(table, "readwrite");
+      run(tx.objectStore(table));
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Storage write aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  listHosts(): Promise<HostRecord[]> { return this.read("hosts", (s) => s.getAll()); }
+  getHost(id: string): Promise<HostRecord | undefined> { return this.read("hosts", (s) => s.get(id)); }
+  putHost(host: HostRecord): Promise<void> { return this.write("hosts", (s) => { s.put(host); }); }
+  deleteHost(id: string): Promise<void> { return this.write("hosts", (s) => { s.delete(id); }); }
+  listContacts(hostId?: string): Promise<ContactSession[]> {
+    return this.read("contacts", (s) => hostId === undefined ? s.getAll() : s.index("host").getAll(hostId));
+  }
+  putContact(contact: ContactSession): Promise<void> { return this.write("contacts", (s) => { s.put(contact); }); }
+  deleteContact(hostId: string, sessionId: string): Promise<void> { return this.write("contacts", (s) => { s.delete([hostId, sessionId]); }); }
+  listConversations(): Promise<ConversationRecord[]> { return this.read("conversations", (s) => s.getAll()); }
+  getConversation(id: string): Promise<ConversationRecord | undefined> { return this.read("conversations", (s) => s.get(id)); }
+  putConversation(conversation: ConversationRecord): Promise<void> { return this.write("conversations", (s) => { s.put(conversation); }); }
+  deleteConversation(id: string): Promise<void> { return this.write("conversations", (s) => { s.delete(id); }); }
+  async listMessages(convId?: string): Promise<ChatMessage[]> {
+    const rows = await this.read<ChatMessage[]>("messages", (s) => convId === undefined ? s.getAll() : s.index("conversation").getAll(convId));
+    return rows.sort(chronological);
+  }
+  getMessage(eventId: string): Promise<ChatMessage | undefined> { return this.read("messages", (s) => s.get(eventId)); }
+  putMessage(message: ChatMessage): Promise<void> { return this.write("messages", (s) => { s.put(message); }); }
+  deleteMessage(eventId: string): Promise<void> { return this.write("messages", (s) => { s.delete(eventId); }); }
+  async hasSeen(eventId: string): Promise<boolean> { return (await this.read("seen_events", (s) => s.getKey(eventId))) !== undefined; }
+  markSeen(eventId: string): Promise<void> { return this.write("seen_events", (s) => { s.put(true, eventId); }); }
+  async listSeenEvents(): Promise<string[]> { return (await this.read("seen_events", (s) => s.getAllKeys())).map(String); }
+  async commitEvent(eventId: string, patch: EventPatch): Promise<boolean> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["seen_events", "messages", "conversations"], "readwrite");
+      let inserted = false;
+      const seen = tx.objectStore("seen_events");
+      const request = seen.getKey(eventId);
+      request.onsuccess = () => {
+        if (request.result !== undefined) return;
+        if (patch.message) tx.objectStore("messages").put(patch.message);
+        if (patch.conversation) tx.objectStore("conversations").put(patch.conversation);
+        seen.put(true, eventId);
+        inserted = true;
+      };
+      tx.oncomplete = () => resolve(inserted);
+      tx.onabort = () => reject(tx.error ?? new Error("Event commit aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  getVapidKey(): Promise<VapidKeyRecord | undefined> { return this.read("vapid", (s) => s.get("device")); }
+  putVapidKey(key: VapidKeyRecord): Promise<void> { return this.write("vapid", (s) => { s.put(key); }); }
+  close(): void { void this.database.then((db) => db.close()); }
+}
+
+export async function exportZeroSecretBackup(store: RemoteChatStore, now = new Date()): Promise<ZeroSecretBackupV1> {
+  const [hosts, contacts, conversations, messages, seen_events] = await Promise.all([
+    store.listHosts(), store.listContacts(), store.listConversations(), store.listMessages(), store.listSeenEvents(),
+  ]);
+  // Allowlist metadata: future credential fields must never join a backup by spread.
+  return {
+    v: 1, exported_at: now.toISOString(),
+    hosts: hosts.map((h) => ({ host_id: h.host_id, host_name: h.host_name, relay_url: h.relay_url, is_local: h.is_local, updated_at: h.updated_at })),
+    contacts: contacts.map((c) => ({
+      host_id: c.host_id, session_reply_id: c.session_reply_id, session_label: c.session_label, dir_name: c.dir_name,
+      branch_name: c.branch_name, harness: c.harness, hosted: c.hosted, binding_mode: c.binding_mode,
+      delivery_mode: c.delivery_mode, turn_state: c.turn_state, status: c.status, updated_at: c.updated_at,
+    })),
+    conversations: conversations.map((c) => ({
+      conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
+      members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted })),
+      hop_count: c.hop_count, hop_budget: c.hop_budget, hop_paused: c.hop_paused, muted: c.muted, auto_flush: c.auto_flush,
+      pending_flush_event_ids: [...c.pending_flush_event_ids], created_at: c.created_at, updated_at: c.updated_at,
+    })),
+    messages: messages.map((m) => ({
+      event_id: m.event_id, conv_id: m.conv_id, role: m.role, text: m.text, ts: m.ts, updated_at: m.updated_at,
+      host_id: m.host_id, session_reply_id: m.session_reply_id, fromFlush: m.fromFlush,
+      forwarded_event_ids: m.forwarded_event_ids ? [...m.forwarded_event_ids] : undefined,
+      receipts: m.receipts.map((r) => ({ host_id: r.host_id, session_reply_id: r.session_reply_id, status: r.status, reason: r.reason, updated_at: r.updated_at })),
+    })),
+    seen_events,
+  };
+}
+
+export async function importZeroSecretBackup(store: RemoteChatStore, backup: ZeroSecretBackupV1): Promise<void> {
+  if (backup.v !== 1 || !Array.isArray(backup.hosts) || !Array.isArray(backup.contacts) || !Array.isArray(backup.conversations) || !Array.isArray(backup.messages) || !Array.isArray(backup.seen_events)) {
+    throw new Error("Unsupported remote chat backup");
+  }
+  for (const host of backup.hosts) {
+    if (!await store.getHost(host.host_id)) {
+      // Imported records always require pairing on this device; metadata confers no trust.
+      await store.putHost({ host_id: host.host_id, host_name: host.host_name, relay_url: host.relay_url,
+        is_local: false, status: "unpaired", last_seq: 0, updated_at: host.updated_at });
+    }
+  }
+  const contacts = new Map((await store.listContacts()).map((c) => [contactKey(c.host_id, c.session_reply_id), c]));
+  for (const contact of backup.contacts) {
+    if (!contacts.has(contactKey(contact.host_id, contact.session_reply_id))) await store.putContact(contact);
+  }
+  for (const conversation of backup.conversations) {
+    if (!await store.getConversation(conversation.conv_id)) {
+      // History import must not wake live agents or resume another device's pending wave.
+      await store.putConversation({ ...conversation, hop_paused: true, pending_flush_event_ids: [] });
+    }
+  }
+  for (const message of backup.messages) {
+    const local = await store.getMessage(message.event_id);
+    if (!local || local.updated_at < message.updated_at) await store.putMessage(message);
+    await store.markSeen(message.event_id);
+  }
+  for (const id of backup.seen_events) await store.markSeen(id);
+}

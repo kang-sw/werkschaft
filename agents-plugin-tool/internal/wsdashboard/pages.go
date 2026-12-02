@@ -120,6 +120,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-rail.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
+	"dashboard-remote-chat.js",
 	"dashboard-rail-forget.js",
 	"dashboard-holders.js",
 	"dashboard-ephemeral.js",
@@ -259,6 +260,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-remote-chat.css",
 	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
@@ -726,6 +728,7 @@ type pageAssetsData struct {
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
 	BoardAuditFile     string
+	RemoteChatFile     string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -859,6 +862,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	companionStageWindowName, _ := companionStageWindowAsset()
 	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
+	remoteChatName, _ := remoteChatAsset()
 	wrefHoverName, _ := wrefHoverAsset()
 	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
@@ -952,6 +956,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TextFileScript:     template.JS(textFileScript),
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
+			RemoteChatFile:     remoteChatName,
 			WrefHoverFile:      wrefHoverName,
 			TopbarGitDiffFile:  topbarGitDiffName,
 			BoardAuditFile:     boardAuditName,

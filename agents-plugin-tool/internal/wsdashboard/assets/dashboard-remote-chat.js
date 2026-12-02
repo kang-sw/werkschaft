@@ -1,0 +1,150 @@
+  // Shell-owned state stays mounted while session frames swap.
+  var rcDragOrigin = null;
+  var mountedRemoteChat = null, remoteChatMount = null, remoteRailDrag = null;
+  var remoteBindingByRid = new Map(), remoteBindingRevision = 0, remoteBindingBusy = new Set();
+  var rcDrawer = shell && $("rc-drawer"), rcHost = shell && $("rc-drawer-host");
+  var rcTrigger = shell && $("rc-trigger-btn"), rcBadge = shell && $("rc-trigger-badge");
+  function applyRailRemoteMarks() {
+    if (!shell || !remoteBindingByRid || !railEl) return;
+    q(".wsbar, .wthd", railEl).forEach(function (header) {
+      if (header.getAttribute("draggable") !== "true") header.setAttribute("draggable", "true");
+    });
+    q(".rs[data-rid]", railEl).forEach(function (row) {
+      var active = !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived");
+      if (row.getAttribute("draggable") !== String(active)) row.setAttribute("draggable", String(active));
+      var binding = remoteBindingByRid.get(row.getAttribute("data-rid")) || "unbound";
+      if (row.getAttribute("data-remote-binding") !== binding) row.setAttribute("data-remote-binding", binding);
+    });
+    if (rp && rp.kind === "row" && rp.P && rp.P.remoteSync) rp.P.remoteSync();
+  }
+  function rcDirectory(entries) {
+    var next = new Map();
+    (entries || []).forEach(function (entry) {
+      if (entry && typeof entry.session_reply_id === "string" && ["remote_bound", "local_only", "unbound"].indexOf(entry.binding_mode) >= 0) next.set(entry.session_reply_id, entry.binding_mode);
+    });
+    remoteBindingByRid = next;
+    remoteBindingRevision++;
+    applyRailRemoteMarks();
+  }
+  function rcReport() { toast(wsT("js.remote.error")); }
+  function rcLoad() {
+    if (!shell || !rcHost || !window.wsRemoteChatModule) return Promise.reject(new Error("Remote chat module unavailable"));
+    if (remoteChatMount) return remoteChatMount;
+    rcHost.setAttribute("aria-busy", "true");
+    rcHost.textContent = wsT("js.remote.loading");
+    remoteChatMount = import(window.wsRemoteChatModule).then(function (module) {
+      var strings = {}, prefix = "js.remote.text.";
+      Object.keys(window.wsI18n.t).forEach(function (key) {
+        if (key.indexOf(prefix) === 0) strings[key.slice(prefix.length)] = window.wsI18n.t[key];
+      });
+      rcHost.textContent = "";
+      rcHost.removeAttribute("aria-busy");
+      return module.bootstrapDesktopRemoteChat(rcHost, {
+        locale: window.wsI18n.lang, strings: strings, onClose: function () { rcSetOpen(false); },
+        onUnreadChange: function (count) { rcBadge.textContent = String(count); rcBadge.hidden = !count; },
+        onLocalDirectoryChange: rcDirectory
+      });
+    }).then(function (mounted) {
+      mountedRemoteChat = mounted;
+      mounted.setVisible(!rcDrawer.hidden);
+      mounted.setRailDragState(remoteRailDrag);
+      return mounted;
+    }).catch(function (error) {
+      remoteChatMount = null;
+      rcHost.removeAttribute("aria-busy");
+      rcHost.textContent = wsT("js.remote.error");
+      throw error;
+    });
+    return remoteChatMount;
+  }
+  function rcSetOpen(open) {
+    if (!rcDrawer || !rcTrigger) return;
+    var hadFocus = rcDrawer.contains(doc.activeElement);
+    rcDrawer.hidden = !open;
+    rcTrigger.setAttribute("aria-expanded", String(!!open));
+    if (mountedRemoteChat) mountedRemoteChat.setVisible(!!open);
+    if (open) rcLoad().then(function () {
+      if (!rcDrawer.hidden) { var first = rcHost.querySelector("button"); if (first) first.focus(); }
+    }).catch(rcReport);
+    else if (hadFocus) rcTrigger.focus();
+  }
+  function rcToggle() { if (shell && rcDrawer) rcSetOpen(rcDrawer.hidden); }
+  function rcRailPayload(target) {
+    if (!shell || !target || !target.closest || target.closest(".drgrip, input, textarea, select, [contenteditable], button:not(.wstog)")) return null;
+    var source = target.closest(".rs, .wthd, .wsbar");
+    if (!source || !railEl || !railEl.contains(source)) return null;
+    var kind = source.classList.contains("rs") ? "session" : source.classList.contains("wthd") ? "branch" : "workspace";
+    var box = kind === "session" ? source : source.closest(kind === "branch" ? ".rwt" : ".rws");
+    if (!box) return null;
+    var rows = kind === "session" ? [source] : q(".rs[data-rid]", box);
+    var ids = [];
+    rows.forEach(function (row) {
+      var id = row.getAttribute("data-rid");
+      if (id && !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived") && ids.indexOf(id) < 0) ids.push(id);
+    });
+    var name = source.querySelector(kind === "session" ? ".rid" : kind === "branch" ? ".br" : ".nm");
+    return ids.length ? { kind: kind, label: name ? name.textContent.trim() : "", sessionIds: ids } : null;
+  }
+  function rcStartRailDrag(payload) {
+    remoteRailDrag = payload;
+    if (mountedRemoteChat) mountedRemoteChat.setRailDragState(payload);
+    else rcLoad().catch(rcReport);
+  }
+  function rcEndRailDrag() {
+    rcDragOrigin = null;
+    remoteRailDrag = null;
+    if (mountedRemoteChat) mountedRemoteChat.setRailDragState(null);
+    railRelease();
+  }
+  function rcToggleBinding(row) {
+    var id = row.getAttribute("data-rid");
+    if (!id || remoteBindingBusy.has(id)) return;
+    var enabled = remoteBindingByRid.get(id) !== "remote_bound";
+    var belongs = mountedRemoteChat && mountedRemoteChat.broker.listConversations().some(function (room) {
+      return room.members.some(function (member) {
+        return member.session_reply_id === id && mountedRemoteChat.broker.listHosts().some(function (host) { return host.is_local && host.host_id === member.host_id; });
+      });
+    });
+    var binding = enabled ? "remote_bound" : belongs ? "local_only" : "unbound";
+    remoteBindingBusy.add(id);
+    fetch("/api/remote/sessions/" + encodeURIComponent(id) + "/binding", {
+      method: "PUT", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ binding_mode: binding })
+    }).then(function (response) {
+      if (!response.ok) throw new Error("Binding update refused");
+      return response.json();
+    }).then(function (body) {
+      var entry = body.entry;
+      if (!entry || entry.session_reply_id !== id) throw new Error("Invalid binding response");
+      remoteBindingByRid.set(id, entry.binding_mode);
+      remoteBindingRevision++;
+      applyRailRemoteMarks();
+      // Feed the owned broker too: the stream may still be reconnecting.
+      if (mountedRemoteChat) {
+        var host = mountedRemoteChat.broker.listHosts().find(function (host) { return host.is_local; });
+        if (host) mountedRemoteChat.broker.receive(host.host_id, { v: 1, type: "directory_delta", upsert: [entry], remove: [], ts: new Date().toISOString() }).catch(rcReport);
+        if (rcHost.querySelector('.rc-rail-btn[aria-pressed="true"][data-rc-tab="serve"]')) mountedRemoteChat.refreshServe().catch(rcReport);
+      }
+      toast(wsT(enabled ? "js.remote.rail.enabled" : "js.remote.rail.disabled"));
+    }).catch(rcReport).finally(function () { remoteBindingBusy.delete(id); });
+  }
+  if (shell && rcTrigger) {
+    rcTrigger.addEventListener("click", rcToggle);
+    doc.addEventListener("keydown", function (event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+        event.preventDefault(); rcToggle();
+      } else if (event.key === "Escape" && !rcDrawer.hidden && rcDrawer.contains(doc.activeElement)
+        && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
+        event.preventDefault(); rcSetOpen(false);
+      }
+    });
+    // Initial marks do not load IndexedDB, crypto, or a WebSocket.
+    var rcInitialRevision = remoteBindingRevision;
+    fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {
+      if (!response.ok) throw new Error("Directory request refused");
+      return response.json();
+    }).then(function (body) {
+      if (remoteBindingRevision === rcInitialRevision) rcDirectory(body.entries);
+    }).catch(function () {});
+  }
