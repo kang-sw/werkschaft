@@ -626,7 +626,7 @@ def handle(msg):
             "records": [{
                 "type": "test_note",
                 "key": {"bucket": "sync", "note_id": "m1"},
-                "data": {"title": "Synced", "body": "cursor=" + str((loaded or {}).get("result", {}).get("cursor"))}
+                "data": {"title": params.get("workspace_id", "omitted"), "body": "cursor=" + str((loaded or {}).get("result", {}).get("cursor"))}
             }]
         })
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
@@ -636,7 +636,7 @@ def handle(msg):
             "records": [{
                 "type": "test_note",
                 "key": {"bucket": params.get("conversation_ext_id", "c1"), "note_id": "hist-1"},
-                "data": {"title": "Backfill", "body": "older history item"}
+                "data": {"title": params.get("workspace_id", "omitted"), "body": "older history item"}
             }]
         })
         send({"jsonrpc": "2.0", "id": mid, "result": {"next_cursor": "page-2", "fetched": 1}})
@@ -747,7 +747,7 @@ for raw in sys.stdin:
 		t.Fatalf("Supervisor event/ephemeral burst grew -wal: before=%d after=%d", walBeforeBurst, walAfterBurst)
 	}
 
-	if err := sup.SyncNow(ctx, "sync-ext", ""); err != nil {
+	if err := sup.SyncNow(ctx, "sync-ext", "", "workspace-1"); err != nil {
 		t.Fatalf("SyncNow: %v", err)
 	}
 	sr, err := cache.Search(ctx, SearchRequest{PluginID: "sync-ext", RecordType: "test_note", Query: "cur-42"})
@@ -756,12 +756,20 @@ for raw in sys.stdin:
 	}
 
 	hf, err := sup.HistoryFetch(ctx, "sync-ext", HistoryFetchParams{
+		WorkspaceID:       "workspace-2",
 		ConversationExtID: "c1",
 		Limit:             20,
 		Direction:         "older",
 	})
 	if err != nil || hf.Fetched != 1 || hf.NextCursor == nil || *hf.NextCursor != "page-2" {
 		t.Fatalf("HistoryFetch = (%+v, %v), want fetched=1 next_cursor=page-2", hf, err)
+	}
+
+	for _, workspace := range []string{"workspace-1", "workspace-2"} {
+		res, err := cache.Search(ctx, SearchRequest{PluginID: "sync-ext", RecordType: "test_note", Filters: map[string]any{"title": workspace}})
+		if err != nil || len(res.Records) != 1 {
+			t.Fatalf("core wrapper workspace %s: %+v %v", workspace, res, err)
+		}
 	}
 
 	if err := sup.SyncStop(ctx, "sync-ext"); err != nil {

@@ -132,6 +132,7 @@ type CacheStore struct {
 	closed          bool
 	checkpointTimer *time.Timer
 	firstDirtyAt    time.Time
+	projectors      []RecordProjector
 	types           map[string]*compiledRecordType
 	cursors         map[cursorKey]string
 }
@@ -482,6 +483,14 @@ func compileRecordTypeSpec(spec RecordTypeSpec) (*compiledRecordType, error) {
 // invalid records reject only those records in result.Rejected while valid
 // records in the same batch commit atomically.
 func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUpsertParams) (CacheUpsertResult, error) {
+	return s.UpsertIf(ctx, pluginID, params, nil)
+}
+
+// UpsertIf applies an envelope only when predicate is true in the same locked
+// transaction. The predicate must not call back into CacheStore and may be
+// replayed on SQLITE_BUSY. This supports an RPC reply that must yield to a
+// concurrently committed adapter echo without splitting the check and write.
+func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params CacheUpsertParams, predicate func(*sql.Tx) (bool, error)) (CacheUpsertResult, error) {
 	if err := ValidatePluginID(pluginID); err != nil {
 		return CacheUpsertResult{}, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
 	}
@@ -497,7 +506,20 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var committed bool
+	var events [][]ProjectionEvent
+	// Dispatch after unlocking: event consumers may read the shared connection.
+	defer func() {
+		projectors := append([]RecordProjector(nil), s.projectors...)
+		s.mu.Unlock()
+		if committed {
+			for i, batch := range events {
+				if len(batch) > 0 {
+					projectors[i].AfterCommit(pluginID, batch)
+				}
+			}
+		}
+	}()
 	if s.closed {
 		return CacheUpsertResult{}, ErrCacheClosed
 	}
@@ -524,6 +546,16 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 
 		res.Applied = 0
 		res.Rejected = res.Rejected[:0]
+		events = make([][]ProjectionEvent, len(s.projectors))
+		if predicate != nil {
+			apply, err := predicate(tx)
+			if err != nil {
+				return err
+			}
+			if !apply {
+				return nil
+			}
+		}
 		seenSnapshotKeys := map[string]struct{}{}
 
 		for i, rec := range params.Records {
@@ -571,6 +603,13 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 				`, pluginID, rec.Type, keyCanon, keyJSON, nowMs); err != nil {
 					return err
 				}
+				for j, projector := range s.projectors {
+					batch, err := projector.OnTombstone(ctx, tx, pluginID, rec.Type, normKey, nowMs)
+					if err != nil {
+						return err
+					}
+					events[j] = append(events[j], batch...)
+				}
 				res.Applied++
 				continue
 			}
@@ -596,6 +635,16 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 				mergedData[k] = v
 			}
 
+			var validationErr error
+			for _, projector := range s.projectors {
+				if validationErr = projector.Validate(rec.Type, normKey, mergedData); validationErr != nil {
+					break
+				}
+			}
+			if validationErr != nil {
+				res.Rejected = append(res.Rejected, CacheUpsertRejection{Index: i, Code: JSONRPCInvalidParams, Message: validationErr.Error()})
+				continue
+			}
 			dataBytes, err := json.Marshal(mergedData)
 			if err != nil {
 				res.Rejected = append(res.Rejected, CacheUpsertRejection{
@@ -619,6 +668,13 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 			`, pluginID, rec.Type, keyCanon, keyJSON, string(dataBytes), indexedText, nowMs); err != nil {
 				return err
 			}
+			for j, projector := range s.projectors {
+				batch, err := projector.OnUpsert(ctx, tx, pluginID, ProjectedRecord{Type: rec.Type, Key: normKey, Data: mergedData, UpdatedAt: nowMs})
+				if err != nil {
+					return err
+				}
+				events[j] = append(events[j], batch...)
+			}
 			res.Applied++
 		}
 
@@ -630,7 +686,11 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 			if err != nil {
 				return err
 			}
-			var toTombstone []int64
+			type sweptRecord struct {
+				rowID int64
+				key   map[string]string
+			}
+			var toTombstone []sweptRecord
 			for rows.Next() {
 				var rowID int64
 				var recKey, kJSON string
@@ -646,7 +706,12 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 					continue
 				}
 				if rawKeyMatchesScope(rowKeyObj, scopePrefix) {
-					toTombstone = append(toTombstone, rowID)
+					norm, _, _, err := validateAndEncodeKey(scopeSpec, rowKeyObj)
+					if err != nil {
+						rows.Close()
+						return err
+					}
+					toTombstone = append(toTombstone, sweptRecord{rowID, norm})
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -655,11 +720,18 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 			}
 			rows.Close()
 
-			for _, rowID := range toTombstone {
+			for _, swept := range toTombstone {
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE ext_records SET tombstone = 1, indexed_text = '', updated_at = ? WHERE rowid = ?
-				`, nowMs, rowID); err != nil {
+				`, nowMs, swept.rowID); err != nil {
 					return err
+				}
+				for j, projector := range s.projectors {
+					batch, err := projector.OnTombstone(ctx, tx, pluginID, scopeSpec.spec.Name, swept.key, nowMs)
+					if err != nil {
+						return err
+					}
+					events[j] = append(events[j], batch...)
 				}
 			}
 		}
@@ -669,6 +741,7 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 	if err != nil {
 		return CacheUpsertResult{}, err
 	}
+	committed = true
 	if res.Applied > 0 || scopeSpec != nil {
 		s.scheduleCheckpointLocked()
 	}
@@ -1036,6 +1109,11 @@ func (s *CacheStore) DeletePluginData(ctx context.Context, pluginID string) erro
 			`DELETE FROM ext_blobs WHERE plugin_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, stmt, pluginID); err != nil {
+				return err
+			}
+		}
+		for _, projector := range s.projectors {
+			if err := projector.OnDeletePlugin(ctx, tx, pluginID); err != nil {
 				return err
 			}
 		}
