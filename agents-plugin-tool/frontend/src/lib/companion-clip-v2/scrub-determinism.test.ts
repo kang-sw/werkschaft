@@ -83,14 +83,14 @@ const clips = [["phone_check", phoneCheck], ["synthetic ik -> attach + ik_off", 
 // While ik_off fades, the hand target must come from the pinned desk grip, never the palm-attached phone.
 function assertDesk(name: string, T: number, got: Snapshot): void {
   const d = Math.hypot(...got.hand.map((v, i) => v - deskGrip[i]!));
-  assert.ok(d < 0.1, `${name} T=${T} hand target is ${d} from the desk grip`);
+  assert.ok(d < 1e-4, `${name} T=${T} hand target is ${d} from the desk grip`);
 }
 
 for (const [name, make] of clips) {
   test(`${name}: scrub result is independent of direction and history`, async () => {
     const playback = await make();
     const worst: Record<string, number> = {};
-    for (const T of [0.45, 0.55, 0.65, 1.0, 1.5]) {
+    for (const T of [0.45, 0.55, 0.6, 0.65, 1.0, 1.5]) {
       const fresh = createRig().eval(playback, T);
       if (T < 0.72) assertDesk(name, T, fresh);
       const forward = createRig();
@@ -103,6 +103,7 @@ for (const [name, make] of clips) {
       back25.eval(playback, 2.5);
       const back25At = back25.eval(playback, T);
       for (const [label, got] of [["forward", forwardAt], ["back1.5", backAt], ["back2.5", back25At]] as const) {
+        if (T < 0.72) assertDesk(`${name} ${label}`, T, got);
         const d = distance(fresh, got);
         worst[label] = Math.max(worst[label] ?? 0, d);
         assert.ok(d < 1e-5, `${name} T=${T} ${label} differs by ${d}`);
@@ -117,12 +118,17 @@ for (const [name, make] of clips) {
     const playback = await make();
     const rig = createRig();
     let last = 0;
-    for (const t of [0, 0.15, 0.42, 0.45, 0.6, 0.72]) {
+    for (const t of [0, 0.15, 0.42, 0.45, 0.55, 0.6, 0.65, 0.72]) {
       const got = rig.eval(playback, t, Math.max(t - last, 1e-3));
       last = t;
       if (t >= 0.42 && t < 0.72) assertDesk(name, t, got);
     }
     const seek = createRig().eval(playback, 0.55, 0.016);
     assertDesk(name, 0.55, seek);
+  });
+
+  test(`${name}: cold live seek on a brand-new playback reads the pinned desk grip`, async () => {
+    const cold = await make(); // fresh playback: no memory.last, so the pin is the only source
+    assertDesk(name, 0.55, createRig().eval(cold, 0.55, 1 / 60));
   });
 }
