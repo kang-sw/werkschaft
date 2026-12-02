@@ -22,6 +22,7 @@ class El {
   appendChild(n) { this.kids.push(n); return n; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   hasAttribute(k) { return k in this.attrs; }
   querySelector() { return new El(); }
   addEventListener(k, f) { this.listeners[k] = f; }

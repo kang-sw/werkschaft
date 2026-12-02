@@ -3,7 +3,7 @@
 // submission tracking (`ws:cexec-admitted`, bounded poll, toast warnings), 0 px height invariance,
 // Solarized Light / dark palette, and the slot blocks. Runs the real composer scripts in Chromium
 // against a static composer fixture with a stubbed fetch (no daemon). Needs WS_PLAYWRIGHT_MODULE
-// (a playwright-core path) and PLAYWRIGHT_BROWSERS_PATH when Chromium is not installed by default.
+// (a playwright path) and PLAYWRIGHT_BROWSERS_PATH when Chromium is not installed by default.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -94,7 +94,6 @@ async function open(t, pre, opts) {
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
-  // A real origin, so sessionStorage works.
   await page.route('http://fx.test/', r => r.fulfill({ contentType: 'text/html', body: html }));
   const mount = async (afterReloadPre) => {
     await page.addScriptTag({ content: read('capsules.js') });
@@ -115,7 +114,7 @@ async function open(t, pre, opts) {
   const setLight = () => page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   if (opts && opts.colorScheme === 'light') await setLight();
   const ed = page.locator('.cfield [contenteditable]').first();
-  const type = async text => { await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Delete'); await page.keyboard.insertText(text); };
+  const type = async text => { await ed.click(); await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.press('Delete'); await page.keyboard.insertText(text); };
   const state = () => page.evaluate(() => ({ v: ctext.value, bang: composer.hasAttribute('data-bang'), hl: CSS.highlights.has('ws-bang'), sel: [ctext.selectionStart, ctext.selectionEnd] }));
   return { ctx, page, ed, type, state, errs, mount, setLight };
 }

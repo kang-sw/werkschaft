@@ -391,7 +391,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     v = await view('global');
     assert.match(traceOf(v, 'explore', 'large'), /claude\.large/);
     assert.match(traceOf(v, 'review', 'large'), /claude\.medium/, 'a size chip pins the size');
-    // Cycle: two custom groups, then g2 onto g1 after g1 onto g2; also test reserved tier name refusal & initial target select.
+    // Cycle: g1 onto g2, then g2 onto g1; reserved tier name refusal; initial target select.
     await openEditor('.tr-add-group');
     await card.locator('.grp-form input').fill('small');
     await card.locator('.grp-form input').press('Enter');
@@ -475,16 +475,17 @@ const plain = value => JSON.parse(JSON.stringify(value));
     function near(actual, expected, label) {
       assert.ok(Math.abs(actual - expected) <= 2, label + ': ' + actual + ' vs ' + expected);
     }
+    const park = sel => card.locator(sel).evaluate(el => {
+      const box = el.closest('.scontent');
+      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 80;
+    });
     for (const width of [1440, 800]) {
       await page.setViewportSize({width, height:1800});
       await settle(250);
       for (const selector of surfaces) {
         if (await insp.count()) await insp.locator('.close').click();
         await card.locator(selector).scrollIntoViewIfNeeded();
-        await card.locator(selector).evaluate(el => {
-          const box = el.closest('.scontent');
-          box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 80;
-        });
+        await park(selector);
         await settle(60);
         const before = await metrics(selector);
         await card.locator(selector).click();
@@ -558,7 +559,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('.title-line').click();
     assert.equal(await insp.count(), 0, 'outside pointer closes creator');
     // Re-acquire a horizontally panned bundle anchor after an async preview.
-    await card.locator('.term[data-bundle=deep-design]').scrollIntoViewIfNeeded();
+    // Anchor high: a low one makes the panel flip above.
+    await park('.term[data-bundle=deep-design]');
     await openEditor('.term[data-bundle=deep-design]');
     const bundleBefore = await metrics('.term[data-bundle=deep-design]');
     await insp.locator('.tr-bundle-effort').selectOption('max');
@@ -794,7 +796,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     for (const name of ['caller', 'lead']) assert.deepEqual(v.stored.bundles[name], {harness:'claude',model:'sonnet'});
     console.log('namespace: ordinary caller/lead nodes and bundles survive real saves');
 
-    // 9b. Builtin read-only view exposes + Group discoverability and jumps straight into Global group creation.
+    // 9b. Builtin read-only view exposes + Group and jumps into Global group creation.
     await frame.locator('[data-settings-precedence] [data-settings-scope=builtin]').click();
     await card.locator('.tr-add-group-ro').waitFor();
     await card.locator('.node').first().waitFor();
