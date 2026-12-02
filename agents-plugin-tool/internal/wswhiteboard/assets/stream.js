@@ -677,21 +677,26 @@
   function rehydrate(root, saved) {
     var scope = root || document, epoch = historyEpoch;
     unfilled.set(saved.key, saved);
+    var clearUnfilled = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };
     var liveH = histories(scope).find(function (n) { return n.getAttribute('data-history') === saved.key; });
+    var target = (liveH && liveH.closest && liveH.closest('section.topic')) || (!liveH && deferredTemplates(scope, true, saved.key)[0]) || scope;
     if (liveH) mountPlaceholder(liveH);
     fetchNames([saved.key]).promise.then(function (topics) {
-      if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key);
-      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false)) { if (liveH) clearPlaceholder(liveH, false); return; }
-      enqueueHydrate(scope, topics).then(function (filled) {
-        if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false)) { if (liveH) clearPlaceholder(liveH, false); return; }
+      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) clearPlaceholder(liveH, false); return; }
+      enqueueHydrate(target, topics).then(function (filled) {
+        if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) clearPlaceholder(liveH, false); return; }
         var kept = liveH && liveH.isConnected !== false ? kit.keep(liveH) : null;
         // The first restore already ran this snapshot's pending loads.
         if (filled) restore(scope, [Object.assign({}, saved, { pending: [] })]);
+        clearUnfilled();
         if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) clearPlaceholder(liveH, !!kept);
         if (kept) kept.apply();
+      }, function () {
+        clearUnfilled();
+        if (liveH) clearPlaceholder(liveH, false);
       });
     }, function () {
-      if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key);
+      clearUnfilled();
       if (liveH) clearPlaceholder(liveH, false);
     });
   }

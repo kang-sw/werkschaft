@@ -1375,3 +1375,171 @@ test('Minor 2: real BoardViewport controller integration with inside-topic place
   assert.equal(observedCards.size, 0, 'BoardViewport disconnected card ResizeObserver on reset');
   assert.equal(h.watches.filter(w => !w.unwatched).length, 0, 'wbHistory reset dropped all watches');
 });
+
+test('Delta Important 1: pagePaused() prioritizes window.top.wsTopVisible over local window.wsTopVisible when framed', async () => {
+  const h = createHarness();
+  const board = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('vis-top', { lazy: true, gapRows: '', gapCount: 6, anchor: 7, anchorH: 20 }) +
+      '<template data-history-topic="def-top" data-lazy></template>' +
+    '</div>'
+  );
+  const sec = board.querySelector('section.topic[data-topic="vis-top"]');
+  h.seenMap.set(sec, { visible: true });
+  h.visibleMap.set(sec, true);
+
+  // Conflicting predicates (top hidden, local claims visible) while document.hidden === true:
+  // top.wsTopVisible must take precedence and keep slices parked.
+  h.document.hidden = true;
+  h.document.documentElement.removeAttribute('data-animation-paused');
+  h.window.wsTopVisible = () => true;
+  h.window.top = { wsTopVisible: () => false };
+
+  const p = h.window.wbHistory.hydrateAll(board);
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 1);
+  h.requests[0].resolve([
+    { name: 'vis-top', html: topicHtml('vis-top', { lazy: false, gapRows: makeRowsRange(1, 6, 20), gapCount: 6, anchor: 7, anchorH: 20 }) },
+    { name: 'def-top', html: topicHtml('def-top', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+  ]);
+  await h.drainMicrotasks();
+  assert.equal(h.idleQueue.size, 0, 'top.wsTopVisible()===false parks second slice even when local wsTopVisible()===true');
+  assert.equal(board.querySelector('template[data-history-topic="def-top"]').hasAttribute('data-lazy'), true, 'def-top stays parked while top frame is hidden');
+
+  // Flip to WKWebView stale-hidden case: document.hidden === true, local wsTopVisible() === false,
+  // window.top.wsTopVisible() === true, root unpaused -> ws-page-visibility must flush parked slices.
+  h.window.wsTopVisible = () => false;
+  h.window.top = { wsTopVisible: () => true };
+  h.dispatchDoc('ws-page-visibility');
+  assert.ok(h.idleQueue.size > 0, 'window.top.wsTopVisible()===true overrides local wsTopVisible()===false and flushes parked slice on ws-page-visibility');
+
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  await p;
+  assert.equal(board.querySelector('template[data-history-topic="def-top"]').hasAttribute('data-lazy'), false, 'parked hydration completes once top frame is visible');
+
+  // Explicit :root[data-animation-paused] gate still takes priority over window.top.wsTopVisible()===true.
+  h.document.documentElement.setAttribute('data-animation-paused', '');
+  const board2 = h.setDocument(
+    '<div id="r-board">' +
+      topicHtml('explicit-gate', { lazy: false, gapRows: makeRowsRange(1, 40, 20), gapCount: 40, anchor: 41, anchorH: 20 }) +
+    '</div>'
+  );
+  const sec2 = board2.querySelector('section.topic');
+  h.seenMap.set(sec2, { visible: true });
+  h.visibleMap.set(sec2, true);
+  h.window.wbHistory.init(board2);
+  assert.equal(h.idleQueue.size, 0, ':root[data-animation-paused] still pauses slices even when window.top.wsTopVisible()===true');
+  h.document.documentElement.removeAttribute('data-animation-paused');
+  h.dispatchDoc('ws-page-visibility');
+  assert.ok(h.idleQueue.size > 0, 'removing data-animation-paused + ws-page-visibility resumes under top.wsTopVisible()===true');
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.ok(sec2.querySelectorAll('.timeline-row').length > 33, 'sliced fill completes after explicit pause clears');
+});
+
+test('Delta Important 2: rehydrate retains identity-guarded unfilled snapshot while parse is queued behind another topic', async () => {
+  const h = createHarness();
+  const row1WithFold =
+    '<div class="timeline-row" data-row="e1" data-count="1" data-from="e1" data-to="e1" data-h="100">' +
+      '<article class="wb-entry" id="e1" data-entry="e1"><details data-key="fold-e1"></details></article>' +
+    '</div>';
+  const fullGapRows = row1WithFold + makeRowsRange(2, 15, 100);
+  const targetFullHtml = topicHtml('target', { lazy: false, gapRows: fullGapRows, gapCount: 15, anchor: 16, anchorH: 100 });
+  const targetLazyHtml = topicHtml('target', { lazy: true, gapRows: '', gapCount: 15, anchor: 16, anchorH: 100 });
+
+  // Initial board: target has e1..e15 (1500px > 1000px WINDOW_PX) plus anchor e16, and reader had
+  // owner-loaded e1 (outside bottom 1000px window) and opened fold-e1.
+  const board0 = h.setDocument('<div id="r-board">' + targetFullHtml + '</div>');
+  const sec0 = board0.querySelector('section.topic[data-topic="target"]');
+  h.seenMap.set(sec0, { visible: true });
+  h.visibleMap.set(sec0, true);
+  h.window.wbHistory.restore(board0, [{
+    key: 'target',
+    shown: true,
+    rows: ['e1', 'e16'],
+    entries: ['e1', 'e16'],
+    loaded: ['e1'],
+    folds: [['fold-e1', true]],
+    pending: [],
+  }]);
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.ok(sec0.querySelector('.history-live > [data-row="e1"]'), 'initial board has owner-loaded e1 in live DOM');
+  assert.equal(sec0.querySelector('details[data-key="fold-e1"]').open, true, 'initial board has fold-e1 open');
+
+  const snap1 = h.window.wbHistory.capture(board0);
+  assert.ok(snap1[0].entries.includes('e1'), 'snap1 captured owner-loaded e1');
+  assert.ok(snap1[0].loaded.includes('e1'), 'snap1 recorded e1 as owner-loaded');
+
+  // Refresh 1 delivers lazy target shell alongside blocker templates that will occupy hydrateQueue.
+  const board1 = h.setDocument(
+    '<div id="r-board">' +
+      '<div id="target-wrap">' + targetLazyHtml + '</div>' +
+      '<div id="blocker-wrap">' +
+        '<template data-history-topic="blocker-1" data-lazy="1"></template>' +
+        '<template data-history-topic="blocker-2" data-lazy="1"></template>' +
+      '</div>' +
+    '</div>'
+  );
+  const targetWrap = board1.querySelector('[id="target-wrap"]');
+  const blockerWrap = board1.querySelector('[id="blocker-wrap"]');
+  const sec1 = targetWrap.querySelector('section.topic[data-topic="target"]');
+  h.seenMap.set(sec1, { visible: true });
+  h.visibleMap.set(sec1, true);
+
+  // Restore snap1 onto lazy target shell -> starts rehydrate fetch for target.
+  h.window.wbHistory.restore(targetWrap, snap1);
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 1, 'target rehydrate fetch in flight');
+  assert.equal(h.requests[0].query, 'name=target');
+  const reqTarget1 = h.requests[0];
+
+  // Occupy hydrateQueue with blocker-1 + blocker-2 so hydrateScheduled === 'slice' with blocker-2 queued.
+  const blockerDone = h.window.wbHistory.hydrateAll(blockerWrap);
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 2, 'blocker batch fetch in flight');
+  h.requests[1].resolve([
+    { name: 'blocker-1', html: topicHtml('blocker-1', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+    { name: 'blocker-2', html: topicHtml('blocker-2', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
+  ]);
+  await h.drainMicrotasks();
+  assert.equal(h.idleQueue.size, 1, 'blocker-2 holds hydrateQueue on an idle slice');
+
+  // Resolve target fetch 1 and drain microtasks WITHOUT draining idle slices:
+  // target's response has resolved, but its hydrate+restore parse job is still queued behind blocker-2.
+  reqTarget1.resolve([{ name: 'target', html: targetFullHtml }]);
+  await h.drainMicrotasks();
+  assert.ok(sec1.querySelector('.history-gap[data-lazy]'), 'target shell is still lazy while parse is queued behind blocker-2');
+
+  // Refresh 2 captures target shell while target's parse job is queued:
+  // carried() MUST still find snap1 in unfilled and preserve e1 + fold-e1!
+  const snap2 = h.window.wbHistory.capture(targetWrap);
+  assert.ok(snap2[0].entries.includes('e1'), 'snap2 preserved owner-loaded e1 while target parse was queued');
+  assert.ok(snap2[0].rows.includes('e1'), 'snap2 preserved row e1 while target parse was queued');
+  assert.ok(snap2[0].loaded.includes('e1'), 'snap2 preserved loaded e1 while target parse was queued');
+  assert.deepEqual(snap2[0].folds.find(f => f[0] === 'fold-e1'), ['fold-e1', true], 'snap2 preserved open fold-e1');
+
+  // Replace sec1 with refresh 2's lazy shell (sec2) and restore snap2 -> overwrites unfilled with snap2.
+  const sec2 = h.parse(targetLazyHtml).querySelector('section.topic');
+  sec1.remove();
+  targetWrap.appendChild(sec2);
+  h.seenMap.set(sec2, { visible: true });
+  h.visibleMap.set(sec2, true);
+  h.window.wbHistory.restore(targetWrap, snap2);
+  await h.drainMicrotasks();
+  assert.equal(h.requests.length, 3, 'refresh 2 started its own target rehydrate fetch');
+  const reqTarget2 = h.requests[2];
+
+  // Drain idle slices so blocker-2 and stale parse job from refresh 1 complete while reqTarget2 is still in flight.
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  await blockerDone;
+  // Identity guard check: stale refresh 1 completion must NOT have deleted refresh 2's unfilled entry.
+  const snap2b = h.window.wbHistory.capture(targetWrap);
+  assert.ok(snap2b[0].entries.includes('e1'), 'stale refresh-1 completion did not clear refresh-2 unfilled entry');
+
+  // Resolve refresh 2's fetch and drain idle slices -> e1 and fold-e1 are restored into live DOM!
+  reqTarget2.resolve([{ name: 'target', html: targetFullHtml }]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.ok(sec2.querySelector('.history-live > [data-row="e1"]'), 'owner-loaded e1 survived into restored live DOM');
+  assert.ok(sec2.querySelector('[id="e1"]'), 'entry e1 present in restored live DOM');
+  assert.equal(sec2.querySelector('details[data-key="fold-e1"]').open, true, 'fold-e1 open state survived into restored live DOM');
+});

@@ -531,11 +531,11 @@
     var html = document && document.documentElement;
     if (html && html.hasAttribute && html.hasAttribute('data-animation-paused')) return true;
     if (document && document.hidden) {
-      if (typeof window.wsTopVisible === 'function') return !window.wsTopVisible();
       try {
         var top = window.top;
         if (top && top !== window && typeof top.wsTopVisible === 'function') return !top.wsTopVisible();
       } catch (e) {}
+      if (typeof window.wsTopVisible === 'function') return !window.wsTopVisible();
       return true;
     }
     return false;
