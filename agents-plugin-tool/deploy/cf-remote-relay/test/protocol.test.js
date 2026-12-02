@@ -5,7 +5,7 @@ import { Harness, VectorRunner, matchSubset } from "./harness.js";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../internal/wsremoterelay/testdata/protocol_vectors.json", import.meta.url)));
 assert.equal(vectors.version, 1);
-assert.equal(vectors.cases.length, 11);
+assert.equal(vectors.cases.length, 12);
 for (const scenario of vectors.cases) {
   test("canonical vector: " + scenario.name, async t => {
     const harness = new Harness(t, vectors.initial_time);
@@ -494,4 +494,43 @@ test("pair maintenance preserves an earlier device sweep and terminal fetch disa
   const status = await isolated.http("/v1/hosts/hostaaaa/pair/status?code=" + pairing_code, { token: ticket });
   assert.equal(status.status, 200);
   assert.equal(isolated.ctx().storage.alarm, null);
+});
+
+test("CORS availability, storage failures and health allocation", async t => {
+  const h = new Harness(t);
+  const headers = {
+    "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Max-Age": "86400",
+  };
+  const check = result => {
+    for (const [key, value] of Object.entries(headers)) assert.equal(result.response.headers.get(key), value);
+    assert.equal(result.response.headers.has("Access-Control-Allow-Credentials"), false);
+  };
+  for (const method of ["GET", "OPTIONS", "POST"]) {
+    const result = await h.http("/v1/health", { method });
+    assert.equal(result.status, { GET: 200, OPTIONS: 204, POST: 405 }[method]);
+    check(result);
+  }
+  assert.deepEqual(h.routes, []);
+  for (const route of ["redeem", "status"]) {
+    const path = "/v1/hosts/hostaaaa/pair/" + route;
+    const options = route === "redeem" ? { method: "POST", body: { pairing_code: "unknown", client_blob: "sealed" } } : {};
+    h.env.HOST_TOKEN = "";
+    const unavailable = await h.http(path, options);
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.error, "unconfigured");
+    check(unavailable);
+    const preflight = await h.http(path, { method: "OPTIONS" });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.body, undefined);
+    check(preflight);
+    h.env.HOST_TOKEN = "host-secret";
+    const store = h.ctx().runtime().store;
+    t.mock.method(store, "get", () => { throw new Error("fixture read failure"); });
+    const failed = await h.http(path, options);
+    assert.equal(failed.status, 500);
+    assert.equal(failed.body.error, "store_error");
+    check(failed);
+    store.get.mock.restore();
+  }
 });

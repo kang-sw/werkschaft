@@ -41,6 +41,18 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	cors := r.URL.Path == "/v1/health" || (len(parts) == 5 && parts[0] == "v1" && parts[1] == "hosts" && hostPattern.MatchString(parts[2]) && parts[3] == "pair" && (parts[4] == "redeem" || parts[4] == "status"))
+	if cors {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Max-Age", "86400")
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(204)
+			return
+		}
+	}
 	if r.URL.Path == "/v1/health" {
 		if r.Method != "GET" {
 			httpError(w, 405, "method_not_allowed")
@@ -56,7 +68,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "protocol": "ws-remote-relay/v1"})
 		return
 	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if len(parts) < 4 || parts[0] != "v1" || parts[1] != "hosts" || !hostPattern.MatchString(parts[2]) {
 		httpError(w, 404, "not_found")
 		return

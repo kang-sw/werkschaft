@@ -355,6 +355,8 @@ export class VectorRunner {
         case "http": {
           const result = await this.h.http(step.path, step);
           assert.equal(result.status, step.status, step.method + " " + step.path);
+          for (const [key, value] of Object.entries(step.expect_headers ?? {})) assert.equal(result.response.headers.get(key), value, key);
+          for (const key of step.absent_headers ?? []) assert.equal(result.response.headers.has(key), false, key);
           this.check(step, result.body);
           break;
         }

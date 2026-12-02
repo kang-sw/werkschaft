@@ -358,7 +358,14 @@ func (h *vectorHarness) steps(steps []any) {
 			if tok, ok := step["token"].(string); ok {
 				req.Header.Set("Authorization", "Bearer "+tok)
 			}
-			req.Header.Set("Content-Type", "application/json")
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if headers, ok := step["headers"].(map[string]any); ok {
+				for key, value := range headers {
+					req.Header.Set(key, value.(string))
+				}
+			}
 			client := h.http.Client()
 			client.Timeout = time.Until(wstestutil.Deadline(h.t, 0))
 			resp, err := client.Do(req)
@@ -372,6 +379,20 @@ func (h *vectorHarness) steps(steps []any) {
 			}
 			if resp.StatusCode != int(step["status"].(float64)) {
 				h.t.Fatalf("HTTP %s: want %v got %d: %s", step["path"], step["status"], resp.StatusCode, b)
+			}
+			if headers, ok := step["expect_headers"].(map[string]any); ok {
+				for key, value := range headers {
+					if resp.Header.Get(key) != value.(string) {
+						h.t.Fatalf("header %s: got %q want %q", key, resp.Header.Get(key), value)
+					}
+				}
+			}
+			if headers, ok := step["absent_headers"].([]any); ok {
+				for _, key := range headers {
+					if _, present := resp.Header[http.CanonicalHeaderKey(key.(string))]; present {
+						h.t.Fatalf("unexpected header %s", key)
+					}
+				}
 			}
 			var got any
 			if len(b) > 0 {
