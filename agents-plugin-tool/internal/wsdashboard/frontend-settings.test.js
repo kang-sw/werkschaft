@@ -192,7 +192,7 @@ test("settings panel includes all active companion keys and skips deprecated row
     "dashboard.companion_body_tier", "dashboard.companion_director",
     "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
-    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_work_tier"
+    "dashboard.companion_sources", "dashboard.companion_stage_scene", "dashboard.companion_stage_scene_quality", "dashboard.companion_stage_scene_tod", "dashboard.companion_stage_scene_view", "dashboard.companion_work_tier"
   ]);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
@@ -305,7 +305,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
-    "dashboard-settings-companion.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -411,7 +411,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   win.localStorage = { removeItem(k) { removedStorageKeys.push(k); }, getItem: () => null, setItem() {} };
   win.parent = {
     location: { hash: "" },
-    document: { querySelectorAll: () => [] },
+    document: doc,
     postMessage(msg) { postedMessages.push(msg); }
   };
   win.WsShell = shell;
@@ -569,7 +569,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
-    "dashboard-settings-companion.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -618,7 +618,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   win.window = win;
   win.wsT = key => key;
   win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
-  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage: msg => postedMessages.push(msg) };
+  win.parent = { location: { hash: "" }, document: doc, postMessage: msg => postedMessages.push(msg) };
   win.WsShell = shell;
 
   const values = {
@@ -1290,7 +1290,7 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
     win.window = win;
     win.parent = {
       location: { hash: "" },
-      document: { querySelectorAll: () => [] },
+      document: doc,
       postMessage() {}
     };
     win.WsShell = shell;
@@ -1438,7 +1438,7 @@ test("modal settings iframe owns navigation, close, and Escape precedence", () =
     const win = {
       parent: {
         location: {hash: "#project=parent"},
-        document: {querySelectorAll: () => []},
+        document: doc,
         postMessage(message, target) { messages.push({message, target}); }
       },
       WsShell: shell, WsSettingsCatalog: [], addEventListener() {}
@@ -1761,7 +1761,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
 
     const resets = [];
     win.window = win;
-    win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+    win.parent = { location: { hash: "" }, document: doc, postMessage() {} };
     win.WsShell = shell;
     win.WsSettingsCatalog = catalog;
     win.WsSettingsExtension = {};
@@ -1840,7 +1840,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
-    "dashboard-settings-companion.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -1960,7 +1960,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   win.window = win;
   win.wsT = (key, ...args) => args.length ? `${key}:${args.join(",")}` : key;
   win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
-  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+  win.parent = { location: { hash: "" }, document: doc, postMessage() {} };
   win.WsShell = shell;
   win.WsSettingsCatalog = catalog;
   win.WsSettingsExtension = {};
@@ -2256,7 +2256,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
-    "dashboard-settings-companion.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -2336,7 +2336,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   win.window = win;
   win.wsT = k => k;
   win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
-  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+  win.parent = { location: { hash: "" }, document: doc, postMessage() {} };
   win.WsShell = shell;
   win.WsSettingsCatalog = catalog;
   win.WsSettingsExtension = {
@@ -2467,6 +2467,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
   const values = {
     "dashboard.companion_level": level,
     "dashboard.companion_stage_scene": scene,
+    "dashboard.companion_stage_scene_view": "arch-portal",
     "dashboard.companion_stage_scene_tod": "auto",
     "dashboard.companion_stage_scene_quality": "balanced",
     "dashboard.companion_body_tier": "",
@@ -2503,7 +2504,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
   win.window = win;
   win.wsT = k => k;
   win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
-  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+  win.parent = { location: { hash: "" }, document: doc, postMessage() {} };
   win.WsShell = shell;
   win.WsSettingsCatalog = catalog;
   const ctx = vm.createContext({
@@ -2533,7 +2534,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
     }
   });
   for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-companion-agents.js",
-    "dashboard-settings-companion.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings.js"]) {
     vm.runInContext(read(name), ctx);
   }
@@ -2684,4 +2685,28 @@ test("3D scene controls couple to Colosseum and Moraine and expose translated ch
       for (const value of values) for (const locale of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) assert.ok(readLocale(locale)[labels[value]], locale + value);
     }
   }
+});
+
+test("scene view settings follow scene saves and parent live config without rewriting foreign views", async () => {
+  const h = await mountCompanionLevel("avatar", "companion", "colosseum");
+  const row = () => h.content.querySelector('[data-config-key="dashboard.companion_stage_scene_view"]');
+  const rows = h.group("body").querySelectorAll("[data-config-key]");
+  const keys = Array.from(rows).map(r => r.dataset.configKey);
+  assert.equal(keys[keys.indexOf("dashboard.companion_stage_scene") + 1], "dashboard.companion_stage_scene_view");
+  assert.equal(row().querySelector("select").children.length, 5);
+  for (const scene of ["moraine", "off", "ocean", "colosseum"]) {
+    h.values["dashboard.companion_stage_scene"] = scene;
+    h.doc.dispatchEvent({type: "ws-companion-config"}); await settle(h);
+    assert.equal(row().dataset.dim === "1", scene !== "colosseum");
+    assert.equal(row().querySelector("select").children.length, scene === "colosseum" ? 5 : scene === "moraine" ? 1 : 0);
+  }
+  assert.equal(h.values["dashboard.companion_stage_scene_view"], "arch-portal");
+  assert.equal(h.configWrites.length, 0);
+  const sceneRow = h.content.querySelector('[data-config-key="dashboard.companion_stage_scene"]');
+  const input = sceneRow.querySelector("input");
+  input.value = "moraine";
+  sceneRow.querySelector("form").dispatchEvent({type: "input"});
+  sceneRow.querySelector("form").dispatchEvent({type: "submit", preventDefault() {}});
+  await settle(h);
+  assert.equal(row().dataset.dim, "1");
 });

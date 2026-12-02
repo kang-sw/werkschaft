@@ -1,7 +1,7 @@
 (function (C) {
   "use strict";
 
-  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers }) {
+  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers, getConfig, setConfig }) {
     const doc = document, signal = options.signal;
     const triggers = [hit].concat(Array.isArray(extraTriggers) ? extraTriggers.filter(Boolean) : []);
     let width = 0, height = 0, activeTrigger = hit;
@@ -48,6 +48,39 @@
         button.textContent = wsT(key);
         button.addEventListener("click", callback);
         menu.append(button);
+      }
+      const registry = window.WsCompanionScenes;
+      if (canWrite() && registry && getConfig && setConfig) {
+        const cfg = getConfig() || {}, scene = cfg.stageScene || "off";
+        function selector(key, choices, selected) {
+          const label = doc.createElement("label"), select = doc.createElement("select");
+          label.textContent = wsT(key === "dashboard.companion_stage_scene"
+            ? "js.settings.key.dashboard.companion_stage_scene.label"
+            : "js.settings.key.dashboard.companion_stage_scene_view.label");
+          for (const view of choices) {
+            const option = doc.createElement("option");
+            option.value = view.id;
+            option.textContent = wsT(view.labelKey);
+            option.selected = view.id === selected;
+            select.append(option);
+          }
+          select.value = selected;
+          select.addEventListener("change", async () => {
+            if (!canWrite()) { rebuild(); return; }
+            select.disabled = true;
+            try { await setConfig(key, select.value); }
+            catch (_) {
+              if (window.WsToast) window.WsToast.show(wsT("js.companion.settings_failed"), { kind: "error" });
+              else notice?.("settings_failed");
+            }
+            if (!signal.aborted) rebuild();
+          });
+          label.append(select);
+          menu.append(label);
+        }
+        selector("dashboard.companion_stage_scene", registry.SCENES.map(id => ({ id, labelKey: registry.SCENE_LABELS[id] })), scene);
+        const views = registry.viewsFor(scene);
+        if (views.length > 1) selector("dashboard.companion_stage_scene_view", views, registry.resolveView(scene, cfg.stageSceneView).id);
       }
       action("js.companion.return_home", returnHome);
       action("js.companion.reset_size", resetSize);

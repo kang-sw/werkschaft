@@ -474,6 +474,7 @@ var wsSettingsChoiceLabels = {
     if (key === "dashboard.companion_stage_scene") choiceKey = window.WsSettingsCompanion?.stageSceneLabels?.[value];
     if (key === "dashboard.companion_stage_scene_quality") choiceKey = window.WsSettingsCompanion?.stageSceneQualityLabels?.[value];
     if (key === "dashboard.companion_stage_scene_tod") choiceKey = window.WsSettingsCompanion?.stageSceneTodLabels?.[value];
+    if (key === "dashboard.companion_stage_scene_view") choiceKey = window.WsCompanionScenes?.viewLabelKey(value);
     if (choiceKey) return tr(choiceKey);
     if (value === null || value === undefined || value === "") return tr("js.settings.empty_value");
     if (typeof value === "object") {
@@ -907,6 +908,26 @@ var wsSettingsChoiceLabels = {
     control.addEventListener("click", function () { openTransfer(control.dataset.settingsTransfer, undefined, control); });
   });
 
+  var companionRefreshing = true, companionPending = false;
+  async function syncCompanion() {
+    if (companionRefreshing) { companionPending = true; return; }
+    companionRefreshing = true;
+    try {
+      do {
+        companionPending = false;
+        var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
+        if (Array.isArray(loaded.entries)) { snapshot = loaded; renderCounts(); renderContent(); }
+      } while (companionPending);
+    } catch (_) { /* Keep the last snapshot on a transient failure. */ }
+    finally { companionRefreshing = false; }
+  }
+  if (window.parent && window.parent !== window) {
+    window.parent.document.addEventListener("ws-companion-config", syncCompanion);
+    window.addEventListener("pagehide", function () {
+      window.parent.document.removeEventListener("ws-companion-config", syncCompanion);
+    });
+  }
+
   async function load() {
     renderHeader();
     renderSections();
@@ -944,5 +965,8 @@ var wsSettingsChoiceLabels = {
 
   search.addEventListener("input", renderContent);
   syncShell();
-  load();
+  load().finally(function () {
+    companionRefreshing = false;
+    if (companionPending) syncCompanion();
+  });
 })();
