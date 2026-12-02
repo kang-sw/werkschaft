@@ -1,6 +1,6 @@
 import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, report, tr } from './ext-chat/api.ts';
 import type { Challenge, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './ext-chat/api.ts';
-import { tabs } from './ext-chat/capabilities.ts';
+import { drawerAccent, tabs } from './ext-chat/capabilities.ts';
 import type { Tab } from './ext-chat/capabilities.ts';
 import { eventWork, KeyedList } from './ext-chat/state.ts';
 import { rail } from './ext-chat/rail.ts';
@@ -8,7 +8,7 @@ import { ChatView } from './ext-chat/chat-view.ts';
 import { MailView } from './ext-chat/mail-view.ts';
 import { ContactsOrgView, profile } from './ext-chat/contacts-org-view.ts';
 import { SearchView } from './ext-chat/search-view.ts';
-import { AddPopover } from './ext-chat/popover-add.ts';
+import { accentSelect, AddPopover } from './ext-chat/popover-add.ts';
 import type { HostBridge } from './ext-chat/popover-add.ts';
 import type { RenderContext } from './ext-chat/wsext-render.ts';
 
@@ -66,7 +66,7 @@ export class DrawerClient {
   renderHandles():void{
     this.keyed.update(this.drawers.filter(d=>!d.hidden),d=>d.drawer_id,d=>{
       const b=button('',()=>{if(this.active?.drawer_id===d.drawer_id)this.close();else void this.open(d.drawer_id);},'tk-handle ec-handle'+(this.active?.drawer_id===d.drawer_id?' open':''));
-      b.dataset.extChatDrawer=d.drawer_id;b.setAttribute('aria-expanded',String(this.active?.drawer_id===d.drawer_id));b.setAttribute('aria-controls','ecdrawer');b.style.setProperty('--ec-accent',/^#[\da-f]{6}$/i.test(d.accent)?d.accent:'var(--wb-primary)');
+      b.dataset.extChatDrawer=d.drawer_id;b.setAttribute('aria-expanded',String(this.active?.drawer_id===d.drawer_id));b.setAttribute('aria-controls','ecdrawer');b.style.setProperty('--ec-accent',drawerAccent(d.accent));
       b.append(icon(d.domain==='mail'?'mail':'messages-square'),el('span','hl',d.label || this.plugins.find(p=>p.plugin_id===d.plugin_id)?.name || d.plugin_id));
       const dot=el('span','ec-dot'+((['stopped','error','rate_limited'].includes(d.plugin_status) || d.auth_state==='reauth_required')?' off':''));dot.title=tr(statusKeys[['stopped','error','rate_limited','starting'].includes(d.plugin_status)?d.plugin_status:d.auth_state] || statusKeys[d.plugin_status] || "js.extchat.online");b.append(dot);
       if(d.unread_count || d.unread_mention_count)b.append(el('span','tk-badge',d.unread_mention_count?'@'+d.unread_mention_count:String(d.unread_count)));
@@ -150,7 +150,7 @@ export class DrawerClient {
     try{await this.api.call(this.api.plugin(d.plugin_id)+'/sync-now','POST',{workspace_id:this.workspace});if(this.active?.drawer_id!==d.drawer_id)return;await this.reload();await this.loadRuntime();const v=this.views.get(this.tab);if(v instanceof ChatView || v instanceof MailView)v.refresh();}catch(e){report(e,this.error);}
   }
   rename():void{
-    const d=this.active;if(!d)return;const dlg=el('dialog','ec-dialog'),input=el('input'),accent=el('input'),error=el('div','ec-error');input.value=d.label;accent.type='color';accent.value=/^#[\da-f]{6}$/i.test(d.accent)?d.accent:'#8b9cf7';
+    const d=this.active;if(!d)return;const dlg=el('dialog','ec-dialog'),input=el('input'),accent=accentSelect(d.accent),error=el('div','ec-error');input.value=d.label;
     dlg.append(field(tr("js.extchat.label"),input),field(tr("js.extchat.accent"),accent),error,button(tr("js.extchat.save"),()=>{void this.api.call('/drawers/'+encodeURIComponent(d.drawer_id),'PATCH',{label:input.value,accent:accent.value}).then(async()=>{await this.reload();this.renderHeader();dlg.close();}).catch(e=>report(e,error));}),button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
   }
   async remove():Promise<void>{

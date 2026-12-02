@@ -56,9 +56,9 @@ export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; roo
 export class RoomPane {
   readonly host=el('section','ec-pane ec-room'); readonly timeline=el('div','ec-timeline'); readonly rowsHost=el('div');
   readonly list=new KeyedList<Message | {divider:true}>(this.rowsHost); readonly composer:Composer; readonly tray:ProposalTray;
-  readonly options:RoomOptions; readonly generation=new Generation(); readonly error=el('div','ec-error'); readonly ephemeral=el('div','ec-ephemeral');
+  readonly options:RoomOptions; readonly generation=new Generation(); readonly proposalGeneration=new Generation(); readonly error=el('div','ec-error'); readonly ephemeral=el('div','ec-ephemeral');
   readonly older:HTMLButtonElement; readonly cursor:ReadCursor; readonly initialCursor:number; readonly initialCursorID:string; readonly attempts=new Map<string,Attempt>();
-  rows:Message[]=[]; hasOlder=false; backfillCursor=''; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null;
+  rows:Message[]=[]; hasOlder=false; backfillCursor=''; backfillExhausted=false; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null;
   readonly title=el('strong');readonly topic=el('small','ec-muted');
   readonly threadHost=el('aside','ec-thread'); readonly preferences=el('div','ec-room-prefs');
   constructor(options:RoomOptions) {
@@ -94,8 +94,8 @@ export class RoomPane {
     }
   }
   async proposals():Promise<void> {
-    if(this.options.thread) return; const {api,plugin,workspace,room}=this.options;
-    try {const result=await api.call<{proposals:Proposal[]}>('/proposals'+query({plugin_id:plugin,workspace_id:workspace,conv_id:room.conversation_ext_id}));if(!this.disposed)this.tray.update(result.proposals || []);}catch(e){if(!this.disposed)report(e,this.error);}
+    if(this.options.thread) return; const {api,plugin,workspace,room}=this.options; const gen=this.proposalGeneration.next();
+    try {const result=await api.call<{proposals:Proposal[]}>('/proposals'+query({plugin_id:plugin,workspace_id:workspace,conv_id:room.conversation_ext_id}));if(!this.disposed && this.proposalGeneration.current(gen))this.tray.update(result.proposals || []);}catch(e){if(!this.disposed)report(e,this.error);}
   }
   async load(older=false):Promise<void> {
     if(this.disposed || (older && this.loadingOlder))return;const {api,plugin,workspace,room,caps,thread}=this.options;
@@ -105,8 +105,8 @@ export class RoomPane {
       const page=await api.call<MessagePage>(api.room(plugin,room.conversation_ext_id)+'/messages'+query({workspace_id:workspace,thread_root_id:thread,limit:older?50:Math.min(200,Math.max(50,this.rows.length)),before_sort_key:older?first?.sort_key:undefined,before_ext_msg_id:older?first?.ext_msg_id:undefined}));
       if(this.disposed || !this.generation.current(gen))return;
       let messages=page.messages || [];
-      if(older && !messages.length && caps.has('sync_backfill')) {
-        const fetched=await api.call<{next_cursor:string;fetched:number}>(api.room(plugin,room.conversation_ext_id)+'/backfill','POST',{workspace_id:workspace,cursor:this.backfillCursor,limit:50,direction:'older'});this.backfillCursor=fetched.next_cursor || '';
+      if(older && !messages.length && caps.has('sync_backfill') && !this.backfillExhausted) {
+        const fetched=await api.call<{next_cursor:string;fetched:number}>(api.room(plugin,room.conversation_ext_id)+'/backfill','POST',{workspace_id:workspace,cursor:this.backfillCursor,limit:50,direction:'older'});this.backfillCursor=fetched.next_cursor || '';this.backfillExhausted=!this.backfillCursor;
         if(this.disposed || !this.generation.current(gen))return;
         const back=await api.call<MessagePage>(api.room(plugin,room.conversation_ext_id)+'/messages'+query({workspace_id:workspace,thread_root_id:thread,before_sort_key:first?.sort_key,before_ext_msg_id:first?.ext_msg_id}));messages=back.messages || [];page.has_more_older=back.has_more_older || !!this.backfillCursor;
       }
@@ -128,7 +128,7 @@ export class RoomPane {
       }
       const retained=older?this.rows:this.rows.filter(m=>m.delivery_state!=='committed' && this.attempts.has(m.client_msg_id));
       this.rows=mergeMessages(retained,messages);
-      this.hasOlder=page.has_more_older || (caps.has('sync_backfill') && !older);this.older.hidden=!this.hasOlder;
+      this.hasOlder=page.has_more_older || (caps.has('sync_backfill') && !this.backfillExhausted);this.older.hidden=!this.hasOlder;
       const firstLoad=!this.list.nodes.size;this.render();
       if(older)this.timeline.scrollTop+=this.timeline.scrollHeight-beforeHeight;else if(firstLoad)this.timeline.scrollTop=this.timeline.scrollHeight;
       this.settle();
@@ -222,7 +222,7 @@ export class RoomPane {
     const {api,plugin,workspace,room}=this.options;
     try{await api.call(api.room(plugin,room.conversation_ext_id)+'/mark-read','POST',{workspace_id:workspace,up_to_ext_msg_id:latest.ext_msg_id,up_to_ts_ms:latest.ts_ms});this.cursor.advance(latest);}catch(e){report(e,this.error);}
   }
-  dispose():void{this.disposed=true;this.generation.next();window.clearTimeout(this.settleTimer);this.threadPane?.dispose();this.threadHost.remove();}
+  dispose():void{this.disposed=true;this.generation.next();this.proposalGeneration.next();window.clearTimeout(this.settleTimer);this.threadPane?.dispose();this.threadHost.remove();}
 }
 export class ChatView {
   readonly host=el('div','ec-content'); readonly sidebar=el('aside','ec-pane ec-sidebar');readonly content=el('div','ec-room-slot');readonly list=new KeyedList<Conversation>(this.sidebar);

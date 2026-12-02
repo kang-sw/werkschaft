@@ -2,18 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
-import type { Conversation, Message, Plugin, SendPayload } from './api.ts';
-import { available, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
+import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
+import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
 import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL } from './wsext-render.ts';
 import { RoomPane } from './chat-view.ts';
 import { MailView } from './mail-view.ts';
+import { ProposalTray } from './proposal-tray.ts';
 import { hierarchy } from './contacts-org-view.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
 class Node {
   tag: string; children: Node[]=[]; parent: Node|null=null; attributes=new Map<string,string>();
+  dataset:Record<string,string>={};
   value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
   static operations=0;
   constructor(tag='text',text=''){this.tag=tag;this.text=text;}
@@ -240,4 +242,47 @@ test('refresh revalidates loaded history beyond 200 rows including old edits and
   assert.equal(pane.rows.some(m=>m.ext_msg_id==='m000' || m.ext_msg_id==='m008'),false);
   assert.equal(pane.rows.find(m=>m.ext_msg_id==='m007')!.text_md,'edited old row');
   assert.equal(pane.rows.at(-1),pending);assert.equal(pane.rows.length,450);
+});
+
+test('drawer accents use the daemon palette and reject arbitrary CSS or prototype keys',()=>{
+  assert.equal(drawerAccent('teal'),'#67d3dc');
+  for(const value of ['#ff0000','red;display:none','constructor','toString',''])assert.equal(drawerAccent(value),'var(--wb-primary)');
+});
+
+test('approval removes the current keyed row after a save event replaces the clicked row',{timeout:5000},async()=>{
+  let entered!:()=>void,release!:()=>void,removed!:()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;}),gone=new Promise<void>(resolve=>{removed=resolve;});
+  const api={call:async(path:string)=>{if(path.endsWith('/approve')){entered();await gate;}return {};}} as ChatAPI;
+  const tray=new ProposalTray(api),p:Proposal={proposal_id:'proposal',plugin_id:'p',workspace_ext_id:'w',conversation_ext_id:'r',status:'draft_saved',mode:'draft',kind:'message',payload:{text_md:'draft'},proposer_label:'Agent',error_text:''};
+  tray.update([p]);
+  const clicked=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;
+  clicked.children.find(n=>n.textContent==='js.extchat.approve')!.onclick!();
+  await started;
+  tray.update([{...p,payload:{text_md:'saved edit'}}]);
+  const current=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;
+  assert.notEqual(current,clicked);
+  const remove=current.remove.bind(current);current.remove=()=>{remove();removed();};
+  release();await gone;
+  assert.equal(tray.list.nodes.size,0);assert.equal((tray.host as unknown as Node).children.length,0);
+});
+
+test('a delayed proposal query cannot restore a stale pending item after a newer result',async()=>{
+  const answers:((value:{proposals:Proposal[]})=>void)[]=[],rendered:Proposal[][]=[];
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),api:{call:()=>new Promise(resolve=>answers.push(resolve))}},proposalGeneration:new Generation(),disposed:false,tray:{update:(rows:Proposal[])=>rendered.push(rows)}});
+  const old=pane.proposals(),latest=pane.proposals();
+  answers[1]!({proposals:[]});await latest;
+  answers[0]!({proposals:[{proposal_id:'stale',status:'draft_saved'} as Proposal]});await old;
+  assert.deepEqual(rendered,[[]]);
+});
+
+test('exhausting cached pages keeps older history available until the adapter exhausts its cursor',async()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;let pages=0,fetches=0;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),caps:new Set(['sync_backfill']),api:{room:()=>'/room',call:async(path:string)=>{
+    if(path.includes('/backfill')){fetches++;return {next_cursor:'',fetched:1};}
+    pages++;return {messages:pages===1?[message('cached','','committed',2)]:pages===2?[]:[message('remote','','committed',1)],has_more_older:false};
+  }}},rows:[message('latest','','committed',3)],attempts:new Map(),generation:new Generation(),disposed:false,backfillCursor:'',backfillExhausted:false,
+  timeline:{scrollHeight:100,scrollTop:5},list:{nodes:new Map([['existing',{}]])},older:{hidden:false},render:()=>{},settle:()=>{}});
+  await pane.load(true);assert.equal(pane.hasOlder,true);assert.equal(fetches,0);
+  await pane.load(true);assert.equal(fetches,1);assert.equal(pane.rows[0]!.ext_msg_id,'remote');assert.equal(pane.hasOlder,false);
 });

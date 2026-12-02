@@ -30,7 +30,7 @@ export class ProposalTray {
       void (async()=>{
         if (kind === 'approve') { payload[p.kind === 'reaction' ? 'emoji' : 'text_md'] = editor.value; await this.api.call('/proposals/' + encodeURIComponent(p.proposal_id),'PATCH',{payload}); }
         await this.api.call('/proposals/' + encodeURIComponent(p.proposal_id) + '/' + kind,'POST',{});
-        row.remove(); this.list.nodes.delete(p.proposal_id);
+        this.list.nodes.get(p.proposal_id)?.node.remove(); this.list.nodes.delete(p.proposal_id);
       })().catch(e=>report(e,error)).finally(()=>{busy=false; approve.disabled=dismiss.disabled=false;});
     };
     const approve = button(tr("js.extchat.approve"),()=>action('approve'),'ec-primary'), dismiss = button(tr("js.extchat.dismiss"),()=>action('dismiss'));

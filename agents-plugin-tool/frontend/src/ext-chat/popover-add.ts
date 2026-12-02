@@ -1,6 +1,6 @@
 import { button, el, field, icon, report, tr } from './api.ts';
 import type { ChatAPI, Drawer, Plugin, Runtime } from './api.ts';
-import { available } from './capabilities.ts';
+import { available, drawerAccents } from './capabilities.ts';
 
 export interface HostBridge { openRegister():void; closeStore():void; height():number }
 export class AddPopover {
@@ -9,7 +9,7 @@ export class AddPopover {
   constructor(api:ChatAPI,plugins:()=>Plugin[],created:(drawer:Drawer)=>void,bridge:()=>HostBridge|undefined){
     this.api=api;this.plugins=plugins;this.created=created;this.bridge=bridge;this.host.id='ec-add-popover';this.host.hidden=true;this.host.setAttribute('role','menu');
     for(const [domain,label,name] of [['chat',"js.extchat.add_chat",'messages-square'],['tracker',"js.extchat.add_tracker",'list-checks'],['mail',"js.extchat.add_mail",'mail'],['settings',"js.extchat.settings",'settings']] as const){
-      const b=button('',()=>{this.close();if(domain==='tracker')this.bridge()?.openRegister();else if(domain==='settings')location.assign('/?section=extensions');else this.dialog(domain);},'ec-menu-item');
+      const b=button('',()=>{this.close();if(domain==='tracker')this.bridge()?.openRegister();else if(domain==='settings'){const href='/settings?section=extensions',open=(window as Window & {wsOpenSettings?:(href:string)=>boolean}).wsOpenSettings;if(open)open(href);else location.assign(href);}else this.dialog(domain);},'ec-menu-item');
       b.setAttribute('role','menuitem');b.append(icon(name),el('span','',tr(label)));this.host.append(b);
     }
     document.body.append(this.host);
@@ -21,7 +21,7 @@ export class AddPopover {
   }
   close():void{this.host.hidden=true;document.getElementById('tkadd')?.setAttribute('aria-expanded','false');}
   dialog(domain:'chat'|'mail'):void{
-    const dlg=el('dialog','ec-dialog'),form=el('form'),select=el('select'),label=el('input'),workspace=el('select'),accent=el('input'),error=el('div','ec-error');
+    const dlg=el('dialog','ec-dialog'),form=el('form'),select=el('select'),label=el('input'),workspace=el('select'),accent=accentSelect(domain==='chat'?'blue':'amber'),error=el('div','ec-error');
     dlg.append(el('h3','',tr(domain==='chat'?"js.extchat.add_chat":"js.extchat.add_mail")),form);
     const groups=available(this.plugins(),domain);
     for(const [key,items] of [["js.extchat.available",groups.known],["js.extchat.unknown_until_started",groups.unknown]] as const){
@@ -35,7 +35,7 @@ export class AddPopover {
       if(!plugin?.capabilities_known)return;
       try{const r=await this.api.call<Runtime>(this.api.plugin(select.value)+'/workspaces');if(gen!==generation)return;for(const w of r.workspaces || []){const op=el('option','',w.display_name);op.value=w.workspace_ext_id;workspace.append(op);}}catch(e){report(e,error);}
     };
-    select.onchange=()=>{void load();};accent.type='color';accent.value=domain==='chat'?'#8b9cf7':'#d6a46c';
+    select.onchange=()=>{void load();};
     const save=button(tr("js.extchat.add"),()=>{void create();},'ec-primary');save.disabled=!select.options.length;
     const create=async():Promise<void>=>{
       save.disabled=true;
@@ -46,4 +46,10 @@ export class AddPopover {
     form.append(field(tr("js.extchat.plugin"),select),field(tr("js.extchat.label"),label),field(tr("js.extchat.workspace"),workspace),field(tr("js.extchat.accent"),accent),error,save,button(tr("js.extchat.close"),()=>dlg.close()));
     form.onsubmit=e=>{e.preventDefault();void create();};dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();void load();
   }
+}
+
+export function accentSelect(value:string):HTMLSelectElement {
+  const select=el('select');
+  for(const [name,color] of Object.entries(drawerAccents)){const option=el('option','',color);option.value=name;select.append(option);}
+  select.value=Object.hasOwn(drawerAccents,value)?value:'blue';return select;
 }

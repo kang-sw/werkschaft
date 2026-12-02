@@ -12,3 +12,6 @@ export function preflight(text: string, files: readonly {size: number}[], limits
   return null;
 }
 export function roomVisible(room: Conversation, caps: ReadonlySet<string>, mail: boolean): boolean { if (room.is_archived || room.tombstone) return false; if (mail) return room.kind === 'mail_folder'; return room.kind !== 'mail_folder' && (room.kind.startsWith('channel_') ? caps.has('channels') : room.kind === 'dm' ? caps.has('dm') : room.kind === 'mpim' ? caps.has('mpim') : true); }
+
+export const drawerAccents: Record<string,string> = {blue:'#7aa2ff',green:'#6cc39a',amber:'#e0a36c',purple:'#b89cff',teal:'#67d3dc'};
+export function drawerAccent(value:string):string { return Object.hasOwn(drawerAccents,value)?drawerAccents[value]!:'var(--wb-primary)'; }
