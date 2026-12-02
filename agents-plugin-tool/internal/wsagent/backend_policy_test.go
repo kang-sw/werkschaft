@@ -53,7 +53,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 		fallback  PermissionLevel
 	}{
 		{backend: BackendClaude, terminal: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, LeadStdioFallback: true, RestoreUsage: true,
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, LeadStdioFallback: true, RestoreUsage: true, AsyncResumeErrors: true,
 				WorkerSessionState: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
 			modes: map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"},
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
@@ -65,7 +65,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 		{backend: BackendAgy, terminal: true, admitter: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true}},
 		{backend: BackendPiRPC,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, ExecReadTools: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, ExecReadTools: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, AsyncResumeErrors: true},
 			fallback:  PermissionWorkdirWrite},
 	} {
 		t.Run(tc.backend, func(t *testing.T) {
