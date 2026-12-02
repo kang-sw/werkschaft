@@ -43,6 +43,12 @@ export type CompanionIntentStep = {
 };
 
 export type CompanionIntent = {
+  /**
+   * Optional bookkeeping label (timing-ID shaped). The host uses it as the
+   * runner entry id, so a built-in scenario id (for example the reply beat)
+   * keeps the runner's id-keyed behavior.
+   */
+  id?: string;
   pose?: string;
   expression?: string;
   gesture?: string;
