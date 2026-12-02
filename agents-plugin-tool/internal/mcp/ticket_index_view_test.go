@@ -435,64 +435,72 @@ func TestOfflineView(t *testing.T) {
 	}
 }
 
-// ---- C6: move/close guard --------------------------------------------------------
+// ---- Acquire ownership matrix --------------------------------------------------
 
-// C6: a different email needs flag + reason; another clone or track warns;
-// the holder's lease never moves, and an override is audited.
-func TestMoveCloseGuard(t *testing.T) {
+// C1-C4, C8, B7 at tool level.
+func TestAcquireMatrixToolLevel(t *testing.T) {
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
-	x2 := e.clone("x2", "a@example.com")
 	y := e.clone("y", "b@example.com")
+	x2 := e.clone("x2", "a@example.com")
 	x.init()
-	x.acquire(stemAlpha)
+
+	out := x.acquire(stemAlpha)
+	if !strings.Contains(out, "status: acquired") || !strings.Contains(out, "owner: a@example.com (track develop") {
+		t.Fatalf("acquire = %s", out)
+	}
+	first := e.lease(stemAlpha).TouchedAt
+	e.clock.Advance(time.Hour)
+	if out := x.acquire(stemAlpha); !strings.Contains(out, "status: refreshed") {
+		t.Fatalf("re-acquire = %s", out)
+	}
+	if !e.lease(stemAlpha).TouchedAt.After(first) {
+		t.Fatal("C4: re-acquire did not refresh touched_at")
+	}
+
+	// C1.
+	y.mustRefuse("tickets.acquire", ixArgs(stemAlpha), "a@example.com", "dangerously_override_lease_status")
+	y.mustRefuse("tickets.acquire", ixArgs(stemAlpha, "dangerously_override_lease_status", true), "reason")
+	if out := y.acquire(stemAlpha, "dangerously_override_lease_status", true, "reason", "user reassigned it"); !strings.Contains(out, "status: takeover") {
+		t.Fatalf("override acquire = %s", out)
+	}
+	if got := e.lease(stemAlpha).Email; got != "b@example.com" {
+		t.Fatalf("holder after override = %s", got)
+	}
+
+	// C2: same email, other clone.
 	x.acquire(stemBeta)
+	before := *e.lease(stemBeta)
+	x2.mustRefuse("tickets.acquire", ixArgs(stemBeta), "dangerously_override_lease_status")
+	x2.mustRefuse("tickets.acquire", ixArgs(stemBeta, "dangerously_override_lease_status", true, "reason", ""), "reason")
+	if got := *e.lease(stemBeta); got != before {
+		t.Fatalf("lease changed: %+v", got)
+	}
+	if out := x2.acquire(stemBeta, "dangerously_override_lease_status", true, "reason", "clone handoff"); !strings.Contains(out, "status: takeover") {
+		t.Fatalf("same-email acquire = %s", out)
+	}
+
+	// C3: same clone, other track.
 	x.acquire(stemGamma)
-	xb := x.worktree("x-b", "track/b", "develop")
+	w := x.worktree("x-other", "track/other", "develop")
+	w.mustRefuse("tickets.acquire", ixArgs(stemGamma), "a@example.com", "track develop")
+	if out := w.acquire(stemGamma, "dangerously_override_lease_status", true, "reason", "moving work"); !strings.Contains(out, "status: takeover") {
+		t.Fatalf("cross-track override = %s", out)
+	}
+	if got := e.lease(stemGamma).Track; got != "track/other" {
+		t.Fatalf("track after cross-track override = %s", got)
+	}
 
-	tip := e.remoteTip()
-	y.mustRefuse("tickets.move", map[string]any{"stem": stemAlpha, "to": "todo"}, "a@example.com", "dangerously_override_lease_status")
-	y.mustRefuse("tickets.move", map[string]any{"stem": stemAlpha, "to": "todo", "dangerously_override_lease_status": true}, "reason")
-	y.mustRefuse("tickets.close", map[string]any{"stem": stemAlpha, "status": "done"}, "a@example.com")
-	// A refused move or close leaves the file in place and writes nothing.
-	if _, err := os.Stat(filepath.Join(y.root, "ai-docs", "tickets", "ready", stemAlpha+".md")); err != nil {
-		t.Fatalf("a refused move/close moved the ticket file: %v", err)
-	}
-	if got := y.git("status", "--porcelain"); got != "" {
-		t.Fatalf("a refused move/close changed the checkout:\n%s", got)
-	}
-	if e.remoteTip() != tip {
-		t.Fatal("a refused move/close wrote to the index")
-	}
-	y.mustCall("tickets.move", map[string]any{"stem": stemAlpha, "to": "todo", "dangerously_override_lease_status": true, "reason": "user moved it"})
-	if l := e.lease(stemAlpha); l.Email != "a@example.com" || l.Track != "develop" {
-		t.Fatalf("C6: an override move transferred the lease: %+v", l)
-	}
+	// C8: a changed email is a different email.
+	x2.git("config", "user.email", "renamed@example.com")
+	x2.mustRefuse("tickets.acquire", ixArgs(stemBeta), "a@example.com")
+
+	// B7: the takeover audit survives later writes in the commit chain.
 	history := e.history()
-	if !strings.Contains(history, "b@example.com") || !strings.Contains(history, "user moved it") {
-		t.Fatalf("C6: the override move is not audited:\n%s", history)
-	}
-
-	out := x2.mustCall("tickets.move", map[string]any{"stem": stemBeta, "to": "todo"})
-	if !strings.Contains(out, "ticket-index: "+stemBeta+" is held by a@example.com") {
-		t.Fatalf("C6 same-email warning = %s", out)
-	}
-	out = xb.mustCall("tickets.close", map[string]any{"stem": stemGamma, "status": "done"})
-	if !strings.Contains(out, "ticket-index: "+stemGamma+" is held by a@example.com") {
-		t.Fatalf("C6 same-clone warning = %s", out)
-	}
-	if l := e.lease(stemGamma); l.Track != "develop" || l.Phase != wsindex.PhaseClosed {
-		t.Fatalf("C6: close must close the holder's lease in place: %+v", l)
-	}
-	if l := e.lease(stemBeta); l.Email != "a@example.com" || l.Track != "develop" {
-		t.Fatalf("C6: a warned move transferred the lease: %+v", l)
-	}
-	y.mustCall("tickets.close", map[string]any{"stem": stemBeta, "status": "dropped", "dangerously_override_lease_status": true, "reason": "user dropped it"})
-	if l := e.lease(stemBeta); l.Email != "a@example.com" || l.Phase != wsindex.PhaseClosed {
-		t.Fatalf("C6: an override close moved the lease: %+v", l)
-	}
-	if !strings.Contains(e.history(), "user dropped it") {
-		t.Fatal("C6: the override close is not audited")
+	for _, want := range []string{"previous holder a@example.com", "reason: user reassigned it", "reason: moving work", "reason: clone handoff"} {
+		if !strings.Contains(history, want) {
+			t.Fatalf("index history lacks %q:\n%s", want, history)
+		}
 	}
 }
 
@@ -716,4 +724,50 @@ func TestSageStampRegistersInIndexMode(t *testing.T) {
 	if _, ok := e.index().Registrations[stem]; !ok {
 		t.Fatal("sage_stamp did not register the stem")
 	}
+}
+
+// D1-D5 and the worker impl record.
+func TestAcquireTrackResolution(t *testing.T) {
+	e := newIxEnv(t)
+	x := e.clone("x", "a@example.com")
+	y := e.clone("y", "b@example.com")
+	x.init()
+
+	lead := x.worktree("x-view", "track/my-view", "develop")
+	lead.acquire(stemAlpha)
+	if got := e.lease(stemAlpha).Track; got != "track/my-view" {
+		t.Fatalf("D1 track = %q", got)
+	}
+	worker := x.worktree("x-impl", "impl/track/my-view/k1", "develop")
+	if out := worker.acquire(stemAlpha); !strings.Contains(out, "status: impl_recorded") {
+		t.Fatalf("D2 impl record = %s", out)
+	}
+	lease := e.lease(stemAlpha)
+	if lease.Track != "track/my-view" || lease.Impl == nil || lease.Impl.Branch != "impl/track/my-view/k1" {
+		t.Fatalf("D2 lease = %+v", lease)
+	}
+	y.git("checkout", "--quiet", "-b", "impl/track/my-view/k1")
+	y.mustRefuse("tickets.acquire", ixArgs(stemAlpha), "a@example.com")
+
+	goal := x.worktree("x-goal", "goal/x", "develop")
+	goal.acquire(stemBeta)
+	if got := e.lease(stemBeta).Track; got != "goal/x" {
+		t.Fatalf("D3 track = %q", got)
+	}
+
+	rootless := x.worktree("x-rootless", "impl/"+stemGamma, "develop")
+	rootless.mustRefuse("tickets.acquire", ixArgs(stemGamma), "pass track explicitly")
+	legacy := x.worktree("x-legacy", "implement/"+stemGamma, "develop")
+	legacy.mustRefuse("tickets.acquire", ixArgs(stemGamma), "pass track explicitly")
+	rootless.acquire(stemGamma, "track", "develop")
+	if got := e.lease(stemGamma).Track; got != "develop" {
+		t.Fatalf("D4 explicit track = %q", got)
+	}
+
+	detached := x.worktree("x-detached", "scratch", "develop")
+	detached.git("checkout", "--quiet", "--detach")
+	detached.mustRefuse("tickets.acquire", ixArgs(stemGamma), "detached")
+
+	// Acquire validates the ticket file once the index is in use.
+	x.mustRefuse("tickets.acquire", ixArgs("260101-feat-no-such"), "does not exist")
 }
