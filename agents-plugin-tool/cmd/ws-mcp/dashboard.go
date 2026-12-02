@@ -221,8 +221,15 @@ func dashboardCommand(args []string) {
 		}
 		return ""
 	}
+	revokeDaemonGrants := func(replyID string) {
+		if host != nil {
+			if d := host.live.Load(); d != nil {
+				d.RevokeDaemonGrantsForSession(replyID)
+			}
+		}
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()

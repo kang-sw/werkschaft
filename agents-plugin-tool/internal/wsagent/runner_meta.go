@@ -200,8 +200,9 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}
 	snap := wsdashboard.AgentRecordSnapshot{
-		ReplyID:     rec.ReplyID,
-		WSKey:       rec.WSKey,
+		ReplyID:           rec.ReplyID,
+		Label:             rec.Label,
+		WSKey:             rec.WSKey,
 		Profile:     rec.Profile,
 		Backend:     rec.Backend,
 		Root:        rec.Root,

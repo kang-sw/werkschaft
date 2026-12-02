@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	daemonCurlTool       = "daemon.curl"
-	daemonTabsTool       = "daemon.tabs"
-	daemonDOMTool        = "daemon.dom"
-	daemonUITool         = "daemon.ui"
-	daemonScreenshotTool = "daemon.screenshot"
+	daemonCurlTool              = "daemon.curl"
+	daemonTabsTool              = "daemon.tabs"
+	daemonDOMTool               = "daemon.dom"
+	daemonUITool                = "daemon.ui"
+	daemonScreenshotTool        = "daemon.screenshot"
+	daemonRequestPermissionTool = "daemon.request_permission"
 )
 
 // DaemonControlHost bridges the MCP server to the dashboard daemon's local
@@ -28,6 +29,7 @@ type DaemonControlHost interface {
 	DaemonDOM(ctx context.Context, req wsdashboard.DaemonDOMRequest) (wsdashboard.DaemonDOMSnapshot, error)
 	DaemonUI(ctx context.Context, req wsdashboard.DaemonUIRequest) (wsdashboard.DaemonUIResponse, error)
 	DaemonScreenshot(ctx context.Context, req wsdashboard.DaemonScreenshotRequest) (wsdashboard.DaemonScreenshotResponse, error)
+	DaemonRequestPermission(ctx context.Context, req wsdashboard.DaemonPermissionRequest) (wsdashboard.DaemonPermissionResult, error)
 	RequestDaemonConfirmation(ctx context.Context, req wsdashboard.DaemonConfirmRequest) wsdashboard.DaemonConfirmResult
 }
 
@@ -138,6 +140,30 @@ func daemonCoreTools() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        daemonRequestPermissionTool,
+			"description": "Request scoped timed auto-approval (1-30m) for multi-step dashboard control workflows in one confirmation (opted-in top-level leads and companion-work only). Fast-passes when active session grants already cover all scopes for the requested duration.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"session_key": stringProperty(sessionKeyPropertyDescription),
+					"scopes": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"minItems":    1,
+						"description": "Exact canonical scope keys (no wildcards): daemon.curl:<METHOD>:<normalized_path>, daemon.ui:click_ref, daemon.ui:fill_ref, or mcp:<tool_name> (companion-work callers only).",
+					},
+					"duration_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     30,
+						"description": "Requested auto-approval duration in minutes (1..30).",
+					},
+					"reason": stringProperty("Concise human-readable explanation of why these permissions are needed."),
+				},
+				"required": []string{"scopes", "duration_minutes", "reason"},
+			},
+		},
 	}
 }
 
@@ -212,6 +238,8 @@ func (s *Server) handleDaemonTool(ctx context.Context, id json.RawMessage, name 
 		return s.handleDaemonUI(ctx, id, args, companionWork)
 	case daemonScreenshotTool:
 		return s.handleDaemonScreenshot(ctx, id, args)
+	case daemonRequestPermissionTool:
+		return s.handleDaemonRequestPermission(ctx, id, args, companionWork)
 	case daemonHighlightTool:
 		return s.handleDaemonHighlight(ctx, id, args)
 	case daemonMonitorTool:
@@ -283,6 +311,7 @@ func (s *Server) handleDaemonUI(ctx context.Context, id json.RawMessage, args ma
 		return toolTextResponse(id, "", err)
 	}
 	req := wsdashboard.DaemonUIRequest{
+		SessionID:      s.conversation,
 		Action:         action,
 		CompanionPause: companionWork,
 	}
@@ -400,6 +429,7 @@ func (s *Server) handleDaemonCurl(ctx context.Context, id json.RawMessage, args 
 	}
 
 	resp, err := s.daemonControl.DaemonCurl(ctx, wsdashboard.DaemonCurlRequest{
+		SessionID:      s.conversation,
 		Method:         method,
 		Path:           pathStr,
 		Query:          query,
@@ -416,6 +446,97 @@ func (s *Server) handleDaemonCurl(ctx context.Context, id json.RawMessage, args 
 		return toolTextResponse(id, "", err)
 	}
 	return toolJSONResponse(id, resp, nil)
+}
+
+func (s *Server) handleDaemonRequestPermission(ctx context.Context, id json.RawMessage, args map[string]any, companionWork bool) response {
+	rawScopes, hasScopes := args["scopes"]
+	if !hasScopes || rawScopes == nil {
+		return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+			Code:    "invalid_request",
+			Message: "scopes must be a non-empty array of scope strings",
+		})
+	}
+	var scopes []string
+	switch v := rawScopes.(type) {
+	case []string:
+		scopes = append(scopes, v...)
+	case []any:
+		scopes = make([]string, 0, len(v))
+		for _, item := range v {
+			str, ok := item.(string)
+			if !ok {
+				return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+					Code:    "invalid_request",
+					Message: "scopes must contain only strings",
+				})
+			}
+			scopes = append(scopes, str)
+		}
+	default:
+		return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+			Code:    "invalid_request",
+			Message: "scopes must be an array of scope strings",
+		})
+	}
+	if len(scopes) == 0 {
+		return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+			Code:    "invalid_request",
+			Message: "scopes must contain at least one scope",
+		})
+	}
+
+	rawDuration, hasDuration := args["duration_minutes"]
+	durationMinutes, ok := parseBoundedIntArg(rawDuration, 1, 30)
+	if !hasDuration || !ok {
+		return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+			Code:    "invalid_request",
+			Message: "duration_minutes must be an integer between 1 and 30",
+		})
+	}
+
+	rawReason, hasReason := args["reason"]
+	reason, ok := rawReason.(string)
+	if !hasReason || !ok || strings.TrimSpace(reason) == "" {
+		return daemonControlErrorResponse(id, &wsdashboard.DaemonControlError{
+			Code:    "invalid_request",
+			Message: "reason must be a non-empty string",
+		})
+	}
+
+	resp, err := s.daemonControl.DaemonRequestPermission(ctx, wsdashboard.DaemonPermissionRequest{
+		SessionID:       s.conversation,
+		Scopes:          scopes,
+		DurationMinutes: durationMinutes,
+		Reason:          strings.TrimSpace(reason),
+		AllowMCP:        companionWork,
+		CompanionPause:  companionWork,
+	})
+	if err != nil {
+		return daemonControlErrorResponse(id, err)
+	}
+	return toolJSONResponse(id, resp, nil)
+}
+
+func parseBoundedIntArg(raw any, minVal, maxVal int) (int, bool) {
+	switch v := raw.(type) {
+	case float64:
+		if v >= float64(minVal) && v <= float64(maxVal) && v == float64(int(v)) {
+			return int(v), true
+		}
+	case int:
+		if v >= minVal && v <= maxVal {
+			return v, true
+		}
+	case int64:
+		if v >= int64(minVal) && v <= int64(maxVal) {
+			return int(v), true
+		}
+	case json.Number:
+		if n, err := v.Int64(); err == nil && n >= int64(minVal) && n <= int64(maxVal) {
+			return int(n), true
+		}
+	}
+	return 0, false
 }
 
 func stringMapArg(toolName, key string, args map[string]any) (map[string]string, error) {

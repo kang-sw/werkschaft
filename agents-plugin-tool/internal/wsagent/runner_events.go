@@ -713,6 +713,9 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 	}); err != nil {
 		return err
 	}
+	if !enabled && c.r.opts.OnRevokeDaemonGrants != nil {
+		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
+	}
 	c.changed(false)
 	return nil
 }
