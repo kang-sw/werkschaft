@@ -21,3 +21,13 @@ func TestCompanionVrmTexturesNodeSuite(t *testing.T) {
 
 	runNodeTestSuite(t, "frontend-companion-vrm-textures.test.js")
 }
+
+// TestCompanionVrmOutlineNodeSuite runs the VRM MToon outline width and color
+// normalization contracts (DPR-aware sizing, MAX_STAGE_DPR fallback) in CI.
+func TestCompanionVrmOutlineNodeSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "frontend-companion-vrm-outline.test.js")
+}

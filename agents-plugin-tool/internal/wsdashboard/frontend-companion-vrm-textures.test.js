@@ -196,6 +196,58 @@ test("alpha-cutout/blended textures bleed neighbor RGB into alpha-0 texels and r
   assert.equal(img.closed, 1);
 });
 
+// Runs bleedZeroAlphaRgb through downscaleVrmTextures on a 1024x1024 straight-
+// alpha buffer and returns the mutated buffer.
+function bleedBuffer(setup) {
+  const tw = 1024, th = 1024;
+  const buf = new Uint8ClampedArray(tw * th * 4);
+  const put = (x, y, r, g, b, a) => { const i = (y * tw + x) * 4; buf.set([r, g, b, a], i); };
+  setup(put);
+  class AlphaCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext(k) {
+      if (k !== "2d") return null;
+      return { drawImage() {}, getImageData: (x, y, w, h) => ({ width: w, height: h, data: buf }) };
+    }
+  }
+  const T = load({ OffscreenCanvas: AlphaCanvas });
+  const t = tex(bitmap(2048, 2048));
+  assert.equal(T.downscaleVrmTextures(scene({ map: t })), 1);
+  assert.equal(t.image.data, buf, "bleed path returns the straight ImageData");
+  return (x, y) => { const i = (y * tw + x) * 4; return [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]; };
+}
+
+test("multi-seed nearest source: alpha-0 texel takes RGB from the nearer alpha>=16 seed, not a farther one", () => {
+  const at = bleedBuffer(put => {
+    put(0, 0, 200, 0, 0, 255);   // red seed, far from the probes at x=7
+    put(9, 0, 0, 0, 200, 255);   // blue seed, nearer to x=7
+    put(2, 0, 0, 0, 0, 0);       // probe nearer the red seed (distance 2 vs 7)
+    put(7, 0, 0, 0, 0, 0);       // probe nearer the blue seed (distance 2 vs 7)
+  });
+  assert.deepEqual(at(2, 0), [200, 0, 0, 0], "nearer red seed wins for x=2");
+  assert.deepEqual(at(7, 0), [0, 0, 200, 0], "nearer blue seed wins for x=7");
+  assert.deepEqual(at(0, 0), [200, 0, 0, 255], "seed pixels are untouched");
+});
+
+test("multi-seed nearest source: alpha=5 texel is not a seed when an alpha>=16 seed exists", () => {
+  const at = bleedBuffer(put => {
+    put(30, 0, 255, 0, 255, 5);      // low-alpha texel nearer to the probe (distance 1)
+    put(33, 0, 0, 255, 255, 255);    // strong seed (distance 2)
+    put(31, 0, 0, 0, 0, 0);          // probe
+  });
+  assert.deepEqual(at(31, 0), [0, 255, 255, 0], "probe takes the alpha>=16 seed, not the alpha=5 texel");
+  assert.equal(at(30, 0)[3], 5, "low-alpha texel keeps its alpha");
+});
+
+test("multi-seed fallback: when every visible texel is alpha<16, alpha>0 texels still seed alpha-0 texels", () => {
+  const at = bleedBuffer(put => {
+    put(0, 0, 90, 40, 20, 5);
+    put(1, 0, 0, 0, 0, 0);
+  });
+  assert.deepEqual(at(1, 0), [90, 40, 20, 0]);
+  assert.equal(at(0, 0)[3], 5, "alpha stays unchanged");
+});
+
 test("fully opaque textures keep canvas directly without returning ImageData", () => {
   const tw = 1024, th = 1024;
   const buf = new Uint8ClampedArray(tw * th * 4);

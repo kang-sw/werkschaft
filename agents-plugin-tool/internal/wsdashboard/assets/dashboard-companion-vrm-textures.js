@@ -15,7 +15,8 @@
     if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(w, h);
     if (typeof document !== "undefined" && document.createElement) {
       const c = document.createElement("canvas");
-      if (c) { c.width = w; c.height = h; }
+      c.width = w;
+      c.height = h;
       return c;
     }
     return null;
@@ -58,24 +59,34 @@
   // 2D canvas drawImage premultiplies RGB by alpha and zeroes RGB on alpha-0
   // texels. When WebGL uploads with premultiplyAlpha=false and generates mipmaps
   // or bilinear-samples across alpha-cutout/blended edges, (0,0,0,0) bleeds
-  // dark fringes. When an image has both alpha=0 and alpha>0 pixels, read the
-  // straight-alpha ImageData and bleed the nearest alpha>0 RGB into alpha=0
-  // texels (leaving alpha unchanged). Returning ImageData keeps straight RGB
-  // intact because writing back to a 2D canvas would re-zero alpha-0 texels.
+  // dark fringes. When an image has both alpha=0 and visible alpha pixels, read
+  // the straight-alpha ImageData and bleed the nearest seed RGB into the other
+  // texels (leaving alpha unchanged). Seeds are alpha >= STRONG_ALPHA texels
+  // whenever one exists: alpha 1..15 is heavily quantized, so its unpremultiplied
+  // RGB is noise and must not fill alpha-0 texels. Those low-alpha texels are
+  // refilled from the nearest strong seed too. With no strong texel, any alpha>0
+  // texel seeds. Returning ImageData keeps straight RGB intact because writing
+  // back to a 2D canvas would re-zero alpha-0 texels.
+  const STRONG_ALPHA = 16;
   function bleedZeroAlphaRgb(imgData, w, h) {
     const data = imgData?.data;
     if (!data || data.length !== w * h * 4) return false;
     const n = w * h;
-    let hasZero = false, hasOpaque = false;
+    let hasZero = false, hasVisible = false, hasStrong = false;
     for (let i = 3; i < data.length; i += 4) {
-      if (data[i] === 0) hasZero = true;
-      else hasOpaque = true;
+      const a = data[i];
+      if (a === 0) hasZero = true;
+      else {
+        hasVisible = true;
+        if (a >= STRONG_ALPHA) hasStrong = true;
+      }
     }
-    if (!hasZero || !hasOpaque) return false;
+    if (!hasZero || !hasVisible) return false;
 
+    const seedMin = hasStrong ? STRONG_ALPHA : 1;
     const dist = new Uint16Array(n);
     const INF = 0xffff;
-    for (let i = 0; i < n; i++) dist[i] = data[i * 4 + 3] > 0 ? 0 : INF;
+    for (let i = 0; i < n; i++) dist[i] = data[i * 4 + 3] >= seedMin ? 0 : INF;
 
     const copyRgb = (dstIdx, srcIdx) => {
       const d = dstIdx * 4, s = srcIdx * 4;
