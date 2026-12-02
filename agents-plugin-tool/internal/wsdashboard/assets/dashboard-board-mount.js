@@ -285,7 +285,7 @@
           if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
           if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
           mermaid([n]);
-          math([n]);
+          if (typeof math === "function") math([n]);
         },
         drag: function (on) {
           if (on) return;
@@ -337,7 +337,7 @@
         if (cur) {
           mountFrames(cur);
           q("iframe.doc-frame", cur).forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
-          scheduleFrameViewports();
+          if (typeof scheduleFrameViewports === "function") scheduleFrameViewports();
         }
       },
       release: function () {

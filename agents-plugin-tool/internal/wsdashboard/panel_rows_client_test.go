@@ -62,7 +62,7 @@ function panelInputFull(html){return html==="invalid-full"?null:{value:html};}
 function panelInputPatch(base,ev){bases.push(base&&base.value);return base&&ev&&ev.valid?{value:base.value+ev.add}:null;}
 `+src+`
 connect();var s=sockets[0];
-check("session opts in",s.url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("session opts in",s.url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&treerows=1&entryrows=1&panelrows=1&display=1");
 s.msg("region",{name:"panels",hash:"old",html:"A"});
 check("first full reaches same-hash owner",applied,[["panels","old","A"]]);
 doc.hidden=true;
@@ -93,13 +93,13 @@ check("closed socket cannot contaminate hidden input",hiddenRegions.panels.html.
 doc.hidden=false;showRegions();
 check("show applies recovered latest",applied[4],["panels","reconnected-delta","GH"]);
 framed=true;connect();
-check("frame opts in without rail",sockets[4].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&topics=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("frame opts in without rail",sockets[4].url,"ws://localhost:1234/s/rid1/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1");
 shell=true;connect();
 check("shell excludes panels",sockets[5].url,"ws://localhost:1234/rail/events?h="+encodeURIComponent("panels.old,head.kept")+"&frame=1&railrows=1&display=1");
 shell=false;framed=false;mode="index";connect();
 check("index excludes panels",sockets[6].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&display=1");
 mode="session";worktree="/fixture";connect();
-check("worktree excludes panels",sockets[7].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&railrows=1&display=1");
+check("worktree excludes panels",sockets[7].url,"ws://localhost:1234/events?h="+encodeURIComponent("panels.old,head.kept")+"&topics=1&itemstates=1&railrows=1&display=1");
 process.stdout.write(bad.join("\n"));
 `)
 }

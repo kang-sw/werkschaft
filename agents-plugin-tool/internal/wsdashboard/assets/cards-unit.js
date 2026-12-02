@@ -14,7 +14,7 @@
       // Keep the audit refresh immediately left of the pencil after decoration.
       var audit = child(bar, "wb-topic-audit"), pencil = child(bar, "tnote-toggle");
       if (audit && pencil && audit.nextElementSibling !== pencil) bar.insertBefore(audit, pencil);
-      if (auditUI) auditUI.decorate(sec);
+      if (typeof auditUI !== "undefined" && auditUI) auditUI.decorate(sec);
       sec.setAttribute("data-size", r && r.folded ? "fold" : "base");
       child(bar, "t-fold").setAttribute("aria-expanded", String(!(r && r.folded)));
       b.setAttribute("aria-pressed", String(on));

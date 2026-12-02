@@ -269,10 +269,11 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
   }
 
   const reply1 = new El("article", { class: "msg fromlead", "data-entry": "e1" });
+  const reply1Last = new El("article", { class: "msg fromlead", "data-entry": "e1b" });
   const drawer1 = new El("div", { "data-conv-turn-drawer": "" });
   const chip1 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
-  const turn1 = new El("div", { "data-conv-turn": "", "data-replies": "e1" }, [drawer1, chip1]);
-  const box = new El("div", { class: "centries" }, [reply1, turn1, new El("div", { class: "msg user", "data-entry": "u1" })]);
+  const turn1 = new El("div", { "data-conv-turn": "", "data-replies": "e1 e1b" }, [drawer1, chip1]);
+  const box = new El("div", { class: "centries" }, [reply1, reply1Last, turn1, new El("div", { class: "msg user", "data-entry": "u1" })]);
   const btn = new El("button", { id: "wbonly", "aria-pressed": "true" });
   const root = new El("html");
   let taken = 0;
@@ -334,10 +335,12 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
 
   // Adding a second turn schedules via rAF when MutationObserver sees it and leaves turn1 untouched.
   const reply2 = new El("article", { class: "msg fromlead", "data-entry": "e2" });
+  const reply2Last = new El("article", { class: "msg fromlead", "data-entry": "e2b" });
   const drawer2 = new El("div", { "data-conv-turn-drawer": "" });
   const chip2 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
-  const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2" }, [drawer2, chip2]);
+  const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2 e2b" }, [drawer2, chip2]);
   box.appendChild(reply2);
+  box.appendChild(reply2Last);
   box.appendChild(turn2);
   box.appendChild(new El("div", { class: "msg user", "data-entry": "u2" }));
 

@@ -212,7 +212,7 @@
     if (kept) kept.apply();
     f.wbLastVpTop = undefined;
     postDoc(f, { wbDoc: "size" });
-    scheduleFrameViewports();
+    if (typeof scheduleFrameViewports === "function") scheduleFrameViewports();
     } finally {
       if (kept && kept.end) kept.end();
       if (update) { scrollOwner.applyGeometryDelta("frame-reveal", { layout: true }); scrollOwner.commitUpdate(update); }

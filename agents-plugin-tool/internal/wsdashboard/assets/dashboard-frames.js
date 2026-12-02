@@ -26,12 +26,9 @@
         // data-srcdoc itself stays the server's small document.
         var sd = p.getAttribute("data-srcdoc") || "";
         f.setAttribute("srcdoc", typeof frameSrcdoc === "function" ? frameSrcdoc(sd) : sd);
-        // A frame never laid out (no height yet) grows its topic when its first
-        // height lands, and a frame mounted again (unmountFrame) may land at
-        // another height than the one its placeholder kept (a narrower column,
-        // a diagram drawn again): topicResized keeps the view through either
-        // (wbFirst). The marks a board swap left for a frame's first height
-        // (wbKeep, wbGrow) stay on a frame unmounted before that height.
+        // A frame never laid out or re-mounted after unmount may land at a
+        // new height; topicResized keeps the view (wbFirst). Swap marks
+        // (wbKeep, wbGrow) survive an unmount before first height.
         if (!p.style.height || p.wbUnmounted) f.wbFirst = true;
       }
       if (p.wbUnmounted) f.wbUnmounted = true;
@@ -46,11 +43,13 @@
       }
       if (!isMockup) {
         f.wbLastVpTop = undefined;
-        f.addEventListener("load", function () {
-          f.wbLastVpTop = undefined;
-          scheduleFrameViewports();
-        });
-        scheduleFrameViewports();
+        if (typeof f.addEventListener === "function") {
+          f.addEventListener("load", function () {
+            f.wbLastVpTop = undefined;
+            if (typeof scheduleFrameViewports === "function") scheduleFrameViewports();
+          });
+        }
+        if (typeof scheduleFrameViewports === "function") scheduleFrameViewports();
       }
       return f;
     } finally {
@@ -237,44 +236,33 @@
     });
   }
   // pauseDocFrames(true) runs as the session page hides (wsHideFrame) while
-  // the shell hands off to the next session (CACHE_LIMIT is 1, so the hidden
-  // page is destroyed by shDrop right after), pauseDocFrames(false) as a page
-  // shows. Frames stay mounted while hidden only for that brief handoff; a
-  // returning session cold-loads. shDrop takes the frames down, with the
-  // page's document. A hidden frame is told to
-  // pause (doc-frame.js: data-animation-paused, which stops its clock) and to
-  // report its height again when it resumes; an author script's own timers
-  // cannot be paused, but the browser draws no frame of a hidden page and
-  // throttles its timers. A hide also drops what is pending for the page:
-  // paced mounts and height batches (nothing mounts or sizes while hidden).
+  // pauseDocFrames pauses/resumes mounted frames on shell hide/show and drops
+  // pending paced mounts and height batches while hidden.
   function pauseDocFrames(paused) {
     if (paused) {
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
       if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
       frameSizeFrame = 0;
-      if (frameVpRaf > 0) cancelAnimationFrame(frameVpRaf);
-      frameVpRaf = 0; frameVpEpoch++;
+      if (typeof frameVpRaf !== "undefined") {
+        if (frameVpRaf > 0) cancelAnimationFrame(frameVpRaf);
+        frameVpRaf = 0; frameVpEpoch++;
+      }
       // Finish replacement ownership while both live documents still exist,
       // so a pending next frame never stays behind a hidden shell.
       q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
       frameSizes.clear();
     }
     q("iframe.doc-frame[data-srcdoc]").forEach(function (f) {
-      // A show wakes only the frames in the viewport NEAR band (frameNear):
-      // the rest stay parked (wbParked), unsized, until topicBand sees their
-      // topic come near (wakeFrames).
+      // A show wakes only NEAR-band frames; others stay parked until topicBand.
       if (!paused && !frameNear(f)) { f.wbParked = true; return; }
       f.wbParked = paused;
       postDoc(f, { wbDoc: "pause", paused: paused });
-      // A frame still loading at the hide missed the pause, and its first
-      // height report was dropped while hidden; the show asks each woken
-      // frame to report again whether or not it was paused.
       if (!paused) {
         f.wbLastVpTop = undefined;
         postDoc(f, { wbDoc: "size" });
       }
     });
-    if (!paused) scheduleFrameViewports();
+    if (!paused && typeof scheduleFrameViewports === "function") scheduleFrameViewports();
   }
   function wakeFrames(t) {
     if (shHidden) return;
@@ -287,7 +275,7 @@
       postDoc(f, { wbDoc: "pause", paused: false });
       postDoc(f, { wbDoc: "size" });
     });
-    if (woke) scheduleFrameViewports();
+    if (woke && typeof scheduleFrameViewports === "function") scheduleFrameViewports();
   }
   // unmountFrame replaces frame f with its placeholder, mountFrame's
   // inverse, and returns it: the same attributes, the sandbox tokens back
@@ -480,7 +468,7 @@
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(el);
     if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
     mermaid([el]);
-    math([el]);
+    if (typeof math === "function") math([el]);
   });
   window.addEventListener("hashchange", function () { boardJump(location.hash.slice(1)); });
   if (location.hash) boardJump(location.hash.slice(1));
@@ -642,7 +630,7 @@
     if (update) BoardScroll.applyGeometryDelta("frames", { layout: true });
     else if (pinLayout) freePinLayout();
     jCount = batch.size;
-    if (batch.size) scheduleFrameViewports();
+    if (batch.size && typeof scheduleFrameViewports === "function") scheduleFrameViewports();
     } finally {
       if (kept && kept.h.end) kept.h.end();
       if (update) BoardScroll.commitUpdate(update);

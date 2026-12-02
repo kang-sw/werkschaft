@@ -208,6 +208,10 @@ func TestGitWakeReachesThePagesUnderItsRoot(t *testing.T) {
 	loner := openStream(t, f.base+"/s/lonersession/events")
 	// Each stream's initial render starts its git read independently.
 	expectReads(t, git, f.project, other)
+	// Wait for the initial git read to land on both streams (including r-head's
+	// branch update) before snapshotting read counts and triggering refresh #2.
+	waitRegionHolding(t, live, regionGit, `data-ahead="1"`)
+	waitRegionHolding(t, loner, regionGit, `data-ahead="1"`)
 	quiet(t, live)
 	quiet(t, loner)
 
@@ -216,9 +220,7 @@ func TestGitWakeReachesThePagesUnderItsRoot(t *testing.T) {
 		t.Fatal("refresh found no watched root")
 	}
 	expectRead(t, git, f.project)
-	if ev, ok := nextRegion(t, live, 3*time.Second); !ok || ev.Name != regionGit {
-		t.Fatalf("live page after its root's read got %+v (%v), want the git region", ev, ok)
-	}
+	waitRegionHolding(t, live, regionGit, `data-ahead="2"`)
 	time.Sleep(settle)
 	if got := f.src.readCount("lonersession"); got != lonerReads {
 		t.Errorf("a read of another root rendered the loner's page %d times", got-lonerReads)

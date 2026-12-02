@@ -115,7 +115,7 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = &sessionRowAgents{}
-		o.Worktrees = guideWorktrees{
+		o.Worktrees = sessionRowWorktrees{
 			{Path: repoMain, Branch: "develop"},
 			{Path: repoWT, Branch: "impl/develop/extremely-long-worktree-branch-name-feature-scale"},
 		}

@@ -472,7 +472,7 @@
           if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(entryRowNode(next.rows[key].html, key));
         });
         var inserted = mergeEntries(box, incoming, changed);
-        inserted.forEach(sweepOutImgs); mermaid(inserted); math(inserted);
+        inserted.forEach(sweepOutImgs); mermaid(inserted); if (typeof math === "function") math(inserted);
         if (pin && evictEntries(box)) histReset();
         var oldestA = firstEntryEl(box);
         emitAuditEvent("ws-entries-merged", { oldestAt: oldestA ? (oldestA.getAttribute("data-at") || "") : "", empty: !oldestA });
@@ -482,7 +482,7 @@
       var src = frag(html), head = el.querySelector(".thead"), nhead = src.querySelector(".thead");
       var nbox = src.querySelector(".centries");
       if (!box || !nbox) {
-        el.innerHTML = html; restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
+        el.innerHTML = html; restoreOpen(el); fmtTimes(el); sweepOutImgs(el); mermaid(el); if (typeof math === "function") math(el); if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(el); histReset();
         var freshBox = entriesBox(), freshOld = firstEntryEl(freshBox);
         emitAuditEvent("ws-entries-merged", { oldestAt: freshOld ? (freshOld.getAttribute("data-at") || "") : "", empty: !freshOld });
         return;
@@ -494,7 +494,7 @@
       var added = mergeEntries(box, nbox, changed);
       added.forEach(sweepOutImgs);
       mermaid(added);
-      math(added);
+      if (typeof math === "function") math(added);
       if (pin && evictEntries(box)) histReset();
       var oldestB = firstEntryEl(box);
       emitAuditEvent("ws-entries-merged", { oldestAt: oldestB ? (oldestB.getAttribute("data-at") || "") : "", empty: !oldestB });
