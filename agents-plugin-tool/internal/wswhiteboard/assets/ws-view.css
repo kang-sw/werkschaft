@@ -2340,3 +2340,20 @@
 :is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-side-sheet { max-height: var(--wsv-canvas-h, 420px); }
 :is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
 @container wsv (min-width: 860px) { :is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 1fr); } }
+
+/* Focused documents retain the live canvas, state bindings and detail UI. */
+.wsv-focus-control { display: none; }
+html.wsv-focused, .wsv-focused body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+/* Mermaid measures in a temporary body child before mounting its SVG. */
+.wsv-focused body > :not(.wsv-focus-root):not([id^="dwsvm"]),
+.wsv-focused .wsv-focus-root > :not(.wsv-focused-diagram) { display: none !important; }
+.wsv-focused .wsv-focus-root { display: block; width: 100%; height: 100%; margin: 0; padding: 0; max-width: none; }
+.wsv-focused .wsv-focus-root > .wsv-canvas-shell { width: 100%; height: 100%; min-height: 0; max-height: none; border-radius: 0; box-shadow: none; grid-template-rows: minmax(0, 1fr); }
+.wsv-focused .wsv-focus-root > .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
+.wsv-focused .wsv-canvas-main { height: 100%; min-height: 0; }
+.wsv-focused .wsv-side-sheet { max-height: none; }
+.wsv-focused .wsv-focus-control { display: inline-flex; }
+.wsv-focused [data-cam="reset"] { display: inline-flex; }
+@container wsv (min-width: 860px) {
+  .wsv-focused .wsv-focus-root > .wsv-has-beats { grid-template-rows: minmax(0, 1fr); }
+}

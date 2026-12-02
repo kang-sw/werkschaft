@@ -311,6 +311,9 @@ func TestTopbarGitDiffAssetRoute(t *testing.T) {
 	SetDevAssets(nil)
 	name, data := topbarGitDiffAsset()
 	if name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("topbar-git-diff module missing; build the frontend before building the daemon")
+		}
 		t.Skip("frontend build has not run")
 	}
 	if !regexp.MustCompile(`^topbar-git-diff-[0-9a-f]{24}\.mjs$`).MatchString(name) {

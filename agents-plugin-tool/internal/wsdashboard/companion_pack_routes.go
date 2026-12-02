@@ -26,6 +26,7 @@ func (d *Daemon) registerCompanionPackRoutes(mux *http.ServeMux) {
 	d.registerCompanionAgentsRoute(mux)
 	d.registerCompanionBrainRoute(mux)
 	d.registerCompanionStudioRoutes(mux)
+	d.registerCompanionStateMachineRoutes(mux)
 	mux.HandleFunc(companionFocusRoute, d.handleCompanionFocus)
 }
 

@@ -106,7 +106,17 @@ test('both script orders share one evaluation-time lock; re-evaluation retains p
 });
 
 test('runtime keeps wheel propagation and calm focus styling',()=>{
-  assert.doesNotMatch(viewSource,/addEventListener\(\s*["']wheel["']/);
+  const wheel = viewSource.match(/viewport\.addEventListener\("wheel", function \(ev\) \{([\s\S]*?)\n      \}, \{ passive: false \}\);/);
+  assert(wheel, 'focused diagram wheel handler');
+  for (const focusedMode of [false, true]) {
+    const calls = [];
+    const context = { focusedMode, Math,
+      viewport: { clientHeight: 800, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      zoomCamera: () => calls.push('zoom'),
+      ev: { deltaY: -100, deltaMode: 0, clientX: 400, clientY: 200, preventDefault: () => calls.push('prevent') } };
+    vm.runInNewContext('(function(ev){' + wheel[1] + '})(ev)', context);
+    assert.deepEqual(calls, focusedMode ? ['prevent', 'zoom'] : [], 'inline wheel stays native; fullscreen zooms');
+  }
   const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
   assert.doesNotMatch(css,/filter:\s*drop-shadow|text-shadow:\s*0 0/i);
   assert.match(css,/opacity:\s*0\.60/);

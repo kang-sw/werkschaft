@@ -24,6 +24,8 @@ type Store interface {
 	SaveSlot(host string, slot Slot) error
 	Revoke(host, slot string) error
 	Pairs(host string) ([]Pair, error)
+	Pair(host, code string) (Pair, bool, error)
+	PrunePairs(now time.Time) error
 	SavePair(host string, pair Pair) error
 	DeletePair(host, code string) error
 	Approve(host string, pair Pair, slot Slot) error
@@ -49,6 +51,7 @@ type MemoryStore struct {
 	mu      sync.Mutex
 	closed  bool
 	records map[recordKey]string
+	slots   map[string]map[string]Slot
 	queues  map[queueKey]*queue
 	db      *sql.DB
 }
@@ -56,7 +59,7 @@ type MemoryStore struct {
 type SQLiteStore struct{ *MemoryStore }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{records: make(map[recordKey]string), queues: make(map[queueKey]*queue)}
+	return &MemoryStore{records: make(map[recordKey]string), slots: make(map[string]map[string]Slot), queues: make(map[queueKey]*queue)}
 }
 
 // OpenSQLite opens one held connection in WAL/FULL mode and reads recovery data
@@ -121,10 +124,16 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 			}
 			q := s.getQueue(queueKey{k.host, slot, Direction(k.partition)})
 			q.envelopes = append(q.envelopes, e)
+			s.records[k] = "" // Keep existence only; ciphertext lives in the queue.
 		case "slot":
-			if _, err := decodeSlot(v); err != nil {
+			slot, err := decodeSlot(v)
+			if err != nil {
 				return fail(err)
 			}
+			if s.slots[k.host] == nil {
+				s.slots[k.host] = map[string]Slot{}
+			}
+			s.slots[k.host][k.id] = slot
 		case "pair":
 			if _, err := decodePair(v); err != nil {
 				return fail(err)
@@ -199,10 +208,28 @@ func (s *MemoryStore) commit(changes map[recordKey]*string) error {
 		}
 	}
 	for k, v := range changes {
+		if k.kind == "slot" {
+			if v == nil {
+				delete(s.slots[k.host], k.id)
+				if len(s.slots[k.host]) == 0 {
+					delete(s.slots, k.host)
+				}
+			} else {
+				slot, _ := decodeSlot(*v)
+				if s.slots[k.host] == nil {
+					s.slots[k.host] = map[string]Slot{}
+				}
+				s.slots[k.host][k.id] = slot
+			}
+		}
 		if v == nil {
 			delete(s.records, k)
 		} else {
-			s.records[k] = *v
+			if k.kind == "envelope" {
+				s.records[k] = ""
+			} else {
+				s.records[k] = *v
+			}
 		}
 	}
 	return nil
@@ -215,14 +242,8 @@ func (s *MemoryStore) Slots(host string) ([]Slot, error) {
 		return nil, ErrClosed
 	}
 	out := []Slot{}
-	for k, v := range s.records {
-		if k.kind == "slot" && k.host == host {
-			slot, err := decodeSlot(v)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, slot)
-		}
+	for _, slot := range s.slots[host] {
+		out = append(out, slot)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SlotID < out[j].SlotID })
 	return out, nil
@@ -430,4 +451,36 @@ func (s *MemoryStore) Close() error {
 		return s.db.Close()
 	}
 	return nil
+}
+
+// Pair uses the persisted primary key rather than scanning pairing records.
+func (s *MemoryStore) Pair(host, code string) (Pair, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return Pair{}, false, ErrClosed
+	}
+	v, ok := s.records[recordKey{"pair", host, "", code}]
+	if !ok {
+		return Pair{}, false, nil
+	}
+	p, err := decodePair(v)
+	return p, true, err
+}
+func (s *MemoryStore) PrunePairs(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changes := map[recordKey]*string{}
+	for k, v := range s.records {
+		if k.kind == "pair" {
+			p, err := decodePair(v)
+			if err != nil {
+				return err
+			}
+			if !p.ExpiresAt.After(now) {
+				changes[k] = nil
+			}
+		}
+	}
+	return s.commit(changes)
 }

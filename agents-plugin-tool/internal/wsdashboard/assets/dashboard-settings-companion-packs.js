@@ -355,6 +355,8 @@
     if (ver) metaParts.push("v" + ver);
     metaParts.push(packOriginText(ctx.tr, pack));
     var main = ctx.append(ctx.el("div", "cs-pack-main"), title, ctx.el("span", "cs-pack-meta", metaParts.join(" · ")));
+    var script = renderPackScript(ctx, pack, isActive, title);
+    if (script) main.append(script);
 
     var actions = ctx.el("div", "cs-pack-actions");
     if (!isActive) {
@@ -417,6 +419,89 @@
 
     li.append(main, actions);
     return li;
+  }
+
+  // State-machine script controls. The per-pack "Use built-in engine"
+  // preference lives in localStorage and is broadcast so the live stage (this
+  // tab or another) attaches or detaches the script without a reload; the
+  // stage answers with its live status, and a fallback offers Retry.
+  var SM_CHANNEL = "ws-companion-state-machine";
+  var SM_PREF = "ws.companion.stateMachine.builtin.";
+  var smStatus = { packId: "", status: "none", reason: "" };
+  var smChannel = null;
+  var smCtx = null;
+
+  function smOpen() {
+    if (smChannel || typeof BroadcastChannel !== "function") return smChannel;
+    try {
+      smChannel = new BroadcastChannel(SM_CHANNEL);
+      smChannel.addEventListener("message", function (ev) {
+        var data = ev && ev.data;
+        if (!data || typeof data !== "object") return;
+        if (data.type === "status") {
+          var next = { packId: String(data.packId || ""), status: String(data.status || "none"), reason: String(data.reason || "") };
+          if (next.packId === smStatus.packId && next.status === smStatus.status && next.reason === smStatus.reason) return;
+          smStatus = next;
+        } else if (data.type !== "engine") {
+          return;
+        }
+        if (smCtx) smCtx.rerender();
+      });
+      smChannel.postMessage({ type: "status-request" });
+    } catch (_) { smChannel = null; }
+    return smChannel;
+  }
+
+  function smPost(message) {
+    try { if (smOpen()) smChannel.postMessage(message); } catch (_) { /* the stage resyncs on its next attach */ }
+  }
+
+  function smBuiltin(packId) {
+    try { return window.localStorage.getItem(SM_PREF + packId) === "1"; } catch (_) { return false; }
+  }
+
+  function renderPackScript(ctx, pack, isActive, title) {
+    var sm = pack.stateMachine;
+    if (!sm || typeof sm !== "object") return null;
+    smCtx = ctx;
+    smOpen();
+    var kind = sm.error ? "error" : sm.missing ? "missing" : "ok";
+    var badge = ctx.el("span", kind === "error" ? "cs-pill fail" : kind === "missing" ? "cs-pill warn" : "cs-pill",
+      ctx.tr(kind === "error" ? "js.settings.companion.packs.script_error"
+        : kind === "missing" ? "js.settings.companion.packs.script_missing" : "js.settings.companion.packs.script_badge"));
+    badge.dataset.companionPackScript = kind;
+    if (sm.error) badge.title = String(sm.error);
+    else if (sm.path) badge.title = String(sm.path);
+    title.append(badge);
+    if (kind !== "ok") return null;
+
+    var row = ctx.el("div", "cs-pack-script");
+    var check = ctx.el("input");
+    check.type = "checkbox";
+    check.checked = smBuiltin(pack.id);
+    check.dataset.companionPackBuiltin = pack.id;
+    check.addEventListener("change", function () {
+      try {
+        if (check.checked) window.localStorage.setItem(SM_PREF + pack.id, "1");
+        else window.localStorage.removeItem(SM_PREF + pack.id);
+      } catch (_) { /* the broadcast still switches the live stage */ }
+      smPost({ type: "engine", packId: pack.id, builtin: check.checked });
+      ctx.rerender();
+    });
+    row.append(ctx.append(ctx.el("label", "cs-inline-check"), check,
+      ctx.el("span", "", ctx.tr("js.settings.companion.packs.use_builtin"))));
+
+    if (isActive && smStatus.packId === pack.id && smStatus.status === "fallback" && !check.checked) {
+      var live = ctx.el("span", "cs-pill warn", ctx.tr("js.settings.companion.packs.script_fallback"));
+      live.dataset.companionPackScriptStatus = "fallback";
+      if (smStatus.reason) live.title = smStatus.reason;
+      var retry = ctx.button("cs-btn sm", ctx.tr("js.settings.companion.packs.script_retry"), function () {
+        smPost({ type: "retry", packId: pack.id });
+      });
+      retry.dataset.companionPackRetry = pack.id;
+      row.append(live, retry);
+    }
+    return row;
   }
 
   async function checkPackUpdate(ctx, pack, source) {

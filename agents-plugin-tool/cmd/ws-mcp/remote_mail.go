@@ -78,6 +78,10 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 	}
 	// Explicit indexed closure/stopped state wins even over a retained runner.
 	session, indexed := d.Index().Session(id)
+	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
+}
+
+func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
 	if indexed {
 		if session.Hidden {
 			return wsremote.Ineligible
@@ -86,7 +90,7 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 			return wsremote.Stopped
 		}
 	}
-	if class, owned := m.runner.RemoteSessionClass(id); owned {
+	if class, owned := owner(); owned {
 		return class
 	}
 	if !indexed {
@@ -232,11 +236,7 @@ func (m *remoteMailbox) EndTurn(id string) error {
 }
 
 func remoteHandle(from string) (string, bool) {
-	if !strings.HasPrefix(from, wsmailbox.ReplyIDPrefix) {
-		from = wsmailbox.ReplyIDPrefix + from
-	}
-	a, err := wsmailbox.ParseAddress(from)
-	return from, err == nil && a.Kind == wsmailbox.RemotePeer
+	return wsmailbox.RemoteHandle(from)
 }
 func (m *remoteMailbox) notice(from, id, content string) bool {
 	handle, remote := remoteHandle(from)
@@ -251,7 +251,7 @@ func (m *remoteMailbox) notice(from, id, content string) bool {
 func (m *remoteMailbox) wakeRefused() func(string, string, string) {
 	local := mcp.AgentWakeRefused(m.log)
 	return func(from, id, reason string) {
-		content := fmt.Sprintf("The wake of agent id:%s was refused: %s\nYour message stays queued for it and reaches it when it next wakes.", id, reason)
+		content := mcp.AgentWakeRefusedText(id, reason)
 		if !m.notice(from, id, content) {
 			local(from, id, reason)
 		}
@@ -260,7 +260,7 @@ func (m *remoteMailbox) wakeRefused() func(string, string, string) {
 func (m *remoteMailbox) undeliverable() func(string, string, string) {
 	local := mcp.AgentWakeUndeliverable(m.log)
 	return func(from, id, reason string) {
-		content := fmt.Sprintf("Your message did not reach agent id:%s because its wake was permanently refused: %s", id, reason)
+		content := mcp.AgentWakeUndeliverableText(id, reason)
 		if !m.notice(from, id, content) {
 			local(from, id, reason)
 		}
@@ -269,10 +269,7 @@ func (m *remoteMailbox) undeliverable() func(string, string, string) {
 func (m *remoteMailbox) checkoutReleased() func(string, string, string, string) {
 	local := mcp.AgentCheckoutReleased(m.log)
 	return func(from, id, checkout, reason string) {
-		if strings.TrimSpace(reason) == "" {
-			reason = fmt.Sprintf("its worktree %s was released after it was bound there", checkout)
-		}
-		content := fmt.Sprintf("Your message did not reach agent id:%s and will not: %s.\nReleased worktree: %s", id, strings.TrimSuffix(strings.TrimSpace(reason), "."), checkout)
+		content := mcp.AgentCheckoutReleasedText(id, checkout, reason)
 		if !m.notice(from, id, content) {
 			local(from, id, checkout, reason)
 		}

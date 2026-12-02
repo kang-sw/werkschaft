@@ -491,11 +491,50 @@ func TestRemoteMailCompactionContinuationKeepsActiveDM(t *testing.T) {
 	if len(remoteStatuses(t, store)) != 0 {
 		t.Fatal("continuation prematurely ended remote turn")
 	}
+	c.compactResume = false
+	c.compactInternalTurn = true
+	c.endRemoteTurn()
+	if len(remoteStatuses(t, store)) != 0 {
+		t.Fatal("internal compaction prematurely ended remote turn")
+	}
+	c.compactInternalTurn = false
 	// A queued compaction without continuation follows a completed logical task.
 	c.compactResume = false
 	c.compactPending = &compactRequest{}
 	c.endRemoteTurn()
 	if len(remoteStatuses(t, store)) != 1 {
 		t.Fatal("completed task never settled")
+	}
+}
+
+type failingStageRemoteHooks struct{ staged chan struct{} }
+
+func (h *failingStageRemoteHooks) SubmittedMail(string, []string) error { return nil }
+func (h *failingStageRemoteHooks) EndTurn(string) error                 { return nil }
+func (h *failingStageRemoteHooks) StageMail(string, string, []string) error {
+	select {
+	case h.staged <- struct{}{}:
+	default:
+	}
+	return errors.New("attribution unavailable")
+}
+func (h *failingStageRemoteHooks) SubmittedInput(string, string) error { return nil }
+func (h *failingStageRemoteHooks) DiscardInput(string, string) error   { return nil }
+
+func TestRemoteMailDurableAdmissionSurvivesStageFailure(t *testing.T) {
+	hooks := &failingStageRemoteHooks{staged: make(chan struct{}, 1)}
+	h, _, submitted := durableTurnHarness(t, nil)
+	h.runner.Close()
+	h.config.RemoteMail = hooks
+	h.start()
+	st := h.spawn("accepted despite observer failure", leadParent)
+	input := nextDurableInput(t, submitted)
+	wstestutil.WaitSignal(t, "attribution staging attempted", hooks.staged)
+	if !strings.Contains(input.Text, "accepted despite observer failure") {
+		t.Fatalf("%+v", input)
+	}
+	rec, _ := h.runner.RecordByReplyID(st.ID)
+	if rec.DurableTurn == nil || rec.DurableTurn.ID != input.ID {
+		t.Fatal("admission not recoverable")
 	}
 }

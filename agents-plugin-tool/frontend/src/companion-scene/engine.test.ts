@@ -14,7 +14,7 @@ for (const quality of ["low","balanced","high"] as Quality[]) test(quality + " o
     {center:new T.Vector3(),radius:10,range:100,bias:0.1},
     {center:new T.Vector3(),radius:100,range:1000,bias:0.5},
   ]);
-  const expected=quality==="low" ? 2 : quality==="balanced" ? 15 : 19;
+  const expected=quality==="low" ? 2 : quality==="balanced" ? 13 : 19;
   assert.equal(engine.renderTargets,expected);
   const scene=new T.Scene(), cam=new T.PerspectiveCamera();
   engine.shared.uSunDir.value.set(0,1,0);
@@ -34,6 +34,41 @@ for (const quality of ["low","balanced","high"] as Quality[]) test(quality + " o
   engine.dispose(); engine.dispose();
   assert.equal(engine.renderTargets,0); assert.equal(f.loseContext,1);
   for (const resource of f.created) assert.equal(resource.disposed,1,resource.kind);
+});
+test("clip scissors the HDR scene pass and the final composite, and skips a zero-row slice", () => {
+  const f=fakeThree(), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"balanced");
+  engine.setSize(240,320,1.25);
+  const scene=new T.Scene(), cam=new T.PerspectiveCamera(), r=engine.renderer as unknown as { log: string[]; scissor: {x:number;y:number;z:number;w:number}; scissorTest: boolean };
+  engine.render(scene,cam,0);
+  const full=r.log.length; assert.ok(!r.log.some(e => e.endsWith("S")),"unclipped draws never scissor");
+  r.log.length=0;
+  engine.render(scene,cam,0,{x:0,y:100,w:240,h:220});
+  assert.equal(r.log.length,full,"same pass count; scissor only trims pixels");
+  assert.equal(r.log[0],"tS","HDR scene pass is scissored"); assert.equal(r.log.at(-1),"cS","composite is scissored");
+  assert.equal(r.log.filter(e => e.endsWith("S")).length,2);
+  assert.equal(r.scissorTest,false,"scissor state is restored");
+  assert.deepEqual([r.scissor.x,r.scissor.y,r.scissor.z,r.scissor.w].map(Math.round),[0,0,240,284],"CSS px, bottom-left origin: the top 100px is clipped, less the 64px composite overscan");
+  r.log.length=0;
+  engine.render(scene,cam,0,{x:0,y:100,w:240,h:0});
+  assert.equal(r.log.length,0,"nothing visible: zero render calls");
+  engine.dispose();
+});
+test("a throwing scene draw never leaks renderer or HDR target scissor state", () => {
+  const f=fakeThree(), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"balanced");
+  engine.setSize(240,320,1.25);
+  const scene=new T.Scene(), cam=new T.PerspectiveCamera();
+  const r=engine.renderer as unknown as { render(): void; target: { scissorTest: boolean } | null; scissorTest: boolean };
+  const real=r.render.bind(r);
+  const seen: { hdr: { scissorTest: boolean } | null }={ hdr: null };
+  r.render=function(this: typeof r){ seen.hdr=this.target; throw new Error("boom"); };
+  assert.throws(() => engine.render(scene,cam,0,{x:0,y:100,w:240,h:220}),/boom/);
+  assert.ok(seen.hdr,"the HDR scene pass was the draw that threw");
+  assert.equal(seen.hdr.scissorTest,false,"hdr scissor reset in finally"); assert.equal(r.scissorTest,false);
+  // Throw only on the final composite: the renderer scissor is still restored.
+  r.render=function(this: typeof r){ if (!this.target) throw new Error("late"); real(); };
+  assert.throws(() => engine.render(scene,cam,0,{x:0,y:100,w:240,h:220}),/late/);
+  assert.equal(r.scissorTest,false,"composite scissor reset in finally");
+  engine.dispose();
 });
 test("no float extension uses direct tone mapping and UnsignedByte reflection targets", () => {
   const f=fakeThree(false), T=f.THREE, engine=createEngine(T,{} as HTMLCanvasElement,"high");

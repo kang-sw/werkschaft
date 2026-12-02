@@ -65,8 +65,11 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 	for _, harness := range []string{wsagent.BackendAgy, wsagent.BackendCodex, wsagent.BackendWerk, wsagent.BackendClaude} {
 		host := &fakeStudioHost{}
 		s := hostedStudioServer(root, key, harness, host)
-		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{}); failed || !strings.Contains(text, `"ref":"std:motion/nod"`) {
-			t.Fatalf("%s std_list = %v %s", harness, failed, text)
+		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"ref":"std:motion/nod"`) {
+			t.Fatalf("%s std_list json = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{}); failed || strings.HasPrefix(text, "[") || !strings.Contains(text, "std:motion/nod key=nod") {
+			t.Fatalf("%s std_list text = %v %s", harness, failed, text)
 		}
 		if text, failed := rigStudioCallTool(t, s, "studio.std_read", map[string]any{"ref": "std:motion/nod"}); failed || text != `{"key":"nod"}` {
 			t.Fatalf("%s std_read = %v %s", harness, failed, text)
@@ -74,8 +77,11 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.std_read", map[string]any{"ref": "std:../x"}); !failed || !strings.Contains(text, "unknown std ref") {
 			t.Fatalf("%s std_read bad ref = %v %s", harness, failed, text)
 		}
-		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine", "overwrite": true}); failed || !strings.Contains(text, `"key":"mine"`) {
-			t.Fatalf("%s unpack = %v %s", harness, failed, text)
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine"}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "key mine") {
+			t.Fatalf("%s unpack text = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine", "overwrite": true, "format": "json"}); failed || !strings.Contains(text, `"key":"mine"`) {
+			t.Fatalf("%s unpack json = %v %s", harness, failed, text)
 		}
 		if host.unpack != [3]string{wsmailbox.ReplyID(key), "std:motion/nod", "mine"} || !host.overw {
 			t.Fatalf("%s unpack args = %v %v", harness, host.unpack, host.overw)
@@ -83,11 +89,17 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "taken"}); !failed || !strings.Contains(text, "already exists") {
 			t.Fatalf("%s unpack collision = %v %s", harness, failed, text)
 		}
-		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); failed || !strings.Contains(text, `"local_clips_v2":["wave"]`) {
-			t.Fatalf("%s inspect = %v %s", harness, failed, text)
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"local_clips_v2":["wave"]`) {
+			t.Fatalf("%s inspect json = %v %s", harness, failed, text)
 		}
-		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5}); failed || !strings.Contains(text, `"connected":false`) {
-			t.Fatalf("%s preview = %v %s", harness, failed, text)
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "local_clips_v2: wave") {
+			t.Fatalf("%s inspect text = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5, "format": "json"}); failed || !strings.Contains(text, `"connected":false`) {
+			t.Fatalf("%s preview json = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "connected=false") {
+			t.Fatalf("%s preview text = %v %s", harness, failed, text)
 		}
 		if host.preview.Action != "seek" || host.preview.TimeSec == nil || *host.preview.TimeSec != 1.5 {
 			t.Fatalf("%s preview cmd = %+v", harness, host.preview)
@@ -128,7 +140,7 @@ func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
 				t.Fatalf("role %q discovers %s", role, name)
 			}
 		}
-		for _, name := range []string{"studio.inspect", "studio.unpack", "studio.preview"} {
+		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview"} {
 			if text, failed := rigStudioCallTool(t, s, name, map[string]any{"ref": "std:motion/nod", "action": "play"}); !failed {
 				t.Fatalf("role %q called %s: %s", role, name, text)
 			}

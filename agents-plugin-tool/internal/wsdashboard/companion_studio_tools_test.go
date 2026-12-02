@@ -59,6 +59,9 @@ func TestCompanionStudioToolUnpackBoundPackOnly(t *testing.T) {
 	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", false); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("collision %v", err)
 	}
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/missing", "", false); err == nil || strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("non-collision refusal masked: %v", err)
+	}
 	if result, err = f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", true); err != nil || !result.Overwritten {
 		t.Fatalf("overwrite %+v %v", result, err)
 	}
