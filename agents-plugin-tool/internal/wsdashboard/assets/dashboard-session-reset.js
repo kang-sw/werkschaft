@@ -79,7 +79,6 @@
     if (typeof cvPending !== "undefined") cvPending = [];
     topicNear = {};
     if (typeof ConvoScroll !== "undefined" && ConvoScroll && ConvoScroll.reset) ConvoScroll.reset();
-    if (window.wbHistory && window.wbHistory.reset) window.wbHistory.reset();
     if (typeof boardRevealRaf !== "undefined" && boardRevealRaf) { cancelAnimationFrame(boardRevealRaf); boardRevealRaf = 0; }
     if (typeof stubState !== "undefined" && stubState) {
       if (stubState.drain && typeof cancelAnimationFrame === "function") cancelAnimationFrame(stubState.drain);
