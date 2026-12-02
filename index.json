@@ -506,9 +506,6 @@
         }
       }
     },
-    "261202-feat-ws-companion-sandbox-state-machine-and-optimize-skill": {
-      "registered_at": "2026-12-02T11:19:10Z"
-    },
     "261202-feat-ws-dashboard-loaf-swap-stream-perf": {
       "registered_at": "2026-12-02T02:38:23Z",
       "lease": {
@@ -538,7 +535,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-02T16:13:27Z",
         "impl": {
           "branch": "impl/develop/prune-lens-taste"
