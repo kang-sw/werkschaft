@@ -103,7 +103,7 @@ async function waitAdmitted(view, cmd, count = 1, timeout = 15000) {
       // refused command notifies via toast (no inline card)
       await send(view, '!deny');
       await view.waitForFunction(txt => {
-        const el = document.querySelector('.ws-toast, [role=status], #toasts');
+        const el = document.querySelector('#wstoasts .wstoast');
         return !!el && el.innerText.includes(txt);
       }, t.refused);
       await shot('refused');
@@ -142,7 +142,7 @@ async function waitAdmitted(view, cmd, count = 1, timeout = 15000) {
       assert.ok((await draft(view)).startsWith('!echo with image'), 'the draft is kept');
       assert.ok(await view.locator('#cimgs').evaluate(el => el.children.length > 0), 'the attachment is kept');
       assert.equal(await view.locator('.d-cexec .cexec').count(), 0, 'no card for a refused submission');
-      assert.ok(await view.locator('.ws-toast, [role=status], #toasts').first().innerText().then(s => s.includes(t.attachments), () => false), 'the attachment refusal is shown');
+      assert.ok(await view.locator('#wstoasts .wstoast').first().innerText().then(s => s.includes(t.attachments), () => false), 'the attachment refusal is shown');
       await shot('attachments');
 
       // any attached composer state refuses the command, whatever its kind:
@@ -155,7 +155,7 @@ async function waitAdmitted(view, cmd, count = 1, timeout = 15000) {
       assert.equal(posts.length, beforePick, 'a command with a pick capsule posts nothing: ' + posts.slice(beforePick));
       assert.ok((await draft(view)).includes('[pick:div.x]'), 'the pick capsule stays in the draft');
       assert.equal(await view.locator('.d-cexec .cexec').count(), 0, 'no card for a refused submission');
-      assert.ok(await view.locator('.ws-toast, [role=status], #toasts').first().innerText().then(s => s.includes(t.attachments), () => false), 'the refusal is shown');
+      assert.ok(await view.locator('#wstoasts .wstoast').first().innerText().then(s => s.includes(t.attachments), () => false), 'the refusal is shown');
       // The refusal keeps the attachment for a regular send: made an ordinary
       // message (a leading space), the same draft goes once, with its pick, and
       // a second click finds nothing left to send.

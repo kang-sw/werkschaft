@@ -130,7 +130,7 @@ async function holdButton(page, locator, ms = 1100) {
       await build.locator('.ucmd-ibtn-run').click();
       await page.waitForTimeout(200);
       assert.equal(posts.filter(p => p.path.endsWith('/user-commands/build/run')).length, 0, 'quick click never runs');
-      assert.ok(await view.locator('.ws-toast, [role=status], #toasts').first().innerText().then(s => s.includes(t.earlyRun), () => false), 'early-release hint toast shown');
+      assert.ok(await view.locator('#wstoasts .wstoast').first().innerText().then(s => s.includes(t.earlyRun), () => false), 'early-release hint toast shown');
 
       // 1s hold runs the stored line and emits headless admission with 0px composer height growth.
       const hBefore = await view.evaluate(() => document.getElementById('composer').getBoundingClientRect().height);
@@ -157,7 +157,7 @@ async function holdButton(page, locator, ms = 1100) {
       await holdButton(page, build.locator('.ucmd-ibtn-run'));
       await view.waitForFunction(stale => document.body.innerText.includes(stale), t.stale, { timeout: 10000 });
       assert.equal(await instanceLine(build), 'make clean all', 'the refused hold refreshed the row');
-      assert.ok(await view.locator('.ws-toast, [role=status], #toasts').first().innerText().then(s => s.includes(t.stale), () => false), 'stale rejection shown');
+      assert.ok(await view.locator('#wstoasts .wstoast').first().innerText().then(s => s.includes(t.stale), () => false), 'stale rejection shown');
       assert.equal(await view.evaluate(() => window.__admitted.length), admittedBeforeStale);
       await page.unroute('**/user-commands');
 
