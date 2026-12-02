@@ -405,14 +405,16 @@ export function createSimSession(deps: SimDeps): SimSession {
     }
   }
 
-  async function call(source: string, run: (target: SimEngine, ctx: Rec) => Promise<SandboxResult>): Promise<void> {
+  async function call(source: string, play: number, run: (target: SimEngine, ctx: Rec) => Promise<SandboxResult>): Promise<void> {
     const target = engine();
     if (!pack || !target) return;
+    const gen = generation;
     const result = await run(target, rawCtx());
     last = { source, intent: result.intent, durationMs: result.durationMs, warnings: result.warnings, fallback: result.fallback };
     if (result.intent) {
       note("intent", "js.companion.rig_studio.author.sim.log_intent", source, result.durationMs.toFixed(2), summarizeIntent(result.intent));
-      playIntent(result.intent, null);
+      // Stop, close, tab switch, a manual pick, or a newer run since the click wins.
+      if (play === playGen && gen === generation) playIntent(result.intent, null);
     }
     else if (result.fallback) note("fallback", "js.companion.rig_studio.author.sim.log_no_opinion", source);
     for (const warning of result.warnings) noteText("warning", warning);
@@ -528,23 +530,25 @@ export function createSimSession(deps: SimDeps): SimSession {
 
     preset(preset) {
       cancelPlayback();
+      const play = playGen;
       skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
         rejection = null;
         patch(preset.ctx);
         if (preset.clockHour !== undefined) {
           clockOverride = clockAtHour(deps.now(), preset.clockHour);
-          await call(preset.id, (h, ctx) => h.tick(SIM_TICK_MS, ctx));
+          await call(preset.id, play, (h, ctx) => h.tick(SIM_TICK_MS, ctx));
           return;
         }
         const raw = presetEvent(preset, deps.now());
         if (!raw || !sanitizeEvent(raw)) return;
-        await call(preset.id, (h, ctx) => h.onEvent(raw, ctx));
+        await call(preset.id, play, (h, ctx) => h.onEvent(raw, ctx));
       });
     },
 
     custom(text) {
       cancelPlayback();
+      const play = playGen;
       skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
         const checked = parseCustomEvent(text, deps.now());
@@ -555,7 +559,7 @@ export function createSimSession(deps: SimDeps): SimSession {
         }
         rejection = null;
         if (checked.stripped.length) note("warning", "js.companion.rig_studio.author.sim.log_stripped", checked.stripped.join(", "));
-        await call(checked.event.kind, (h, ctx) => h.onEvent(checked.event, ctx));
+        await call(checked.event.kind, play, (h, ctx) => h.onEvent(checked.event, ctx));
       });
     },
 
