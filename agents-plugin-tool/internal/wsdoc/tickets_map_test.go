@@ -422,6 +422,26 @@ func TestTicketMapRefPrefersDoneOverDropped(t *testing.T) {
 	}
 }
 
+func TestTicketMapClosedDate(t *testing.T) {
+	resetTicketMapState(t)
+	root := t.TempDir()
+	const done, dropped = "260102-feat-done-one", "260103-feat-dropped-one"
+	writeMapBoard(t, root, map[string]string{"todo/260101-feat-active": mapTicket("Active", "parent: "+done, "related:", "  "+dropped+": sibling")})
+	writeOldTicket(t, root, TicketsDir+"/.done/"+done+".md", mapTicket("Done", "completed: 2026-12-02"), time.Hour)
+	writeOldTicket(t, root, TicketsDir+"/.dropped/"+dropped+".md", mapTicket("Dropped", "dropped: 2026-12-01"), time.Hour)
+	r := buildTicketMap(t, root)
+	got := map[string]string{}
+	for _, n := range r.Nodes {
+		got[n.Stem] = n.Closed
+	}
+	if got[done] != "2026-12-02" || got[dropped] != "2026-12-01" || got["260101-feat-active"] != "" {
+		t.Fatalf("closed dates %v", got)
+	}
+	if strings.Count(string(buildTicketMapJSON(t, root)), `"closed":`) != 2 {
+		t.Errorf("closed must be omitted for active tickets")
+	}
+}
+
 func TestTicketMapEdgeRowsSortedAndDeduplicated(t *testing.T) {
 	resetTicketMapState(t)
 	root := t.TempDir()

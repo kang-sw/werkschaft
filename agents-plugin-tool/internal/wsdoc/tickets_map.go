@@ -121,6 +121,8 @@ type TicketMapNode struct {
 	KW             []TicketMapTerm `json:"kw"`
 	Preview        string          `json:"preview"`
 	Missing        []string        `json:"missing,omitempty"`
+	// Closed is the YYYY-MM-DD close date of a done or dropped ticket.
+	Closed string `json:"closed,omitempty"`
 }
 
 // TicketMapTerm encodes as ["term", 0|1], the second element the code flag.
@@ -669,6 +671,12 @@ func assembleTicketMap(load ticketMapLoad, fingerprint string) *TicketMapResult 
 			KW:             []TicketMapTerm{},
 			Preview:        node.doc.Preview,
 			Missing:        load.missing[node.info.Stem],
+		}
+		switch status {
+		case "done":
+			out.Closed = node.info.Completed
+		case "dropped":
+			out.Closed = node.info.Dropped
 		}
 		if i < len(analysis.cluster) {
 			out.Cluster = analysis.cluster[i]
