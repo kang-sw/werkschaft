@@ -51,11 +51,12 @@ func studioTools() []map[string]any {
 		}
 		return schema
 	}
+	format := stringProperty(formatPropertyDescription)
 	return []map[string]any{
 		{
 			"name":        studioStdListTool,
 			"description": "List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.",
-			"inputSchema": object(map[string]any{}),
+			"inputSchema": object(map[string]any{"format": format}),
 		},
 		{
 			"name":        studioStdReadTool,
@@ -69,12 +70,13 @@ func studioTools() []map[string]any {
 				"ref":        stringProperty("Std clip ref from studio.std_list."),
 				"target_key": stringProperty("Optional local clip key; defaults to the template's own key."),
 				"overwrite":  boolProperty("Replace an existing clip with the same key. Defaults to false."),
+				"format":     format,
 			}, "ref"),
 		},
 		{
 			"name":        studioInspectTool,
 			"description": "Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.",
-			"inputSchema": object(map[string]any{}),
+			"inputSchema": object(map[string]any{"format": format}),
 		},
 		{
 			"name":        studioPreviewTool,
@@ -84,6 +86,7 @@ func studioTools() []map[string]any {
 				"clip_key": stringProperty("select: a clips-v2 key in this pack."),
 				"std_ref":  stringProperty("select: a std template ref."),
 				"time_sec": numberProperty("seek: playhead time in seconds."),
+				"format":   format,
 			}, "action"),
 		},
 	}
@@ -137,5 +140,21 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
-	return toolJSONResponse(id, value, nil)
+	if wantsJSON(args) {
+		return toolJSONResponse(id, value, nil)
+	}
+	var text string
+	switch v := value.(type) {
+	case []wsdashboard.CompanionStudioStdClip:
+		text = studioStdListText(v)
+	case wsdashboard.CompanionStudioUnpackResult:
+		text = studioUnpackText(v)
+	case wsdashboard.CompanionStudioInspect:
+		text = studioInspectText(v)
+	case wsdashboard.CompanionStudioPreviewResult:
+		text = studioPreviewText(v)
+	default:
+		return toolJSONResponse(id, value, nil)
+	}
+	return toolTextResponse(id, text, nil)
 }

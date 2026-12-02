@@ -160,23 +160,32 @@ func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 // packaged tree now parents under that group. The packaged edge yields; an
 // authored one still refuses.
 func TestLegacyGroupNodeCyclesLoadAndKeepLegacyParent(t *testing.T) {
-	for _, tc := range []struct{ raw, token, want string }{
-		{`{"nodes":{"design":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
-		{`{"nodes":{"orchestrate":{"*":"ticket-handler:*"}}}`, "ticket-handler:large", "ticket-handler:large -> implement:large -> large -> codex.large"},
-		{`{"nodes":{"critique":{"*":"code-review-fit:*"}}}`, "code-review-fit:medium", "code-review-fit:medium -> review:medium -> medium -> codex.medium"},
-		{`{"nodes":{"design":{"*":"my-alias:*"},"my-alias":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
-		{`{"nodes":{"design":{"small":"mockup-writer:small"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium"},
-		{`{"nodes":{"design":{"*":"mockup-writer:*"},"implement":{"*":"design:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> medium -> codex.medium"},
+	// pointer is the healed role's listed "*" pointer: the pre-split parent
+	// when that holds, none (fall through to the caller) when it cycles too.
+	for _, tc := range []struct{ raw, token, want, pointer string }{
+		{`{"nodes":{"design":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium", "implement:*"},
+		{`{"nodes":{"orchestrate":{"*":"ticket-handler:*"}}}`, "ticket-handler:large", "ticket-handler:large -> implement:large -> large -> codex.large", "implement:*"},
+		{`{"nodes":{"critique":{"*":"code-review-fit:*"}}}`, "code-review-fit:medium", "code-review-fit:medium -> review:medium -> medium -> codex.medium", "review:*"},
+		{`{"nodes":{"design":{"*":"my-alias:*"},"my-alias":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium", "implement:*"},
+		{`{"nodes":{"design":{"small":"mockup-writer:small"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium", "implement:*"},
+		{`{"nodes":{"design":{"*":"mockup-writer:*"},"implement":{"*":"design:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> medium -> codex.medium", ""},
 	} {
 		g := groupGraph(t, tc.raw)
 		res, err := g.Resolve(tc.token, "codex")
 		if err != nil || res.Trace() != tc.want {
 			t.Errorf("%s: %s = %q, %v; want %q", tc.raw, tc.token, res.Trace(), err, tc.want)
 		}
+		role, listed := strings.SplitN(tc.token, ":", 2)[0], false
 		for _, n := range g.Nodes() {
-			if n.Name == strings.SplitN(tc.token, ":", 2)[0] && n.Pointers["*"] == "design:*" {
-				t.Errorf("%s: graph listing still shows the cyclic packaged edge %v", tc.raw, n.Pointers)
+			if n.Name == role {
+				listed = true
+				if got := n.Pointers["*"]; got != tc.pointer {
+					t.Errorf("%s: %s lists \"*\" = %q, want %q (%v)", tc.raw, role, got, tc.pointer, n.Pointers)
+				}
 			}
+		}
+		if !listed {
+			t.Errorf("%s: graph listing lacks %s", tc.raw, role)
 		}
 	}
 }

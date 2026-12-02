@@ -10,12 +10,13 @@ import (
 )
 
 var (
-	_ BindingManager = (*Store)(nil)
-	_ RemoteIngress  = (*Store)(nil)
-	_ OutboxConsumer = (*Store)(nil)
-	_ ClaimHook      = (*Store)(nil)
-	_ TurnHooks      = (*Store)(nil)
-	_ PeerHooks      = (*Store)(nil)
+	_ DurableInputHooks = (*Store)(nil)
+	_ BindingManager    = (*Store)(nil)
+	_ RemoteIngress     = (*Store)(nil)
+	_ OutboxConsumer    = (*Store)(nil)
+	_ ClaimHook         = (*Store)(nil)
+	_ TurnHooks         = (*Store)(nil)
+	_ PeerHooks         = (*Store)(nil)
 )
 
 func (s *Store) validatePeer(sessionReplyID, handle string) (PeerRecord, error) {

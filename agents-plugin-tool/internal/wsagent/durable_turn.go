@@ -75,7 +75,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 			texts = append(texts, c.rec.Reports...)
 		}
 		if err := hooks.StageMail(c.rec.ReplyID, input.ID, texts); err != nil {
-			return false, err
+			c.durableTurnError("stage remote input attribution", err)
 		}
 	}
 	stage := func(rec *Record) {

@@ -95,7 +95,11 @@ export class RemoteRelayDO {
     return result;
   }
   fetch(request) {
-    return this.serial(() => this.http(request)).catch(() => error(500, "store_error"));
+    return this.serial(async () => {
+      const response = await this.http(request);
+      await this.updateAlarm();
+      return response;
+    }).catch(() => error(500, "store_error"));
   }
   emit(ws, frame) {
     if (!ws) return;
@@ -119,10 +123,17 @@ export class RemoteRelayDO {
     try { ws.close(code); } catch { /* Already closed by the runtime. */ }
   }
   async updateAlarm() {
-    if (!this.devices.size) {
-      if (await this.ctx.storage.getAlarm() !== null) await this.ctx.storage.deleteAlarm();
-    } else if (await this.ctx.storage.getAlarm() === null) {
-      await this.ctx.storage.setAlarm(Date.now() + 60000);
+    const current = await this.ctx.storage.getAlarm();
+    const pairExpiry = this.store.nextPairExpiry();
+    // An existing device sweep may be earlier than now+60s. Never postpone it
+    // when pairing or a socket message asks to schedule maintenance.
+    const deviceSweep = this.devices.size ? Math.min(current ?? Infinity, Date.now() + 60000) : null;
+    const next = pairExpiry === null ? deviceSweep
+      : deviceSweep === null ? pairExpiry : Math.min(pairExpiry, deviceSweep);
+    if (next === null) {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+    } else if (current !== next) {
+      await this.ctx.storage.setAlarm(next);
     }
   }
   async body(request) {
@@ -173,6 +184,7 @@ export class RemoteRelayDO {
     }
     if (path === "pair/pending") {
       if (request.method !== "GET") return error(405, "method_not_allowed");
+      await this.store.prunePairs(now);
       return json(200, { pending: this.store.list("pair").map(row => row.value)
         .filter(p => p.status === "redeemed" && p.expires > now)
         .map(p => ({ pairing_code: p.pairing_code, expires_at: iso(p.expires), status: "pending", client_blob: p.client_blob })) });
@@ -201,6 +213,7 @@ export class RemoteRelayDO {
       if (request.body) {
         try { await this.body(request); } catch { return error(400, "invalid_body"); }
       }
+      await this.store.prunePairs(now);
       const code = randomToken();
       const pair = { pairing_code: code, expires: now + 300000, status: "created" };
       await this.store.commit([["pair", code, pair]]);
@@ -278,7 +291,10 @@ export class RemoteRelayDO {
     if (toHost) this.host = ws;
     else this.devices.set(slot, ws);
     if (after > 0n && after < BigInt(queue.earliest) - 1n) this.emit(ws, { type: "gap_detected", earliest_seq: queue.earliest });
-    for (const row of queue.live) if (BigInt(row.value.seq) > after) this.emit(ws, this.envelope(row.value, toHost));
+    for (const value of this.store.drain(queue.key, after)) {
+      this.emit(ws, this.envelope(value, toHost));
+      if (ws.readyState !== 1) break;
+    }
     this.emit(ws, { type: "flush_complete", head_seq: queue.head });
     if (toHost) for (const id of this.devices.keys()) this.presence(id, "device_online");
     else if (!old && this.devices.get(slot) === ws) this.presence(slot, "device_online");
@@ -360,8 +376,8 @@ export class RemoteRelayDO {
         const last = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? meta.connected;
         if (Date.now() - last > 90000) this.detach(ws, 1001);
       }
-      if (this.devices.size) await this.ctx.storage.setAlarm(Date.now() + 60000);
-      else await this.ctx.storage.deleteAlarm();
+      await this.store.prunePairs(Date.now());
+      await this.updateAlarm();
     });
   }
 }

@@ -186,6 +186,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			v2, _ = companionClipV2Object(obj)
 		}
 	}
+	script := s.observeCompanionStudioScript(dir, &base, obj)
 	// The snapshot adopts the disk bytes unless auto-cataloging changed the
 	// JSON: editPack drift-checks exact bytes, so a reformatted pack.json
 	// must not leave the snapshot holding the previous spelling.
@@ -242,13 +243,16 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			event.Error = errText
 			validation = errors.Join(validation, fmt.Errorf("%s: %s", key, errText))
 		}
-		d.publishCompanionStudio(event)
+		d.publishCompanionStudio(companionStudioClipEventName(event), event)
+	}
+	if script.publish {
+		published, validation = true, errors.Join(validation, d.publishCompanionStudioScript(id, next.info.Rev, script))
 	}
 	// The browser advances its If-Match only from events. A pack.json-only edit
 	// or an uncatalogued draft deletion changes the revision without a keyed
 	// clip event, and a catalog edit beside clip events is otherwise unseen.
 	if next.info.Rev != old.info.Rev && (!published || !bytes.Equal(diskManifest, old.manifest)) {
-		d.publishCompanionStudio(companionStudioEvent{PackID: id, Path: companionManifestName, ETag: next.info.Rev, Source: "agent"})
+		d.publishCompanionStudio(companionStudioClipUpdated, companionStudioEvent{PackID: id, Path: companionManifestName, ETag: next.info.Rev, Source: "agent"})
 	}
 	return validation
 }

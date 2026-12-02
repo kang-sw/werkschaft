@@ -30,22 +30,24 @@ type Config struct {
 // Server is an embeddable HTTP handler. Close stops sockets, joins all owned
 // goroutines, and closes the Store. A Store must belong to only one Server.
 type Server struct {
-	mu        sync.Mutex
-	store     Store
-	token     string
-	now       func() time.Time
-	maxBytes  int
-	closed    bool
-	hosts     map[string]*peer
-	devices   map[deviceKey]*peer
-	peers     map[*peer]bool
-	buckets   map[string]*bucket
-	wake      chan struct{}
-	stop      chan struct{}
-	done      chan struct{}
-	wg        sync.WaitGroup
-	closeOnce sync.Once
-	closeErr  error
+	mu         sync.Mutex
+	store      Store
+	token      string
+	now        func() time.Time
+	maxBytes   int
+	closed     bool
+	hosts      map[string]*peer
+	devices    map[deviceKey]*peer
+	peers      map[*peer]bool
+	buckets    map[string]*bucket
+	wake       chan struct{}
+	stop       chan struct{}
+	done       chan struct{}
+	wg         sync.WaitGroup
+	closeOnce  sync.Once
+	closeErr   error
+	nextSweep  time.Time
+	pairExpiry time.Time
 }
 type deviceKey struct{ host, slot string }
 type bucket struct {
@@ -87,6 +89,8 @@ func NewServer(c Config) (*Server, error) {
 	s := &Server{store: c.Store, token: c.HostToken, now: c.Now, maxBytes: c.MaxEnvelopeBytes,
 		hosts: map[string]*peer{}, devices: map[deviceKey]*peer{}, peers: map[*peer]bool{}, buckets: map[string]*bucket{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	// Recovered pairs expire within PairTTL; keep maintenance alive through it.
+	s.pairExpiry = s.now().Add(PairTTL)
 	go s.liveness()
 	return s, nil
 }
@@ -144,13 +148,34 @@ func (s *Server) detach(p *peer) {
 		}
 	}
 }
+
+// sweepDelay keeps an absolute deadline across registration and detach wakes.
+// Caller holds mu; a negative delay means there is no maintenance work.
+func (s *Server) sweepDelay() time.Duration {
+	now := s.now()
+	hasRedeem := false
+	for key := range s.buckets {
+		if strings.HasPrefix(key, "redeem/") {
+			hasRedeem = true
+			break
+		}
+	}
+	if len(s.devices) == 0 && !hasRedeem && s.pairExpiry.IsZero() {
+		s.nextSweep = time.Time{}
+		return -1
+	}
+	if s.nextSweep.IsZero() {
+		s.nextSweep = now.Add(time.Minute)
+	}
+	return max(0, s.nextSweep.Sub(now))
+}
 func (s *Server) liveness() {
 	defer close(s.done)
 	for {
 		s.mu.Lock()
-		active := len(s.devices) > 0
+		delay := s.sweepDelay()
 		s.mu.Unlock()
-		if !active {
+		if delay < 0 {
 			select {
 			case <-s.stop:
 				return
@@ -158,7 +183,7 @@ func (s *Server) liveness() {
 			}
 			continue
 		}
-		timer := time.NewTimer(time.Minute)
+		timer := time.NewTimer(delay)
 		select {
 		case <-s.stop:
 			timer.Stop()
@@ -171,8 +196,8 @@ func (s *Server) liveness() {
 	}
 }
 
-// Sweep applies the same >90-second device heartbeat test as the active-only
-// production sweep. Embedders with a simulated clock call it after advancing.
+// Sweep expires idle devices, redeem buckets and pairing records.
+// Embedders with a simulated clock call it after advancing.
 func (s *Server) Sweep() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,6 +205,18 @@ func (s *Server) Sweep() {
 		return
 	}
 	now := s.now()
+	s.nextSweep = now.Add(time.Minute)
+	pruned := s.store.PrunePairs(now) == nil
+	if pruned && !now.Before(s.pairExpiry) {
+		s.pairExpiry = time.Time{}
+	}
+	for key, b := range s.buckets {
+		// Redeem buckets refill completely in one minute. Idle eviction cannot
+		// grant any additional tokens; send buckets remain tied to slot revoke.
+		if strings.HasPrefix(key, "redeem/") && now.Sub(b.at) >= time.Minute {
+			delete(s.buckets, key)
+		}
+	}
 	for key, p := range s.devices {
 		if now.Sub(p.lastSeen) > 90*time.Second {
 			delete(s.devices, key)
@@ -195,6 +232,7 @@ func (s *Server) allow(key string, capacity, perSecond float64) bool {
 	if b == nil {
 		b = &bucket{tokens: capacity, at: now}
 		s.buckets[key] = b
+		s.wakeSweep()
 	}
 	if now.After(b.at) {
 		b.tokens = min(capacity, b.tokens+now.Sub(b.at).Seconds()*perSecond)

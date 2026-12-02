@@ -134,7 +134,7 @@ func TestMailboxRemoteRoundTripAndExplicitClaimReceipt(t *testing.T) {
 		t.Fatalf("history: %+v", history)
 	}
 	rows = f.pending(t)
-	if len(rows) != 3 || rows[2].Kind != "reply" || rows[2].Handle != admit.Handle || !strings.Contains(string(rows[2].PayloadJSON), body) {
+	if len(rows) != 3 || rows[2].Kind != "reply" || rows[2].Handle != admit.Handle || !strings.Contains(string(rows[2].PayloadJSON), body) || strings.Contains(string(rows[2].PayloadJSON), "[ws note:") {
 		t.Fatalf("outbox: %+v", rows)
 	}
 	if err := f.remote.Close(); err != nil {
@@ -346,8 +346,8 @@ func TestMailboxRemoteFanOutPartialFailuresAndDistinctRoutes(t *testing.T) {
 		if err := json.Unmarshal(r.PayloadJSON, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload["content"] != queued[1].Content {
-			t.Fatalf("sender note/group mismatch: %s / %s", payload["content"], queued[1].Content)
+		if payload["content"] != "shared body" {
+			t.Fatalf("remote copy leaked routing headers: %s", payload["content"])
 		}
 	}
 }
@@ -461,5 +461,14 @@ func TestMailboxRemoteAdmissionFreshWakeAndReconcileCleanup(t *testing.T) {
 	case <-sub.Hard():
 		t.Fatal("cleanup woke")
 	default:
+	}
+}
+
+func TestRemoteSendReplyContentHeaders(t *testing.T) {
+	for _, ns := range []string{"ws", "wsflow"} {
+		body := "[" + ns + " note: from a peer lead session (not a worker), with the same authority as yours]\n[" + ns + " group mail g-123: 2 public recipients; mailbox.recipients lists them]\nhello\nworld"
+		if got := remoteReplyContent(body); got != "hello\nworld" {
+			t.Fatalf("%q", got)
+		}
 	}
 }

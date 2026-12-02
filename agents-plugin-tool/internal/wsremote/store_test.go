@@ -2,6 +2,7 @@ package wsremote
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -704,5 +705,212 @@ func TestConcurrentSameEventUsesOneDelivery(t *testing.T) {
 	}
 	if m.enqueues != 1 || len(pending(t, s, "dev-test")) != 1 {
 		t.Fatal("concurrent duplicate")
+	}
+}
+
+func TestSubscribeOutboxCatchUpNotifyAndCancel(t *testing.T) {
+	s := openTest(t, t.TempDir(), options(newMailbox()))
+	bind(t, s, "session", RemoteBound)
+	a := admit(t, s, request("session", "dm", "one"))
+	ch := s.SubscribeOutbox()
+	wstestutil.WaitSignal(t, "catch-up notification", ch)
+	rows, err := s.ListPendingOutbox("dev-test", 0)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if err := s.AckOutbox(rows[0].Seq); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+		case <-ch:
+		}
+	}()
+	cancel()
+	wstestutil.WaitSignal(t, "cancelled consumer exits", done)
+	if err := s.SendReply("session", a.Handle, "live"); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "live enqueue notification", ch)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListPendingOutbox("dev-test", 0); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+}
+
+func TestDeliveredRetryAfterStoppedAndUnbound(t *testing.T) {
+	opts := options(newMailbox())
+	class := AutoWake
+	opts.Classify = func(string) SessionClass { return class }
+	s := openTest(t, t.TempDir(), opts)
+	bind(t, s, "session", RemoteBound)
+	req := request("session", "dm", "one")
+	first := admit(t, s, req)
+	class = Stopped
+	bind(t, s, "session", Unbound)
+	again := admit(t, s, req)
+	if !again.Duplicate || again.Handle != first.Handle {
+		t.Fatalf("%+v", again)
+	}
+}
+
+func TestRetentionPrunesCompletedAndPreservesActive(t *testing.T) {
+	now := testTime
+	opts := options(newMailbox())
+	opts.Now = func() time.Time { return now }
+	dir := t.TempDir()
+	s := openTest(t, dir, opts)
+	bind(t, s, "session", RemoteBound)
+	old := admit(t, s, request("session", "old", "old"))
+	active := admit(t, s, request("session", "active", "active"))
+	if err := s.StageInput("session", "input", []string{active.Handle}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(8 * 24 * time.Hour)
+	recent := admit(t, s, request("session", "recent", "recent"))
+	s.mu.Lock()
+	s.maintenance = 63
+	err := s.write(nil, nil)
+	_, oldOK := s.admissions[old.DeliveryKey]
+	_, activeOK := s.admissions[active.DeliveryKey]
+	_, recentOK := s.admissions[recent.DeliveryKey]
+	s.mu.Unlock()
+	if err != nil || oldOK || !activeOK || !recentOK {
+		t.Fatalf("old=%v active=%v recent=%v err=%v", oldOK, activeOK, recentOK, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, dir, opts)
+	if _, ok := s.admissions[old.DeliveryKey]; ok {
+		t.Fatal("prune not persisted")
+	}
+	if len(s.inputs) != 1 {
+		t.Fatal("active input lost")
+	}
+}
+
+func TestRetentionCountAndPreparedProtection(t *testing.T) {
+	s := openTest(t, t.TempDir(), options(newMailbox()))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := 0; i < 10005; i++ {
+		key := fmt.Sprint(i)
+		s.admissions[key] = admission{Status: "delivered", Delivery: Delivery{Handle: key, Envelope: wsmailbox.Envelope{SentAt: stamp(testTime.Add(time.Duration(i) * time.Nanosecond))}}}
+	}
+	s.admissions["prepared"] = admission{Status: "prepared"}
+	s.flights["0"] = make(chan struct{})
+	s.turns["session"] = map[string]bool{"1": false}
+	s.inputs[inputKey{"session", "input"}] = stagedInput{handles: []string{"2"}}
+	keys := s.retentionCandidates()
+	if len(keys) != 2 {
+		t.Fatalf("count=%d keys=%v", len(keys), keys)
+	}
+	for _, key := range keys {
+		if key == "0" || key == "1" || key == "2" || key == "prepared" {
+			t.Fatalf("pruned protected %s", key)
+		}
+	}
+}
+
+func TestSubscribeOutboxReopenAndConcurrentEnqueue(t *testing.T) {
+	dir := t.TempDir()
+	opts := options(newMailbox())
+	s := openTest(t, dir, opts)
+	bind(t, s, "session", RemoteBound)
+	a := admit(t, s, request("session", "dm", "one"))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, dir, opts)
+	wstestutil.WaitSignal(t, "restored unacked catch-up", s.SubscribeOutbox())
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- s.SendReply("session", a.Handle, "concurrent") }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	wstestutil.WaitSignal(t, "concurrent enqueue signal", s.SubscribeOutbox())
+	rows, err := s.ListPendingOutbox("dev-test", 0)
+	if err != nil || len(rows) != 17 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	for _, row := range rows {
+		if err := s.AckOutbox(row.Seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Producers have joined, and catch-up was consumed before acknowledgement.
+	select {
+	case <-s.SubscribeOutbox():
+		t.Fatal("acked rows triggered catch-up")
+	default:
+	}
+}
+
+func TestRetentionProtectsNewStagingAndCapsAcknowledgedTail(t *testing.T) {
+	now := testTime
+	opts := options(newMailbox())
+	opts.Now = func() time.Time { return now }
+	s := openTest(t, t.TempDir(), opts)
+	bind(t, s, "session", RemoteBound)
+	a := admit(t, s, request("session", "dm", "one"))
+	now = now.Add(8 * 24 * time.Hour)
+	s.maintenance = 63
+	if err := s.StageInput("session", "input", []string{a.Handle}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.admissions[a.DeliveryKey]; !ok {
+		t.Fatal("newly staged attribution pruned")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Seed acknowledged history in one transaction; leave the admission receipt
+	// unacknowledged to prove that maintenance never trims pending rows.
+	err := s.write(func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare("INSERT INTO outbound_outbox(event_id,client_id,conv_id,handle,kind,payload_json,created_at,acked_at) VALUES(?,?,?,?,?,?,?,?)")
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for i := 0; i < 10005; i++ {
+			if _, err := stmt.Exec(fmt.Sprint(i), "dev-test", "dm", a.Handle, "reply", "{}", stamp(now), stamp(now)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.maintenance = 63
+	if err := s.write(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var acked, pending, version int
+	if err := s.conn.QueryRowContext(context.Background(), "SELECT count(*) FROM outbound_outbox WHERE acked_at IS NOT NULL").Scan(&acked); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.conn.QueryRowContext(context.Background(), "SELECT count(*) FROM outbound_outbox WHERE acked_at IS NULL").Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if acked != 10000 || pending != 1 || version != 1 {
+		t.Fatalf("acked=%d pending=%d version=%d", acked, pending, version)
 	}
 }

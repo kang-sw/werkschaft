@@ -403,6 +403,20 @@ test("deep under-desk swap: anticipation, deep duck + reach, invisible trough, h
   }
 });
 
+test("co-lead exposes the calibrated smartphone scale that Live's clip rig consumes", async () => {
+  const THREE = await loadThree();
+  const { C } = loadModules();
+  const co = C.createVrmCoLead({ THREE, scene: new THREE.Scene(), camera: makeCamera(THREE) });
+  assert.equal(typeof co.getPhoneScale, "function", "co-lead API exposes getPhoneScale");
+  const base = co.getPhoneScale();
+  co.setCalibration({ props: { smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1.4 } } });
+  assert.equal(co.getPhoneScale(), 1.4);
+  assert.notEqual(co.getPhoneScale(), base);
+  // Live wires the clip rig's phoneScale through this accessor.
+  const live = fs.readFileSync(path.join(ASSETS, "dashboard-companion-vrm.js"), "utf8");
+  assert.match(live, /phoneScale:\s*\(\)\s*=>\s*S\.coLead\?\.getPhoneScale\?\.\(\)/);
+});
+
 test("co-lead swaps the laptop look invisibly at the trough and recalls sessions", async () => {
   const THREE = await loadThree();
   const { C, stats } = loadModules();

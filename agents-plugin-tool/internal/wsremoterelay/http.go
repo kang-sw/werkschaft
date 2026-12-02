@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -64,6 +65,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := strings.Join(parts[3:], "/")
 	if route == "ws/host" || route == "ws/device" {
 		s.socket(w, r, host, parts[4])
+		return
+	}
+	if route != "pair/redeem" && route != "pair/status" && !s.hostAuth(r) {
+		httpError(w, 401, "unauthorized")
+		return
+	}
+	// Body reads must never hold the shared tenant serialization lock.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = http.NewResponseController(w).SetReadDeadline(time.Time{}) }()
+	var body struct {
+		PairingCode   string `json:"pairing_code"`
+		ClientBlob    string `json:"client_blob"`
+		SlotID        string `json:"slot_id"`
+		SlotTokenHash string `json:"slot_token_hash"`
+		HostReplyBlob string `json:"host_reply_blob"`
+	}
+	if r.Method == "POST" && (route == "pair/redeem" || route == "pair/approve" || route == "pair/reject") && !readBody(w, r, &body) {
 		return
 	}
 	s.mu.Lock()
@@ -188,17 +206,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpError(w, 500, "store_error")
 			return
 		}
+		if p.ExpiresAt.After(s.pairExpiry) {
+			s.pairExpiry = p.ExpiresAt
+		}
+		s.wakeSweep()
 		writeJSON(w, 201, map[string]any{"pairing_code": code, "expires_at": p.ExpiresAt})
-		return
-	}
-	var body struct {
-		PairingCode   string `json:"pairing_code"`
-		ClientBlob    string `json:"client_blob"`
-		SlotID        string `json:"slot_id"`
-		SlotTokenHash string `json:"slot_token_hash"`
-		HostReplyBlob string `json:"host_reply_blob"`
-	}
-	if !readBody(w, r, &body) {
 		return
 	}
 	if route == "pair/redeem" && !s.allow("redeem/"+host, 10, 10.0/60) {
@@ -278,11 +290,5 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) findPair(host, code string) (Pair, bool, error) {
-	pairs, err := s.store.Pairs(host)
-	for _, p := range pairs {
-		if p.PairingCode == code {
-			return p, true, err
-		}
-	}
-	return Pair{}, false, err
+	return s.store.Pair(host, code)
 }

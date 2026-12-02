@@ -319,8 +319,10 @@ func (a *companionArchive) pack(id, prefix string) (companionPackFiles, error) {
 			return nil, companionFail(id, rel, "file names must not differ only by case")
 		}
 		folded[lower] = struct{}{}
-		if rel != companionManifestName && !validCompanionVRMAsset(rel) {
-			return nil, companionFail(id, rel, "only pack.json and .vrm, .vrma, .png or .webp files are allowed")
+		// A .js name is admitted here only to reach prepare, which rejects any
+		// script pack.json's stateMachine does not reference.
+		if rel != companionManifestName && !validCompanionVRMAsset(rel) && !validCompanionStateMachineFile(rel) {
+			return nil, companionFail(id, rel, "only pack.json, the stateMachine .js script and .vrm, .vrma, .png or .webp files are allowed")
 		}
 		if companionReservedName(rel) {
 			return nil, companionFail(id, rel, "file name is a reserved device name")
@@ -360,6 +362,15 @@ func (a *companionArchive) prepare(id string, files companionPackFiles, budget i
 	if err != nil {
 		return nil, companionFail(id, where, "%s", err.Error())
 	}
+	// A local scan tolerates a missing or unreadable script; an archive must
+	// ship the script it references.
+	if sm := pack.info.StateMachine; sm != nil && (sm.Missing || sm.Error != "") {
+		msg := sm.Error
+		if sm.Missing {
+			msg = "file is missing"
+		}
+		return nil, companionFail(id, sm.Path, "%s", msg)
+	}
 	for _, name := range sortedCompanionKeys(files) {
 		if _, referenced := pack.assets[name]; name != companionManifestName && !referenced {
 			return nil, companionFail(id, name, "file is not referenced by pack.json")
@@ -377,6 +388,10 @@ func (a *companionArchive) prepare(id string, files companionPackFiles, budget i
 			}
 		case validCompanionVRMAFile(name):
 			if err := validateCompanionVRMA(pack.assets[name]); err != nil {
+				return nil, companionFail(id, name, "%s", err.Error())
+			}
+		case validCompanionStateMachineFile(name):
+			if err := validateCompanionStateMachineScript(pack.assets[name]); err != nil {
 				return nil, companionFail(id, name, "%s", err.Error())
 			}
 		default:

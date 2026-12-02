@@ -46,6 +46,7 @@ type Store struct {
 	turns       map[string]map[string]bool
 	signal      chan struct{}
 	lastStamp   int64
+	maintenance uint64
 	inputs      map[inputKey]stagedInput
 }
 
@@ -402,8 +403,34 @@ func (s *Store) write(delta func(*sql.Tx) error, outbound []OutboxRow) error {
 	if _, err = tx.Exec("DELETE FROM outbound_outbox WHERE acked_at IS NOT NULL AND julianday(acked_at)<julianday(?)", stamp(s.opts.Now().Add(-24*time.Hour))); err != nil {
 		return err
 	}
+	var pruned []string
+	s.maintenance++
+	if s.maintenance%64 == 0 {
+		for _, key := range s.retentionCandidates() {
+			// Delta may have staged attribution not yet published in memory.
+			result, e := tx.Exec("DELETE FROM inbound_dedupe WHERE delivery_key=? AND NOT EXISTS (SELECT 1 FROM remote_inputs, json_each(remote_inputs.handles_json) WHERE json_each.value=?)", key, s.admissions[key].Delivery.Handle)
+			if e != nil {
+				return e
+			}
+			n, e := result.RowsAffected()
+			if e != nil {
+				return e
+			}
+			if n > 0 {
+				pruned = append(pruned, key)
+			}
+		}
+		if _, err = tx.Exec("DELETE FROM outbound_outbox WHERE acked_at IS NOT NULL AND seq NOT IN (SELECT seq FROM outbound_outbox WHERE acked_at IS NOT NULL ORDER BY seq DESC LIMIT 10000)"); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	for _, key := range pruned {
+		a := s.admissions[key]
+		delete(s.correlation, envelopeKey(a.Delivery.SessionReplyID, a.Delivery.Envelope))
+		delete(s.admissions, key)
 	}
 	for _, r := range added {
 		s.pending[r.Seq] = r
@@ -437,4 +464,44 @@ func (g *gapPayload) include(r OutboxRow) {
 		g.ThroughSeq = hi
 	}
 	g.DroppedRows += count
+}
+
+// retentionCandidates runs only on amortized writes. Active attribution and
+// prepared deliveries remain recoverable regardless of age or terminal cap.
+func (s *Store) retentionCandidates() []string {
+	const cap = 10000
+	protected := map[string]bool{}
+	for _, handles := range s.turns {
+		for handle := range handles {
+			protected[handle] = true
+		}
+	}
+	for _, input := range s.inputs {
+		for _, handle := range input.handles {
+			protected[handle] = true
+		}
+	}
+	var keys []string
+	for key, a := range s.admissions {
+		if a.Status == "delivered" && !protected[a.Delivery.Handle] {
+			if _, busy := s.flights[key]; !busy {
+				keys = append(keys, key)
+			}
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := parseStamp(s.admissions[keys[i]].Delivery.Envelope.SentAt), parseStamp(s.admissions[keys[j]].Delivery.Envelope.SentAt)
+		if a.Equal(b) {
+			return keys[i] < keys[j]
+		}
+		return a.After(b)
+	})
+	var out []string
+	cutoff := s.opts.Now().Add(-7 * 24 * time.Hour)
+	for i, key := range keys {
+		if i >= cap || parseStamp(s.admissions[key].Delivery.Envelope.SentAt).Before(cutoff) {
+			out = append(out, key)
+		}
+	}
+	return out
 }
