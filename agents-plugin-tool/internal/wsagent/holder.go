@@ -186,6 +186,11 @@ type holderChild struct {
 	ringPulse string
 	// http2Capture is the spawn's wsholder.SpawnSpec.HTTP2Capture.
 	http2Capture *wsholder.HTTP2Capture
+	// spawned, when set, records a new holder and child PID as soon as the
+	// spawn succeeds, before the backend's handshake (open) completes, so a
+	// daemon replaced during that window finds the process in the record
+	// instead of sweeping it as an orphan (LeadSpec.Spawned for workers).
+	spawned func(id string, pid int)
 
 	// Worker replay waits for record/descriptor ownership validation. The
 	// holder's replay reply precedes its events, so Scan can finish while
@@ -258,6 +263,9 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 		return fmt.Errorf("start %s: %w", h.base, err)
 	}
 	h.pid = st.PID
+	if h.spawned != nil {
+		h.spawned(id, st.PID)
+	}
 	return nil
 }
 

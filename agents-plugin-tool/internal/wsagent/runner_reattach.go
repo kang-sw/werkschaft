@@ -172,7 +172,15 @@ func (c *conv) checkReattach() {
 		}
 	}
 	if !listed {
-		if c.crossHarnessRejoin && inventory.Incomplete {
+		if inventory.Incomplete {
+			// An incomplete census (an unreachable holder, a failed list) cannot
+			// prove absence: the process may still run there. Clearing the
+			// record here would interrupt the turn and start a second process
+			// beside it, so every rejoin keeps waiting for a complete scan.
+			if !c.rejoinIncompleteLogged {
+				c.rejoinIncompleteLogged = true
+				fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s is not listed by an incomplete holder census; the rejoin waits for a complete scan\n", c.rec.ReplyID, id)
+			}
 			return
 		}
 		c.processGone()
