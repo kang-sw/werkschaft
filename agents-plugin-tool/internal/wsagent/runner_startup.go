@@ -239,6 +239,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	open = r.expireBeforeServing(open, dead)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
+	type startupTarget struct {
+		rec     Record
+		binding resolvedAgentBinding
+	}
+	toStart := make([]startupTarget, 0, len(open))
 	cold := r.coldParkable(open, dead, orphans)
 	for _, rec := range open {
 		binding := bindings[rec.ReplyID]
@@ -258,10 +263,21 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		if refusal == nil && orphans[rec.ReplyID] && r.closeAtStart(rec) {
 			continue
 		}
+		toStart = append(toStart, startupTarget{rec: rec, binding: binding})
+	}
+	// Populate per-token pending-recovery state synchronously before starting
+	// any conversation loops or letting HTTP proxy requests hit the runner.
+	for _, target := range toStart {
+		if r.mcpTokenEligibleForRecovery(target.rec) {
+			r.registerPendingMCPRecovery(target.rec.ReplyID, target.rec.MCPToken)
+		}
+	}
+	for _, target := range toStart {
 		// A lead whose process may still run under its holder rejoins
 		// it there, before the scan below replays the holder's records.
 		// A turn the last daemon's exit cut off settles there too.
-		startup = append(startup, r.startConvWith(rec, nil, false, nil, &binding))
+		binding := target.binding
+		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
 	}
 	close(startupLoaded)
 	for _, c := range startup {
@@ -311,8 +327,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		defer r.wg.Done()
 		r.opts.Holders.Scan()
 		r.markScanned()
-		r.holdersScanned(retiredPiHolders)
-		r.finishMCPRejoin()
+		stillRecovering := r.holdersScanned(retiredPiHolders)
+		r.finishMCPRejoinWithActive(stillRecovering)
 	}()
 }
 
@@ -524,7 +540,7 @@ func (r *Runner) markScanned() {
 // second process of a session stays behind a crash between a spawn and its
 // record.
 // Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
-func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) {
+func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]bool {
 	// Listed before the conversations are taken and asked: a conversation
 	// opened after the listing launched no holder in it, and a holder a
 	// start launched meanwhile is in its record by the time the
@@ -539,6 +555,7 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) {
 	}
 	r.mu.Unlock()
 	owned := map[string]bool{}
+	stillRecovering := map[string]bool{}
 	for _, c := range convs {
 		c.do(func() {
 			c.checkReattach()
@@ -561,6 +578,9 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) {
 			}
 			if id := c.rec.HolderID; id != "" {
 				owned[id] = true
+				if c.replaying && c.proc != nil && !c.crossHarnessRejoin && !c.retiringHolder() {
+					stillRecovering[c.rec.ReplyID] = true
+				}
 			}
 		})
 	}
@@ -570,7 +590,7 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) {
 		// under its holder for the next daemon (letGo) and answered nothing
 		// above, so its holder would read as no conversation's. The next
 		// daemon's first scan sweeps instead.
-		return
+		return stillRecovering
 	default:
 	}
 	if !inventory.Incomplete {
@@ -596,6 +616,7 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) {
 			fmt.Fprintf(r.opts.Log, "agent: stop holder %s: %v\n", info.ID, err)
 		}
 	}
+	return stillRecovering
 }
 
 // Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).

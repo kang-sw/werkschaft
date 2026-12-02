@@ -727,10 +727,10 @@ func heldWorkerRejoinFailureClears(t *testing.T, steered bool) {
 
 // TestWorkerMCPTokenWaitsForStartupRejoin: a graceful replace serves the MCP
 // route before the first holder scan restored the surviving workers'
-// bearers. A request with a restored worker's token in that window waits for
+// bearers. A request with a persisted worker's token in that window waits for
 // the scan and then resolves, instead of a hard 401 the harness would take
 // for "this server needs auth" and drop for the rest of its process; a token
-// never registered stays refused, at the scan's end.
+// never registered is refused 401 immediately without waiting for the scan.
 func TestWorkerMCPTokenWaitsForStartupRejoin(t *testing.T) {
 	h, _ := workerRecoveryHarness(t, BackendCodex, true)
 	id, _ := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
@@ -772,25 +772,26 @@ func TestWorkerMCPTokenWaitsForStartupRejoin(t *testing.T) {
 	}
 	restored, stranger := post(token), post("never-registered-token")
 	select {
+	case code := <-stranger:
+		if code != http.StatusUnauthorized {
+			t.Fatalf("unknown token answered %d while the startup scan was open, want 401", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("unknown token waited instead of returning 401 immediately")
+	}
+	select {
 	case code := <-restored:
 		t.Fatalf("a restored worker's request answered %d while the startup scan was open", code)
-	case code := <-stranger:
-		t.Fatalf("an unknown token answered %d while the startup scan was open", code)
 	case <-time.After(300 * time.Millisecond):
 	}
 	release()
-	for name, want := range map[string]struct {
-		ch   <-chan int
-		code int
-	}{"restored": {restored, http.StatusOK}, "never-registered": {stranger, http.StatusUnauthorized}} {
-		select {
-		case code := <-want.ch:
-			if code != want.code {
-				t.Errorf("%s token answered %d, want %d", name, code, want.code)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s token's request never answered after the scan", name)
+	select {
+	case code := <-restored:
+		if code != http.StatusOK {
+			t.Errorf("restored token answered %d, want %d", code, http.StatusOK)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("restored token's request never answered after the scan")
 	}
 	wait(t, "rejoin", h.runner.rejoined)
 	// Past the rejoin an unknown token is refused at once.
@@ -841,6 +842,7 @@ func TestMCPTokenRestoredBetweenLookupAndWait(t *testing.T) {
 	r := NewRunner(Options{Dir: t.TempDir()})
 	r.started.Store(true)
 	r.SetEndpoint("http://127.0.0.1:7")
+	r.registerPendingMCPRecovery("c1", "restored-token")
 	restore := mcpAfterMiss
 	t.Cleanup(func() { mcpAfterMiss = restore })
 	var session *MCPSession
@@ -848,7 +850,7 @@ func TestMCPTokenRestoredBetweenLookupAndWait(t *testing.T) {
 		// The rejoin restores the token and finishes in the gap.
 		session = r.attachMCP("c1", "restored-token", map[string]string{"X": "1"}, "/w", 1, BackendCodex)
 		session.Started(nil, 1)
-		r.rejoinOnce.Do(func() { close(r.rejoined) })
+		r.finishMCPRejoin()
 	}
 	begin := time.Now()
 	if _, _, ok := r.ResolveMCPToken("restored-token"); !ok {
@@ -856,5 +858,70 @@ func TestMCPTokenRestoredBetweenLookupAndWait(t *testing.T) {
 	}
 	if time.Since(begin) > time.Second {
 		t.Fatalf("an already-finished rejoin was waited for: %v", time.Since(begin))
+	}
+}
+
+// TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete verifies
+// that closing r.rejoined (startup publication) does NOT wipe pending MCP
+// recovery entries for workers whose reattach is still incomplete (e.g.
+// incomplete holder census). Requests arriving after startup publication still
+// wait and succeed 200 once the worker reattaches, while unknown tokens fail
+// 401 immediately.
+func TestPendingMCPTokenSurvivesStartupPublicationWhileReattachIncomplete(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendCodex, true)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+	token := h.record(id).MCPToken
+	if token == "" {
+		t.Fatal("worker has no persisted MCP token")
+	}
+	h.runner.Close()
+	h.holders.restart()
+	// Hide the holder during the initial startup scan under an incomplete census
+	// so startup publication (r.rejoined) completes while the worker is still reattaching.
+	var hide atomic.Bool
+	hide.Store(true)
+	h.opts.Holders = &hideHolderListing{HolderHost: h.holders, hideID: holder, hide: &hide}
+	h.opts.heartbeat = time.Hour
+	h.startAt("http://127.0.0.1:1")
+	wait(t, "startup publication (rejoined)", h.runner.rejoined)
+
+	// After startup publication, an unknown token must still fail 401 immediately.
+	begin := time.Now()
+	if _, _, reason, attemptID, transient := h.runner.ResolveMCPTokenContext(context.Background(), "unknown-after-pub"); reason != "token unknown" || attemptID != "" || transient || time.Since(begin) > time.Second {
+		t.Fatalf("unknown token after publication = (reason=%q attempt=%q transient=%v elapsed=%v)", reason, attemptID, transient, time.Since(begin))
+	}
+
+	// Meanwhile, the still-recovering worker's persisted token MUST remain pending
+	// and wait cleanly until the holder census completes and restores it.
+	entered := make(chan struct{})
+	prevHook := mcpAfterMiss
+	mcpAfterMiss = func() { close(entered) }
+	t.Cleanup(func() { mcpAfterMiss = prevHook })
+
+	type res struct {
+		reason    string
+		attemptID string
+		transient bool
+	}
+	done := make(chan res, 1)
+	go func() {
+		_, _, reason, attemptID, transient := h.runner.ResolveMCPTokenContext(context.Background(), token)
+		done <- res{reason: reason, attemptID: attemptID, transient: transient}
+	}()
+	wait(t, "post-publication pending recovery wait", entered)
+
+	// Complete the holder census and run heartbeat -> checkReattach -> restoreWorkerMCP.
+	hide.Store(false)
+	c := h.runner.conv(id)
+	if c == nil || !c.do(c.heartbeat) {
+		t.Fatal("worker conversation unavailable for recovery heartbeat")
+	}
+	select {
+	case got := <-done:
+		if got.reason != "" || got.transient || !strings.HasPrefix(got.attemptID, "rec-") {
+			t.Fatalf("post-publication restored token = %+v, want success with rec- attempt ID", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending token request did not resolve after post-publication reattach")
 	}
 }

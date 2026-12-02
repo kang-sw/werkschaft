@@ -853,3 +853,245 @@ func TestProxyHTTPSessionDrainsWithTheDaemon(t *testing.T) {
 		t.Fatal("a session was admitted after the drain")
 	}
 }
+
+// recoveryTokenAgents exercises proxy_http.go's optional
+// agentMCPTokenContextResolver path with per-token pending recovery channels.
+type recoveryTokenAgents struct {
+	tokenAgents
+	pendingMu sync.Mutex
+	pending   map[string]*testPendingRecovery
+	waitWait  time.Duration
+}
+
+type testPendingRecovery struct {
+	attemptID string
+	done      chan struct{}
+	entered   chan struct{}
+	once      sync.Once
+}
+
+func (a *recoveryTokenAgents) addPending(token, attemptID string) *testPendingRecovery {
+	a.pendingMu.Lock()
+	defer a.pendingMu.Unlock()
+	if a.pending == nil {
+		a.pending = map[string]*testPendingRecovery{}
+	}
+	p := &testPendingRecovery{attemptID: attemptID, done: make(chan struct{}), entered: make(chan struct{})}
+	a.pending[token] = p
+	return p
+}
+
+func (a *recoveryTokenAgents) restorePending(token string, hello ProxyHello) {
+	a.issue(token, hello)
+	a.failPending(token)
+}
+
+func (a *recoveryTokenAgents) failPending(token string) {
+	a.pendingMu.Lock()
+	p := a.pending[token]
+	delete(a.pending, token)
+	a.pendingMu.Unlock()
+	if p != nil {
+		close(p.done)
+	}
+}
+
+func (a *recoveryTokenAgents) ResolveMCPTokenContext(ctx context.Context, token string) (ProxyHello, <-chan struct{}, string, string, bool) {
+	if hello, void, ok := a.ResolveMCPToken(token); ok {
+		return hello, void, "", "", false
+	}
+	a.pendingMu.Lock()
+	p := a.pending[token]
+	wait := a.waitWait
+	a.pendingMu.Unlock()
+	if p == nil {
+		return ProxyHello{}, nil, "token unknown", "", false
+	}
+	p.once.Do(func() { close(p.entered) })
+	if wait <= 0 {
+		wait = 5 * time.Second
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+		return ProxyHello{}, nil, "request canceled", p.attemptID, true
+	case <-timer.C:
+		return ProxyHello{}, nil, "rejoin wait expired", p.attemptID, true
+	}
+	if hello, void, ok := a.ResolveMCPToken(token); ok {
+		return hello, void, "", p.attemptID, false
+	}
+	return ProxyHello{}, nil, "token unknown", p.attemptID, false
+}
+
+func TestProxyHTTPRecoveryWaitReadinessAndCorrelation(t *testing.T) {
+	logFile, err := os.CreateTemp(t.TempDir(), "mcp-recovery-log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logFile.Close() })
+	h := &rpcHandler{}
+	a := &recoveryTokenAgents{}
+	d, err := StartDaemon(DaemonOptions{Dir: t.TempDir(), Home: t.TempDir(), Version: "1.2.3", Proxy: h, Agents: a, Log: logFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	const (
+		tokRestore = "secret-tok-restore-1111"
+		tokFail    = "secret-tok-fail-2222"
+		tokTimeout = "secret-tok-timeout-3333"
+		tokCancel  = "secret-tok-cancel-4444"
+		tokUnknown = "secret-tok-unknown-5555"
+	)
+
+	// (a) Pending token waits briefly and succeeds 200 once restored, carrying correlation IDs.
+	pRestore := a.addPending(tokRestore, "rec-restore01")
+	type httpResp struct {
+		status int
+		body   string
+		header http.Header
+		err    error
+	}
+	post := func(ctx context.Context, token string) <-chan httpResp {
+		ch := make(chan httpResp, 1)
+		go func() {
+			url := "http://127.0.0.1:" + strconv.Itoa(d.Endpoint().Port) + ProxyHTTPPath
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(initializeBody))
+			if err != nil {
+				ch <- httpResp{err: err}
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
+			if err != nil {
+				ch <- httpResp{err: err}
+				return
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			ch <- httpResp{status: resp.StatusCode, body: string(body), header: resp.Header}
+		}()
+		return ch
+	}
+
+	restoreCh := post(context.Background(), tokRestore)
+	select {
+	case <-pRestore.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending restore request did not enter recovery wait")
+	}
+
+	// (b) Unknown token fails 401 immediately while pending restore is still waiting.
+	begin := time.Now()
+	unknownResp := <-post(context.Background(), tokUnknown)
+	if unknownResp.err != nil || unknownResp.status != http.StatusUnauthorized {
+		t.Fatalf("unknown token = (%d, %v), want 401", unknownResp.status, unknownResp.err)
+	}
+	if time.Since(begin) > time.Second {
+		t.Fatalf("unknown token waited %v while another token was pending", time.Since(begin))
+	}
+	if unknownResp.header.Get(HeaderProxyRecoveryAttemptID) != "" {
+		t.Fatalf("unknown token unexpectedly carried recovery attempt header: %q", unknownResp.header.Get(HeaderProxyRecoveryAttemptID))
+	}
+
+	// Complete restoration -> waiting request succeeds 200 with correlation headers.
+	a.restorePending(tokRestore, httpTestHello("claude"))
+	gotRestore := <-restoreCh
+	if gotRestore.err != nil || gotRestore.status != http.StatusOK {
+		t.Fatalf("restored token = (%d, %s, %v), want 200", gotRestore.status, gotRestore.body, gotRestore.err)
+	}
+	if got := gotRestore.header.Get(HeaderProxyRecoveryAttemptID); got != "rec-restore01" {
+		t.Fatalf("restored %s = %q, want rec-restore01", HeaderProxyRecoveryAttemptID, got)
+	}
+	if got := gotRestore.header.Get(HeaderProxyRequestID); !strings.HasPrefix(got, "req-") {
+		t.Fatalf("restored %s = %q, want req- prefix", HeaderProxyRequestID, got)
+	}
+
+	// (c) Failed recovery wakes waiter and returns 401 with correlation headers.
+	pFail := a.addPending(tokFail, "rec-fail02")
+	failCh := post(context.Background(), tokFail)
+	select {
+	case <-pFail.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("failed recovery request did not enter recovery wait")
+	}
+	a.failPending(tokFail)
+	gotFail := <-failCh
+	if gotFail.err != nil || gotFail.status != http.StatusUnauthorized {
+		t.Fatalf("failed recovery = (%d, %v), want 401", gotFail.status, gotFail.err)
+	}
+	if got := gotFail.header.Get(HeaderProxyRecoveryAttemptID); got != "rec-fail02" {
+		t.Fatalf("failed %s = %q, want rec-fail02", HeaderProxyRecoveryAttemptID, got)
+	}
+	if got := gotFail.header.Get(HeaderProxyRequestID); !strings.HasPrefix(got, "req-") {
+		t.Fatalf("failed %s = %q, want req- prefix", HeaderProxyRequestID, got)
+	}
+
+	// (d1) Bounded recovery wait timeout while still pending returns transient 503 + Retry-After.
+	a.pendingMu.Lock()
+	a.waitWait = 15 * time.Millisecond
+	a.pendingMu.Unlock()
+	a.addPending(tokTimeout, "rec-timeout03")
+	gotTimeout := <-post(context.Background(), tokTimeout)
+	if gotTimeout.err != nil || gotTimeout.status != http.StatusServiceUnavailable {
+		t.Fatalf("timeout recovery = (%d, %v), want 503", gotTimeout.status, gotTimeout.err)
+	}
+	if got := gotTimeout.header.Get("Retry-After"); got != "1" {
+		t.Fatalf("503 Retry-After = %q, want 1", got)
+	}
+	if got := gotTimeout.header.Get(HeaderProxyRecoveryAttemptID); got != "rec-timeout03" {
+		t.Fatalf("503 %s = %q, want rec-timeout03", HeaderProxyRecoveryAttemptID, got)
+	}
+	if got := gotTimeout.header.Get(HeaderProxyRequestID); !strings.HasPrefix(got, "req-") {
+		t.Fatalf("503 %s = %q, want req- prefix", HeaderProxyRequestID, got)
+	}
+
+	// (d2) Request context cancellation unblocks cleanly with no leaked waiter.
+	a.pendingMu.Lock()
+	a.waitWait = 5 * time.Second
+	a.pendingMu.Unlock()
+	pCancel := a.addPending(tokCancel, "rec-cancel04")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelCh := post(ctx, tokCancel)
+	select {
+	case <-pCancel.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel recovery request did not enter recovery wait")
+	}
+	cancel()
+	gotCancel := <-cancelCh
+	if gotCancel.err == nil {
+		t.Fatalf("expected context cancellation error, got status %d", gotCancel.status)
+	}
+	a.failPending(tokCancel)
+	a.failPending(tokTimeout)
+
+	// (e) Verify structured correlation logs and confirm zero secret tokens leaked.
+	raw, err := os.ReadFile(logFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(raw)
+	for _, want := range []string{
+		"dashboard: /mcp/session 401: token unknown\n",
+		"recovery_attempt_id=rec-restore01",
+		"recovery_attempt_id=rec-fail02",
+		"dashboard: /mcp/session 503: rejoin wait expired",
+		"recovery_attempt_id=rec-timeout03",
+		"request_id=req-",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log missing %q:\n%s", want, log)
+		}
+	}
+	for _, secret := range []string{tokRestore, tokFail, tokTimeout, tokCancel, tokUnknown} {
+		if strings.Contains(log, secret) {
+			t.Fatalf("recovery logs exposed secret token %q", secret)
+		}
+	}
+}

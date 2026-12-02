@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,31 @@ import (
 
 // ProxyHTTPPath is the HTTP hosting route.
 const ProxyHTTPPath = "/mcp/session"
+
+const (
+	// HeaderProxyRequestID is a non-secret correlation identifier attached to
+	// /mcp/session recovery-wait responses and structured logs.
+	HeaderProxyRequestID = "X-WS-Request-ID"
+	// HeaderProxyRecoveryAttemptID is a non-secret startup-recovery correlation
+	// identifier attached when /mcp/session waited on pending token recovery.
+	HeaderProxyRecoveryAttemptID = "X-WS-Recovery-Attempt-ID"
+)
+
+// agentMCPTokenContextResolver is an optional extension of AgentMCPTokenHost
+// (implemented by wsagent.Runner) that honors request cancellation, reports
+// non-secret recovery-wait correlation metadata, and distinguishes transient
+// recovery unavailability (503) from permanent auth refusal (401).
+type agentMCPTokenContextResolver interface {
+	ResolveMCPTokenContext(ctx context.Context, token string) (hello ProxyHello, void <-chan struct{}, reason string, recoveryAttemptID string, transient bool)
+}
+
+func newProxyRequestID() string {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "req-0"
+	}
+	return "req-" + hex.EncodeToString(raw)
+}
 
 const (
 	// httpMCPReplayProtocol is the protocol version of a replayed initialize.
@@ -105,7 +132,11 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	var hello ProxyHello
 	var void <-chan struct{}
 	var reason string
-	if diagnostics, ok := tokens.(AgentMCPTokenDiagnostics); ok {
+	var recoveryAttemptID string
+	var transient bool
+	if resolver, ok := tokens.(agentMCPTokenContextResolver); ok {
+		hello, void, reason, recoveryAttemptID, transient = resolver.ResolveMCPTokenContext(r.Context(), token)
+	} else if diagnostics, ok := tokens.(AgentMCPTokenDiagnostics); ok {
 		hello, void, reason = diagnostics.ResolveMCPTokenWithReason(token)
 	} else {
 		var ok bool
@@ -121,7 +152,36 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	if reason != "" {
+	if recoveryAttemptID != "" {
+		requestID := newProxyRequestID()
+		w.Header().Set(HeaderProxyRequestID, requestID)
+		w.Header().Set(HeaderProxyRecoveryAttemptID, recoveryAttemptID)
+		if reason != "" {
+			if r.Context().Err() != nil && transient {
+				fmt.Fprintf(d.log, "dashboard: %s recovery-wait canceled: reason=%s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
+				return
+			}
+			if transient {
+				fmt.Fprintf(d.log, "dashboard: %s 503: %s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprintf(d.log, "dashboard: %s 401: %s request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, reason, requestID, recoveryAttemptID)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprintf(d.log, "dashboard: %s recovery-wait resolved: request_id=%s recovery_attempt_id=%s\n", ProxyHTTPPath, requestID, recoveryAttemptID)
+	} else if reason != "" {
+		if r.Context().Err() != nil && transient {
+			return
+		}
+		if transient {
+			fmt.Fprintf(d.log, "dashboard: %s 503: %s\n", ProxyHTTPPath, reason)
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		d.refuseProxyHTTP(w, reason)
 		return
 	}

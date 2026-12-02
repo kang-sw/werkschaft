@@ -239,6 +239,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// The process was started again since its token was drawn, by a
 		// daemon that keeps the record's members without knowing them: it
 		// loaded the bundle's stdio server, and the token is no one's.
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		c.update(func(rec *Record) { rec.forgetMCP() })
 		if life.LeadHTTPMCP && !life.LeadStdioFallback {
 			// No stdio server to fall back on: without a restart the
@@ -249,6 +250,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	case attach && rec.MCPToken != "" && rec.MCPToolset != companionMCPToolset(rec.CompanionRole):
 		// The process listed an older companion tool set; reattaching would
 		// keep the stale list, so restart it at its first idle point.
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the process's ws tool set is out of date; it restarts at its first idle point\n", rec.ReplyID)
 		c.mcpStale = true
 	case attach && rec.MCPToken != "" && (!c.r.servesMCPURL(rec.MCPURL) || rec.MCPEnv == nil):
@@ -256,6 +258,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// serve (it listens on another port), or its hello is unknown:
 		// its ws-mcp is gone until it restarts, at its first idle point
 		// (restartIfDue).
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the process's ws-mcp route %s is not this daemon's; it restarts at its first idle point\n", rec.ReplyID, rec.MCPURL)
 		c.mcpStale = true
 	case attach && rec.MCPToken == "" && life.LeadHTTPMCP && !life.LeadStdioFallback:

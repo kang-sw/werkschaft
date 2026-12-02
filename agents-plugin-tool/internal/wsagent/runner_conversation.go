@@ -32,6 +32,9 @@ func (r *Runner) Close() {
 		}
 	})
 	r.wg.Wait()
+	r.mu.Lock()
+	r.clearAllPendingMCPRecoveryLocked()
+	r.mu.Unlock()
 	r.piPurgeMu.Lock()
 	if r.piPurgeStore != nil && r.piPurgeStore != r.durableRecords && r.piPurgeStore != r.meta {
 		if err := r.piPurgeStore.Close(); err != nil {
