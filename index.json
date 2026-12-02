@@ -445,7 +445,14 @@
       "registered_at": "2026-11-27T04:40:52Z"
     },
     "261127-feat-ws-pluggable-chat-mail-client": {
-      "registered_at": "2026-11-27T04:44:53Z"
+      "registered_at": "2026-11-27T04:44:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "track/ws-ext",
+        "phase": "active",
+        "touched_at": "2026-12-02T04:59:52Z"
+      }
     },
     "261127-feat-ws-plugin-marketplace-python-ipc": {
       "registered_at": "2026-11-27T04:44:46Z"
