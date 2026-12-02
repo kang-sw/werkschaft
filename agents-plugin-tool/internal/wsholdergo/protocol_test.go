@@ -21,7 +21,7 @@ import (
 func TestV1GoldenFrames(t *testing.T) {
 	e := endpoint()
 	values := []any{
-		hello{"ws-holder-go", 1, "core", e.ID, e.BinaryHash},
+		hello{Hello: "ws-holder-go", ProtocolVersion: 1, Kind: "core", ID: e.ID, BinaryHash: e.BinaryHash},
 		request{Op: "auth", RequestID: 1, Authorization: "Bearer " + e.Token, ProtocolVersion: 1},
 		request{Op: "spawn", RequestID: 3, Spec: &SpawnSpec{ChildID: e.ID + ":1", Kind: "exec", Argv: []string{"/bin/tool"}, Cwd: "/work", Env: []string{}}},
 		response(3, Status{ChildID: e.ID + ":1", State: "running", AttachmentEpoch: 1, FirstSeq: 1, NextSeq: 1}, nil),
@@ -412,7 +412,7 @@ func TestLostMutationReplyIsUncertain(t *testing.T) {
 	go func() {
 		defer close(serverDone)
 		defer serverSide.Close()
-		b, _ := encodeFrame(hello{"ws-holder-go", 1, "core", e.ID, e.BinaryHash})
+		b, _ := encodeFrame(hello{Hello: "ws-holder-go", ProtocolVersion: 1, Kind: "core", ID: e.ID, BinaryHash: e.BinaryHash})
 		writeFull(serverSide, b)
 		r := bufio.NewReader(serverSide)
 		var auth request

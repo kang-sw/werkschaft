@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -19,31 +20,40 @@ type inputChunk struct {
 	eof  bool
 }
 type child struct {
-	id, kind, state        string
-	session                json.RawMessage
-	digest                 [32]byte
-	metadata, launchBytes  int
-	expires                time.Time
-	proc                   Process
-	pid                    int
-	epoch                  uint64
-	attachment             *subscription
-	attachedAt, terminalAt uint64
-	ring                   outputRing
-	totals                 Totals
-	exit                   *ExitStatus
-	acked                  bool
-	inputClosed            bool
-	input                  []inputChunk
-	inputBytes             int
-	inputWake              chan struct{}
-	inputDone              chan struct{}
-	launched               chan struct{}
-	done                   chan struct{}
-	stopDone               chan struct{}
-	stopErr                error
-	cleanupWake            chan struct{}
-	cleanupErr             error
+	startedAt                                     string
+	skip                                          *regexp.Regexp
+	pulse                                         string
+	pulseAt                                       time.Time
+	coalesce                                      bool
+	capture                                       *frameCapture
+	audit                                         []Event
+	auditBytes                                    int
+	anchor, index, sent, dropped, carry, runFirst uint64
+	id, kind, state                               string
+	session                                       json.RawMessage
+	digest                                        [32]byte
+	metadata, launchBytes                         int
+	expires                                       time.Time
+	proc                                          Process
+	pid                                           int
+	epoch                                         uint64
+	attachment                                    *subscription
+	attachedAt, terminalAt                        uint64
+	ring                                          outputRing
+	totals                                        Totals
+	exit                                          *ExitStatus
+	acked                                         bool
+	inputClosed                                   bool
+	input                                         []inputChunk
+	inputBytes                                    int
+	inputWake                                     chan struct{}
+	inputDone                                     chan struct{}
+	launched                                      chan struct{}
+	done                                          chan struct{}
+	stopDone                                      chan struct{}
+	stopErr                                       error
+	cleanupWake                                   chan struct{}
+	cleanupErr                                    error
 }
 
 func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
@@ -53,6 +63,27 @@ func normalizeSpec(spec SpawnSpec) (SpawnSpec, [32]byte, int, error) {
 	}
 	if spec.Mode != "" && spec.Mode != "pipe" {
 		return spec, zero, 0, bad("Core supports pipe mode only")
+	}
+	if spec.Coalesce && spec.Kind != "exec" {
+		return spec, zero, 0, bad("coalesce requires exec kind")
+	}
+	if spec.RingSkip != "" {
+		if _, err := regexp.Compile("^(?:" + spec.RingSkip + ")"); err != nil {
+			return spec, zero, 0, bad("invalid ring_skip pattern")
+		}
+	}
+	if spec.HTTP2Capture != nil {
+		cfg := *spec.HTTP2Capture
+		if !filepath.IsAbs(cfg.Path) {
+			return spec, zero, 0, bad("http2_capture path must be absolute")
+		}
+		if cfg.MaxBytes == 0 {
+			cfg.MaxBytes = 64 << 20
+		}
+		if cfg.MaxBytes < 1 {
+			return spec, zero, 0, bad("http2_capture max_bytes must be positive")
+		}
+		spec.HTTP2Capture = &cfg
 	}
 	spec.Mode = "pipe"
 	if spec.Env == nil {
@@ -189,6 +220,14 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	c.digest = digest
 	c.metadata = metadata
 	c.launchBytes = launchBytes
+	c.coalesce = spec.Coalesce
+	if spec.RingSkip != "" {
+		c.skip = regexp.MustCompile("^(?:" + spec.RingSkip + ")")
+	}
+	c.pulse = spec.RingPulse
+	if spec.HTTP2Capture != nil {
+		c.capture = &frameCapture{config: *spec.HTTP2Capture}
+	}
 	c.ring.limit = spec.RingBytes
 	c.launched = make(chan struct{})
 	c.done = make(chan struct{})
@@ -240,6 +279,7 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	c.proc = p
 	c.pid = p.PID()
 	c.state = "running"
+	c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	s.pending--
 	s.active++
 	close(c.launched)
@@ -299,12 +339,19 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 		case <-ready:
 		}
 	}
+	if c.capture != nil {
+		c.capture.close()
+	}
 	s.mu.Lock()
 	s.active--
 	s.finishLocked(c, exit)
 	s.mu.Unlock()
 }
 func (s *Service) finishLocked(c *child, exit ExitStatus) {
+	if c.startedAt == "" {
+		c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
+	}
+	exit.StoppedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	c.state = "exited"
 	c.exit = &exit
 	c.inputClosed = true
@@ -324,34 +371,108 @@ func (s *Service) finishLocked(c *child, exit ExitStatus) {
 }
 func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 	defer reader.Close()
-	r := bufio.NewReaderSize(reader, 32<<10)
+	size := 32 << 10
+	if stream == "stdout" && c.skip != nil {
+		size = min(1<<20, int(c.ring.limit))
+	}
+	r := bufio.NewReaderSize(reader, size)
+	atStart, trace := true, false
+	var head []byte
 	for {
 		data, err := r.ReadSlice('\n')
 		if len(data) > 0 {
-			s.mu.Lock()
-			offset := c.totals.Stdout
-			if stream == "stderr" {
-				offset = c.totals.Stderr
-				c.totals.Stderr += uint64(len(data))
-			} else {
-				c.totals.Stdout += uint64(len(data))
+			partial := data[len(data)-1] != '\n'
+			if stream == "stderr" && c.capture != nil {
+				if atStart {
+					trace = http2Prefix.Match(data)
+					head = nil
+				}
+				if trace {
+					room := max(0, 4096-len(head))
+					head = append(head, data[:min(room, len(data))]...)
+					if !partial {
+						if summary := frameSummary(head); summary != "" {
+							c.capture.write(summary)
+						}
+					}
+				}
 			}
-			e := Event{Op: "output", ChildID: c.id, Seq: c.ring.next, Stream: stream, Data: append([]byte(nil), data...), StreamOffset: offset, CombinedOffset: c.totals.Combined, Partial: data[len(data)-1] != '\n'}
-			c.totals.Combined += uint64(len(data))
-			c.ring.next++
-			s.ordinal++
-			cost := int64(len(data) + 256)
-			c.ring.records = append(c.ring.records, ringRecord{e, s.ordinal, cost})
-			c.ring.bytes += cost
-			s.outputBytes += cost
-			s.trimOutputLocked(c)
-			s.notifyChildLocked(c)
-			s.mu.Unlock()
+			if !trace {
+				s.mu.Lock()
+				skipped := stream == "stdout" && c.skip != nil && atStart && !partial && c.skip.Match(data)
+				if skipped {
+					s.auditLineLocked(c, data)
+					if c.pulse != "" && (c.pulseAt.IsZero() || s.opts.Clock.Now().Sub(c.pulseAt) >= 5*time.Second) {
+						s.appendOutputLocked(c, stream, []byte(c.pulse+"\n"), false)
+						c.pulseAt = s.opts.Clock.Now()
+					}
+				} else {
+					for len(data) > 32<<10 {
+						s.appendOutputLocked(c, stream, data[:32<<10], true)
+						data = data[32<<10:]
+					}
+					s.appendOutputLocked(c, stream, data, partial)
+				}
+				s.mu.Unlock()
+			}
+			atStart = !partial
 		}
 		if err != nil && err != bufio.ErrBufferFull {
+			if stream == "stdout" && c.skip != nil {
+				s.mu.Lock()
+				s.auditFenceLocked(c, 0, 0, true)
+				s.mu.Unlock()
+			}
 			return
 		}
 	}
+}
+
+func (s *Service) appendOutputLocked(c *child, stream string, data []byte, partial bool) {
+	offset := c.totals.Stdout
+	if stream == "stderr" {
+		offset = c.totals.Stderr
+		c.totals.Stderr += uint64(len(data))
+	} else {
+		c.totals.Stdout += uint64(len(data))
+	}
+	combined := c.totals.Combined
+	c.totals.Combined += uint64(len(data))
+	// The cursor advances while encoding under the same lock. Once encoded, a
+	// record is immutable even while its socket write is still buffered.
+	merged := false
+	if c.coalesce && len(c.ring.records) > 0 {
+		last := &c.ring.records[len(c.ring.records)-1]
+		if last.event.Stream == stream && (c.attachment == nil || last.event.Seq >= c.attachment.cursor) && len(last.event.Data)+len(data) <= 64<<10 {
+			last.event.Data = append(last.event.Data, data...)
+			last.event.Partial = partial
+			last.bytes += int64(len(data))
+			c.ring.bytes += int64(len(data))
+			s.outputBytes += int64(len(data))
+			merged = true
+		}
+	}
+	if !merged {
+		e := Event{Op: "output", ChildID: c.id, Seq: c.ring.next, Stream: stream, Data: append([]byte(nil), data...), StreamOffset: offset, CombinedOffset: combined, Partial: partial}
+		c.ring.next++
+		s.ordinal++
+		cost := int64(len(data) + 256)
+		c.ring.records = append(c.ring.records, ringRecord{e, s.ordinal, cost})
+		c.ring.bytes += cost
+		s.outputBytes += cost
+	}
+	if stream == "stdout" && c.skip != nil {
+		seq := c.ring.next - 1
+		if c.runFirst == 0 {
+			c.runFirst = seq
+		}
+		if !partial {
+			s.auditFenceLocked(c, c.runFirst, seq, false)
+			c.runFirst = 0
+		}
+	}
+	s.trimOutputLocked(c)
+	s.notifyChildLocked(c)
 }
 func (s *Service) wakeLocked(c *child) {
 	select {

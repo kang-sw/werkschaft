@@ -1,0 +1,291 @@
+package holderhub
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+func (h *Hub) Scan() {
+	h.opts.Legacy.Scan()
+	h.scanMu.Lock()
+	defer h.scanMu.Unlock()
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	records, err := h.opts.Core.Discover(ctx)
+	h.mu.Lock()
+	h.incomplete = err != nil
+	h.mu.Unlock()
+	for _, d := range records {
+		if !d.Authenticated {
+			h.mu.Lock()
+			id := d.Record.ID
+			if id == "" {
+				id = d.Name
+			}
+			g := h.generations[id]
+			if g == nil {
+				g = &generation{record: d.Record}
+				h.generations[id] = g
+			}
+			g.err = d.Err
+			h.incomplete = true
+			h.mu.Unlock()
+			continue
+		}
+		h.mu.Lock()
+		g := h.generations[d.Record.ID]
+		var c *core.Client
+		if g != nil {
+			c = g.client
+		}
+		h.mu.Unlock()
+		if c == nil || c.Err() != nil {
+			c, err = core.Attach(ctx, d.Record)
+			if err != nil {
+				h.mu.Lock()
+				h.incomplete = true
+				h.mu.Unlock()
+				continue
+			}
+			g = h.adopt(d.Record, c)
+		}
+		h.census(ctx, g, c)
+	}
+}
+func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
+	for after := ""; ; {
+		inv, err := c.List(ctx, core.ListOptions{After: after})
+		if err != nil {
+			h.mu.Lock()
+			g.err = err
+			h.incomplete = true
+			h.mu.Unlock()
+			return
+		}
+		for _, st := range inv.Children {
+			if st.State == "reserved" {
+				continue
+			}
+			h.mu.Lock()
+			e := h.newEntryLocked(g, st)
+			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0
+			e.status = st
+			from := e.seq + 1
+			h.mu.Unlock()
+			// An already-owned attachment must not be replaced during a routine list:
+			// it may have queued records still draining through the existing sink.
+			if st.Acked || owned {
+				continue
+			}
+			h.attach(ctx, e, c, from)
+		}
+		if inv.Next == "" {
+			break
+		}
+		after = inv.Next
+	}
+}
+func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64) error {
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	f, err := c.Attach(ctx, e.raw, from)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	e.status = f.Status
+	e.attachedClient = c
+	if f.Status.Audit != 0 {
+		// Queue the audit boundary before replies activate output at the server.
+		// If output won the reply-reader scheduling race, deliver() gates it by epoch.
+	}
+	h.mu.Unlock()
+	return nil
+}
+func (h *Hub) demux(g *generation, c *core.Client) {
+	defer h.wg.Done()
+	for ev := range c.Events() {
+		h.mu.Lock()
+		e := h.entries[mapped(ev.ChildID)]
+		current := g.client == c
+		if e != nil && current {
+			select {
+			case e.queue <- delivery{ev, c}:
+			default:
+				go c.Close()
+			}
+		}
+		h.mu.Unlock()
+	}
+	h.mu.Lock()
+	if h.closed || g.client != c {
+		h.mu.Unlock()
+		return
+	}
+	g.err = c.Err()
+	// Mark old epochs unavailable, so the next census reattaches every child.
+	for _, e := range h.entries {
+		if e.generation == g {
+			e.status.AttachmentEpoch = 0
+		}
+	}
+	h.wg.Add(1)
+	h.mu.Unlock()
+	go func() {
+		defer h.wg.Done()
+		delay := time.NewTimer(100 * time.Millisecond)
+		defer delay.Stop()
+		for {
+			select {
+			case <-h.done:
+				return
+			case <-delay.C:
+			}
+			h.Scan()
+			h.mu.Lock()
+			connected := g.client != nil && g.client.Err() == nil
+			closed := h.closed
+			h.mu.Unlock()
+			if closed || connected {
+				return
+			}
+			delay.Reset(time.Second)
+		}
+	}()
+}
+func translate(ev core.Event) wsholder.Event {
+	v := wsholder.Event{Event: ev.Op, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
+		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
+	if ev.Op == "output" {
+		offset, combined := int64(ev.StreamOffset), int64(ev.CombinedOffset)
+		v.Offset = &offset
+		v.CombinedOffset = &combined
+	}
+	if ev.Exit != nil {
+		v.ExitCode = &ev.Exit.Code
+		v.Signal = signalNumber(ev.Exit.Signal)
+		v.Reason = ev.Exit.Reason
+		if ev.Exit.Signal != "" && v.Signal == nil {
+			v.Reason = ev.Exit.Signal
+		}
+	}
+	if ev.Totals != nil {
+		total := int64(ev.Totals.Combined)
+		v.OutputBytes = &total
+		v.StreamBytes = map[string]int64{"stdout": int64(ev.Totals.Stdout), "stderr": int64(ev.Totals.Stderr)}
+	}
+	return v
+}
+func (h *Hub) deliver(id string, e *entry) {
+	defer h.wg.Done()
+	var auditEpoch uint64
+	for {
+		select {
+		case <-h.done:
+			return
+		case d := <-e.queue:
+			e.transportMu.Lock()
+			h.mu.Lock()
+			e.transportMu.Unlock()
+			if e.generation.client != d.client {
+				h.mu.Unlock()
+				continue
+			}
+			ev := d.event
+			if ev.Seq != 0 && ev.Seq <= e.seq {
+				h.mu.Unlock()
+				continue
+			}
+			sinks := append([]wsholder.Sink(nil), h.sinks...)
+			audit := e.status.Audit
+			// Spawn/attach's status may still be being copied by its caller. Audit
+			// events themselves prove negotiation for this connection as well.
+			if ev.Op == "audit" || ev.Op == "audit_fence" {
+				audit = 1
+			}
+			if e.launch.RingSkip != "" {
+				audit = 1
+			}
+			h.mu.Unlock()
+			if audit != 0 && auditEpoch != ev.AttachmentEpoch {
+				for _, sink := range sinks {
+					sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: ev.Seq, Conn: ev.AttachmentEpoch})
+				}
+				auditEpoch = ev.AttachmentEpoch
+			}
+			if ev.Op != "replay_done" {
+				for _, sink := range sinks {
+					sink.HolderEvent(id, translate(ev))
+				}
+			}
+			h.mu.Lock()
+			if ev.Seq > e.seq {
+				e.seq = ev.Seq
+			}
+			if ev.Op == "gap" && ev.ToSeq > 0 && ev.ToSeq-1 > e.seq {
+				e.seq = ev.ToSeq - 1
+			}
+			if ev.Op == "exit" {
+				e.status.Exit = ev.Exit
+				e.status.State = "exited"
+				e.status.PID = 0
+				if !e.exitSeen {
+					e.exitSeen = true
+					close(e.exitDelivered)
+				}
+			}
+			h.mu.Unlock()
+			if ev.Op == "exit" {
+				_ = h.persistExit(e)
+			}
+		}
+	}
+}
+func (h *Hub) persistExit(e *entry) error {
+	e.persistMu.Lock()
+	defer e.persistMu.Unlock()
+	h.mu.Lock()
+	if e.status.Acked {
+		h.mu.Unlock()
+		return nil
+	}
+	if !e.exitSeen || e.status.Exit == nil {
+		h.mu.Unlock()
+		return errors.New("child exit has not been delivered")
+	}
+	st := e.status
+	c := e.generation.client
+	h.mu.Unlock()
+	exit := st.Exit
+	desc := wsholder.Descriptor{ID: mapped(e.raw), Session: st.Session, StartedAt: st.StartedAt}
+	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
+	if exit.Signal != "" && durable.Signal == nil {
+		durable.Reason = exit.Signal
+	}
+	var err error
+	if h.opts.OnExit != nil {
+		err = h.opts.OnExit(desc, durable)
+	}
+	if err == nil {
+		ctx, cancel := callContext()
+		err = c.Ack(ctx, e.raw)
+		cancel()
+	}
+	h.mu.Lock()
+	e.persistErr = err
+	if err == nil {
+		e.status.Acked = true
+	}
+	h.mu.Unlock()
+	return err
+}

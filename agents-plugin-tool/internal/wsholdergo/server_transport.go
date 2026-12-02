@@ -132,6 +132,8 @@ func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscr
 		return nil
 	}
 	s.detachLocked(ch, "replaced")
+	ch.audit = nil
+	ch.auditBytes = 0
 	ch.epoch++
 	s.ordinal++
 	ch.attachedAt = s.ordinal
@@ -215,6 +217,18 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			continue
 		}
 		ch := sub.child
+		if len(ch.audit) > 0 {
+			event := ch.audit[0]
+			ch.audit[0] = Event{}
+			ch.audit = ch.audit[1:]
+			ch.auditBytes -= len(event.Data) + 128
+			event.ChildID = ch.id
+			event.AttachmentEpoch = sub.epoch
+			b, err := encodeFrame(event)
+			if err == nil {
+				return outbound{data: b}, true
+			}
+		}
 		var event Event
 		if !sub.replayDone && sub.cursor >= sub.fence {
 			event = Event{Op: "replay_done", FromSeq: sub.fence, ToSeq: sub.fence}
@@ -291,7 +305,7 @@ func (c *serverConn) run() {
 	}()
 	e := c.s.Endpoint()
 	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
-	b, _ := encodeFrame(hello{"ws-holder-go", ProtocolVersion, "core", e.ID, e.BinaryHash})
+	b, _ := encodeFrame(hello{Features: []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "started_at", "stopped_at", "audit"}, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: "core", ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {
 		return
 	}
@@ -394,6 +408,9 @@ func (c *serverConn) dispatch(r request) {
 	case "stop":
 		err := s.stop(c, r.ChildID, r.AttachmentEpoch)
 		c.send(r.RequestID, struct{}{}, err, nil)
+	case "capture_note":
+		captured, err := s.captureNote(r.ChildID, r.Text)
+		c.send(r.RequestID, map[string]bool{"captured": captured}, err, nil)
 	case "status":
 		v, err := s.status(r.ChildID)
 		c.send(r.RequestID, v, err, nil)

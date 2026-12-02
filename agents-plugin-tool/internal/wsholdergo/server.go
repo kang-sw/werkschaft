@@ -365,7 +365,10 @@ func (s *Service) lookupLocked(id string) (*child, error) {
 	return nil, refusal("not_found", "unknown child")
 }
 func (s *Service) statusLocked(c *child) Status {
-	v := Status{ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	v := Status{StartedAt: c.startedAt, Acked: c.acked, ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	if c.skip != nil {
+		v.Audit = 1
+	}
 	if c.exit != nil {
 		e := *c.exit
 		v.Exit = &e

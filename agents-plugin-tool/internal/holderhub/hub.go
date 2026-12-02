@@ -1,0 +1,322 @@
+// Package holderhub joins permanent legacy draining with multiplexed Core pipe children.
+package holderhub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+type Options struct {
+	Legacy *wsholder.Manager
+	Core   *core.Manager
+	OnExit func(wsholder.Descriptor, wsholder.Exit) error
+}
+type Hub struct {
+	opts             Options
+	mu               sync.Mutex
+	opMu             sync.Mutex
+	scanMu           sync.Mutex
+	generations      map[string]*generation
+	entries          map[string]*entry
+	sinks            []wsholder.Sink
+	incomplete       bool
+	stopping, closed bool
+	done             chan struct{}
+	wg               sync.WaitGroup
+}
+type generation struct {
+	record core.Record
+	client *core.Client
+	err    error
+}
+type delivery struct {
+	event  core.Event
+	client *core.Client
+}
+type entry struct {
+	generation     *generation
+	raw            string
+	launch         wsholder.LaunchSpec
+	transportMu    sync.Mutex
+	attachedClient *core.Client
+	status         core.Status
+	seq            uint64
+	queue          chan delivery
+	exitDelivered  chan struct{}
+	exitSeen       bool
+	persistMu      sync.Mutex
+	persistErr     error
+}
+
+func New(o Options) *Hub {
+	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, done: make(chan struct{})}
+}
+func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
+func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
+func callContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+func (h *Hub) AddSink(s wsholder.Sink) {
+	h.mu.Lock()
+	h.sinks = append(h.sinks, s)
+	h.mu.Unlock()
+	h.opts.Legacy.AddSink(s)
+}
+func (h *Hub) Run() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.wg.Add(1)
+	go func() { defer h.wg.Done(); h.opts.Legacy.Run() }()
+	h.mu.Unlock()
+	h.Scan()
+	<-h.done
+}
+func (h *Hub) Close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	close(h.done)
+	var clients []*core.Client
+	for _, g := range h.generations {
+		if g.client != nil {
+			clients = append(clients, g.client)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range clients {
+		c.Close()
+	}
+	h.opts.Legacy.Close()
+	_ = h.opts.Core.Close()
+	h.scanMu.Lock()
+	h.scanMu.Unlock()
+	h.opMu.Lock()
+	h.opMu.Unlock()
+	h.wg.Wait()
+}
+func (h *Hub) ensure(ctx context.Context) (*generation, error) {
+	c, err := h.opts.Core.Ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := core.Record{ID: c.Endpoint().ID, Kind: "core"}
+	for _, d := range h.opts.Core.Index() {
+		if d.Record.ID == r.ID {
+			r = d.Record
+			break
+		}
+	}
+	return h.adopt(r, c), nil
+}
+func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	g := h.generations[r.ID]
+	if g == nil {
+		g = &generation{record: r}
+		h.generations[r.ID] = g
+	}
+	if h.closed {
+		c.Close()
+		return g
+	}
+	if g.client == c {
+		return g
+	}
+	old := g.client
+	g.client = c
+	g.err = nil
+	h.wg.Add(1)
+	go h.demux(g, c)
+	if old != nil {
+		go old.Close()
+	}
+	return g
+}
+func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
+	id := mapped(st.ChildID)
+	e := h.entries[id]
+	if e == nil {
+		e = &entry{generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
+		h.entries[id] = e
+		h.wg.Add(1)
+		go h.deliver(id, e)
+	}
+	return e
+}
+func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
+	h.mu.Lock()
+	stopping := h.stopping || h.closed
+	h.mu.Unlock()
+	if stopping {
+		return "", wsholder.ErrStopping
+	}
+	// Validate the session cap before even reserving an allocation.
+	if len(spec.Session) > 16<<10 {
+		return "", errors.New("session exceeds 16 KiB")
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	stopping = h.stopping || h.closed
+	h.mu.Unlock()
+	if stopping {
+		return "", wsholder.ErrStopping
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	g, err := h.ensure(ctx)
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	c := g.client
+	h.mu.Unlock()
+	raw, err := c.Reserve(ctx)
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
+	e.launch = spec
+	h.mu.Unlock()
+	return mapped(raw), nil
+}
+
+// normalizeEnvironment follows os/exec's last-entry-wins rule, dropping the
+// Windows hidden per-drive entries which Core deliberately does not accept.
+func normalizeEnvironment(env []string, windows bool) []string {
+	out := make([]string, 0, len(env))
+	seen := map[string]bool{}
+	for i := len(env) - 1; i >= 0; i-- {
+		key, _, ok := strings.Cut(env[i], "=")
+		if windows && key == "" {
+			continue
+		}
+		if windows {
+			key = strings.ToUpper(key)
+		}
+		if ok && seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, env[i])
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
+	if !IsCoreID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
+		return c.Spawn(spec)
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	if h.stopping || h.closed {
+		h.mu.Unlock()
+		return wsholder.ChildStatus{}, wsholder.ErrStopping
+	}
+	e := h.entries[id]
+	if e == nil {
+		h.mu.Unlock()
+		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
+	}
+	launch, c := e.launch, e.generation.client
+	h.mu.Unlock()
+	var session struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(launch.Session, &session); err != nil {
+		return wsholder.ChildStatus{}, err
+	}
+	kind := "worker"
+	if session.Kind == "lead" || session.Kind == "exec" {
+		kind = session.Kind
+	}
+	env := os.Environ()
+	if spec.Env != nil {
+		env = make([]string, 0, len(spec.Env))
+		keys := make([]string, 0, len(spec.Env))
+		for key := range spec.Env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			env = append(env, key+"="+spec.Env[key])
+		}
+	}
+	env = normalizeEnvironment(env, runtime.GOOS == "windows")
+	cwd := spec.Cwd
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return wsholder.ChildStatus{}, err
+		}
+	}
+	ring := int64(32 << 20)
+	if kind == "exec" {
+		ring = 2 << 20
+	}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Input: spec.Input, InputEOF: spec.InputEOF, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	if spec.HTTP2Capture != nil {
+		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
+	}
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	ctx, cancel := callContext()
+	defer cancel()
+	st, err := c.Spawn(ctx, request)
+	if err != nil {
+		return wsholder.ChildStatus{}, err
+	}
+	h.mu.Lock()
+	if e.status.Exit == nil {
+		e.status = st
+		e.attachedClient = c
+	}
+	h.mu.Unlock()
+	return childStatus(st), nil
+}
+func childStatus(st core.Status) wsholder.ChildStatus {
+	state := st.State
+	if state == "cleanup_pending" || state == "pending" {
+		state = "running"
+	}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: "pipe", InputClosed: &st.InputClosed}
+	if st.Exit != nil {
+		v.PID = 0
+		v.ExitCode = &st.Exit.Code
+		v.Signal = signalNumber(st.Exit.Signal)
+	}
+	return v
+}
+func signalNumber(name string) *int {
+	numbers := map[string]int{"INT": 2, "SIGINT": 2, "TERM": 15, "SIGTERM": 15, "KILL": 9, "SIGKILL": 9, "HUP": 1, "SIGHUP": 1, "QUIT": 3, "SIGQUIT": 3, "PIPE": 13, "SIGPIPE": 13}
+	if n, ok := numbers[name]; ok {
+		return &n
+	}
+	return nil
+}
