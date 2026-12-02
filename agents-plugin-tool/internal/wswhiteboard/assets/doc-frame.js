@@ -44,6 +44,22 @@
   // never uses a claimed entry/topic locator to attribute a selection.
   function post(m) { m.docKey = docKey; window.parent.postMessage(m, "*"); }
 
+  // Additive handshake: an older host ignores the request and the existing
+  // local preview remains available. Never move the source iframe itself.
+  var diagramRequest = null, diagramSeq = 0, focusedDiagram = false;
+  window.wbDocExpandDiagram = function (snapshot, fallback) {
+    if (focusedDiagram) { post({ wbDoc: "diagram-close" }); return; }
+    if (diagramRequest) return;
+    var requestId = ++diagramSeq;
+    var timer = setTimeout(function () {
+      diagramRequest = null;
+      post({ wbDoc: "diagram-cancel", requestId: requestId });
+      fallback();
+    }, 150);
+    diagramRequest = { id: requestId, timer: timer, index: snapshot.diagramIndex };
+    post({ wbDoc: "diagram-open", requestId: requestId, snapshot: snapshot });
+  };
+
   function refPreview(ev) {
     var ref = ev.target && ev.target.closest && ev.target.closest("a.wbref[data-wb-nav]");
     if (!ref) return;
@@ -64,6 +80,7 @@
 
   var last = -1;
   function size() {
+    if (focusedDiagram) return;
     var h = Math.ceil(body.getBoundingClientRect().height);
     if (h === last) return;
     last = h;
@@ -246,7 +263,26 @@
   }
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
-    if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
+    if (e.data.wbDoc === "diagram-ack") {
+      if (diagramRequest && diagramRequest.id === e.data.requestId) clearTimeout(diagramRequest.timer);
+    }
+    else if (e.data.wbDoc === "diagram-closed") {
+      if (!diagramRequest || diagramRequest.id !== e.data.requestId) return;
+      clearTimeout(diagramRequest.timer);
+      var index = diagramRequest.index;
+      diagramRequest = null;
+      var btn = d.querySelectorAll('.wsv-canvas-shell [data-cam="zoom"]')[index];
+      if (btn && e.data.refocus !== false) btn.focus({ preventScroll: true });
+    }
+    else if (e.data.wbDoc === "diagram-init") {
+      if (focusedDiagram || !window.WsView) return;
+      focusedDiagram = true;
+      theme(e.data.theme);
+      window.WsView.focusDiagram(e.data.snapshot).then(function (ok) {
+        post({ wbDoc: ok ? "diagram-focused" : "diagram-close" });
+      });
+    }
+    else if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
     else if (e.data.wbDoc === "size") {
       if (typeof e.data.maximized === "boolean") {
         d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
@@ -277,6 +313,15 @@
     else if (e.data.wbDoc === "find") post({ wbDoc: "find-res", seq: e.data.seq, count: runFind(e.data.query) });
     else if (e.data.wbDoc === "find-focus") focusFind(e.data.index, e.data.seq, e.data.scroll);
     else if (e.data.wbDoc === "find-clear") clearFind();
+  });
+  window.addEventListener("load", function () { post({ wbDoc: "diagram-ready" }); });
+  // Run after the diagram/popover listeners, including listeners on document,
+  // so one Escape dismisses an inner detail before the next exits fullscreen.
+  window.addEventListener("keydown", function (e) {
+    if (focusedDiagram && e.key === "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      post({ wbDoc: "diagram-close" });
+    }
   });
 
   // The selection: its text and where its end stands in this frame, "" once
