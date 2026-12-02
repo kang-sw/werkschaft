@@ -110,7 +110,7 @@ test("legacy imports only its module, and legacy/3D switches replace the context
   assert.deepEqual(f.lighting.at(-1), { value: 1 });
   assert.equal(f.stage.debugState().frames, 17);
   f.options("golden", "high");
-  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high", view: "" });
+  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high", view: "", mode: "bottom" });
   f.select("moraine");
   assert.equal(f.canvas, second);
   assert.equal(world.handle.disposed, 0);
@@ -167,7 +167,7 @@ test("pending mount receives the latest preset/options before binding", async ()
   gate.resolve(f.mounts[0].handle); await flush();
   const handle = f.mounts[0].handle;
   assert.deepEqual(handle.presets, ["moraine"]);
-  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low", view: "" });
+  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low", view: "", mode: "bottom" });
   assert.equal(handle.binds.length, 1);
   f.stage.dispose();
 });
@@ -271,7 +271,7 @@ test("view is mounted, changed alone, and unchanged values are ignored", async (
   f.select("colosseum"); await flush();
   assert.equal(f.mounts[0].options.view, "grand-rim");
   f.options("auto", "balanced", "sunbeam");
-  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "sunbeam" }]);
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "sunbeam", mode: "bottom" }]);
   f.options("auto", "balanced", "sunbeam");
   assert.equal(f.mounts[0].handle.options.length, 1);
   f.stage.dispose();
@@ -281,7 +281,7 @@ test("view changed during mount is forwarded before binding", async () => {
   f.select("colosseum"); await flush();
   f.options("auto", "balanced", "facade");
   gate.resolve(f.mounts[0].handle); await flush();
-  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "facade" }]);
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "facade", mode: "bottom" }]);
   f.stage.dispose();
 });
 

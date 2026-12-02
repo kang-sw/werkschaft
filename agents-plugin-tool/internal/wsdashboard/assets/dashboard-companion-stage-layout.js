@@ -13,6 +13,7 @@
   // Bottom band holding the 22px gear and resize grip at 4px insets.
   const UNREAD_POP_FOOTER = 30;
 
+  // grip: one element or an array; limits.active(el) gates the grip an event hit.
   function resizeControl(grip, options, currentSize, changed, limits = {}) {
     const key = limits.key || "ws.companion.vrmHeight";
     const minSize = limits.min ?? 152;
@@ -20,8 +21,9 @@
     const isActive = limits.active || (() => true);
     const invertX = !!limits.invertX;
     const verticalOnly = !!limits.verticalOnly;
+    const grips = Array.isArray(grip) ? grip.filter(Boolean) : [grip];
     let preferred = null, active = null, cap = maxSize, frame = 0, pending = null;
-    const root = grip.ownerDocument?.documentElement;
+    const root = grips[0]?.ownerDocument?.documentElement;
     function flush() {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
@@ -29,12 +31,12 @@
     }
     function finish(commit) {
       if (!active) return;
-      const previous = active.preferred, id = active.id;
+      const previous = active.preferred, id = active.id, el = active.el;
       if (commit) flush();
       else { if (frame) cancelAnimationFrame(frame); frame = 0; pending = null; preferred = previous; }
       active = null;
       root?.removeAttribute?.("data-companion-resizing");
-      grip.releasePointerCapture?.(id);
+      el.releasePointerCapture?.(id);
       changed();
       if (commit && preferred !== null) persist();
     }
@@ -50,48 +52,55 @@
       preferred = Math.round(clamp(value, Math.min(minSize, cap), cap));
       changed();
     }
-    grip.addEventListener("pointerdown", event => {
-      if (!isActive() || event.button !== 0 || active) return;
-      event.preventDefault();
-      active = { id: event.pointerId, x: event.clientX, y: event.clientY, size: currentSize(), preferred };
-      root?.setAttribute?.("data-companion-resizing", "1");
-      grip.setPointerCapture(event.pointerId);
-    }, options);
-    grip.addEventListener("pointermove", event => {
-      if (active?.id !== event.pointerId) return;
-      const dx = invertX ? active.x - event.clientX : event.clientX - active.x;
-      const dy = active.y - event.clientY;
-      pending = active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy));
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; flush(); });
-    }, options);
-    grip.addEventListener("pointerup", event => { if (active?.id === event.pointerId) finish(true); }, options);
-    for (const name of ["pointercancel", "lostpointercapture"]) grip.addEventListener(name, event => { if (active?.id === event.pointerId) finish(false); }, options);
+    const mine = (el, event) => active?.el === el && active.id === event.pointerId;
+    for (const el of grips) {
+      el.addEventListener("pointerdown", event => {
+        if (!isActive(el) || event.button !== 0 || active) return;
+        event.preventDefault();
+        active = { el, id: event.pointerId, x: event.clientX, y: event.clientY, size: currentSize(), preferred };
+        root?.setAttribute?.("data-companion-resizing", "1");
+        el.setPointerCapture(event.pointerId);
+      }, options);
+      el.addEventListener("pointermove", event => {
+        if (!mine(el, event)) return;
+        const dx = invertX ? active.x - event.clientX : event.clientX - active.x;
+        const dy = active.y - event.clientY;
+        pending = active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy));
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; flush(); });
+      }, options);
+      el.addEventListener("pointerup", event => { if (mine(el, event)) finish(true); }, options);
+      for (const name of ["pointercancel", "lostpointercapture"]) el.addEventListener(name, event => { if (mine(el, event)) finish(false); }, options);
+      el.addEventListener("dblclick", () => { if (isActive(el)) { finish(false); control.reset(); } }, options);
+      el.addEventListener("keydown", event => {
+        if (event.key === "Escape") { finish(false); return; }
+        if (!isActive(el) || active) return;
+        if (["Home", "End", "Enter"].includes(event.key)) {
+          event.preventDefault();
+          update(event.key === "Home" ? minSize : event.key === "End" ? cap : currentSize());
+          persist(); return;
+        }
+        const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        update(currentSize() + direction * 4);
+        persist();
+      }, options);
+    }
     window.addEventListener?.("blur", () => finish(false), options);
     options.signal?.addEventListener("abort", () => finish(false), { once: true });
-    grip.addEventListener("dblclick", () => { if (isActive()) { finish(false); control.reset(); } }, options);
-    grip.addEventListener("keydown", event => {
-      if (event.key === "Escape") { finish(false); return; }
-      if (!isActive() || active) return;
-      if (["Home", "End", "Enter"].includes(event.key)) {
-        event.preventDefault();
-        update(event.key === "Home" ? minSize : event.key === "End" ? cap : currentSize());
-        persist(); return;
-      }
-      const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
-      if (!direction) return;
-      event.preventDefault();
-      update(currentSize() + direction * 4);
-      persist();
-    }, options);
     const control = {
       isActive() { return !!active; },
       hasPreferred() { return preferred !== null; },
       value(fallback, width, height) {
         cap = Math.max(1, Math.min(maxSize, width - 24, height - 24));
         const value = Math.min(preferred ?? fallback, cap);
-        grip.setAttribute("aria-valuemin", String(Math.min(minSize, cap)));
-        grip.setAttribute("aria-valuemax", String(cap));
-        grip.setAttribute("aria-valuenow", String(Math.round(value)));
+        // A grip shared by two controls reports only the one it drives now.
+        for (const el of grips) {
+          if (!isActive(el)) continue;
+          el.setAttribute("aria-valuemin", String(Math.min(minSize, cap)));
+          el.setAttribute("aria-valuemax", String(cap));
+          el.setAttribute("aria-valuenow", String(Math.round(value)));
+        }
         return value;
       },
       reset() {
@@ -105,7 +114,7 @@
 
   function create(S, deps) {
     let controls = null;
-    let vrmSizing = null;
+    let vrmSizing = null, bay = null;
     let railResize = null;
     let railChanges = null;
     let observed = [];
@@ -192,6 +201,7 @@
       S.hit.hidden = hidden;
       S.dock.hidden = hidden;
       S.grip.hidden = hidden;
+      bay?.show(visible);
     }
 
     // The messenger entry's rect while it shows (no docked body), otherwise
@@ -501,6 +511,7 @@
       S.vrmRailVisible = true;
       const defaultH = computeRailVrmHeight(railRect);
       const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || S.vh) * 0.48)));
+      bay?.layout(railRect);
       const targetH = Math.round(vrmSizing.value(defaultH, Math.max(S.vw, 400), maxRailH + 24));
       const slotCss = targetH + "px";
       if (S.rail.style.getPropertyValue("--companion-slot") !== slotCss) S.rail.style.setProperty("--companion-slot", slotCss);
@@ -677,12 +688,15 @@
 
     function bindLayout(menuControls) {
       controls = menuControls;
-      vrmSizing = resizeControl(S.grip, S.options, () => S.vrmHeight, () => { deps.markVrmActivity(); invalidated(); }, {
+      const docked = () => deps.isVrm() && S.vrmRailVisible && railDocked(S.vw) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
+      const resized = () => { deps.markVrmActivity(); invalidated(); };
+      bay = C.stageBay?.create(S, { docked, changed: resized }) || null;
+      vrmSizing = resizeControl(bay ? [S.grip, S.crown] : S.grip, S.options, () => S.vrmHeight, resized, {
         key: "ws.companion.vrmHeight",
         min: 152,
         max: 360,
         verticalOnly: true,
-        active: () => deps.isVrm() && S.vrmRailVisible && railDocked(S.vw) && S.root?.getAttribute?.("data-rail-collapsed") !== "true"
+        active: el => docked() && (!bay || bay.drivesVrm(el))
       });
       railResize = new ResizeObserver(invalidated);
       railChanges = new MutationObserver(() => {
@@ -732,7 +746,7 @@
         }
       }, { ...S.options, passive: true });
       S.doc.addEventListener("pointermove", event => {
-        if (vrmSizing?.isActive()) return;
+        if (vrmSizing?.isActive() || bay?.resizing()) return;
         S.cursorSeen = true;
         S.cursor.x = event.clientX;
         S.cursor.y = event.clientY;

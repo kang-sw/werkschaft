@@ -150,13 +150,22 @@
     // laptop-side pop (unreadPop), not a second pill here.
     dock.append(gear);
     grip.hidden = true;
+    // Pinned rail window modes resize the character from its crown; the grip
+    // then sizes the scenic bay (dashboard-companion-stage-bay.js).
+    const crown = doc.createElement("div");
+    crown.className = "ws-companion-crown-resize";
+    crown.tabIndex = 0;
+    crown.setAttribute("role", "separator");
+    crown.setAttribute("aria-orientation", "horizontal");
+    crown.setAttribute("aria-label", wsT("js.companion.resize"));
+    crown.hidden = true;
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", wsT("js.companion.character"));
     menu.hidden = true;
-    node.append(stageOverlay, hit, dock, grip, menu);
+    node.append(stageOverlay, hit, dock, grip, crown, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
   }
 
   function mount(config, mute, openSettings, onEntryPlace) {
@@ -445,6 +454,7 @@
       S.hit.hidden = true;
       S.dock.hidden = true;
       S.grip.hidden = true;
+      S.crown.hidden = true;
       layoutCtrl.syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;

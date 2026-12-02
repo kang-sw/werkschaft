@@ -199,6 +199,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
 	"dashboard-companion-stage-layout.js",
+	"dashboard-companion-stage-bay.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -210,6 +211,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion-messenger-cards.css",
 	"dashboard-companion-messenger-host.css",
 	"dashboard-companion-guide.css",
+	"dashboard-companion-window-modes.css",
 }
 
 var dashboardStyleFiles = []string{
