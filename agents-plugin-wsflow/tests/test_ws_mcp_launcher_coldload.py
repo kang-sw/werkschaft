@@ -9,24 +9,18 @@ All tests use the same load_launcher() + unittest.mock style as
 test_ws_mcp_launcher_capabilities.py.
 """
 
-import importlib.util
-import json
 import os
+from pathlib import Path
+import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
 
-LAUNCHER_PATH = Path(__file__).resolve().parents[1] / "bin" / "ws-mcp-launcher.py"
-
-
-def load_launcher():
-    spec = importlib.util.spec_from_file_location("ws_mcp_launcher", LAUNCHER_PATH)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+from launcher_test_support import load_launcher, patch_thread_sleep
 
 
 class WaitForRsrcTreeTest(unittest.TestCase):
@@ -36,9 +30,9 @@ class WaitForRsrcTreeTest(unittest.TestCase):
         # Happy-path: zero added latency when the tree is already materialized.
         launcher = load_launcher()
         sleep_calls = []
-        launcher.time.sleep = lambda s: sleep_calls.append(s)
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda s: sleep_calls.append(s)), \
+             tempfile.TemporaryDirectory() as temp_dir:
             plugin_dir = Path(temp_dir)
             rsrc_dir = plugin_dir / "rsrc"
             rsrc_dir.mkdir()
@@ -51,10 +45,9 @@ class WaitForRsrcTreeTest(unittest.TestCase):
     def test_returns_on_timeout_without_raising(self):
         # Best-effort: must return (not raise) when the sentinel never appears.
         launcher = load_launcher()
-        # Patch sleep so the loop terminates immediately.
-        launcher.time.sleep = lambda _: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             plugin_dir = Path(temp_dir)
             # sentinel never created
             # Should not raise SystemExit.
@@ -78,8 +71,8 @@ class WaitForRsrcTreeTest(unittest.TestCase):
             rsrc_dir.mkdir()
             sentinel_path_holder.append(rsrc_dir / "manifest.json")
 
-            launcher.time.sleep = fake_sleep
-            launcher.wait_for_rsrc_tree(plugin_dir, timeout_seconds=5.0)
+            with patch_thread_sleep(launcher.time, fake_sleep):
+                launcher.wait_for_rsrc_tree(plugin_dir, timeout_seconds=5.0)
 
         self.assertEqual(len(sleep_calls), 1, "only one sleep before sentinel appeared")
 
@@ -95,10 +88,10 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
     def test_transient_permission_error_retries_and_succeeds(self):
         # First read raises PermissionError; second succeeds.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
             contract_path.write_text('{"plugin_version":"0.18.1"}\n', encoding="utf-8")
             attempt = [0]
@@ -118,10 +111,10 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
     def test_two_transient_errors_then_success(self):
         # First two reads raise OSError; third succeeds.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
             contract_path.write_text('{"plugin_version":"0.19.0"}\n', encoding="utf-8")
             attempt = [0]
@@ -139,12 +132,12 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
             self.assertEqual(result["plugin_version"], "0.19.0")
 
     def test_persistently_unreadable_file_raises_system_exit(self):
-        # All retry attempts fail → fail() → SystemExit.
+        # All retry attempts fail -> fail() -> SystemExit.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
 
             def always_raises(self_path, encoding="utf-8"):
@@ -158,10 +151,10 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
         # First read_text returns invalid JSON (mid-write); second returns valid.
         # Exercises the ValueError (JSONDecodeError) branch of the retry.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
             contract_path.write_text('{"plugin_version":"0.20.0"}\n', encoding="utf-8")
             attempt = [0]
@@ -183,10 +176,10 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
         # window) on first attempt, succeeds on second.  UnicodeDecodeError is a
         # ValueError subclass — exercises the (OSError, ValueError) catch.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
             contract_path.write_text('{"plugin_version":"0.21.0"}\n', encoding="utf-8")
             attempt = [0]
@@ -204,12 +197,12 @@ class ReadRuntimeContractRetryTest(unittest.TestCase):
             self.assertEqual(result["plugin_version"], "0.21.0")
 
     def test_persistent_decode_error_raises_system_exit(self):
-        # Persistent JSONDecodeError across all attempts → fail() → SystemExit.
+        # Persistent JSONDecodeError across all attempts -> fail() -> SystemExit.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
         launcher.wait_for_runtime_contract = lambda path, **kw: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             contract_path = Path(temp_dir) / "runtime.json"
 
             def always_bad_json(self_path, encoding="utf-8"):
@@ -241,11 +234,11 @@ class InstallTmpRuntimeReplaceRetryTest(unittest.TestCase):
         return fake_replace
 
     def test_transient_os_error_retries_and_succeeds(self):
-        # os.replace raises OSError once then succeeds → returns True.
+        # os.replace raises OSError once then succeeds -> returns True.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             tmp = temp / "candidate"
             binary = temp / "ws-mcp-0.18.1-test"
@@ -258,11 +251,11 @@ class InstallTmpRuntimeReplaceRetryTest(unittest.TestCase):
             self.assertEqual(binary.read_text(encoding="utf-8"), "candidate")
 
     def test_two_transient_errors_then_success(self):
-        # os.replace raises OSError twice then succeeds → returns True.
+        # os.replace raises OSError twice then succeeds -> returns True.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             tmp = temp / "candidate"
             binary = temp / "ws-mcp-0.18.1-test"
@@ -275,11 +268,11 @@ class InstallTmpRuntimeReplaceRetryTest(unittest.TestCase):
             self.assertEqual(binary.read_text(encoding="utf-8"), "binary-content")
 
     def test_persistent_os_error_compatible_binary_reuses_it(self):
-        # All retry attempts fail; existing binary is compatible → return False.
+        # All retry attempts fail; existing binary is compatible -> return False.
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             tmp = temp / "candidate"
             binary = temp / "ws-mcp-0.18.1-test"
@@ -302,16 +295,16 @@ class InstallTmpRuntimeReplaceRetryTest(unittest.TestCase):
             self.assertTrue(all(c == (tmp, binary) for c in replace_calls))
 
     def test_persistent_os_error_incompatible_binary_raises_system_exit(self):
-        # All retry attempts fail; existing binary is NOT compatible → fail().
+        # All retry attempts fail; existing binary is NOT compatible -> fail().
         launcher = load_launcher()
-        launcher.time.sleep = lambda _: None
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with patch_thread_sleep(launcher.time, lambda _: None), \
+             tempfile.TemporaryDirectory() as temp_dir:
             temp = Path(temp_dir)
             tmp = temp / "candidate"
             binary = temp / "ws-mcp-0.18.1-test"
             tmp.write_text("candidate", encoding="utf-8")
-            # binary is absent → runtime_fully_compatible returns False
+            # binary is absent -> runtime_fully_compatible returns False
 
             def always_fails(source, destination):
                 raise PermissionError("target is busy")
@@ -345,7 +338,7 @@ class BootstrapRuntimeTempCleanupTest(unittest.TestCase):
                     raise PermissionError("Windows sharing violation")
                 return real_replace(source, destination)
 
-            with mock.patch.object(launcher.time, "sleep", return_value=None), \
+            with patch_thread_sleep(launcher.time, lambda _: None), \
                  mock.patch.dict(os.environ, {"WS_MCP_BOOTSTRAP_BINARY": str(source), "WS_MCP_BOOTSTRAP_URL": ""}), \
                  mock.patch("os.replace", side_effect=locked_binary), \
                  mock.patch.object(launcher, "runtime_fully_compatible", return_value=True):
@@ -372,7 +365,7 @@ class BootstrapRuntimeTempCleanupTest(unittest.TestCase):
                     raise PermissionError("Windows sharing violation")
                 return real_replace(source, destination)
 
-            with mock.patch.object(launcher.time, "sleep", return_value=None), \
+            with patch_thread_sleep(launcher.time, lambda _: None), \
                  mock.patch.dict(os.environ, {"WS_MCP_BOOTSTRAP_BINARY": str(source), "WS_MCP_BOOTSTRAP_URL": ""}), \
                  mock.patch("os.replace", side_effect=locked_binary), \
                  mock.patch.object(launcher, "runtime_fully_compatible", return_value=False):
