@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -174,6 +175,9 @@ type ServerOptions struct {
 	// MailLabels resolves a mail sender's display label from its reply-id
 	// (the daemon's agent and session views); nil shows addresses only.
 	MailLabels MailLabelFunc
+	// RemotePeers and RemoteClaims are daemon-owned hooks. Nil keeps local-only behavior.
+	RemotePeers  wsremote.PeerHooks
+	RemoteClaims wsremote.ClaimHook
 }
 
 // procEnv is a snapshot of one process's environment.
@@ -241,6 +245,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.mailGroups = processMailGroups()
 	}
 	s.mailLabels = opts.MailLabels
+	s.remotePeers, s.remoteClaims = opts.RemotePeers, opts.RemoteClaims
 	if opts.Env != nil {
 		s.env = newProcEnv(opts.Env)
 		logPath := strings.TrimSpace(s.env.get(envDebugLog))
