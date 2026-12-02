@@ -74,6 +74,7 @@ function entryPoints() {
 function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
   keep.add("textfile-classic.mjs");
+  keep.add("macos-word-nav-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -175,14 +176,26 @@ const classicOptions = {
   globalName: "window.WsTextFile",
 };
 
+// The mention bundle carries macOS word navigation as a classic script ahead of
+// the capsule editor; the footer installs it on the document at load.
+const wordNavOptions = {
+  ...options,
+  entryPoints: { "macos-word-nav-classic": path.join(srcDir, "lib", "macos-word-nav.ts") },
+  format: "iife",
+  globalName: "window.WsMacWordNav",
+  footer: { js: "window.WsMacWordNav.install(document);" },
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
   pruneStale(entries);
   const ctx = await esbuild.context(options);
   const classic = await esbuild.context(classicOptions);
+  const wordNav = await esbuild.context(wordNavOptions);
   await ctx.watch();
   await classic.watch();
+  await wordNav.watch();
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
   if (options.write) {
@@ -191,9 +204,10 @@ if (args.has("--watch")) {
   }
   await esbuild.build(options);
   await esbuild.build(classicOptions);
+  await esbuild.build(wordNavOptions);
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + 1} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + 3} bundle(s) in ${ms}ms`);
 }

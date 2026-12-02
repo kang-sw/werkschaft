@@ -23,7 +23,7 @@ async function until(predicate, label, ms = 8000) {
   try {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 1100 }, locale: 'en-US',
-      colorScheme: 'light', serviceWorkers: 'block', acceptDownloads: true,
+      serviceWorkers: 'block', acceptDownloads: true,
     });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
@@ -47,6 +47,9 @@ async function until(predicate, label, ms = 8000) {
     ] } }));
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
+    // The gear menu picks the theme (dark by default); the OS media never does.
+    const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
+    await theme('light');
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const dialog = frame.locator('dialog.settings-transfer');
@@ -278,12 +281,12 @@ async function until(predicate, label, ms = 8000) {
       await bounded(dialog);
       await capture('dialog-light');
       const light = await dialog.evaluate(el => getComputedStyle(el).backgroundColor);
-      await page.emulateMedia({ colorScheme: 'dark' });
+      await theme('dark');
       await until(async () => await dialog.evaluate(el => getComputedStyle(el).backgroundColor) !== light, 'production dark tokens');
       const dark = await dialog.evaluate(el => getComputedStyle(el).backgroundColor);
       assert.notEqual(light, dark, 'actual production dark tokens');
       await capture('dialog-dark');
-      await page.emulateMedia({ colorScheme: 'light' });
+      await theme('light');
       await page.setViewportSize({ width: 420, height: 900 });
       await bounded(dialog);
       await capture('dialog-narrow');
