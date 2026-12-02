@@ -72,6 +72,11 @@
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
   mask-image: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / .45) calc(var(--fade-h, 64px) * 0.45), #000 var(--fade-h, 64px), #000 100%);
 }
+/* The header lives inside the panel, so the full-panel scene would paint
+   under it; it keeps the rail's own surface. */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd {
+  background: var(--wb-card);
+}
 .rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rail-companion-window {
   top: 0;
   bottom: 0;
@@ -79,13 +84,14 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* The global thin, transparent-track scrollbar (dashboard.css) already leaves an
-   8px right gutter, so the right padding drops to max(0, gutter - 8px). */
+/* A classic scrollbar already leaves a right gutter of its own width; an overlay
+   (macOS) or hidden one leaves none. stage-bay.js measures it into
+   --companion-list-scrollbar, so the cards keep equal gutters either way. */
 .rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rlist:not([data-companion-window]) {
   z-index: 20;
   padding-top: 8px;
   padding-left: var(--gutter, 8px);
-  padding-right: max(0px, calc(var(--gutter, 8px) - 8px));
+  padding-right: max(0px, calc(var(--gutter, 8px) - var(--companion-list-scrollbar, 0px)));
   gap: 8px;
 }
 .rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-slot"] .rlist:not([data-companion-window]) {
@@ -120,9 +126,18 @@
 }
 
 /* ===== Overlay: bay grip and character crown handle ===== */
-/* The rail grip sits on the bay's top edge while it sizes the bay. */
+/* The rail grip sits on the bay's top edge while it sizes the bay, with its
+   handle visible at rest. In scene-front the list's scroll end runs 16px into
+   the bay's fade, so the grip's hit band starts just below that line and the
+   last row stays clickable; the drag is delta-based, so the offset is free. */
 .ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"]) .ws-companion-resize {
   top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - var(--companion-scene-bay, 320px));
+}
+.ws-companion[data-window-mode="scene-front"] .ws-companion-resize {
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - var(--companion-scene-bay, 320px) + 20px);
+}
+:root:not([data-companion-resizing="1"]) .ws-companion:is([data-window-mode="scene-front"], [data-window-mode="menu-slot"]) .ws-companion-resize:not(:hover, :focus-visible)::after {
+  opacity: .28;
 }
 .ws-companion[data-window-mode="menu-full"] .ws-companion-resize {
   display: none;

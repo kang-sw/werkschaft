@@ -13,6 +13,7 @@
 
   const PINNED = ["scene-front", "menu-slot", "menu-full"];
   const BAY_VAR = "--companion-scene-bay";
+  const BAR_VAR = "--companion-list-scrollbar";
   const BAY = { key: "ws.companion.sceneBayHeight", min: 184, max: 480, fallback: 320 };
 
   function create(S, deps) {
@@ -55,9 +56,20 @@
       S.options?.signal?.addEventListener("abort", () => watch.disconnect(), { once: true });
     }
 
-    // Runs inside the layout pass on its rail rect: no layout reads of its own,
-    // and inline style writes only when the value changes.
+    // Runs last in the layout pass, after its final read: the one read here
+    // (the card rail's scrollbar width) lands on the layout those reads already
+    // flushed, and the bay writes force no later read in the pass. Inline style
+    // writes happen only when the value changes.
     function layout(railRect) {
+      const raw = S.rail?.dataset?.companionWindowMode;
+      const list = raw === "menu-slot" || raw === "menu-full" ? S.rail.querySelector?.("#rlist") : null;
+      // Classic scrollbars take room from the card rail's right gutter; overlay
+      // or hidden ones take none, so the CSS pads the difference back.
+      const bar = list ? Math.max(0, list.offsetWidth - list.clientWidth) + "px" : "";
+      if (S.rail?.style && S.rail.style.getPropertyValue?.(BAR_VAR) !== bar) {
+        if (bar) S.rail.style.setProperty(BAR_VAR, bar);
+        else S.rail.style.removeProperty(BAR_VAR);
+      }
       syncMode();
       const panelH = Math.max(0, Math.round(railRect?.height || 0));
       S.sceneBay = Math.round(sizing.value(BAY.fallback, Infinity, panelH + 24));

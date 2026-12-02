@@ -266,6 +266,24 @@ test("scene bay height defaults, clamps to its range and the panel, and persists
   }
 });
 
+test("the card rail's classic scrollbar width feeds the right gutter in the menu modes only", () => {
+  const f = bayFixture("menu-slot");
+  const list = { offsetWidth: 280, clientWidth: 272 };
+  f.rail.querySelector = selector => (selector === "#rlist" ? list : null);
+  f.rail.style.removeProperty = key => { f.rail.style.writes.push("-" + key); f.rail.style.values.delete(key); };
+  f.bay.layout({ height: 900 });
+  assert.equal(f.rail.style.values.get("--companion-list-scrollbar"), "8px");
+  const writes = f.rail.style.writes.length;
+  f.bay.layout({ height: 900 });
+  assert.equal(f.rail.style.writes.length, writes, "an unchanged width writes nothing");
+  list.clientWidth = 280; // overlay or hidden scrollbar
+  f.bay.layout({ height: 900 });
+  assert.equal(f.rail.style.values.get("--companion-list-scrollbar"), "0px");
+  f.rail.dataset.companionWindowMode = "scene-front";
+  f.bay.layout({ height: 900 });
+  assert.equal(f.rail.style.values.has("--companion-list-scrollbar"), false, "scene-front drops the variable");
+});
+
 test("the grip drives the bay in scene-front and menu-slot only; the crown shows in pinned modes", () => {
   const f = bayFixture("bottom");
   f.bay.show(true);
@@ -323,6 +341,10 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
   assert.match(shown.body, /display:\s*block/);
   assert.match(css, /backdrop-filter:\s*blur\(8px\)/);
   assert.match(css, /contain:\s*layout style paint/);
+  assert.match(css, /padding-right:\s*max\(0px, calc\(var\(--gutter, 8px\) - var\(--companion-list-scrollbar, 0px\)\)\)/);
+  assert.match(rule('.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rhd'), /background:\s*var\(--wb-card\)/);
+  const rest = blocks.find(b => /:not\(:hover, :focus-visible\)::after$/.test(b.selector));
+  assert.match(rest?.body || "", /opacity:\s*\.28/, "the bay grip's handle shows at rest");
   assert.doesNotMatch(css, /rgb\(28 30 35/, "frosted cards use theme tokens");
   assert.doesNotMatch(css, /@keyframes|animation:/, "no new motion");
 });

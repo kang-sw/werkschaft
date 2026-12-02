@@ -511,7 +511,6 @@
       S.vrmRailVisible = true;
       const defaultH = computeRailVrmHeight(railRect);
       const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || S.vh) * 0.48)));
-      bay?.layout(railRect);
       const targetH = Math.round(vrmSizing.value(defaultH, Math.max(S.vw, 400), maxRailH + 24));
       const slotCss = targetH + "px";
       if (S.rail.style.getPropertyValue("--companion-slot") !== slotCss) S.rail.style.setProperty("--companion-slot", slotCss);
@@ -588,6 +587,7 @@
         syncLaptopHit();
       }
       window.WsCompanionMessenger?.reposition?.();
+      bay?.layout(railRect);
     }
 
     function invalidated() {
