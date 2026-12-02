@@ -162,6 +162,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveMermaid(w)
 		return
 	}
+	if name, _ := wswhiteboard.KaTeXAsset(); rest == name {
+		serveKaTeX(w)
+		return
+	}
 	if data, ctype, ok := wswhiteboard.FrameAsset(rest); ok {
 		serveFrameAsset(w, data, ctype)
 		return

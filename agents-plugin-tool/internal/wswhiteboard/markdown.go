@@ -49,9 +49,18 @@ import (
 //go:embed assets/mermaid/mermaid.min.js
 var mermaidJS []byte
 
+// katexJS is the vendored KaTeX build (assets/katex/README.md). Pages load it
+// on demand under KaTeXAsset's content-hashed name only when math is present.
+//
+//go:embed assets/katex/katex.min.js
+var katexJS []byte
+
 var (
 	mermaidOnce sync.Once
 	mermaidName string
+
+	katexOnce sync.Once
+	katexName string
 
 	drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
@@ -65,6 +74,16 @@ func MermaidAsset() (name string, data []byte) {
 		mermaidName = "wb-mermaid-" + hex.EncodeToString(sum[:])[:12] + ".js"
 	})
 	return mermaidName, mermaidJS
+}
+
+// KaTeXAsset returns the shared KaTeX script's content-hashed file name and
+// embedded bytes. Pages and frames load it on demand only when math is present.
+func KaTeXAsset() (name string, data []byte) {
+	katexOnce.Do(func() {
+		sum := sha256.Sum256(katexJS)
+		katexName = "wb-katex-" + hex.EncodeToString(sum[:])[:12] + ".js"
+	})
+	return katexName, katexJS
 }
 
 // markdown holds a page's goldmark pipelines; all resolve item references
@@ -123,6 +142,7 @@ func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
 		util.Prioritized(parser.NewCodeBlockParser(), 500),
 		util.Prioritized(parser.NewATXHeadingParser(), 600),
 		util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized(mathBlockParser{}, 750),
 		util.Prioritized(parser.NewBlockquoteParser(), 800),
 		util.Prioritized(parser.NewParagraphParser(), 1000),
 	}
@@ -170,7 +190,10 @@ func inlineParsers(rawHTML, inlineTags, emphasis bool) []util.PrioritizedValue {
 		util.Prioritized(parser.NewAutoLinkParser(), 300),
 	}
 	if emphasis {
-		list = append(list, util.Prioritized(NewCJKEmphasisParser(), 500))
+		list = append(list,
+			util.Prioritized(mathInlineParser{}, 150),
+			util.Prioritized(NewCJKEmphasisParser(), 500),
+		)
 	}
 	list = append(list, bareLinkParsers()...)
 	if rawHTML {
@@ -640,6 +663,8 @@ func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindAutoLink, r.autoLink)
 	reg.Register(ast.KindImage, r.image)
 	reg.Register(ast.KindFencedCodeBlock, r.fencedCode)
+	reg.Register(kindMathInline, r.mathInline)
+	reg.Register(kindMathBlock, r.mathBlock)
 	reg.Register(kindChange, renderChange)
 	reg.Register(kindInlineTag, renderInlineTag)
 	reg.Register(kindInlineBreak, renderInlineBreak)

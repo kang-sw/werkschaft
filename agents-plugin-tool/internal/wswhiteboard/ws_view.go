@@ -84,7 +84,7 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
 	if r.page.replyViewKey != "" {
 		i := len(r.page.replyViews)
-		r.page.replyViews = append(r.page.replyViews, replyView{resolved, mermaid})
+		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: false})
 		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
 `)
 		return ast.WalkSkipChildren, err

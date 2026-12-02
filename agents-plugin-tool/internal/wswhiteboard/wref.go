@@ -321,10 +321,13 @@ func prepareReferenceText(source string, lookup ReferenceLookup, protected []tex
 				}
 			}
 			return ast.WalkSkipChildren, nil
-		case ast.KindCodeBlock, ast.KindFencedCodeBlock:
+		case ast.KindCodeBlock, ast.KindFencedCodeBlock, kindMathBlock:
 			for i := 0; i < n.Lines().Len(); i++ {
 				protected = append(protected, n.Lines().At(i))
 			}
+			return ast.WalkSkipChildren, nil
+		case kindMathInline:
+			protected = append(protected, n.(*mathInline).segments...)
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
@@ -525,6 +528,8 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
 	anchors := 0
+	var mathTag string
+	mathDepth := 0
 	for {
 		tt := z.Next()
 		raw := string(z.Raw())
@@ -535,23 +540,50 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 			break
 		}
 		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
-			name, _ := z.TagName()
-			if string(name) == "a" {
+			name, hasAttr := z.TagName()
+			tag := string(name)
+			if tag == "a" {
 				if tt == xhtml.StartTagToken {
 					anchors++
 				} else if anchors > 0 {
 					anchors--
 				}
 			}
+			if mathDepth == 0 {
+				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
+					mathTag, mathDepth = tag, 1
+				}
+			} else if tag == mathTag {
+				if tt == xhtml.StartTagToken {
+					mathDepth++
+				} else {
+					mathDepth--
+				}
+			}
 		}
 		if tt == xhtml.TextToken {
-			raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0) })
+			if mathDepth > 0 {
+				raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
+			} else {
+				raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0) })
+			}
 		} else {
 			raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
 		}
 		b.WriteString(raw)
 	}
 	return b.String()
+}
+
+func tokenizerHasMathAttr(z *xhtml.Tokenizer, hasAttr bool) bool {
+	for hasAttr {
+		var k, v []byte
+		k, v, hasAttr = z.TagAttr()
+		if string(k) == "data-ws-math" && (string(v) == "inline" || string(v) == "block") {
+			return true
+		}
+	}
+	return false
 }
 
 // RenderReference renders a resolver result outside the Markdown pipeline.

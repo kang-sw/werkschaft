@@ -303,6 +303,7 @@ func buildSessionView(in pageInputs) SessionView {
 		BoardUnits:        in.Page.BoardUnits,
 		Panels:            in.Page.Board.Panels,
 		Mermaid:           in.Page.Board.Mermaid,
+		Math:              in.Page.Board.Math,
 	}
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev

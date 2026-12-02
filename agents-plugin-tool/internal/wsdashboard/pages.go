@@ -668,6 +668,8 @@ type pageAssetsData struct {
 	AnswersScript      template.JS
 	MermaidInit        template.JS
 	MermaidFile        string
+	MathInit           template.JS
+	KaTeXFile          string
 	ViewerScript       template.JS
 	// SelectAllScript is shared with standalone whiteboards, separate from
 	// the assembled dashboard script and loaded once in every page kind.
@@ -815,6 +817,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		return nil, wferr
 	}
 	mermaidName, _ := wswhiteboard.MermaidAsset()
+	katexName, _ := wswhiteboard.KaTeXAsset()
 	companionVrmName, _ := CompanionVrmAsset()
 	companionStageWindowName, _ := companionStageWindowAsset()
 	textFileName, textFileScript := textFileAsset()
@@ -931,6 +934,8 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			AnswersScript:      wb.AnswersScript,
 			MermaidInit:        wb.MermaidInit,
 			MermaidFile:        mermaidName,
+			MathInit:           wb.MathInit,
+			KaTeXFile:          katexName,
 			ViewerScript:       wb.ViewerScript,
 			SelectAllScript:    wb.SelectAllScript,
 		}}
