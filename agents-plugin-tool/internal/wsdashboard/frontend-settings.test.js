@@ -306,6 +306,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -570,6 +571,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -1841,6 +1843,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -2257,6 +2260,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   const settingsSource = read("dashboard-settings.js");
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
+    "dashboard-vrm-discovery.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js",
@@ -2535,7 +2539,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
     }
   });
   for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-companion-agents.js",
-    "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
+    "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-vrm-discovery.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
     "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings.js"]) {
     vm.runInContext(read(name), ctx);
   }
