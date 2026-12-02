@@ -24,6 +24,7 @@ type child struct {
 	pulse                                         string
 	pulseAt                                       time.Time
 	coalesce                                      bool
+	sentThrough                                   uint64
 	capture                                       *frameCapture
 	audit                                         []Event
 	auditBytes                                    int
@@ -383,7 +384,7 @@ func (s *Service) appendOutputLocked(c *child, stream string, data []byte, parti
 	merged := false
 	if c.coalesce && len(c.ring.records) > 0 {
 		last := &c.ring.records[len(c.ring.records)-1]
-		if last.event.Stream == stream && (c.attachment == nil || last.event.Seq >= c.attachment.cursor) && len(last.event.Data)+len(data) <= 64<<10 {
+		if last.event.Seq > c.sentThrough && last.event.Stream == stream && (c.attachment == nil || last.event.Seq >= c.attachment.cursor) && len(last.event.Data)+len(data) <= 64<<10 {
 			last.event.Data = append(last.event.Data, data...)
 			last.event.Partial = partial
 			last.bytes += int64(len(data))

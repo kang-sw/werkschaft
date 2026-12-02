@@ -444,6 +444,17 @@ acceptance reply, so `HolderStopRequester` can return promptly and the daemon
 can close the connection safely. Default synchronous `Stop` is unchanged;
 endpoints without the feature fall back to synchronous Stop. This is T0.
 
+### Implementation addendum: approval-delayed reservations (2026-12-02)
+
+The lead approved a T0 clarification to Decisions 1 and 4: `LaunchWith` still
+ensures and reserves. Only a server-confirmed `result_expired` on the first
+spawn of a never-spawned reservation permits a new reservation. The Hub keeps
+the original external `gc` ID as a local alias for the replacement raw ID.
+Ambiguous transport failures never allocate another child. This adds no wire
+fields or periodic refresh I/O. Output continuation pieces are bounded to half
+the existing frame cap so base64 encoding remains deliverable; logical lines
+and absolute offsets are preserved across those partial pieces.
+
 ## Constraints
 
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)

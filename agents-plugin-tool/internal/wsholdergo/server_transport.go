@@ -196,8 +196,8 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 }
 
 // nextLocked copies at most one output record from a cursor. Control frames
-// always have priority; output uses round-robin across children, one <=32 KiB
-// raw chunk per turn. Replay consumes no per-record goroutines or frame queue.
+// always have priority; output uses round-robin across children, one bounded
+// raw piece per turn. Replay consumes no per-record goroutines or frame queue.
 func (c *serverConn) nextLocked() (outbound, bool) {
 	if len(c.control) > 0 {
 		v := c.control[0]
@@ -252,6 +252,8 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		if err != nil {
 			continue
 		}
+		// Encoded sequences stay immutable across detach and stale replay cursors.
+		if event.Op == "output" { ch.sentThrough = max(ch.sentThrough, event.Seq) }
 		return outbound{data: b}, true
 	}
 	return outbound{}, false

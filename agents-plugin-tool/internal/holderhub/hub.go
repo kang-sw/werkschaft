@@ -28,6 +28,7 @@ type Hub struct {
 	scanMu           sync.Mutex
 	generations      map[string]*generation
 	entries          map[string]*entry
+	rawIDs           map[string]string
 	sinks            []wsholder.Sink
 	incomplete       bool
 	stopping, closed bool
@@ -44,6 +45,10 @@ type delivery struct {
 	client *core.Client
 }
 type entry struct {
+	id string
+	done, workerDone chan struct{}
+	overflowClient *core.Client
+	spawnAttempted bool
 	generation     *generation
 	raw            string
 	launch         wsholder.LaunchSpec
@@ -60,7 +65,7 @@ type entry struct {
 }
 
 func New(o Options) *Hub {
-	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, done: make(chan struct{})}
+	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, done: make(chan struct{})}
 }
 func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
 func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
@@ -159,15 +164,24 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	return g
 }
 func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
-	id := mapped(st.ChildID)
+	id := h.rawIDs[st.ChildID]
+	if id == "" { id = mapped(st.ChildID) }
 	e := h.entries[id]
 	if e == nil {
-		e = &entry{generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
+		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
 		h.entries[id] = e
+		h.rawIDs[st.ChildID] = id
 		h.wg.Add(1)
 		go h.deliver(id, e)
 	}
 	return e
+}
+// The caller holds Hub.mu. Durable exits have drained through their sinks.
+func (h *Hub) retireEntryLocked(e *entry) {
+ if h.entries[e.id] != e { return }
+ delete(h.entries,e.id)
+ delete(h.rawIDs,e.raw)
+ close(e.done)
 }
 func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
 	h.mu.Lock()
@@ -232,7 +246,7 @@ func normalizeEnvironment(env []string, windows bool) []string {
 	}
 	return out
 }
-func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
+func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildStatus, spawnErr error) {
 	if !IsCoreID(id) {
 		c := h.opts.Legacy.Client(id)
 		if c == nil {
@@ -253,7 +267,19 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, e
 		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
 	}
 	launch, c := e.launch, e.generation.client
-	h.mu.Unlock()
+ firstAttempt := !e.spawnAttempted
+ e.spawnAttempted = true
+ submitted := false
+ h.mu.Unlock()
+ defer func() {
+  if spawnErr == nil { return }
+  var protocol *core.Error
+  // Ambiguous mutation outcomes can hide a child: retain them for census.
+  if submitted && (!errors.As(spawnErr,&protocol) || !protocol.PreAdmission) { return }
+  h.mu.Lock()
+  if e.status.State == "reserved" { h.retireEntryLocked(e) }
+  h.mu.Unlock()
+ }()
 	var session struct {
 		Kind string `json:"kind"`
 	}
@@ -301,16 +327,30 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, e
 	defer e.transportMu.Unlock()
 	ctx, cancel := callContext()
 	defer cancel()
-	st, err := c.Spawn(ctx, request)
-	if err != nil {
+	submitted = true
+ st, err := c.Spawn(ctx, request)
+ var expired *core.Error
+ if firstAttempt && errors.As(err,&expired) && expired.Code == "result_expired" {
+  // Only authoritative expiry of a never-spawned reservation can allocate anew.
+  // Preserve consumer bindings without periodic refresh I/O or wire changes.
+  replacement, reserveErr := c.Reserve(ctx)
+  if reserveErr != nil { return wsholder.ChildStatus{}, reserveErr }
+  h.mu.Lock()
+  delete(h.rawIDs,e.raw)
+  e.raw = replacement
+  h.rawIDs[replacement] = id
+  e.status.ChildID = replacement
+  h.mu.Unlock()
+  request.ChildID = replacement
+  st, err = c.Spawn(ctx,request)
+ }
+ if err != nil {
 		return wsholder.ChildStatus{}, err
 	}
 	h.mu.Lock()
-	if e.status.Exit == nil {
-		e.status = st
-		e.attachedClient = c
-		e.attachedNext = st.NextSeq
-	}
+	e.updateStatusLocked(st)
+	e.attachedClient = c
+	e.attachedNext = st.NextSeq
 	h.mu.Unlock()
 	if len(rest) > 0 {
 		if err := h.Input(id, rest, spec.InputEOF); err != nil {

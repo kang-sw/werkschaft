@@ -47,9 +47,10 @@ func (l *lineSplitter) flush() []outputPiece {
 
 func (s *Service) readOutput(c *child, reader io.ReadCloser, stream string) {
 	defer reader.Close()
-	splitter := lineSplitter{limit: min(1<<20, int(c.ring.limit))}
+	// Bound raw pieces so base64 and metadata fit the existing frame cap.
+	splitter := lineSplitter{limit: min(MaxFrameBytes/2, int(c.ring.limit))}
 	if splitter.limit <= 0 {
-		splitter.limit = 1 << 20
+		splitter.limit = MaxFrameBytes / 2
 	}
 	atStart, trace := true, false
 	var head []byte

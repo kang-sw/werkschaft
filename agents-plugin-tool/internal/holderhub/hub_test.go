@@ -75,7 +75,7 @@ func (s *sink) HolderEvent(_ string, e wsholder.Event) {
 	s.events = append(s.events, e)
 	s.mu.Unlock()
 }
-func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) (*Hub, *core.Service, *core.Client, *generation, chan *process, chan core.SpawnSpec) {
+func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error, configure ...func(*core.Options)) (*Hub, *core.Service, *core.Client, *generation, chan *process, chan core.SpawnSpec) {
 	t.Helper()
 	var allMu sync.Mutex
 	var all []*process
@@ -83,7 +83,8 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) 
 	specs := make(chan core.SpawnSpec, 16)
 	endpoint := core.Endpoint{ID: strings.Repeat("1", 32), Kind: "core", ProtocolVersion: 1, BinaryHash: strings.Repeat("2", 64), Token: strings.Repeat("3", 64)}
 	ready, ended := make(chan struct{}), make(chan struct{})
-	svc, err := core.NewService(core.Options{Endpoint: endpoint, Starter: core.StartFunc(func(_ context.Context, s core.SpawnSpec) (core.Process, error) {
+	var recordPath string
+	options := core.Options{Endpoint: endpoint, Starter: core.StartFunc(func(_ context.Context, s core.SpawnSpec) (core.Process, error) {
 		p := newProcess()
 		allMu.Lock()
 		all = append(all, p)
@@ -91,7 +92,9 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) 
 		processes <- p
 		specs <- s
 		return p, nil
-	}), Hooks: core.Hooks{Ready: func(context.Context, core.Endpoint) error { close(ready); return nil }}})
+	}), Hooks: core.Hooks{Ready: func(context.Context, core.Endpoint) error { close(ready); return nil }, Cleanup: func(context.Context, core.Endpoint) error { return os.Remove(recordPath) }}}
+	for _,change := range configure { change(&options) }
+	svc,err:=core.NewService(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +123,8 @@ func fixture(t *testing.T, exit func(wsholder.Descriptor, wsholder.Exit) error) 
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(record)
-	if err := os.WriteFile(filepath.Join(dir, "holders-go", record.Generation()+".json"), raw, 0600); err != nil {
+	recordPath = filepath.Join(dir, "holders-go", record.Generation()+".json")
+	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	g := h.adopt(record, client)
@@ -191,7 +195,7 @@ func TestKindMappingEnvironmentAndChildMetrics(t *testing.T) {
 			t.Fatal("child absent")
 		}
 		p.finish()
-		wstestutil.Wait(t, "exit acknowledged", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id].status.Acked, "unacked" })
+		wstestutil.Wait(t, "exit acknowledged", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id] == nil, "entry still retained" })
 	}
 	env := normalizeEnvironment([]string{"=C:=C:\\work", "Path=first", "PATH=last", "A="}, true)
 	if len(env) != 2 || env[0] != "PATH=last" || env[1] != "A=" {
@@ -365,7 +369,7 @@ func TestReconnectDeliversFromLastSequenceAndRetriesUnackedExit(t *testing.T) {
 	wstestutil.Wait(t, "reconnect retries already delivered exit", func() (bool, string) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.entries[id].status.Acked, "still unacked"
+		return h.entries[id] == nil, "entry still retained"
 	})
 	observed.mu.Lock()
 	defer observed.mu.Unlock()
@@ -394,7 +398,7 @@ func TestFinalInventoryChecksEveryPage(t *testing.T) {
 		spawn(t, h, id)
 		<-specs
 		(<-processes).finish()
-		wstestutil.Wait(t, "exit acked", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id].status.Acked, "unacked" })
+		wstestutil.Wait(t, "exit acked", func() (bool, string) { h.mu.Lock(); defer h.mu.Unlock(); return h.entries[id] == nil, "entry still retained" })
 	}
 	ctx, cancel := callContext()
 	defer cancel()

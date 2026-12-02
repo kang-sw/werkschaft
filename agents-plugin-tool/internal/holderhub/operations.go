@@ -139,8 +139,9 @@ func (h *Hub) Stop(id string) error {
 	reserved := e.status.State == "reserved"
 	h.mu.Unlock()
 	if reserved {
+		h.mu.Lock(); h.retireEntryLocked(e); h.mu.Unlock()
 		return nil
-	} // No owned process; the fenced reservation expires.
+	} // No owned process; the remote reservation expires.
 	ctx, cancel := callContext()
 	defer cancel()
 	if err = c.Stop(ctx, e.raw, epoch); err != nil {
@@ -235,7 +236,9 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	// Stop children while generations remain accepting. Shutdown is irreversible,
 	// so no generation is drained if any child or durable exit cannot complete.
 	for id, e := range entries {
-		if err := h.Stop(id); err != nil {
+		err := h.Stop(id)
+		h.mu.Lock(); acked := e.status.Acked; h.mu.Unlock()
+		if err != nil && !acked {
 			h.mu.Lock()
 			info := h.infoLocked(id, e)
 			h.mu.Unlock()
