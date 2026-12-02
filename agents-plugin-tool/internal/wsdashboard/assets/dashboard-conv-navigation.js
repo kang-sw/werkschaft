@@ -513,6 +513,12 @@
     userJumpFrame = -1;
     wsReadPhase(updateUserJump);
   }
+  function resetUserJump() {
+    // The phase reset drops this session's queued read before it can clear
+    // the dedup flag. Let the next session schedule its own measurement.
+    userJumpFrame = 0;
+  }
+  onSessionReset(resetUserJump);
   if (convo) {
     convo.addEventListener("scroll", scheduleUserJump, { passive: true });
     window.addEventListener("resize", scheduleUserJump);
