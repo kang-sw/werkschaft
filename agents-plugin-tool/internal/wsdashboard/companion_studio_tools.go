@@ -182,7 +182,7 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey string, overwrite
 	case gone:
 		return CompanionStudioUnpackResult{}, errors.New("pack disappeared during unpack")
 	case reason != "":
-		if existed && !overwrite {
+		if reason == companionUnpackExistsReason {
 			return CompanionStudioUnpackResult{}, errors.New("clips-v2/" + key + ".clip2.json already exists; pass overwrite:true or choose another target_key")
 		}
 		return CompanionStudioUnpackResult{}, errors.New(reason)

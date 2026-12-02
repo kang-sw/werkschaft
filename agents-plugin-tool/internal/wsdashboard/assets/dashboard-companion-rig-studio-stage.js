@@ -965,6 +965,7 @@
           slotPx,
           theme,
           propId: activePropId,
+          phoneScale: props?.getPhoneScale?.() ?? null,
           propsVisible: Object.fromEntries((props?.getPropObjects() || []).map(o => [o.name, o.visible])),
           renderCount,
           rafActive: !!rafId,
