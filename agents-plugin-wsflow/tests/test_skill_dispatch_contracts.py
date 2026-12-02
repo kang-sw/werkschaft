@@ -128,6 +128,25 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertIn("{{.McpNamespace}}/playbook.render", explicit)
                 self.assertNotIn('playbook: "delegate-implementer', hosted)
 
+    def test_every_explore_hosted_block_is_discovery_guarded(self):
+        for rel in ("worker-stop-protocol.md", "code-reviewer.md",
+                    "delegate-implementer/delegate-implementer.md"):
+            with self.subTest(path=rel):
+                body = (RSRC_DIR / rel).read_text(encoding="utf-8")
+                blocks = re.findall(
+                    r"<!-- ws:hosted-only:start -->(.*?)<!-- ws:hosted-only:end -->", body, re.S)
+                self.assertTrue(blocks)
+                self.assertEqual(body.count("ws:hosted-only:start"), len(blocks))
+                for block in blocks:
+                    self.assertIn("current discovery advertises", block)
+                    self.assertIn("{{.McpNamespace}}/agent.spawn_playbook(", block)
+                    self.assertRegex(block, r"capability\s+miss")
+                    self.assertNotRegex(block, r"configured explore route")
+                # Stripped prose must not open a clause with a stray separator.
+                stripped = re.sub(r"<!-- ws:hosted-only:start -->.*?<!-- ws:hosted-only:end -->",
+                                  "", body, flags=re.S)
+                self.assertNotRegex(stripped, r"\n\s*[;,.]")
+
     def test_hosted_lead_run_delegates_queue_preparation_inline(self):
         lead = (RSRC_DIR / "lead-run" / "lead-run.md").read_text(encoding="utf-8")
         blocks = re.findall(r"<!-- ws:hosted-only:start -->(.*?)<!-- ws:hosted-only:end -->", lead, re.S)
