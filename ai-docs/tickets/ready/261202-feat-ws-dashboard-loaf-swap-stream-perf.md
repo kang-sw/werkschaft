@@ -895,3 +895,96 @@ or store changes):**
 - `scripts/board-perf.mjs` (scenarios a–e), LOOK visual inspection, and Decision
   7 jank capture: deferred to morning owner capture on w5090 (local machine has
   no cached Playwright under `~/.npm/_npx` and `WS_PLAYWRIGHT_MODULE` is unset).
+
+#### Edition (ee4524c24) - 2026-12-03
+
+Polish pass addressing all 6 Important and 2 Minor findings from independent
+`codex.large` review, Playwright `TestViewedPerformanceBrowser`, and a
+cross-module CSS collision (`TestCSSClassesDoNotCollideAcrossModules`), while
+keeping `stream.js` (38,218 B) and `stream-navigation.js` (35,722 B) strictly
+under 40,960 B and leaving all four `BoardViewport` files untouched:
+
+- **Important 1 (`stream-navigation.js`):** `pagePaused()` checks
+  `:root[data-animation-paused]` and host visibility predicates
+  (`window.wsTopVisible` / `window.top.wsTopVisible`); `document` listens to
+  both `ws-page-visibility` and `visibilitychange` to flush parked slices.
+- **Important 2 (`stream-navigation.js`, `stream.js`):** `capture()` preserves
+  the reserved or last hydrated height while lazy or hydration is pending (never
+  overwriting 420px with a short lazy shell on consecutive refreshes);
+  `rehydrate()` bails cleanly if its `liveH` was superseded by a newer refresh.
+- **Important 3 (`stream.js`, `stream-navigation.js`):** `resume()` tracks
+  `resumeRafId` and returns immediately on epoch mismatch without clearing
+  current-epoch `resumeFrame`/`resumeHistories`; `resetHistory()` cancels any
+  pending `resumeRafId`.
+- **Important 4 (`stream.js`, `stream-navigation.js`):** Added root-self-aware
+  `deferredTemplates()` across discovery (`watchDeferred`) and hydration
+  (`topicNeedsHydrate`, `hydrateOne`, `hydrateAll`, `materialize`, `restore`);
+  `watchDeferred` rearms sibling trailing lazy templates in the surviving
+  `parentElement` container after `morphBoard`-style incremental node inserts.
+- **Important 5 (`stream.js`, `stream-navigation.js`):** Document `toggle`
+  handler hydrates deferred templates inside newly opened `<details>` via shared
+  `hydrateDeferredTpls` when the summary/details host was already visible,
+  without requiring another IntersectionObserver report.
+- **Important 6 (`stream-navigation.js`, `stream-panels.js`):** Added
+  `sweepHistory()` pruning disconnected handles from `activeWatches` alongside
+  `kit.sweep`, exported as `window.wbHistory.sweep`.
+- **CSS module collision (`page-stream.css`, `stream-navigation.js`):** Renamed
+  `.wb-history-placeholder > .spin` to `.wb-history-placeholder > .wb-history-spin`
+  so whiteboard does not collide with dashboard's `.spin` rule.
+- **Minor 1 & 2 (`frontend-loaf-phase2.test.js`):** Upgraded `scrollJumps`
+  detection to flag any height collapse (`afterH < beforeH`), added
+  deterministic tests for Important 1–6 and consecutive double refreshes, and
+  replaced the static `vpBox` source regex with a real `BoardViewport` Option B
+  controller integration test (`14/14 PASS`).
+- **Playwright `TestViewedPerformanceBrowser` (`viewed-performance.cjs`):**
+  Updated the instrumentation matcher to regex matching current
+  `function viewport(scroller, read, bare) {` and `function reading(scroller, scope) {`
+  (while retaining historical single-arg compatibility for `--source` negative
+  controls) and moved `LATE_TOPIC` from offscreen topic `50` to revealed topic
+  `0` because LoAF Phase 2 intentionally keeps offscreen topics deferred in gap
+  templates.
+- **Diagnosis of `TestSessionSwapBrowser/board-restore-280` (`topic 88 !== topic 87`):**
+  Frame-by-frame trace confirmed zero LoAF Phase 2 involvement
+  (`sessionBoardOf(280)` renders 280 body-only topics with zero `.wb-history`
+  and zero `<template>`). The intermittent failure is a pre-existing
+  `BoardViewport` Option B (`582fba9e1`) interaction inside the restricted
+  `BoardViewport` files: `boardReadingCapture` (`dashboard-board-anchor.js:31`)
+  includes `anchorSized.padTop` (2px) while `m.readingIndex`
+  (`dashboard-board-scroll.js:50`) omits `m.viewPad`, so a 2px boundary scroll
+  in `a1` saves `topic 87` at `offset = 74 > railInset (56) + gap (16)`; on
+  swap back (`a2` Frame 0) `readingIndex` flips `reading` to `topic 86`
+  (`rOff = -51`), and on Frame 1 `skipsMeasure` (`dashboard-board-gesture.js:37`)
+  measures mounted `data-wb-stub` cards as `32px` (overwriting cached `109px` /
+  `142px`), pushing both `bot86` and `bot87` above `t + inset` and permanently
+  flipping `reading` to `topic 88`. Left the four `BoardViewport` files
+  untouched per phase constraints and reported the exact trace to the lead for
+  disposition.
+
+**Verification (all run without `CI=1`, `env -u CI -u WS_MCP_NAMESPACE`):**
+
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-loaf-phase2.test.js`:
+  `tests 14, pass 14, fail 0, skipped 0`.
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-*.test.js agents-plugin-tool/internal/wsdashboard/testdata/board-viewport-model.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/session-swap-layout.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-update-boundary.test.cjs`:
+  `tests 863, pass 863, fail 0, skipped 0`.
+- `cd agents-plugin-tool && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`:
+  PASS (exit 0).
+- `cd agents-plugin-tool && npm run --prefix frontend verify && node frontend/build.mjs --check`:
+  `tests 444, pass 444, fail 0`; `frontend: checked 18 bundle(s) in 59ms`.
+- `cd agents-plugin-tool && GOOS=windows go vet ./...`: PASS (exit 0).
+- `cd agents-plugin-tool && go test -count=1 -v -run 'TestCSSClassesDoNotCollideAcrossModules' ./internal/wsdashboard`:
+  `PASS ok github.com/kang-sw/devenv/internal/wsdashboard 1.022s`.
+- `cd agents-plugin-tool && go test -count=1 -short ./internal/wswhiteboard/...`:
+  `ok github.com/kang-sw/devenv/internal/wswhiteboard 241.415s`.
+- Local Playwright Chromium (`WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`,
+  `WS_VIEWED_PERF_PLAYWRIGHT`, `WS_VIEWED_PERF_CHROMIUM`, 0 skips):
+  - `go test -count=1 -v -timeout 6m -run 'Browser' ./internal/wswhiteboard`:
+    `PASS ok github.com/kang-sw/devenv/internal/wswhiteboard 188.301s` (all
+    browser tests PASS, 0 skips; post-CSS-rename recheck of
+    `TestHistoryItemTextWidthBrowser|TestViewedPerformanceBrowser`:
+    `PASS ok 2.964s`, `violations: []`).
+  - `go test -count=1 -v -timeout 6m -run 'Test(BoardViewportLiveBlankBrowser|BoardScrollUpdateBoundaryBrowser|SessionSwapBrowser)' ./internal/wsdashboard`:
+    `TestBoardScrollUpdateBoundaryBrowser` 28/28 PASS (30.70s),
+    `TestBoardViewportLiveBlankBrowser` 2/2 PASS (1.05s),
+    `TestSessionSwapBrowser` main swap PASS, `board-restore-1` PASS,
+    `board-restore-1000` PASS, `board-restore-280` pre-existing
+    `BoardViewport` stub-measure/`viewPad` flake as diagnosed above.
