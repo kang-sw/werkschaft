@@ -163,6 +163,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-tour.js",
 	"dashboard-onboarding-routing.js",
 	"dashboard-onboarding-advanced.js",
+	"dashboard-onboarding-release-notes.js",
 	"dashboard-onboarding.js",
 }
 
@@ -286,6 +287,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compaction-widget.css",
 	"dashboard-onboarding.css",
 	"dashboard-onboarding-hub.css",
+	"dashboard-onboarding-release-notes.css",
 	"dashboard-home-rail.css",
 }
 

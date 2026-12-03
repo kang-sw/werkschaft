@@ -25,3 +25,15 @@ func TestHomeOnboardingTourContracts(t *testing.T) {
 
 	runNodeTestSuite(t, "testdata/onboarding-tour.test.cjs")
 }
+
+// TestOnboardingReleaseNotesClient runs the Home Tutorial Hub Release Notes
+// unit suite: wide docked card, version switching, localStorage collapse and
+// read-version persistence, badge popover open/close/Escape/Pin, narrow
+// viewport adaptation, reactive data-lang reload, and empty/error fallback.
+func TestOnboardingReleaseNotesClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/onboarding-release-notes.test.cjs")
+}
