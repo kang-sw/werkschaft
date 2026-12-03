@@ -578,7 +578,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/v0.55.1",
         "phase": "active",
-        "touched_at": "2026-12-03T13:02:53Z"
+        "touched_at": "2026-12-03T13:05:20Z",
+        "impl": {
+          "branch": "impl/track/v0.55.1/filth-ooze-yeast"
+        }
       }
     },
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
