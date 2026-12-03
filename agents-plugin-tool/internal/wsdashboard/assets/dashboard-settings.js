@@ -66,6 +66,13 @@ var wsSettingsChoiceLabels = {
   var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "workflow";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
+  var compactionRole = "lead";
+  var compactionThresholdKeys = [
+    "compaction.lead_advisory",
+    "compaction.lead_hard",
+    "compaction.worker_advisory",
+    "compaction.worker_hard"
+  ];
   var buckets = new Map(), warnings = new Map(), openLayers = new Set();
   var catalog = window.WsSettingsCatalog;
   var specs = new Map(catalog.map(function (spec) { return [spec.key, spec]; }));
@@ -835,11 +842,115 @@ var wsSettingsChoiceLabels = {
       }
       rowGroup.append(node);
     }
+    var compactionWidgetMounted = false;
+    function buildCompactionWidget(compactionEntries) {
+      if (!window.WsCompactionWidget) return null;
+      var bucket = rows.activeBucket("compaction", compactionEntries);
+      var slotMap = [
+        ["lead_advisory", "compaction.lead_advisory"],
+        ["lead_hard", "compaction.lead_hard"],
+        ["worker_advisory", "compaction.worker_advisory"],
+        ["worker_hard", "compaction.worker_hard"]
+      ];
+      var found = {};
+      var leadMatched = false;
+      var workerMatched = false;
+      slotMap.forEach(function (pair) {
+        var slot = pair[0];
+        var key = pair[1];
+        var listRows = byKey.get(key) || [];
+        var selectedEntry = listRows.find(function (e) { return e.selectors.harness === bucket; });
+        var kSpec = specFor(key);
+        if (!selectedEntry || !kSpec) return;
+        found[slot] = { entry: selectedEntry, spec: kSpec };
+        if (matches(selectedEntry, kSpec)) {
+          if (slot.startsWith("lead_")) leadMatched = true;
+          else workerMatched = true;
+        }
+      });
+      if (!leadMatched && !workerMatched) return null;
+      var initialRole = compactionRole;
+      if (workerMatched && !leadMatched) initialRole = "worker";
+      else if (leadMatched && !workerMatched) initialRole = "lead";
+      var widgetValues = {};
+      slotMap.forEach(function (pair) {
+        var slot = pair[0];
+        var info = found[slot];
+        if (!info) return;
+        var entry = info.entry;
+        var kSpec = info.spec;
+        var canEdit = editable(entry, kSpec);
+        var val = scope === "builtin" ? entry.default : rows.selected(entry);
+        if (val === undefined) val = entry.value;
+        if (extension.value) val = extension.value(entry, selection, val);
+        var hBucket = entry.selectors && entry.selectors.harness;
+        var keySuffix = hBucket && hBucket !== "*" ? "." + hBucket : "";
+        widgetValues[slot] = {
+          key: entry.key,
+          raw: val,
+          defaultRaw: entry.default,
+          keyLabel: entry.key + keySuffix,
+          description: tr(kSpec.description),
+          editable: canEdit,
+          lockReason: !canEdit ? rows.reasonLabel(entry, kSpec) : "",
+          overridden: rows.selected(entry) !== undefined,
+          hasDraft: !!(extension.hasDraft && extension.hasDraft(entry, selection)),
+          entry: entry,
+          spec: kSpec,
+          warnings: rows.renderWarnings(entry),
+          renderProvenance: function () {
+            return rows.renderKeyProvenance(entry, kSpec);
+          },
+          onMountField: function (fieldEl) {
+            if (extension.renderRow) {
+              extension.renderRow({
+                entry: entry,
+                spec: kSpec,
+                selection: selection,
+                row: fieldEl,
+                control: fieldEl,
+                form: fieldEl,
+                editable: canEdit,
+                syncDrawer: function () {
+                  var existing = fieldEl.querySelector(".layer-drawer");
+                  if (existing && existing.isConnected) {
+                    var fresh = rows.buildLayerDrawer(entry, kSpec, existing.id);
+                    fresh.hidden = existing.hidden;
+                    existing.replaceWith(fresh);
+                  }
+                }
+              });
+            }
+          }
+        };
+      });
+      return window.WsCompactionWidget.render({
+        mode: "settings",
+        initialRole: initialRole,
+        onRoleChange: function (nextRole) { compactionRole = nextRole; },
+        values: widgetValues,
+        onSaveKey: function (key, formatted, item) {
+          return rows.submitConfig(item.entry, "set", formatted);
+        },
+        t: tr
+      });
+    }
     for (var spec of catalog) {
       if (spec.section !== (activeSection === "adapters" ? adapter : activeSection)) continue;
       for (var [key, listRows] of byKey) {
         if (specFor(key) !== spec) continue;
         if (preferences && preferences.replaces(key, listRows)) continue;
+        if (activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
+          if (!compactionWidgetMounted) {
+            compactionWidgetMounted = true;
+            var cmpWidget = buildCompactionWidget(compaction);
+            if (cmpWidget) {
+              rowGroup = null;
+              list.append(cmpWidget);
+            }
+          }
+          continue;
+        }
         if (spec.control === "tier") {
           if (listRows.some(function (entry) { return matches(entry, spec); })) {
             rowGroup = null;

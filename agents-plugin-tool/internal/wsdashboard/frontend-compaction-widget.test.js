@@ -1,0 +1,511 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const assets = path.join(__dirname, "assets");
+const enTable = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", "en.json"), "utf8")
+);
+
+function createFakeDOM() {
+  class FakeClassList {
+    constructor(el) {
+      this._el = el;
+      this._set = new Set();
+    }
+    _syncFromString(str) {
+      this._set = new Set(String(str || "").trim().split(/\s+/).filter(Boolean));
+    }
+    add(...names) {
+      for (const n of names) {
+        if (n) this._set.add(n);
+      }
+      this._el._className = [...this._set].join(" ");
+    }
+    remove(...names) {
+      for (const n of names) this._set.delete(n);
+      this._el._className = [...this._set].join(" ");
+    }
+    toggle(name, force) {
+      const want = force === undefined ? !this._set.has(name) : !!force;
+      if (want) this._set.add(name);
+      else this._set.delete(name);
+      this._el._className = [...this._set].join(" ");
+      return want;
+    }
+    contains(name) {
+      return this._set.has(name);
+    }
+  }
+
+  class FakeElement {
+    constructor(tag) {
+      this.nodeType = 1;
+      this.tagName = String(tag).toUpperCase();
+      this._className = "";
+      this.classList = new FakeClassList(this);
+      this.attributes = new Map();
+      this.dataset = new Proxy({}, {
+        get: (t, prop) => t[prop],
+        set: (t, prop, val) => {
+          t[prop] = String(val);
+          const attr = "data-" + String(prop).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+          this.attributes.set(attr, String(val));
+          return true;
+        },
+        deleteProperty: (t, prop) => {
+          delete t[prop];
+          const attr = "data-" + String(prop).replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+          this.attributes.delete(attr);
+          return true;
+        }
+      });
+      this.style = {};
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      this.value = "";
+      this.textContent = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.type = "";
+      this.inputMode = "";
+      this.autocomplete = "";
+      this.spellcheck = true;
+      this.selectedCount = 0;
+      this.blurredCount = 0;
+      this.focusedCount = 0;
+    }
+    get className() {
+      return this._className;
+    }
+    set className(val) {
+      this._className = String(val || "");
+      this.classList._syncFromString(this._className);
+    }
+    setAttribute(name, val) {
+      this.attributes.set(name, String(val));
+      if (name === "class") this.className = String(val);
+      if (name === "type") this.type = String(val);
+      if (name === "inputmode") this.inputMode = String(val);
+      if (name === "autocomplete") this.autocomplete = String(val);
+      if (name === "spellcheck") this.spellcheck = String(val) !== "false";
+      if (name.startsWith("data-")) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[camel] = String(val);
+      }
+    }
+    getAttribute(name) {
+      return this.attributes.has(name) ? this.attributes.get(name) : null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n == null) continue;
+        if (typeof n === "string") {
+          this.textContent += n;
+        } else {
+          n.parentNode = this;
+          this.children.push(n);
+        }
+      }
+    }
+    appendChild(n) {
+      this.append(n);
+      return n;
+    }
+    replaceChildren(...nodes) {
+      for (const c of this.children) c.parentNode = null;
+      this.children = [];
+      this.append(...nodes);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    dispatchEvent(evt) {
+      const event = typeof evt === "string" ? { type: evt } : Object.assign({}, evt);
+      event.target = this;
+      event.defaultPrevented = false;
+      event.preventDefault = function () { event.defaultPrevented = true; };
+      const list = this.listeners.get(event.type) || [];
+      for (const fn of [...list]) fn.call(this, event);
+      return event;
+    }
+    select() {
+      this.selectedCount++;
+    }
+    blur() {
+      this.blurredCount++;
+    }
+    focus() {
+      this.focusedCount++;
+    }
+    matches(sel) {
+      if (sel.startsWith(".")) return this.classList.contains(sel.slice(1));
+      const attrMatch = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(sel);
+      if (attrMatch) {
+        const [, attr, expected] = attrMatch;
+        if (!this.attributes.has(attr)) return false;
+        return expected === undefined ? true : this.attributes.get(attr) === expected;
+      }
+      return this.tagName.toLowerCase() === sel.toLowerCase();
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.matches && child.matches(sel)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+  }
+
+  const document = {
+    createElement: (tag) => new FakeElement(tag)
+  };
+  return { document, FakeElement };
+}
+
+function loadWidgets() {
+  const { document, FakeElement } = createFakeDOM();
+  const wsT = (key, ...args) => {
+    const tmpl = enTable[key] || key;
+    return args.reduce((acc, v, i) => acc.replace(new RegExp("\\{" + i + "\\}", "g"), String(v)), tmpl);
+  };
+  const win = {
+    document,
+    wsT,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console
+  };
+  win.window = win;
+  win.globalThis = win;
+  const ctx = vm.createContext(win);
+  for (const name of ["dashboard-numeric-input.js", "dashboard-compaction-widget.js"]) {
+    const src = fs.readFileSync(path.join(assets, name), "utf8");
+    vm.runInContext(src + "\n;\n", ctx, { filename: name });
+  }
+  return {
+    window: ctx.window,
+    document,
+    FakeElement,
+    WsNumericInput: ctx.window.WsNumericInput,
+    WsCompactionWidget: ctx.window.WsCompactionWidget
+  };
+}
+
+test("WsNumericInput enforces attributes, focus full-select + one-shot mouseup, free typing, blur/Enter clamp, and Escape revert", () => {
+  const { WsNumericInput } = loadWidgets();
+
+  assert.equal(WsNumericInput.parseIntStrict("180"), 180);
+  assert.equal(WsNumericInput.parseIntStrict(" -42 "), -42);
+  assert.equal(WsNumericInput.parseIntStrict("18.5"), null);
+  assert.equal(WsNumericInput.parseIntStrict("18abc"), null);
+  assert.equal(WsNumericInput.parseIntStrict(""), null);
+  assert.equal(WsNumericInput.clampInt("10", 40, 850, 180), 40);
+  assert.equal(WsNumericInput.clampInt("999", 40, 850, 180), 850);
+  assert.equal(WsNumericInput.clampInt("bad", 40, 850, 180), 180);
+
+  const previews = [];
+  const commits = [];
+  const reverts = [];
+  let dynamicMax = 240;
+
+  const handle = WsNumericInput.create({
+    value: 180,
+    className: "custom-num",
+    getBounds: () => ({ min: 40, max: dynamicMax }),
+    onPreview: (n) => previews.push(n),
+    onCommit: (n) => commits.push(n),
+    onRevert: (n) => reverts.push(n)
+  });
+
+  const input = handle.input;
+  assert.equal(input.type, "text");
+  assert.equal(input.inputMode, "numeric");
+  assert.equal(input.getAttribute("inputmode"), "numeric");
+  assert.equal(input.autocomplete, "off");
+  assert.equal(input.spellcheck, false);
+  assert.equal(input.classList.contains("ws-num-input"), true);
+  assert.equal(input.classList.contains("custom-num"), true);
+  assert.equal(input.value, "180");
+
+  // Focus selects all; first mouseup is prevented; second mouseup is not.
+  input.dispatchEvent("focus");
+  assert.equal(input.selectedCount, 1);
+  const up1 = input.dispatchEvent("mouseup");
+  assert.equal(up1.defaultPrevented, true);
+  const up2 = input.dispatchEvent("mouseup");
+  assert.equal(up2.defaultPrevented, false);
+
+  // Free typing: "1" -> "18" -> "180" (zero mid-keystroke clamping!) and clearing to ""
+  input.value = "";
+  input.dispatchEvent("input");
+  assert.equal(input.value, "");
+  input.value = "1";
+  input.dispatchEvent("input");
+  assert.equal(input.value, "1");
+  input.value = "18";
+  input.dispatchEvent("input");
+  assert.equal(input.value, "18");
+  input.value = "180";
+  input.dispatchEvent("input");
+  assert.equal(input.value, "180");
+  assert.deepEqual(previews, [1, 18, 180]);
+  assert.deepEqual(commits, []);
+
+  // Enter clamps against dynamic bounds (max 240) and commits
+  input.value = "300";
+  const enterEvt = input.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(enterEvt.defaultPrevented, true);
+  assert.equal(input.value, "240");
+  assert.equal(handle.getCommitted(), 240);
+  assert.deepEqual(commits, [240]);
+
+  // Subsequent blur without edits does NOT duplicate commit
+  input.dispatchEvent("blur");
+  assert.deepEqual(commits, [240]);
+
+  // Min clamp on blur
+  input.value = "5";
+  input.dispatchEvent("blur");
+  assert.equal(input.value, "40");
+  assert.deepEqual(commits, [240, 40]);
+
+  // Empty string on blur reverts to lastCommitted without committing
+  input.value = "";
+  input.dispatchEvent("blur");
+  assert.equal(input.value, "40");
+  assert.deepEqual(commits, [240, 40]);
+
+  // Escape reverts to lastCommitted and blurs cleanly
+  input.value = "199";
+  const escEvt = input.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(escEvt.defaultPrevented, true);
+  assert.equal(input.value, "40");
+  assert.equal(input.blurredCount, 1);
+  assert.equal(reverts[reverts.length - 1], 40);
+  assert.deepEqual(commits, [240, 40]);
+
+  // submitFormOnEnter allows default form submit while clamping input.value
+  const formHandle = WsNumericInput.create({
+    value: 30,
+    min: 5,
+    max: 120,
+    submitFormOnEnter: true
+  });
+  formHandle.input.value = "999";
+  const formEnter = formHandle.input.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(formEnter.defaultPrevented, false);
+  assert.equal(formHandle.input.value, "120");
+});
+
+test("WsCompactionWidget pure helpers parse, compute effectiveTokens, format, and clampRoleK accurately", () => {
+  const { WsCompactionWidget } = loadWidgets();
+
+  // parseThreshold
+  const parse = (raw) => Object.assign({}, WsCompactionWidget.parseThreshold(raw));
+  assert.deepEqual(parse("70%|180k"), { pct: 70, tokensK: 180, raw: "70%|180k" });
+  assert.deepEqual(parse("80%|250k"), { pct: 80, tokensK: 250, raw: "80%|250k" });
+  assert.deepEqual(parse("60%"), { pct: 60, tokensK: null, raw: "60%" });
+  assert.deepEqual(parse("180k"), { pct: null, tokensK: 180, raw: "180k" });
+  assert.deepEqual(parse("1.5m"), { pct: null, tokensK: 1500, raw: "1.5m" });
+  assert.deepEqual(parse("200k|50%"), { pct: 50, tokensK: 200, raw: "200k|50%" });
+  assert.deepEqual(parse("70"), { pct: 70, tokensK: null, raw: "70" });
+  assert.deepEqual(parse(""), { pct: null, tokensK: null, raw: "" });
+  assert.deepEqual(parse(null), { pct: null, tokensK: null, raw: "" });
+  assert.deepEqual(parse("bogus"), { pct: null, tokensK: null, raw: "bogus" });
+  assert.deepEqual(parse("0%"), { pct: null, tokensK: null, raw: "0%" });
+  assert.deepEqual(parse("150%"), { pct: null, tokensK: null, raw: "150%" });
+  assert.deepEqual(parse("100k|200k"), { pct: null, tokensK: null, raw: "100k|200k" });
+
+  // effectiveTokens mirrors Go wsconfig.Threshold.Point
+  const leadSoft = WsCompactionWidget.parseThreshold("70%|180k");
+  const leadHard = WsCompactionWidget.parseThreshold("80%|250k");
+  assert.equal(WsCompactionWidget.effectiveTokens(leadSoft, 200000), 140000);
+  assert.equal(WsCompactionWidget.effectiveTokens(leadHard, 200000), 160000);
+  assert.equal(WsCompactionWidget.effectiveTokens(leadSoft, 1000000), 180000);
+  assert.equal(WsCompactionWidget.effectiveTokens(leadHard, 1000000), 250000);
+  // Large K capped by percentage on 1M window
+  assert.equal(WsCompactionWidget.effectiveTokens(WsCompactionWidget.parseThreshold("70%|750k"), 1000000), 700000);
+  // Token-only past window never fires -> null
+  assert.equal(WsCompactionWidget.effectiveTokens(WsCompactionWidget.parseThreshold("250k"), 200000), null);
+  assert.equal(WsCompactionWidget.effectiveTokens(WsCompactionWidget.parseThreshold("60%"), 200000), 120000);
+  assert.equal(WsCompactionWidget.effectiveTokens(leadSoft, 0), null);
+
+  // formatThreshold
+  assert.equal(WsCompactionWidget.formatThreshold("soft", 180), "70%|180k");
+  assert.equal(WsCompactionWidget.formatThreshold("hard", 250), "80%|250k");
+
+  // clampRoleK enforces [40, 850] / [80, 950] and soft < hard with gap 10 on edited key ONLY
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 10, 250), 40);
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 260, 250), 240);
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 900, null), 850);
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 50, 30), 29);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 50, 180), 190);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 60, null), 80);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 1200, 180), 950);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 900, 960), 950);
+});
+
+test("WsCompactionWidget DOM saves only the edited key, preserves untouched legacy custom-% sibling, and updates live 200K/1M preview", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  const saved = [];
+  const roles = [];
+
+  const widget = WsCompactionWidget.render({
+    mode: "hub",
+    initialRole: "lead",
+    onRoleChange: (r) => roles.push(r),
+    values: {
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
+      lead_hard: { raw: "60%|250k", defaultRaw: "80%|250k", editable: true },
+      worker_advisory: { raw: "60%", defaultRaw: "70%|200k", editable: true },
+      worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true }
+    },
+    onSaveKey: async (key, formatted) => {
+      saved.push({ key, formatted });
+    }
+  });
+
+  // Initial Lead view: legacy badge shown ONLY on lead_hard ("60%|250k"), NOT on lead_advisory
+  const softField = widget.querySelector('[data-config-key="compaction.lead_advisory"]');
+  const hardField = widget.querySelector('[data-config-key="compaction.lead_hard"]');
+  assert.ok(softField && hardField);
+  assert.equal(softField.querySelector("[data-cmp-legacy]").hidden, true);
+  assert.equal(hardField.querySelector("[data-cmp-legacy]").hidden, false);
+  assert.match(hardField.querySelector("[data-cmp-legacy]").textContent, /60%\|250k/);
+
+  // Initial preview respects untouched legacy 60% hard cap on 200K window (120K!) and 250K on 1M
+  const chip = widget.querySelector("[data-cmp-stored-chip]");
+  const r200 = widget.querySelector('[data-cmp-window-readout="200000"]');
+  const r1m = widget.querySelector('[data-cmp-window-readout="1000000"]');
+  assert.equal(chip.textContent, "70%|180k · 60%|250k");
+  assert.equal(r200.textContent, "Soft 140K · Hard 120K");
+  assert.equal(r1m.textContent, "Soft 180K · Hard 250K");
+
+  // Live typing in Soft input updates preview without clamping mid-typing or saving
+  const softInput = softField.querySelector('[data-cmp-input="soft"]');
+  softInput.value = "120";
+  softInput.dispatchEvent("input");
+  assert.equal(r200.textContent, "Soft 120K · Hard 120K");
+  assert.equal(r1m.textContent, "Soft 120K · Hard 250K");
+  assert.equal(saved.length, 0);
+
+  // Committing Soft above sibling hardK (250) clamps ONLY soft to 240 and saves ONLY lead_advisory
+  softInput.value = "280";
+  softInput.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(softInput.value, "240");
+  assert.deepEqual(saved, [{ key: "compaction.lead_advisory", formatted: "70%|240k" }]);
+  // Untouched legacy hard sibling remains 60%|250k!
+  assert.equal(chip.textContent, "70%|240k · 60%|250k");
+  assert.equal(hardField.querySelector("[data-cmp-legacy]").hidden, false);
+
+  // Switch to Worker tab (legacy percent-only worker_advisory "60%" never crashes)
+  const workerTab = widget.querySelector('[data-cmp-role="worker"]');
+  workerTab.dispatchEvent("click");
+  assert.deepEqual(roles, ["worker"]);
+  assert.equal(workerTab.getAttribute("aria-selected"), "true");
+  const wSoftField = widget.querySelector('[data-config-key="compaction.worker_advisory"]');
+  const wHardField = widget.querySelector('[data-config-key="compaction.worker_hard"]');
+  assert.ok(wSoftField && wHardField);
+  assert.equal(wSoftField.querySelector("[data-cmp-legacy]").hidden, false);
+  assert.match(wSoftField.querySelector("[data-cmp-legacy]").textContent, /60%/);
+  assert.equal(r200.textContent, "Soft 120K · Hard 160K");
+  assert.equal(r1m.textContent, "Soft 600K · Hard 500K");
+
+  // Editing worker_hard via slider change saves ONLY worker_hard while worker_advisory stays "60%"
+  const wHardSlider = wHardField.querySelector('[data-cmp-slider="hard"]');
+  wHardSlider.value = "620";
+  wHardSlider.dispatchEvent("change");
+  assert.deepEqual(saved, [
+    { key: "compaction.lead_advisory", formatted: "70%|240k" },
+    { key: "compaction.worker_hard", formatted: "80%|620k" }
+  ]);
+  assert.equal(chip.textContent, "60% · 80%|620k");
+});
+
+test("WsCompactionWidget settings mode renders provenance, lock/draft states, warnings, and reverts on save failure", async () => {
+  const { WsCompactionWidget, document } = loadWidgets();
+  const mountedKeys = [];
+
+  const widget = WsCompactionWidget.render({
+    mode: "settings",
+    initialRole: "lead",
+    values: {
+      lead_advisory: {
+        raw: "70%|180k",
+        defaultRaw: "70%|180k",
+        keyLabel: "compaction.lead_advisory.claude",
+        description: "Lead advisory description",
+        editable: true,
+        overridden: true,
+        hasDraft: true,
+        warnings: ["Custom warning text"],
+        renderProvenance: () => {
+          const prov = document.createElement("div");
+          prov.className = "kprov";
+          const drawer = document.createElement("div");
+          drawer.className = "layer-drawer";
+          return { node: prov, drawer };
+        },
+        onMountField: (fieldEl) => mountedKeys.push(fieldEl.dataset.configKey)
+      },
+      lead_hard: {
+        raw: "80%|250k",
+        defaultRaw: "80%|250k",
+        keyLabel: "compaction.lead_hard.claude",
+        editable: false,
+        lockReason: "Read-only"
+      },
+      worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true },
+      worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true }
+    },
+    onSaveKey: () => Promise.reject(new Error("boom"))
+  });
+
+  const softField = widget.querySelector('[data-config-key="compaction.lead_advisory"]');
+  const hardField = widget.querySelector('[data-config-key="compaction.lead_hard"]');
+  assert.equal(softField.classList.contains("is-overridden"), true);
+  assert.equal(softField.classList.contains("is-draft"), true);
+  assert.ok(softField.querySelector(".kprov"));
+  assert.ok(softField.querySelector(".layer-drawer"));
+  assert.equal(softField.querySelector(".cmp-key-code").textContent, "compaction.lead_advisory.claude");
+  assert.equal(softField.querySelector(".cmp-warn").textContent, "Custom warning text");
+  assert.deepEqual(mountedKeys, ["compaction.lead_advisory"]);
+
+  assert.equal(hardField.classList.contains("is-disabled"), true);
+  assert.equal(hardField.querySelector(".cmp-tag-lock").textContent, "Read-only");
+  assert.equal(hardField.querySelector('[data-cmp-slider="hard"]').disabled, true);
+  assert.equal(hardField.querySelector('[data-cmp-input="hard"]').disabled, true);
+
+  // Save failure reverts numeric input and displays error status
+  const softInput = softField.querySelector('[data-cmp-input="soft"]');
+  softInput.value = "210";
+  softInput.dispatchEvent("blur");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(softInput.value, "180");
+  const statusPill = widget.querySelector(".cmp-status-pill");
+  assert.equal(statusPill.hidden, false);
+  assert.equal(statusPill.classList.contains("is-err"), true);
+});
