@@ -1,10 +1,6 @@
 "use strict";
-// Behavior tests for the permanent Home three-step Setup card
-// (dashboard-onboarding*.js): the chapter math, the local-only boot gate and
-// the Home rail mark, the card with its table of contents and live marks,
-// revalidation, the Harnesses chapter with the in-card agy sign-in poll (and
-// its pause while the card cannot be seen), the Companion tiers, and teardown. The tour and the shell runner live in
-// onboarding-tour.test.cjs; the live page runs in onboarding.browser.cjs.
+// Unit tests for the Home tutorial hub (dashboard-onboarding*.js).
+// Tour: onboarding-tour.test.cjs; release notes: onboarding-release-notes.test.cjs; browser: onboarding*.browser.cjs.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -26,7 +22,8 @@ function routes(over) {
     "/api/account/status": { harness_auth: [{ harness: "agy", available: true, auth_required: true, sign_in: { state: "idle" } }], pi_runtime: { installed: false } },
     "POST /api/config/set": { ok: true },
     "POST /api/config/reset": { ok: true },
-    "/api/companion/packs": { packs: [] }
+    "/api/companion/packs": { packs: [] },
+    "/api/release-notes": { lang: "en", binary_version: "0.55.0", default_version: "v0.55.0", versions: [{ version: "v0.55.0", date: "2026-12-03", subtitle: "Highlights", items: [{ category: "new", title: "Hub", body: "Guide" }] }] }
   }, over || {});
 }
 function landing(doc) { return h(doc, "div.dlanding", [h(doc, "div.dlogo")]); }
@@ -131,21 +128,23 @@ test("boot mounts only on a local Home, the shell arms the tour runner, and Home
   assert.equal(open({}).doc.documentElement.hasAttribute("data-home-rail"), false, "an unframed Home keeps its own rail rules");
 });
 
-test("the card draws at once beside the logo with a two-group 7-chapter TOC and hidden Release Notes slots", async () => {
+test("the card draws at once beside the logo with a two-group 7-chapter TOC and Release Notes slots", async () => {
   const p = open();
   const land = q(p, ".dlanding");
-  assert.equal(land.getAttribute("data-onboarding"), "card", "the card mounts at once");
-  assert.equal(land.children[1].getAttribute("data-onboarding"), "stage", "the stage sits right under the logo");
-  assert.ok(q(p, ".wob-stage .wob[data-onboarding=card]"), "the card lives inside .wob-stage");
-  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, true, "Release Notes slot starts hidden");
-  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, true, "Release Notes badge slot starts hidden");
-  assert.equal(!!q(p, ".dguide"), false, "no legacy landing guide");
+  assert.equal(land.getAttribute("data-onboarding"), "card");
+  assert.equal(land.children[1].getAttribute("data-onboarding"), "stage");
+  assert.ok(q(p, ".wob-stage .wob[data-onboarding=card]"));
+  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, true, "slot hidden before fetch");
+  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, true, "badge hidden before fetch");
+  assert.equal(!!q(p, ".dguide"), false);
   assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
   assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["basic", 3], ["advanced", 4]]);
-  assert.equal(q(p, ".wob-loading").getAttribute("role"), "status", "the chapter waits for the reads");
+  assert.equal(q(p, ".wob-loading").getAttribute("role"), "status");
   assert.equal(q(p, ".wob-foot").hidden, true);
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|0,3");
   await flush();
+  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, false, "side card shows on wide after fetch");
+  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, true, "badge stays hidden on wide");
   assert.equal(chapter(p), "vrm", "ready harness + set language opens Companion & Tour");
   assert.equal(item(p, "vrm").getAttribute("aria-current"), "step");
   assert.equal(item(p, "harness").getAttribute("aria-current"), null);
@@ -444,7 +443,7 @@ test("leaving Harnesses or unmounting mid sign-in clears the poll, observer, and
   q(p, ".wob-back").click();
   await flush();
   assert.deepEqual(p.clock.intervals(), [900], "back on Harnesses the pending attempt resumes polling");
-  assert.equal(p.doc.observers.length, 1);
+  assert.equal(p.doc.observers.length, 2);
   ["pagehide", "message", "storage"].forEach((ev) => assert.equal(p.win.listenerCount(ev), 1, ev));
   assert.equal(p.doc.listenerCount("visibilitychange"), 1);
   NS(p).unmount();
