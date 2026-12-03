@@ -99,6 +99,11 @@ async function captureReference(browser, mode, width, out) {
     };
     await lockQuotaPin();
     await select('heatmap');
+    assert.equal(await pinned.locator('.up-tv-c-toolbar').count(), 1);
+    assert.equal(await pinned.locator('.up-tv-control').count(), roster.length + 4);
+    assert.equal(await pinned.locator('.up-tv-c-swatch').count(), 5);
+    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead']);
+    assert.equal(await host.locator('.up-tv-c-toolbar').count(), 0);
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
     const used = heatmap.locator('[data-state="used"]').last();
@@ -128,6 +133,7 @@ async function captureReference(browser, mode, width, out) {
     await models.check();
     await assertFitsViewport(pop);
 
+    assert.equal(await page.locator('.usage-toggle').evaluate(node => !!node.closest('#shell-bottom')), true, 'geometry suite exercises the production bottom-bar anchor');
     // Frame geometry is invariant across every tab, including viewport clamps.
     for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
       await page.setViewportSize({ width, height });
@@ -140,6 +146,9 @@ async function captureReference(browser, mode, width, out) {
         if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
         reference = box;
         await assertFitsViewport(pop);
+        assert.ok(box.x >= 0 && box.x + box.width <= width);
+        const anchor = await page.locator('#shell-bottom').boundingBox();
+        assert.ok(box.y + box.height <= anchor.y + 1);
         await assertNoHorizontalOverflow(page, mode, Math.min(1080, width - 16));
         assert.equal(await pop.locator('.up-hd').evaluate(node => getComputedStyle(node).flexWrap), 'nowrap');
         const centers = await pop.locator('.up-hd').evaluate(node => [...node.children].filter(el => el.getBoundingClientRect().height).map(el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; }));

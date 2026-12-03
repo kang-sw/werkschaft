@@ -20,7 +20,7 @@ test('unified wide layout normalizes tabbed below 1240px without redraw; single 
   pop.open();
   await flush();
 
-  // Wide (>= 1240px): side-by-side columns, no group tab bar, Group 1 controls visible.
+  // Unified layout: both columns, no group tab bar, Group 1 controls visible.
   assert.equal(pop.el.attributes['data-layout'], 'wide');
   assert.equal(pop.el.querySelector('.up-gtabs'), null);
   assert.equal(pop.el.querySelector('.up-col1').hidden, false);
@@ -51,7 +51,7 @@ test('unified wide layout normalizes tabbed below 1240px without redraw; single 
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-axis-seg').hidden, true);
 
-  // CLI-only (hasGroup1 && !hasGroup2) -> single 680px layout with Group 2 setup row.
+  // CLI-only (hasGroup1 && !hasGroup2) -> single unified layout with Group 2 setup row.
   let settingsUrl = '';
   const mounted2 = env.window.WsUsage.mount(env.doc, env.top, { openSettings: u => { settingsUrl = u; } });
   env.set(richWerkPayload(now, { withOpenRouter: false, withWerkOpenAI: false }));
@@ -600,7 +600,7 @@ test('Finding #4: sub-cent spend stays visible without rounding to $0, and $0-co
   pTiny1.close();
 });
 
-test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes, and wide-mode stretch CSS', async () => {
+test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes, and bottom-split CSS', async () => {
   const now = Date.UTC(2026, 10, 29, 12, 0);
   const env = makeEnv({ now, innerWidth: 1440 });
   env.set(richWerkPayload(now, { balance: 44.0, totalCredits: 100, topups: [{ b: 28, amt: 50 }], extraModels: 5 }));

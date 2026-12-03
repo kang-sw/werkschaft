@@ -116,6 +116,11 @@ const pendingPayload = {
       </style></head><body><div class="dwrap"><div class="top"><span class="tcen"><button class="usage-toggle" type="button" aria-label="Plan usage" aria-expanded="false"></button><span class="talert" id="talert" hidden></span></span></div></div><aside class="rail" id="rail"><div id="r-rail"><div class="rfoot"></div></div></aside></body></html>`);
       await page.evaluate(({ at, payload, enTable }) => {
         Date.now = () => at;
+        window.WsTextFile = Object.fromEntries([
+          'isValidTextAttachmentName', 'textAttachmentBaseName', 'cleanTextFileName',
+          'countTextFileLines', 'decodeUtf8PrefixTrimmed', 'decodeUtf8Fatal',
+          'parseTextBlocks', 'stripTextBlocks', 'planSendTextBudget', 'skipTextFile'
+        ].map(name => [name, () => { throw new Error('Unexpected textfile call: ' + name); }]));
         window.wsI18n = { lang: 'en', t: enTable };
         window.wsT = (key, ...args) => (enTable[key] || key).replace(/\{(\d+)\}/g, (m, i) => i < args.length ? String(args[i]) : m);
         window.wsTn = key => key;

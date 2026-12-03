@@ -194,11 +194,6 @@ test('token group visibility and return to the preceding group tab across layout
     assert.equal(pop.el.getAttribute('data-layout'), quotaLayout);
     assert.equal(hidden(pop, '.up-axis-seg'), !initial);
     assert.equal(hidden(pop, '.up-token-seg'), false);
-    if (quotaLayout === 'tabbed') {
-      nodes(pop.el, '.up-gtab')[1].emit('click');
-      assert.equal(hidden(pop, '.up-axis-seg'), true);
-      assert.deepEqual(selected(pop), []);
-    }
     modeButton(pop, 'matrix').emit('click');
     assert.deepEqual(selected(pop), ['matrix']);
     assert.equal(pop.el.querySelector('.up-gtabs'), null);
@@ -206,12 +201,8 @@ test('token group visibility and return to the preceding group tab across layout
     if (entries.length) {
       modeButton(pop, 'timeline').emit('click');
       assert.equal(pop.el.getAttribute('data-layout'), quotaLayout);
-      assert.equal(hidden(pop, '.up-axis-seg'), quotaLayout === 'werk-only' || quotaLayout === 'tabbed');
-      if (quotaLayout === 'tabbed') {
-        assert.equal(hidden(pop, '.up-col2'), false);
-        assert.equal(hidden(pop, '.up-col1'), true);
-        assert.deepEqual(selected(pop), []);
-      }
+      assert.equal(hidden(pop, '.up-axis-seg'), quotaLayout === 'werk-only');
+
     }
   }
   const pop = await open(makeEnv({ now }), [], undefined);
@@ -268,6 +259,14 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
   const { el } = pop;
   modeButton(pop, 'heatmap').emit('click');
   assert.deepEqual(selected(pop), ['heatmap']);
+  const pinned = el.querySelector('.up-pinned'), host = el.querySelector('.up-token-view');
+  assert.equal(pinned.hidden, false);
+  assert.ok(pinned.querySelector('.up-tv-c-toolbar'));
+  assert.equal(nodes(pinned, '.up-tv-control').length, roster.length + 4);
+  assert.equal(nodes(pinned, '.up-tv-c-swatch').length, 5);
+  assert.deepEqual(nodes(pinned, '.up-tv-control').map(b => b.getAttribute('data-metric')).filter(Boolean), ['total', 'output', 'cacheRead']);
+  assert.equal(host.querySelector('.up-tv-c-toolbar'), null);
+  assert.ok(host.querySelector('.up-tv-c-grid'));
   const grid = el.querySelector('.up-tv-c-grid');
   const cells = nodes(grid, '.up-tv-c-cell');
   assert.equal(cells.length, 840);

@@ -156,7 +156,7 @@ function createScenarioFixture(scenario = 'multi', now = Date.UTC(2026, 10, 28, 
       harness_auth: [
         { harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: unauth },
       ],
-      conversations: conversations.map(c => ({ ...c })),
+      conversations: conversations.map(c => ({ process: true, status: 'idle', lifecycle: 'active_on', ...c })),
     };
   }
 
