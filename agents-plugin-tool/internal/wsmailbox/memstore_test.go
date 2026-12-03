@@ -723,3 +723,41 @@ func TestStoreRingIdentityNamesTheCacheRoot(t *testing.T) {
 		t.Fatalf("an unresolved store names no ring, got %q", got)
 	}
 }
+
+func TestMemStoreHistoryCapLargeBodiesAfterKill(t *testing.T) {
+	f := newMemFixture(t)
+	d := f.open()
+	bodies := make(map[string]string)
+	for i := 0; i < 101; i++ {
+		body := fmt.Sprintf("entry %d\n", i) + strings.Repeat("日本語😀</mail>\r\n", 400)
+		if err := f.paths.Store().Update("history", func(tx *Tx) error {
+			direction := HistoryRecv
+			if i%2 == 0 {
+				direction = HistorySent
+			}
+			name, err := tx.AppendHistory("history-owner", storeNow(), HistoryEntry{Direction: direction, Body: body})
+			if err == nil {
+				bodies[name[0]] = body
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() {
+		t.Helper()
+		entries, err := f.paths.Store().History("history-owner")
+		if err != nil || len(entries) != HistoryCap {
+			t.Fatalf("history: %d %v", len(entries), err)
+		}
+		for i, e := range entries {
+			if e.Body != bodies[e.Name] || !strings.HasPrefix(e.Body, fmt.Sprintf("entry %d\n", 100-i)) {
+				t.Fatalf("entry %d changed", i)
+			}
+		}
+	}
+	check()
+	f.kill(d)
+	f.open()
+	check()
+}
