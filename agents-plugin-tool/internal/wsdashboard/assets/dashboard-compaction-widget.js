@@ -88,6 +88,10 @@
         : SOFT_MAX_K;
       return { min: SOFT_MIN_K, max: maxSoft };
     }
+    if (hasSibling && siblingK >= HARD_MAX_K) {
+      var safeMin = Math.floor(siblingK) + 1;
+      return { min: safeMin, max: safeMin };
+    }
     var minHard = hasSibling
       ? Math.min(HARD_MAX_K, Math.max(HARD_MIN_K, Math.ceil(siblingK) + MIN_GAP_K))
       : HARD_MIN_K;
@@ -313,7 +317,7 @@
       var pair = activeSlots();
       var sib = kind === "soft" ? pair.hard : pair.soft;
       if (sib.parsed.tokensK != null && Number.isFinite(sib.parsed.tokensK) && sib.parsed.tokensK > 0) {
-        return Math.round(sib.parsed.tokensK);
+        return sib.parsed.tokensK;
       }
       return null;
     }

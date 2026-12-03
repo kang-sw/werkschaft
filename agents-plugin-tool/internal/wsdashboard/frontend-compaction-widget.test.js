@@ -365,7 +365,9 @@ test("WsCompactionWidget pure helpers parse, compute effectiveTokens, format, an
   assert.equal(WsCompactionWidget.clampRoleK("hard", 50, 180), 190);
   assert.equal(WsCompactionWidget.clampRoleK("hard", 60, null), 80);
   assert.equal(WsCompactionWidget.clampRoleK("hard", 1200, 180), 950);
-  assert.equal(WsCompactionWidget.clampRoleK("hard", 900, 960), 950);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 900, 950), 951);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 900, 960), 961);
+  assert.equal(WsCompactionWidget.clampRoleK("hard", 1200, 960), 961);
 });
 
 test("WsCompactionWidget DOM saves only the edited key, preserves untouched legacy custom-% sibling, and updates live 200K/1M preview", async () => {
@@ -508,4 +510,47 @@ test("WsCompactionWidget settings mode renders provenance, lock/draft states, wa
   const statusPill = widget.querySelector(".cmp-status-pill");
   assert.equal(statusPill.hidden, false);
   assert.equal(statusPill.classList.contains("is-err"), true);
+});
+
+test("WsCompactionWidget preserves strict soft < hard and untouched legacy sibling when legacy soft >= 950k", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  const saved = [];
+
+  const widget = WsCompactionWidget.render({
+    mode: "hub",
+    initialRole: "lead",
+    values: {
+      lead_advisory: { raw: "960k", defaultRaw: "70%|180k", editable: true },
+      lead_hard: { raw: "80%|980k", defaultRaw: "80%|250k", editable: true },
+      worker_advisory: { raw: "65%|950k", defaultRaw: "70%|200k", editable: true },
+      worker_hard: { raw: "80%|970k", defaultRaw: "80%|500k", editable: true }
+    },
+    onSaveKey: async (key, formatted) => {
+      saved.push({ key, formatted });
+    }
+  });
+
+  // Lead: legacy token-only soft 960k stays untouched while editing hard to 900 clamps strictly above 960 -> 961k
+  const leadSoftField = widget.querySelector('[data-config-key="compaction.lead_advisory"]');
+  const leadHardField = widget.querySelector('[data-config-key="compaction.lead_hard"]');
+  const leadHardInput = leadHardField.querySelector('[data-cmp-input="hard"]');
+  leadHardInput.value = "900";
+  leadHardInput.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(leadHardInput.value, "961");
+  assert.deepEqual(saved, [{ key: "compaction.lead_hard", formatted: "80%|961k" }]);
+  assert.equal(leadSoftField.querySelector("[data-cmp-legacy]").hidden, false);
+  assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "960k · 80%|961k");
+
+  // Worker: legacy custom-% soft 65%|950k stays untouched while editing hard to 900 clamps strictly above 950 -> 951k
+  widget.setRole("worker");
+  const workerHardField = widget.querySelector('[data-config-key="compaction.worker_hard"]');
+  const workerHardInput = workerHardField.querySelector('[data-cmp-input="hard"]');
+  workerHardInput.value = "900";
+  workerHardInput.dispatchEvent("blur");
+  assert.equal(workerHardInput.value, "951");
+  assert.deepEqual(saved, [
+    { key: "compaction.lead_hard", formatted: "80%|961k" },
+    { key: "compaction.worker_hard", formatted: "80%|951k" }
+  ]);
+  assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "65%|950k · 80%|951k");
 });
