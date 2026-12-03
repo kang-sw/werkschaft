@@ -6,7 +6,7 @@
 const attached = new WeakSet();
 
 function isShortcut(input, platform = process.platform) {
-  if (!input || input.type !== 'keyDown' || input.isAutoRepeat === true) return false;
+  if (!input || input.type !== 'keyDown') return false;
   const key = String(input.key || '').toUpperCase();
   if (key === 'F12') {
     return !input.control && !input.shift && !input.alt && !input.meta;
@@ -34,7 +34,12 @@ function toggle(contents, event) {
 function attach(contents, { platform = process.platform, toggleContents = contents } = {}) {
   if (!contents || typeof contents.on !== 'function' || attached.has(contents)) return false;
   contents.on('before-input-event', (event, input) => {
-    if (isShortcut(input, platform)) toggle(toggleContents, event);
+    if (!isShortcut(input, platform)) return;
+    if (input.isAutoRepeat === true) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      return;
+    }
+    toggle(toggleContents, event);
   });
   attached.add(contents);
   return true;

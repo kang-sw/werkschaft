@@ -53,7 +53,7 @@ test('main.cjs passes the unconditional DevTools policy to windows and menus', (
   assert.ok(source.indexOf('devTools = policy.devToolsAllowed') < source.indexOf('trayMenu.installMenus('));
 });
 
-test('DevTools shortcuts open detached, toggle closed, and ignore auto-repeat', () => {
+test('DevTools shortcuts open detached, toggle closed, and consume auto-repeat', () => {
   const { EventEmitter } = require('node:events');
   const contents = new EventEmitter();
   let opened = 0;
@@ -66,21 +66,44 @@ test('DevTools shortcuts open detached, toggle closed, and ignore auto-repeat', 
   devToolsShortcut.attach(contents, { platform: 'win32' });
 
   let prevented = 0;
-  const event = { preventDefault: () => { prevented++; } };
-  contents.emit('before-input-event', event, { type: 'keyDown', key: 'F12', isAutoRepeat: true });
-  assert.deepEqual({ opened, closed, prevented }, { opened: 0, closed: 0, prevented: 0 });
-  contents.emit('before-input-event', event, { type: 'keyDown', key: 'f12' });
+  let menuFallbacks = 0;
+  const menuFallback = () => {
+    menuFallbacks++;
+    if (openedState) {
+      closed++;
+      openedState = false;
+    } else {
+      opened++;
+      openedState = true;
+    }
+  };
+  const dispatch = input => {
+    let wasPrevented = false;
+    contents.emit('before-input-event', {
+      preventDefault: () => { prevented++; wasPrevented = true; },
+    }, input);
+    if (!wasPrevented) menuFallback();
+    return wasPrevented;
+  };
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'F12' }), true);
   assert.deepEqual(openOptions, { mode: 'detach' });
-  assert.deepEqual({ opened, closed, prevented }, { opened: 1, closed: 0, prevented: 1 });
-  contents.emit('before-input-event', event, { type: 'keyDown', key: 'i', control: true, shift: true });
-  assert.deepEqual({ opened, closed, prevented }, { opened: 1, closed: 1, prevented: 2 });
-  contents.emit('before-input-event', event, { type: 'keyDown', key: 'I', control: true, shift: true });
+  assert.equal(dispatch({ type: 'keyDown', key: 'F12', isAutoRepeat: true }), true);
+  assert.equal(dispatch({ type: 'keyDown', key: 'f12', isAutoRepeat: true }), true);
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 1, closed: 0, prevented: 3, menuFallbacks: 0 });
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'i', control: true, shift: true }), true);
+  assert.equal(dispatch({ type: 'keyDown', key: 'I', control: true, shift: true, isAutoRepeat: true }), true);
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 1, closed: 1, prevented: 5, menuFallbacks: 0 });
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'I', control: true, shift: true }), true);
   assert.deepEqual(openOptions, { mode: 'detach' });
-  assert.deepEqual({ opened, closed, prevented }, { opened: 2, closed: 1, prevented: 3 });
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 2, closed: 1, prevented: 6, menuFallbacks: 0 });
 });
 
 test('DevTools shortcut matching supports macOS and rejects modifier collisions', () => {
   assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', meta: true, alt: true }, 'darwin'), true);
+  assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', meta: true, alt: true, isAutoRepeat: true }, 'darwin'), true);
   assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', control: true, shift: true }, 'darwin'), false);
   assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'F12', shift: true }, 'win32'), false);
 });
