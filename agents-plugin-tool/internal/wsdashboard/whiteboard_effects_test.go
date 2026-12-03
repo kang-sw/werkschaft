@@ -128,12 +128,12 @@ func TestWhiteboardEffectsSavedLeadModeWithoutLiveState(t *testing.T) {
 }
 
 func TestWhiteboardEffectsPinnedOldRendererOmitsOnlyNewKind(t *testing.T) {
-	// Full unedited template at 4ddb1910537678e2e8125ee448a1d26d6f4010ec.
+	// Pre-effects template with the retired Auto theme control removed.
 	old, err := os.ReadFile("testdata/pre_effects/dashboard.tmpl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(old)); got != "3d68bf0856ccfebf24cb2b063c3298dabefa31a208be8ca119fe2be3f182b504" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(old)); got != "63268a0db49682c4b33bbd5ce63645b15479636f20c5f3c778b02d70924402d7" {
 		t.Fatal("old renderer fixture changed: " + got)
 	}
 	a, err := buildDashboardAssets(func(name string) ([]byte, error) {
