@@ -5,10 +5,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-well, var(--wb-bg)));
 }
-.up-pinned, .up-scroll[data-token-view="matrix"], .up-scroll[data-token-view="telemetry"] { overflow-y: hidden; }
-.up-pinned[data-token-view="matrix"] { gap: 7px; }
-.up-pinned[data-token-view="telemetry"] { gap: 6px; padding: 9px 14px 8px; }
-.up-token-view {
+.up-pinned, .up-token-view {
   --tm-cr: var(--m1);
   --tm-cw: var(--m3);
   --tm-in: var(--m2);
