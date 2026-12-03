@@ -195,6 +195,8 @@ func (r *Runner) recordOf(id string) (Record, bool) {
 	if open {
 		return c.record(), true
 	}
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	return rec, closed
 }
 

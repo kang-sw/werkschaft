@@ -232,6 +232,9 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.companionPostureRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.extChatAccessRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.convAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -265,6 +268,9 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		}()
 	}
 
+	if isExtChatTool(params.Name) {
+		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
+	}
 	switch params.Name {
 	case "call":
 		var names []string

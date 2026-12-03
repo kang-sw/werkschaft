@@ -75,6 +75,7 @@ type LeadOptions struct {
 	AccountSlotID string
 	// ConvHistoryAccess opts the new lead into conv.* MCP tools. Additive T0.
 	ConvHistoryAccess bool
+	ExtChatAccess     []string
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
 	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
 	// defaults to true for non-companion hosted leads; explicit false turns it
@@ -150,6 +151,14 @@ func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, erro
 // create opens a conversation; lead is a lead's spawn choices, spawn a
 // spawned conversation's (Runner.Spawn), at most one of them set.
 func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpec) (State, error) {
+	var extChatAccess []string
+	if lead != nil {
+		var err error
+		extChatAccess, err = normalizeExtChatAccess(lead.ExtChatAccess)
+		if err != nil {
+			return State{}, err
+		}
+	}
 	root = strings.TrimSpace(root)
 	if !filepath.IsAbs(root) {
 		return State{}, badRequest("root must be an absolute path; got %q", root)
@@ -349,6 +358,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if lead != nil {
 		rec.Lead = true
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
+		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {

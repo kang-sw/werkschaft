@@ -35,7 +35,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -134,7 +134,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 // whiteboard/tracker mutations, tickets.index_init, or future unlisted
 // mutating tools) requires 1-click user approval.
 func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
-	if isDelegationReportTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isAgentTool(name) || strings.HasPrefix(name, "mailbox.") {
+	if isExtChatTool(name) || isDelegationReportTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isAgentTool(name) || strings.HasPrefix(name, "mailbox.") {
 		return true
 	}
 	if strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name) {
@@ -363,6 +363,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// to companion-work, and (guide tools only) to companion-body.
 			continue
 		}
+		if isExtChatTool(name) && !s.extChatToolsListed() {
+			continue
+		}
 		if isConvTool(name) && !s.convToolListedFor(name) {
 			// Advertised to a hosted lead whose start-time snapshot enabled
 			// conv_history_access (the original five), and to companion-work
@@ -425,6 +428,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 			continue
 		}
 		if s.companionPostureRefusal(name, key, entry, found) != "" {
+			continue
+		}
+		if s.extChatAccessRefusal(name) != "" {
 			continue
 		}
 		if s.convAccessRefusal(name) != "" {

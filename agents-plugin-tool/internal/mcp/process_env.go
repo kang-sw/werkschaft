@@ -9,16 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
@@ -35,6 +38,16 @@ import (
 // process-global read (os.Getenv, os.Getpid, the debug ring) goes through
 // the accessors here, so two connections hosted by one daemon never see each
 // other's environment and never fall back to the daemon's own.
+
+// ExtChatHost bridges trusted session policy and the shared chat service.
+type ExtChatHost interface {
+	ExtChatService() *wschat.Service
+	ExtChatAccess(replyID string) []string
+	ExtChatSessionLabel(replyID string) string
+	ExtChatPlugins(allowlist []string) []wsdashboard.ExtChatPluginInfo
+}
+
+var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
@@ -100,6 +113,8 @@ type ServerOptions struct {
 	// lead's conv_history_access flag (wsdashboard.ProxyHello.ConvHistoryAccess),
 	// gating whether conv.* tools appear in tools/list and agy DirectTools.
 	ConvHistoryAccess bool
+	ExtChat           ExtChatHost
+	ExtChatAccess     []string // trusted token-resolved process-start discovery snapshot
 	// EphemeralPool is the dashboard daemon's shared lightweight ephemeral
 	// harness pool used by opt-in dynamic tier routing on agent.spawn. Nil
 	// leaves dynamic tier routing inert (static fallback).
@@ -304,6 +319,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		}
 	}
 	s.ephemeralPool = opts.EphemeralPool
+	s.extChat = opts.ExtChat
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
@@ -311,6 +327,18 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.execCutover = opts.ExecCutover
 		s.dashboardControlEffective = opts.DashboardControlAccess
 		s.convHistoryListed = opts.ConvHistoryAccess
+		s.extChatListed = slices.Clone(opts.ExtChatAccess)
+		slices.Sort(s.extChatListed)
+		s.extChatListed = slices.Compact(s.extChatListed)
+		for _, plugin := range s.extChatListed {
+			if wsext.ValidatePluginID(plugin) != nil {
+				s.extChatListed = nil
+				break
+			}
+		}
+		if len(s.extChatListed) == 0 {
+			s.extChatListed = nil
+		}
 		s.recordExecLaunch = opts.RecordExecLaunch
 		if opts.FileWrites != nil {
 			binding := *opts.FileWrites

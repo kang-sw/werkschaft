@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -85,6 +88,8 @@ type Record struct {
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
+	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
+	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session
 	// ("companion-body" or "companion-work"). Companion sessions stay unlisted
 	// from the session rail, roster, idle-lead sleep list, and mail
@@ -270,11 +275,13 @@ type Record struct {
 	// loaded, whatever is selected now); MCPHolder the holder the token was
 	// drawn for, so a token a later start (by a daemon that keeps the
 	// members without knowing them) left behind is told from a live one.
-	MCPToken             string            `json:"mcp_token_secret,omitempty"`
-	MCPURL               string            `json:"mcp_url,omitempty"`
-	MCPEnv               map[string]string `json:"mcp_env,omitempty"`
-	MCPHolder            string            `json:"mcp_holder_id,omitempty"`
-	MCPConvHistoryAccess bool              `json:"mcp_conv_history_access,omitempty"`
+	MCPToken  string            `json:"mcp_token_secret,omitempty"`
+	MCPURL    string            `json:"mcp_url,omitempty"`
+	MCPEnv    map[string]string `json:"mcp_env,omitempty"`
+	MCPHolder string            `json:"mcp_holder_id,omitempty"`
+	// MCPExtChatAccess retains the process-start discovery snapshot on rejoin (T0).
+	MCPExtChatAccess     []string `json:"mcp_ext_chat_access,omitempty"`
+	MCPConvHistoryAccess bool     `json:"mcp_conv_history_access,omitempty"`
 	// MCPDashboardControl snapshots DashboardControlAccess at the launch that
 	// drew MCPToken so a daemon restart rejoining the running process keeps
 	// the exact attach-time effective state. Cleared by forgetMCP. Additive (T0).
@@ -933,4 +940,19 @@ func (rec Record) heldWorker() bool {
 
 func (rec Record) handedOff() bool {
 	return rec.HandedOffAt != "" && !rec.heldWorker()
+}
+
+// normalizeExtChatAccess owns its result; empty grants have one omitted wire shape.
+func normalizeExtChatAccess(ids []string) ([]string, error) {
+	for _, id := range ids {
+		if err := wsext.ValidatePluginID(id); err != nil {
+			return nil, &requestError{status: http.StatusBadRequest, msg: "invalid ext_chat_access plugin ID"}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := slices.Clone(ids)
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }

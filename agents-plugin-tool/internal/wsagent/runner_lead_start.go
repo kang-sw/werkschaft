@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -293,6 +294,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if spec.MCPSession != nil {
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
 	}
+	extChatEffective := leadExtChatAccess(rec, attach, durable)
+	c.setStatus(func() { c.extChatAccessEffective = slices.Clone(extChatEffective) })
+	c.r.markMCPExtChatAccess(rec.ReplyID, extChatEffective)
 	var convHistoryEffective bool
 	if attach {
 		spec.ExecCutover = c.rejoinExecCutover(rec)
@@ -404,6 +408,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
+			rec.MCPExtChatAccess = slices.Clone(extChatEffective)
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
 			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}
@@ -448,4 +453,19 @@ func (c *conv) ensureLeadKey(rec Record) error {
 		}
 	}
 	return c.r.opts.LeadKeys.EnsureLead(rec.Root, rec.WSKey)
+}
+
+// leadExtChatAccess restores discovery only for the process that owns the
+// persisted token; durable processes mint a new token from desired policy.
+func leadExtChatAccess(rec Record, attach, durable bool) []string {
+	if !rec.Lead || rec.Parent != nil {
+		return nil
+	}
+	if !attach || durable {
+		return slices.Clone(rec.ExtChatAccess)
+	}
+	if rec.MCPToken != "" && rec.MCPHolder == rec.HolderID {
+		return slices.Clone(rec.MCPExtChatAccess)
+	}
+	return nil
 }

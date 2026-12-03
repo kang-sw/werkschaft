@@ -962,3 +962,24 @@ func (c *conv) harnessReported(report HarnessReport, quiet bool) {
 	}
 	c.changed(quiet)
 }
+
+// setExtChatAccess changes desired access without restarting the process.
+// The loop serializes settings; avoid update entirely for an unchanged grant.
+func (c *conv) setExtChatAccess(plugins []string) error {
+	plugins, err := normalizeExtChatAccess(plugins)
+	if err != nil {
+		return err
+	}
+	rec := c.record()
+	if !rec.Lead || rec.Parent != nil {
+		return &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return nil
+	}
+	if err := c.update(func(rec *Record) { rec.ExtChatAccess = slices.Clone(plugins) }); err != nil {
+		return err
+	}
+	c.r.notify(rec.ReplyID, rec.Root)
+	return nil
+}

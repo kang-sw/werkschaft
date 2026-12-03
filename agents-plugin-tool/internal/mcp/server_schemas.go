@@ -365,6 +365,7 @@ func tools() []map[string]any {
 	toolList = append(toolList, delegationTools()...)
 	toolList = append(toolList, daemonControlTools()...)
 	toolList = append(toolList, convTools()...)
+	toolList = append(toolList, extChatTools()...)
 	return withSessionKeyToolSchemas(append(toolList, agentToolDefinitions()...))
 }
 

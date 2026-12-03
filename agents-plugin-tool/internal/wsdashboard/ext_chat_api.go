@@ -161,6 +161,31 @@ func (d *Daemon) extChatRoute(mux *http.ServeMux, path string, methods map[strin
 	})
 }
 func (d *Daemon) registerExtChatAPI(mux *http.ServeMux) {
+	// The plugin picker reads RAM even while the chat cache is unavailable.
+	mux.HandleFunc("/api/ext/chat/plugins", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !localViewer(r) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		plugins := []map[string]string{}
+		if d.extChat != nil {
+			d.extChatNamesMu.RLock()
+			ids := make([]string, 0, len(d.extChatNames))
+			for id := range d.extChatNames {
+				ids = append(ids, id)
+			}
+			d.extChatNamesMu.RUnlock()
+			for _, plugin := range d.ExtChatPlugins(ids) {
+				plugins = append(plugins, map[string]string{"plugin_id": plugin.PluginID, "display_name": plugin.DisplayName, "status": plugin.Status})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"plugins": plugins})
+	})
 	p := "/api/ext/chat"
 	d.extChatRoute(mux, p+"/drawers", map[string]http.HandlerFunc{"GET": d.handleExtChatDrawers, "POST": d.handleExtChatDrawers})
 	d.extChatRoute(mux, p+"/drawers/{drawer_id}", map[string]http.HandlerFunc{"PATCH": d.handleExtChatDrawer, "DELETE": d.handleExtChatDrawer})

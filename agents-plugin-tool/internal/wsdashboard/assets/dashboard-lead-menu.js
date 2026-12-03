@@ -197,6 +197,30 @@
     convRestart.appendChild(mk("span", "lmenu-pend-msg", wsT("js.lead.conv_history.restart_needed")));
     var convStopNow = convRestart.appendChild(rpBtn("lmenu-pend-stop", wsT("js.lead.conv_history.stop_now")));
     convStopNow.setAttribute("data-conv-stop-now", "1");
+    var extChatSec = tcard.appendChild(mk("div", "spextchat lmenu-tog-blk"));
+    extChatSec.setAttribute("data-ext-chat-access-section", "1");
+    extChatSec.hidden = true;
+    var extChatRow = extChatSec.appendChild(mk("div", "lmenu-tog-row"));
+    var extChatL = extChatRow.appendChild(mk("div", "lmenu-tog-left"));
+    extChatL.appendChild(mk("span", "lmenu-tog-title", wsT("js.lead.ext_chat")));
+    extChatL.appendChild(tip(wsT("js.lead.ext_chat.hint")));
+    var extChatSummary = extChatRow.appendChild(mk("span", "lmenu-extchat-summary", wsT("js.dc.off")));
+    var extChatEmpty = extChatSec.appendChild(mk("p", "lmenu-extchat-empty", wsT("js.lead.ext_chat.empty")));
+    extChatEmpty.hidden = true;
+    var extChatList = extChatSec.appendChild(mk("div", "lmenu-extchat-list"));
+    extChatList.setAttribute("role", "group");
+    extChatList.setAttribute("aria-label", wsT("js.lead.ext_chat"));
+    extChatList.hidden = true;
+    var extChatEff = extChatSec.appendChild(mk("p", "lmenu-extchat-eff"));
+    extChatEff.setAttribute("data-ext-chat-effective", "1");
+    extChatEff.hidden = true;
+    var extChatRestart = extChatSec.appendChild(mk("div", "lmenu-pend"));
+    extChatRestart.setAttribute("data-ext-chat-restart-banner", "1");
+    extChatRestart.setAttribute("role", "status");
+    extChatRestart.hidden = true;
+    extChatRestart.appendChild(mk("span", "lmenu-pend-msg", wsT("js.lead.ext_chat.restart_needed")));
+    var extChatStopNow = extChatRestart.appendChild(rpBtn("lmenu-pend-stop", wsT("js.lead.ext_chat.stop_now")));
+    extChatStopNow.setAttribute("data-ext-chat-stop-now", "1");
     var life = P.life = mk("div", "lmenu-life");
     life.appendChild(mk("div", "lmenu-sec-lbl", wsT("js.lmenu.control")));
     var acts = life.appendChild(mk("div", "spacts"));
@@ -425,6 +449,164 @@
           var safe = canClickStop(state());
           act("stop", safe ? { safe_only: true } : {});
         }), { sync: function () {}, cancel: function () {} });
+    var extChatPlugins = [];
+    var extChatFetchGen = -1;
+    var extChatListSig = "";
+    var extChatRows = [];
+    function normalizeExtChatList(raw) {
+      if (!Array.isArray(raw)) return [];
+      var seen = Object.create(null), out = [];
+      for (var i = 0; i < raw.length; i++) {
+        var id = raw[i] == null ? "" : String(raw[i]).trim();
+        if (!id || seen[id]) continue;
+        seen[id] = true;
+        out.push(id);
+      }
+      out.sort();
+      return out;
+    }
+    function fetchExtChatPlugins(gen) {
+      if (typeof fetch !== "function") return;
+      Promise.resolve(fetch("/api/ext/chat/plugins", { credentials: "same-origin", cache: "no-store" }))
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (gen !== P.gen) return;
+          extChatPlugins = d && Array.isArray(d.plugins) ? d.plugins : [];
+          if (P.live(gen)) {
+            P.draw();
+            if (typeof railPopPlace === "function") railPopPlace();
+          }
+        }, function () {});
+    }
+    var extChatStopHold = window.WsHoldConfirm
+      ? window.WsHoldConfirm.attach(extChatStopNow, {
+          mode: "bar",
+          shouldHold: function () { return !canClickStop(state()); },
+          canStart: function () { return canActOn(extChatStopNow, function (st) { return !!st.process; }); },
+          onCancel: function () { if (typeof railRelease === "function") railRelease(); },
+          onConfirm: function (el, held) {
+            if (!canActOn(extChatStopNow, function (st) { return !!st.process; })) return;
+            if (held) railPopClose(false);
+            act("stop", held ? {} : { safe_only: true });
+            if (typeof railRelease === "function") railRelease();
+          }
+        })
+      : (extChatStopNow.addEventListener("click", function () {
+          if (!canActOn(extChatStopNow, function (st) { return !!st.process; })) return;
+          var safe = canClickStop(state());
+          act("stop", safe ? { safe_only: true } : {});
+        }), { sync: function () {}, cancel: function () {} });
+    function drawExtChat(st, safeStop) {
+      if (extChatFetchGen !== P.gen) {
+        extChatFetchGen = P.gen;
+        fetchExtChatPlugins(P.gen);
+      }
+      var cur = normalizeExtChatList(st.ext_chat_access);
+      var eff = st.process ? normalizeExtChatList(st.ext_chat_access_effective) : cur;
+      var curSet = new Set(cur);
+      var effSet = new Set(eff);
+      setText(extChatSummary, cur.length ? wsTn("js.lead.ext_chat.enabled_count", cur.length) : wsT("js.dc.off"));
+      extChatSummary.classList.toggle("is-on", cur.length > 0);
+      var byId = Object.create(null);
+      for (var i = 0; i < extChatPlugins.length; i++) {
+        var p = extChatPlugins[i];
+        var pid = p && typeof p.plugin_id === "string" ? p.plugin_id.trim() : "";
+        if (!pid) continue;
+        byId[pid] = {
+          plugin_id: pid,
+          display_name: p.display_name ? String(p.display_name) : pid,
+          status: p.status ? String(p.status) : "",
+          installed: true
+        };
+      }
+      for (var j = 0; j < cur.length; j++) {
+        if (!byId[cur[j]]) byId[cur[j]] = { plugin_id: cur[j], display_name: cur[j], status: "", installed: false };
+      }
+      for (var k = 0; k < eff.length; k++) {
+        if (!byId[eff[k]]) byId[eff[k]] = { plugin_id: eff[k], display_name: eff[k], status: "", installed: false };
+      }
+      var items = Object.keys(byId).map(function (id) { return byId[id]; });
+      items.sort(function (a, b) {
+        var an = a.display_name.toLowerCase(), bn = b.display_name.toLowerCase();
+        if (an !== bn) return an < bn ? -1 : 1;
+        return a.plugin_id < b.plugin_id ? -1 : a.plugin_id > b.plugin_id ? 1 : 0;
+      });
+      extChatEmpty.hidden = items.length > 0;
+      extChatList.hidden = items.length === 0;
+      if (items.length > 0) {
+        var itemsSig = items.map(function (x) {
+          return x.plugin_id + "\0" + x.display_name + "\0" + (x.installed ? "1" : "0") + "\0" + x.status;
+        }).join("\n");
+        if (extChatListSig !== itemsSig) {
+          extChatList.textContent = "";
+          extChatRows = [];
+          for (var idx = 0; idx < items.length; idx++) {
+            (function (item) {
+              var btn = extChatList.appendChild(rpBtn("lmenu-extchat-item"));
+              btn.setAttribute("role", "switch");
+              btn.setAttribute("data-ext-chat-plugin", item.plugin_id);
+              btn.setAttribute("aria-checked", "false");
+              var main = btn.appendChild(mk("span", "lmenu-extchat-main"));
+              main.appendChild(mk("span", "lmenu-extchat-name", item.display_name));
+              var meta = main.appendChild(mk("span", "lmenu-extchat-meta"));
+              meta.hidden = true;
+              var sw = btn.appendChild(mk("span", "lmenu-extchat-sw"));
+              sw.setAttribute("aria-hidden", "true");
+              btn.addEventListener("click", function () {
+                var curSt = state();
+                if (P.busy || !curSt || !curSt.lead || curSt.is_child) return;
+                var latest = normalizeExtChatList(curSt.ext_chat_access);
+                var nextSet = new Set(latest);
+                if (nextSet.has(item.plugin_id)) nextSet.delete(item.plugin_id);
+                else nextSet.add(item.plugin_id);
+                act("settings", { ext_chat_access: Array.from(nextSet).sort() });
+              });
+              extChatRows.push({ item: item, btn: btn, meta: meta });
+            })(items[idx]);
+          }
+          extChatListSig = itemsSig;
+        }
+        for (var r = 0; r < extChatRows.length; r++) {
+          var row = extChatRows[r], rowId = row.item.plugin_id;
+          var on = curSet.has(rowId), effOn = effSet.has(rowId);
+          row.btn.setAttribute("aria-checked", String(on));
+          row.btn.disabled = P.busy;
+          var parts = [];
+          if (!row.item.installed) parts.push(wsT("js.lead.ext_chat.status.unavailable"));
+          else if (row.item.status && row.item.status !== "ready") {
+            parts.push(row.item.status === "stopped" ? wsT("js.lead.ext_chat.status.stopped") : row.item.status);
+          }
+          if (st.process && on !== effOn) {
+            parts.push(wsT(on ? "js.lead.ext_chat.item.pending" : "js.lead.ext_chat.item.revoked"));
+          }
+          var metaTxt = parts.join(" · ");
+          setText(row.meta, metaTxt);
+          row.meta.hidden = !metaTxt;
+          row.meta.classList.toggle("is-warn", !!(st.process && on !== effOn) || !row.item.installed);
+        }
+      } else {
+        extChatListSig = "";
+        extChatRows = [];
+        if (extChatList.children.length) extChatList.textContent = "";
+      }
+      var extDiffers = !!st.process && cur.join("\0") !== eff.join("\0");
+      extChatEff.hidden = !extDiffers;
+      if (extDiffers) {
+        var effNames = eff.map(function (id) { return byId[id] ? byId[id].display_name : id; }).join(", ");
+        setText(extChatEff, wsT("js.lead.ext_chat.effective", eff.length ? effNames : wsT("js.dc.off")));
+      }
+      var needExtRestart = !!st.process && ((cur.length > 0) !== (eff.length > 0));
+      extChatRestart.hidden = !needExtRestart;
+      extChatStopNow.disabled = P.busy || !st.process;
+      var extStopSig = (needExtRestart ? "1" : "0") + ":" + (safeStop ? "1" : "0");
+      if (extChatStopNow.getAttribute("data-stop-sig") !== extStopSig) {
+        extChatStopNow.setAttribute("data-stop-sig", extStopSig);
+        extChatStopNow.setAttribute("data-safe", safeStop ? "1" : "0");
+        extChatStopNow.title = safeStop ? wsT("js.lead.ext_chat.stop_now") : holdHintNote(wsT("js.lead.ext_chat.stop_now"));
+        extChatStopHold.sync();
+      }
+      if (extChatStopNow.disabled || extChatRestart.hidden) extChatStopHold.cancel();
+    }
     restart.b.addEventListener("click", function () {
       var n = bgTasks();
       confirmAction("restart", restart.b, n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n);
@@ -466,7 +648,8 @@
       var isLead = !!st.lead && !st.is_child;
       roNote.hidden = !st.is_child;
       convSec.hidden = !isLead;
-      tcard.hidden = dcsec.hidden && convSec.hidden;
+      extChatSec.hidden = !isLead;
+      tcard.hidden = dcsec.hidden && convSec.hidden && extChatSec.hidden;
       if (isLead) {
         var convCur = !!st.conv_history_access;
         var convEff = typeof st.conv_history_access_effective === "boolean" ? st.conv_history_access_effective : convCur;
@@ -484,9 +667,13 @@
           convStopHold.sync();
         }
         if (convStopNow.disabled || convRestart.hidden) convStopHold.cancel();
+        drawExtChat(st, safeStop);
       } else {
         convRestart.hidden = true;
         convStopHold.cancel();
+        extChatEff.hidden = true;
+        extChatRestart.hidden = true;
+        extChatStopHold.cancel();
       }
       if (hero) hero.draw();
       stop.b.disabled = P.busy || !st.process;
@@ -528,6 +715,11 @@
       failed = "";
       advOpen = false;
       pddClose(false);
+      extChatPlugins = [];
+      extChatFetchGen = -1;
+      extChatListSig = "";
+      extChatRows = [];
+      if (extChatList.children.length) extChatList.textContent = "";
       if (inRow) {
         P.rid = id;
         P.st = null;
@@ -611,6 +803,8 @@
       stopHold.cancel();
       archiveHold.cancel();
       closeHold.cancel();
+      convStopHold.cancel();
+      extChatStopHold.cancel();
       permFullDrop();
       pddClose(false);
       if (typeof lmenuTipHide === "function") lmenuTipHide();

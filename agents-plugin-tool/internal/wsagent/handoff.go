@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -336,6 +337,7 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 		unlock()
 		return State{}, conflict("the session is open")
 	}
+	rec.ExtChatAccess = slices.Clone(r.closed[id].ExtChatAccess)
 	delete(r.closed, id)
 	r.mu.Unlock()
 	closedRec := rec

@@ -2,6 +2,8 @@
 package wsagent
 
 import (
+	"slices"
+
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -95,7 +97,9 @@ type State struct {
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
 	// the running process attached its MCP token (matches ConvHistoryAccess
 	// when no process is running).
-	ConvHistoryAccessEffective bool `json:"conv_history_access_effective,omitempty"`
+	ConvHistoryAccessEffective bool     `json:"conv_history_access_effective,omitempty"`
+	ExtChatAccess              []string `json:"ext_chat_access,omitempty"`
+	ExtChatAccessEffective     []string `json:"ext_chat_access_effective,omitempty"`
 	// IsChild marks a spawned worker or card-bound subordinate session whose
 	// model and effort are fixed at spawn (read-only on HTTP settings writes).
 	IsChild bool `json:"is_child,omitempty"`
@@ -174,6 +178,8 @@ type State struct {
 func (r *Runner) memoryClosedState(rec Record) State {
 	if st, ok := r.closedRows[rec.ReplyID]; ok {
 		st.IsChild = r.isChildRecord(rec)
+		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
+		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
 		return st
 	}
 	return r.closedRecordState(rec)
@@ -237,6 +243,10 @@ func closedState(rec Record) State {
 		st.DashboardControlAccessEffective = rec.DashboardControlAccess
 	}
 	st.PluginWarning = rec.PluginWarning
+	if rec.Lead && rec.Parent == nil {
+		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+		st.ExtChatAccessEffective = slices.Clone(rec.ExtChatAccess)
+	}
 	if rec.Parent != nil {
 		parent := *rec.Parent
 		st.Parent = &parent

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -252,6 +253,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			opts.Companion = d
 			opts.DaemonControl = d
 			opts.Conv = d
+			opts.ExtChat = d
 		}
 		if h.agents != nil {
 			if source, ok := h.agents.(mcp.AgentBackendRegistry); ok {
@@ -285,6 +287,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts.ExecCutover = hello.ExecCutover
 		opts.DashboardControlAccess = hello.DashboardControlAccess
 		opts.ConvHistoryAccess = hello.ConvHistoryAccess
+		opts.ExtChatAccess = slices.Clone(hello.ExtChatAccess)
 		opts.FileWrites = hello.FileWrites
 		opts.RecordExecLaunch = hello.RecordExecLaunch
 		server := mcp.NewServerWithOptions(opts)

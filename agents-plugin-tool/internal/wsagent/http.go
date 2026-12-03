@@ -129,10 +129,12 @@ type settingsRequest struct {
 	Model  *string `json:"model"`
 	Effort *string `json:"effort"`
 	// PermissionMode is a claude lead session's only.
-	PermissionMode         *string `json:"permission_mode"`
+	PermissionMode *string `json:"permission_mode"`
+	// ExtChatAccess is the desired external-chat plugin allowlist; nil leaves it unchanged.
+	ExtChatAccess *[]string `json:"ext_chat_access"`
 	// ConvHistoryAccess toggles opt-in conv.* MCP access on a lead session.
-	ConvHistoryAccess      *bool   `json:"conv_history_access"`
-	DashboardControlAccess *bool   `json:"dashboard_control_access"`
+	ConvHistoryAccess      *bool `json:"conv_history_access"`
+	DashboardControlAccess *bool `json:"dashboard_control_access"`
 }
 
 type dashboardControlRequest struct {
@@ -141,16 +143,17 @@ type dashboardControlRequest struct {
 
 type leadRequest struct {
 	permissionRequest
-	Root                   string `json:"root"`
-	Harness                string `json:"harness"`
-	Provider               string `json:"provider,omitempty"`
-	Model                  string `json:"model"`
-	Effort                 string `json:"effort"`
-	PermissionMode         string `json:"permission_mode"`
-	PluginIsolation        string `json:"plugin_isolation"`
-	ConvHistoryAccess      bool   `json:"conv_history_access"`
-	DashboardControlAccess bool   `json:"dashboard_control_access"`
-	WhiteboardFirst        *bool  `json:"whiteboard_first,omitempty"`
+	Root                   string   `json:"root"`
+	Harness                string   `json:"harness"`
+	Provider               string   `json:"provider,omitempty"`
+	Model                  string   `json:"model"`
+	Effort                 string   `json:"effort"`
+	PermissionMode         string   `json:"permission_mode"`
+	PluginIsolation        string   `json:"plugin_isolation"`
+	ExtChatAccess          []string `json:"ext_chat_access"`
+	ConvHistoryAccess      bool     `json:"conv_history_access"`
+	DashboardControlAccess bool     `json:"dashboard_control_access"`
+	WhiteboardFirst        *bool    `json:"whiteboard_first,omitempty"`
 }
 
 type sleepIdleRequest struct {
@@ -245,10 +248,10 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "plugin_isolation", "conv_history_access", "dashboard_control_access", "whiteboard_first") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "plugin_isolation", "conv_history_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first") {
 			return
 		}
-		opts := LeadOptions{Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ConvHistoryAccess: body.ConvHistoryAccess, DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
+		opts := LeadOptions{Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -330,7 +333,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/permission":
 		var body settingsRequest
-		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "dashboard_control_access") {
+		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "ext_chat_access", "dashboard_control_access") {
 			return
 		}
 		level, ack, err := body.selection()
@@ -346,6 +349,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		if err == nil && r.IsChild(id) && body.ConvHistoryAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "conv_history_access applies to lead sessions only"}
 		}
+		if err == nil && body.ExtChatAccess != nil {
+			_, err = normalizeExtChatAccess(*body.ExtChatAccess)
+			if err == nil && r.IsChild(id) {
+				err = &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+			}
+		}
 		var st State
 		if err == nil {
 			st, err = r.act(id, func(c *conv) error {
@@ -360,6 +369,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				}
 				if body.Model != nil || body.Effort != nil {
 					c.setSettings(body.Model, body.Effort)
+				}
+				if body.ExtChatAccess != nil {
+					if err := c.setExtChatAccess(*body.ExtChatAccess); err != nil {
+						return err
+					}
 				}
 				if body.ConvHistoryAccess != nil {
 					if err := c.setConvHistoryAccess(*body.ConvHistoryAccess); err != nil {
@@ -404,6 +418,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				err = categorized(ErrInvalidProfile, badRequest("permission_mode %q must be one of %s", *body.PermissionMode, strings.Join(modes, ", ")))
 			}
 		}
+		if err == nil && body.ExtChatAccess != nil {
+			_, err = normalizeExtChatAccess(*body.ExtChatAccess)
+			if err == nil && r.IsChild(id) {
+				err = &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+			}
+		}
 		var st State
 		if err == nil {
 			st, err = r.act(id, func(c *conv) error {
@@ -428,6 +448,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				}
 				return nil
 			})
+		}
+		if err == nil && body.ExtChatAccess != nil {
+			st, err = r.SetExtChatAccess(id, *body.ExtChatAccess)
 		}
 		if err == nil && body.ConvHistoryAccess != nil {
 			st, err = r.SetConvHistoryAccess(id, *body.ConvHistoryAccess)

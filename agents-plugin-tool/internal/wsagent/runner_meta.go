@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -211,6 +212,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		Lead:              rec.Lead,
 		CompanionRole:     rec.CompanionRole,
 		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
+		ExtChatAccess:     slices.Clone(rec.ExtChatAccess),
 		ConvHistoryAccess: rec.ConvHistoryAccess,
 		ClosedAt:          rec.ClosedAt,
 		HandedOffAt:       rec.HandedOffAt,

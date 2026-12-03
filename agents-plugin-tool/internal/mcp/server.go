@@ -83,6 +83,8 @@ type Server struct {
 	conv                    ConvHost
 	studio                  StudioHost
 	convHistoryListed       bool
+	extChat                 ExtChatHost
+	extChatListed           []string
 	ephemeralPool           *wsagent.EphemeralPool
 	stopWorkerWatch         func()
 	whiteboardAgentQueue    *whiteboardAgentQueue
