@@ -545,9 +545,6 @@
         }
       }
     },
-    "261203-feat-session-retention-180d-bottlenecks-and-bin-gc": {
-      "registered_at": "2026-12-03T05:01:49Z"
-    },
     "261203-feat-settings-workflow-ia-reorg-and-search": {
       "registered_at": "2026-12-03T05:02:08Z",
       "lease": {
@@ -620,11 +617,11 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T13:32:17Z"
+        "touched_at": "2026-12-03T13:34:22Z",
+        "impl": {
+          "branch": "impl/develop/kung-sauna-ipad"
+        }
       }
-    },
-    "261203-refactor-whiteboard-storage-to-daemon-cache": {
-      "registered_at": "2026-12-03T05:02:02Z"
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
