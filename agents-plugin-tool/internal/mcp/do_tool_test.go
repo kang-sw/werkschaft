@@ -621,3 +621,26 @@ func TestDoAuditSinkServerOptions(t *testing.T) {
 		return events.Load() == 2, fmt.Sprint(events.Load())
 	})
 }
+
+func TestDoRejectedUnreadableValuesReturnToolError(t *testing.T) {
+	s, key := doTestServer(t)
+	scripts := []string{
+		`ws.doc({tool:"doc"});
+throw Object.create(null);`,
+		`ws.doc({tool:"doc"});
+throw {toString(){throw new Error("conversion failed");}};`,
+	}
+	for _, code := range scripts {
+		resp := runDo(t, s, key, code)
+		if resp.Error != nil {
+			t.Fatalf("expected MCP tool error, got JSON-RPC error: %+v", resp.Error)
+		}
+		if !responseIsError(resp) {
+			t.Fatalf("expected isError tool response, got: %s", doResponseText(resp))
+		}
+		text := doResponseText(resp)
+		if !strings.Contains(text, "script rejected with an unreadable error") || !strings.Contains(text, "--- trace (1 calls") || !strings.Contains(text, "L1 doc ok") {
+			t.Fatalf("unexpected formatted tool error:\n%s", text)
+		}
+	}
+}

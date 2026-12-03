@@ -467,3 +467,37 @@ func TestRunSourceMapDirectivesNeverLoadOrRewrite(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestRunRejectedUnreadableValuesDoNotPanic(t *testing.T) {
+	tick := func(context.Context, CallRequest) CallResult { return CallResult{Summary: "ok"} }
+	cases := []struct {
+		name    string
+		code    string
+		want    int
+		wantMsg string
+	}{
+		{"null-proto", "ws.tick();\nthrow Object.create(null);", 1, "script rejected with an unreadable error"},
+		{"throwing-toString", "ws.tick();\nthrow {toString(){throw new Error('conversion failed');}};", 1, "script rejected with an unreadable error"},
+		{"throwing-stack-getter", "ws.tick();\nthrow {get stack(){throw new Error('getter failed');}};", 1, "script rejected with an unreadable error"},
+		{"symbol", "ws.tick();\nthrow Symbol('opaque');", 1, "opaque"},
+		{"try-finally-null-proto", "try { ws.tick(); throw Object.create(null); } finally { ws.tick(); }", 2, "script rejected with an unreadable error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := executeTest(tc.code, tick, Limits{})
+			if r.Err == nil || !strings.Contains(r.Err.Error(), tc.wantMsg) {
+				t.Fatalf("unexpected error: %v", r.Err)
+			}
+			if len(r.Trace) != tc.want {
+				t.Fatalf("trace len = %d, want %d: %+v", len(r.Trace), tc.want, r.Trace)
+			}
+			if !strings.Contains(r.Formatted, tc.wantMsg) || !strings.Contains(r.Formatted, "--- trace (") {
+				t.Fatalf("unexpected formatted output:\n%s", r.Formatted)
+			}
+		})
+	}
+	r := executeTest("throw {toString(){while(true){}}};", tick, Limits{CPUSliceLimit: 100 * time.Millisecond})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "CPU slice") {
+		t.Fatalf("expected watchdog error for looping toString, got %v", r.Err)
+	}
+}

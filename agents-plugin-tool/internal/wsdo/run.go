@@ -607,16 +607,35 @@ func mapRuntimeError(err error) error {
 	return errors.New(mappedStack(err.Error()))
 }
 
-func rejectedError(vm *goja.Runtime, value goja.Value) error {
-	message := value.String()
-	if obj, ok := value.(*goja.Object); ok {
-		if exception := vm.Try(func() {
+func rejectedError(vm *goja.Runtime, value goja.Value) (retErr error) {
+	if value == nil || goja.IsUndefined(value) {
+		return errors.New("undefined")
+	}
+	if goja.IsNull(value) {
+		return errors.New("null")
+	}
+	const fallback = "script rejected with an unreadable error"
+	defer func() {
+		if r := recover(); r != nil {
+			if intr, ok := r.(*goja.InterruptedError); ok {
+				retErr = mapRuntimeError(intr)
+				return
+			}
+			retErr = errors.New(fallback)
+		}
+	}()
+	message := fallback
+	exception := vm.Try(func() {
+		if obj, ok := value.(*goja.Object); ok {
 			if stack := obj.Get("stack"); stack != nil && !goja.IsUndefined(stack) {
 				message = stack.String()
+				return
 			}
-		}); exception != nil {
-			message = "script rejected with an unreadable error"
 		}
+		message = value.String()
+	})
+	if exception != nil {
+		return errors.New(fallback)
 	}
 	return errors.New(mappedStack(message))
 }
