@@ -1,6 +1,6 @@
     // Matrix: rolling totals and reset-aligned weekly detail.
     registerTokenView("matrix", "modeMatrix", (function () {
-      var expanded = new Set();
+      var expanded = new Set(), autoExpanded = false;
       var copy = {
         cumulative: "js.usage.tm_a_cumulative", hit: "js.usage.tm_a_hit",
         pace: "js.usage.tm_a_pace", top: "js.usage.tm_a_top",
@@ -106,16 +106,36 @@
         return box;
       }
 
-      return function drawMatrix(host, payload) {
+      return function drawMatrix(host, payload, now, pinned) {
         var roster = tmRoster(payload);
+        if (!autoExpanded) {
+          var active = roster.map(function (row, idx) {
+            return { id: row.def.id, total: tmSumTotals(tmRolling(row.usage, "35d").totals), idx: idx };
+          }).filter(function (item) {
+            return item.total > 0;
+          });
+          if (active.length) {
+            active.sort(function (a, b) {
+              return (b.total - a.total) || (a.idx - b.idx);
+            });
+            for (var i = 0; i < Math.min(2, active.length); i++) {
+              expanded.add(active[i].id);
+            }
+            autoExpanded = true;
+          }
+        }
         var totals = {};
         TM_RANGES.forEach(function (range) {
           totals[range] = tmBlankTotals();
           roster.forEach(function (row) { tmAddTotals(totals[range], tmRolling(row.usage, range).totals); });
         });
-        host.appendChild(kpis(roster, totals));
-        var panel = host.appendChild(el("section", "up-tv-panel"));
-        var head = panel.appendChild(el("div", "up-tv-panel-head"));
+        var pinTarget = pinned || host;
+        if (pinned) {
+          pinned.hidden = false;
+          if (pinned !== host) pinned.textContent = "";
+        }
+        pinTarget.appendChild(kpis(roster, totals));
+        var head = pinTarget.appendChild(el("div", "up-tv-panel-head"));
         var label = head.appendChild(el("div", "up-tv-panel-title"));
         label.appendChild(el("strong", "", tr("title")));
         label.appendChild(el("span", "dim", tr("hint")));
@@ -125,6 +145,7 @@
           key.appendChild(el("i")).style.background = "var(--" + type.color + ")";
           key.appendChild(el("span", "", t(type.i18n)));
         });
+        var panel = host.appendChild(el("section", "up-tv-panel up-tv-table-wrap"));
         var table = panel.appendChild(el("table", "up-tv-table up-tv-a-table"));
         var headings = table.appendChild(el("thead")).appendChild(el("tr"));
         [tr("harness"), "3H", "24H", tr("rollingWeek"), "35D", tr("composition")].forEach(function (text, i) {
@@ -138,7 +159,7 @@
           trEl.setAttribute("data-harness", row.def.id);
           var detailRow = el("tr", "up-tv-a-detail-row");
           detailRow.hidden = true;
-          var detailCell = detailRow.appendChild(el("td"));
+          var detailCell = detailRow.appendChild(el("td", "up-tv-a-detail-cell"));
           detailCell.colSpan = 6;
           function showDetail(on) {
             detailCell.textContent = "";
@@ -147,6 +168,7 @@
             if (on) detailCell.appendChild(detail(row, current));
           }
           function toggle() {
+            autoExpanded = true;
             if (expanded.has(row.def.id)) expanded.delete(row.def.id);
             else expanded.add(row.def.id);
             showDetail(expanded.has(row.def.id));

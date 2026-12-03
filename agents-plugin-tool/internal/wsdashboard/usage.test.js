@@ -318,7 +318,8 @@ test('handle redraw and sync preserve the sibling alert slot and Track 1 CSS rul
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle \{ width: 24px;/);
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle > :not\(\.usage-mini\) \{ display: none;/);
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle > \.usage-mini \{ display: inline-flex;/);
-  assert.match(css, /width: min\(680px, calc\(100vw - 16px\)\)/);
+  assert.match(css, /width: min\(1080px, calc\(100vw - 16px\)\)/);
+  assert.match(css, /height: min\(720px, calc\(100dvh - 84px\)\)/);
   assert.match(css, /@container usage-pop \(max-width: 559px\)/);
   assert.match(css, /@container usage-pop \(max-width: 420px\)/);
   assert.match(css, /:root\[data-theme="light"\] \.rpop\.usage-pop[\s\S]*--k-codex-bg:\s*#3b4049/);

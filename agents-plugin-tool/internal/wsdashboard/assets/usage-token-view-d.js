@@ -28,9 +28,14 @@
         return (value(a, sortKey) - value(b, sortKey)) * (descending ? -1 : 1);
       }
 
-      return function drawTelemetry(host, payload, now) {
+      return function drawTelemetry(host, payload, now, pinned) {
         var roster = tmRoster(payload);
-        var ribbon = host.appendChild(el("section", "up-tv-d-ribbon"));
+        var pinTarget = pinned || host;
+        if (pinned) {
+          pinned.hidden = false;
+          if (pinned !== host) pinned.textContent = "";
+        }
+        var ribbon = pinTarget.appendChild(el("section", "up-tv-d-ribbon"));
         var kpis = ribbon.appendChild(el("div", "up-tv-d-kpis"));
         var spark = ribbon.appendChild(el("div", "up-tv-d-spark"));
         var sparkTitle = spark.appendChild(el("span", "dim"));
@@ -65,11 +70,11 @@
             if (pricing.url) sourceTitle += " · " + pricing.url;
           }
         }
-        var note = host.appendChild(el("p", "d-price-note", tr("explanation")));
+        var note = pinTarget.appendChild(el("p", "d-price-note", tr("explanation")));
         note.appendChild(el("span", "d-price-source", pricing && pricing.source === "builtin" ? tr("fallback") :
           pricing && pricing.source === "models.dev" ? "models.dev" : tr("unavailable"))).title = sourceTitle;
 
-        var toolbar = host.appendChild(el("div", "up-tv-d-toolbar"));
+        var toolbar = pinTarget.appendChild(el("div", "up-tv-d-toolbar"));
         var rangeGroup = toolbar.appendChild(el("div", "up-tv-controls"));
         var rangeButtons = new Map();
         TM_RANGES.forEach(function (key) {
