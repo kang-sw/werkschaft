@@ -21,7 +21,7 @@
     "phone-buzz", "phone-pickup", "phone-typing", "phone-putdown", "phone-facedown-merong", "phone-browse",
     "bleed", "roam"
   ]);
-  
+
   // Deep under-desk fetch: dive + hidden trough hold, heave up, crisp settle bounce.
   const SWAP_OUT_DURATION = 0.62, SWAP_IN_DURATION = 0.42, SWAP_SETTLE_DURATION = 0.30, DUCK_DROP = 0.42;
   const DIZZY_WINDOW_SEC = 2.8, DIZZY_TRIGGER_COUNT = 4, DIZZY_SWAY_DURATION = 2.85, DIZZY_RECOVER_DURATION = 0.75;

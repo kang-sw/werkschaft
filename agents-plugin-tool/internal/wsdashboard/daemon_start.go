@@ -380,6 +380,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	d.loadBootstrapAlarm()
 	d.openAudit(logw)
 	d.openConvIndex(logw)
+	d.openExtensions(logw)
 	d.server = &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	accepting := make(chan struct{})
 	// Bind runner/support/hiring hooks onto the single daemon-owned SQLite
@@ -430,6 +431,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.closeAudit()
 		d.closeConvIndex()
+		d.closeExtensions()
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))
 		if metaStore != nil {
 			_ = metaStore.Close()

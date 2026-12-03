@@ -72,8 +72,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+39 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 39 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+40 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 40 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
@@ -98,6 +98,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				// Entries are judged one by one in the modal, so the key itself
 				// accepts any text; an invalid entry never fails the whole key.
 				{"dashboard.companion_sources", "string", "", "", nil, "https://example.invalid/packs.git http://bad", nil},
+				{"dashboard.extension_sources", "string", "", "", nil, "https://example.invalid/ext.git http://bad", nil},
 				{"dashboard.companion_soul", "string", "^([a-z0-9][a-z0-9_-]{0,63})?$", "", nil, "work_soul-1", []string{"Bad Soul", "-bad"}},
 				{"dashboard.companion_soul_dir", "string", "", "", nil, "~/companion-soul", nil},
 				{"dashboard.companion_body_tier", "string", companionTierPattern, "", nil, "claude.small", []string{"Claude.small", "a b", ".small", "claude."}},

@@ -85,6 +85,9 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
 	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)
 	d.registerCompanionPackRoutes(mux)
+	d.registerExtensionRoutes(mux)
+	d.registerExtChatRoutes(mux)
+	d.registerExtensionIngressRoutes(mux)
 	d.registerRemoteChatRoutes(mux)
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
 	mux.HandleFunc(worktreeParallelModeRoute, d.handleWorktreeParallelMode)
@@ -134,9 +137,10 @@ func (d *Daemon) Handler() http.Handler {
 func hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r.Host) {
-			// The native clipboard route is deliberately undiscoverable to
-			// a non-local Host, in both serving modes. It remains refused.
-			if r.URL.Path == "/auth/clipboard" {
+			// The native clipboard route and extension loopback ingress routes
+			// are deliberately undiscoverable to a non-local Host, in both
+			// serving modes. They remain refused.
+			if r.URL.Path == "/auth/clipboard" || isExtensionIngressPath(r.URL.Path) {
 				http.NotFound(w, r)
 			} else {
 				http.Error(w, "forbidden host", http.StatusForbidden)

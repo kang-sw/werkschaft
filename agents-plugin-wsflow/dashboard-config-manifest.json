@@ -266,6 +266,13 @@
       "description": "Companion pack sources the companion settings list for install: a whitespace-separated list of at most 16 https URLs, each a git repository (with an optional #ref) or a zip file holding a marketplace.json. A source is fetched only when the user asks to list, install, or update its packs. An invalid entry is shown as an error and skipped. Only the global value applies."
     },
     {
+      "key": "dashboard.extension_sources",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Extension marketplace sources listed for install: a whitespace-separated list of at most 16 https or ssh URLs, each a git repository (with an optional #ref) or an https zip archive holding a ws-extension-marketplace/v1 marketplace.json. A source is fetched only when the user asks to list, install, or update its extensions. An invalid entry is shown as an error and skipped. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_soul",
       "type": "string",
       "pattern": "^([a-z0-9][a-z0-9_-]{0,63})?$",

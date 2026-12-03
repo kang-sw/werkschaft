@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -19,18 +20,24 @@ const defaultStartTimeout = 20 * time.Second
 // Historical launch fault fixtures. None of this code is built into the daemon.
 
 // python resolves the interpreter a holder runs under.
-func (m *Manager) python() (string, error) {
+func (m *Manager) pythonForOS(goos string) (string, []string, error) {
 	if m.opts.lookPath == nil {
 		m.opts.lookPath = exec.LookPath
 	}
 	if m.opts.Python != "" {
-		return m.opts.Python, nil
+		return m.opts.Python, nil, nil
 	}
 	path, err := m.opts.lookPath("python3")
-	if err != nil {
-		return "", fmt.Errorf("no interpreter for the session holder: %s is unset and python3 is not on PATH: %w", PythonEnv, err)
+	if err == nil {
+		return path, nil, nil
 	}
-	return path, nil
+	if goos == "windows" {
+		if pyPath, pyErr := m.opts.lookPath("py"); pyErr == nil {
+			return pyPath, []string{"-3"}, nil
+		}
+		return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and neither python3 nor py is on PATH: %w", PythonEnv, err)
+	}
+	return "", nil, fmt.Errorf("no interpreter for the session holder: %s is unset and python3 is not on PATH: %w", PythonEnv, err)
 }
 
 // Launch starts a new holder for session (a JSON object the holder records
@@ -81,7 +88,7 @@ func (m *Manager) historicalStart(spec LaunchSpec) (string, error) {
 	if len(session) == 0 {
 		session = json.RawMessage("{}")
 	}
-	python, err := m.python()
+	python, pythonArgs, err := m.pythonForOS(runtime.GOOS)
 	if err != nil {
 		return "", err
 	}
@@ -98,7 +105,7 @@ func (m *Manager) historicalStart(spec LaunchSpec) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	args := []string{scriptPath, "--dir", dir, "--id", id, "--session", string(session)}
+	args := append(pythonArgs, scriptPath, "--dir", dir, "--id", id, "--session", string(session))
 	ring := spec.RingBytes
 	if ring <= 0 {
 		ring = m.opts.RingBytes

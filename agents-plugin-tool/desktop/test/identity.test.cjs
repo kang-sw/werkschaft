@@ -76,14 +76,17 @@ function fakeSpawn(behaviour) {
   return { spawn, calls };
 }
 
-test('pythonAvailable: python3 -c "import sys" exit 0 means available', async () => {
+const PYTHON_PROBE_CODE = 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)';
+
+test('pythonAvailable: python3 -c version probe exit 0 means available', async () => {
   const ok = fakeSpawn(0);
   assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: ok.spawn }), true);
   assert.equal(ok.calls[0].command, 'python3');
-  assert.deepEqual(ok.calls[0].args, ['-c', 'import sys']);
+  assert.deepEqual(ok.calls[0].args, ['-c', PYTHON_PROBE_CODE]);
   const custom = fakeSpawn(0);
   await identity.pythonAvailable({ platform: 'darwin', env: { WS_MCP_HOLDER_PYTHON: '/opt/py' }, spawn: custom.spawn });
   assert.equal(custom.calls[0].command, '/opt/py');
+  assert.deepEqual(custom.calls[0].args, ['-c', PYTHON_PROBE_CODE]);
 });
 
 test('pythonAvailable: a failing, missing or refused interpreter is unavailable', async () => {
@@ -94,10 +97,38 @@ test('pythonAvailable: a failing, missing or refused interpreter is unavailable'
   assert.equal(await identity.pythonAvailable({ platform: 'darwin', env: {}, spawn: hung.spawn, timeoutMs: 5 }), false);
 });
 
-test('pythonAvailable: Windows never probes', async () => {
-  const probe = fakeSpawn(1);
-  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn: probe.spawn }), true);
-  assert.equal(probe.calls.length, 0);
+test('pythonAvailable: Windows probes python3, python, then py -3 with windowsHide', async () => {
+  const calls = [];
+  const spawn = (command, args, options) => {
+    calls.push({ command, args, options });
+    const child = new EventEmitter();
+    child.kill = () => { child.killed = true; };
+    setImmediate(() => {
+      if (command === 'py' && args[0] === '-3') child.emit('exit', 0);
+      else child.emit('exit', 1);
+    });
+    return child;
+  };
+  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn }), true);
+  assert.deepEqual(
+    calls.map((c) => [c.command, c.args, c.options.windowsHide]),
+    [
+      ['python3', ['-c', PYTHON_PROBE_CODE], true],
+      ['python', ['-c', PYTHON_PROBE_CODE], true],
+      ['py', ['-3', '-c', PYTHON_PROBE_CODE], true],
+    ],
+  );
+
+  const failing = fakeSpawn(1);
+  assert.equal(await identity.pythonAvailable({ platform: 'win32', env: {}, spawn: failing.spawn }), false);
+  assert.deepEqual(failing.calls.map((c) => c.command), ['python3', 'python', 'py']);
+
+  const override = fakeSpawn(0);
+  assert.equal(
+    await identity.pythonAvailable({ platform: 'win32', env: { WS_MCP_HOLDER_PYTHON: 'C:\\Python312\\python.exe' }, spawn: override.spawn }),
+    true,
+  );
+  assert.deepEqual(override.calls.map((c) => [c.command, c.args]), [['C:\\Python312\\python.exe', ['-c', PYTHON_PROBE_CODE]]]);
 });
 
 test('Linux releases use XDG data home and its home fallback', () => {

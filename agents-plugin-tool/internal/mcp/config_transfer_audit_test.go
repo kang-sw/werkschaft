@@ -120,6 +120,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.companion_agent_cooldown_seconds": "companion/portable",
 		"dashboard.companion_agent_hourly_cap":       "companion/portable",
 		"dashboard.companion_sources":                "/excluded",
+		"dashboard.extension_sources":                "/excluded",
 		"dashboard.companion_soul":                   "companion/portable",
 		"dashboard.companion_soul_dir":               "/excluded",
 		"dashboard.companion_body_tier":              "companion/portable",

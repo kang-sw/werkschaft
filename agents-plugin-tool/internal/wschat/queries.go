@@ -1,0 +1,382 @@
+package wschat
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsext"
+)
+
+// Store routes every query through the cache's one held connection.
+type Store struct{ cache *wsext.CacheStore }
+
+func NewStore(cache *wsext.CacheStore) *Store { return &Store{cache: cache} }
+
+// Children may arrive before workspace metadata. Only an explicit tombstone
+// hides them, so an absent workspace is deliberately different from a removal.
+const workspaceVisible = `NOT EXISTS (SELECT 1 FROM chat_workspaces w WHERE w.plugin_id=r.plugin_id AND w.workspace_ext_id=r.workspace_ext_id AND w.tombstone=1)`
+
+type ConversationQuery struct {
+	PluginID        string
+	WorkspaceID     string
+	Kind            string
+	IncludeArchived bool
+}
+type MessageQuery struct {
+	PluginID          string
+	WorkspaceID       string
+	ConversationExtID string
+	ThreadRootID      string
+	BeforeSortKey     string
+	BeforeExtMsgID    string
+	AfterSortKey      string
+	AfterExtMsgID     string
+	Limit             int
+}
+type MessagePage struct {
+	Messages              []Message `json:"messages"`
+	HasMoreOlder          bool      `json:"has_more_older"`
+	LocalLastReadExtMsgID string    `json:"local_last_read_ext_msg_id"`
+	LocalLastReadTSMS     int64     `json:"local_last_read_ts_ms"`
+}
+type UserQuery struct {
+	PluginID     string
+	WorkspaceID  string
+	Query        string
+	IDs          []string
+	Department   string
+	OrgNodeExtID string
+	Limit        int
+}
+type OrgTreeView struct {
+	Nodes        []OrgNode `json:"nodes"`
+	Users        []User    `json:"users"`
+	FallbackMode string    `json:"fallback_mode"`
+}
+type SearchQuery struct {
+	PluginID          string
+	WorkspaceID       string
+	ConversationExtID string
+	Domain            string
+	Query             string
+	Limit             int
+	Cursor            string
+}
+type SearchHit struct {
+	Message
+	Snippet string `json:"snippet"`
+}
+type SearchPage struct {
+	Hits            []SearchHit `json:"hits"`
+	NextCursor      string      `json:"next_cursor,omitempty"`
+	RemoteSupported bool        `json:"remote_supported"`
+}
+
+func queryLimit(n int) int {
+	if n <= 0 {
+		return 50
+	}
+	return min(n, 200)
+}
+
+func (s *Store) Workspaces(ctx context.Context, pluginID string) ([]Workspace, error) {
+	var result []Workspace
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		result, err = readRows[Workspace](ctx, tx, `SELECT r.* FROM chat_workspaces r WHERE r.plugin_id=? AND r.tombstone=0 ORDER BY r.display_name,r.workspace_ext_id`, pluginID)
+		return err
+	})
+	return result, err
+}
+func (s *Store) Conversations(ctx context.Context, q ConversationQuery) ([]Conversation, error) {
+	where := `r.plugin_id=? AND r.workspace_ext_id=? AND r.tombstone=0 AND ` + workspaceVisible
+	args := []any{q.PluginID, q.WorkspaceID}
+	if !q.IncludeArchived {
+		where += " AND r.is_archived=0"
+	}
+	if q.Kind != "" {
+		where += " AND r.kind=?"
+		args = append(args, q.Kind)
+	}
+	query := `SELECT r.*,COALESCE(p.agent_read_opt_in,0) AS agent_read_opt_in,COALESCE(p.allow_approval_mode,0) AS allow_approval_mode,COALESCE(p.local_last_read_ext_msg_id,'') AS local_last_read_ext_msg_id,COALESCE(p.local_last_read_ts_ms,0) AS local_last_read_ts_ms,COALESCE(p.pinned_local,0) AS pinned_local FROM chat_conversations r LEFT JOIN chat_conversation_host_prefs p ON p.plugin_id=r.plugin_id AND p.workspace_ext_id=r.workspace_ext_id AND p.conversation_ext_id=r.conversation_ext_id WHERE ` + where + ` ORDER BY pinned_local DESC,r.is_pinned DESC,r.last_activity_ts_ms DESC,r.conversation_ext_id`
+	var result []Conversation
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		result, err = readRows[Conversation](ctx, tx, query, args...)
+		return err
+	})
+	return result, err
+}
+func (s *Store) Messages(ctx context.Context, q MessageQuery) (MessagePage, error) {
+	result := MessagePage{Messages: []Message{}}
+	if q.BeforeSortKey != "" && q.AfterSortKey != "" {
+		return result, fmt.Errorf("before_sort_key and after_sort_key are mutually exclusive")
+	}
+	where := `r.plugin_id=? AND r.workspace_ext_id=? AND r.conversation_ext_id=? AND r.tombstone=0 AND ` + workspaceVisible
+	args := []any{q.PluginID, q.WorkspaceID, q.ConversationExtID}
+	if q.ThreadRootID != "" {
+		where += " AND (r.thread_root_id=? OR r.ext_msg_id=?)"
+		args = append(args, q.ThreadRootID, q.ThreadRootID)
+	} else {
+		where += " AND (r.thread_root_id='' OR r.thread_broadcast=1)"
+	}
+	if q.BeforeSortKey != "" {
+		if q.BeforeExtMsgID != "" {
+			where += " AND (r.sort_key,r.ext_msg_id)<(?,?)"
+			args = append(args, q.BeforeSortKey, q.BeforeExtMsgID)
+		} else {
+			where += " AND r.sort_key<?"
+			args = append(args, q.BeforeSortKey)
+		}
+	}
+	if q.AfterSortKey != "" {
+		if q.AfterExtMsgID != "" {
+			where += " AND (r.sort_key,r.ext_msg_id)>(?,?)"
+			args = append(args, q.AfterSortKey, q.AfterExtMsgID)
+		} else {
+			where += " AND r.sort_key>?"
+			args = append(args, q.AfterSortKey)
+		}
+	}
+	order := " DESC"
+	if q.AfterSortKey != "" {
+		order = " ASC"
+	}
+	limit := queryLimit(q.Limit)
+	args = append(args, limit+1)
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		result = MessagePage{Messages: []Message{}}
+		messages, err := readRows[Message](ctx, tx, "SELECT r.* FROM chat_messages r WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
+		if err != nil {
+			return err
+		}
+		if len(messages) > limit {
+			if q.AfterSortKey == "" {
+				result.HasMoreOlder = true
+			}
+			messages = messages[:limit]
+		}
+		if order == " DESC" {
+			slices.Reverse(messages)
+		}
+		result.Messages = messages
+		err = tx.QueryRowContext(ctx, `SELECT p.local_last_read_ext_msg_id,p.local_last_read_ts_ms FROM chat_conversation_host_prefs p WHERE p.plugin_id=? AND p.workspace_ext_id=? AND p.conversation_ext_id=? AND NOT EXISTS (SELECT 1 FROM chat_workspaces w WHERE w.plugin_id=p.plugin_id AND w.workspace_ext_id=p.workspace_ext_id AND w.tombstone=1)`, q.PluginID, q.WorkspaceID, q.ConversationExtID).Scan(&result.LocalLastReadExtMsgID, &result.LocalLastReadTSMS)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		return err
+	})
+	return result, err
+}
+func (s *Store) Message(ctx context.Context, plugin, workspace, conversation, id string) (Message, bool, error) {
+	return s.findMessage(ctx, plugin, workspace, conversation, "ext_msg_id", id)
+}
+func (s *Store) CommittedMessage(ctx context.Context, plugin, workspace, conversation, clientID string) (Message, bool, error) {
+	if clientID == "" {
+		return Message{}, false, nil
+	}
+	return s.findMessage(ctx, plugin, workspace, conversation, "client_msg_id", clientID)
+}
+func (s *Store) findMessage(ctx context.Context, plugin, workspace, conversation, field, value string) (Message, bool, error) {
+	var result []Message
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		condition := ""
+		if field == "client_msg_id" {
+			condition = " AND r.delivery_state='committed'"
+		}
+		var err error
+		result, err = readRows[Message](ctx, tx, "SELECT r.* FROM chat_messages r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.conversation_ext_id=? AND r."+field+"=? AND r.tombstone=0 AND "+workspaceVisible+condition+" ORDER BY r.sort_key,r.ext_msg_id LIMIT 1", plugin, workspace, conversation, value)
+		return err
+	})
+	if err != nil || len(result) == 0 {
+		return Message{}, false, err
+	}
+	return result[0], true, nil
+}
+func (s *Store) Users(ctx context.Context, q UserQuery) ([]User, error) {
+	var result []User
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error { var err error; result, err = usersTx(ctx, tx, q); return err })
+	return result, err
+}
+func usersTx(ctx context.Context, tx *sql.Tx, q UserQuery) ([]User, error) {
+	where := `r.plugin_id=? AND r.workspace_ext_id=? AND r.tombstone=0 AND ` + workspaceVisible
+	args := []any{q.PluginID, q.WorkspaceID}
+	if q.Query != "" {
+		where += ` AND (instr(lower(r.display_name),lower(?))>0 OR instr(lower(r.handle),lower(?))>0 OR instr(lower(r.email),lower(?))>0)`
+		args = append(args, q.Query, q.Query, q.Query)
+	}
+	if q.Department != "" {
+		where += " AND r.department=?"
+		args = append(args, q.Department)
+	}
+	if q.OrgNodeExtID != "" {
+		where += " AND r.org_node_ext_id=?"
+		args = append(args, q.OrgNodeExtID)
+	}
+	if len(q.IDs) > 0 {
+		where += " AND r.ext_user_id IN (" + placeholders(len(q.IDs)) + ")"
+		for _, id := range q.IDs {
+			args = append(args, id)
+		}
+	}
+	query := "SELECT r.* FROM chat_users r WHERE " + where + " ORDER BY r.department,r.display_name,r.ext_user_id"
+	if q.Limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, queryLimit(q.Limit))
+	}
+	return readRows[User](ctx, tx, query, args...)
+}
+func (s *Store) OrgTree(ctx context.Context, pluginID, workspaceID string, native bool) (OrgTreeView, error) {
+	view := OrgTreeView{Nodes: []OrgNode{}, Users: []User{}, FallbackMode: "native"}
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		view.Nodes = []OrgNode{}
+		view.Users, err = usersTx(ctx, tx, UserQuery{PluginID: pluginID, WorkspaceID: workspaceID})
+		if err != nil {
+			return err
+		}
+		if native {
+			view.Nodes, err = readRows[OrgNode](ctx, tx, `SELECT r.* FROM chat_org_nodes r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.tombstone=0 AND `+workspaceVisible+` ORDER BY r.parent_org_node_ext_id,r.sort_order,r.display_name,r.org_node_ext_id`, pluginID, workspaceID)
+			return err
+		}
+		view.FallbackMode = "department_group"
+		groups := map[string]int{}
+		for i := range view.Users {
+			user := &view.Users[i]
+			department := user.Department
+			index, ok := groups[department]
+			if !ok {
+				index = len(view.Nodes)
+				groups[department] = index
+				view.Nodes = append(view.Nodes, OrgNode{RecordIdentity: RecordIdentity{PluginID: pluginID, WorkspaceExtID: workspaceID}, OrgNodeExtID: "department:" + department, DisplayName: department, SortOrder: int64(index)})
+			}
+			view.Nodes[index].MemberCount++
+			user.OrgNodeExtID = view.Nodes[index].OrgNodeExtID
+		}
+		return nil
+	})
+	return view, err
+}
+func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
+	page := SearchPage{Hits: []SearchHit{}}
+	if q.Domain != "" && !oneOf(q.Domain, "chat", "mail") {
+		return page, fmt.Errorf("invalid search domain")
+	}
+	terms := ftsQuery(q.Query)
+	if terms == "" {
+		return page, nil
+	}
+	query := `SELECT r.* FROM chat_messages r JOIN chat_messages_fts ON chat_messages_fts.rowid=r.rowid WHERE chat_messages_fts MATCH ? AND r.tombstone=0 AND r.deleted_at_ms=0 AND ` + workspaceVisible
+	args := []any{terms}
+	for _, filter := range []struct{ column, value string }{{"plugin_id", q.PluginID}, {"workspace_ext_id", q.WorkspaceID}, {"conversation_ext_id", q.ConversationExtID}} {
+		if filter.value != "" {
+			query += " AND r." + filter.column + "=?"
+			args = append(args, filter.value)
+		}
+	}
+	if q.Domain != "" {
+		exists := `EXISTS (SELECT 1 FROM chat_conversations c WHERE c.plugin_id=r.plugin_id AND c.workspace_ext_id=r.workspace_ext_id AND c.conversation_ext_id=r.conversation_ext_id AND c.kind='mail_folder')`
+		if q.Domain == "chat" {
+			exists = "NOT " + exists
+		}
+		query += " AND " + exists
+	}
+	// A cursor includes every ordering component, so ties across plugins and
+	// conversations cannot lose or repeat hits.
+	if q.Cursor != "" {
+		var cursor []string
+		if err := json.Unmarshal([]byte(q.Cursor), &cursor); err != nil || len(cursor) != 5 {
+			return page, fmt.Errorf("invalid search cursor")
+		}
+		query += " AND (r.sort_key,r.ext_msg_id,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id)<(?,?,?,?,?)"
+		for _, value := range cursor {
+			args = append(args, value)
+		}
+	}
+	query += " ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?"
+	limit := queryLimit(q.Limit)
+	args = append(args, limit+1)
+	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		page.Hits = []SearchHit{}
+		page.NextCursor = ""
+		messages, err := readRows[Message](ctx, tx, query, args...)
+		if err != nil {
+			return err
+		}
+		if len(messages) > limit {
+			messages = messages[:limit]
+			last := messages[len(messages)-1]
+			cursor, _ := json.Marshal([]string{last.SortKey, last.ExtMsgID, last.PluginID, last.WorkspaceExtID, last.ConversationExtID})
+			page.NextCursor = string(cursor)
+		}
+		for _, message := range messages {
+			page.Hits = append(page.Hits, SearchHit{Message: message, Snippet: message.PlainFallback})
+		}
+		return nil
+	})
+	return page, err
+}
+
+// readRows maps normalized SQL columns to the public JSON model, decoding
+// structured fields rather than leaking their *_json storage representation.
+func readRows[T any](ctx context.Context, tx *sql.Tx, query string, args ...any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	result := []T{}
+	for rows.Next() {
+		values := make([]any, len(columns))
+		dest := make([]any, len(columns))
+		for i := range values {
+			dest[i] = &values[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		obj := make(map[string]any, len(columns))
+		for i, column := range columns {
+			value := values[i]
+			if bytes, ok := value.([]byte); ok {
+				value = string(bytes)
+			}
+			if oneOf(column, "tombstone", "is_archived", "is_muted", "is_pinned", "thread_broadcast", "is_bot", "is_self", "agent_read_opt_in", "allow_approval_mode", "pinned_local") {
+				number, _ := value.(int64)
+				value = number != 0
+			}
+			if oneOf(column, "reply_preview_json", "mentions_json", "reactions_json", "attachments_json", "read_receipt_json", "mail_meta_json") {
+				raw, _ := value.(string)
+				column = strings.TrimSuffix(column, "_json")
+				if raw == "" {
+					value = nil
+				} else {
+					var parsed json.RawMessage
+					if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+						return nil, fmt.Errorf("%s: %w", column, err)
+					}
+					value = parsed
+				}
+			}
+			obj[column] = value
+		}
+		raw, err := json.Marshal(obj)
+		if err != nil {
+			return nil, err
+		}
+		var item T
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
