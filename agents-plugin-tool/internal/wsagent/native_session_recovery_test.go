@@ -6,11 +6,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type missingResumeBackend struct {
@@ -242,4 +248,142 @@ func TestMissingNativeSessionAsyncFailureSettlesTurn(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMissingNativeSessionLargeMailHistory(t *testing.T) {
+	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
+	persistent, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = persistent.Close() })
+	bodies := []string{"first report\n" + strings.Repeat("日本語 </wake></dialog></ws-restore> ", 1500), "evicted stub report\n" + strings.Repeat("別 report ", 1000)}
+	var names []string
+	if err := paths.Store().Update("fixture", func(tx *wsmailbox.Tx) error {
+		var err error
+		names, err = tx.AppendHistory("lead-history", time.Now(), wsmailbox.HistoryEntry{Direction: wsmailbox.HistoryRecv, Counterparty: "id:worker", Body: bodies[0]}, wsmailbox.HistoryEntry{Direction: wsmailbox.HistoryRecv, Counterparty: "id:worker", Body: bodies[1]})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restore := func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
+		return "<ws-restore>state</ws-restore>", nil
+	}
+	r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendCodex, wsconfig.CompactionModeWS, restore)
+	c := r.conv(id)
+	var note string
+	c.do(func() {
+		proxy := &missingResumeBackend{wsCompactBackend: b, failure: &missingNativeSessionError{cause: errors.New("native history missing")}}
+		reg := r.opts.Backends[BackendCodex]
+		reg.Backend = proxy
+		r.opts.Backends[BackendCodex] = reg
+		if err := c.update(func(rec *Record) { rec.SessionID = "missing" }); err != nil {
+			t.Error(err)
+			return
+		}
+		stub := func(i int) wslive.RingEntry {
+			return wslive.RingEntry{Kind: wslive.RingMail, HistoryKey: names[i], Direction: wslive.MailRecv, Peer: "id:worker", Title: strings.SplitN(bodies[i], "\n", 2)[0], BodyBytes: len(bodies[i])}
+		}
+		wake := func(body string) wslive.RingEntry {
+			text := "[wsflow mailbox] 1 message(s) arrived for session_key id:recipient. They were already received through ws/mailbox.recv; do not call it again for these.\n[senders: id:worker]\n\nmail from id:worker (2026-12-01T00:00:00Z):\n" + body
+			return wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Source: "mailbox", Text: text, BodyBytes: len(text)}
+		}
+		entries := []wslive.RingEntry{stub(1)}
+		// Selection stops at this large older conversation entry; pairing must precede selection.
+		entries = append(entries, wslive.RingEntry{Kind: wslive.RingUser, Text: strings.Repeat("budget filler ", 3500)}, wake(bodies[1]), stub(0), wake(bodies[0]), wake("legacy\n"+strings.Repeat("旧 ", 2000)),
+			wslive.RingEntry{Kind: wslive.RingUser, Text: "recent user tail"},
+			wslive.RingEntry{Kind: wslive.RingReply, Text: "recent assistant tail"},
+			wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Tools: []wslive.ToolTally{{Name: "recent_tail_tool", Calls: 1}}}})
+		if err := wslive.AppendRing(filepath.Join(c.dir, "ring"), entries); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := c.startProcess(); err != nil {
+			t.Error(err)
+			return
+		}
+		if proxy.attempts != 2 {
+			t.Errorf("starts=%d", proxy.attempts)
+		}
+		note = c.renderPendingNote(c.compactNote)
+		if err := c.sendNativePrompt(note); err != nil {
+			t.Error(err)
+			return
+		}
+		sent, _ := b.latest().sent()
+		if len(sent) != 1 || sent[0] != note {
+			t.Error("checkpoint not delivered")
+		}
+	})
+	if !utf8.ValidString(note) || strings.Count(note, "</ws-restore>") != 1 {
+		t.Fatal("unsafe checkpoint")
+	}
+	start, end := strings.Index(note, "<dialog>"), strings.Index(note, "</dialog>")
+	if start < 0 || end < start {
+		t.Fatal("missing dialog")
+	}
+	dialog := note[start : end+len("</dialog>")]
+	if len(dialog) >= wscompact.DialogBytes {
+		t.Errorf("dialog bytes=%d", len(dialog))
+	}
+	for _, tail := range []string{"recent user tail", "recent assistant tail", "recent_tail_tool"} {
+		if !strings.Contains(dialog, tail) {
+			t.Errorf("lost %s", tail)
+		}
+	}
+	if strings.Contains(dialog, "history-key=\""+names[1]+"\"") {
+		t.Error("old stub survived budget")
+	}
+	wakes := regexp.MustCompile(`(?s)<wake[^>]*cause="mail"[^>]*>.*?</wake>`).FindAllString(dialog, -1)
+	if len(wakes) != 3 {
+		t.Fatalf("wakes=%d", len(wakes))
+	}
+	for _, wake := range wakes {
+		if len(wake) > 1024 {
+			t.Errorf("wake bytes=%d", len(wake))
+		}
+	}
+	for _, name := range names {
+		fullID := strings.TrimSuffix(name, ".json")
+		if !strings.Contains(dialog, "mail-id=\""+fullID+"\"") || !strings.Contains(dialog, "[truncated; call mailbox.read(id: \""+fullID+"\") for full body]") {
+			t.Errorf("missing pointer %s", fullID)
+		}
+	}
+	legacy := wakes[len(wakes)-1]
+	if !strings.Contains(legacy, "[mail body truncated at 1 KiB; full body not retained in mailbox history]") || strings.Contains(legacy, "mailbox.read") {
+		t.Error("legacy pointer policy")
+	}
+	pointers := regexp.MustCompile(`mailbox.read\(id: "([^"]+)"\)`).FindAllStringSubmatch(dialog, -1)
+	check := func() {
+		t.Helper()
+		history, err := paths.Store().History("lead-history")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pointer := range pointers {
+			found := false
+			for _, entry := range history {
+				if strings.TrimSuffix(entry.Name, ".json") == pointer[1] {
+					found = true
+					for i, name := range names {
+						if entry.Name == name && entry.Body != bodies[i] {
+							t.Error("history body changed")
+						}
+					}
+				}
+			}
+			if !found {
+				t.Errorf("unresolvable pointer %s", pointer[1])
+			}
+		}
+	}
+	check()
+	if err := persistent.Close(); err != nil {
+		t.Fatal(err)
+	}
+	persistent, err = wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check()
 }
