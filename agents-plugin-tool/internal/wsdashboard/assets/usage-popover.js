@@ -181,7 +181,7 @@
       var g2Visible = !view && (layout === "wide" || layout === "single" || layout === "werk-only");
       if (chartsBox) chartsBox.hidden = !g1Visible;
       if (col1) col1.hidden = !g1Visible;
-      if (grp2) grp2.hidden = !!view || layout === "single" || !g2Visible;
+      if (grp2) grp2.hidden = !g2Visible;
       if (bodyGrid) bodyGrid.hidden = !g1Visible && !g2Visible;
       if (seg) seg.hidden = view ? layout === "matrix-only" : !g1Visible;
       if (tokenSeg) tokenSeg.hidden = !view && !hasTokenMatrixData();
@@ -212,7 +212,7 @@
         drawGroup2(now, deferCharts);
       }
       if (col2) {
-        col2.hidden = !g2Visible ? true : (layout === "single" ? (!sessEl || sessEl.hidden) : false);
+        col2.hidden = !g2Visible && (!sessEl || sessEl.hidden);
       }
       if (bottomSplit) {
         var splitCols = (col1 && !col1.hidden ? 1 : 0) + (col2 && !col2.hidden ? 1 : 0);

@@ -179,6 +179,19 @@ async function captureReference(browser, mode, width, out) {
         if (mode === 'matrix') await expand.click();
       }
     }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await select('progress');
+    assert.equal(await pop.getAttribute('data-layout'), 'single');
+    assert.equal(await pop.locator('.up-col2').isVisible(), true);
+    assert.equal(await pop.locator('.up-grp2').isVisible(), true);
+    assert.equal(await pop.locator('.up-bottom-split').getAttribute('data-split'), '2');
+    const setupCta = pop.locator('.up-ph .up-w-ghost');
+    assert.equal(await setupCta.isVisible(), true);
+    await setupCta.click();
+    assert.equal(await pop.isVisible(), false);
+    const settingsFrame = page.locator('#workflow-settings-card iframe');
+    await settingsFrame.waitFor({ state: 'attached' });
+    assert.match(await settingsFrame.getAttribute('src'), /\/settings\?section=account/);
     for (const lang of ['en', 'ko']) for (const theme of ['dark', 'light']) {
       const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: theme });
       await pricingCtx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);

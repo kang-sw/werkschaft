@@ -60,6 +60,9 @@ test('unified wide layout normalizes tabbed below 1240px without redraw; single 
   pop2.open();
   await flush();
   assert.equal(pop2.el.attributes['data-layout'], 'single');
+  assert.equal(pop2.el.querySelector('.up-col2').hidden, false);
+  assert.equal(pop2.el.querySelector('.up-grp2').hidden, false);
+  assert.equal(pop2.el.querySelector('.up-bottom-split').attributes['data-split'], '2');
   assert.ok(pop2.el.querySelector('.up-ph'));
   const setupCta = pop2.el.querySelector('.up-ph').querySelector('.up-w-ghost');
   assert.ok(setupCta);
