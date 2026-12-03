@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft 설정 — 14섹션 워크플로 IA 재편안</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="mockup-body">
+  <svg hidden aria-hidden="true">
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+    </symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24">
+      <path d="M3 7v6h6"></path>
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+    </symbol>
+    <symbol id="i-hosted" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+      <path d="M8 21h8"></path>
+      <path d="M12 17v4"></path>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="m20 20-3.5-3.5"></path>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path>
+    </symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24">
+      <path d="m9 18 6-6-6-6"></path>
+    </symbol>
+  </svg>
+
+  <!-- Compact Mockup Toolbar (outside .stage) -->
+  <div class="mockup-bar" role="region" aria-label="목업 검토 도구 모음">
+    <div class="mockup-bar-left">
+      <span class="mockup-badge">설정 IA 재편 검토안</span>
+      <div class="seg mockup-mode-seg" role="group" aria-label="안 선택">
+        <button type="button" aria-pressed="true" data-mockup-proposal>14섹션 재편안 (제안)</button>
+      </div>
+      <button type="button" class="mockup-summary-btn" data-summary-toggle aria-expanded="false" aria-controls="mockup-diff-drawer">
+        <span>변경 요약</span>
+        <span class="mockup-cnt">4건</span>
+      </button>
+    </div>
+    <div class="mockup-bar-right">
+      <span class="mockup-vp-lbl">뷰포트</span>
+      <div class="seg mockup-vp-seg" role="group" aria-label="뷰포트 너비">
+        <button type="button" data-viewport="wide" aria-pressed="true">Wide 1280px</button>
+        <button type="button" data-viewport="narrow" aria-pressed="false">Narrow 960px</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Collapsible Before/After Summary Drawer -->
+  <section class="mockup-diff-drawer" id="mockup-diff-drawer" hidden aria-label="재편 변경 요약">
+    <div class="mockup-diff-grid">
+      <article class="mockup-diff-card">
+        <div class="mockup-diff-head">
+          <span class="tag lock">숨김 · T0</span>
+          <strong><code>workflow.profile</code> 비노출</strong>
+        </div>
+        <p><code>surface: "deprecated"</code> 지정으로 레거시 프로필 선택자를 <code>기본 · 화이트보드</code> 화면에서 숨겨 혼선을 제거합니다.</p>
+      </article>
+      <article class="mockup-diff-card">
+        <div class="mockup-diff-head">
+          <span class="tag bucket">중복 제거</span>
+          <strong><code>dashboard.voice_*</code> 6키 단독 소유</strong>
+        </div>
+        <p><code>surface: "voice"</code>로 분리해 <code>계정 · 음성 → 음성</code>에서만 관리하며 <code>Dashboard</code> 어댑터 탭(10키)에서 중복을 제거합니다.</p>
+      </article>
+      <article class="mockup-diff-card">
+        <div class="mockup-diff-head">
+          <span class="tag">섹션 통합</span>
+          <strong><code>profiles</code> 섹션 흡수</strong>
+        </div>
+        <p><code>worktree.profile.*</code>는 <code>실행 · 워크트리</code>로, <code>agent.profile.*</code>는 <code>에이전트 · 티어</code>로 각각 실제 사용 맥락 옆에 배치합니다.</p>
+      </article>
+      <article class="mockup-diff-card">
+        <div class="mockup-diff-head">
+          <span class="tag">신설 · 재정렬</span>
+          <strong><code>hosted</code> 분리 및 라이프사이클 정렬</strong>
+        </div>
+        <p>호스팅 세션 5키를 <code>시스템 · 어댑터 → 호스팅 세션</code>으로 분리하고, 워크플로 5섹션을 작업 순서(기본→실행→컴팩션→리뷰→프롬프트)로 재정렬합니다.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- Main Werkschaft /settings Stage -->
+  <main class="stage" data-settings-view data-viewport-mode="wide" aria-labelledby="settings-title">
+    <header class="shd">
+      <div class="shd-top">
+        <div class="shd-title">
+          <svg class="i" aria-hidden="true"><use href="#i-gear"></use></svg>
+          <h1 id="settings-title">Werkschaft 설정</h1>
+          <span class="route-pill">/settings</span>
+        </div>
+        <div class="scope-target-pill" data-settings-target-display>
+          <span>전역</span>
+          <code>~/.ws/config.json</code>
+        </div>
+        <div class="settings-transfer-actions">
+          <button type="button" class="btn-icon-mini" title="설정 내보내기 (미리보기)" aria-label="설정 내보내기">↓</button>
+          <button type="button" class="btn-icon-mini" title="설정 들여오기 (미리보기)" aria-label="설정 들여오기">↑</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="sbody">
+      <nav class="snav" data-settings-sections aria-label="설정 분류"></nav>
+      <div class="smain">
+        <nav class="prec-strip" data-settings-precedence aria-label="우선순위"></nav>
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <svg class="i search-ico" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input class="search-input" type="search" data-settings-search placeholder="전체 섹션 검색 (키, 이름, 설명)…" aria-label="전체 섹션 설정 검색">
+            <button type="button" class="search-clear" data-search-clear hidden title="검색 지우기 (Esc)" aria-label="검색 지우기">×</button>
+          </div>
+          <div class="qchips" data-sample-queries role="group" aria-label="예시 검색어">
+            <button type="button" class="qchip" data-sample-query="컴팩션">컴팩션</button>
+            <button type="button" class="qchip" data-sample-query="워크트리">워크트리</button>
+            <button type="button" class="qchip" data-sample-query="voice">voice</button>
+            <button type="button" class="qchip" data-sample-query="hosted">hosted</button>
+            <button type="button" class="qchip" data-sample-query="werk">werk</button>
+          </div>
+          <div class="fchips" data-settings-filters role="group" aria-label="설정 필터"></div>
+          <span class="ov-counter" data-settings-count></span>
+        </div>
+        <section class="scontent" data-settings-content tabindex="-1"></section>
+      </div>
+    </div>
+  </main>
+
+  <script src="./catalog-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
