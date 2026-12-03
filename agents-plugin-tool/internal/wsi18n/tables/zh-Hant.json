@@ -2163,6 +2163,7 @@
   "js.relago.y": "{0}年前",
   "js.remote.error": "遠端聊天錯誤",
   "js.remote.loading": "正在載入遠端聊天…",
+  "js.remote.rail.bound": "已開放遠端聊天",
   "js.remote.rail.disabled": "遠端存取已停用",
   "js.remote.rail.enabled": "遠端存取已啟用",
   "js.remote.rail.more": "遠端聊天選項",

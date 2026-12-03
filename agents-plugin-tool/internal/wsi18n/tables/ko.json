@@ -2163,6 +2163,7 @@
   "js.relago.y": "{0}년 전",
   "js.remote.error": "원격 채팅 오류",
   "js.remote.loading": "원격 채팅을 불러오는 중…",
+  "js.remote.rail.bound": "원격 채팅에 노출됨",
   "js.remote.rail.disabled": "원격 접근이 비활성화되었습니다",
   "js.remote.rail.enabled": "원격 접근이 활성화되었습니다",
   "js.remote.rail.more": "원격 채팅 옵션",

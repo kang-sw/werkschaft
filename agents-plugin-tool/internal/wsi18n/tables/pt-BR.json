@@ -2163,6 +2163,7 @@
   "js.relago.y": "há {0} a",
   "js.remote.error": "Erro na conversa remota",
   "js.remote.loading": "Carregando conversa remota…",
+  "js.remote.rail.bound": "Exposto à conversa remota",
   "js.remote.rail.disabled": "Acesso remoto desativado",
   "js.remote.rail.enabled": "Acesso remoto ativado",
   "js.remote.rail.more": "Opções de conversa remota",

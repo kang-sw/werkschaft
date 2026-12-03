@@ -2163,6 +2163,7 @@
   "js.relago.y": "{0} г назад",
   "js.remote.error": "Ошибка удалённого чата",
   "js.remote.loading": "Загрузка удалённого чата…",
+  "js.remote.rail.bound": "Открыт для удалённого чата",
   "js.remote.rail.disabled": "Удалённый доступ отключён",
   "js.remote.rail.enabled": "Удалённый доступ включён",
   "js.remote.rail.more": "Параметры удалённого чата",

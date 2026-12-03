@@ -2163,6 +2163,7 @@
   "js.relago.y": "{0}y ago",
   "js.remote.error": "Remote chat error",
   "js.remote.loading": "Loading remote chat…",
+  "js.remote.rail.bound": "Remote chat exposed",
   "js.remote.rail.disabled": "Remote access disabled",
   "js.remote.rail.enabled": "Remote access enabled",
   "js.remote.rail.more": "Remote chat options",

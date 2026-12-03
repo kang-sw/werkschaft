@@ -148,11 +148,11 @@ async function settleNoAutoRename(page, id) {
       });
       assert.deepEqual(geometry, [10, 10, -4, 4], 'badge matches mockup bottom-left geometry');
       const gap = id => page.locator(row(id)).evaluate(e => e.querySelector('.rid').getBoundingClientRect().left - e.querySelector('.hb').getBoundingClientRect().right);
-      assert.equal(await gap('plainrow'), 6, 'no-count gap equals mockup 6px');
-      assert.equal(await gap('kidrow'), 6, 'child no-count gap equals mockup 6px');
+      assert.equal(await gap('plainrow'), 5, 'no-count gap equals mockup 5px');
+      assert.equal(await gap('kidrow'), 5, 'child no-count gap equals mockup 5px');
       // 3996eb829: .sbn overlays the top-right corner of .hb as a robot icon instead of pushing .rid right.
-      assert.equal(await gap('agentsrow'), 6, 'overlaid subagent robot icon keeps 6px gap');
-      assert.equal(await gap('dotrow'), 6, 'overlaid subagent robot icon keeps 6px gap on two-digit count');
+      assert.equal(await gap('agentsrow'), 5, 'overlaid subagent robot icon keeps 5px gap');
+      assert.equal(await gap('dotrow'), 5, 'overlaid subagent robot icon keeps 5px gap on two-digit count');
       assert.equal(await page.locator(row('agentsrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       assert.equal(await page.locator(row('dotrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       await openMenu(page, 'agentsrow');

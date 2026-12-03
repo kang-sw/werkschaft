@@ -5,9 +5,24 @@
   var rcTrigger = shell && $("rc-trigger-btn"), rcBadge = shell && $("rc-trigger-badge");
   function applyRailRemoteMarks() {
     if (!shell || !remoteBindingByRid || !railEl) return;
+    var boundLabel = wsT("js.remote.rail.bound");
     q(".rs[data-rid]", railEl).forEach(function (row) {
       var binding = remoteBindingByRid.get(row.getAttribute("data-rid")) || "unbound";
       if (row.getAttribute("data-remote-binding") !== binding) row.setAttribute("data-remote-binding", binding);
+      var hiw = row.querySelector(".hiw");
+      if (!hiw) return;
+      var dot = hiw.querySelector(".remote-dot");
+      if (binding === "remote_bound") {
+        if (!dot) {
+          dot = mk("span", "remote-dot");
+          dot.setAttribute("role", "img");
+          hiw.appendChild(dot);
+        }
+        if (dot.getAttribute("title") !== boundLabel) dot.setAttribute("title", boundLabel);
+        if (dot.getAttribute("aria-label") !== boundLabel) dot.setAttribute("aria-label", boundLabel);
+      } else if (dot) {
+        dot.remove();
+      }
     });
     if (rp && rp.kind === "row" && rp.P && rp.P.remoteSync) rp.P.remoteSync();
   }

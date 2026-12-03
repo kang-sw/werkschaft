@@ -229,8 +229,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rbt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rail .rs.rdkid { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
 .rail .rs.rdkid::after { content: "\21b3"; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 14px; font-weight: 800; color: var(--wb-primary); pointer-events: none; }
-.rdragging .rail .rs .dracts { display: none; }
-.rdragging .rail .rs .drslot { visibility: visible; }
 .rail .rs.rdkid .drslot { visibility: hidden; }
 /* the revive entry of an ended row: always shown, so a touch screen reaches
    it; a blocked one stays readable and says why on hover and to a reader */
@@ -243,24 +241,15 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 /* the name (.rl, the one tab stop), first-line tail (.drtail), and message
    (.drmsg) all open the session; a rename input goes before the tail */
 .rail .drbody { flex: 1 1 auto; min-width: 0; max-width: 100%; }
-.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px; margin-left: -5px; color: inherit; text-decoration: none; border-radius: 6px; }
+.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px; margin-left: -5px; color: inherit; text-decoration: none; border-radius: 6px; }
 .rail .rl:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .rail .s1 { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .rail .s1 [hidden] { display: none; }
-.rail .drtail { flex: 1 1 0; min-width: 0; overflow: hidden; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px 5px 0; color: inherit; text-decoration: none; }
+.rail .drtail { flex: 1 1 0; min-width: 0; overflow: hidden; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 5px 0; color: inherit; text-decoration: none; }
 .rail .drmsg { display: block; min-width: 0; overflow: hidden; margin-top: -4px; padding: 0 8px 5px 0; color: inherit; text-decoration: none; }
-/* the time slot on the first line's right edge, wide enough for the hover
-   pencil and clipboard that take it (the time hides), so neither the name
-   nor the badges move */
-.rail .drslot { flex: none; min-width: 44px; text-align: right; }
-.rail .dracts { position: absolute; top: 0; bottom: 0; right: 8px; display: none; align-items: center; gap: 2px; }
 .rail .dracts button { display: inline-grid; place-items: center; width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
 .rail .dracts .i { width: 13px; height: 13px; stroke-width: 1.6; }
 .rail .dracts button:hover, .rail .dracts button:focus-visible { color: var(--wb-primary); background: var(--wb-muted); outline: none; }
-/* a hosted lead's third hover button (stop on live rows with a process, or
-   unarchive in the archived fold): the time slot widens so nothing moves
-   when the three show */
-.rail .rs.hosted-row .drslot { min-width: 66px; }
 .rail .drarch.busy, .rail .drstop.busy { opacity: .55; cursor: progress; }
 .rail .drstop { position: relative; overflow: hidden; isolation: isolate; }
 .rail .drstop .i { position: relative; z-index: 1; }
@@ -273,17 +262,9 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .drstop.d-stop-unsafe.d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
 .rail .drstop.d-stop-unsafe.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 @keyframes d-hold-radial { from { transform: scale(0); } to { transform: scale(1); } }
-@media (hover: hover) {
-  .rail .rs:hover .dracts { display: flex; }
-  .rail .rs:hover .drslot { visibility: hidden; }
-}
-.rail .rs:focus-within .dracts, .rail .rs.d-holding .dracts { display: flex; }
-.rail .rs:focus-within .drslot, .rail .rs.d-holding .drslot { visibility: hidden; }
 /* a row's rename: the input stands where the name was */
 .rail .drinp { flex: 1 1 0; min-width: 60px; margin: 3px 0; padding: 1px 4px; font: inherit; font-size: 12.5px; color: var(--wb-fg); background: var(--wb-card); border: 1px solid var(--wb-primary); border-radius: 4px; outline: none; -webkit-user-select: text; user-select: text; }
 .rail .rs .s1:has(.drinp) .drtail { flex: none; }
-.rail .rs .s1:has(.drinp) .dracts { display: none; }
-.rail .rs .s1:has(.drinp) .drslot { visibility: visible; }
 .rail .rid { font-family: var(--wb-mono); font-size: 12.5px; font-weight: 700; color: var(--wb-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .rid.lbl { font-family: var(--wb-sans); font-weight: 600; }
 .rail .rstate { flex: none; color: var(--wb-muted-fg); font-size: 11px; white-space: nowrap; }
@@ -479,10 +460,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 /* Remote binding marks survive region swaps through the shell's directory map. */
 .rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #56d364; }
 :root[data-theme="light"] .rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #2ea043; }
-.rail .rs[data-remote-binding="remote_bound"] .hosted { --hosted-fill: var(--rc-remote-green); color: var(--rc-remote-green); }
-.rail .rs:not(.hosted-row)[data-remote-binding="remote_bound"] .hiw::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--rc-remote-green); box-shadow: 0 0 0 1.5px var(--rs-ground); }
-.rail .rs:has(.rc-rail-more) .drslot { min-width: 66px; }
-.rail .rs.hosted-row:has(.rc-rail-more) .drslot { min-width: 88px; }
 
 /* Actions are positioned against .s1 on both one- and two-row cards. */
 .rail .b-tokens { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }

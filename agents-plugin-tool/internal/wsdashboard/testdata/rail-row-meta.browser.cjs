@@ -36,18 +36,18 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(await page.locator(row('metaparent') + ' .qdot').getAttribute('aria-label'), '2 items to answer', scheme + ': dot label');
       assert.equal(await page.locator(row('kidone') + ' .qdot').getAttribute('aria-label'), '1 item to answer', scheme + ': child dot label');
       assert.equal(await page.locator(row('plainrow') + ' .qdot').count(), 0, scheme + ': no dot without questions');
-      // Overlaying .sbn keeps the name-to-icon gap at 6px without expanding horizontal space.
+      // Overlaying .sbn keeps the name-to-icon gap at 5px without expanding horizontal space.
       const gap = id => page.locator(row(id)).evaluate(r => r.querySelector('.rid').getBoundingClientRect().left - r.querySelector('.hb').getBoundingClientRect().right);
-      assert.equal(await gap('plainrow'), 6, scheme + ': no-count gap matches the mockup');
-      assert.equal(await gap('idleparent'), 6, scheme + ': no reserved count slot');
+      assert.equal(await gap('plainrow'), 5, scheme + ': no-count gap matches the mockup');
+      assert.equal(await gap('idleparent'), 5, scheme + ': no reserved count slot');
       for (const id of ['agentsrow', 'dotrow', 'metaparent', 'kidone']) {
-        assert.equal(await gap(id), 6, scheme + ': ' + id + ' overlaid icon keeps 6px gap');
+        assert.equal(await gap(id), 5, scheme + ': ' + id + ' overlaid icon keeps 5px gap');
       }
       const iconX = await left(row('plainrow') + ' .hb');
       assert.ok(Math.abs(await left(row('dotrow') + ' .hb') - iconX) < 0.5, scheme + ': the dot keeps the icon x');
       const kidX = await left(row('kidfour') + ' .rid');
       assert.ok(Math.abs(await left(row('kidone') + ' .rid') - kidX) < 0.5, scheme + ': child overlaid icon keeps name x');
-      assert.equal(await gap('kidfour'), 6, scheme + ': child no-count gap');
+      assert.equal(await gap('kidfour'), 5, scheme + ': child no-count gap');
       // Child rows stay one line, badges or not.
       const kidH = await height('kidfour');
       for (const id of ['kidone', 'kidtwo', 'kidthree', 'kidfive']) {

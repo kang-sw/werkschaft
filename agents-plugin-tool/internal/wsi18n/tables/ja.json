@@ -2163,6 +2163,7 @@
   "js.relago.y": "{0}年前",
   "js.remote.error": "リモートチャットのエラー",
   "js.remote.loading": "リモートチャットを読み込み中…",
+  "js.remote.rail.bound": "リモートチャットに公開中",
   "js.remote.rail.disabled": "リモートアクセスが無効になりました",
   "js.remote.rail.enabled": "リモートアクセスが有効になりました",
   "js.remote.rail.more": "リモートチャットのオプション",

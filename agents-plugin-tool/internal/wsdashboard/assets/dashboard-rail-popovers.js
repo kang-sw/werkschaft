@@ -531,7 +531,11 @@
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
       if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
-      if (refocus) b.focus();
+      if (refocus) {
+        var rfocus = b.closest && b.closest(".d-rhover") ? b.closest(".rs") : null;
+        if (rfocus && rfocus.classList) rfocus.classList.add("d-rfocus");
+        try { b.focus(); } finally { if (rfocus && rfocus.classList) rfocus.classList.remove("d-rfocus"); }
+      }
     }
   }
   function railPopRootState(on) {
@@ -1059,7 +1063,7 @@
         if (rev.getAttribute("aria-disabled") === "true") rb.setAttribute("aria-disabled", "true");
       }
       setupShow(false);
-      if (row.querySelector(".hosted")) {
+      if (row.classList.contains("hosted-row") || !!row.querySelector('.drgrip[data-host="1"]')) {
         if (!P.sess) {
           P.sess = rpSessMake(true);
           P.sess.shown = setupShow;

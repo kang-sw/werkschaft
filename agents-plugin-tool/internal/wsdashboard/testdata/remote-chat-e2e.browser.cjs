@@ -244,17 +244,25 @@ async function backup(page) {
     await tab(pc, 'Serve');
     await pc.getByRole('switch', { name: '설계 원격 노출', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="hosted"]')?.dataset.remoteBinding === 'remote_bound');
-    assert.ok(await pc.locator(row('hosted') + ' use[href="#i-hosted"]').count());
+    assert.equal(await pc.locator(row('hosted') + ' .hosted').count(), 0);
+    assert.equal(await pc.locator(row('hosted') + ' .hiw .remote-dot').count(), 1);
     await pc.locator(row('manual')).hover();
     await pc.locator(row('manual') + ' .rc-rail-more').click(); await toggle.click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="manual"]')?.dataset.remoteBinding === 'unbound');
     await pc.getByRole('switch', { name: '검토 원격 노출', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="manual"]')?.dataset.remoteBinding === 'remote_bound');
-    for (const [theme, color, fill] of [['dark', 'rgb(86, 211, 100)', '#56d364'], ['light', 'rgb(46, 160, 67)', '#2ea043']]) {
+    for (const [theme, color] of [['dark', 'rgb(86, 211, 100)'], ['light', 'rgb(46, 160, 67)']]) {
       await pc.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-      assert.equal(await pc.locator(row('hosted') + ' .hosted').evaluate(e => getComputedStyle(e).getPropertyValue('--hosted-fill').trim()), fill);
-      assert.equal(await pc.locator(row('manual') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').backgroundColor), color);
-      assert.equal(await pc.locator(row('manual') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').width), '7px');
+      for (const id of ['hosted', 'manual']) {
+        const dot = pc.locator(row(id) + ' .hiw .remote-dot');
+        assert.equal(await dot.count(), 1);
+        assert.equal(await dot.getAttribute('role'), 'img');
+        assert.equal(await dot.getAttribute('title'), '원격 채팅에 노출됨');
+        assert.equal(await dot.getAttribute('aria-label'), '원격 채팅에 노출됨');
+        assert.equal(await dot.evaluate(e => getComputedStyle(e).backgroundColor), color);
+        assert.equal(await dot.evaluate(e => getComputedStyle(e).width), '7px');
+        assert.equal(await dot.evaluate(e => getComputedStyle(e).height), '7px');
+      }
     }
     await pc.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     // Explicit unbind hides the existing DM immediately.
@@ -268,7 +276,7 @@ async function backup(page) {
     await pc.waitForFunction(() => document.querySelectorAll('.rc-member-pill').length >= 2);
     assert.equal((await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'free').binding_mode, 'local_only');
     assert.equal(await pc.locator(row('free')).getAttribute('data-remote-binding'), 'local_only');
-    assert.equal(await pc.locator(row('free') + ' .hiw').evaluate(e => getComputedStyle(e, '::after').content), 'none');
+    assert.equal(await pc.locator(row('free') + ' .hiw .remote-dot').count(), 0);
     await drag(pc, '#r-rail .wthd', 'branch', '.rc-new-room-dropzone');
     await pc.waitForFunction(() => document.querySelectorAll('.rc-member-pill').length >= 3);
     await drag(pc, '#r-rail .wsbar', 'workspace', '.rc-conv-item');
