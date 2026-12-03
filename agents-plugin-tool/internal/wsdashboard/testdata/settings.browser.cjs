@@ -421,6 +421,7 @@ const snapshot = '/api/config/snapshot';
     assert(!namespaces.includes('pi'));
     await ensureRailOpen();
     await page.locator('#gear').click();
+    await page.locator('#gmenu').waitFor({ state: 'visible' });
     // The gear menu's layout group was retired (see "gearitems" in dashboard.tmpl); the
     // motion group took its place, so pin that and the layout buttons' absence.
     assert.equal(await page.locator('#gmenu [data-layout]').count(), 0, 'retired layout buttons are gone');
