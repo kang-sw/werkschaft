@@ -518,29 +518,29 @@ function buildFullFixture(opts) {
   };
 }
 
-test('64 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays inline', () => {
+test('4 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays inline', () => {
   const f = buildFullFixture();
-  // 21845 * "가" (3 bytes each) = 65535 bytes + "a" = 65536 bytes (exact 64 KiB -> inline textRef).
-  const atCap = '가'.repeat(21845) + 'a';
-  assert.equal(new TextEncoder().encode(atCap).length, 65536);
-  const ev1 = f.pastePlain(atCap, false);
+  // 1365 * "가" (3 bytes each) = 4095 bytes + "a" = 4096 bytes (exact 4 KiB -> inline textRef).
+  const atThreshold = '가'.repeat(1365) + 'a';
+  assert.equal(new TextEncoder().encode(atThreshold).length, 4096);
+  const ev1 = f.pastePlain(atThreshold, false);
   assert.equal(ev1.defaultPrevented, true);
   assert.equal(f.ctx.textRefs.length, 1);
   assert.equal(f.ctx.textFiles.length, 0);
 
-  // +1 byte -> 65537 bytes -> file-backed textFiles Blob, no name.
-  const overCap = '가'.repeat(21845) + 'ab';
-  assert.equal(new TextEncoder().encode(overCap).length, 65537);
-  const ev2 = f.pastePlain(overCap, false);
+  // +1 byte -> 4097 bytes -> file-backed textFiles Blob, no name.
+  const overThreshold = '가'.repeat(1365) + 'ab';
+  assert.equal(new TextEncoder().encode(overThreshold).length, 4097);
+  const ev2 = f.pastePlain(overThreshold, false);
   assert.equal(ev2.defaultPrevented, true);
   assert.equal(f.ctx.textFiles.length, 1);
   assert.equal(f.ctx.textFiles[0].n, 2);
   assert.equal(f.ctx.textFiles[0].name, '');
-  assert.equal(f.ctx.textFiles[0].bytes, 65537);
+  assert.equal(f.ctx.textFiles[0].bytes, 4097);
   assert.ok(f.ctext.value.includes('[Text #1]') && f.ctext.value.includes('[Text #2]'));
 
-  // Ctrl+Shift+V raw paste bypasses collapse even when >64 KiB.
-  const ev3 = f.pastePlain(overCap, true);
+  // Ctrl+Shift+V raw paste bypasses collapse even when >4 KiB.
+  const ev3 = f.pastePlain(overThreshold, true);
   assert.equal(ev3.defaultPrevented, false);
   assert.equal(f.ctx.textFiles.length, 1);
 });
@@ -548,26 +548,30 @@ test('64 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays 
 test('file drop and attach-button pick route image, small text (inline), large text, and refuse >10 MiB, non-UTF-8, and 9th attachment', async () => {
   const f = buildFullFixture();
   const imgFile = f.makeFile('pic.png', 'image/png', new Uint8Array([137, 80, 78, 71]));
-  const smallTxt = f.makeFile('short.txt', 'text/plain', 'hi tiny file'); // < 1024 chars AND <= 64 KiB -> inline textRef!
+  const smallTxtBody = '가'.repeat(1365) + 'a';
+  const smallTxt = f.makeFile('short.txt', 'text/plain', smallTxtBody); // exact 4096 UTF-8 bytes -> inline textRef!
+  const overThresholdTxt = f.makeFile('over-threshold.txt', 'text/plain', '가'.repeat(1365) + 'ab'); // 4097 UTF-8 bytes -> file-backed textfile!
   const largeBody = 'line one\r\nline two\r\n' + 'x'.repeat(70 * 1024) + '\n';
   const largeTxt = f.makeFile('dir/sub/server.log', 'text/plain', largeBody);
 
   // Clicking #cattach triggers hidden #cfile click; #cfile change routes through addFiles.
   f.cattach.click();
   assert.equal(f.cfile._clicked, 1);
-  f.cfile.files = [imgFile, smallTxt, largeTxt];
+  f.cfile.files = [imgFile, smallTxt, overThresholdTxt, largeTxt];
   f.cfile.dispatchEvent(new f.env.FakeEvent('change', { bubbles: true }));
   await f.flush();
 
   assert.equal(f.ctx.imgs.length, 1);
   assert.equal(f.ctx.textRefs.length, 1);
-  assert.equal(f.ctx.textRefs[0].body, 'hi tiny file');
-  assert.equal(f.ctx.textFiles.length, 1);
-  assert.equal(f.ctx.textFiles[0].name, 'server.log');
-  assert.equal(f.ctx.textFiles[0].lines, 3); // matches daemon rule (CRLF counts once, trailing \n not +1)
+  assert.equal(f.ctx.textRefs[0].body, smallTxtBody);
+  assert.equal(f.ctx.textFiles.length, 2);
+  assert.ok(f.ctx.textFiles.some(file => file.name === 'over-threshold.txt' && file.bytes === 4097));
+  const largeFile = f.ctx.textFiles.find(file => file.name === 'server.log');
+  assert.ok(largeFile);
+  assert.equal(largeFile.lines, 3); // matches daemon rule (CRLF counts once, trailing \n not +1)
 
   // Tile shows label, size, and line count visibly.
-  const chip = f.cimgs.querySelector('[data-textfile-n="2"]');
+  const chip = f.cimgs.querySelector('[data-textfile-n="3"]');
   assert.ok(chip);
   assert.ok(chip.textContent.includes('server.log'));
   assert.ok(chip.textContent.includes('3 lines'));
@@ -582,9 +586,9 @@ test('file drop and attach-button pick route image, small text (inline), large t
   await f.ctx.addFiles([huge], f.ctext);
   assert.ok(f.warnings.some(w => w.includes('10 MiB')));
 
-  // Shared cap of 8: currently 1 image + 1 textFile = 2; add 6 more large text files -> 8 total.
+  // Shared cap of 8: currently 1 image + 2 textFiles = 3; add 5 more large text files -> 8 total.
   const bigChunk = 'a'.repeat(65 * 1024);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5; i++) {
     await f.ctx.addFiles([f.makeFile(`f${i}.txt`, 'text/plain', bigChunk)], f.ctext);
   }
   assert.equal(f.ctx.imgs.length + f.ctx.textFiles.length, 8);
@@ -612,12 +616,16 @@ test('pending-tile line count matches daemon rule', () => {
 });
 
 test('(1966)=a send-cap promotion promotes largest inline paste first, respects 4096 reserve and 8-slot limit', async () => {
-  // 1. Two ~40 KiB pastes: larger (#2) promoted to file-backed, smaller (#1) stays inline.
+  // 1. Two inline candidates: larger (#2) promoted to file-backed, smaller (#1) stays inline.
   const f1 = buildFullFixture();
-  const p1 = 'a'.repeat(40 * 1024);
-  const p2 = 'b'.repeat(41 * 1024);
+  const p1 = 'a'.repeat(2048);
+  const p2 = 'b'.repeat(2049);
   f1.pastePlain(p1, false);
   f1.pastePlain(p2, false);
+  // Widen the candidates after the paste gate so this test stays focused on
+  // send-cap promotion rather than the >4 KiB paste rule.
+  f1.ctx.textRefs[0].body = 'a'.repeat(40 * 1024);
+  f1.ctx.textRefs[1].body = 'b'.repeat(41 * 1024);
   assert.equal(f1.ctx.textRefs.length, 2);
   assert.equal(f1.ctx.textFiles.length, 0);
   f1.ctx.sendMessage();
@@ -654,6 +662,8 @@ test('(1966)=a send-cap promotion promotes largest inline paste first, respects 
   }
   f4.pastePlain(p1, false);
   f4.pastePlain(p2, false);
+  f4.ctx.textRefs[0].body = 'a'.repeat(40 * 1024);
+  f4.ctx.textRefs[1].body = 'b'.repeat(41 * 1024);
   f4.ctx.sendMessage();
   await f4.flush();
   assert.equal(f4.posts.length, 0, 'must refuse before posting when promotion exceeds 8 slots');

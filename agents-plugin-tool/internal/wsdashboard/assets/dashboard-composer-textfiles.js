@@ -1,6 +1,6 @@
-// Composer file-backed large text attachments (> 64 KiB, <textfile>) and lazy preview.
+// Composer file-backed large text attachments (> 4 KiB, <textfile>) and lazy preview.
   // --- composer large text files -------------------------------------------
-  // Pastes > 64 KiB (UTF-8 bytes) and dropped/picked UTF-8 text files > 64 KiB
+  // Pastes > 4 KiB (UTF-8 bytes) and dropped/picked UTF-8 text files > 4 KiB
   // (up to 10 MiB) stay in browser memory / IndexedDB until send, share the
   // [Text #N] numbering sequence with inline <textref>, and share the 8-file
   // per-message cap with images. Sent tiles carry metadata only and fetch at
@@ -108,7 +108,7 @@
             noteWarn(wsT("js.img.refused", wsT("js.textfile.notutf8", fname)));
             return;
           }
-          if (buf.length <= TEXTREF_MAX_BYTES) {
+          if (buf.length <= TEXTREF_FILE_THRESHOLD_BYTES) {
             attachTextRef(decoded, target);
             return;
           }
