@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -101,7 +102,7 @@ type Supervisor struct {
 	netCfg NetworkConfig
 
 	mu          sync.Mutex
-	closed      bool
+	closed      atomic.Bool
 	plugins     map[string]*pluginRunner
 	blobFetchMu sync.Mutex
 	blobFetches map[blobFetchKey]*blobFetchFlight
@@ -170,7 +171,7 @@ func (s *Supervisor) Register(spec PluginSpec, defaultEnabled bool) (PluginSnaps
 	}
 
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		s.mu.Unlock()
 		return PluginSnapshot{}, errors.New("supervisor is closed")
 	}
@@ -656,11 +657,11 @@ func (s *Supervisor) Snapshots() []PluginSnapshot {
 // Close stops all supervised plugins cleanly in parallel.
 func (s *Supervisor) Close(ctx context.Context) error {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		s.mu.Unlock()
 		return nil
 	}
-	s.closed = true
+	s.closed.Store(true)
 	runners := make([]*pluginRunner, 0, len(s.plugins))
 	for _, r := range s.plugins {
 		runners = append(runners, r)
@@ -811,9 +812,8 @@ func (r *pluginRunner) triggerBackgroundStart() {
 }
 
 func (s *Supervisor) isClosed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closed
+	// Runner paths call this while holding r.mu; never acquire s.mu here.
+	return s.closed.Load()
 }
 
 func (r *pluginRunner) waitRunning(ctx context.Context) error {
@@ -1730,14 +1730,15 @@ func (r *pluginRunner) stopIfGeneration(ctx context.Context, gen uint64) {
 // the adapter has not exited in time.
 func (r *pluginRunner) gracefulShutdown(mp *managedProc, tr *Transport) {
 	drain := r.sup.timing.ShutdownDrainWindow
-	deadline := time.Now().Add(drain)
-
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
 	if tr != nil {
 		rpcWait := drain / 2
 		if rpcWait < 50*time.Millisecond {
 			rpcWait = drain
 		}
 		rpcCtx, cancel := context.WithTimeout(context.Background(), rpcWait)
+		defer cancel()
 		rpcDone := make(chan struct{})
 		go func() {
 			_ = tr.Call(rpcCtx, MethodExtShutdown, map[string]any{}, nil)
@@ -1745,36 +1746,29 @@ func (r *pluginRunner) gracefulShutdown(mp *managedProc, tr *Transport) {
 		}()
 		select {
 		case <-mp.Done():
-			cancel()
 			_ = tr.Close()
 			return
 		case <-rpcDone:
-			cancel()
-		}
-		// Close stdin so a conforming adapter exits on EOF even if ext/shutdown
-		// returned immediately without terminating the process yet.
-		_ = tr.CloseStdin()
-	}
-
-	remaining := time.Until(deadline)
-	if remaining > 0 {
-		timer := time.NewTimer(remaining)
-		select {
-		case <-mp.Done():
-			timer.Stop()
-			if tr != nil {
-				_ = tr.Close()
-			}
-			return
+		case <-rpcCtx.Done():
 		case <-timer.C:
+			// Kill must not depend on either Write or Close completing.
+			go tr.Close()
+			_ = mp.Kill()
+			<-mp.Done()
+			return
 		}
+		go tr.CloseStdin()
 	}
-
+	select {
+	case <-mp.Done():
+	case <-timer.C:
+		_ = mp.Kill()
+		<-mp.Done()
+	}
 	if tr != nil {
 		_ = tr.Close()
 	}
-	_ = mp.Kill()
-	<-mp.Done()
+
 }
 
 func filterNonSecretConfig(raw map[string]any, secretKeys []string) map[string]any {

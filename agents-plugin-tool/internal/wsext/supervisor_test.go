@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,6 +97,13 @@ func runTestKillHostHelper(t *testing.T) {
 
 func runTestExecAdapter() {
 	behavior := os.Getenv("WS_EXT_ADAPTER_BEHAVIOR")
+	if path := os.Getenv("WS_EXT_ADAPTER_BEHAVIOR_FILE"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		behavior = strings.TrimSpace(string(raw))
+	}
 	if behavior == "crash_immediately" {
 		fmt.Fprintln(os.Stderr, "fatal startup crash")
 		os.Exit(1)
@@ -725,12 +733,12 @@ func TestSupervisorPingMissRestartAndForcedDrainKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	hungSnap, _ := sup2.Snapshot("demo-exec")
-	startStop := time.Now()
-	if _, err := sup2.SetEnabled(ctx, "demo-exec", false); err != nil {
-		t.Fatal(err)
-	}
-	if time.Since(startStop) > 3*time.Second {
-		t.Fatalf("forced shutdown drain took too long: %v", time.Since(startStop))
+	stopDone := make(chan struct{})
+	var stopErr error
+	go func() { _, stopErr = sup2.SetEnabled(ctx, "demo-exec", false); close(stopDone) }()
+	wstestutil.WaitSignal(t, "forced shutdown completed", stopDone)
+	if stopErr != nil {
+		t.Fatal(stopErr)
 	}
 	waitCondition(t, 2*time.Second, "hung process dead", func() bool {
 		return !isPIDAlive(hungSnap.PID)
@@ -747,7 +755,12 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 		CrashGiveUpCount:    5,
 		CrashGiveUpWindow:   1 * time.Minute,
 	}
-	sup, _, _, pluginDir, _, _ := makeExecHelperSupervisor(t, "crash_after_init", timing)
+	sup, _, _, pluginDir, _, _ := makeExecHelperSupervisor(t, "", timing)
+	behaviorFile := filepath.Join(t.TempDir(), "behavior")
+	if err := os.WriteFile(behaviorFile, []byte("crash_after_init"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sup.opts.BaseEnv = append(sup.opts.BaseEnv, "WS_EXT_ADAPTER_BEHAVIOR_FILE="+behaviorFile)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -760,6 +773,33 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 	})
 	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, nil); !errors.Is(err, ErrManualRestartRequired) {
 		t.Fatalf("Call while given up = %v, want ErrManualRestartRequired", err)
+	}
+	if err := os.WriteFile(behaviorFile, []byte("exit_on_eof_only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := sup.Restart(ctx, "demo-exec")
+	if err != nil {
+		t.Fatalf("manual restart: %v", err)
+	}
+	if !snap.Running || snap.ManualRestartRequired || snap.CrashCount != 0 {
+		t.Fatalf("restart did not clear give-up state: %+v", snap)
+	}
+	runner, err := sup.runner("demo-exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	crashTimes, consecutive := len(runner.crashTimes), runner.consecutiveCrashes
+	runner.mu.Unlock()
+	if crashTimes != 0 || consecutive != 0 {
+		t.Fatalf("crash state = %d/%d", crashTimes, consecutive)
+	}
+	var result map[string]any
+	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, &result); err != nil {
+		t.Fatalf("RPC after manual restart: %v", err)
+	}
+	if len(result) == 0 {
+		t.Fatal("healthy fixture returned no inspection result")
 	}
 }
 
@@ -917,12 +957,12 @@ func TestSupervisorUninstallDuringInFlightInitializeCancelsAndCleansUp(t *testin
 	})
 
 	// Uninstall while ext/initialize is still in flight must cancel it immediately and leave no process alive.
-	start := time.Now()
-	if err := sup.OnUninstall(context.Background(), "demo-hang"); err != nil {
-		t.Fatalf("OnUninstall during in-flight init: %v", err)
-	}
-	if time.Since(start) > 3*time.Second {
-		t.Fatalf("OnUninstall did not cancel in-flight initialize promptly: %v", time.Since(start))
+	uninstallDone := make(chan struct{})
+	var uninstallErr error
+	go func() { uninstallErr = sup.OnUninstall(context.Background(), "demo-hang"); close(uninstallDone) }()
+	wstestutil.WaitSignal(t, "uninstall canceled in-flight initialize", uninstallDone)
+	if uninstallErr != nil {
+		t.Fatal(uninstallErr)
 	}
 	waitCondition(t, 2*time.Second, "in-flight adapter process killed on uninstall", func() bool {
 		return !isPIDAlive(childPID)
@@ -1014,4 +1054,136 @@ func waitCondition(t *testing.T, timeout time.Duration, desc string, cond func()
 		ready := cond()
 		return ready, fmt.Sprintf("condition satisfied: %t", ready)
 	})
+}
+
+// Register holds s.mu while updating an existing runner. Runner-side closed
+// checks must complete even while that registration waits for runner.mu.
+func TestSupervisorRegisterClosedCheckLockOrder(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "", TimingConfig{})
+	spec := execSpec("demo-exec", dir, RunModeOnDemand)
+	if _, err := sup.Register(spec, false); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := sup.runner(spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			runner.mu.Unlock()
+		}
+	}()
+	registered := make(chan struct{})
+	var registerErr error
+	go func() { _, registerErr = sup.Register(spec, false); close(registered) }()
+	wstestutil.Wait(t, "Register holds supervisor lock while waiting for runner", func() (bool, string) {
+		if sup.mu.TryLock() {
+			sup.mu.Unlock()
+			return false, "not yet locked"
+		}
+		return true, "Register acquired supervisor lock"
+	})
+	checked := make(chan struct{})
+	go func() { _ = runner.sup.isClosed(); close(checked) }()
+	wstestutil.WaitSignal(t, "runner closed check independent of Register", checked)
+	runner.mu.Unlock()
+	locked = false
+	wstestutil.WaitSignal(t, "Register completed", registered)
+	if registerErr != nil {
+		t.Fatal(registerErr)
+	}
+}
+
+func TestSupervisorGracefulShutdownKillsBlockedStdin(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestHelperExtProcesses$")
+	cmd.Env = append(os.Environ(), "WS_EXT_TEST_HELPER=orphan_probe")
+	mp, err := startManagedProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := &stalledTransportInput{entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	outR, outW := io.Pipe()
+	tr := NewTransport(input, outR, TransportOptions{})
+	released := make(chan struct{})
+	go func() { <-mp.Done(); close(input.release); close(released) }()
+	defer func() {
+		_ = mp.Kill()
+		wstestutil.WaitSignal(t, "fixture process reaped", released)
+		_ = tr.Close()
+		_ = outW.Close()
+		_ = outR.Close()
+		wstestutil.WaitSignal(t, "transport reader stopped", tr.Done())
+	}()
+	sup := &Supervisor{timing: TimingConfig{ShutdownDrainWindow: 100 * time.Millisecond}}
+	runner := &pluginRunner{sup: sup}
+	done := make(chan struct{})
+	go func() { runner.gracefulShutdown(mp, tr); close(done) }()
+	wstestutil.WaitSignal(t, "shutdown write entered", input.entered)
+	wstestutil.WaitSignal(t, "shutdown closed stdin despite blocked Write", input.closed)
+	wstestutil.WaitSignal(t, "shutdown killed and reaped non-reading child", done)
+	select {
+	case <-mp.Done():
+	default:
+		t.Fatal("shutdown returned with child alive")
+	}
+}
+
+// The on-demand fixture starts through Call/ensureRunning while another caller
+// repeatedly refreshes its registration. Keep the loop bounded for race runs.
+func TestSupervisorConcurrentRegisterAndCallStartsHealthyAdapter(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+	spec := execSpec("demo-exec", dir, RunModeOnDemand)
+	if _, err := sup.Register(spec, true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
+	start := make(chan struct{})
+	registered := make(chan struct{})
+	called := make(chan struct{})
+	var registerErr, callErr error
+	go func() {
+		defer close(registered)
+		<-start
+		for i := 0; i < 32; i++ {
+			if _, err := sup.Register(spec, true); err != nil {
+				registerErr = err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(called)
+		<-start
+		for i := 0; i < 32; i++ {
+			var result map[string]any
+			if err := sup.Call(ctx, spec.ID, "test/inspect", nil, &result); err != nil {
+				callErr = err
+				return
+			}
+			if len(result) == 0 {
+				callErr = errors.New("healthy fixture returned empty inspection")
+				return
+			}
+		}
+	}()
+	close(start)
+	wstestutil.WaitSignal(t, "concurrent registrations completed", registered)
+	wstestutil.WaitSignal(t, "concurrent Calls started healthy adapter and completed", called)
+	if registerErr != nil {
+		t.Fatalf("concurrent Register: %v", registerErr)
+	}
+	if callErr != nil {
+		t.Fatalf("concurrent Call: %v", callErr)
+	}
+	snap, ok := sup.Snapshot(spec.ID)
+	if !ok || !snap.Running || snap.ManualRestartRequired {
+		t.Fatalf("healthy adapter after concurrent calls: %+v", snap)
+	}
 }

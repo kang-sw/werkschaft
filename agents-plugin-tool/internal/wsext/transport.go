@@ -78,7 +78,7 @@ type Transport struct {
 	maxLen int
 	opts   TransportOptions
 
-	writeMu     sync.Mutex
+	writeGate   chan struct{}
 	stdinClosed atomic.Bool
 	closeOnce   sync.Once
 	closeErr    error
@@ -108,16 +108,17 @@ func NewTransport(stdin io.WriteCloser, stdout io.Reader, opts TransportOptions)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &Transport{
-		stdin:    stdin,
-		stdout:   stdout,
-		maxLen:   maxLen,
-		opts:     opts,
-		pending:  map[uint64]chan pendingReply{},
-		notifyCh: make(chan inboundNotification, notificationQueueSize),
-		reqSem:   make(chan struct{}, maxConcurrentInboundRequests),
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     make(chan struct{}),
+		stdin:     stdin,
+		writeGate: make(chan struct{}, 1),
+		stdout:    stdout,
+		maxLen:    maxLen,
+		opts:      opts,
+		pending:   map[uint64]chan pendingReply{},
+		notifyCh:  make(chan inboundNotification, notificationQueueSize),
+		reqSem:    make(chan struct{}, maxConcurrentInboundRequests),
+		ctx:       ctx,
+		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 	go t.notifyLoop()
 	go t.readLoop()
@@ -135,7 +136,8 @@ func (t *Transport) Err() error {
 }
 
 // CloseStdin closes the adapter's stdin pipe so a conforming adapter exits on EOF.
-// Uses sync.Once instead of writeMu so closing stdin can unblock a stalled write.
+// Closing does not wait for the writer gate. Process termination remains the
+// final unblock for OS pipes whose Close waits for an outstanding Write.
 func (t *Transport) CloseStdin() error {
 	t.stdinClosed.Store(true)
 	t.closeOnce.Do(func() {
@@ -184,7 +186,7 @@ func (t *Transport) Call(ctx context.Context, method string, params any, out any
 	t.pending[id] = replyCh
 	t.pendingMu.Unlock()
 
-	if err := t.writeFrame(raw); err != nil {
+	if err := t.writeFrame(ctx, raw); err != nil {
 		t.pendingMu.Lock()
 		delete(t.pending, id)
 		t.pendingMu.Unlock()
@@ -241,29 +243,56 @@ func (t *Transport) Notify(method string, params any) error {
 	if len(raw) > t.maxLen {
 		return fmt.Errorf("%w (%d > %d)", ErrFrameTooLarge, len(raw), t.maxLen)
 	}
-	if err := t.writeFrame(raw); err != nil {
+	if err := t.writeFrame(t.ctx, raw); err != nil {
 		return err
 	}
 	t.touch()
 	return nil
 }
 
-func (t *Transport) writeFrame(payload []byte) error {
+func (t *Transport) writeFrame(ctx context.Context, payload []byte) error {
 	if len(payload) > t.maxLen {
 		return fmt.Errorf("%w (%d > %d)", ErrFrameTooLarge, len(payload), t.maxLen)
 	}
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+	select {
+	case t.writeGate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.ctx.Done():
+		return ErrTransportClosed
+	}
+	if err := ctx.Err(); err != nil {
+		<-t.writeGate
+		return err
+	}
 	if t.stdinClosed.Load() || t.stdin == nil {
+		<-t.writeGate
 		return ErrTransportClosed
 	}
 	buf := make([]byte, len(payload)+1)
 	copy(buf, payload)
 	buf[len(payload)] = '\n'
-	if _, err := t.stdin.Write(buf); err != nil {
-		return fmt.Errorf("write ws-ext frame: %w", err)
+	// Only the gate holder starts a writer. A canceled blocked write retains the
+	// gate until Close or process termination releases it, bounding live writers.
+	done := make(chan error, 1)
+	go func() {
+		_, err := t.stdin.Write(buf)
+		<-t.writeGate
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("write ws-ext frame: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		t.stdinClosed.Store(true)
+		go t.CloseStdin()
+		return ctx.Err()
+	case <-t.ctx.Done():
+		return ErrTransportClosed
 	}
-	return nil
 }
 
 func (t *Transport) sendResponse(id json.RawMessage, result any, rpcErr *RPCError) {
@@ -297,7 +326,7 @@ func (t *Transport) sendResponse(id json.RawMessage, result any, rpcErr *RPCErro
 			Error:   &RPCError{Code: JSONRPCInternalError, Message: "response exceeds 4 MiB frame limit"},
 		})
 	}
-	_ = t.writeFrame(raw)
+	_ = t.writeFrame(t.ctx, raw)
 	t.touch()
 }
 
