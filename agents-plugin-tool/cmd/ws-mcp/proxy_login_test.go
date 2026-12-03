@@ -44,7 +44,7 @@ func TestProxyWhiteboardLinkHasNoLoginCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	boards := mcp.NewWhiteboardStores(io.Discard)
+	boards := mcp.NewWhiteboardStores(dir, io.Discard)
 	defer boards.Close()
 	h := &proxyHost{logw: io.Discard, boards: boards}
 	h.live.Store(d)

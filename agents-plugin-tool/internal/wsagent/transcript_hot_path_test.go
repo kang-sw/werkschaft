@@ -154,8 +154,12 @@ func TestExpiredChildSnapshotCloseDoesNotRecreateSessionDirectory(t *testing.T) 
 		t.Fatal("waiting child did not expire")
 	}
 	wait(t, "expired child's loop exit", c.done)
-	// Exercise the worst ordering deterministically: the deferred slot close
-	// runs after forget removed the directory, not just before it.
+	if !retainedExpired(h, id) {
+		t.Fatal("expired child was not retired")
+	}
+	// Retention pruning removes the retired directory later. Exercise the
+	// worst ordering: a deferred slot close runs after that removal.
+	h.runner.forget(id)
 	c.live.closeSlot()
 	if _, err := os.Stat(c.dir); !os.IsNotExist(err) {
 		t.Fatalf("expired child's directory was recreated: %v", err)

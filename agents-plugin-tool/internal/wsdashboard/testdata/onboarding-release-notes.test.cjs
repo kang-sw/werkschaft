@@ -78,14 +78,23 @@ function openHub(opts) {
 const q = (p, sel) => p.doc.querySelector(sel);
 const qa = (p, sel) => p.doc.querySelectorAll(sel);
 
-test("wide expanded mount renders side card, version switcher, and category items", async () => {
+test("wide mount always starts collapsed, badge opens popover and Pin expands side card with version switcher and category items", async () => {
   const p = openHub({ width: 1180, height: 860 });
   const side = q(p, '[data-wob-slot="release-notes"]');
   const badgeSlot = q(p, '[data-wob-slot="release-notes-badge"]');
   assert.equal(side.hidden, true, "hidden before fetch resolves");
+  assert.equal(badgeSlot.hidden, true, "badge hidden before fetch resolves");
   await flush();
 
-  assert.equal(side.hidden, false, "side card unhidden on wide viewport");
+  assert.equal(side.hidden, true, "side card starts collapsed on wide viewport");
+  assert.equal(badgeSlot.hidden, false, "badge visible while collapsed on wide viewport");
+  assert.equal(q(p, '[data-wob-rn="popover"]').hidden, true);
+
+  // Open popover -> click Pin to expand docked side card
+  q(p, '[data-wob-rn="badge"]').click();
+  assert.equal(q(p, '[data-wob-rn="popover"]').hidden, false);
+  q(p, '[data-wob-rn="pin"]').click();
+  assert.equal(side.hidden, false, "side card unhidden after Pin");
   assert.equal(badgeSlot.hidden, true, "badge hidden while side card expanded");
   assert.equal(q(p, '[data-wob-rn="popover"]').hidden, true);
   assert.match(side.text(), /Setup guidance and release highlights/);
@@ -116,7 +125,7 @@ test("wide expanded mount renders side card, version switcher, and category item
   assert.match(side.text(), /Home Tutorial Hub/);
 });
 
-test("collapse persists in localStorage, badge opens popover and clears unread dot, Escape/outside closes, Pin restores side card", async () => {
+test("badge opens popover and clears unread dot, Escape/outside closes, Pin expands and collapse returns to pill, remount always starts collapsed", async () => {
   const p = openHub({ width: 1180, height: 860 });
   await flush();
   const RN = p.win.WsOnboarding.releaseNotes;
@@ -124,10 +133,8 @@ test("collapse persists in localStorage, badge opens popover and clears unread d
   const badgeSlot = q(p, '[data-wob-slot="release-notes-badge"]');
   const pop = q(p, '[data-wob-rn="popover"]');
 
-  q(p, '[data-wob-rn="collapse"]').click();
   assert.equal(side.hidden, true);
   assert.equal(badgeSlot.hidden, false);
-  assert.equal(p.storage.get(RN.COLLAPSE_KEY), "1");
 
   const badgeBtn = q(p, '[data-wob-rn="badge"]');
   const dot = q(p, '[data-wob-rn="unread"]');
@@ -154,22 +161,38 @@ test("collapse persists in localStorage, badge opens popover and clears unread d
   assert.equal(pop.hidden, true);
   assert.equal(p.doc.activeElement, badgeBtn, "Escape returns focus to badge");
 
-  // Reopen then Pin to side restores wide card & clears COLLAPSE_KEY
+  // Reopen then Pin to side expands wide card, then collapse returns to badge;
+  // neither action writes the retired ws.onboarding.releaseNotes.collapsed key.
+  const LEGACY_COLLAPSE_KEY = "ws.onboarding.releaseNotes.collapsed";
   badgeBtn.click();
   q(p, '[data-wob-rn="pin"]').click();
   assert.equal(pop.hidden, true);
   assert.equal(side.hidden, false);
   assert.equal(badgeSlot.hidden, true);
-  assert.equal(p.storage.has(RN.COLLAPSE_KEY), false);
+  assert.equal(p.storage.has(LEGACY_COLLAPSE_KEY), false, "pinning does not write legacy collapse key");
 
-  // Remount with COLLAPSE_KEY already set starts collapsed
+  q(p, '[data-wob-rn="collapse"]').click();
+  assert.equal(side.hidden, true);
+  assert.equal(badgeSlot.hidden, false);
+  assert.equal(p.storage.has(LEGACY_COLLAPSE_KEY), false, "collapsing does not write legacy collapse key");
+
+  // Remount always starts collapsed even if legacy storage key says expanded ("0"),
+  // and in-session pin/collapse leaves the pre-seeded legacy key untouched.
   const p2 = openHub({
     width: 1180,
-    build: (_doc, win) => win.localStorage.setItem(RN.COLLAPSE_KEY, "1")
+    build: (_doc, win) => win.localStorage.setItem(LEGACY_COLLAPSE_KEY, "0")
   });
   await flush();
   assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, true);
   assert.equal(q(p2, '[data-wob-slot="release-notes-badge"]').hidden, false);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0");
+  q(p2, '[data-wob-rn="badge"]').click();
+  q(p2, '[data-wob-rn="pin"]').click();
+  assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, false);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0", "pinning leaves pre-seeded legacy collapse key untouched");
+  q(p2, '[data-wob-rn="collapse"]').click();
+  assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, true);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0", "collapsing leaves pre-seeded legacy collapse key untouched");
 });
 
 test("narrow viewport hides side card, shows badge, and hides Pin button", async () => {
@@ -184,7 +207,20 @@ test("narrow viewport hides side card, shows badge, and hides Pin button", async
   assert.equal(q(p, '[data-wob-rn="popover"]').hidden, false);
   assert.equal(q(p, '[data-wob-rn="pin"]').hidden, true, "Pin button hidden on narrow viewport");
 
-  // Resize back to wide restores docked side card without writing COLLAPSE_KEY
+  // Resize back to wide keeps collapsed state until explicitly pinned
+  p.win.innerWidth = 1180;
+  p.win.dispatchEvent({ type: "resize" });
+  assert.equal(side.hidden, true);
+  assert.equal(badgeSlot.hidden, false);
+  assert.equal(q(p, '[data-wob-rn="popover"]').hidden, false);
+
+  // Pin in wide mode, resize narrow (auto-hides), then resize wide (restores session-pinned side card)
+  q(p, '[data-wob-rn="pin"]').click();
+  assert.equal(side.hidden, false);
+  p.win.innerWidth = 760;
+  p.win.dispatchEvent({ type: "resize" });
+  assert.equal(side.hidden, true);
+  assert.equal(badgeSlot.hidden, false);
   p.win.innerWidth = 1180;
   p.win.dispatchEvent({ type: "resize" });
   assert.equal(side.hidden, false);
@@ -195,6 +231,8 @@ test("narrow viewport hides side card, shows badge, and hides Pin button", async
 test("reactive data-lang mutation reloads release notes independently of workflow.lang", async () => {
   const p = openHub({ width: 1180, lang: "en" });
   await flush();
+  q(p, '[data-wob-rn="badge"]').click();
+  q(p, '[data-wob-rn="pin"]').click();
   const side = q(p, '[data-wob-slot="release-notes"]');
   assert.match(side.text(), /Home Tutorial Hub/);
 

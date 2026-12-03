@@ -41,7 +41,7 @@ func TestWhiteboardAuditDetailsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := whiteboardBoardDir(f.root, f.key)
+	dir := f.s.sessions.boards.boardDirForKey(f.key)
 	deadline := func() time.Time {
 		boards.mu.Lock()
 		defer boards.mu.Unlock()

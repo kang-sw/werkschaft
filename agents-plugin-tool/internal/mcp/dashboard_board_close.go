@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"path/filepath"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -17,7 +16,7 @@ func (src *DashboardSessionSource) UserCloseBoardTopic(reg wsdashboard.Registrat
 	if src.store.boards == nil {
 		return wswhiteboard.UserCloseResult{}, false, errWhiteboardOwner
 	}
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
 	var result wswhiteboard.UserCloseResult
 	var hasBoard bool
 	err := src.store.boards.useDirectoryQuiet(dir, reg.Project, "", nil, true, func(slot *whiteboardSlot) error {

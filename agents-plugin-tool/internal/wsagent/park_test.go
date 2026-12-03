@@ -158,7 +158,7 @@ func TestDaemonStartKeepsWaitingChildrenParked(t *testing.T) {
 	}
 	// Past the expiry the one sweep retires the subtree.
 	clk.advance(3 * day)
-	eventually(t, "the parked subtree expired", func() bool { return gone(h, a) && gone(h, b) })
+	eventually(t, "the parked subtree expired", func() bool { return retainedExpired(h, a) && retainedExpired(h, b) })
 }
 
 func TestDaemonStartParkedChildWakesOnSend(t *testing.T) {

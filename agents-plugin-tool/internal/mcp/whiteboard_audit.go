@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -31,7 +30,7 @@ func (s *WhiteboardStores) AuditDetails(root, replyID, topic string, reqs []wswh
 }
 
 func (s *WhiteboardStores) withHeldBoard(root, replyID string, activity bool, read func(*wswhiteboard.BoardDB) (uint64, error)) (string, error) {
-	dir := filepath.Join(root, filepath.FromSlash(whiteboardDirRel), replyID)
+	dir := s.boardDirForReplyID(replyID)
 	s.mu.Lock()
 	slot := s.slots[dir]
 	if s.closed || slot == nil {

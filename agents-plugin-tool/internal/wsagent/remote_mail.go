@@ -55,7 +55,8 @@ func (r *Runner) RemoteSessionClass(id string) (wsremote.SessionClass, bool) {
 	}
 	r.mu.Lock()
 	c := r.convs[id]
-	rec, parked := r.closed[id], r.parked[id]
+	rec, _ := r.closedRecordLocked(id)
+	parked := r.parked[id]
 	r.mu.Unlock()
 	hidden := false
 	if c != nil {

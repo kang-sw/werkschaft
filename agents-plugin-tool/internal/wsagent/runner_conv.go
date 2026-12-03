@@ -165,8 +165,9 @@ type conv struct {
 	// backend without a profile or before the first report. commands is
 	// the harness's last command list before allowedCommands took the
 	// commands of unsupported items out of it.
-	caps     *Capabilities
-	commands []wslive.SlashCommand
+	caps            *Capabilities
+	commands        []wslive.SlashCommand
+	offeredCommands []wslive.SlashCommand // under mu; roster command inheritance never reads the live writer
 	// heldKinds memoizes refreshHeld's reads under mu: held entry name ->
 	// whether it is a message (not an interrupt entry).
 	heldKinds map[string]bool

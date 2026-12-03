@@ -210,12 +210,12 @@ func TestMailResetsTheChildWaitingClock(t *testing.T) {
 	// Two and a half days after the settle, one after the mail.
 	clk.advance(day)
 	time.Sleep(200 * time.Millisecond)
-	if gone(h, b) {
+	if gone(h, b) || h.state(b).Status == StatusClosed {
 		t.Fatal("a child mailed a day ago expired")
 	}
 	clk.advance(day + time.Hour)
-	eventually(t, "the child expired with its mail", func() bool { return gone(h, b) })
-	if gone(h, a) {
+	eventually(t, "the child expired with its mail", func() bool { return retainedExpired(h, b) })
+	if gone(h, a) || h.state(a).Status == StatusClosed {
 		t.Fatal("the parent expired with its child")
 	}
 }

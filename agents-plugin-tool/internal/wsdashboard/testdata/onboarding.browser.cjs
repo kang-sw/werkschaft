@@ -129,9 +129,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(await home.locator('.dlanding').getAttribute('data-onboarding'), 'card');
     assert.equal(await home.locator('.dguide').count(), 0, 'deprecated landing guide is removed');
     assert.equal(await home.locator('.wob-stage .wob[data-onboarding="card"]').count(), 1, 'hub sits inside .wob-stage');
-    await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
-    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isVisible(), true, 'Release Notes side card visible on 1440px wide');
-    assert.equal(await home.locator('[data-wob-slot="release-notes-badge"]').isHidden(), true, 'Release Notes badge hidden on 1440px wide');
+    await home.locator('[data-wob-slot="release-notes-badge"] [data-wob-rn="badge"]').waitFor();
+    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'Release Notes starts collapsed');
+    assert.equal(await home.locator('[data-wob-slot="release-notes-badge"]').isVisible(), true, 'Release Notes badge visible');
     assert.deepEqual(
       await home.locator('.wob-toc-list').evaluateAll(n => n.map(g => g.dataset.group)),
       ['basic', 'advanced']

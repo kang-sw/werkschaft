@@ -58,7 +58,7 @@ func (r *Runner) CronKnown(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, open := r.convs[id]
-	_, closed := r.closed[id]
+	_, closed := r.closedIndex[id]
 	return open || closed
 }
 

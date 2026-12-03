@@ -39,7 +39,7 @@ func TestWhiteboardLoadReplacesTheCallersBoard(t *testing.T) {
 	if v, ok := f.s.sessions.getOverride(other, "workflow.whiteboard_enabled.claude"); !ok || v != "on" {
 		t.Fatalf("the load did not turn the session's board knob on: %q, %v", v, ok)
 	}
-	dir := filepath.Join(f.root, filepath.FromSlash(whiteboardDirRel), wsmailbox.ReplyID(other))
+	dir := f.s.sessions.boards.boardDirForKey(other)
 	if _, err := os.Stat(filepath.Join(dir, "index.html")); !os.IsNotExist(err) {
 		t.Fatalf("the load did not render the page: %v", err)
 	}

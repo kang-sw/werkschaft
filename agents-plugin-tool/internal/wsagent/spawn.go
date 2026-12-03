@@ -545,7 +545,7 @@ func (r *Runner) Children(parent ParentRef) []State {
 	for id := range r.childrenIndex[parent] {
 		if c := r.convs[id]; c != nil {
 			open = append(open, c)
-		} else if rec, ok := r.closed[id]; ok {
+		} else if rec, ok := r.closedRecordLocked(id); ok {
 			out = append(out, r.memoryClosedState(rec))
 		}
 	}
@@ -594,7 +594,7 @@ func (r *Runner) Wait(ctx context.Context, id string, timeout time.Duration) (Tu
 func (r *Runner) Transcript(id string) ([]wslive.RingRecord, error) {
 	r.mu.Lock()
 	_, open := r.convs[id]
-	_, closed := r.closed[id]
+	_, closed := r.closedRecordLocked(id)
 	r.mu.Unlock()
 	if !open && !closed {
 		return nil, errUnknown

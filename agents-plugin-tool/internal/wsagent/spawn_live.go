@@ -90,7 +90,7 @@ func SpawnAgentEvents(st State, key string) []wslive.Event {
 // held count, and a watcher walking the chain on every descendant event made
 // that the daemon's hottest directory listing.
 func (r *Runner) Lineage(id string) (State, error) {
-	rec, ok := r.recordOf(id)
+	rec, ok := r.memoryRecordOf(id)
 	if !ok {
 		return State{}, errUnknown
 	}
@@ -190,7 +190,7 @@ func (c *conv) seedSpawnRows() {
 		if st.Status == StatusClosed && !known["pi:"+st.ID] {
 			continue
 		}
-		rec, ok := c.r.recordOf(st.ID)
+		rec, ok := c.r.memoryRecordOf(st.ID)
 		if ok {
 			// A restarted runner counts compactions from zero: the row this
 			// snapshot restored still holds the count, so take it back. A
@@ -230,7 +230,7 @@ func (r *Runner) wakeSpawnParents(st State) {
 		if p.Kind != ParentConversation {
 			return
 		}
-		next, ok := r.recordOf(p.ReplyID)
+		next, ok := r.memoryRecordOf(p.ReplyID)
 		if !ok {
 			return
 		}

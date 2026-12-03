@@ -24,8 +24,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// dashboardPageSource is a source over the test's key store whose clock
-// the test sets.
+// dashboardPageSource is a source over the test key store whose clock
+// it sets.
 func dashboardPageSource(t *testing.T, now *time.Time, boards ...*WhiteboardStores) *DashboardSessionSource {
 	t.Helper()
 	dir := t.TempDir()
@@ -33,7 +33,7 @@ func dashboardPageSource(t *testing.T, now *time.Time, boards ...*WhiteboardStor
 	if len(boards) > 0 {
 		registry = boards[0]
 	} else {
-		registry = NewWhiteboardStores(nil)
+		registry = NewWhiteboardStores("", nil)
 		t.Cleanup(func() {
 			if err := registry.Close(); err != nil {
 				t.Error(err)

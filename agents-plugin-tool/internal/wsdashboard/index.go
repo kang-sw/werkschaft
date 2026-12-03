@@ -140,6 +140,22 @@ type Session struct {
 	Rev uint64
 }
 
+func (s Session) equal(other Session) bool {
+	if !s.Registration.equal(other.Registration) {
+		return false
+	}
+	s.Registration, other.Registration = Registration{}, Registration{}
+	return s == other
+}
+
+// withClosedAt calls into the runner; callers must not hold x.mu.
+func (x *Index) withClosedAt(reg Registration) Registration {
+	if x.opts.ClosedAt != nil {
+		reg = registrationClosedAt(reg, x.opts.ClosedAt(reg.ReplyID))
+	}
+	return reg
+}
+
 // IndexOptions configures NewIndex.
 type IndexOptions struct {
 	// Dir is the daemon state directory holding the session registry.
@@ -366,12 +382,13 @@ func (x *Index) hierarchyReady(replyID string, ancestors ...string) bool {
 // removed root still drops it. A session that only stopped heartbeating
 // (no EndedAt) is re-read as before.
 func (x *Index) endedApplied(reg Registration) bool {
+	reg = x.withClosedAt(reg)
 	if reg.EndedAt == "" {
 		return false
 	}
 	x.mu.Lock()
 	entry, ok := x.sessions[reg.ReplyID]
-	same := ok && !entry.retry && entry.session.Registration == reg
+	same := ok && !entry.retry && entry.session.Registration.equal(reg)
 	x.mu.Unlock()
 	if !same {
 		return false
@@ -388,6 +405,7 @@ func (x *Index) endedApplied(reg Registration) bool {
 // examines liveness). An external live session is always re-read: its board
 // and mailbox change without touching the registration.
 func (x *Index) coldApplied(reg Registration) bool {
+	reg = x.withClosedAt(reg)
 	x.mu.Lock()
 	entry, ok := x.sessions[reg.ReplyID]
 	var held Registration
@@ -404,11 +422,11 @@ func (x *Index) coldApplied(reg Registration) bool {
 	now := x.opts.Now()
 	if x.opts.OwnedLive != nil && x.opts.OwnedLive(reg.ReplyID) {
 		held.HeartbeatAt, reg.HeartbeatAt = "", ""
-		return held == reg
+		return held.equal(reg)
 	}
 	// Cold: stale before and still stale. A live-held entry whose heartbeat
 	// just aged out is re-read once, so its transition is applied and announced.
-	if held != reg || heldLive || reg.Live(now) {
+	if !held.equal(reg) || heldLive || reg.Live(now) {
 		return false
 	}
 	return !x.projectRemoved(reg.Project)
@@ -809,7 +827,7 @@ func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores L
 	// Retain fresh heartbeat evidence without waking every page for a timestamp
 	// alone. Live and Lifecycle are still compared, including stale/recovery.
 	same.HeartbeatAt = entry.session.HeartbeatAt
-	if same == entry.session && data.Fingerprint == entry.fingerprint && sameClock {
+	if same.equal(entry.session) && data.Fingerprint == entry.fingerprint && sameClock {
 		entry.session = next
 		return false
 	}
