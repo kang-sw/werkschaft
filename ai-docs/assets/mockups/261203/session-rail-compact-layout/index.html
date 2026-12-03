@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ko" data-theme="dark">
+<html lang="ko" data-theme="dark" data-breathe="on">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Werkschaft · 세션 레일 1줄 컴팩트 레이아웃</title>
+<title>Werkschaft · 세션 레일 1줄 컴팩트 레이아웃 (v3)</title>
 <style>
   :root {
     --wb-bg: #141518;
@@ -37,8 +37,60 @@
     --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --star: #f2b632;
     --rc-remote-green: #56d364;
+    --reply-ink: color-mix(in srgb, var(--wb-on-ph-reply) 68%, var(--wb-muted-fg));
+    --sbn-accent: #67c7d6;
+    --sbn-accent-dim: #4ea5b5;
+    --sbn-glow: rgb(103 199 214 / .42);
+    --sbn-num: #e7e7e4;
+    --sbn-on-dot: #0b181c;
+    --sbn-ring-track: rgb(103 199 214 / .20);
+    --sbn-visor-bg: #0f252b;
+    --sbn-visor-ink: #b9f1fa;
+    --sbn-chassis: #2c353f;
+    --sbn-chassis-stroke: #7ad0de;
     --rail-w: 272px;
     color-scheme: dark;
+  }
+
+  :root[data-theme="light"] {
+    --wb-bg: #f3f3f0;
+    --wb-fg: #1b1d21;
+    --wb-card: #ffffff;
+    --wb-muted: #e9e8e3;
+    --wb-muted-fg: #5f646b;
+    --wb-well: #efefea;
+    --wb-chip-hover: #e2e1db;
+    --wb-topic: #e3e4e8;
+    --wb-on-topic: #1b1d21;
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-warn-ink: #a35f00;
+    --wb-fail: #c0262d;
+    --wb-accent-policy: #b25000;
+    --wb-ph-reply: #0e7a83;
+    --wb-on-ph-reply: #ffffff;
+    --wb-ph-tool: #2457c5;
+    --wb-on-ph-tool: #ffffff;
+    --wb-ph-perm: #a35f00;
+    --wb-on-ph-perm: #ffffff;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+    --star: #d48d00;
+    --rc-remote-green: #56d364;
+    --reply-ink: var(--wb-ph-reply);
+    --sbn-accent: #0b7a83;
+    --sbn-accent-dim: #1c8892;
+    --sbn-glow: rgb(11 122 131 / .28);
+    --sbn-num: #1b1d21;
+    --sbn-on-dot: #ffffff;
+    --sbn-ring-track: rgb(11 122 131 / .18);
+    --sbn-visor-bg: #0f3f45;
+    --sbn-visor-ink: #d9f8fc;
+    --sbn-chassis: #dce6ea;
+    --sbn-chassis-stroke: #0b7a83;
+    color-scheme: light;
   }
 
   * {
@@ -212,7 +264,7 @@
   }
 
   .mk-slider {
-    width: 132px;
+    width: 118px;
     accent-color: var(--wb-primary);
     cursor: pointer;
     margin: 0;
@@ -253,7 +305,7 @@
     color: var(--wb-primary);
   }
 
-  /* ===== 6-Style Subagent ×N Comparison Strip ===== */
+  /* ===== 8-Concept Compact Breathing Badge Gallery (C1-C8) ===== */
   .mk-sbn-strip {
     background: var(--wb-card);
     border-radius: var(--wb-radius);
@@ -261,7 +313,7 @@
     padding: 12px 16px 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 11px;
   }
 
   .mk-sbn-hd {
@@ -272,10 +324,15 @@
     flex-wrap: wrap;
   }
 
-  .mk-sbn-title {
-    display: inline-flex;
+  .mk-sbn-hd-left {
+    display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .mk-sbn-title {
     font-size: 12.5px;
     font-weight: 750;
     color: var(--wb-fg);
@@ -293,20 +350,70 @@
     font-weight: 700;
   }
 
+  .mk-sbn-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .mk-sbn-tool-grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mk-breathe-btn {
+    border: 0;
+    border-radius: 8px;
+    background: var(--wb-well);
+    color: var(--wb-muted-fg);
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 650;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background .12s ease, color .12s ease;
+  }
+  .mk-breathe-btn:hover {
+    background: var(--wb-chip-hover);
+    color: var(--wb-fg);
+  }
+  .mk-breathe-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--sbn-accent) 16%, var(--wb-well));
+    color: var(--wb-fg);
+  }
+  .mk-breathe-btn:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+  .mk-breathe-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--sbn-accent);
+    opacity: .45;
+  }
+  .mk-breathe-btn[aria-pressed="true"] .mk-breathe-dot {
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  }
+
   .mk-sbn-grid {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
   }
 
-  @media (max-width: 980px) {
-    .mk-sbn-grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 560px) {
+  @media (max-width: 900px) {
     .mk-sbn-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 480px) {
+    .mk-sbn-grid {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
@@ -342,7 +449,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
   }
 
@@ -364,11 +471,24 @@
     flex: 1 1 auto;
   }
 
+  .mk-sbn-wtag {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    flex: none;
+  }
+
   .mk-sbn-preview {
     display: flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 8px;
+    height: 28px;
+    padding: 0 8px;
     border-radius: 6px;
     background: var(--wb-card);
     min-width: 0;
@@ -386,6 +506,25 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex: 0 1 auto;
+  }
+
+  .mk-sbn-preview .mk-pv-act {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    color: color-mix(in srgb, var(--wb-muted-fg) 75%, transparent);
+  }
+
+  .mk-sbn-preview .mk-pv-when {
+    flex: none;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
   }
 
   .mk-sbn-desc {
@@ -431,6 +570,7 @@
     font-size: 12px;
     font-weight: 750;
     color: var(--wb-fg);
+    white-space: nowrap;
   }
 
   .mk-badge-tag {
@@ -457,6 +597,9 @@
     font-size: 11px;
     color: var(--wb-muted-fg);
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* ===== Shared Werkschaft Rail Card (.rail) ===== */
@@ -1139,7 +1282,7 @@
   }
 
   /* ================================================================
-     AFTER RAIL (1-Line Compact Layout Redesign — v2)
+     AFTER RAIL (1-Line Compact Layout Redesign — v3)
      ================================================================ */
   .rail-after .s1 {
     position: relative;
@@ -1152,7 +1295,7 @@
     padding: 0 5px 0 0;
   }
 
-  /* 1st priority group inside .rl: Ag badge (flex:none) + Name (flex:0 1 auto) + ×N (flex:none)
+  /* 1st priority group inside .rl: Ag badge (flex:none) + Name (flex:0 1 auto) + Compact Sbn (flex:none)
      Matches cb43ac046: padding-left 5px + margin-left -5px keeps .qdot/.hstar/.remote-dot 100% unclipped! */
   .rail-after .rl {
     display: flex;
@@ -1181,103 +1324,378 @@
     box-shadow: 0 0 0 1.5px var(--rs-ground);
   }
 
-  /* Subagent indicator moved right of session name: robot + ×N (flex: none) */
-  .sbn-inline {
+  /* ================================================================
+     SHARED C1-C8 COMPACT BREATHING SUBAGENT BADGE STYLES
+     Identical markup + CSS in gallery preview cards and #rail-after
+     ================================================================ */
+  @keyframes sbn-breathe-soft {
+    0%, 100% {
+      opacity: .72;
+      filter: drop-shadow(0 0 0 transparent);
+    }
+    50% {
+      opacity: 1;
+      filter: drop-shadow(0 0 3px var(--sbn-glow));
+    }
+  }
+
+  @keyframes sbn-breathe-glow {
+    0%, 100% {
+      opacity: .68;
+      transform: scale(.96);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.03);
+    }
+  }
+
+  @keyframes sbn-orbit {
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes sbn-ring-sweep {
+    0%, 100% {
+      opacity: .74;
+      transform: rotate(0deg);
+    }
+    50% {
+      opacity: 1;
+      transform: rotate(180deg);
+    }
+  }
+
+  @keyframes sbn-spark-tip {
+    0%, 100% { opacity: .48; }
+    50% { opacity: 1; }
+  }
+
+  .sbn-badge {
+    position: relative;
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 2.5px;
-    font-family: var(--wb-mono);
-    font-size: 10.5px;
-    font-weight: 650;
+    justify-content: center;
+    vertical-align: middle;
+    user-select: none;
     line-height: 1;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
-  .sbn-inline .i {
-    width: 10.5px;
-    height: 10.5px;
-    stroke-width: 1.85;
+  .sbn-badge svg {
+    display: block;
     flex: none;
+    overflow: visible;
   }
 
-  /* S1 · 오목 웰 (Recessed Well) */
-  [data-sbn-style="s1"] .sbn-inline {
-    height: 16px;
-    padding: 0 5px;
-    border-radius: 4.5px;
-    background: #141518;
-    color: #b8becb;
+  /* C1: 아래첨자 로봇 (Subscript ×N) */
+  .sbn-badge.c1 {
+    height: 18px;
+    padding: 1px 6px 0 0;
+    justify-content: flex-start;
   }
-  [data-sbn-style="s1"] .sbn-inline .i {
-    color: #8d94a3;
+  .sbn-badge.c1[data-digits="2"] {
+    padding-right: 10px;
   }
-
-  /* S2 · 무채색 토널 칩 (Neutral Tonal) */
-  [data-sbn-style="s2"] .sbn-inline {
-    padding: 3px 5px;
-    border-radius: 4px;
-    background: #26282d;
-    color: #c9ced8;
+  .sbn-badge.c1 .c1-bot {
+    width: 13px;
+    height: 13px;
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
   }
-  [data-sbn-style="s2"] .sbn-inline .i {
-    color: #949ba8;
-  }
-
-  /* S3 · 쿨 시안 글리프 (Teal Glyph, No Box) */
-  [data-sbn-style="s3"] .sbn-inline {
-    margin-left: 1px;
-    padding: 0;
-    background: transparent;
-    color: #8b93a3;
-  }
-  [data-sbn-style="s3"] .sbn-inline .i {
-    width: 11px;
-    height: 11px;
-    color: #67b7c6;
-  }
-
-  /* S4 · 미세 점 구분 + 모노 (Dot Divider + Mono) */
-  [data-sbn-style="s4"] .sbn-inline {
-    padding: 0;
-    background: transparent;
-    color: #9aa2b2;
-    gap: 3px;
-  }
-  [data-sbn-style="s4"] .sbn-inline::before {
-    content: "·";
-    color: rgba(255, 255, 255, 0.22);
+  .sbn-badge.c1 .c1-sub {
+    position: absolute;
+    right: 0;
+    bottom: 0;
     font-family: var(--wb-sans);
-    font-weight: 700;
-    margin-right: 1px;
-  }
-  [data-sbn-style="s4"] .sbn-inline .i {
-    color: #7e8696;
-  }
-
-  /* S5 · 8% 헤어라인 캡슐 (Whisper Hairline) */
-  [data-sbn-style="s5"] .sbn-inline {
-    padding: 2px 5px;
-    border-radius: 4px;
-    background: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    color: #bcc3d0;
-  }
-  [data-sbn-style="s5"] .sbn-inline .i {
-    color: #8d94a3;
+    font-size: 8.5px;
+    font-weight: 750;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
   }
 
-  /* S6 · 소프트 라벤더 글리프 (Soft Violet Glyph) */
-  [data-sbn-style="s6"] .sbn-inline {
-    margin-left: 1px;
-    padding: 0;
-    background: transparent;
-    color: #a9a6d6;
+  /* C2: 오빗 스웜 코어 (Orbit Swarm) */
+  .sbn-badge.c2 {
+    width: 18px;
+    height: 18px;
   }
-  [data-sbn-style="s6"] .sbn-inline .i {
-    width: 11px;
+  .sbn-badge.c2 .c2-svg {
+    width: 18px;
+    height: 18px;
+  }
+  .sbn-badge.c2 .c2-core {
+    fill: color-mix(in srgb, var(--sbn-accent) 18%, transparent);
+    stroke: var(--sbn-accent);
+    stroke-width: 1;
+    transform-origin: 9px 9px;
+    animation: sbn-breathe-glow 3.0s ease-in-out infinite;
+  }
+  .sbn-badge.c2 .c2-orbit {
+    transform-origin: 9px 9px;
+    animation: sbn-orbit 7.5s linear infinite;
+  }
+  .sbn-badge.c2 .c2-dot {
+    fill: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.6s ease-in-out infinite;
+  }
+  .sbn-badge.c2 .c2-num {
+    position: relative;
+    z-index: 1;
+    font-family: var(--wb-sans);
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1;
+    color: var(--sbn-num);
+  }
+  .sbn-badge.c2[data-digits="2"] .c2-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C3: 스택 덱 로봇 (Stacked Deck) */
+  .sbn-badge.c3 {
+    width: 20px;
+    height: 18px;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c3[data-digits="2"] {
+    width: 22px;
+  }
+  .sbn-badge.c3 .c3-svg {
+    width: 16px;
+    height: 16px;
+  }
+  .sbn-badge.c3 .c3-back {
+    color: color-mix(in srgb, var(--sbn-accent) 44%, transparent);
+  }
+  .sbn-badge.c3 .c3-front-bg {
+    fill: var(--rs-ground);
+  }
+  .sbn-badge.c3 .c3-front {
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 3.0s ease-in-out infinite;
+  }
+  .sbn-badge.c3 .c3-num {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* C4: 노크아웃 카운터 닷 (Rail Dot Match) */
+  .sbn-badge.c4 {
+    width: 20px;
+    height: 18px;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c4[data-digits="2"] {
+    width: 22px;
+  }
+  .sbn-badge.c4 .c4-bot {
+    width: 14px;
+    height: 14px;
+    color: var(--sbn-accent-dim);
+    animation: sbn-breathe-soft 2.9s ease-in-out infinite;
+  }
+  .sbn-badge.c4 .c4-dot {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    min-width: 11px;
     height: 11px;
-    color: #9d99e8;
+    padding: 0 2px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--sbn-accent);
+    color: var(--sbn-on-dot);
+    box-shadow: 0 0 0 1.5px var(--rs-ground);
+    font-family: var(--wb-sans);
+    font-size: 7.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+  }
+
+  /* C5: 세로 마이크로 스택 (Vertical Stack) */
+  .sbn-badge.c5 {
+    width: 15px;
+    height: 18px;
+    flex-direction: column;
+    justify-content: center;
+    gap: .5px;
+  }
+  .sbn-badge.c5[data-digits="2"] {
+    width: 16px;
+  }
+  .sbn-badge.c5 .c5-bot {
+    width: 10px;
+    height: 10px;
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  }
+  .sbn-badge.c5 .c5-num {
+    font-family: var(--wb-sans);
+    font-size: 7.5px;
+    font-weight: 750;
+    line-height: .95;
+    letter-spacing: -.04em;
+    color: var(--sbn-num);
+  }
+
+  /* C6: 브리딩 링 게이지 (Breathing Ring) */
+  .sbn-badge.c6 {
+    width: 17px;
+    height: 17px;
+  }
+  .sbn-badge.c6 .c6-svg {
+    width: 17px;
+    height: 17px;
+  }
+  .sbn-badge.c6 .c6-track {
+    fill: none;
+    stroke: var(--sbn-ring-track);
+    stroke-width: 1.65;
+  }
+  .sbn-badge.c6 .c6-arc {
+    fill: none;
+    stroke: var(--sbn-accent);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-dasharray: 26 17;
+    transform-origin: 8.5px 8.5px;
+    animation: sbn-ring-sweep 3.1s ease-in-out infinite;
+  }
+  .sbn-badge.c6 .c6-num {
+    position: relative;
+    z-index: 1;
+    font-family: var(--wb-sans);
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1;
+    color: var(--sbn-num);
+  }
+  .sbn-badge.c6[data-digits="2"] .c6-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C7: 로봇 바이저 OLED (Visor Face) */
+  .sbn-badge.c7 {
+    width: 19px;
+    height: 16px;
+  }
+  .sbn-badge.c7[data-digits="2"] {
+    width: 21px;
+  }
+  .sbn-badge.c7 .c7-svg {
+    width: 100%;
+    height: 16px;
+  }
+  .sbn-badge.c7 .c7-chassis {
+    fill: var(--sbn-chassis);
+    stroke: var(--sbn-chassis-stroke);
+    stroke-width: 1.1;
+  }
+  .sbn-badge.c7 .c7-visor {
+    fill: var(--sbn-visor-bg);
+    stroke: var(--sbn-accent);
+    stroke-width: .75;
+    animation: sbn-breathe-soft 2.7s ease-in-out infinite;
+  }
+  .sbn-badge.c7 .c7-num {
+    position: relative;
+    z-index: 1;
+    margin-top: 2.5px;
+    font-family: var(--wb-mono);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--sbn-visor-ink);
+  }
+  .sbn-badge.c7[data-digits="2"] .c7-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C8: 포크 브랜치 노드 (Fork Spark) */
+  .sbn-badge.c8 {
+    height: 18px;
+    padding: 1px 6px 0 0;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c8[data-digits="2"] {
+    padding-right: 9px;
+  }
+  .sbn-badge.c8 .c8-svg {
+    width: 14px;
+    height: 14px;
+    color: var(--sbn-accent);
+  }
+  .sbn-badge.c8 .c8-stem {
+    stroke: color-mix(in srgb, var(--sbn-accent) 70%, var(--wb-muted-fg));
+    stroke-width: 1.35;
+    fill: none;
+  }
+  .sbn-badge.c8 .c8-root {
+    fill: color-mix(in srgb, var(--sbn-accent) 85%, var(--wb-fg));
+  }
+  .sbn-badge.c8 .c8-tip {
+    fill: var(--sbn-accent);
+    animation: sbn-spark-tip 2.8s ease-in-out infinite;
+  }
+  .sbn-badge.c8 .c8-tip.t2 { animation-delay: .55s; }
+  .sbn-badge.c8 .c8-tip.t3 { animation-delay: 1.1s; }
+  .sbn-badge.c8 .c8-num {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* SVG inside preview/rail absolute layers */
+  .sbn-badge.c2 .c2-svg,
+  .sbn-badge.c6 .c6-svg,
+  .sbn-badge.c7 .c7-svg {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+
+  /* Breathe OFF toggle */
+  html[data-breathe="off"] .sbn-badge *,
+  html[data-breathe="off"] .sbn-badge .c2-orbit,
+  html[data-breathe="off"] .mk-breathe-dot {
+    animation: none !important;
   }
 
   /* Lowest priority middle live activity: shrinks to 0 before .rid truncates */
@@ -1294,7 +1712,7 @@
     text-decoration: none;
   }
   .rail-after .ract.is-reply {
-    color: color-mix(in srgb, var(--wb-on-ph-reply) 68%, var(--wb-muted-fg));
+    color: var(--reply-ink);
   }
   .rail-after .ract.is-idle {
     /* Idle rows keep middle cleanly empty while acting as right-push spacer */
@@ -1349,11 +1767,11 @@
     display: inline-flex;
   }
 
-  /* At ultra-narrow rail widths in hover mode, drop ×N if room is needed for Ag + name + 5 actions */
+  /* At ultra-narrow rail widths in hover mode, drop badge if room is needed for Ag + name + 5 actions */
   @container after-rail (max-width: 248px) {
-    .rail-after:not(.state-resting) .rs:hover .sbn-inline,
-    .rail-after:not(.state-resting) .rs:focus-within .sbn-inline,
-    .rail-after.state-hover .rs .sbn-inline {
+    .rail-after:not(.state-resting) .rs:hover .sbn-badge,
+    .rail-after:not(.state-resting) .rs:focus-within .sbn-badge,
+    .rail-after.state-hover .rs .sbn-badge {
       display: none;
     }
   }
@@ -1436,7 +1854,10 @@
 
   @media (prefers-reduced-motion: reduce) {
     .hb .hbr::before,
-    .rail-before .sbn {
+    .rail-before .sbn,
+    .sbn-badge *,
+    .sbn-badge .c2-orbit,
+    .mk-breathe-dot {
       animation: none;
     }
   }
@@ -1470,8 +1891,8 @@
   <header class="mk-toolbar">
     <div class="mk-tb-head">
       <h1 class="mk-title">세션 레일 1줄 컴팩트 레이아웃</h1>
-      <span class="mk-subpill accent">Before vs After</span>
-      <span class="mk-subpill">Material Tonal · Dark</span>
+      <span class="mk-subpill accent">v3 · C1–C8 컴팩트 브리딩 배지</span>
+      <span class="mk-subpill">Before vs After</span>
       <span class="mk-tb-toast" id="mk-toast" role="status" aria-live="polite"></span>
     </div>
 
@@ -1487,99 +1908,59 @@
       <div class="mk-ctrl">
         <span class="mk-ctrl-lbl">행 상태</span>
         <div class="mk-seg" role="group" aria-label="호버 상태 전환">
-          <button type="button" data-state="live" aria-pressed="true">Live Hover (마우스 직접)</button>
-          <button type="button" data-state="resting" aria-pressed="false">Force Resting (비호버)</button>
-          <button type="button" data-state="hover" aria-pressed="false">Force Hover (호버)</button>
+          <button type="button" data-state="live" aria-pressed="true">Live Hover</button>
+          <button type="button" data-state="resting" aria-pressed="false">Force Resting</button>
+          <button type="button" data-state="hover" aria-pressed="false">Force Hover</button>
         </div>
       </div>
 
       <div class="mk-ctrl">
         <span class="mk-ctrl-lbl">레일 너비</span>
         <div class="mk-slider-wrap">
-          <input class="mk-slider" id="mk-width-range" type="range" min="210" max="360" step="2" value="272" aria-label="레일 너비">
+          <input class="mk-slider" id="mk-width-range" type="range" min="196" max="280" step="2" value="272" aria-label="레일 너비">
           <span class="mk-width-val" id="mk-width-val">272px</span>
           <span class="mk-presets">
-            <button type="button" data-w="220" title="좁은 폭 테스트">220</button>
-            <button type="button" data-w="272" class="active" title="기본 폭">272</button>
-            <button type="button" data-w="340" title="넓은 폭 테스트">340</button>
+            <button type="button" data-w="196" title="최소 폭 196px">196</button>
+            <button type="button" data-w="236" title="좁은 폭 236px">236</button>
+            <button type="button" data-w="272" class="active" title="기본 폭 272px">272</button>
+            <button type="button" data-w="280" title="최대 폭 280px">280</button>
           </span>
         </div>
       </div>
 
       <div class="mk-ctrl">
-        <span class="mk-ctrl-lbl">원격 표시 (확정)</span>
-        <span class="mk-subpill">Ag 우하단 초록 점 · 일반 .hosted 제거</span>
+        <span class="mk-ctrl-lbl">테마</span>
+        <div class="mk-seg" role="group" aria-label="테마 전환">
+          <button type="button" data-theme-pick="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-pick="light" aria-pressed="false">Light</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <!-- 6-Style Subagent ×N Comparison Strip -->
-  <section class="mk-sbn-strip" aria-label="서브에이전트 ×N 배지 6종 비교">
+  <!-- 8-Concept Compact Breathing Subagent Badge Gallery (C1-C8) -->
+  <section class="mk-sbn-strip" aria-label="컴팩트 브리딩 서브에이전트 배지 8종 비교">
     <div class="mk-sbn-hd">
-      <span class="mk-sbn-title">서브에이전트 ×N 배지 6종 비교 (카드 클릭 시 아래 After 레일 실시간 전환)</span>
-      <span class="mk-sbn-active-pill" id="mk-sbn-active-label">적용 중: S1 · 오목 웰</span>
+      <div class="mk-sbn-hd-left">
+        <span class="mk-sbn-title">컴팩트 브리딩 배지 8종 (C1–C8 · 클릭 시 아래 After 레일 실시간 적용)</span>
+        <span class="mk-sbn-active-pill" id="mk-sbn-active-label">적용 중: C1 · 아래첨자 로봇</span>
+      </div>
+      <div class="mk-sbn-tools">
+        <button type="button" class="mk-breathe-btn" id="mk-breathe-toggle" aria-pressed="true" title="부드러운 브리딩 애니메이션 켜기/끄기">
+          <span class="mk-breathe-dot" aria-hidden="true"></span>
+          <span id="mk-breathe-label">Breathe 애니메이션 ON</span>
+        </button>
+        <div class="mk-sbn-tool-grp">
+          <span class="mk-ctrl-lbl">카운트 시뮬레이션</span>
+          <div class="mk-seg" role="group" aria-label="서브에이전트 카운트 시뮬레이션">
+            <button type="button" data-sim-count="1" aria-pressed="false">1</button>
+            <button type="button" data-sim-count="3" aria-pressed="true">3</button>
+            <button type="button" data-sim-count="12" aria-pressed="false">12</button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="mk-sbn-grid" id="mk-sbn-grid">
-      <button type="button" class="mk-sbn-card" data-sbn="s1" aria-pressed="true">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S1</span><span class="mk-sbn-name">오목 웰</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s1">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">#141518 오목 깊이감 · 무테·무틴트</div>
-      </button>
-
-      <button type="button" class="mk-sbn-card" data-sbn="s2" aria-pressed="false">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S2</span><span class="mk-sbn-name">무채색 토널 칩</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s2">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">#26282d 무채 칩 · 4px 라운드</div>
-      </button>
-
-      <button type="button" class="mk-sbn-card" data-sbn="s3" aria-pressed="false">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S3</span><span class="mk-sbn-name">쿨 시안 글리프</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s3">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">박스 없음 · #67b7c6 시안 + 6px 간격</div>
-      </button>
-
-      <button type="button" class="mk-sbn-card" data-sbn="s4" aria-pressed="false">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S4</span><span class="mk-sbn-name">점 구분 + 모노</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s4">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">박스 없음 · 미세 · 구분 + 모노 숫자</div>
-      </button>
-
-      <button type="button" class="mk-sbn-card" data-sbn="s5" aria-pressed="false">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S5</span><span class="mk-sbn-name">8% 헤어라인 캡슐</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s5">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">투명 채움 · 10% 헤어라인 4px 칩</div>
-      </button>
-
-      <button type="button" class="mk-sbn-card" data-sbn="s6" aria-pressed="false">
-        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S6</span><span class="mk-sbn-name">라벤더 글리프</span></div>
-        <div class="mk-sbn-preview" data-sbn-style="s6">
-          <span class="hb" data-h="agy"></span>
-          <span class="mk-pv-name">메인</span>
-          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
-        </div>
-        <div class="mk-sbn-desc">박스 없음 · #9d99e8 블루·화이트 분리</div>
-      </button>
-    </div>
+    <div class="mk-sbn-grid" id="mk-sbn-grid"></div>
   </section>
 
   <!-- Rail Comparison Stage -->
@@ -1607,9 +1988,9 @@
     <section class="mk-col" id="col-after" aria-label="After 1줄 컴팩트 레이아웃">
       <div class="mk-col-hd">
         <span class="mk-col-title"><span class="mk-badge-tag after">After</span> 1줄 컴팩트 개선안</span>
-        <span class="mk-col-note">0px 호버 예약 · 이름 우측 ×N</span>
+        <span class="mk-col-note">0px 호버 예약 · 15–22px 브리딩 배지</span>
       </div>
-      <aside class="rail rail-after" id="rail-after" data-sbn-style="s1">
+      <aside class="rail rail-after" id="rail-after" data-sbn-style="c1">
         <div class="rhd">
           <b class="rtitle">세션</b>
           <button type="button" class="radd" aria-label="워크스페이스 추가" title="워크스페이스 추가"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -1626,20 +2007,20 @@
   <!-- Concise Korean Legend -->
   <footer class="mk-legend" aria-label="레이아웃 설계 규칙 요약">
     <section class="mk-leg-sec">
-      <div class="mk-leg-hd">Flex 축소 우선순위 (Resting)</div>
+      <div class="mk-leg-hd">Flex 축소 우선순위 (Resting) &amp; 배지 점유폭</div>
       <ul class="mk-leg-list">
-        <li><span class="mk-prio-num">1</span><span><strong>Badge · ×N · Time 고정</strong> (<span class="mk-leg-code">flex: none</span>) — <span class="mk-leg-code">Ag</span> 배지, 서브에이전트 <span class="mk-leg-code">×N</span>, 우측 타임스탬프는 어떤 폭에서도 잘리지 않음</span></li>
+        <li><span class="mk-prio-num">1</span><span><strong>Badge · 서브에이전트 · Time 고정</strong> (<span class="mk-leg-code">flex: none</span>) — <span class="mk-leg-code">Ag</span>, 15–22px 초소형 배지, 타임스탬프는 어떤 폭(<span class="mk-leg-code">196px–280px</span>)에서도 잘리지 않음</span></li>
         <li><span class="mk-prio-num">2</span><span><strong>세션 이름 2차 축소</strong> (<span class="mk-leg-code">flex: 0 1 auto</span>) — 가운데 활동 텍스트가 <span class="mk-leg-code">0px</span>로 접힌 뒤에만 말줄임(<span class="mk-leg-code">…</span>)</span></li>
         <li><span class="mk-prio-num">3</span><span><strong>가운데 실시간 활동 최우선 양보</strong> (<span class="mk-leg-code">flex: 1 1 0</span>) — 작업 중일 때만 1줄 표시(유휴 시 깨끗한 공백), 좁아지면 가장 먼저 축소</span></li>
       </ul>
     </section>
 
     <section class="mk-leg-sec">
-      <div class="mk-leg-hd">Resting ↔ Hover 엄격 분리 · 배지 · 구현 스코프</div>
+      <div class="mk-leg-hd">v2 확정 규칙 유지 · 배지 클리핑 · 구현 스코프</div>
       <ul class="mk-leg-list">
-        <li><span><strong>비호버 (Resting):</strong> 기본 <span class="mk-leg-code">.hosted</span> 제거(<span class="mk-leg-code">remote_bound</span>만 <span class="mk-leg-code">Ag</span> 우하단 초록 점 표시) 및 우측 <span class="mk-leg-code">66–88px</span> 예약 제거로 타임스탬프 끝 밀착</span></li>
-        <li><span><strong>원형 배지 클리핑 방지 (<span class="mk-leg-code">cb43ac046</span>):</strong> <span class="mk-leg-code">.rl</span>에 <span class="mk-leg-code">padding: 5px 0 5px 5px; margin-left: -5px</span>를 유지해 <span class="mk-leg-code">.qdot</span>(좌상), <span class="mk-leg-code">.hstar</span>(좌하), 초록 원격 점(우하)이 잘리지 않음</span></li>
-        <li><span><strong>호버 / 포커스:</strong> 타임스탬프·활동 텍스트를 숨기고 좌측 그립 + 우측 액션 5종(<span class="mk-leg-code">⚙ ⋯ ✎ ⧉ ⏹</span>)을 우측 끝 정렬로 노출 (극소폭 시 <span class="mk-leg-code">×N</span> 자동 생략)</span></li>
+        <li><span><strong>원격 표시 확정 (<span class="mk-leg-code">(1944)=a</span>):</strong> 일반 <span class="mk-leg-code">.hosted</span> 제거, <span class="mk-leg-code">remote_bound</span>만 <span class="mk-leg-code">Ag</span> 우하단 <span class="mk-leg-code">7px #56d364</span>(<span class="mk-leg-code">1.5px --rs-ground</span> 헤일로) 점 표시</span></li>
+        <li><span><strong>원형 배지 클리핑 방지:</strong> <span class="mk-leg-code">.rail-after .rl</span>의 <span class="mk-leg-code">padding: 5px 0 5px 5px; margin-left: -5px</span> 및 <span class="mk-leg-code">.s1</span> <span class="mk-leg-code">padding: 0 5px 0 0</span> 유지 — <span class="mk-leg-code">.qdot</span>·<span class="mk-leg-code">.hstar</span>·<span class="mk-leg-code">.remote-dot</span> 및 C1–C8 아래첨자 무클리핑</span></li>
+        <li><span><strong>호버 / 포커스:</strong> 타임스탬프·활동 텍스트를 숨기고 좌측 그립 + 우측 액션 5종(<span class="mk-leg-code">⚙ ⋯ ✎ ⧉ ⏹</span>)을 우측 끝 정렬로 노출 (<span class="mk-leg-code">≤248px</span> 호버 시 배지 자동 생략)</span></li>
         <li><span><strong>프로덕션 구현 범위 (스코프 고정):</strong> 실제 반영은 <strong>내부 행 <span class="mk-leg-code">.s1</span> 슬롯 배치 및 Resting/Hover 전환</strong>으로만 한정하며, 외곽 레일 컨테이너 패딩·클리핑이나 기존 1줄 컴팩트 프레임 구조는 변경하지 않음</span></li>
       </ul>
     </section>
@@ -1649,6 +2030,65 @@
 <script>
 (function () {
   "use strict";
+
+  var CONCEPTS = [
+    {
+      id: "c1",
+      code: "C1",
+      name: "아래첨자 로봇",
+      widthTag: "~19px",
+      desc: "13px 시안 브리딩 로봇 우하단에 8.5px ×N 아래첨자 밀착 (--rs-ground 노크아웃)"
+    },
+    {
+      id: "c2",
+      code: "C2",
+      name: "오빗 스웜 코어",
+      widthTag: "18px",
+      desc: "코어 숫자 주위를 3개의 2.2px 발광 위성점이 부드럽게 공전·브리딩"
+    },
+    {
+      id: "c3",
+      code: "C3",
+      name: "스택 덱 로봇",
+      widthTag: "20px",
+      desc: "겹쳐진 후면 봇 실루엣 + 전면 브리딩 봇으로 복수 워커 깊이감 표현"
+    },
+    {
+      id: "c4",
+      code: "C4",
+      name: "노크아웃 카운터 닷",
+      widthTag: "20px",
+      desc: ".qdot/.remote-dot과 동일 언어로 11px 원형 카운터 닷 + 1.5px 헤일로"
+    },
+    {
+      id: "c5",
+      code: "C5",
+      name: "세로 마이크로 스택",
+      widthTag: "15px",
+      desc: "28px 행 높이를 활용해 10px 봇 아래 ×N을 세로 배치 (가로 점유 최소)"
+    },
+    {
+      id: "c6",
+      code: "C6",
+      name: "브리딩 링 게이지",
+      widthTag: "17px",
+      desc: "17×17px 단일 원형 텔레메트리 링 아크가 중앙 숫자 주위를 순환·브리딩"
+    },
+    {
+      id: "c7",
+      code: "C7",
+      name: "로봇 바이저 OLED",
+      widthTag: "19px",
+      desc: "미니 로봇 헤드의 시안 OLED 바이저 화면 안에 카운트 숫자를 직접 표시"
+    },
+    {
+      id: "c8",
+      code: "C8",
+      name: "포크 브랜치 노드",
+      widthTag: "~19px",
+      desc: "부모 노드에서 갈라진 서브 스레드 끝점이 순차 브리딩 + 우하단 숫자"
+    }
+  ];
 
   var ROWS = [
     {
@@ -1766,6 +2206,8 @@
   ];
 
   var selectedId = "art";
+  var activeConcept = "c1";
+  var simCount = 3;
 
   function svgIcon(id, cls) {
     return '<svg class="i' + (cls ? " " + cls : "") + '" aria-hidden="true"><use href="#' + id + '"/></svg>';
@@ -1777,6 +2219,155 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function robotSvgMarkup(cls) {
+    return (
+      '<svg class="i ' + cls + '" viewBox="0 0 16 16" aria-hidden="true">' +
+        '<path d="M8 2.1v2.1"/>' +
+        '<circle cx="8" cy="1.7" r=".95" fill="currentColor" stroke="none"/>' +
+        '<rect x="2.6" y="4.5" width="10.8" height="8.6" rx="2.5"/>' +
+        '<circle cx="6" cy="8.7" r="1.1" fill="currentColor" stroke="none"/>' +
+        '<circle cx="10" cy="8.7" r="1.1" fill="currentColor" stroke="none"/>' +
+        '<path d="M1.1 7.9v2.2M14.9 7.9v2.2"/>' +
+      '</svg>'
+    );
+  }
+
+  /* Shared C1-C8 markup renderer used identically by gallery cards AND #rail-after */
+  function renderSbnBadge(style, count) {
+    var n = Number(count) || 0;
+    if (n <= 0) return "";
+    var digits = n >= 10 ? "2" : "1";
+    var title = "실행 중인 서브에이전트 " + n + "개";
+
+    switch (style) {
+      case "c1":
+        return (
+          '<span class="sbn-badge c1" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c1-bot") +
+            '<span class="c1-sub">×' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c2":
+        return (
+          '<span class="sbn-badge c2" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c2-svg" viewBox="0 0 18 18" aria-hidden="true">' +
+              '<circle class="c2-core" cx="9" cy="9" r="5.3"/>' +
+              '<g class="c2-orbit">' +
+                '<circle class="c2-dot" cx="9" cy="1.7" r="1.15"/>' +
+                '<circle class="c2-dot" cx="15.3" cy="12.6" r="1.15"/>' +
+                '<circle class="c2-dot" cx="2.7" cy="12.6" r="1.15"/>' +
+              '</g>' +
+            '</svg>' +
+            '<span class="c2-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c3":
+        return (
+          '<span class="sbn-badge c3" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c3-svg" viewBox="0 0 16 16" aria-hidden="true">' +
+              '<rect class="c3-back" x="5.4" y="1.6" width="9" height="7.4" rx="2.1" fill="none" stroke="currentColor" stroke-width="1.45"/>' +
+              '<rect class="c3-front-bg" x="1.5" y="4.8" width="9.6" height="8" rx="2.2"/>' +
+              '<g class="c3-front" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M6.3 2.9v1.8"/>' +
+                '<circle cx="6.3" cy="2.4" r=".85" fill="currentColor" stroke="none"/>' +
+                '<rect x="1.5" y="4.8" width="9.6" height="8" rx="2.2"/>' +
+                '<circle cx="4.5" cy="8.6" r=".95" fill="currentColor" stroke="none"/>' +
+                '<circle cx="8.1" cy="8.6" r=".95" fill="currentColor" stroke="none"/>' +
+              '</g>' +
+            '</svg>' +
+            '<span class="c3-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c4":
+        return (
+          '<span class="sbn-badge c4" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c4-bot") +
+            '<span class="c4-dot">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c5":
+        return (
+          '<span class="sbn-badge c5" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c5-bot") +
+            '<span class="c5-num">×' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c6":
+        return (
+          '<span class="sbn-badge c6" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c6-svg" viewBox="0 0 17 17" aria-hidden="true">' +
+              '<circle class="c6-track" cx="8.5" cy="8.5" r="6.75"/>' +
+              '<circle class="c6-arc" cx="8.5" cy="8.5" r="6.75"/>' +
+            '</svg>' +
+            '<span class="c6-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c7":
+        var w = n >= 10 ? 21 : 19;
+        var bodyW = n >= 10 ? 18 : 16;
+        var visorW = n >= 10 ? 14.4 : 12.4;
+        var cx = w / 2;
+        return (
+          '<span class="sbn-badge c7" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c7-svg" viewBox="0 0 ' + w + ' 16" aria-hidden="true">' +
+              '<line x1="' + cx + '" y1="1.1" x2="' + cx + '" y2="3.2" stroke="var(--sbn-chassis-stroke)" stroke-width="1.2" stroke-linecap="round"/>' +
+              '<circle cx="' + cx + '" cy="1.1" r="1" fill="var(--sbn-accent)"/>' +
+              '<rect class="c7-chassis" x="1.5" y="3.2" width="' + bodyW + '" height="11.6" rx="3.2"/>' +
+              '<rect class="c7-visor" x="3.3" y="5" width="' + visorW + '" height="8" rx="1.9"/>' +
+            '</svg>' +
+            '<span class="c7-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c8":
+        return (
+          '<span class="sbn-badge c8" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c8-svg" viewBox="0 0 14 14" aria-hidden="true">' +
+              '<path class="c8-stem" d="M3.2 11.2V4.1M3.2 9.2c0-2.1 5-2.1 5-4.7V3.6M3.2 10c1.9 0 5-.2 7.5-2.4" stroke-linecap="round"/>' +
+              '<circle class="c8-root" cx="3.2" cy="11.4" r="1.4"/>' +
+              '<circle class="c8-tip t1" cx="3.2" cy="3.1" r="1.45"/>' +
+              '<circle class="c8-tip t2" cx="8.2" cy="3.1" r="1.45"/>' +
+              '<circle class="c8-tip t3" cx="11.1" cy="7.2" r="1.35"/>' +
+            '</svg>' +
+            '<span class="c8-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      default:
+        return "";
+    }
+  }
+
+  function renderGallery() {
+    var grid = document.getElementById("mk-sbn-grid");
+    grid.innerHTML = CONCEPTS.map(function (c) {
+      var pressed = c.id === activeConcept ? "true" : "false";
+      return (
+        '<button type="button" class="mk-sbn-card" data-sbn="' + c.id + '" aria-pressed="' + pressed + '">' +
+          '<div class="mk-sbn-card-hd">' +
+            '<span class="mk-sbn-code">' + c.code + '</span>' +
+            '<span class="mk-sbn-name">' + esc(c.name) + '</span>' +
+            '<span class="mk-sbn-wtag">' + esc(c.widthTag) + '</span>' +
+          '</div>' +
+          '<div class="mk-sbn-preview" data-sbn-style="' + c.id + '">' +
+            '<span class="hb" data-h="agy"></span>' +
+            '<span class="mk-pv-name">메인</span>' +
+            renderSbnBadge(c.id, simCount) +
+            '<span class="mk-pv-act">merge_plan</span>' +
+            '<span class="mk-pv-when">지금</span>' +
+          '</div>' +
+          '<div class="mk-sbn-desc">' + esc(c.desc) + '</div>' +
+        '</button>'
+      );
+    }).join("");
   }
 
   function renderWorkspaceShell(innerHtml) {
@@ -1893,9 +2484,8 @@
       ? '<span class="remote-dot" title="원격 호스트 바인딩 (remote_bound)"></span>'
       : "";
 
-    var sbnInlineHtml = row.subagents > 0
-      ? '<span class="sbn-inline" title="실행 중인 서브에이전트 ' + row.subagents + '개">' + svgIcon("i-robot") + '<span>×' + row.subagents + '</span></span>'
-      : "";
+    var effectiveCount = row.subagents > 0 ? simCount : 0;
+    var sbnBadgeHtml = renderSbnBadge(activeConcept, effectiveCount);
 
     var actCls = "ract" + (row.actType === "reply" ? " is-reply" : (!row.working ? " is-idle" : ""));
     var actText = row.working ? esc(row.activity) : "";
@@ -1912,7 +2502,7 @@
                 qdotHtml + starHtml + remoteDotHtml +
               '</span>' +
               '<span class="rid lbl">' + esc(row.name) + '</span>' +
-              sbnInlineHtml +
+              sbnBadgeHtml +
             '</a>' +
             '<span class="' + actCls + '" title="' + actText + '">' + actText + '</span>' +
             '<span class="drslot"><time class="when">' + esc(row.when) + '</time></span>' +
@@ -1927,9 +2517,21 @@
     );
   }
 
-  function renderAll() {
+  function renderRails() {
     document.getElementById("rlist-before").innerHTML = renderWorkspaceShell(ROWS.map(renderBeforeRow).join(""));
     document.getElementById("rlist-after").innerHTML = renderWorkspaceShell(ROWS.map(renderAfterRow).join(""));
+  }
+
+  function renderAll() {
+    renderGallery();
+    renderRails();
+  }
+
+  function getConceptMeta(id) {
+    for (var i = 0; i < CONCEPTS.length; i++) {
+      if (CONCEPTS[i].id === id) return CONCEPTS[i];
+    }
+    return CONCEPTS[0];
   }
 
   var toastTimer = null;
@@ -1951,7 +2553,7 @@
   }
 
   function setWidth(px) {
-    var clamped = Math.max(210, Math.min(360, Number(px) || 272));
+    var clamped = Math.max(196, Math.min(280, Number(px) || 272));
     document.documentElement.style.setProperty("--rail-w", clamped + "px");
     document.getElementById("mk-width-range").value = String(clamped);
     document.getElementById("mk-width-val").textContent = clamped + "px";
@@ -1961,7 +2563,13 @@
     }
   }
 
-  // Toolbar bindings
+  function setBreathe(on) {
+    document.documentElement.setAttribute("data-breathe", on ? "on" : "off");
+    var btn = document.getElementById("mk-breathe-toggle");
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    document.getElementById("mk-breathe-label").textContent = on ? "Breathe 애니메이션 ON" : "Breathe 애니메이션 OFF";
+  }
+
   document.addEventListener("click", function (e) {
     var btn = e.target.closest("button");
     if (btn) {
@@ -1981,27 +2589,41 @@
         }
         return;
       }
+      if (btn.hasAttribute("data-theme-pick")) {
+        var t = btn.getAttribute("data-theme-pick");
+        document.documentElement.setAttribute("data-theme", t);
+        setActivePressed("[data-theme-pick]", "data-theme-pick", t);
+        showToast("테마: " + (t === "light" ? "Light" : "Dark"));
+        return;
+      }
+      if (btn.id === "mk-breathe-toggle") {
+        var curOn = document.documentElement.getAttribute("data-breathe") !== "off";
+        setBreathe(!curOn);
+        showToast("Breathe 애니메이션 " + (!curOn ? "ON" : "OFF"));
+        return;
+      }
+      if (btn.hasAttribute("data-sim-count")) {
+        var nextCount = Number(btn.getAttribute("data-sim-count")) || 3;
+        simCount = nextCount;
+        setActivePressed("[data-sim-count]", "data-sim-count", String(nextCount));
+        renderAll();
+        showToast("카운트 시뮬레이션: " + nextCount);
+        return;
+      }
       if (btn.hasAttribute("data-sbn")) {
         var sbn = btn.getAttribute("data-sbn");
-        var SBN_LABELS = {
-          s1: "S1 · 오목 웰",
-          s2: "S2 · 무채색 토널 칩",
-          s3: "S3 · 쿨 시안 글리프",
-          s4: "S4 · 점 구분 + 모노",
-          s5: "S5 · 8% 헤어라인 캡슐",
-          s6: "S6 · 라벤더 글리프"
-        };
-        setActivePressed("[data-sbn]", "data-sbn", sbn);
+        activeConcept = sbn;
+        var meta = getConceptMeta(sbn);
         document.getElementById("rail-after").setAttribute("data-sbn-style", sbn);
-        document.getElementById("mk-sbn-active-label").textContent = "적용 중: " + (SBN_LABELS[sbn] || sbn);
-        showToast("×N 배지: " + (SBN_LABELS[sbn] || sbn));
+        document.getElementById("mk-sbn-active-label").textContent = "적용 중: " + meta.code + " · " + meta.name;
+        renderAll();
+        showToast("배지 적용: " + meta.code + " · " + meta.name);
         return;
       }
       if (btn.hasAttribute("data-w")) {
         setWidth(btn.getAttribute("data-w"));
         return;
       }
-      // Feedback for action buttons inside rows
       if (btn.closest(".rs")) {
         e.preventDefault();
         var rowEl = btn.closest(".rs");
@@ -2012,14 +2634,13 @@
       }
     }
 
-    // Clicking a session row selects it (.cur) across both rails
     var linkOrRow = e.target.closest(".rs");
     if (linkOrRow) {
       e.preventDefault();
       var rid = linkOrRow.getAttribute("data-rid");
       if (rid && rid !== selectedId) {
         selectedId = rid;
-        renderAll();
+        renderRails();
       }
     }
   });
@@ -2027,6 +2648,10 @@
   document.getElementById("mk-width-range").addEventListener("input", function (e) {
     setWidth(e.target.value);
   });
+
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setBreathe(false);
+  }
 
   renderAll();
   setWidth(272);
