@@ -462,19 +462,6 @@
     "261201-epic-ws-ssh-remote-workspace": {
       "registered_at": "2026-12-01T10:16:03Z"
     },
-    "261201-feat-ws-ext-chat-mcp-integration": {
-      "registered_at": "2026-12-01T08:03:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T05:47:19Z",
-        "impl": {
-          "branch": "impl/develop/donut-jet-probe"
-        }
-      }
-    },
     "261201-research-companion-sandbox-state-machine-and-optimize-skill": {
       "registered_at": "2026-12-01T13:05:51Z"
     },
@@ -535,19 +522,6 @@
     },
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
       "registered_at": "2026-12-02T22:52:12Z"
-    },
-    "261203-feat-ws-ext-local-dev-directory-registration": {
-      "registered_at": "2026-12-03T07:20:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T07:46:39Z",
-        "impl": {
-          "branch": "impl/develop/knelt-cried-buddy"
-        }
-      }
     },
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z"
