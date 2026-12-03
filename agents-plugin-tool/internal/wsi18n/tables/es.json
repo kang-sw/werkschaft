@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Respaldo automático mediante compactación nativa como porcentaje del umbral estricto del agente principal (mínimo 100 %).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Umbral de respaldo nativo",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Poner esta sesión en reposo",
   "js.sleep.title": "¿Poner esta sesión en reposo?",
   "js.sleep.body": "Esta sesión aún tiene trabajo en curso. El reposo detiene el proceso del arnés y puede interrumpir el turno actual o las tareas en segundo plano. El historial se conserva y la sesión se reanuda automáticamente con el siguiente mensaje o correo.",

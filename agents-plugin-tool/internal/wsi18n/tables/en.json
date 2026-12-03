@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Automatic native compaction fallback as a percentage of the lead hard threshold (at least 100%).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Native fallback threshold",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Put this session to sleep",
   "js.sleep.title": "Really put this session to sleep?",
   "js.sleep.body": "This session still has work in progress. Putting it to sleep stops its harness process, which may interrupt the current turn or background tasks. Your conversation history is preserved and resumes automatically on the next message or mail.",

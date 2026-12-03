@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	ItemCompactionNativeFallbackPercent    = "compaction.native_fallback_percent"
+	DefaultCompactionNativeFallbackPercent = 120
 	// ItemCompactionLeadMode selects whether hosted leads use native or ws-managed compaction.
 	ItemCompactionLeadMode = "compaction.lead_mode"
 	// ItemCompactionWorkerMode is the worker counterpart: native or ws-managed
@@ -24,13 +26,23 @@ const (
 
 // CompactionDefaults are shared by every hosted harness and both readers.
 var CompactionDefaults = map[string]string{
-	ItemCompactionSummaryMode:    CompactionSummarySelf,
-	ItemCompactionLeadMode:       CompactionModeWS,
-	ItemCompactionWorkerMode:     CompactionModeWS,
-	"compaction.lead_advisory":   "60%|180k",
-	"compaction.lead_hard":       "80%|230k",
-	"compaction.worker_advisory": "50%|200k",
-	"compaction.worker_hard":     "80%|500k",
+	ItemCompactionNativeFallbackPercent: strconv.Itoa(DefaultCompactionNativeFallbackPercent),
+	ItemCompactionSummaryMode:           CompactionSummarySelf,
+	ItemCompactionLeadMode:              CompactionModeWS,
+	ItemCompactionWorkerMode:            CompactionModeWS,
+	"compaction.lead_advisory":          "60%|180k",
+	"compaction.lead_hard":              "80%|230k",
+	"compaction.worker_advisory":        "50%|200k",
+	"compaction.worker_hard":            "80%|500k",
+}
+
+// ParseNativeFallbackPercent parses the native fallback threshold as a percent of hard.
+func ParseNativeFallbackPercent(value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 100 {
+		return 0, fmt.Errorf("native fallback percent must be a base-10 integer >= 100; got %q", value)
+	}
+	return n, nil
 }
 
 // ThresholdPattern is the existing percent/token/whichever-first grammar.

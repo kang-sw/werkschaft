@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Fallback automático para compactação nativa como porcentagem do limite rígido do agente principal (mínimo de 100%).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Limite de fallback nativo",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Colocar esta sessão em repouso",
   "js.sleep.title": "Colocar esta sessão em repouso mesmo?",
   "js.sleep.body": "Esta sessão ainda tem trabalho em andamento. O repouso encerra o processo do harness e pode interromper o turno atual ou tarefas em segundo plano. O histórico da conversa é preservado e a sessão é retomada automaticamente na próxima mensagem ou correspondência.",

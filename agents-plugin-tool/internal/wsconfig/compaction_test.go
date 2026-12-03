@@ -221,3 +221,40 @@ func TestCompactionSummaryModeLayerMajor(t *testing.T) {
 	r.sessionR = compactionSession{ItemCompactionSummaryMode: CompactionSummaryPooled, ItemCompactionSummaryMode + ".codex": CompactionSummarySelf}
 	check(CompactionSummarySelf, ScopeSession)
 }
+
+func TestNativeFallbackPercent(t *testing.T) {
+	for raw, want := range map[string]int{"100": 100, "120": 120, " 150 ": 150} {
+		got, err := ParseNativeFallbackPercent(raw)
+		if err != nil || got != want {
+			t.Fatalf("%q: %d %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"", "99", "0", "-5", "120%", "120.5", "abc"} {
+		if _, err := ParseNativeFallbackPercent(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	key := ItemCompactionNativeFallbackPercent
+	if CompactionDefaults[key] != "120" || DefaultScope(key) != ScopeProject {
+		t.Fatal("default or scope drift")
+	}
+	r := NewResolver(Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}, nil, nil, nil)
+	for _, tc := range []struct {
+		key, value    string
+		scope         Scope
+		harness, want string
+	}{
+		{key + ".codex", "135", ScopeGlobal, "codex", "135"},
+		{key, "140", ScopeProject, "codex", "140"},
+		{key + ".codex", "150", ScopeProject, "codex", "150"},
+		{key, "140", ScopeProject, "*", "140"},
+	} {
+		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := r.Compaction("", key, tc.harness, "")
+		if err != nil || got.Value != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}

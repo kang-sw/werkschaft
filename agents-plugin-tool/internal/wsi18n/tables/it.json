@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Ripiego automatico sulla compattazione nativa come percentuale della soglia rigida dell’agente principale (almeno 100%).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Soglia di ripiego nativo",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Metti questa sessione in sospensione",
   "js.sleep.title": "Mettere davvero questa sessione in sospensione?",
   "js.sleep.body": "Questa sessione ha ancora attività in corso. La sospensione arresta il processo dell’harness e può interrompere il turno attuale o le attività in background. La cronologia viene conservata e la sessione riprende automaticamente al prossimo messaggio o alla prossima mail.",

@@ -51,6 +51,7 @@ var transferPortableKeys = map[string]string{
 	"compaction.lead_advisory":                   "compaction",
 	"compaction.lead_hard":                       "compaction",
 	"compaction.worker_advisory":                 "compaction",
+	"compaction.native_fallback_percent":         "compaction",
 	"compaction.worker_hard":                     "compaction",
 	"worktree.nudge_stale_days":                  "compaction",
 	"worktree.nudge_preserved_gb":                "compaction",
