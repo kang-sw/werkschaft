@@ -415,16 +415,12 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		h := newLeadHarness(t)
 		var gate atomic.Bool
 		var once sync.Once
+		var proceedOnce sync.Once
 		entered := make(chan struct{})
 		proceed := make(chan struct{})
-		t.Cleanup(func() {
-			once.Do(func() {})
-			select {
-			case <-proceed:
-			default:
-				close(proceed)
-			}
-		})
+		closeProceed := func() {
+			proceedOnce.Do(func() { close(proceed) })
+		}
 
 		var targetID string
 		opts := h.opts
@@ -458,6 +454,10 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		var got State
 		var getErr error
 		getDone := make(chan struct{})
+		t.Cleanup(func() {
+			closeProceed()
+			<-getDone
+		})
 		go func() {
 			defer close(getDone)
 			got, getErr = r.Get(targetID)
@@ -467,7 +467,7 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		if _, err := r.SetExtChatAccess(targetID, nil); err != nil {
 			t.Fatalf("concurrent SetExtChatAccess: %v", err)
 		}
-		close(proceed)
+		closeProceed()
 		wstestutil.WaitSignal(t, "Get finished", getDone)
 		if getErr != nil {
 			t.Fatalf("Get: %v", getErr)
@@ -496,16 +496,12 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		r1.Close()
 
 		var once sync.Once
+		var proceedOnce sync.Once
 		entered := make(chan struct{})
 		proceed := make(chan struct{})
-		t.Cleanup(func() {
-			once.Do(func() {})
-			select {
-			case <-proceed:
-			default:
-				close(proceed)
-			}
-		})
+		closeProceed := func() {
+			proceedOnce.Do(func() { close(proceed) })
+		}
 
 		opts := h.opts
 		opts.closedSnapshotRead = func(id string) {
@@ -518,13 +514,14 @@ func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
 		serving := make(chan struct{})
 		r2.StartForPublication(nil, serving)
 		t.Cleanup(r2.Close)
+		t.Cleanup(closeProceed)
 		close(serving)
 
 		wstestutil.WaitSignal(t, "hydrateClosedRows entered snapshot read", entered)
 		if _, err := r2.SetExtChatAccess(targetID, nil); err != nil {
 			t.Fatalf("concurrent SetExtChatAccess: %v", err)
 		}
-		close(proceed)
+		closeProceed()
 		wstestutil.Wait(t, "startup row hydrated", func() (bool, string) {
 			r2.mu.Lock()
 			_, ok := r2.closedRows[targetID]
