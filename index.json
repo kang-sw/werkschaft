@@ -515,7 +515,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/v0.55.1",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-03T13:05:21Z",
         "impl": {
           "branch": "impl/track/v0.55.1/hanky-step-wool"
@@ -524,9 +524,6 @@
     },
     "261203-feat-session-rail-compact-row-layout": {
       "registered_at": "2026-12-03T13:58:49Z"
-    },
-    "261203-feat-settings-workflow-ia-reorg-and-search": {
-      "registered_at": "2026-12-03T05:02:08Z"
     },
     "261203-feat-user-alarm-and-call-user": {
       "registered_at": "2026-12-03T06:46:07Z"
