@@ -269,7 +269,7 @@ const snapshot = '/api/config/snapshot';
 
           await pickSection('compaction');
           await pickSection('adapters');
-          await pickSection('profiles');
+          await pickSection('agents');
           const claudeProfHead = await frame().locator('[data-config-key="agent.profile.agent-worker-claude"] .prof-head').evaluate(head => {
             const hRect = head.getBoundingClientRect();
             const pillRect = head.querySelector('.kprov').getBoundingClientRect();
@@ -490,7 +490,7 @@ const snapshot = '/api/config/snapshot';
     await scopeButton('repo').click();
     await show('repo', root, root);
 
-    await pickSection('profiles');
+    await pickSection('agents');
     const profile = row('agent.profile.reviewer-readonly');
     await profile.locator('[data-settings-profile-json] summary').click();
     const raw = await profile.locator('.prof-json').textContent();

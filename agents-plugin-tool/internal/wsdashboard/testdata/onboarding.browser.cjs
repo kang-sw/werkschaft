@@ -481,7 +481,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     // --- Ch. 6: Worktree Management (project-scoped + numeric UX) ------------------
     await toc(home, 'worktree').click();
     await home.locator('.wob[data-chapter="worktree"]').waitFor();
-    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=profiles');
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=execution');
     const staleInput = home.locator('[data-wob-config="worktree.nudge_stale_days"]');
     await staleInput.waitFor();
     const origStale = await staleInput.inputValue();
@@ -501,7 +501,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     // --- Ch. 7: Review & Quality Gates (project-scoped + numeric UX) ---------------
     await toc(home, 'review-gates').click();
     await home.locator('.wob[data-chapter="review-gates"]').waitFor();
-    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=workflow');
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=review');
     await home.locator('[data-wob-config="review.watermark_mode"] [data-wob-choice="nudge"]').click();
     await home.locator('[data-wob-row="review.watermark_mode"] .wob-row-status[data-kind="ok"]').waitFor();
     const mergesInput = home.locator('[data-wob-config="review.watermark_merges"]');
