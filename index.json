@@ -487,6 +487,9 @@
     "261203-bug-compaction-zero-tool-runaway-guard": {
       "registered_at": "2026-12-03T03:16:30Z"
     },
+    "261203-chore-align-todo-trivial-delegate-convention": {
+      "registered_at": "2026-12-03T04:24:34Z"
+    },
     "261203-feat-companion-weather-season-backdrop": {
       "registered_at": "2026-12-03T03:04:19Z"
     },
