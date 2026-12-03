@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "扩展来源",
   "js.settings.key.dashboard.lan_enabled.description": "允许局域网内其他设备使用令牌查看仪表板。",
   "js.settings.key.dashboard.lan_enabled.label": "局域网访问仪表板",
+  "js.settings.key.dashboard.lang_seeded.description": "开启表示已执行过一次性的浏览器语言检查，仅在所有解析范围内均未设置 workflow.lang 时自动设置初始值。不会覆盖用户配置或后来清除的值。此标记独立于界面语言 Cookie ws_dashboard_lang。仅全局值生效。",
+  "js.settings.key.dashboard.lang_seeded.label": "浏览器语言检查已完成",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "仪表板消息等待达到此时长后发出提醒。",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "未交付邮箱提醒",
   "js.settings.key.dashboard.onboarding_completed.description": "开启后，首页的设置与指南卡片会将设置标记为已完成，并打开指南章节，而不是第一个未完成的设置步骤。该卡片始终留在首页；完成实时导览会开启此项，关闭后设置会重新显示为未完成。",

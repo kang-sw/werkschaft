@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Origini delle estensioni",
   "js.settings.key.dashboard.lan_enabled.description": "Consente agli altri dispositivi della rete locale di vedere il pannello con un token.",
   "js.settings.key.dashboard.lan_enabled.label": "Accesso al pannello via LAN",
+  "js.settings.key.dashboard.lang_seeded.description": "Se attivo, è già stato eseguito il controllo unico della lingua del browser per inizializzare workflow.lang, solo quando non era impostato in nessuno degli ambiti risolti. Non sovrascrive valori configurati dall’utente o cancellati in seguito. È indipendente dal cookie della lingua dell’interfaccia ws_dashboard_lang. Si applica solo il valore globale.",
+  "js.settings.key.dashboard.lang_seeded.label": "Controllo della lingua del browser completato",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Avverte quando un messaggio del pannello attende da questo tempo.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Avviso di mancata consegna",
   "js.settings.key.dashboard.onboarding_completed.description": "Se attiva, la scheda di configurazione e guida della Home segna la configurazione come completata e si apre sui capitoli della Guida invece che sul primo passaggio di configurazione non completato. La scheda resta sempre nella Home; terminare il tour dal vivo la attiva, e disattivarla mostra di nuovo la configurazione come non completata.",

@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "拡張機能ソース",
   "js.settings.key.dashboard.lan_enabled.description": "ローカルネットワークの機器がトークンで閲覧できるようにします。",
   "js.settings.key.dashboard.lan_enabled.label": "LAN 経由のダッシュボードアクセス",
+  "js.settings.key.dashboard.lang_seeded.description": "オンの場合、workflow.lang の初期設定に使うブラウザー言語の一度限りの確認は実行済みです。すべての解決対象スコープで workflow.lang が未設定の場合のみ初期設定し、ユーザーが設定した値や後から消去した値を上書きしません。画面言語の Cookie ws_dashboard_lang とは独立しています。グローバル値のみが適用されます。",
+  "js.settings.key.dashboard.lang_seeded.label": "ブラウザー言語の確認完了",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "メッセージの未配信時間がこの値に達すると警告します。",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "未配信メールの通知",
   "js.settings.key.dashboard.onboarding_completed.description": "オンにすると、ホームのセットアップとガイドのカードがセットアップを完了として示し、最初の未完了のセットアップ手順ではなくガイドの章を開きます。カードは常にホームに表示されます。ライブツアーを終えるとオンになり、オフにするとセットアップは再び未完了として表示されます。",

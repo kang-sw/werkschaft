@@ -95,6 +95,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.audit_body_cap_kib":               "adapters/portable",
 		"dashboard.session_retention_days":           "adapters/portable",
 		"dashboard.audit_retention_days":             "adapters/portable",
+		"dashboard.lang_seeded":                      "/excluded",
 		"dashboard.onboarding_completed":             "/excluded",
 		"dashboard.voice_backend":                    "adapters/skip",
 		"dashboard.voice_backend_order":              "adapters/skip",

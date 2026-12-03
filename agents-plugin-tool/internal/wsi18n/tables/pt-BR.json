@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Fontes de extensões",
   "js.settings.key.dashboard.lan_enabled.description": "Permite que dispositivos da rede local vejam o painel usando um token.",
   "js.settings.key.dashboard.lan_enabled.label": "Acesso ao painel pela rede local",
+  "js.settings.key.dashboard.lang_seeded.description": "Quando ativado, a verificação única do idioma do navegador para inicializar workflow.lang já foi executada, apenas quando workflow.lang não estava definido em nenhum dos escopos resolvidos. Não sobrescreve valores configurados pelo usuário ou apagados posteriormente. É independente do cookie de idioma da interface ws_dashboard_lang. Somente o valor global se aplica.",
+  "js.settings.key.dashboard.lang_seeded.label": "Verificação do idioma do navegador concluída",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Avisa quando a mensagem do painel completa este tempo em espera.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Alerta de mensagem não entregue",
   "js.settings.key.dashboard.onboarding_completed.description": "Quando ativado, o cartão de configuração e guia do Início marca a configuração como concluída e abre nos capítulos do Guia em vez da primeira etapa de configuração pendente. O cartão sempre fica no Início; concluir o tour ao vivo o ativa, e desativá-lo mostra a configuração como pendente de novo.",

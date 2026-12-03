@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "확장 프로그램 소스",
   "js.settings.key.dashboard.lan_enabled.description": "네트워크 인터페이스에서도 리스닝해 액세스 토큰으로 다른 기기 접속을 허용합니다 (전역 전용).",
   "js.settings.key.dashboard.lan_enabled.label": "LAN 원격 접근 허용",
+  "js.settings.key.dashboard.lang_seeded.description": "켜져 있으면 workflow.lang을 자동 초기 설정하기 위한 일회성 브라우저 언어 확인을 이미 실행한 상태입니다. 확인 시 모든 해석 대상 범위에서 workflow.lang이 미설정인 경우에만 초기 설정하며, 사용자가 설정하거나 나중에 지운 값을 덮어쓰지 않습니다. 화면 언어 쿠키 ws_dashboard_lang과 독립적이며 전역 값만 적용됩니다.",
+  "js.settings.key.dashboard.lang_seeded.label": "브라우저 언어 확인 완료",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "수신자 메일박스에 읽히지 않고 남은 메시지에 대해 발신자에게 시스템 알림을 보낼 시간(분).",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "미전달 메일 알림 시간",
   "js.settings.key.dashboard.onboarding_completed.description": "켜 두면 홈의 설정 및 가이드 카드가 설정을 완료로 표시하고, 완료되지 않은 첫 설정 단계 대신 가이드 장을 엽니다. 카드는 항상 홈에 남아 있습니다. 라이브 투어를 마치면 켜지고, 끄면 설정이 다시 완료되지 않은 상태로 표시됩니다.",

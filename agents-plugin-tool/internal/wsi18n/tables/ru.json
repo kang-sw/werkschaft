@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Источники расширений",
   "js.settings.key.dashboard.lan_enabled.description": "Позволяет устройствам локальной сети просматривать панель по токену.",
   "js.settings.key.dashboard.lan_enabled.label": "Доступ к панели по локальной сети",
+  "js.settings.key.dashboard.lang_seeded.description": "Если включено, однократная проверка языка браузера для начальной установки workflow.lang уже выполнена. Установка выполняется только при отсутствии workflow.lang во всех учитываемых областях. Значения, заданные пользователем или позднее очищенные, не перезаписываются. Параметр независим от cookie языка интерфейса ws_dashboard_lang. Применяется только глобальное значение.",
+  "js.settings.key.dashboard.lang_seeded.label": "Проверка языка браузера завершена",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Показывает предупреждение, когда сообщение панели ожидает это время.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Предупреждение о недоставленном сообщении",
   "js.settings.key.dashboard.onboarding_completed.description": "Если включено, карточка настройки и руководства на главной странице отмечает настройку как завершённую и открывается на главах руководства, а не на первом незавершённом шаге настройки. Карточка всегда остаётся на главной странице; завершение живого тура включает этот параметр, а выключение снова показывает настройку как незавершённую.",

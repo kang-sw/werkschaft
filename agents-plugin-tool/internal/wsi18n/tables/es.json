@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Fuentes de extensiones",
   "js.settings.key.dashboard.lan_enabled.description": "Permite a otros equipos de la red local ver el panel con un token.",
   "js.settings.key.dashboard.lan_enabled.label": "Acceso al panel por LAN",
+  "js.settings.key.dashboard.lang_seeded.description": "Si está activado, ya se ha realizado la comprobación única del idioma del navegador para inicializar workflow.lang, solo cuando no estaba definido en ningún ámbito resuelto. No sobrescribe valores configurados por el usuario ni borrados posteriormente. Es independiente de la cookie de idioma de la interfaz ws_dashboard_lang. Solo se aplica el valor global.",
+  "js.settings.key.dashboard.lang_seeded.label": "Comprobación del idioma del navegador completada",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Avisa cuando el mensaje del panel lleva este tiempo esperando.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Alerta de mensajes sin entregar",
   "js.settings.key.dashboard.onboarding_completed.description": "Si está activado, la tarjeta de configuración y guía de Inicio marca la configuración como completa y se abre en los capítulos de la Guía en lugar del primer paso de configuración pendiente. La tarjeta siempre permanece en Inicio; terminar el recorrido en vivo lo activa, y desactivarlo vuelve a mostrar la configuración como pendiente.",

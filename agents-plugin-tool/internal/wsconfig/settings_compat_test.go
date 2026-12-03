@@ -13,7 +13,7 @@ func TestSettingsConfigWritePreservesUnknownMembersAndKnownSiblingLeaves(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"schema_version":1,"future":{"flag":true},"agents":{"future_agent":{"flag":true},"model_aliases":{"small":{"codex":{"backend":"codex","model":"before","future_leaf":{"flag":true}},"pi":{"backend":"pi","model":"sibling"}},"large":{"codex":{"backend":"codex","model":"untouched"}}}},"overrides":{"unknown.setting":"old"},"structured_overrides":{"worktree.profile.old":{"future_object":{"flag":true}}}}`
+	raw := `{"schema_version":1,"future":{"flag":true},"agents":{"future_agent":{"flag":true},"model_aliases":{"small":{"codex":{"backend":"codex","model":"before","future_leaf":{"flag":true}},"pi":{"backend":"pi","model":"sibling"}},"large":{"codex":{"backend":"codex","model":"untouched"}}}},"overrides":{"unknown.setting":"old","dashboard.lang_seeded":"true","future.setting":"opaque value"},"structured_overrides":{"worktree.profile.old":{"future_object":{"flag":true}}}}`
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,11 @@ func TestSettingsConfigWritePreservesUnknownMembersAndKnownSiblingLeaves(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	for key, want := range map[string]string{"dashboard.lang_seeded": "true", "unknown.setting": "old", "future.setting": "opaque value"} {
+		if got := files[ScopeGlobal].Overrides[key]; got != want {
+			t.Errorf("legacy round-trip changed %s: got %q, want %q", key, got, want)
+		}
+	}
 	if value := files[ScopeGlobal].Overrides["workflow.lang"]; value != "Korean" {
 		t.Errorf("legacy rewrite lost settings value: %q", value)
 	}
@@ -61,6 +66,11 @@ func TestSettingsConfigWritePreservesUnknownMembersAndKnownSiblingLeaves(t *test
 	files, err = FileLayers(opts)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"dashboard.lang_seeded": "true", "unknown.setting": "old", "future.setting": "opaque value"} {
+		if got := files[ScopeGlobal].Overrides[key]; got != want {
+			t.Errorf("legacy round-trip changed %s: got %q, want %q", key, got, want)
+		}
 	}
 	aliases := files[ScopeGlobal].Agents.ModelAliases
 	if _, ok := aliases["small"]["codex"]; ok || aliases["small"]["pi"].Model != "sibling" || aliases["large"]["codex"].Model != "untouched" {

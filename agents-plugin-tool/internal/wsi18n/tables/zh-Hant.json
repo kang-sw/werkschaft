@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "擴充功能來源",
   "js.settings.key.dashboard.lan_enabled.description": "允許區域網路內其他裝置使用權杖檢視儀表板。",
   "js.settings.key.dashboard.lan_enabled.label": "區域網路存取儀表板",
+  "js.settings.key.dashboard.lang_seeded.description": "開啟表示已執行過一次性的瀏覽器語言檢查，僅在所有解析範圍內均未設定 workflow.lang 時自動設定初始值。不會覆寫使用者設定或之後清除的值。此標記獨立於介面語言 Cookie ws_dashboard_lang。僅全域值生效。",
+  "js.settings.key.dashboard.lang_seeded.label": "瀏覽器語言檢查已完成",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "儀表板訊息等待達到此時間後發出提醒。",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "未遞送信箱提醒",
   "js.settings.key.dashboard.onboarding_completed.description": "開啟後，首頁的設定與指南卡片會將設定標示為已完成，並開啟指南章節，而不是第一個未完成的設定步驟。該卡片始終留在首頁；完成即時導覽會開啟此項，關閉後設定會重新顯示為未完成。",

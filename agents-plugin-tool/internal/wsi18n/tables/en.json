@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Extension sources",
   "js.settings.key.dashboard.lan_enabled.description": "Allow other devices on the local network to view the dashboard using a token.",
   "js.settings.key.dashboard.lan_enabled.label": "LAN dashboard access",
+  "js.settings.key.dashboard.lang_seeded.description": "When true, the dashboard has already run its one-time browser-language auto-seed check for workflow.lang, which seeds only when workflow.lang is unset across all resolved scopes. It will not overwrite user-configured or later-cleared values. This marker is independent of the dashboard UI language cookie (ws_dashboard_lang). Only the global value applies.",
+  "js.settings.key.dashboard.lang_seeded.label": "Browser language check complete",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Show a warning after a dashboard message has waited this long.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Undelivered mailbox alert",
   "js.settings.key.dashboard.onboarding_completed.description": "When on, Home's setup and guide card marks Setup complete and opens on the Guide chapters instead of the first unfinished Setup step. The card always stays on Home; finishing the live tour turns this on, and turning it off shows Setup as unfinished again.",

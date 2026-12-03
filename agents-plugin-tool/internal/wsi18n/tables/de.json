@@ -2876,6 +2876,8 @@
   "js.settings.key.dashboard.extension_sources.label": "Erweiterungsquellen",
   "js.settings.key.dashboard.lan_enabled.description": "Erlaubt Geräten im gleichen Netz, das Dashboard mit einem Token zu öffnen.",
   "js.settings.key.dashboard.lan_enabled.label": "Dashboard-Zugriff im LAN",
+  "js.settings.key.dashboard.lang_seeded.description": "Wenn aktiviert, wurde die einmalige Prüfung der Browsersprache für workflow.lang bereits ausgeführt. Sie setzt die Sprache nur, wenn workflow.lang in allen aufgelösten Geltungsbereichen nicht gesetzt ist, und überschreibt weder benutzerdefinierte noch später gelöschte Werte. Unabhängig vom Cookie ws_dashboard_lang für die Oberflächensprache. Nur der globale Wert gilt.",
+  "js.settings.key.dashboard.lang_seeded.label": "Browsersprachprüfung abgeschlossen",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.description": "Zeigt nach dieser Wartezeit eine Warnung zu einer Dashboard-Nachricht.",
   "js.settings.key.dashboard.mailbox_undelivered_minutes.label": "Warnung bei nicht zugestellter Post",
   "js.settings.key.dashboard.onboarding_completed.description": "Wenn aktiviert, markiert die Einrichtungs- und Anleitungskarte der Startseite die Einrichtung als abgeschlossen und öffnet die Anleitungskapitel statt des ersten offenen Einrichtungsschritts. Die Karte bleibt immer auf der Startseite; das Beenden der Live-Tour aktiviert dies, und Deaktivieren zeigt die Einrichtung wieder als offen.",
