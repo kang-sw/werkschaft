@@ -28,6 +28,17 @@
     modal.initialized = true;
     diagramPost(modal, { wbDoc: "diagram-init", snapshot: modal.snapshot, theme: diagramTheme() });
   }
+  function sizeDiagram(modal, refit) {
+    modal.sheet.classList.toggle("wsv-fullscreen-extended", modal.extended);
+    modal.sheet.style.setProperty("--sheet-inset", (modal.extended ? 16 : Math.max(16, (window.innerWidth - 1280) / 2)) + "px");
+    modal.widthBtn.hidden = window.innerWidth - 32 <= 1280;
+    modal.widthBtn.setAttribute("aria-pressed", String(modal.extended));
+    var label = modal.extended ? t("js.card.width.normal", "Restore normal width") : t("js.card.width.extend", "Extend to full width");
+    modal.widthBtn.title = label;
+    modal.widthBtn.setAttribute("aria-label", label);
+    // The sandbox owns the camera; ask it to fit after the sheet width changes.
+    if (refit && modal.initialized) diagramPost(modal, { wbDoc: "diagram-refit" });
+  }
   function closeDiagram(refocus) {
     var modal = diagramModal;
     if (!modal) return;
@@ -67,7 +78,9 @@
     var title = d.createElement("span"); title.textContent = overlay.getAttribute("aria-label");
     var exit = d.createElement("button"); exit.type = "button"; exit.className = "wsv-fullscreen-close";
     exit.textContent = "×"; exit.title = t("js.viewer.close", "Close"); exit.setAttribute("aria-label", exit.title);
-    bar.appendChild(title); bar.appendChild(exit); sheet.appendChild(bar);
+    var widthBtn = d.createElement("button"); widthBtn.type = "button"; widthBtn.className = "wsv-fullscreen-width";
+    widthBtn.innerHTML = '<svg class="li" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>';
+    bar.appendChild(title); bar.appendChild(widthBtn); bar.appendChild(exit); sheet.appendChild(bar);
     var frame = d.createElement("iframe"); frame.className = "wsv-fullscreen-frame";
     frame.title = overlay.getAttribute("aria-label");
     // Deliberately not a doc-frame: height reports, virtualization and panel
@@ -75,7 +88,7 @@
     frame.setAttribute("sandbox", source.getAttribute("sandbox"));
     frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
     sheet.appendChild(frame);
-    var modal = { overlay: overlay, frame: frame, source: source, key: key,
+    var modal = { overlay: overlay, sheet: sheet, widthBtn: widthBtn, extended: false, frame: frame, source: source, key: key,
       requestId: message.requestId, snapshot: snapshot, initialized: false, inert: [],
       bodyOverflow: d.body.style.overflow, rootOverflow: d.documentElement.style.overflow };
     modal.themeObserver = new MutationObserver(function () {
@@ -90,6 +103,11 @@
     });
     modal.sourceObserver.observe(d.body, { childList: true, subtree: true });
     diagramModal = modal;
+    sizeDiagram(modal, false);
+    widthBtn.addEventListener("click", function () {
+      modal.extended = !modal.extended;
+      sizeDiagram(modal, true);
+    });
     frame.addEventListener("load", function () { initDiagram(modal); });
     exit.addEventListener("click", function () { closeDiagram(); });
     overlay.addEventListener("click", function (e) { if (e.target === overlay) closeDiagram(); });
@@ -405,6 +423,7 @@
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   window.addEventListener("resize", function () {
+    if (diagramModal) sizeDiagram(diagramModal, true);
     if (!ov || ov.hidden || !st.w) return;
     var fitted = Math.abs(st.s - st.fit) < .001;
     limits();
