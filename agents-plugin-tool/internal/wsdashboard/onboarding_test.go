@@ -29,8 +29,8 @@ func TestHomeOnboardingTourContracts(t *testing.T) {
 }
 
 // TestOnboardingReleaseNotesClient runs the Home Tutorial Hub Release Notes
-// unit suite: wide docked card, version switching, localStorage collapse and
-// read-version persistence, badge popover open/close/Escape/Pin, narrow
+// unit suite: always-collapsed initial load, badge popover open/close/Escape/Pin,
+// wide docked card, version switching, read-version persistence, narrow
 // viewport adaptation, reactive data-lang reload, and empty/error fallback.
 func TestOnboardingReleaseNotesClient(t *testing.T) {
 	if testing.Short() {

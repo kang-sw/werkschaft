@@ -59,27 +59,19 @@ async function homeFrame(page) {
     await page.locator('#frames iframe.sframe.on').waitFor();
     let home = await homeFrame(page);
 
-    // 1. Wide expanded (1440x900 dark & light)
+    // 1. Wide load ALWAYS starts collapsed (1440x900): badge visible, side card & popover hidden
     const side = home.locator('[data-wob-slot="release-notes"]');
     const badgeSlot = home.locator('[data-wob-slot="release-notes-badge"]');
-    await side.locator('.wob-rn-card').waitFor();
-    assert.equal(await side.isVisible(), true, 'side card visible on 1440px wide');
-    assert.equal(await badgeSlot.isHidden(), true, 'badge hidden when side card expanded');
+    const badgeBtn = home.locator('[data-wob-rn="badge"]');
+    const dot = home.locator('[data-wob-rn="unread"]');
+    const pop = home.locator('[data-wob-rn="popover"]');
+    await badgeBtn.waitFor();
+    assert.equal(await side.isHidden(), true, 'side card starts collapsed on 1440px wide');
+    assert.equal(await badgeSlot.isVisible(), true, 'badge visible on initial wide load');
+    assert.equal(await pop.isHidden(), true, 'popover closed on initial wide load');
+    assert.equal(await dot.isVisible(), true, 'unread dot visible before opening popover');
+    await shot(page, 'rn-wide-collapsed-dark.png', home);
 
-    const wideGeom = await home.evaluate(() => {
-      const box = document.querySelector('.dlanding'), b = box.getBoundingClientRect();
-      const stage = document.querySelector('.wob-stage').getBoundingClientRect();
-      const rn = document.querySelector('[data-wob-slot="release-notes"]').getBoundingClientRect();
-      const mid = b.left + box.clientLeft + box.clientWidth / 2;
-      return {
-        rnWidth: rn.width,
-        off: Math.abs((stage.left + stage.right) / 2 - mid),
-        overflowX: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth
-      };
-    });
-    assert.ok(wideGeom.rnWidth >= 260 && wideGeom.rnWidth <= 284, 'side card ~272px wide, got ' + wideGeom.rnWidth);
-    assert.ok(wideGeom.off < 2, '.wob-stage centered, off=' + wideGeom.off);
-    assert.equal(wideGeom.overflowX, false, 'zero horizontal overflow on wide');
     const enPayload = await home.evaluate(() => fetch('/api/release-notes?lang=en', { credentials: 'same-origin' }).then(r => r.json()));
     const koPayload = await home.evaluate(() => fetch('/api/release-notes?lang=ko', { credentials: 'same-origin' }).then(r => r.json()));
     assert.ok(enPayload.versions.length >= 2, 'at least two embedded releases available');
@@ -88,45 +80,8 @@ async function homeFrame(page) {
     const altEntry = enPayload.versions.find(v => v.version !== latestEntry.version);
     const koLatest = koPayload.versions.find(v => v.version === latestVer) || koPayload.versions[0];
 
-    const enText = await side.innerText();
-    assert.match(enText, /What's New/);
-    assert.ok(enText.includes(latestEntry.items[0].title), 'displays latest English release note title');
-    assert.equal(enText.includes('/settings?section='), false, 'no raw settings URL in release notes');
-
-    await shot(page, 'rn-wide-expanded-dark.png', home);
-    await pinTheme(page, 'light');
-    await shot(page, 'rn-wide-expanded-light.png', home);
-    await pinTheme(page, 'dark');
-
-    // 2. Version switching (latest <-> alternate embedded version)
-    const verSel = side.locator('[data-wob-rn="version"]');
-    assert.equal(await verSel.inputValue(), latestEntry.version);
-    await verSel.selectOption(altEntry.version);
-    await side.locator('.wob-rn-item-title', { hasText: altEntry.items[0].title }).waitFor();
-    assert.ok((await side.innerText()).includes(altEntry.date));
-    await side.locator('[data-wob-rn="version"]').selectOption(latestEntry.version);
-    await side.locator('.wob-rn-item-title', { hasText: latestEntry.items[0].title }).waitFor();
-
-    // 3. Wide collapsed + reload persistence + badge popover + Pin to side
-    const wobWidthBefore = await home.locator('.wob').evaluate(el => el.getBoundingClientRect().width);
-    await side.locator('[data-wob-rn="collapse"]').click();
-    assert.equal(await side.isHidden(), true, 'side card hidden after collapse');
-    assert.equal(await badgeSlot.isVisible(), true, 'badge visible in TOC head row');
-    const wobWidthAfter = await home.locator('.wob').evaluate(el => el.getBoundingClientRect().width);
-    assert.ok(wobWidthAfter > wobWidthBefore + 100, '.wob expands when side card collapses');
-    assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.releaseNotes.collapsed')), '1');
-    await shot(page, 'rn-wide-collapsed-dark.png', home);
-
-    // Reload -> stays collapsed
-    await page.reload();
-    home = await homeFrame(page);
-    await home.locator('[data-wob-slot="release-notes-badge"] [data-wob-rn="badge"]').waitFor();
-    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'reload keeps collapsed state');
-
-    const badgeBtn = home.locator('[data-wob-rn="badge"]');
-    const dot = home.locator('[data-wob-rn="unread"]');
-    const pop = home.locator('[data-wob-rn="popover"]');
-    assert.equal(await dot.isVisible(), true, 'unread dot visible before opening popover');
+    // 2. Click badge -> opens popover, clears unread dot, persists readVersion, Pin expands side card
+    const wobWidthCollapsed = await home.locator('.wob').evaluate(el => el.getBoundingClientRect().width);
     await badgeBtn.click();
     await pop.waitFor();
     assert.equal(await dot.isHidden(), true, 'unread dot cleared on open');
@@ -141,9 +96,77 @@ async function homeFrame(page) {
     assert.ok(popRect.top >= 0 && popRect.bottom <= popRect.vh + 1, 'popover unclipped vertically');
 
     await pop.locator('[data-wob-rn="pin"]').click();
+    await side.locator('.wob-rn-card').waitFor();
+    assert.equal(await side.isVisible(), true, 'Pin expands side card');
+    assert.equal(await badgeSlot.isHidden(), true, 'badge hidden when side card expanded');
+
+    const wideGeom = await home.evaluate(() => {
+      const box = document.querySelector('.dlanding'), b = box.getBoundingClientRect();
+      const stage = document.querySelector('.wob-stage').getBoundingClientRect();
+      const wob = document.querySelector('.wob').getBoundingClientRect();
+      const rn = document.querySelector('[data-wob-slot="release-notes"]').getBoundingClientRect();
+      const mid = b.left + box.clientLeft + box.clientWidth / 2;
+      return {
+        wobWidth: wob.width,
+        rnWidth: rn.width,
+        off: Math.abs((stage.left + stage.right) / 2 - mid),
+        overflowX: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth
+      };
+    });
+    assert.ok(wideGeom.rnWidth >= 260 && wideGeom.rnWidth <= 284, 'side card ~272px wide, got ' + wideGeom.rnWidth);
+    assert.ok(wobWidthCollapsed > wideGeom.wobWidth + 100, '.wob reclaims width when Release Notes is collapsed');
+    assert.ok(wideGeom.off < 2, '.wob-stage centered, off=' + wideGeom.off);
+    assert.equal(wideGeom.overflowX, false, 'zero horizontal overflow on wide');
+
+    const enText = await side.innerText();
+    assert.match(enText, /What's New/);
+    assert.ok(enText.includes(latestEntry.items[0].title), 'displays latest English release note title');
+    assert.equal(enText.includes('/settings?section='), false, 'no raw settings URL in release notes');
+
+    await shot(page, 'rn-wide-expanded-dark.png', home);
+    await pinTheme(page, 'light');
+    await shot(page, 'rn-wide-expanded-light.png', home);
+    await pinTheme(page, 'dark');
+
+    // 3. Version switching (latest <-> alternate embedded version) + manual collapse
+    const verSel = side.locator('[data-wob-rn="version"]');
+    assert.equal(await verSel.inputValue(), latestEntry.version);
+    await verSel.selectOption(altEntry.version);
+    await side.locator('.wob-rn-item-title', { hasText: altEntry.items[0].title }).waitFor();
+    assert.ok((await side.innerText()).includes(altEntry.date));
+    await side.locator('[data-wob-rn="version"]').selectOption(latestEntry.version);
+    await side.locator('.wob-rn-item-title', { hasText: latestEntry.items[0].title }).waitFor();
+
+    await side.locator('[data-wob-rn="collapse"]').click();
+    assert.equal(await side.isHidden(), true, 'side card hidden after collapse');
+    assert.equal(await badgeSlot.isVisible(), true, 'badge visible in TOC head row');
+
+    // Reload -> ALWAYS starts collapsed (even if storage had legacy "0" or was pinned prior)
+    await home.evaluate(() => localStorage.setItem('ws.onboarding.releaseNotes.collapsed', '0'));
+    await page.reload();
+    home = await homeFrame(page);
+    await home.locator('[data-wob-slot="release-notes-badge"] [data-wob-rn="badge"]').waitFor();
+    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'reload always starts collapsed');
+    assert.equal(await home.locator('[data-wob-rn="popover"]').isHidden(), true, 'reload keeps popover closed');
+
+    // 3b. Ultra-wide (2000x900) verifies 1600px horizontal max-width (collapsed & expanded)
+    await page.setViewportSize({ width: 2000, height: 900 });
+    await settle(page, home);
+    const ultrawideCollapsed = await home.evaluate(() => ({
+      stage: document.querySelector('.wob-stage').getBoundingClientRect().width,
+      wob: document.querySelector('.wob').getBoundingClientRect().width
+    }));
+    assert.ok(ultrawideCollapsed.stage >= 1598 && ultrawideCollapsed.stage <= 1602, '.wob-stage spans 1600px, got ' + ultrawideCollapsed.stage);
+    assert.ok(ultrawideCollapsed.wob >= 1598 && ultrawideCollapsed.wob <= 1602, 'collapsed .wob expands to 1600px, got ' + ultrawideCollapsed.wob);
+    await home.locator('[data-wob-rn="badge"]').click();
+    await home.locator('[data-wob-rn="popover"] [data-wob-rn="pin"]').click();
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
-    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isVisible(), true, 'Pin restores side card');
-    assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.releaseNotes.collapsed')), null);
+    const ultrawideExpanded = await home.evaluate(() => ({
+      stage: document.querySelector('.wob-stage').getBoundingClientRect().width,
+      wob: document.querySelector('.wob').getBoundingClientRect().width
+    }));
+    assert.ok(ultrawideExpanded.stage >= 1598 && ultrawideExpanded.stage <= 1602, 'expanded .wob-stage spans 1600px, got ' + ultrawideExpanded.stage);
+    assert.ok(ultrawideExpanded.wob >= 1300 && ultrawideExpanded.wob <= 1320, 'expanded .wob shares 1600px stage cleanly, got ' + ultrawideExpanded.wob);
 
     // 4. Narrow viewport (1024x800): auto-hides side card, shows badge, popover hides Pin, Escape restores focus
     await page.setViewportSize({ width: 1024, height: 800 });
@@ -170,6 +193,8 @@ async function homeFrame(page) {
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: origin }]);
     await page.reload();
     home = await homeFrame(page);
+    await home.locator('[data-wob-rn="badge"]').click();
+    await home.locator('[data-wob-rn="popover"] [data-wob-rn="pin"]').click();
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
     const koText = await home.locator('[data-wob-slot="release-notes"]').innerText();
     assert.match(koText, /새 소식/, 'Korean chrome title');
@@ -178,6 +203,8 @@ async function homeFrame(page) {
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ja', url: origin }]);
     await page.reload();
     home = await homeFrame(page);
+    await home.locator('[data-wob-rn="badge"]').click();
+    await home.locator('[data-wob-rn="popover"] [data-wob-rn="pin"]').click();
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
     const jaPayload = await home.evaluate(() => fetch('/api/release-notes?lang=ja', { credentials: 'same-origin' }).then(r => r.json()));
     const jaLatest = jaPayload.versions.find(v => v.version === latestVer) || jaPayload.versions[0];
@@ -189,6 +216,8 @@ async function homeFrame(page) {
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'en', url: origin }]);
     await page.reload();
     home = await homeFrame(page);
+    await home.locator('[data-wob-rn="badge"]').click();
+    await home.locator('[data-wob-rn="popover"] [data-wob-rn="pin"]').click();
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
     await home.locator('.wob-toc-item[data-chapter="workflow"]').click();
     const wfLang = home.locator('[data-wob-config="workflow.lang"]');

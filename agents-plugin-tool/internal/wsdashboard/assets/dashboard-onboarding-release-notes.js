@@ -8,7 +8,6 @@
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
-  var COLLAPSE_KEY = "ws.onboarding.releaseNotes.collapsed";
   var READ_KEY = "ws.onboarding.releaseNotes.readVersion";
   var NARROW_PX = 960;
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -79,7 +78,7 @@
       lang: document.documentElement.getAttribute("data-lang") || "",
       payload: null,
       selectedVersion: "",
-      collapsed: readStore(COLLAPSE_KEY) === "1",
+      collapsed: true,
       popoverOpen: false,
       narrow: isNarrow(stage)
     };
@@ -150,7 +149,6 @@
     }
     function setCollapsed(next) {
       state.collapsed = !!next;
-      writeStore(COLLAPSE_KEY, state.collapsed ? "1" : null);
       if (!state.collapsed) setPopoverOpen(false, false);
       syncMode();
     }
@@ -389,7 +387,6 @@
 
   NS.releaseNotes = {
     mount: mount,
-    COLLAPSE_KEY: COLLAPSE_KEY,
     READ_KEY: READ_KEY,
     NARROW_PX: NARROW_PX
   };

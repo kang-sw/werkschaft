@@ -16,11 +16,11 @@ import (
 )
 
 // TestOnboardingReleaseNotesBrowser verifies the Home Tutorial Hub Release
-// Notes UI in headless Chromium against a real daemon: wide docked side card
-// (dark & light), version switching (v0.55.0 <-> v0.54.1), collapse + reload
-// localStorage persistence, badge popover + unread dot + Pin-to-side, narrow
-// viewport auto-collapse & Escape focus restore, and dashboard language
-// switching (ko, ja) independent of Ch. 2 workflow.lang.
+// Notes UI in headless Chromium against a real daemon: always-collapsed initial
+// load, badge popover + unread dot + Pin-to-side, wide docked side card (dark
+// & light), version switching (v0.55.0 <-> v0.54.1), manual collapse & 1600px
+// stage max-width, narrow viewport auto-collapse & Escape focus restore, and
+// dashboard language switching (ko, ja) independent of Ch. 2 workflow.lang.
 func TestOnboardingReleaseNotesBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
