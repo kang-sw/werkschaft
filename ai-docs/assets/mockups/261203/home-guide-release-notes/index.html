@@ -29,7 +29,7 @@
       </button>
     </div>
     <div class="mk-hint" id="mkHint">
-      좌측 목차의 <b>기본 | 심화</b> 탭과 <b>에이전트 티어(기본) → 심화 라우팅</b> 흐름을 확인하세요.
+      좌측 목차의 <b>기본 (1~4) · 심화 (5~7)</b> 연속 레일과 <b>2. 에이전트 티어(small..xlarge) → 5. 플레이북 티어 라우팅</b> 구성을 확인하세요.
     </div>
   </header>
 
@@ -207,77 +207,69 @@
               <!-- Permanent 2-Column Tutorial Hub (.wob) -->
               <section class="wob" aria-label="홈 튜토리얼 허브">
                 <div class="wob-shell">
-                  <!-- Left TOC Rail with 기본 | 심화 Tab Switcher -->
+                  <!-- Left TOC Rail: Continuous Grouped List (기본 1~4 · 심화 5~7) -->
                   <nav class="wob-toc" aria-label="튜토리얼 목차">
                     <div class="wob-toc-head">
                       <span class="wob-kicker">WERKSCHAFT GUIDE</span>
                       <h1 class="wob-title">홈 튜토리얼 허브</h1>
-                      <span class="wob-badge" data-state="done">기본 설정 준비됨 · 4+3 챕터</span>
+                      <span class="wob-badge" data-state="done">기본 설정 준비됨 · 7개 챕터</span>
                     </div>
 
-                    <!-- Basic vs Advanced Segmented Tab Bar -->
-                    <div class="wob-toc-tabs" role="tablist" aria-label="가이드 수준 전환">
-                      <button type="button" class="wob-toc-tab" role="tab" data-toc-tab="basic" aria-selected="true">
-                        <span>기본</span>
-                        <span class="wob-toc-tab-cnt">4</span>
-                      </button>
-                      <button type="button" class="wob-toc-tab" role="tab" data-toc-tab="advanced" aria-selected="false">
-                        <span>심화</span>
-                        <span class="wob-toc-tab-cnt">3</span>
-                      </button>
+                    <div class="wob-toc-group" data-toc-group="basic">
+                      <div class="wob-toc-label">기본</div>
+                      <ol class="wob-toc-list">
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="harness" data-status="done">
+                            <span class="wob-toc-n">1</span>
+                            <span class="wob-toc-text">하네스 &amp; 계정 연결</span>
+                          </button>
+                        </li>
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="basic-tiers" aria-current="page">
+                            <span class="wob-toc-n">2</span>
+                            <span class="wob-toc-text">에이전트 티어</span>
+                          </button>
+                        </li>
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="workflow">
+                            <span class="wob-toc-n">3</span>
+                            <span class="wob-toc-text">워크플로우 &amp; 화이트보드</span>
+                          </button>
+                        </li>
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="companion" data-status="done">
+                            <span class="wob-toc-n">4</span>
+                            <span class="wob-toc-text">컴패니언 &amp; 둘러보기</span>
+                          </button>
+                        </li>
+                      </ol>
                     </div>
 
-                    <div class="wob-toc-label" id="wobTocGroupLabel">기본 설정 및 시작 가이드</div>
+                    <div class="wob-toc-sep" aria-hidden="true"></div>
 
-                    <!-- Basic Chapters List -->
-                    <ol class="wob-toc-list" data-toc-group="basic">
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="harness" data-status="done">
-                          <span class="wob-toc-n">1</span>
-                          <span class="wob-toc-text">하네스 &amp; 계정 연결</span>
-                        </button>
-                      </li>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="basic-tiers" aria-current="page">
-                          <span class="wob-toc-n">2</span>
-                          <span class="wob-toc-text">에이전트 티어</span>
-                        </button>
-                      </li>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="workflow">
-                          <span class="wob-toc-n">3</span>
-                          <span class="wob-toc-text">워크플로우 &amp; 화이트보드</span>
-                        </button>
-                      </li>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="companion" data-status="done">
-                          <span class="wob-toc-n">4</span>
-                          <span class="wob-toc-text">컴패니언 &amp; 둘러보기</span>
-                        </button>
-                      </li>
-                    </ol>
-
-                    <!-- Advanced Chapters List -->
-                    <ol class="wob-toc-list" data-toc-group="advanced" hidden>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="tiers-routing">
-                          <span class="wob-toc-n">1</span>
-                          <span class="wob-toc-text">에이전트 티어 라우팅</span>
-                        </button>
-                      </li>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="compaction">
-                          <span class="wob-toc-n">2</span>
-                          <span class="wob-toc-text">컴팩션 &amp; 컨텍스트 관리</span>
-                        </button>
-                      </li>
-                      <li class="wob-toc-li">
-                        <button type="button" class="wob-toc-item" data-chapter="workflow-adv">
-                          <span class="wob-toc-n">3</span>
-                          <span class="wob-toc-text">워크플로우 심화 설정</span>
-                        </button>
-                      </li>
-                    </ol>
+                    <div class="wob-toc-group" data-toc-group="advanced">
+                      <div class="wob-toc-label is-adv">심화</div>
+                      <ol class="wob-toc-list">
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="tiers-routing">
+                            <span class="wob-toc-n">5</span>
+                            <span class="wob-toc-text">플레이북 티어 라우팅</span>
+                          </button>
+                        </li>
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="compaction">
+                            <span class="wob-toc-n">6</span>
+                            <span class="wob-toc-text">컴팩션 &amp; 컨텍스트 관리</span>
+                          </button>
+                        </li>
+                        <li class="wob-toc-li">
+                          <button type="button" class="wob-toc-item" data-chapter="workflow-adv">
+                            <span class="wob-toc-n">7</span>
+                            <span class="wob-toc-text">워크플로우 심화 설정</span>
+                          </button>
+                        </li>
+                      </ol>
+                    </div>
 
                     <div class="wob-toc-foot">
                       <button type="button" class="wob-toc-settings-link">
@@ -289,7 +281,7 @@
 
                   <!-- Right Chapter Pane -->
                   <div class="wob-main">
-                    <p class="wob-crumb" id="wobCrumb">기본 · 4단계 중 2단계 · 에이전트 티어</p>
+                    <p class="wob-crumb" id="wobCrumb">기본 · 7단계 중 2단계 · 에이전트 티어</p>
 
                     <div class="wob-body" id="wobBody">
                       <!-- ====================================================
@@ -366,10 +358,10 @@
 
                         <div class="wob-concept">
                           <div class="wob-concept-head">
-                            <span class="wob-concept-tag">왜 · 언제 쓰나요?</span>
-                            <strong>복잡한 라우팅 규칙 없이 하네스별 표준 체급 4단계만 간단히 맞춥니다</strong>
+                            <span class="wob-concept-tag">핵심 설정 · 언제 쓰나요?</span>
+                            <strong><code>small</code>..<code>xlarge</code> 표준 체급의 모델·추론 강도를 먼저 맞추는 중요 기본 단계입니다</strong>
                           </div>
-                          <p>에이전트는 작업 난이도에 따라 <code>small</code>부터 <code>xlarge</code> 중 하나를 요청합니다. 여기서 하네스별 기본 모델과 추론 수준만 지정해 두면 모든 세션에 전역 기본값으로 즉시 적용됩니다.</p>
+                          <p>모든 에이전트 실행은 작업 난이도에 따라 <code>small</code>부터 <code>xlarge</code> 중 하나를 기본 기준으로 삼습니다. 여기서 하네스별 모델과 추론 수준을 확정해 두면 전체 세션의 속도·비용·품질 기준선이 즉시 적용됩니다.</p>
                         </div>
 
                         <!-- Authentic Home agents.tier Matrix (.wob-ht-drawer) -->
@@ -402,16 +394,16 @@
                           </div>
                         </section>
 
-                        <!-- Cross-link callout to Advanced Tab Chapter 1 -->
+                        <!-- Cross-link callout to Advanced Chapter 5 -->
                         <div class="wob-adv-bridge">
                           <div class="wob-adv-bridge-body">
                             <span class="wob-adv-badge">심화 연결</span>
                             <div class="wob-adv-bridge-txt">
-                              <strong>역할·그룹·번들 단위의 교차 하네스 라우팅이 필요하신가요?</strong>
-                              <p><code>explore</code>를 AgY로, <code>implementer</code>를 Codex로 보내는 등 세밀한 포인터 DAG는 심화 탭에서 편집할 수 있습니다.</p>
+                              <strong>플레이북·역할별 교차 하네스 라우팅이 필요하신가요?</strong>
+                              <p><code>explore</code>를 AgY로, <code>implementer</code>를 Codex로 연결하는 역할·그룹·번들 그래프는 5번 심화 챕터에서 설정합니다.</p>
                             </div>
                           </div>
-                          <button type="button" class="wob-btn wob-ghost wob-adv-jump" id="jumpToAdvRouting">심화: 티어 라우팅 열기 →</button>
+                          <button type="button" class="wob-btn wob-ghost wob-adv-jump" id="jumpToAdvRouting">심화 · 5. 플레이북 티어 라우팅 열기 →</button>
                         </div>
                       </article>
 
@@ -560,20 +552,20 @@
                       </article>
 
                       <!-- ====================================================
-                           ADVANCED TAB · CHAPTER 1: Tier Routing (.tr-card)
+                           ADVANCED CHAPTER 5: Playbook Tier Routing (.tr-card)
                            ==================================================== -->
                       <article class="wob-step" data-panel="tiers-routing" hidden>
-                        <h2 class="wob-step-title">에이전트 티어 라우팅</h2>
-                        <p class="wob-step-lead">역할·그룹·번들 포인터 그래프를 통해 작업 유형별로 하네스와 크기를 정밀하게 라우팅합니다.</p>
+                        <h2 class="wob-step-title">플레이북 티어 라우팅</h2>
+                        <p class="wob-step-lead">플레이북 역할(<code>explore</code>, <code>implementer</code> 등)·그룹·번들 간 라우팅 포인터 그래프만 전문적으로 제어합니다.</p>
 
                         <div class="wob-concept">
                           <div class="wob-concept-head">
                             <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
-                            <strong>기본 4단계 티어(<code>agents.tier</code>) 위에 역할별·프로젝트별 라우팅 예외를 얹습니다</strong>
+                            <strong><code>small..xlarge</code> 모델 설정(2번 기본) 위에 플레이북별 라우팅 경로를 덮어씁니다</strong>
                           </div>
-                          <p>플레이북은 역할(<code>explore</code>, <code>implementer</code>)과 크기만 요청합니다. 그래프에서 노드를 클릭하거나 기본 크기 포인터를 변경해 실제 해석 경로와 폴백을 검증할 수 있습니다.</p>
-                          <div class="wob-flow-pills" aria-label="티어 해석 흐름">
-                            <span class="wob-fpill">1. 역할/플레이북</span>
+                          <p>플레이북은 역할과 크기만 요청하며, 실제 모델·추론 설정은 2번 <b>에이전트 티어</b>를 따릅니다. 이 그래프에서는 어떤 플레이북을 어느 그룹·번들·하네스로 보낼지 포인터 연결과 프로젝트 오버라이드만 다룹니다.</p>
+                          <div class="wob-flow-pills" aria-label="플레이북 티어 라우팅 흐름">
+                            <span class="wob-fpill">1. 플레이북 역할</span>
                             <span class="wob-farr">→</span>
                             <span class="wob-fpill">2. 그룹 · 크기 예외</span>
                             <span class="wob-farr">→</span>
@@ -585,7 +577,7 @@
                         <section class="sgroup tr-card" data-config-key="agent.tier_routing" data-tier-routing="1">
                           <div class="tr-head">
                             <div class="title-line">
-                              <b class="klabel title">티어 라우팅</b>
+                              <b class="klabel title">플레이북 티어 라우팅</b>
                               <code class="skey">agent.tier_routing</code>
                               <span class="status ok" id="trStatusPill">전역 설정 · 저장됨</span>
                             </div>
@@ -635,10 +627,10 @@
                                 <!-- Bare Size 2x2 Matrix -->
                                 <div class="bare" data-tier-bare="1">
                                   <div class="bare-hd">
-                                    <b>기본 크기</b>
+                                    <b>폴백 포인터</b>
                                     <code class="mono dim">bare</code>
-                                    <span class="tag proj">전역 기본 포인터</span>
-                                    <span class="dim hint">별도 지정이 없는 역할이 최종적으로 도달하는 하네스 크기입니다</span>
+                                    <span class="tag proj">라우팅 폴백</span>
+                                    <span class="dim hint">역할 지정이 없을 때만 연결하는 하네스 폴백 (모델/추론 값은 2. 에이전트 티어에서 설정)</span>
                                   </div>
                                   <div class="bare-rows">
                                     <div class="brow set" data-bare="small" data-id="bare:small">
