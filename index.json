@@ -603,6 +603,9 @@
         }
       }
     },
+    "261203-feat-ws-view-mermaid-vertical-default-and-auto-height": {
+      "registered_at": "2026-12-03T13:36:16Z"
+    },
     "261203-feat-ws-view-panel-diff-gutter": {
       "registered_at": "2026-12-03T06:43:19Z",
       "lease": {
