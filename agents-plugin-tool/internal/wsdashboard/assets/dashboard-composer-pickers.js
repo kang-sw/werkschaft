@@ -125,11 +125,73 @@
   // selection holding them (cmdSel.args a string), which sends them as they
   // are and leaves the box's text for a later send.
   var ccmd = $("ccmd"), cmdSel = null, slash = null, ctextHint = ctext ? ctext.getAttribute("placeholder") || "" : "";
-  function commandList() {
+  function hostCommandList() {
     var r = region("cmds");
     return (r ? q("i[data-name]", r) : []).map(function (el) {
       return { name: el.getAttribute("data-name"), description: el.getAttribute("data-desc") || "", source: el.getAttribute("data-src") || "", layer: el.getAttribute("data-layer") || "" };
     });
+  }
+  // Local session actions never enter board-note or companion providers.
+  function composerCanSleep() {
+    return !!(rid && typeof hostedPage !== "undefined" && hostedPage && root.hasAttribute("data-sysopen") &&
+      typeof lead !== "undefined" && lead.st && lead.st.id === rid &&
+      leadCan() && lead.st.process);
+  }
+  function commandList() {
+    var list = hostCommandList().filter(function (c) { return c.name !== "sleep"; });
+    if (composerCanSleep()) list.unshift({ name: "sleep", description: wsT("js.sleep.description"), source: "", layer: "" });
+    return list;
+  }
+  var composerSleepBusy = false, composerSleepDialog = null;
+  function composerSleepConfirm(target) {
+    if (composerSleepDialog) return;
+    var dialog = doc.createElement("dialog"), title = doc.createElement("h2"),
+      body = doc.createElement("p"), actions = doc.createElement("div"),
+      cancel = doc.createElement("button"), confirm = doc.createElement("button");
+    dialog.className = "composer-sleep-dialog";
+    title.id = "composer-sleep-title"; title.textContent = wsT("js.sleep.title");
+    body.id = "composer-sleep-body"; body.textContent = wsT("js.sleep.body");
+    dialog.setAttribute("aria-labelledby", title.id);
+    dialog.setAttribute("aria-describedby", body.id);
+    cancel.textContent = wsT("js.sleep.cancel"); cancel.autofocus = true;
+    confirm.textContent = wsT("js.sleep.confirm"); confirm.className = "sleep-confirm";
+    actions.appendChild(cancel); actions.appendChild(confirm);
+    dialog.appendChild(title); dialog.appendChild(body); dialog.appendChild(actions);
+    function close() { dialog.close(); }
+    cancel.addEventListener("click", close);
+    dialog.addEventListener("click", function (e) {
+      var r = dialog.getBoundingClientRect();
+      if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) close();
+    });
+    dialog.addEventListener("close", function () {
+      dialog.remove(); composerSleepDialog = null;
+      if (rid === target) ctext.focus();
+    });
+    confirm.addEventListener("click", function () {
+      close();
+      if (rid === target && composerCanSleep()) composerSleepPost(target, true);
+    });
+    composerSleepDialog = dialog;
+    doc.body.appendChild(dialog); dialog.showModal(); cancel.focus();
+  }
+  function composerSleepPost(target, force) {
+    if (composerSleepBusy) return;
+    composerSleepBusy = true;
+    railPost("/agents/" + encodeURIComponent(target) + "/stop", force ? {} : { safe_only: true }, function (status, v, text) {
+      composerSleepBusy = false;
+      if (status === 200) { if (rid === target) leadFetch(); }
+      else if (status === 409 && !force && rid === target && composerCanSleep()) composerSleepConfirm(target);
+      else noteWarn(leadErr(status, text));
+    });
+  }
+  function composerSleepInvoke() {
+    if (!composerCanSleep()) { noteWarn(wsT("js.sleep.unavailable")); return; }
+    if (composerSleepBusy || composerSleepDialog) return;
+    if (cmdSel) clearCommand();
+    ctext.value = ""; grow(); clearMentions();
+    if (typeof resetAutoMultiline === "function") resetAutoMultiline();
+    saveDraft();
+    composerSleepPost(rid, false);
   }
   // Fuzzy rows keep stable host order on ties and retain the advertised
   // user/agent layer headings.
@@ -145,7 +207,7 @@
     return out;
   }
   // A slash token is local to the caret; only whitespace may follow it.
-  // Sessions without advertised commands never offer an invocation picker.
+  // Local actions remain available without host commands.
   function slashToken(v, caret) {
     if (cmdSel || !commandList().length || bangMode()) return null;
     if (window.WsCapsules) return window.WsCapsules.token(v, caret, "/");
@@ -268,7 +330,7 @@
         providers: {
           files: rid ? fileCandidates : null,
           topics: capsuleTopics,
-          commands: rid ? commandCandidates : null
+          commands: rid ? function (q, done) { done(commandRows(hostCommandList(), q)); } : null
         },
         preformattedCommands: true,
         renderCommand: commandRow,

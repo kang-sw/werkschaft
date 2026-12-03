@@ -63,15 +63,18 @@ test('window options: main shows with the connecting title, secondaries stay hid
   assert.equal(secondary.icon, '/i.ico');
   assert.equal(secondary.frame, undefined);
   assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).titleBarStyle, 'hidden');
+  assert.equal(policy.windowOptions({ main: true, platform: 'linux', ownTitleStrip: true }).frame, false);
+  assert.equal(policy.windowOptions({ main: false, platform: 'linux', ownTitleStrip: true }).frame, undefined);
   assert.equal(policy.windowOptions({ main: true, platform: 'darwin', ownTitleStrip: true }).frame, undefined);
 });
 
 test('caps: base features, speech only when loaded, frozen', () => {
-  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' });
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
-    shell: 'electron', platform: 'linux', apiVersion: 1, shellVersion: '0.1.0',
+    shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
     features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'],
   });
+  assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
   assert.ok(!caps.features.includes('speech.v1'));
   assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, speech: true }).features.includes('speech.v1'));
@@ -403,6 +406,20 @@ hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection 
       assert.equal(overlay.height, 54, 'applyZoom syncs the native overlay');
       ipcMain.deliver('ws:titlebar:theme', nativeEvent, 'dark');
       assert.equal(overlay.color, '#111216');
+    } else if (platform === 'linux') {
+      assert.equal(window.options.frame, false);
+      assert.equal(window.options.titleBarStyle, undefined);
+      assert.equal(views.length, 1, 'Linux constructs only the detached fallback strip');
+      assert.deepEqual(window.children, []);
+      const nativeEvent = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+      await ipcMain.invoke('ws:titlebar:report', nativeEvent, false);
+      assert.deepEqual(window.children, views, 'Linux legacy document attaches fallback strip');
+      const report = await ipcMain.invoke('ws:titlebar:report', nativeEvent, true);
+      assert.equal(report.platform, 'linux');
+      assert.equal(report.inset, 138, 'Linux caption inset stays unscaled under 1.5x zoom');
+      assert.deepEqual(window.children, [], 'Linux unified document detaches fallback strip');
+      assert.equal(await ipcMain.invoke('ws:titlebar:command', nativeEvent, 'toggle-maximize'), true);
+      assert.equal(window.calls.at(-1)[0], 'maximize');
     } else assert.equal(views.length, 0);
     const answer = ipcMain.sendSync(DASHBOARD.INIT, event);
     assert.equal(answer.caps.features.includes('tray.v1'), trayPresent);
@@ -424,12 +441,13 @@ hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection 
   }
 });
 
-test('titlebar capability is Windows-only in Phase 1 and native menu bar is hidden', () => {
+test('titlebar capability is enabled on Windows and Linux and native menu bar is hidden', () => {
   for (const platform of ['win32', 'linux', 'darwin']) {
     const caps = policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 });
     assert.equal(caps.platform, platform);
-    assert.equal(caps.features.includes('titlebar.v1'), platform === 'win32');
+    assert.equal(caps.features.includes('titlebar.v1'), platform === 'win32' || platform === 'linux');
   }
   assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).autoHideMenuBar, false);
-  assert.equal(policy.windowOptions({ main: true, platform: 'linux' }).autoHideMenuBar, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'linux', ownTitleStrip: true }).autoHideMenuBar, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'linux', ownTitleStrip: true }).frame, false);
 });

@@ -38,7 +38,7 @@ func getConversationLogMarkdown() goldmark.Markdown {
 		)
 		conversationLogMD = goldmark.New(
 			goldmark.WithParser(p),
-			goldmark.WithExtensions(extension.Strikethrough, extension.Linkify),
+			goldmark.WithExtensions(wswhiteboard.DoubleTildeStrikethrough, extension.Linkify),
 			goldmark.WithRendererOptions(
 				renderer.WithNodeRenderers(util.Prioritized(&conversationLogRenderer{}, 100)),
 			),

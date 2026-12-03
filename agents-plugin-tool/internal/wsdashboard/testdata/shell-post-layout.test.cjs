@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-shell-bridge.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-shell-bridge.js'), 'utf8').replace(/\r\n/g, '\n');
 const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/ shShellInit/)[0];
 const c = vm.createContext({console});
 vm.runInContext(`
@@ -131,6 +131,17 @@ for (const mode of ['absent', false, true]) {
   } else {
     assert.ok(ctx.posts.some(p => p[0] === 'ready') && ctx.posts.some(p => p[0] === 'head') && ctx.posts.some(p => p[0] === 'layout'),
       `compact=${String(mode)} posts initial ready/head/layout`);
+    // A frame's original ready can precede the shell's listener. Its sync
+    // handshake must recover capabilities, including the in-place swap flag.
+    vm.runInContext(`
+      window.wsCanSwapSession = function () { return true; };
+      posts = [];
+      winListeners.message.forEach(function (fn) { fn({ source: window.parent, origin: location.origin, data: { wsShell: "sync" } }); });
+    `, ctx);
+    const ready = ctx.posts.find(p => p[0] === 'ready');
+    assert.ok(ready, 'sync recovers an early ready announcement');
+    assert.equal(ready[1].swap, 1, 'sync recovers in-place swap capability');
+    assert.equal(ready[1].hideAck, true, 'sync recovers hide acknowledgement capability');
     assert.ok(ctx.observers.length > 0, `compact=${String(mode)} attaches observers`);
     assert.equal(typeof ctx.ideFrameQueueHead, 'function', `compact=${String(mode)} sets ideFrameQueueHead`);
     vm.runInContext(`

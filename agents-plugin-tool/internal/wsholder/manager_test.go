@@ -630,6 +630,33 @@ func TestInterpreterFallsBackToPython3OnPath(t *testing.T) {
 	}
 }
 
+// TestInterpreterFallsBackToPyLauncherOnWindows pins that when Python is unset
+// and python3 is absent on Windows PATH, the manager falls back to `py -3`,
+// passing `-3` ahead of the holder script to start; on non-Windows it does not
+// probe `py`.
+func TestInterpreterFallsBackToPyLauncherOnWindows(t *testing.T) {
+	var asked []string
+	m := New(Options{Dir: t.TempDir(), lookPath: func(name string) (string, error) {
+		asked = append(asked, name)
+		if name == "py" {
+			return `C:\Windows\py.exe`, nil
+		}
+		return "", exec.ErrNotFound
+	}})
+	exe, args, err := m.pythonForOS("windows")
+	if err != nil || exe != `C:\Windows\py.exe` || !slices.Equal(args, []string{"-3"}) || !slices.Equal(asked, []string{"python3", "py"}) {
+		t.Fatalf("Windows resolver = %q %v %v; lookups %v", exe, args, err, asked)
+	}
+	asked = nil
+	if _, _, err := m.pythonForOS("linux"); err == nil || !slices.Equal(asked, []string{"python3"}) {
+		t.Fatalf("Linux resolver error = %v; lookups %v", err, asked)
+	}
+	m.opts.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	if _, _, err := m.pythonForOS("windows"); err == nil || !strings.Contains(err.Error(), PythonEnv) || !strings.Contains(err.Error(), "python3") || !strings.Contains(err.Error(), "py") {
+		t.Fatalf("Windows missing interpreter = %v", err)
+	}
+}
+
 // TestFailedStartsAreListed pins that a holder that cannot start, or ends
 // before it registers, is kept for the listing, newest first and bounded,
 // and leaves no directory behind.

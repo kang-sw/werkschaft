@@ -73,3 +73,4 @@ body { font-family: var(--wb-sans); }
 .unfocused .app img { opacity: .5; }
 
 .caps { visibility: hidden; min-width: 138px; }
+:root.custom-caps .caps { visibility: visible; }

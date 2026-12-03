@@ -48,31 +48,33 @@ type DaemonCurlResponse struct {
 // (false) for ws/daemon.curl. TestDaemonCurlAccessExemptClassificationComplete
 // parses accessExempt via go/ast and fails if any exempt route is missing here.
 var daemonCurlAccessExemptPolicy = map[string]bool{
-	"/auth/status":           false,
-	"/auth/exchange":         false,
-	"/auth/link":             false,
-	"/auth/cookie":           false,
-	"/auth/clipboard":        false,
-	"/health":                true,
-	ProxyPath:                false,
-	"/session-hire/roster":   true,
-	SessionPeersPath:         false,
-	ProxyHTTPPath:            false,
-	"/shutdown":              false,
-	FullStopPath:             false,
-	"/nudge":                 true,
-	companionChangedPath:     false,
-	wscred.TokenRoutePath:    false,
-	credentialChangePath:     false,
-	EndpointChangePath:       false,
-	MetaAgentRecordPath:      false,
-	MetaHostedDescendantPath: false,
-	MetaUnregisterCheckPath:  false,
-	MetaPrunePath:            false,
-	"/agents/by-token/":      false,
-	pwaPrefix:                true,
-	"publicAsset":            true,
-	"previewCapability":      true,
+	"/auth/status":             false,
+	"/auth/exchange":           false,
+	"/auth/link":               false,
+	"/auth/cookie":             false,
+	"/auth/clipboard":          false,
+	"/health":                  true,
+	ProxyPath:                  false,
+	"/session-hire/roster":     true,
+	SessionPeersPath:           false,
+	ProxyHTTPPath:              false,
+	"/shutdown":                false,
+	FullStopPath:               false,
+	"/nudge":                   true,
+	companionChangedPath:       false,
+	wscred.TokenRoutePath:      false,
+	credentialChangePath:       false,
+	EndpointChangePath:         false,
+	MetaAgentRecordPath:        false,
+	MetaHostedDescendantPath:   false,
+	MetaUnregisterCheckPath:    false,
+	MetaPrunePath:              false,
+	"/agents/by-token/":        false,
+	pwaPrefix:                  true,
+	"publicAsset":              true,
+	"previewCapability":        true,
+	"extensionPanelCapability": true,
+	"isExtensionIngressPath":   false,
 }
 
 // isDaemonCurlForbiddenPath rejects every credential-bearing, auth, shutdown,
@@ -86,6 +88,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		return true
 	}
 	switch {
+	case isExtensionIngressPath(lower):
+		// Webhook secrets and OAuth callbacks stay outside agent self-curl.
+		return true
 	case lower == DaemonBridgeReplyPath || strings.HasPrefix(lower, DaemonBridgeReplyPath+"/"):
 		return true
 	case lower == DaemonGrantsPath || strings.HasPrefix(lower, DaemonGrantsPath+"/"):

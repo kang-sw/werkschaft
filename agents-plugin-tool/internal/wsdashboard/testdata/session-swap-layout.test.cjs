@@ -538,6 +538,9 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   }
   c.BoardViewport.bind(col);
   c.BoardViewport.select(topics[3], { smooth: false });
+  assert.equal(c.BoardViewport.free(), false, 'mounting selection waits for the boot layout pass');
+  c.swapBoot = false;
+  c.wsLayoutFlush();
   const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
   assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
   assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');
@@ -681,4 +684,15 @@ test('standalone viewport relay keeps its animation-frame fallback and pause can
   c.pauseDocFrames(true); assert.equal(w.scheduler.frames.size, 0);
   c.pauseDocFrames(false); w.scheduler.tick();
   assert.deepEqual(w.posts, [['fallback', 22]]);
+});
+
+test('synchronous FOLLOW restore during boot retains phased reads and writes', () => {
+  const { h, log } = scrollWorld();
+  const tok = h.cs.captureAnchor();
+  h.cs.restoreAnchor(tok, true);
+  assert.deepEqual(log, []);
+  h.context.swapBoot = false; h.context.wsLayoutFlush();
+  assert.equal(h.top, h.max);
+  assert.equal(log.filter(x => x === 'write').length, 1);
+  assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
 });

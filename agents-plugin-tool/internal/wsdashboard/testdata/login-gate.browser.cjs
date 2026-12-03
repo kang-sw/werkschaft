@@ -361,12 +361,20 @@ async function mint(next = '/s/livesession') {
       await capture(page, theme, 'stream-rotated');
       assert.equal(nativeClipboardContents(), nativeBeforeReentry, 'POST and stream recovery never invoke native writer');
       assert.equal(await page.locator('.desktop-fallback').isVisible(), false);
+      assert.equal(await page.locator('#desktop-caps').isVisible(), false);
       await page.evaluate(() => {
         document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
-        window.__wsDesktopTitlebar = {popup: p => {window.titlebarPopup = p;}};
+        window.titlebarCmds = [];
+        window.__wsDesktopTitlebar = {
+          popup: p => {window.titlebarPopup = p;},
+          minimize: () => {window.titlebarCmds.push('minimize');},
+          toggleMaximize: () => {window.titlebarCmds.push('toggleMaximize');},
+          close: () => {window.titlebarCmds.push('close');},
+        };
         window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}}));
       });
       assert.equal(await page.locator('.desktop-fallback').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps').isVisible(), false);
       assert.equal(await page.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
       await page.locator('#desktop-menu').click();
       assert.ok(await page.evaluate(() => window.titlebarPopup.y <= 36));
@@ -374,6 +382,24 @@ async function mint(next = '/s/livesession') {
         await page.setViewportSize({width, height: 900});
         await capture(page, theme, 'unified-titlebar-' + width);
       }
+      await page.setViewportSize({width: 1280, height: 900});
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-desktop-titlebar', 'linux');
+        window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: true}}));
+      });
+      assert.equal(await page.locator('#desktop-caps').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Restore');
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), false);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Maximize');
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
+      await page.locator('#desktop-caps .desktop-cap.min').click();
+      await page.locator('#desktop-caps .desktop-cap.max').click();
+      await page.locator('#desktop-caps .desktop-cap-close').click();
+      assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
+      await page.screenshot({ path: path.join(cfg.shots, `${theme}-unified-titlebar-linux-1280.png`) });
       await context.close();
     }
 

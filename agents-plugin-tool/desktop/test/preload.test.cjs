@@ -319,3 +319,30 @@ test('titlebar acknowledges layout before setting the attribute and requires act
   assert.equal(await h.exposed.__wsDesktopTitlebar.popup({ x: 20, y: 36 }), true);
   assert.equal(h.invoked.at(-1)[0], DASHBOARD.TITLEBAR_POPUP);
 });
+
+test('Linux titlebar sets data-desktop-titlebar=linux and activation-gates caption commands', async () => {
+  let acknowledge;
+  const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, platform: 'linux' } },
+    invoke: (channel) => channel === DASHBOARD.TITLEBAR_REPORT ? new Promise((resolve) => { acknowledge = resolve; }) : Promise.resolve(true) });
+  assert.equal(h.document.documentElement.hasAttribute('data-desktop-titlebar'), false);
+  assert.equal(await h.exposed.__wsDesktopTitlebar.minimize(), false, 'refused before acknowledgement');
+  acknowledge({ unified: true, platform: 'linux', inset: 138, height: 36, maximized: false });
+  await Promise.resolve();
+  assert.equal(h.document.documentElement.getAttribute('data-desktop-titlebar'), 'linux');
+  assert.ok(h.window.dispatched.includes('ws-titlebar-change'));
+  h.activation.isActive = false;
+  const before = h.invoked.length;
+  assert.equal(await h.exposed.__wsDesktopTitlebar.minimize(), false);
+  assert.equal(await h.exposed.__wsDesktopTitlebar.toggleMaximize(), false);
+  assert.equal(await h.exposed.__wsDesktopTitlebar.close(), false);
+  assert.equal(h.invoked.length, before);
+  h.activation.isActive = true;
+  assert.equal(await h.exposed.__wsDesktopTitlebar.minimize(), true);
+  assert.equal(await h.exposed.__wsDesktopTitlebar.toggleMaximize(), true);
+  assert.equal(await h.exposed.__wsDesktopTitlebar.close(), true);
+  assert.deepEqual(h.invoked.slice(before), [
+    [DASHBOARD.TITLEBAR_COMMAND, 'minimize'],
+    [DASHBOARD.TITLEBAR_COMMAND, 'toggle-maximize'],
+    [DASHBOARD.TITLEBAR_COMMAND, 'close'],
+  ]);
+});

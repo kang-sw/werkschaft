@@ -51,6 +51,7 @@
     }
     if ('maxHover' in state) max.classList.toggle('is-hover', bool(state.maxHover));
     if ('maxPressed' in state) max.classList.toggle('is-pressed', bool(state.maxPressed));
+    if ('customCaps' in state) root.classList.toggle('custom-caps', bool(state.customCaps));
   };
   const openMenu = (name) => popup(labels.find((l) => l.dataset.menu === name));
   Object.defineProperty(window, 'werkschaftStrip', { value: Object.freeze({ set, openMenu }) });

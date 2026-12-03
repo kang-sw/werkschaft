@@ -1,5 +1,5 @@
 'use strict';
-// Windows OS overlay with a legacy strip fallback, negotiated per document.
+// Windows OS overlay and Linux frameless custom controls, with a legacy strip fallback negotiated per document.
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { safeSend, logger } = require('./bridge-util.cjs');
@@ -22,9 +22,11 @@ const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PAGE = nodePath.join(UI_DIR, 'strip.html');
 const PRELOAD = nodePath.join(__dirname, 'strip-preload.cjs');
 
-// The BrowserWindow options the main window needs for the strip.
+// The BrowserWindow options the main window needs for unified/legacy chrome.
 function windowOptions({ platform = process.platform } = {}) {
-  return platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { height: STRIP_HEIGHT } } : {};
+  if (platform === 'win32') return { titleBarStyle: 'hidden', titleBarOverlay: { height: STRIP_HEIGHT } };
+  if (platform === 'linux') return { frame: false };
+  return {};
 }
 
 // The menu Alt plus `letter` opens: each menu's first letter, all distinct.
@@ -50,8 +52,8 @@ class AltTap {
 // strip_msg.rs State: what the strip page shows. `update` answers the patch
 // of changed keys (null when nothing changed).
 class StripState {
-  constructor(title = 'Werkschaft') {
-    this.value = { maximized: false, focused: true, title, theme: null };
+  constructor(title = 'Werkschaft', { customCaps = false } = {}) {
+    this.value = { maximized: false, focused: true, title, theme: null, customCaps: customCaps === true };
   }
   json() { return { ...this.value }; }
   update(change) {
@@ -110,7 +112,7 @@ function attachTitleStrip({
   window, WebContentsView, ipcMain, Menu, platform = process.platform,
   isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
-  if (platform !== 'win32') return null;
+  if (platform !== 'win32' && platform !== 'linux') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
   const say = logger(log);
   // Suppress the native menu row without enabling Electron's Alt auto-hide path.
@@ -123,7 +125,7 @@ function attachTitleStrip({
   let theme = null;
   let title = 'Werkschaft';
   try { title = window.getTitle() || title; } catch {}
-  const state = new StripState(title);
+  const state = new StripState(title, { customCaps: platform === 'linux' });
   try {
     state.value.maximized = !!window.isMaximized();
     state.value.focused = typeof window.isFocused === 'function' ? !!window.isFocused() : true;
@@ -176,18 +178,22 @@ function attachTitleStrip({
   const titlebarState = () => {
     let zoom = 1;
     try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
-    return { inset: 3 * CAPTION_WIDTH / zoom, height: 36, maximized: state.value.maximized };
+    // Linux caption controls are page DOM and scale with zoom; Windows OS overlay stays in DIPs.
+    const inset = platform === 'linux' ? 3 * CAPTION_WIDTH : 3 * CAPTION_WIDTH / zoom;
+    return { inset, height: 36, maximized: state.value.maximized };
   };
   function syncTitlebar() {
     const value = titlebarState();
-    let zoom = 1;
-    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
-    const tone = theme === 'light' ? 'light' : 'dark';
-    try { window.setTitleBarOverlay({
-      height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
-      color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
-      symbolColor: tone === 'dark' ? '#a2a6ad' : '#5f646b',
-    }); } catch {}
+    if (platform === 'win32') {
+      let zoom = 1;
+      try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+      const tone = theme === 'light' ? 'light' : 'dark';
+      try { window.setTitleBarOverlay({
+        height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
+        color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
+        symbolColor: tone === 'dark' ? '#a2a6ad' : '#5f646b',
+      }); } catch {}
+    }
     if (unified) safeSend(dashboardContents(), 'ws:titlebar:state', value);
     return value;
   }
@@ -330,19 +336,33 @@ function attachTitleStrip({
     }
     return applicationSubmenu(Menu, name);
   };
-  const handlers = {
-    [STRIP_CHANNELS.MINIMIZE]: () => {
+  const actions = {
+    minimize: () => {
       if (typeof onMinimize === 'function') { try { onMinimize('minimized'); } catch {} }
       focusDashboard();
       window.minimize();
     },
-    [STRIP_CHANNELS.TOGGLE_MAXIMIZE]: () => {
+    'toggle-maximize': () => {
       focusDashboard();
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
     },
     // The window's usual close path, which hides the app to the tray.
-    [STRIP_CHANNELS.CLOSE]: () => window.close(),
+    close: () => window.close(),
+  };
+  ipcMain.handle('ws:titlebar:command', (event, command) => {
+    if (platform !== 'linux' || !unified || !fromDashboard(event)) return false;
+    const fn = typeof command === 'string' && Object.prototype.hasOwnProperty.call(actions, command) ? actions[command] : null;
+    if (!fn) return false;
+    try { fn(); return true; } catch (error) {
+      say(`Titlebar command ${command} failed: ${error && error.message ? error.message : error}`);
+      return false;
+    }
+  });
+  const handlers = {
+    [STRIP_CHANNELS.MINIMIZE]: actions.minimize,
+    [STRIP_CHANNELS.TOGGLE_MAXIMIZE]: actions['toggle-maximize'],
+    [STRIP_CHANNELS.CLOSE]: actions.close,
   };
   const onCommand = {};
   for (const [channel, fn] of Object.entries(handlers)) {
@@ -416,6 +436,7 @@ function attachTitleStrip({
       ipcMain.removeListener('ws:titlebar:theme', themeReport);
       ipcMain.removeHandler('ws:titlebar:report');
       ipcMain.removeHandler('ws:titlebar:popup');
+      ipcMain.removeHandler('ws:titlebar:command');
       for (const [channel, fn] of Object.entries(onCommand)) { try { ipcMain.removeListener(channel, fn); } catch {} }
       try { ipcMain.removeHandler(STRIP_CHANNELS.POPUP); } catch {}
       for (const [emitter, name, fn] of listeners) {

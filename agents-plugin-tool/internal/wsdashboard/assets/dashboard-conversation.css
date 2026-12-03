@@ -98,7 +98,7 @@
 /* a compaction of the main conversation: running (in convlive), then landed or failed (a ring entry) in the same place */
 .sysline { align-self: center; display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; font-weight: 600; color: var(--wb-muted-fg); background: color-mix(in srgb, var(--wb-compact-ink) 9%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-compact-ink) 35%, transparent); border-radius: 999px; padding: 2px 11px; }
 .sysline .mk { display: inline-flex; font-weight: 800; color: var(--wb-ok); }
-.sysline.running .mk { color: var(--wb-compact-ink); }
+.sysline.running .mk { color: var(--wb-compact-ink); min-width: 16px; min-height: 16px; align-items: center; justify-content: center; contain: layout paint; }
 .sysline.running .spin { width: 10px; height: 10px; }
 .sysline.fail .mk { color: var(--wb-fail); }
 .sysline .t { font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -181,7 +181,7 @@
 .permwait > .i { color: var(--wb-perm-ink); }
 .permwait > span { min-width: 0; overflow-wrap: anywhere; }
 .permwait .t { margin-left: auto; font-size: 11.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; flex: none; }
-.activity { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--wb-muted-fg); padding: 0 4px; }
+.activity { min-height: 22px; contain: layout paint; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--wb-muted-fg); padding: 0 4px; }
 .activity .spin { color: var(--wb-primary); flex: none; }
 .activity .act-copy { min-width: 0; }
 .activity .act-t { font-variant-numeric: tabular-nums; white-space: nowrap; }

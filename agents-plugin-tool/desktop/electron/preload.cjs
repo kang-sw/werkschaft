@@ -31,6 +31,7 @@ const CHANNELS = Object.freeze({
   TITLEBAR_THEME: 'ws:titlebar:theme',
   TITLEBAR_REPORT: 'ws:titlebar:report',
   TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
@@ -300,6 +301,7 @@ function installAll(init) {
 function installTitlebar() {
   let live = false;
   let latest = null;
+  const supportedPlatform = (value) => value === 'win32' || value === 'linux';
   const publish = (value) => {
     if (!live || !value) return;
     const detail = { inset: value.inset, height: value.height, maximized: value.maximized };
@@ -307,17 +309,24 @@ function installTitlebar() {
     latest = detail;
     window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail }));
   };
+  const command = (name) => {
+    if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
+    return ipcRenderer.invoke(CHANNELS.TITLEBAR_COMMAND, name).catch(() => false);
+  };
   ipcRenderer.on(CHANNELS.TITLEBAR_STATE, (_event, value) => publish(value));
   contextBridge.exposeInMainWorld('__wsDesktopTitlebar', Object.freeze({
     popup: (point) => {
       if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
       return ipcRenderer.invoke(CHANNELS.TITLEBAR_POPUP, { x: point?.x, y: point?.y }).catch(() => false);
     },
+    minimize: () => command('minimize'),
+    toggleMaximize: () => command('toggle-maximize'),
+    close: () => command('close'),
   }));
   const report = () => {
     const marker = !!document.querySelector?.('meta[name="ws-unified-titlebar"][content="1"]');
     ipcRenderer.invoke(CHANNELS.TITLEBAR_REPORT, marker).then((answer) => {
-      if (!answer?.unified || answer.platform !== 'win32') return;
+      if (!answer?.unified || !supportedPlatform(answer.platform)) return;
       document.documentElement.setAttribute('data-desktop-titlebar', answer.platform);
       live = true;
       publish(answer);
@@ -354,7 +363,7 @@ function start() {
     expose('werkschaftSecondary', true);
     return;
   }
-  if (init.caps?.platform === 'win32') installTitlebar();
+  if (init.caps?.platform === 'win32' || init.caps?.platform === 'linux') installTitlebar();
   let decided = false;
   let observer = null;
   const decide = () => {

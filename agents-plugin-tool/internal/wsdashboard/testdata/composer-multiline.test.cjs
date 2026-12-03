@@ -19,7 +19,7 @@ function slice(src, from, to) {
 }
 
 const inputBlock = slice(dashboardJS, '  var INPUT_KEY = "ws.dashboard.input"', '  function setTab(t) {');
-const keyboardBlock = slice(dashboardJS, '  if (ctext) {\n    var csend = $("csend");', '    // The form script\'s own listeners');
+const keyboardBlock = slice(dashboardJS, '  var chordModal = ', "    // The form script's own listeners");
 const bangKeyBlock = slice(dashboardJS, '  function bangSendKeyLabel() {', '  // --- trigger badge & popup UI');
 const bangSyncModeBlock = slice(dashboardJS, '  function bangHistSyncMode() {', '  function histCreateRowEl(cmd) {');
 const sendMessageBlock = slice(dashboardJS, '  function sendMessage(done) {', '  // --- outbox');

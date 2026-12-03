@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 홈 튜토리얼 허브 &amp; 반응형 릴리즈 노트 (v4)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Unobtrusive Mockup Preview Toolbar -->
+  <header class="mk-bar" aria-label="목업 뷰포트 미리보기 컨트롤">
+    <div class="mk-brand">
+      <span class="mk-dot" aria-hidden="true"></span>
+      <strong>Werkschaft Home v4</strong>
+      <span class="mk-pill">max-width: 1280px · height: calc(100vh - CI - 80px)</span>
+    </div>
+    <div class="mk-controls" role="group" aria-label="화면 너비 전환">
+      <button type="button" class="mk-vp-btn" data-vp="wide" aria-pressed="true">
+        <span class="mk-vp-name">Wide 1440px</span>
+      </button>
+      <button type="button" class="mk-vp-btn" data-vp="standard" aria-pressed="false">
+        <span class="mk-vp-name">Standard 1280px</span>
+      </button>
+      <button type="button" class="mk-vp-btn" data-vp="narrow" aria-pressed="false">
+        <span class="mk-vp-name">Narrow 960px</span>
+      </button>
+    </div>
+    <div class="mk-hint" id="mkHint">
+      Wide 1440px: 1280px 셸 안에서 <b>튜토리얼 허브 + 릴리즈 노트(접기 가능)</b>가 뷰포트 높이를 채웁니다.
+    </div>
+  </header>
+
+  <!-- Preview Stage Canvas -->
+  <main class="mk-canvas">
+    <div class="sim-window" id="simWindow" data-sim-vp="wide">
+      <!-- Fixed ~52px WERKSCHAFT CI Header Space + Top-Right Release Notes Pill -->
+      <header class="ci-header">
+        <div class="ci-spacer" aria-hidden="true"></div>
+
+        <div class="ci-logo" aria-label="Werkschaft">
+          <svg viewBox="0 0 230 32" width="184" height="26" fill="none">
+            <rect x="2" y="4" width="24" height="24" rx="7" fill="var(--wb-primary)" fill-opacity="0.16"></rect>
+            <path d="M8.5 11.5L12 21l2.5-6.5L17 21l3.5-9.5" stroke="var(--wb-primary)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"></path>
+            <text x="35" y="21.5" fill="var(--wb-fg)" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="780" letter-spacing="0.06em">WERKSCHAFT</text>
+            <text x="176" y="21" fill="var(--wb-muted-fg)" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600">v0.55</text>
+          </svg>
+        </div>
+
+        <div class="ci-right">
+          <div class="rn-badge-wrap" id="rnBadgeWrap">
+            <button type="button" class="rn-badge" id="rnBadgeBtn" aria-expanded="false" aria-controls="rnPopover">
+              <span class="rn-unread-dot" id="rnUnreadDot" aria-hidden="true"></span>
+              <span class="rn-badge-ver">v0.55</span>
+              <span class="rn-badge-txt">새 소식</span>
+              <svg class="rn-badge-chev" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 4.5l3 3 3-3"></path>
+              </svg>
+            </button>
+            <section class="rn-popover" id="rnPopover" hidden aria-label="릴리즈 노트 팝업"></section>
+          </div>
+          <button type="button" class="ci-icon-btn" data-href="/settings" title="전체 설정 열기" aria-label="설정 열기">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="8" r="2.3"></circle>
+              <path d="M8 1.8v1.4M8 12.8v1.4M2.9 4.9l1.2.7M11.9 10.4l1.2.7M2.9 11.1l1.2-.7M11.9 5.6l1.2-.7"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Viewport-Spanning 1280px Home Shell -->
+      <div class="home-shell">
+        <div class="home-stage" id="homeStage">
+          <!-- Permanent 2-Column Tutorial Hub (.wob) -->
+          <section class="wob" aria-label="홈 튜토리얼 허브">
+            <div class="wob-shell">
+              <!-- Fixed ~204px Continuous Left TOC Rail (Basic 1-3, Advanced 4-6) -->
+              <nav class="wob-toc" aria-label="튜토리얼 목차">
+                <div class="wob-toc-head">
+                  <span class="wob-kicker">WERKSCHAFT GUIDE</span>
+                  <h1 class="wob-title">홈 튜토리얼 허브</h1>
+                  <span class="wob-badge" data-state="done">준비 완료 · 6개 챕터</span>
+                </div>
+
+                <div class="wob-toc-group" data-toc-group="basic">
+                  <div class="wob-toc-label">기본</div>
+                  <ol class="wob-toc-list">
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="harness-tiers" data-status="done" aria-current="page">
+                        <span class="wob-toc-n">1</span>
+                        <span class="wob-toc-text">하네스 &amp; 기본 티어</span>
+                      </button>
+                    </li>
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="workflow">
+                        <span class="wob-toc-n">2</span>
+                        <span class="wob-toc-text">워크플로우 &amp; 화이트보드</span>
+                      </button>
+                    </li>
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="companion" data-status="done">
+                        <span class="wob-toc-n">3</span>
+                        <span class="wob-toc-text">컴패니언 &amp; 둘러보기</span>
+                      </button>
+                    </li>
+                  </ol>
+                </div>
+
+                <div class="wob-toc-sep" aria-hidden="true"></div>
+
+                <div class="wob-toc-group" data-toc-group="advanced">
+                  <div class="wob-toc-label is-adv">심화</div>
+                  <ol class="wob-toc-list">
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="tier-routing">
+                        <span class="wob-toc-n">4</span>
+                        <span class="wob-toc-text">에이전트 티어 라우팅</span>
+                      </button>
+                    </li>
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="compaction">
+                        <span class="wob-toc-n">5</span>
+                        <span class="wob-toc-text">컴팩션 &amp; 컨텍스트 관리</span>
+                      </button>
+                    </li>
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="workflow-adv">
+                        <span class="wob-toc-n">6</span>
+                        <span class="wob-toc-text">워크플로우 심화 설정</span>
+                      </button>
+                    </li>
+                  </ol>
+                </div>
+
+                <div class="wob-toc-foot">
+                  <button type="button" class="wob-toc-settings-link" data-href="/settings" title="전체 설정 열기">
+                    <span>전체 설정 열기</span>
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                </div>
+              </nav>
+
+              <!-- Right Chapter Pane -->
+              <div class="wob-main">
+                <p class="wob-crumb" id="wobCrumb">기본 · 1 / 6 · 하네스 &amp; 기본 티어</p>
+
+                <div class="wob-body" id="wobBody">
+                  <!-- ====================================================
+                       CHAPTER 1: Harness & Basic Tiers (Integrated Step 1 UX)
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="harness-tiers">
+                    <h2 class="wob-step-title">하네스 &amp; 기본 티어</h2>
+                    <p class="wob-step-lead">Werkschaft는 각 코딩 에이전트의 CLI로 에이전트를 실행합니다. 준비된 하네스 확인과 표준 티어(<code>small..xlarge</code>) 기본 모델을 한 화면에서 바로 맞춤 설정합니다.</p>
+
+                    <!-- Top 3 Harness Cards -->
+                    <div class="wob-cards" id="harnessCards">
+                      <article class="wob-card" data-harness="claude" data-state="ready" data-tier-open="true">
+                        <div class="wob-card-head">
+                          <span class="wob-glyph" aria-hidden="true">C</span>
+                          <span class="wob-card-name">Claude Code</span>
+                          <span class="wob-chip" data-tone="ok">준비 완료</span>
+                        </div>
+                        <p class="wob-card-digest" data-digest-for="claude">haiku · sonnet · opus</p>
+                        <div class="wob-card-acts">
+                          <button type="button" class="wob-btn wob-ghost wob-card-tier-btn" data-onboarding-tier-toggle="claude" aria-expanded="true">모델 설정 닫기</button>
+                        </div>
+                      </article>
+
+                      <article class="wob-card" data-harness="codex" data-state="ready">
+                        <div class="wob-card-head">
+                          <span class="wob-glyph" aria-hidden="true">X</span>
+                          <span class="wob-card-name">Codex</span>
+                          <span class="wob-chip" data-tone="ok">준비 완료</span>
+                        </div>
+                        <p class="wob-card-digest" data-digest-for="codex">gpt-5.6-luna · gpt-6.1-sol</p>
+                        <div class="wob-card-acts">
+                          <button type="button" class="wob-btn wob-ghost wob-card-tier-btn" data-onboarding-tier-toggle="codex" aria-expanded="false">모델 및 추론</button>
+                        </div>
+                      </article>
+
+                      <article class="wob-card" data-harness="agy" data-state="ready">
+                        <div class="wob-card-head">
+                          <span class="wob-glyph" aria-hidden="true">A</span>
+                          <span class="wob-card-name">Antigravity</span>
+                          <span class="wob-chip" data-tone="ok">준비 완료</span>
+                        </div>
+                        <p class="wob-card-digest" data-digest-for="agy">gemini-4-hydrogen · gemini-4-neon</p>
+                        <div class="wob-card-acts">
+                          <button type="button" class="wob-btn wob-ghost wob-card-tier-btn" data-onboarding-tier-toggle="agy" aria-expanded="false">모델 및 추론</button>
+                        </div>
+                      </article>
+                    </div>
+
+                    <!-- Integrated Collapsible Option A Drawer: 티어별 기본 모델 및 추론 수준 -->
+                    <div class="wob-tiers-slot" id="wobTiersSlot">
+                      <section class="wob-ht-drawer" id="basicTierDrawer" aria-label="티어별 기본 모델 및 추론 수준">
+                        <div class="wob-ht-head">
+                          <div class="wob-ht-titlebox">
+                            <h3 class="wob-ht-title">티어별 기본 모델 및 추론 수준</h3>
+                          </div>
+                          <div class="wob-ht-tabs" role="tablist" aria-label="하네스 선택">
+                            <button type="button" class="wob-ht-tab" role="tab" data-ht-harness="claude" data-active="true">Claude Code</button>
+                            <button type="button" class="wob-ht-tab" role="tab" data-ht-harness="codex" data-active="false">Codex</button>
+                            <button type="button" class="wob-ht-tab" role="tab" data-ht-harness="agy" data-active="false">Antigravity</button>
+                          </div>
+                          <button type="button" class="wob-btn wob-ghost wob-ht-close" id="htCollapseBtn">접기</button>
+                        </div>
+
+                        <p class="wob-ht-notice">
+                          일부 기본 모델(예: opus 또는 최신 플래그십 모델)은 구독 플랜에 따라 달라지며, 여기 또는 설정에서 언제든 바꿀 수 있습니다.
+                        </p>
+
+                        <div class="wob-ht-rows" id="htRows"></div>
+
+                        <div class="wob-ht-foot">
+                          <span class="wob-ht-status" id="htStatus">기본값 사용 중</span>
+                          <div class="wob-ht-foot-acts">
+                            <button type="button" class="wob-btn wob-ghost" id="htResetAllBtn" disabled>기본값 복원</button>
+                            <button type="button" class="wob-btn wob-primary" id="htSaveBtn" disabled>변경 저장</button>
+                            <button type="button" class="wob-link" id="htSettingsLink">전체 에이전트 설정 ↗</button>
+                          </div>
+                        </div>
+                      </section>
+                    </div>
+
+                    <!-- Account & Werk Quick Link Row -->
+                    <div class="wob-pi">
+                      <span class="wob-pi-name">계정 및 Werk 런타임</span>
+                      <span class="wob-opt">OAuth · CLI 인증</span>
+                      <span class="wob-chip" data-tone="ok">연결됨</span>
+                      <span class="wob-foot-sp"></span>
+                      <button type="button" class="wob-link" id="jumpToAdvRouting">심화 · 4. 에이전트 티어 라우팅 →</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=account" title="계정 및 Werk 런타임 설정 열기">설정에서 상세 보기 ↗</button>
+                    </div>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 2: Workflow & Whiteboard (with (16)=a lang auto-seed)
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="workflow" hidden>
+                    <h2 class="wob-step-title">워크플로우 &amp; 화이트보드</h2>
+                    <p class="wob-step-lead">설계 결정과 긴 리포트를 채팅창에 섞지 않고 세션 화이트보드로 분리하며, 대화 언어와 표준 흐름을 맞춥니다.</p>
+
+                    <div class="wob-concept">
+                      <div class="wob-concept-head">
+                        <span class="wob-concept-tag">왜 · 언제 쓰나요?</span>
+                        <strong>4단계 표준 리드 흐름을 화이트보드 중심 채널로 깔끔하게 운영합니다</strong>
+                      </div>
+                      <p>리드는 작업 단계마다 화이트보드에 결정 대기열, 다이어그램, UI 목업을 게시합니다. 아래 전역 설정은 변경 즉시 반영됩니다.</p>
+                      <div class="wob-flow-pills" aria-label="표준 리드 워크플로우">
+                        <span class="wob-fpill">/lead-discuss</span>
+                        <span class="wob-farr">→</span>
+                        <span class="wob-fpill">/lead-ticket</span>
+                        <span class="wob-farr">→</span>
+                        <span class="wob-fpill pri">/lead-run</span>
+                        <span class="wob-farr">→</span>
+                        <span class="wob-fpill">/lead-review</span>
+                      </div>
+                    </div>
+
+                    <div class="wob-live-list">
+                      <!-- Settled (16)=a: Browser auto-seeded workflow.lang -->
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>대화 언어</strong>
+                            <code>workflow.lang</code>
+                            <span class="wob-seed-badge" id="wfLangSeedBadge">브라우저 언어에서 1회 자동 설정됨</span>
+                            <span class="wob-saved-pill" data-saved-for="wfLang">전역 · 저장됨</span>
+                          </div>
+                          <p>리드 응답과 사용자 선호 언어 지침에 주입됩니다. 직접 편집하거나 비워 기본 자동 감지로 되돌릴 수 있습니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl wob-lang-ctrl">
+                          <input type="text" class="wob-input-inline" id="cfgWfLangInput" value="한국어" placeholder="예: 한국어, English, 비움=자동" aria-label="대화 언어 입력">
+                          <button type="button" class="wob-btn wob-ghost wob-btn-sm" id="cfgWfLangReset" title="자동 감지 값(한국어)으로 복원">↺ 초기화</button>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>화이트보드 주 채널</strong>
+                            <code>workflow.whiteboard_enabled</code>
+                            <span class="wob-saved-pill" data-saved-for="wbEnabled">전역 · 즉시 적용</span>
+                          </div>
+                          <p>사용자에게 묻는 결정 사항과 진행 설명을 세션 화이트보드로 올리는 매뉴얼 섹션을 활성화합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <button type="button" class="wob-switch" id="cfgWbEnabled" role="switch" aria-checked="true" aria-label="화이트보드 주 채널 켜기/끄기">
+                            <span class="wob-switch-knob"></span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>화이트보드 로그 이모지</strong>
+                            <code>workflow.whiteboard_log_emoji</code>
+                            <span class="wob-saved-pill" data-saved-for="wbEmoji">전역 · 즉시 적용</span>
+                          </div>
+                          <p>각 <code>wb:log</code> 줄 앞에 상태 이모지 하나를 붙여 스캔 속도를 높입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="화이트보드 로그 이모지 모드">
+                            <button type="button" data-emoji="off" aria-checked="false">끄기 (off)</button>
+                            <button type="button" data-emoji="auto" aria-checked="true">자동 (auto)</button>
+                            <button type="button" data-emoji="on" aria-checked="false">항상 (on)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>다이어그램 우선</strong>
+                            <code>workflow.prefer_diagram</code>
+                            <span class="wob-saved-pill" data-saved-for="wbDiag">전역 · 즉시 적용</span>
+                          </div>
+                          <p>화이트보드 설명에 간결한 Mermaid 다이어그램과 작은 비교표를 우선 사용합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <button type="button" class="wob-switch" id="cfgPreferDiag" role="switch" aria-checked="true" aria-label="다이어그램 우선 켜기/끄기">
+                            <span class="wob-switch-knob"></span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="wob-step-acts">
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=workflow" title="프로젝트별 워크플로우 설정 열기">설정에서 상세 보기 · 프로젝트 오버라이드 ↗</button>
+                    </div>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 3: Companion & Live Tour
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="companion" hidden>
+                    <h2 class="wob-step-title">컴패니언 &amp; 둘러보기</h2>
+                    <p class="wob-step-lead">세션 레일 하단에서 진행 상태를 표정과 모션으로 알려주는 VRM 컴패니언과 대화형 투어를 관리합니다.</p>
+
+                    <div class="wob-tier">
+                      <div class="wob-tier-label">
+                        <span>컴패니언 표시 수준</span>
+                        <span class="wob-tier-key">dashboard.companion_level</span>
+                      </div>
+                      <div class="wob-seg" role="radiogroup" aria-label="컴패니언 수준">
+                        <button type="button" class="wob-seg-btn" data-comp="off" aria-checked="false">끄기</button>
+                        <button type="button" class="wob-seg-btn" data-comp="messenger" aria-checked="false">메신저</button>
+                        <button type="button" class="wob-seg-btn" data-comp="avatar" data-tier-choice="avatar" aria-checked="true">3D 아바타</button>
+                      </div>
+                    </div>
+
+                    <div class="wob-tier" id="wobCastSection">
+                      <div class="wob-tier-label">
+                        <span>VRM 모델 팩</span>
+                        <span class="wob-tier-pill">활성 · Aria_Default</span>
+                      </div>
+                      <div class="wob-cast">
+                        <article class="wob-castcard" data-cast="official">
+                          <span class="wob-sil" data-sil="official" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"></path></svg>
+                          </span>
+                          <div class="wob-cast-body">
+                            <strong class="wob-cast-title">Werkschaft 공식 아바타</strong>
+                            <span class="wob-cast-text">공식 팩에서 바로 쓸 수 있는 3D VRM 아바타를 적용합니다.</span>
+                            <button type="button" class="wob-btn wob-ghost wob-cast-btn">사용 중</button>
+                          </div>
+                        </article>
+                        <article class="wob-castcard" data-cast="byo">
+                          <span class="wob-sil" data-sil="byo" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
+                          </span>
+                          <div class="wob-cast-body">
+                            <strong class="wob-cast-title">직접 가져온 .vrm</strong>
+                            <span class="wob-cast-text">가지고 있는 .vrm 파일을 올려 로컬 팩으로 바로 적용합니다.</span>
+                            <button type="button" class="wob-btn wob-primary wob-cast-btn" id="byoVrmApplyBtn">내 .vrm 적용</button>
+                            <p class="wob-cast-text wob-cast-discovery" id="byoVrmDiscovery">
+                              .vrm 아바타가 필요하신가요? <button type="button" class="wob-link wob-link-inline" data-target="hub.vroid.com" title="hub.vroid.com (새 창에서 열기)">VRoid Hub ↗</button> 에서 다운로드 가능한 모델을 찾거나 <button type="button" class="wob-link wob-link-inline" data-target="vroid.com/studio" title="vroid.com/studio (새 창에서 열기)">VRoid Studio ↗</button> 로 무료 제작할 수 있습니다. 각 모델의 이용 조건을 확인하세요.
+                            </p>
+                          </div>
+                        </article>
+                      </div>
+                    </div>
+
+                    <div class="wob-tier">
+                      <div class="wob-tier-label">
+                        <span>라이브 워크스루</span>
+                      </div>
+                      <div class="wob-tour-status">
+                        <span class="wob-pulse"></span>
+                        <span><strong>대화형 투어</strong>를 실행해 세션 레일, 화이트보드 카드, 보드/트래커 화면을 1분 만에 둘러보세요.</span>
+                        <button type="button" class="wob-btn wob-primary">투어 시작</button>
+                      </div>
+                    </div>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 4 (심화): Agent Tier Routing (.tr-card ONLY)
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="tier-routing" hidden>
+                    <h2 class="wob-step-title">에이전트 티어 라우팅</h2>
+                    <p class="wob-step-lead">플레이북 역할·그룹·번들 포인터 그래프(<code>agent.tier_routing</code>)를 통해 작업 유형별로 어느 하네스·크기로 위임할지 정밀하게 제어합니다.</p>
+
+                    <!-- Interactive 3-Stage Conceptual Architecture Diagram -->
+                    <section class="tr-arch-box" id="trArchBox" aria-label="티어 라우팅 3단계 해석 구조">
+                      <div class="tr-arch-hd">
+                        <div class="tr-arch-title">
+                          <span class="wob-concept-tag">해석 원리</span>
+                          <strong>3단계 라우팅 파이프라인 · 대화 시나리오에 마우스를 올리거나 클릭해 경로를 확인하세요</strong>
+                        </div>
+                        <button type="button" class="wob-btn wob-ghost tr-arch-toggle" id="trArchToggle" aria-expanded="true">도식 접기</button>
+                      </div>
+
+                      <div class="tr-arch-body" id="trArchBody" data-active-scenario="explore" data-pinned-scenario="explore">
+                        <!-- 3 Conversational Use Case Cards -->
+                        <div class="tr-uc-grid" role="group" aria-label="해석 경로 예시 시나리오">
+                          <button type="button" class="tr-uc-card" data-arch-scenario="explore" aria-pressed="true">
+                            <div class="tr-uc-head">
+                              <span class="tr-uc-num">예시 1 · 탐색</span>
+                              <span class="tr-uc-spawn">spawn explore:small</span>
+                            </div>
+                            <div class="tr-uc-chat">
+                              <div class="tr-uc-line"><span class="tr-uc-role">사용자</span><span>“결제 검증 로직이 어디 있는지 찾아줘”</span></div>
+                              <div class="tr-uc-line"><span class="tr-uc-role lead">리드</span><span>“코드베이스를 파악해보겠습니다”</span></div>
+                            </div>
+                          </button>
+
+                          <button type="button" class="tr-uc-card" data-arch-scenario="impl" aria-pressed="false">
+                            <div class="tr-uc-head">
+                              <span class="tr-uc-num">예시 2 · 구현</span>
+                              <span class="tr-uc-spawn">spawn implementer:medium</span>
+                            </div>
+                            <div class="tr-uc-chat">
+                              <div class="tr-uc-line"><span class="tr-uc-role">사용자</span><span>“이 티켓대로 기능 구현해줘”</span></div>
+                              <div class="tr-uc-line"><span class="tr-uc-role lead">리드</span><span>“구현 워커를 실행하겠습니다”</span></div>
+                            </div>
+                          </button>
+
+                          <button type="button" class="tr-uc-card" data-arch-scenario="review" aria-pressed="false">
+                            <div class="tr-uc-head">
+                              <span class="tr-uc-num">예시 3 · 교차 리뷰</span>
+                              <span class="tr-uc-spawn">spawn code-review:large</span>
+                            </div>
+                            <div class="tr-uc-chat">
+                              <div class="tr-uc-line"><span class="tr-uc-role">사용자</span><span>“머지 전에 코드 리뷰 돌려줘”</span></div>
+                              <div class="tr-uc-line"><span class="tr-uc-role lead">리드</span><span>“독립 리뷰어를 호출하겠습니다”</span></div>
+                            </div>
+                          </button>
+                        </div>
+
+                        <svg class="tr-arch-svg" viewBox="0 0 920 206" role="img" aria-label="플레이북 요청에서 라우팅 규칙을 거쳐 1장 하네스별 티어로 매핑되는 3단계 다이어그램">
+                          <!-- Stage Headers -->
+                          <text x="16" y="18" class="arch-st-lbl">STAGE 1 · 플레이북 요청 (역할 + 크기)</text>
+                          <text x="318" y="18" class="arch-st-lbl">STAGE 2 · 라우팅 규칙 조회 (구체적 우선)</text>
+                          <text x="646" y="18" class="arch-st-lbl">STAGE 3 · 1장 하네스별 티어 매핑</text>
+
+                          <!-- Stage Column Backdrops -->
+                          <rect x="10" y="28" width="246" height="168" rx="10" class="arch-col-bg"></rect>
+                          <rect x="312" y="28" width="276" height="168" rx="10" class="arch-col-bg"></rect>
+                          <rect x="640" y="28" width="270" height="168" rx="10" class="arch-col-bg"></rect>
+
+                          <!-- Connecting Wires (Stage 1 -> Stage 2 -> Stage 3) -->
+                          <!-- Scenario 1: explore -> Group rule (explore -> agy) -> Antigravity small -->
+                          <path d="M 244 58 C 280 58, 286 104, 324 104" class="arch-wire" data-arch-for="explore"></path>
+                          <path d="M 576 104 C 610 104, 616 58, 652 58" class="arch-wire" data-arch-for="explore"></path>
+                          <!-- Scenario 2: impl -> Group rule (implement -> @lead) -> Current lead medium -->
+                          <path d="M 244 98 C 280 98, 286 125, 324 125" class="arch-wire" data-arch-for="impl"></path>
+                          <path d="M 576 125 C 610 125, 616 112, 652 112" class="arch-wire" data-arch-for="impl"></path>
+                          <!-- Scenario 3: review -> Role override (code-review -> codex) -> Codex large -->
+                          <path d="M 244 138 C 280 138, 286 60, 324 60" class="arch-wire" data-arch-for="review"></path>
+                          <path d="M 576 60 C 610 60, 616 165, 652 165" class="arch-wire" data-arch-for="review"></path>
+
+                          <!-- Stage 1 Nodes -->
+                          <g class="arch-node" data-arch-for="explore">
+                            <rect x="22" y="40" width="222" height="34" rx="8" class="arch-box"></rect>
+                            <text x="34" y="61" class="arch-mono">explore:small</text>
+                            <text x="192" y="61" class="arch-sub">빠른 탐색</text>
+                          </g>
+                          <g class="arch-node" data-arch-for="impl">
+                            <rect x="22" y="80" width="222" height="34" rx="8" class="arch-box"></rect>
+                            <text x="34" y="101" class="arch-mono">implementer:medium</text>
+                            <text x="192" y="101" class="arch-sub">코드 구현</text>
+                          </g>
+                          <g class="arch-node" data-arch-for="review">
+                            <rect x="22" y="120" width="222" height="34" rx="8" class="arch-box"></rect>
+                            <text x="34" y="141" class="arch-mono">code-review:large</text>
+                            <text x="192" y="141" class="arch-sub">교차 리뷰</text>
+                          </g>
+                          <g class="arch-node arch-dim-static">
+                            <rect x="22" y="160" width="222" height="28" rx="7" class="arch-box"></rect>
+                            <text x="34" y="178" class="arch-mono">sage-review:large</text>
+                            <text x="192" y="178" class="arch-sub">설계 검증</text>
+                          </g>
+
+                          <!-- Stage 2 Nodes (Precedence Rules) -->
+                          <g class="arch-node" data-arch-for="review">
+                            <rect x="324" y="40" width="252" height="40" rx="8" class="arch-box"></rect>
+                            <text x="336" y="57" class="arch-title">1. 역할 예외 (role override)</text>
+                            <text x="336" y="72" class="arch-sub-mono">code-review → codex</text>
+                          </g>
+                          <g class="arch-node" data-arch-for="explore impl">
+                            <rect x="324" y="90" width="252" height="46" rx="8" class="arch-box"></rect>
+                            <text x="336" y="107" class="arch-title">2. 그룹 규칙 (group route)</text>
+                            <text x="336" y="124" class="arch-sub-mono">explore → agy · implement → @lead</text>
+                          </g>
+                          <g class="arch-node arch-dim-static">
+                            <rect x="324" y="146" width="252" height="40" rx="8" class="arch-box"></rect>
+                            <text x="336" y="163" class="arch-title">3. 번들 / 기본 폴백 (@lead)</text>
+                            <text x="336" y="178" class="arch-sub-mono">@lead 현재 리드 · claude + codex 번들</text>
+                          </g>
+
+                          <!-- Stage 3 Nodes (1장 agents.tier Resolution) -->
+                          <g class="arch-node" data-arch-for="explore">
+                            <rect x="652" y="40" width="246" height="40" rx="8" class="arch-box"></rect>
+                            <text x="664" y="57" class="arch-title">Antigravity · small</text>
+                            <text x="664" y="72" class="arch-sub-mono">gemini-4-hydrogen · low</text>
+                          </g>
+                          <g class="arch-node" data-arch-for="impl">
+                            <rect x="652" y="92" width="246" height="40" rx="8" class="arch-box"></rect>
+                            <text x="664" y="109" class="arch-title">현재 리드 하네스 · medium</text>
+                            <text x="664" y="124" class="arch-sub-mono">@lead (sonnet-4-6) · medium</text>
+                          </g>
+                          <g class="arch-node" data-arch-for="review">
+                            <rect x="652" y="144" width="246" height="42" rx="8" class="arch-box"></rect>
+                            <text x="664" y="161" class="arch-title">Codex · large</text>
+                            <text x="664" y="176" class="arch-sub-mono">gpt-6.1-sol · high</text>
+                          </g>
+                        </svg>
+                        <p class="tr-arch-caption" id="trArchCaption">
+                          <code>explore:small</code> → [그룹 규칙] <code>explore → agy</code> → [1장 기본 티어] <strong>Antigravity · small (gemini-4-hydrogen)</strong>
+                        </p>
+                      </div>
+                    </section>
+
+                    <!-- Single-Source WsSettingsTierRouting (.tr-card) -->
+                    <section class="sgroup tr-card" data-config-key="agent.tier_routing" data-tier-routing="1">
+                      <div class="tr-head">
+                        <div class="title-line">
+                          <b class="klabel title">에이전트 티어 라우팅</b>
+                          <code class="skey">agent.tier_routing</code>
+                          <span class="status ok" id="trStatusPill">전역 설정 · 저장됨</span>
+                        </div>
+
+                        <div class="bar scope-bar">
+                          <div class="scope-box">
+                            <span class="blbl">범위</span>
+                            <div class="seg" role="group" aria-label="라우팅 범위">
+                              <button type="button" data-scope="global" aria-pressed="true">전역 (Global)</button>
+                              <button type="button" data-scope="project" aria-pressed="false">프로젝트 (devenv)</button>
+                            </div>
+                          </div>
+                          <span class="scope-badge glob" id="trScopeBadge"><i></i><span>모든 워크트리에 적용</span></span>
+                          <div class="prec" aria-label="우선순위">
+                            <span class="prec-step base on">기본 제공</span>
+                            <span class="prec-arr">→</span>
+                            <span class="prec-step on" id="trPrecGlobal">전역</span>
+                            <span class="prec-arr">→</span>
+                            <span class="prec-step" id="trPrecProj">프로젝트(상속)</span>
+                          </div>
+                          <span class="sp"></span>
+                          <button type="button" class="btn tr-open-scope" data-href="/settings?section=tier_routing" title="설정에서 전체 화면으로 열기">설정에서 상세 보기 ↗</button>
+                        </div>
+
+                        <div class="bar tool-bar">
+                          <div class="caller">
+                            <span class="blbl">호출자 시뮬레이션</span>
+                            <select class="sel mono" id="trCallerSel" aria-label="호출자 하네스">
+                              <option value="claude" selected>claude</option>
+                              <option value="codex">codex</option>
+                              <option value="agy">agy</option>
+                            </select>
+                          </div>
+                          <div class="legend" aria-label="선 범례">
+                            <span class="lg default"><i></i>기본</span>
+                            <span class="lg user"><i></i>사용자 지정</span>
+                            <span class="lg exc"><i></i>크기 예외</span>
+                            <span class="lg bundle"><i></i>번들</span>
+                            <span class="lg fall"><i></i>호출자 폴백</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="body">
+                        <div class="stage-wrap">
+                          <div class="main">
+                            <!-- Horizontal-Scroll Pointer DAG Graph -->
+                            <div class="gscroll" id="trGscroll">
+                              <div class="frame" id="trFrame">
+                                <svg class="wires" id="trWires" aria-hidden="true"></svg>
+                                <div class="graph" id="trGraph" style="grid-template-columns: minmax(195px, 1fr) minmax(185px, 1fr) minmax(210px, 1.05fr);">
+                                  <!-- Column 1: Roles -->
+                                  <div class="col">
+                                    <div class="colhd">
+                                      <b>역할 (Playbooks)</b>
+                                      <span>깊이 2</span>
+                                    </div>
+                                    <div class="node kind-role" tabindex="0" role="button" data-node="explore" data-id="n:explore" data-target="n:fast-readers" data-wire-kind="user">
+                                      <span class="dot"></span>
+                                      <b class="nm">explore</b>
+                                      <span class="sz">S</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                    <div class="node kind-role over sel" tabindex="0" role="button" data-node="implementer" data-id="n:implementer" data-target="n:heavy-coders" data-wire-kind="user">
+                                      <span class="dot"></span>
+                                      <b class="nm">implementer</b>
+                                      <span class="sz">L</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                    <div class="node kind-role" tabindex="0" role="button" data-node="code-reviewer" data-id="n:code-reviewer" data-target="b:deep-review" data-wire-kind="bundle">
+                                      <span class="dot"></span>
+                                      <b class="nm">code-reviewer</b>
+                                      <span class="sz">L</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                    <div class="node kind-role" tabindex="0" role="button" data-node="compaction-summary" data-id="n:compaction-summary" data-target="h:agy" data-wire-kind="default">
+                                      <span class="dot"></span>
+                                      <b class="nm">컴팩션 요약</b>
+                                      <span class="sz">S</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                  </div>
+
+                                  <!-- Column 2: Groups & User Aliases -->
+                                  <div class="col">
+                                    <div class="colhd">
+                                      <b>그룹 · 사용자 별칭</b>
+                                      <span>깊이 1</span>
+                                    </div>
+                                    <div class="node kind-group" tabindex="0" role="button" data-node="fast-readers" data-id="n:fast-readers" data-target="h:agy" data-wire-kind="user">
+                                      <span class="dot"></span>
+                                      <b class="nm">fast-readers</b>
+                                      <span class="tag">그룹</span>
+                                      <span class="cnt">1</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                    <div class="node kind-group over has-multi" tabindex="0" role="button" data-node="heavy-coders" data-id="n:heavy-coders" data-target="h:codex" data-wire-kind="user" data-exc-target="h:claude" data-exc-label="M→claude">
+                                      <span class="dot"></span>
+                                      <b class="nm">heavy-coders</b>
+                                      <span class="tag">그룹</span>
+                                      <span class="cnt">1</span>
+                                      <span class="ovs multi">
+                                        <span class="ov">L→codex.large</span>
+                                        <span class="ov">M→claude.medium</span>
+                                      </span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                    <div class="node kind-user gap-top" tabindex="0" role="button" data-node="lead-default" data-id="n:lead-default" data-target="h:caller" data-wire-kind="fall">
+                                      <span class="dot"></span>
+                                      <b class="nm">@lead-default</b>
+                                      <span class="tag mine">사용자</span>
+                                      <span class="tag caller-pill">호출자</span>
+                                      <span class="port" data-port="1"></span>
+                                    </div>
+                                  </div>
+
+                                  <!-- Column 3: Terminals (Harnesses & Bundles) -->
+                                  <div class="col">
+                                    <div class="colhd">
+                                      <b>종단 하네스 · 번들</b>
+                                      <span>깊이 0 · 종단</span>
+                                    </div>
+                                    <div class="term caller" data-id="h:caller">
+                                      <div class="th">
+                                        <span class="inport"></span>
+                                        <span class="tn" id="trCallerTermName">호출자 · claude.*</span>
+                                        <span class="tcnt">1</span>
+                                      </div>
+                                      <div class="tsub">지정 없으면 호출자 하네스 크기 따름</div>
+                                    </div>
+
+                                    <div class="term harness" data-id="h:claude">
+                                      <div class="th">
+                                        <span class="inport"></span>
+                                        <span class="tn">claude</span>
+                                        <div class="tchips">
+                                          <span class="tchip">S</span>
+                                          <span class="tchip used">M</span>
+                                          <span class="tchip used">L</span>
+                                          <span class="tchip">XL</span>
+                                        </div>
+                                        <span class="tcnt">2</span>
+                                      </div>
+                                    </div>
+
+                                    <div class="term harness lit" data-id="h:codex">
+                                      <div class="th">
+                                        <span class="inport"></span>
+                                        <span class="tn">codex</span>
+                                        <div class="tchips">
+                                          <span class="tchip">S</span>
+                                          <span class="tchip">M</span>
+                                          <span class="tchip used">L</span>
+                                          <span class="tchip used">XL</span>
+                                        </div>
+                                        <span class="tcnt">1</span>
+                                      </div>
+                                    </div>
+
+                                    <div class="term harness" data-id="h:agy">
+                                      <div class="th">
+                                        <span class="inport"></span>
+                                        <span class="tn">agy</span>
+                                        <div class="tchips">
+                                          <span class="tchip used">S</span>
+                                          <span class="tchip">M</span>
+                                          <span class="tchip">L</span>
+                                          <span class="tchip">XL</span>
+                                        </div>
+                                        <span class="tcnt">2</span>
+                                      </div>
+                                    </div>
+
+                                    <div class="term bundle" data-id="b:deep-review" role="button" tabindex="0" data-node="deep-review">
+                                      <span class="inport"></span>
+                                      <span class="tn">deep-review</span>
+                                      <span class="tag bundle">번들</span>
+                                      <span class="tsub">claude + codex</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <!-- Project Bare Fallback Pointers (not agents.tier) -->
+                            <div class="bare" data-tier-bare="1">
+                              <div class="bare-hd">
+                                <b>호출 크기 폴백 포인터</b>
+                                <code class="mono dim">bare</code>
+                                <span class="tag proj">라우팅 폴백</span>
+                                <span class="dim hint">역할/그룹 지정이 없는 bare 크기 호출 시 라우팅할 대상 하네스입니다</span>
+                              </div>
+                              <div class="bare-rows">
+                                <div class="brow set" data-bare="small" data-id="bare:small">
+                                  <span class="sz">S</span>
+                                  <span class="bn mono">small</span>
+                                  <span class="arr">→</span>
+                                  <select class="sel bsel mono" data-bare-select="small" aria-label="small 폴백 대상">
+                                    <option value="claude.small">claude.small</option>
+                                    <option value="agy.small" selected>agy.small</option>
+                                    <option value="codex.small">codex.small</option>
+                                  </select>
+                                  <span class="bres">agy</span>
+                                </div>
+                                <div class="brow set" data-bare="medium" data-id="bare:medium">
+                                  <span class="sz">M</span>
+                                  <span class="bn mono">medium</span>
+                                  <span class="arr">→</span>
+                                  <select class="sel bsel mono" data-bare-select="medium" aria-label="medium 폴백 대상">
+                                    <option value="claude.medium" selected>claude.medium</option>
+                                    <option value="codex.medium">codex.medium</option>
+                                    <option value="agy.medium">agy.medium</option>
+                                  </select>
+                                  <span class="bres">claude</span>
+                                </div>
+                                <div class="brow set" data-bare="large" data-id="bare:large">
+                                  <span class="sz">L</span>
+                                  <span class="bn mono">large</span>
+                                  <span class="arr">→</span>
+                                  <select class="sel bsel mono" data-bare-select="large" aria-label="large 폴백 대상">
+                                    <option value="claude.large" selected>claude.large</option>
+                                    <option value="codex.large">codex.large</option>
+                                    <option value="agy.large">agy.large</option>
+                                  </select>
+                                  <span class="bres">claude</span>
+                                </div>
+                                <div class="brow set" data-bare="xlarge" data-id="bare:xlarge">
+                                  <span class="sz">XL</span>
+                                  <span class="bn mono">xlarge</span>
+                                  <span class="arr">→</span>
+                                  <select class="sel bsel mono" data-bare-select="xlarge" aria-label="xlarge 폴백 대상">
+                                    <option value="codex.xlarge" selected>codex.xlarge</option>
+                                    <option value="claude.xlarge">claude.xlarge</option>
+                                  </select>
+                                  <span class="bres">codex</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Sticky Trace & Save Dock -->
+                      <div class="dock">
+                        <div class="trace">
+                          <span class="tlbl">해석 경로</span>
+                          <div class="tlines" id="trTraceLines">
+                            <div class="tline">
+                              <span class="route">
+                                <code class="hop start">implementer:L</code>
+                                <span class="arrow">→</span>
+                                <code class="hop">heavy-coders</code>
+                                <span class="arrow">→</span>
+                                <code class="hop end">codex.large</code>
+                                <span class="binding">codex · gpt-6.1-sol · high</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="dirty" id="trDirtyBar">
+                          <div class="dinfo">
+                            <span class="pulse" id="trDirtyPulse" hidden></span>
+                            <span class="dl" id="trDirtyText">모든 변경이 전역 설정에 저장되었습니다. 노드나 폴백 포인터를 변경해 경로를 시험해 보세요.</span>
+                          </div>
+                          <button type="button" class="btn ghost" id="trUndoBtn" disabled>실행 취소</button>
+                          <button type="button" class="btn pri" id="trSaveBtn" disabled>변경 저장</button>
+                        </div>
+                      </div>
+                    </section>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 5 (심화): Compaction & Context Management
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="compaction" hidden>
+                    <h2 class="wob-step-title">컴팩션 &amp; 컨텍스트 관리</h2>
+                    <p class="wob-step-lead">리드와 워커의 컨텍스트 예산이 포화되기 전에 안전한 경계에서 체크포인트 요약과 세션 회전을 제어합니다.</p>
+
+                    <div class="wob-concept">
+                      <div class="wob-concept-head">
+                        <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
+                        <strong>리드(<code>lead_mode</code>)와 워커(<code>worker_mode</code>)의 회전·임계치를 역할별로 분리합니다</strong>
+                      </div>
+                      <p>권고 임계치 도달 시 다음 안전한 경계에서 <code>compact</code>를 안내하고, 강제 상한 도달 시 즉시 <code>workflow_state</code>에 어젠다·할 일을 보존한 채 세션을 회전합니다.</p>
+                    </div>
+
+                    <div class="wob-live-list">
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>리드 컴팩션 모드</strong>
+                            <code>compaction.lead_mode</code>
+                            <span class="wob-saved-pill" data-saved-for="leadMode">전역 · 즉시 적용</span>
+                          </div>
+                          <p><code>ws</code>는 어젠다·체크포인트를 보존해 회전하고, <code>native</code>는 하네스 자체 압축을 사용합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="리드 컴팩션 모드">
+                            <button type="button" data-lmode="ws" aria-checked="true">ws 관리 (ws)</button>
+                            <button type="button" data-lmode="native" aria-checked="false">하네스 기본 (native)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>워커 컴팩션 모드</strong>
+                            <code>compaction.worker_mode</code>
+                            <span class="wob-saved-pill" data-saved-for="workerMode">전역 · 즉시 적용</span>
+                          </div>
+                          <p>장시간 구현을 수행하는 서브에이전트 워커의 컴팩션 전략입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="워커 컴팩션 모드">
+                            <button type="button" data-wmode="ws" aria-checked="true">ws 관리 (ws)</button>
+                            <button type="button" data-wmode="native" aria-checked="false">하네스 기본 (native)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>권고 / 강제 임계치</strong>
+                            <code>compaction.lead_advisory / lead_hard</code>
+                            <span class="wob-saved-pill" data-saved-for="leadAdv">전역 · 즉시 적용</span>
+                          </div>
+                          <p>컨텍스트 사용률 기준 권고 시점과 강제 컴팩션 진입 상한선을 조절합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl wob-range-stack">
+                          <div class="wob-range-wrap">
+                            <span class="wob-range-lbl">권고</span>
+                            <input type="range" class="wob-range" id="cfgLeadAdv" min="45" max="85" step="5" value="70" aria-label="리드 권고 임계치">
+                            <span class="wob-range-val" id="cfgLeadAdvVal">70%</span>
+                          </div>
+                          <div class="wob-range-wrap">
+                            <span class="wob-range-lbl">강제</span>
+                            <input type="range" class="wob-range" id="cfgLeadHard" min="70" max="95" step="5" value="85" aria-label="리드 강제 상한">
+                            <span class="wob-range-val" id="cfgLeadHardVal">85%</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>압축 요약 방식</strong>
+                            <code>compaction.summary_mode</code>
+                            <span class="wob-saved-pill" data-saved-for="sumMode">전역 · 즉시 적용</span>
+                          </div>
+                          <p>현재 에이전트가 직접 요약(<code>self</code>)하거나 풀 요약 워커(<code>pooled</code>)에 위임합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="압축 요약 방식">
+                            <button type="button" data-smode="self" aria-checked="true">자체 요약 (self)</button>
+                            <button type="button" data-smode="pooled" aria-checked="false">풀 요약기 (pooled)</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="wob-step-acts">
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=compaction" title="컴팩션 세부 설정 열기">설정에서 상세 보기 · 워커 임계치 ↗</button>
+                    </div>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 6 (심화): Workflow Advanced Settings
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="workflow-adv" hidden>
+                    <h2 class="wob-step-title">워크플로우 심화 설정</h2>
+                    <p class="wob-step-lead">리뷰 워터마크, 세이지 리뷰(Sage Review), 워크트리 풀, 머지 크기 가드 및 프롬프트 오버라이드 정책을 관리합니다.</p>
+
+                    <div class="wob-concept">
+                      <div class="wob-concept-head">
+                        <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
+                        <strong>품질 게이트와 병렬 워크트리 풀, 프롬프트 오버라이드를 프로젝트 특성에 맞게 조율합니다</strong>
+                      </div>
+                      <p>전역 기본값을 여기에서 정해 두고, 저장소별 예외 규칙이나 커스텀 프롬프트 슬롯은 <b>설정</b> 화면에서 프로젝트 스코프로 덮어쓸 수 있습니다.</p>
+                    </div>
+
+                    <div class="wob-live-list">
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>리뷰 워터마크 정책</strong>
+                            <code>review.watermark_policy</code>
+                            <span class="wob-saved-pill" data-saved-for="revPolicy">전역 · 즉시 적용</span>
+                          </div>
+                          <p>릴리즈·승격 게이트에서 미검토 커밋 범위가 남아 있을 때의 처리 강도입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="리뷰 워터마크 정책">
+                            <button type="button" data-revpol="require" aria-checked="true">require</button>
+                            <button type="button" data-revpol="nudge" aria-checked="false">nudge</button>
+                            <button type="button" data-revpol="off" aria-checked="false">off</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>세이지 리뷰 (Sage Review) 게이트</strong>
+                            <code>tickets.sage_review</code>
+                            <span class="wob-saved-pill" data-saved-for="sageRev">전역 · 즉시 적용</span>
+                          </div>
+                          <p>티켓을 <code>ready/</code>로 승격하기 전 설계·완전성 리뷰어 실행 기준을 설정합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="세이지 리뷰 모드">
+                            <button type="button" data-sage="auto" aria-checked="true">자동 (auto)</button>
+                            <button type="button" data-sage="always" aria-checked="false">항상 (always)</button>
+                            <button type="button" data-sage="ask" aria-checked="false">확인 (ask)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>워크트리 풀 &amp; 머지 크기 가드</strong>
+                            <code>worktree.pool_profile · merge.size_guard</code>
+                            <span class="wob-saved-pill" data-saved-for="wtPool">전역 · 즉시 적용</span>
+                          </div>
+                          <p>병렬 워커용 풀드 워크트리 기본 프로필과 대규모 머지 전 경고 임계치를 선택합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl wob-lang-ctrl">
+                          <select class="wob-select" id="cfgWtPool" aria-label="워크트리 풀 프로필">
+                            <option value="full" selected>pool: full</option>
+                            <option value="housekeeping">pool: housekeeping</option>
+                          </select>
+                          <select class="wob-select" id="cfgMergeGuard" aria-label="머지 크기 가드">
+                            <option value="warn" selected>merge guard: warn (600L)</option>
+                            <option value="strict">merge guard: strict (400L)</option>
+                            <option value="off">merge guard: off</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="wob-step-acts">
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=prompts" title="프롬프트 오버라이드 설정 열기">프롬프트 오버라이드 설정 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=worktree" title="워크트리 풀 설정 열기">워크트리 풀 설정 ↗</button>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- Pinned Bottom Prev/Next Footer Bar -->
+                <footer class="wob-foot">
+                  <button type="button" class="wob-btn wob-ghost" id="wobPrevBtn">← 이전</button>
+                  <span class="wob-foot-sp"></span>
+                  <button type="button" class="wob-link" id="wobDeepLink" data-href="/settings?section=account" title="하네스 &amp; 기본 티어 — 설정에서 상세 보기">설정에서 상세 보기</button>
+                  <button type="button" class="wob-btn wob-primary" id="wobNextBtn">다음 →</button>
+                </footer>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right-Hand Release Notes Card (~272px, collapsible, same viewport span) -->
+          <aside class="rn-card" id="rnWideCard" aria-label="릴리즈 노트"></aside>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

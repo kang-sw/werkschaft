@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -312,6 +314,19 @@ type Daemon struct {
 	companionFetch companionFetcher
 	// companionSources holds the last fetched source zip for its install.
 	companionSources companionSourceCache
+
+	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
+	extensions    ExtensionStore
+	extFetch      extensionFetcher
+	extSources    extensionSourceCache
+	extPanels     extensionPanelStore
+	extCache      *wsext.CacheStore
+	extCacheErr   string
+	extBlobs      *wsext.BlobStore
+	extEphemeral  *wsext.EphemeralBus
+	extState      *wsext.StateStore
+	extSupervisor *wsext.Supervisor
+	extChat       *wschat.Service
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).

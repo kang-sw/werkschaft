@@ -5,13 +5,11 @@
 // - focus.js stamps input in memory, posts away:true once after the
 //   threshold and away:false once on the first input, and cleans up.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const assets = path.join(__dirname, "..", "assets");
-const read = name => fs.readFileSync(path.join(assets, name), "utf8");
+const { readAssetSource } = require("./asset-source.cjs");
+const read = name => readAssetSource("wsdashboard", name);
 const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 
 function companion(globals = {}) {

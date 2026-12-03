@@ -22,6 +22,7 @@ const LOCAL_CHANNELS = Object.freeze({
   TITLEBAR_INIT: 'ws:titlebar:local-init',
   TITLEBAR_REPORT: 'ws:titlebar:report',
   TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
   INIT: 'ws:local:init',

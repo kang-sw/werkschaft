@@ -119,14 +119,12 @@
   color: var(--wb-ok);
   background: color-mix(in srgb, var(--wb-ok) 14%, transparent);
   border-radius: 5px;
-  padding: 0 4px;
   transition: background .38s ease, color .38s ease;
 }
 .d-turn-tok.d-motion-tok-shake {
   color: var(--wb-fail);
   background: color-mix(in srgb, var(--wb-fail) 14%, transparent);
   border-radius: 5px;
-  padding: 0 4px;
   animation: d-motion-shake .36s ease-out;
 }
 @keyframes d-motion-shake {

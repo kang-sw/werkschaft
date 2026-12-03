@@ -43,7 +43,17 @@ const stopTimer = id => { if (id) clearTimeout(id); return 0; };
 const keyIndex = key => (key && getModel().indexByKey.has(key) ? model.indexByKey.get(key) : -1);
 const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes.indexOf(n); };
 const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; return i >= 0 ? i : Math.max(0, visStart); };
-const flushNow = () => { if (!depth) runFrame(); };
+// Boot writes regions and slots before its shared layout pass. A mounting
+// selection joins that pass instead of measuring half-built session content.
+var bootFrameGen = 0, resetCol = null;
+const flushNow = () => {
+  if (depth) return;
+  if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot && typeof wsReadPhase === "function") {
+    if (bootFrameGen === gen) return;
+    var g = bootFrameGen = gen;
+    wsReadPhase(() => { if (bootFrameGen === g) bootFrameGen = 0; if (g === gen) runFrame(); });
+  } else runFrame();
+};
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
 // A navigation owns the place: an open keep (its handle may never finish) must not pull it back.
@@ -189,7 +199,10 @@ function bind(el) {
     // A session swapped in place opens at its board's start, as a page load
     // does, never at the ended session's offset. It is a default, not a
     // navigation: a stored place, a select or any later scroll replaces it.
-    if (swapped) writeTop(0, "instant", true, "jump");
+    // reset() already cancelled native motion and zeroed this retained column.
+    // Repeating scrollTo after fragment writes forces another layout in Chromium.
+    if (swapped && col !== resetCol) writeTop(0, "instant", true, "jump");
+    resetCol = null;
   }
   if (mode === IDLE) mode = READING;
   listen(col, "scroll", onScroll); listen(col, "scrollend", onScrollEnd); listen(col, "wheel touchstart pointerdown", onInput);
@@ -312,10 +325,25 @@ function flush() {
   txReading = null;
   if (keeper) keeper.applied = false;
 
+  // Flow cards have live document offsets, not prefix-sum positions. Resolve
+  // even a selection queued before the first bounds measurement in this read pass.
+  var flowJump = !bounded && !isFree && jump?.key ? jump : null, flowTop = null;
+  if (flowJump) {
+    var flowNodeTop = vpTop(nodeByKey.get(flowJump.key));
+    if (flowNodeTop != null) {
+      var flowHold = isNum(flowJump.jumpOffset) ? flowJump.jumpOffset : padTop + anchorRailInset();
+      flowTop = Math.max(0, top + flowNodeTop - originOf() - flowHold);
+    }
+  }
+
   // 2. COMPUTE
   var frame = vpComputeFrame(m, {
-    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump, ended, fix, fresh,
+    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump: flowJump ? null : jump, ended, fix, fresh,
     gesturing: mode === GESTURING, deferred: needFresh, nextFree, isFree, mountStart, mountEnd, nodes: list, mounted
+  });
+  if (flowJump) Object.assign(frame, {
+    top: flowTop ?? sampledTop, write: flowTop != null && Math.abs(flowTop - sampledTop) >= EPS,
+    behavior: flowJump.smooth ? "smooth" : "instant", force: true, why: flowJump.why || "jump", clearJump: true, armJump: false
   });
   // A landed key jump reads at its card, not the card above it, until a user scroll.
   if (frame.clearJump && keyIndex(jump?.key) >= 0) { landedKey = jump.key; lastInner = null; } else if ((flags & SCROLLED) && !jump) landedKey = null;
@@ -397,10 +425,13 @@ function select(target, opts = {}) {
   // The target is the reading now: the topic (or item pin) left behind anchors nothing.
   reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
   lastInner = landedKey = null;
-  var board = region("board"), nodeTop = vpTop(node);
-  const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
-  if (col && nodeTop != null && (!board || (!isFree && !boundedNow()))) {
+  var board = region("board");
+  // Boards resolve bounded versus flow navigation in the measured frame.
+  // MOUNTING also describes measured flow boards, whose viewH remains zero.
+  if (col && !board) {
     // Unbounded flow: the node's live offset is the only geometry there is.
+    var nodeTop = vpTop(node);
+    if (nodeTop == null) return false;
     var holdAt = isNum(opts.jumpOffset) ? opts.jumpOffset : anchorSized.padTop + anchorRailInset();
     var delta = nodeTop - originOf() - holdAt;
     if (Math.abs(delta) >= EPS) writeTop(Math.max(0, col.scrollTop + delta), opts.smooth ? "smooth" : "instant", true, opts.why || "jump");
@@ -499,6 +530,7 @@ function reset() {
   gen++; intent++; vpDisconnectObservers(); unlisten();
   var board = region("board");
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
+  resetCol = col;
   clearRuntime(); pending.clear(); forgetEcho();
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
   depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1;

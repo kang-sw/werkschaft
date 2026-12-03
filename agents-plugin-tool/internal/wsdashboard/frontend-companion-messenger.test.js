@@ -821,6 +821,16 @@ test("Messenger bubbles render Markdown + badges XSS-safely (DOM only, never inn
   assert.ok(b1.all().some(el => el.tagName === "DEL"));
   assert.equal(b1.all().find(el => el.className === "ws-cm-md-code")?.textContent, "inline <b>code</b>");
 
+  M.applySnapshot(snapshotWith([
+    { id: "range", sender: "companion", text: "10~20분 and 100%~119%", createdAt: 1 },
+    { id: "strike", sender: "companion", text: "~~old~~", createdAt: 2 },
+  ], { seq: 2 }));
+  const rangeBubbles = popup.all().filter(el => el.className === "ws-cm-bubble ws-cm-md");
+  assert.equal(rangeBubbles.length, 2);
+  assert.equal(rangeBubbles[0].all().filter(el => el.tagName === "DEL").length, 0);
+  assert.equal(textOf(rangeBubbles[0]), "10~20분 and 100%~119%");
+  assert.equal(rangeBubbles[1].all().filter(el => el.tagName === "DEL").length, 1);
+
   const links = bubbles[2].all().filter(el => el.tagName === "A");
   assert.deepEqual(links.map(a => a.getAttribute("href")), ["https://example.com/a?b=1", "https://example.org/x"]);
   assert.ok(links.every(a => a.getAttribute("rel") === "noopener noreferrer" && a.getAttribute("target") === "_blank"));

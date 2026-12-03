@@ -410,6 +410,13 @@ test('WsMdParser covers full-spec CommonMark/GFM constructs with exact offset ro
   assert.ok(toks.some(([s, c]) => s === 'em' && c.includes('wsmd-em')));
   assert.ok(toks.some(([s, c]) => s === 'both' && c.includes('wsmd-strong') && c.includes('wsmd-em')));
   assert.ok(toks.some(([s, c]) => s === 'del' && c.includes('wsmd-strike')));
+
+  const ranges = '10~20분 and 100%~119%';
+  const rangeTokens = parse(ranges).lines[0].tokens;
+  assert.ok(!rangeTokens.some(t => t.cls.includes('wsmd-strike')), 'single-tilde ranges stay literal');
+  assert.equal(rangeTokens.map(t => ranges.slice(t.start, t.end)).join(''), ranges);
+  const strike = '~~old~~';
+  assert.ok(parse(strike).lines[0].tokens.some(t => strike.slice(t.start, t.end) === 'old' && t.cls.includes('wsmd-strike')));
   assert.ok(toks.some(([s, c]) => s.includes('snake_case_var') && !c.includes('wsmd-em')));
   assert.ok(toks.some(([s, c]) => s === '\\' && c.includes('wsmd-escape-slash')));
   assert.ok(!toks.some(([s, c]) => s === 'escaped' && c.includes('wsmd-em')));

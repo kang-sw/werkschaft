@@ -17,6 +17,7 @@ var transferPortableKeys = map[string]string{
 	"workflow.prefer_subagent":                   "workflow",
 	"workflow.prefer_diagram":                    "workflow",
 	"workflow.whiteboard_enabled":                "workflow",
+	"workflow.whiteboard_log_emoji":              "workflow",
 	"workflow.tracker_enabled":                   "workflow",
 	"hosted.plugin_package":                      "workflow",
 	"bootstrap_alarm":                            "workflow",
@@ -153,6 +154,8 @@ func transferExcludedKey(key string) bool {
 	case "dashboard.voice_openrouter_shared_key":
 		return true
 	case "dashboard.companion_sources":
+		return true
+	case "dashboard.extension_sources":
 		return true
 	case "dashboard.companion_soul_dir":
 		return true
