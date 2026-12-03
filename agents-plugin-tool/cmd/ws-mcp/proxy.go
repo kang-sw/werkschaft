@@ -249,6 +249,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
 		}
 		if d := h.live.Load(); d != nil {
+			opts.AuditSink = d.AuditSink()
 			opts.Live = d
 			opts.Companion = d
 			opts.DaemonControl = d
@@ -282,6 +283,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts.EphemeralPool = h.ephemeralPool
 		opts.Cron = h.cron.Load
 		opts.UserCommands = h.userCommandsNow
+		opts.UserAlerts = h
 		opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 		opts.Conversation = hello.Conversation
 		opts.ExecCutover = hello.ExecCutover

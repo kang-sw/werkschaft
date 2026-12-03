@@ -33,7 +33,7 @@ type companionRunnerHooks struct {
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, nil, nil, nil, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil, nil)
 }
 
 func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
@@ -45,7 +45,7 @@ func workerNotesHook(notes *wsnote.Cache) func(root string) (string, error) {
 	}
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), onRevokeDaemonGrants func(replyID string), companion companionRunnerHooks, holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), onTokenUsage func(wsagent.TokenUsageDelta), onRevokeDaemonGrants func(replyID string), alarms *userAlarmsHost, companion companionRunnerHooks, holders wsagent.HolderHost, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager, notes *wsnote.Cache, parentHarness ...func(string) string) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -113,7 +113,10 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		LeadManual: func(backend, dir, key string) (string, error) {
 			return renderLeadManual(hostedRender(backends[backend], boards, runner), dir, key)
 		},
-		WorkerNotes:      workerNotesHook(notes),
+		WorkerNotes: workerNotesHook(notes),
+		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
+			return renderWorkerToolCatalog(hostedRender(backends[backend], boards, runner), dir, key, allowedTools, permission)
+		},
 		LeadSessionState: keys.RenderHostedSessionState,
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 			return renderHostedRestoreBundle(hostedRender(backends[backend], boards, runner), dir, key, cause, children)
@@ -136,6 +139,10 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		CompanionStudioContext:  companion.studioContext,
 		OnCompanionClose:        companion.onClose,
 		OnRevokeDaemonGrants:    onRevokeDaemonGrants,
+		OnLeadBusy:              alarms.onLeadBusy,
+		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
+		OnLeadIdle:              alarms.onLeadIdle,
+		OnLeadClosed:            alarms.onLeadClosed,
 		Report:                  mcp.AgentTurnReporter(logw),
 		// A worker supervisor alert for an external lead is mail of its own,
 		// never a turn report.

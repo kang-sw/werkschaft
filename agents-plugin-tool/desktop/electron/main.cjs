@@ -123,6 +123,7 @@ function createMainWindow() {
   const window = new BrowserWindow(options);
   const host = { window, contents: window.webContents, strip: null, cards: null };
   state.main = host;
+  if (bridges) bridges.attachAttention(window);
   if (ownTitleStrip) {
     try {
       host.strip = chrome.attachTitleStrip({
@@ -592,7 +593,7 @@ async function start() {
   if (native) {
     bridges = native.installNativeBridges({
       ipcMain, isDashboardSender, getMainWindow: mainHandle, runtime, updater, cards, speech,
-      Notification, clipboard, shell, dialog, nativeImage, app, platform: PLATFORM, aumid: identity.AUMID, paths, log,
+      Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
       replaceDaemon: () => connect('replace'),

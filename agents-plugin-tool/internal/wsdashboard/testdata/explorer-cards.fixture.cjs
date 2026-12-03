@@ -24,6 +24,17 @@ function fixture(store) {
   var doc = new Doc(), posts = [], requests = [], reveals = [], copies = [];
   var win = { listeners: {}, innerWidth: 2400, innerHeight: 1000, AbortController, getSelection: () => null,
     addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener };
+  // This fixture exercises card/toolbar/composer ownership without rendering
+  // files. Model the preview sibling's pane and observer lifecycle; real preview
+  // routing/rendering is covered by files-explorer.fixture and Chromium.
+  win.WsPreview = {
+    state: () => '', open() {},
+    createPane(el) {
+      el.hidden = true;
+      return { open() {}, close() { return null; }, current() { return null; }, destroy() {} };
+    }
+  };
+  win.ResizeObserver = class { observe() {} disconnect() {} };
   function node(tag, cls) { var n = doc.createElement(tag); n.className = cls || ''; return n; }
   var board = doc.body.appendChild(node('div')), convo = doc.body.appendChild(node('div'));
   convo.id = 'convo'; board.id = 'r-board';

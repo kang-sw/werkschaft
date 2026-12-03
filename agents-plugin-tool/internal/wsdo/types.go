@@ -1,0 +1,149 @@
+// Package wsdo executes plain JavaScript orchestration in a fresh, bounded Goja
+// runtime. Host tools run synchronously, including inside Promise.all; callers
+// provide authorization and dispatch through callbacks. It performs no file I/O.
+package wsdo
+
+import (
+	"context"
+	"reflect"
+	"runtime/metrics"
+	"time"
+)
+
+// Limits bounds one invocation. Zero fields select DefaultLimits values.
+// Heap sampling is process-wide defense in depth, not a per-VM memory quota.
+// Now and ReadHeapObjects must be safe for concurrent watchdog calls.
+type Limits struct {
+	MaxScriptBytes   int
+	MaxCallStack     int
+	MaxMainCalls     int
+	MaxCleanupCalls  int
+	SoftDeadline     time.Duration
+	HardDeadline     time.Duration
+	CleanupGrace     time.Duration
+	CPUSliceLimit    time.Duration
+	HeapSamplePeriod time.Duration
+	HeapGrowthLimit  uint64
+	MaxInnerArgBytes int
+	MaxReturnBytes   int
+	MaxTotalBytes    int
+	MaxStringBytes   int
+	MaxArrayLen      int
+	Now              func() time.Time
+	ReadHeapObjects  func() uint64
+}
+
+// DefaultLimits returns the production budgets for one script.
+func DefaultLimits() Limits {
+	return Limits{MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
+		MaxCleanupCalls: 8, SoftDeadline: 110 * time.Second, HardDeadline: 120 * time.Second,
+		CleanupGrace: 10 * time.Second, CPUSliceLimit: 2 * time.Second,
+		HeapSamplePeriod: 50 * time.Millisecond, HeapGrowthLimit: 128 << 20,
+		MaxInnerArgBytes: 262144, MaxReturnBytes: 49152, MaxTotalBytes: 65536,
+		MaxStringBytes: 1048576, MaxArrayLen: 100000, Now: time.Now, ReadHeapObjects: readHeapObjects}
+}
+
+func normalizeLimits(l Limits) Limits {
+	d := DefaultLimits()
+	v, defaults := reflect.ValueOf(&l).Elem(), reflect.ValueOf(d)
+	for i := 0; i < v.NumField(); i++ {
+		if v.Field(i).IsZero() {
+			v.Field(i).Set(defaults.Field(i))
+		}
+	}
+	return l
+}
+
+func readHeapObjects() uint64 {
+	s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
+// ArgShape describes what a static checker can know about a call's arguments.
+type ArgShape int
+
+const (
+	ArgNone           ArgShape = iota // Omitted arguments or literal undefined.
+	ArgObjectLiteral                  // One object with static keys; values may be dynamic.
+	ArgDynamic                        // An expression, spread, or computed property needs runtime checks.
+	ArgInvalidLiteral                 // Multiple arguments or a literal other than an object.
+)
+
+// ToolCallSite is one direct ws call, in source order and user line coordinates.
+// LiteralProps contains only recursively JSON-compatible literal values.
+type ToolCallSite struct {
+	Path                   string
+	Line, ArgCount         int
+	ArgShape               ArgShape
+	HasSpread, HasComputed bool
+	StaticKeys             []string
+	LiteralProps           map[string]any
+	ArgError               string
+}
+
+// Diagnostic reports a pre-execution refusal on a one-based user line.
+type Diagnostic struct {
+	Line    int
+	Message string
+}
+
+// StaticCheckFunc checks tool visibility, authorization, and literal arguments
+// without side effects. Every call is checked before execution starts.
+type StaticCheckFunc func(site ToolCallSite) []string
+
+// CallRequest is a synchronous inner dispatch. Args is always non-nil. Line and
+// Step are one-based. Finally denotes cleanup-grace mode, not a syntactic block.
+// PauseTimer/ResumeTimer exclude interactive approval waits from wall budgets.
+// They may be called from another goroutine and must be balanced.
+type CallRequest struct {
+	Path                    string
+	Args                    map[string]any
+	Line, Step              int
+	Finally                 bool
+	PauseTimer, ResumeTimer func()
+}
+
+// CallResult provides a native JS-compatible result and a compact trace summary.
+// Err becomes a catchable JS Error at the host boundary.
+type CallResult struct {
+	Value   any
+	Summary string
+	Err     error
+}
+
+// InvokeFunc dispatches a host tool. Implementations must honor ctx cancellation;
+// Goja cannot interrupt a Go callback that ignores its context.
+type InvokeFunc func(ctx context.Context, req CallRequest) CallResult
+
+// TraceEntry describes an executed inner call, including failures.
+type TraceEntry struct {
+	Step, Line  int
+	Tool        string
+	OK, Finally bool
+	DurationMS  int64
+	Summary     string
+}
+
+// RunOptions supplies script source, bindable dotted tool paths, and host hooks.
+// ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
+type RunOptions struct {
+	Code        string
+	ToolPaths   []string
+	StaticCheck StaticCheckFunc
+	Invoke      InvokeFunc
+	Limits      Limits
+}
+
+// Result is a completed invocation. Err is non-nil for any refused or failed
+// invocation. PrimaryErr survives a secondary uncaught finally failure.
+type Result struct {
+	Value                                any
+	HasValue                             bool
+	Trace                                []TraceEntry
+	TotalMS                              int64
+	StaticDiagnostics                    []Diagnostic
+	Err, PrimaryErr, SecondaryFinallyErr error
+	StaticRefused                        bool
+	Formatted                            string
+}

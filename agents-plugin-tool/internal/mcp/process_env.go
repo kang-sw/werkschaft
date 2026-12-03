@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscron"
@@ -51,6 +52,8 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
+	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
+	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
 	// Only the daemon and its internal servers admit board tools.
 	BoardOwner bool
@@ -172,6 +175,9 @@ type ServerOptions struct {
 	// never does (those read UserCommands and refuse while it is nil). nil uses
 	// UserCommands.
 	UserCommandsDiscovery func() UserCommandHost
+	// UserAlerts dispatches user attention alerts through the daemon; nil uses
+	// the authenticated loopback endpoint for external CLI leads.
+	UserAlerts UserAlertHost
 	// Conversation is the hosted conversation a per-session token bound
 	// this connection to (wsdashboard.ProxyHello.Conversation); empty for a
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
@@ -255,6 +261,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		diag = os.Stderr
 	}
 	s := &Server{root: filepath.Clean(opts.Root), version: opts.Version, sourceCommit: commit, ownerPID: opts.OwnerPID, diag: diag, dispatchBlock: wsdoc.DispatchBlockForEnv}
+	s.auditSink = opts.AuditSink
 	s.live.host = opts.Live
 	s.notes = opts.Notes
 	s.mailGroups = opts.MailGroups
@@ -323,6 +330,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
+	s.userAlerts = opts.UserAlerts
 	if s.conversation != "" {
 		s.execCutover = opts.ExecCutover
 		s.dashboardControlEffective = opts.DashboardControlAccess

@@ -1095,6 +1095,50 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	}
 }
 
+func TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree(t *testing.T) {
+	h := permissionHarness(t)
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
+	r := h.runner
+	root := h.root
+
+	lead, err := r.CreateLead(BackendClaude, root, LeadOptions{})
+	if err != nil {
+		t.Fatalf("CreateLead: %v", err)
+	}
+	c, err := r.open(lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.SetWhiteboardOnlyState(lead.ID, false); err != nil {
+		t.Fatalf("SetWhiteboardOnlyState(false): %v", err)
+	}
+	state, err := r.SetWhiteboardOnly(lead.ID, true)
+	if err != nil || !state.WhiteboardOnly {
+		t.Fatalf("SetWhiteboardOnly(true) = %+v, %v", state, err)
+	}
+
+	var got string
+	if !c.do(func() {
+		c.passive.putAdvisory(0, whiteboardOnlyAdvisory, 1, true)
+		got = c.turnInput("ambient advisory", false)
+	}) {
+		t.Fatal("turnInput did not complete")
+	}
+	if count := strings.Count(got, "<"+ambientBlockName+">"); count != 1 {
+		t.Fatalf("ambient block count = %d, want 1: %q", count, got)
+	}
+	if count := strings.Count(got, "</"+ambientBlockName+">"); count != 1 {
+		t.Fatalf("ambient closing block count = %d, want 1: %q", count, got)
+	}
+	for _, forbidden := range []string{"# Interactive views", "v:mermaid height/title/active"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("ambient unexpectedly embeds ws-view convention %q: %q", forbidden, got)
+		}
+	}
+}
+
 func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t *testing.T) {
 	h := permissionHarness(t)
 	h.endpoint = "http://127.0.0.1:1"

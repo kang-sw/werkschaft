@@ -238,7 +238,15 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		def = playbookProfile(def, c.systemPrompt)
 		var err error
-		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec))
+		catalog := ""
+		if len(def.WSTools) > 0 && c.r.opts.WorkerToolCatalog != nil {
+			var catalogErr error
+			catalog, catalogErr = c.r.opts.WorkerToolCatalog(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level)
+			if catalogErr != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
+			}
+		}
+		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
 		if err != nil {
 			return err
 		}
@@ -417,7 +425,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if !attach {
 		c.steerSeq, c.steerAnswers = 0, 0
 	}
-	c.idleAfter = def.IdleTimeout()
+	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if hp, ok := proc.(holderProcess); ok {
 		id, pid, held := hp.HolderInfo()
 		if held {

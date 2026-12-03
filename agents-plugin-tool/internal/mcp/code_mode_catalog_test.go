@@ -1,0 +1,379 @@
+package mcp
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func enableCatalogMode(t *testing.T, s *Server, key string) {
+	t.Helper()
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func catalogResponseText(t *testing.T, resp response) string {
+	t.Helper()
+	if responseIsError(resp) {
+		t.Fatalf("tool error: %+v", resp)
+	}
+	return resp.Result.(map[string]any)["content"].([]map[string]string)[0]["text"]
+}
+
+func TestCodeModeCatalogManualAndState(t *testing.T) {
+	for _, backend := range []string{wsagent.BackendClaude, wsagent.BackendAgy} {
+		for _, on := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%v", backend, on), func(t *testing.T) {
+				s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
+				if on {
+					enableCatalogMode(t, s, f.hosted)
+				}
+				manual := catalogResponseText(t, s.handleWorkflowManual(nil, map[string]any{"session_key": f.hosted}))
+				state := catalogResponseText(t, s.handleWorkflowState(nil, map[string]any{"session_key": f.hosted}))
+				for _, text := range []string{manual, state} {
+					if strings.Contains(text, "<tool-catalog ") != on {
+						t.Fatalf("catalog on=%v: %s", on, text)
+					}
+					if on && (!strings.Contains(text, codeModeJSGuidance) || !strings.Contains(text, "declare namespace ws {") || strings.Contains(text, "## Callable ws tools")) {
+						t.Fatal(text)
+					}
+				}
+				if !on && backend == wsagent.BackendAgy && !strings.Contains(manual, "## Callable ws tools") {
+					t.Fatal("off mode lost call index")
+				}
+				if on {
+					block, _, surface := s.codeModeCatalog(f.hosted, sessionEntry{scope: roleLead}, true)
+					for _, absent := range []string{"namespace conv {", "namespace daemon {", "namespace web {"} {
+						if strings.Contains(block, absent) {
+							t.Fatal(absent)
+						}
+					}
+					if s.lastSurfaceHash[f.hosted] != surface {
+						t.Fatal("manual/state did not synchronize surface")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCodeModeCatalogHostedRenderAndRestore(t *testing.T) {
+	for _, ns := range []string{"ws", "wsflow"} {
+		t.Run(ns, func(t *testing.T) {
+			setupWorkflowManualNoteEnv(t)
+			t.Setenv(envNamespace, ns)
+			root := t.TempDir()
+			initGit(t, root)
+			key, err := NewAgentKeyStore().MintLead(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newCallTestServer(root)
+			defer s.Close()
+			render := HostedRender{Harness: "agy", CallFallback: true}
+			offManual, err := RenderLeadManual(os.Environ(), root, render, key)
+			if err != nil || strings.Contains(offManual, "<tool-catalog ") || !strings.Contains(offManual, "## Callable "+ns+" tools") {
+				t.Fatalf("off manual: %v\n%s", err, offManual)
+			}
+			off, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, "restart", nil)
+			if err != nil || strings.Contains(off, "<tool-catalog ") {
+				t.Fatalf("off restore: %v\n%s", err, off)
+			}
+			enableCatalogMode(t, s, key)
+			manual, err := RenderLeadManual(os.Environ(), root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(manual, codeModeJSGuidance) || !strings.Contains(manual, "declare namespace ws {") || strings.Contains(manual, "declare namespace wsflow {") || strings.Contains(manual, "## Callable ws tools") {
+				t.Fatal(manual)
+			}
+			render.InstalledCatalogHash = wscompact.ExtractToolCatalogHash(manual)
+			if len(render.InstalledCatalogHash) != 12 {
+				t.Fatal("missing launch hash")
+			}
+			for _, cause := range []string{"compaction", "restart"} {
+				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(bundle, "status=\"current\"") != (cause == "compaction") {
+					t.Fatal(bundle)
+				}
+				if strings.Contains(bundle, "declare namespace ws {") != (cause == "restart") {
+					t.Fatal(bundle)
+				}
+			}
+			changed := render
+			changed.ToolNameScheme = wsagent.ToolNameSchemeSanitize
+			for i := 0; i < 2; i++ {
+				bundle, err := RenderHostedRestoreBundle(os.Environ(), root, changed, key, "compaction", nil)
+				if err != nil || !strings.Contains(bundle, "declare namespace ws {") || strings.Contains(bundle, "status=\"current\"") {
+					t.Fatalf("%v\n%s", err, bundle)
+				}
+			}
+		})
+	}
+}
+
+func TestCodeModeCatalogWorkerRendering(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	root := t.TempDir()
+	key, err := NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := HostedRender{Harness: "claude"}
+	env := append(os.Environ(), envAllowedTools+"=doc,do,git.diff,git.commit,workflow_manual", wsagent.EnvPermissionLevel+"=read-only")
+	off, err := RenderWorkerToolCatalog(env, root, render, key)
+	if err != nil || off != "" {
+		t.Fatalf("%q %v", off, err)
+	}
+	s := newCallTestServer(root)
+	defer s.Close()
+	enableCatalogMode(t, s, key)
+	block, err := RenderWorkerToolCatalog(env, root, render, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(block, "function diff(") || strings.Contains(block, "function commit(") || strings.Contains(block, "function workflow_manual(") {
+		t.Fatal(block)
+	}
+	for _, role := range []string{CompanionRoleRigStudio, CompanionRoleBody} {
+		if !s.codeModeBypassEntry(sessionEntry{companionRole: role}) {
+			t.Fatal(role)
+		}
+	}
+}
+
+func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
+	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	enableCatalogMode(t, s, f.hosted)
+	if !s.codeModeEnabled() {
+		t.Fatal("not enabled")
+	}
+	entry, _ := s.lookupSession(f.hosted)
+	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
+	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
+	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
+	if !slices.Equal(sortedCatalogNames(want), sortedCatalogNames(got)) {
+		t.Fatalf("want %v\ngot %v", sortedCatalogNames(want), sortedCatalogNames(got))
+	}
+	block, hash, surface := s.codeModeCatalog(f.hosted, entry, true)
+	if len(hash) != 12 || len(surface) != 12 || block == "" {
+		t.Fatal(hash, surface)
+	}
+	count := s.codeCatalog.renderCount
+	before := wsstate.FileIOCounters()["file_io_total"]
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				s.codeModeCatalog(f.hosted, entry, true)
+			}
+		}()
+	}
+	wg.Wait()
+	if operations := wsstate.FileIOCounters()["file_io_total"] - before; operations != 0 {
+		t.Fatalf("cached hashes touched %d files", operations)
+	}
+	if s.codeCatalog.renderCount != count {
+		t.Fatal("cache hit re-rendered Tier 1")
+	}
+}
+
+func sortedCatalogNames(names map[string]bool) []string {
+	out := make([]string, 0, len(names))
+	for name := range names {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestCodeModeCatalogLiveConvSurface(t *testing.T) {
+	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+	enableCatalogMode(t, s, f.hosted)
+	host := &fakeConvHost{}
+	s.conv = host
+	s.convHistoryListed = false
+	entry, _ := s.lookupSession(f.hosted)
+	_ = s.codeModeEnabled()
+	full, launchHash, original := s.codeModeCatalog(f.hosted, entry, true)
+	reply := func(jsonFormat bool) string {
+		return catalogResponseText(t, s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", f.hosted, entry, true, jsonFormat))
+	}
+	if got := reply(false); got != "ok" {
+		t.Fatal("fresh seed: " + got)
+	}
+	for _, grant := range []bool{true, false} {
+		host.setAccess(s.conversation, grant)
+		before := wsstate.FileIOCounters()["file_io_total"]
+		_, hash, surface := s.codeModeCatalog(f.hosted, entry, true)
+		if hash != launchHash || (surface == original) != !grant {
+			t.Fatalf("grant=%v hashes %s %s", grant, hash, surface)
+		}
+		if got := reply(true); got != "ok" {
+			t.Fatal(got)
+		}
+		if got := reply(false); strings.Count(got, "tool surface ") != 1 {
+			t.Fatal(got)
+		}
+		if got := reply(false); got != "ok" {
+			t.Fatal(got)
+		}
+		if operations := wsstate.FileIOCounters()["file_io_total"] - before; operations != 0 {
+			t.Fatalf("live refresh touched %d files", operations)
+		}
+		if grant {
+			marker := wscompact.DedupToolCatalog(full, launchHash)
+			if strings.Contains(marker, "declare namespace") || !strings.Contains(marker, "status=\"current\"") {
+				t.Fatal(marker)
+			}
+			if discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))[convSessionsTool] {
+				t.Fatal("enable-before-restart changed callDiscoveryTools")
+			}
+		}
+	}
+	if s.codeCatalog.renderCount != 1 {
+		t.Fatal("Tier 2 grant re-rendered Tier 1")
+	}
+}
+
+func TestCodeModeCatalogDaemonSurfaceAndSuppression(t *testing.T) {
+	for _, effective := range []bool{false, true} {
+		t.Run(fmt.Sprint(effective), func(t *testing.T) {
+			s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
+			enableCatalogMode(t, s, f.hosted)
+			s.dashboardControlEffective = effective
+			rec, _ := f.records.RecordByReplyID(s.conversation)
+			rec.DashboardControlAccess = effective
+			f.records.Set(rec)
+			entry, _ := s.lookupSession(f.hosted)
+			_ = s.codeModeEnabled()
+			reply := func() string {
+				return catalogResponseText(t, s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", f.hosted, entry, true, false))
+			}
+			if reply() != "ok" {
+				t.Fatal("first call notified")
+			}
+			rec.DashboardControlAccess = !effective
+			f.records.Set(rec)
+			got := reply()
+			if strings.Contains(got, "tool surface ") != effective {
+				t.Fatal(got)
+			}
+			if reply() != "ok" {
+				t.Fatal("duplicate notice")
+			}
+		})
+	}
+	s, key := doTestServer(t)
+	entry, _ := s.lookupSession(key)
+	s.setLastSurfaceHash(key, "stale")
+	off := s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", key, entry, true, false)
+	if catalogResponseText(t, off) != "ok" {
+		t.Fatal(off)
+	}
+}
+
+func TestCodeModeCatalogOuterDoNoticeOnly(t *testing.T) {
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	_ = s.codeModeEnabled()
+	entry, _ := s.lookupSession(key)
+	_, _, hash := s.codeModeCatalog(key, entry, true)
+	s.setLastSurfaceHash(key, "000000000000")
+	raw := callToolOnce(t, s, 1, "do", map[string]any{"session_key": key, "code": "return ws.runtime.read({});"})
+	if strings.Count(raw, "tool surface ") != 1 {
+		t.Fatal(raw)
+	}
+	if s.lastSurfaceHash[key] != hash {
+		t.Fatal("outer call did not advance hash")
+	}
+	// A JSON envelope and failed calls leave the pending notice untouched.
+	s.setLastSurfaceHash(key, "000000000000")
+	for _, resp := range []response{errorResponse(nil, -1, "failure"), toolErrorTextResponse(nil, "failure")} {
+		_ = s.applyCodeModeSurfacePiggyback(resp, "runtime.read", key, entry, true, false)
+		if s.lastSurfaceHash[key] != "000000000000" {
+			t.Fatal("error consumed notice")
+		}
+	}
+}
+
+func TestCodeModeCatalogAuthorityParity(t *testing.T) {
+	for _, permission := range []string{"full", "read-only"} {
+		for _, role := range []toolRole{roleLead, roleDelegate, roleLeaf} {
+			t.Run(permission+"/"+string(role), func(t *testing.T) {
+				s, lead := doTestServer(t)
+				t.Setenv(wsagent.EnvPermissionLevel, permission)
+				key, err := s.sessions.mint(s.root, role, lead)
+				if err != nil {
+					t.Fatal(err)
+				}
+				entry, _ := s.lookupSession(key)
+				s.prepareCodeModeAuthority(key, entry)
+				ck, sk := s.codeModeCapabilityKeys(key, entry, true)
+				want := sortedCatalogNames(discoveryToolNames(s.callDiscoveryTools(key, entry, true)))
+				got := sortedCatalogNames(discoveryToolNames(s.codeModeVisibleTools(key, entry, true, ck, sk)))
+				if !slices.Equal(want, got) {
+					t.Fatalf("want %v\ngot %v", want, got)
+				}
+			})
+		}
+	}
+}
+
+func TestCodeModeCatalogTier1ChangesRemainFull(t *testing.T) {
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	_ = s.codeModeEnabled()
+	entry, _ := s.lookupSession(key)
+	_, installed, _ := s.codeModeCatalog(key, entry, true)
+	// A live authority downgrade changes Tier 1 text. The restored copy is
+	// transient and never becomes the system-prompt installation baseline.
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	for i := 0; i < 2; i++ {
+		block, hash, surface := s.codeModeCatalog(key, entry, true)
+		if hash == installed {
+			t.Fatal("authority change did not change Tier 1")
+		}
+		s.setLastSurfaceHash(key, surface)
+		got := wscompact.DedupToolCatalog(block, installed)
+		if got != block || !strings.Contains(got, "declare namespace ws {") {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestCodeModeCatalogPiggybackExclusions(t *testing.T) {
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	_ = s.codeModeEnabled()
+	entry, _ := s.lookupSession(key)
+	for _, name := range []string{"workflow_manual", "workflow_state"} {
+		s.setLastSurfaceHash(key, "000000000000")
+		got := s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), name, key, entry, true, false)
+		if catalogResponseText(t, got) != "ok" || s.lastSurfaceHash[key] != "000000000000" {
+			t.Fatal(name)
+		}
+	}
+	for _, role := range []string{CompanionRoleBody, CompanionRoleRigStudio} {
+		entry.companionRole = role
+		got := s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", key, entry, true, false)
+		if catalogResponseText(t, got) != "ok" {
+			t.Fatal(role)
+		}
+	}
+}

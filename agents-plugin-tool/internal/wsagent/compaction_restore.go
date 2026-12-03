@@ -40,6 +40,9 @@ func (c *conv) renderPendingNote(note string) string {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
 	}
+	if cause == RestoreCompaction && c.installedCatalogHash != "" {
+		bundle = wscompact.DedupToolCatalog(bundle, c.installedCatalogHash)
+	}
 	bundle = insertBeforeRestoreClose(bundle, c.r.CollectionRestoreState(rec.ReplyID))
 	if c.installedWhiteboardGuidance {
 		bundle = wscompact.OmitWhiteboardQuickCard(bundle)

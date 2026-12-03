@@ -988,9 +988,41 @@ async function multiSelectChecks() {
   partialView.instance.destroy();
 
   var cardKind = null, cardStore = {}, cardWin = {
-    WsCards: { icon: name => '<svg><use href="#l-' + name + '"/></svg>', register(name, kind) { if (name === 'explorer') cardKind = kind; }, open() {}, float() {} },
+    WsCards: { icon: name => '<svg><use href="#l-' + name + '"/></svg>', register(name, kind) { if (name === 'explorer') cardKind = kind; }, list() { return []; }, open() {}, float() {} },
     AbortController, innerWidth: 1200, innerHeight: 900, listeners: {}, addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener
   };
+  var observers = [], frames = new Map(), nextFrame = 0, detached = [];
+  cardWin.ResizeObserver = class {
+    constructor(fn) { this.fn = fn; observers.push(this); }
+    observe(el) { this.el = el; }
+    disconnect() { this.disconnected = true; }
+    resize(w, h) { this.fn([{ contentRect: { width: w, height: h } }]); }
+  };
+  cardWin.requestAnimationFrame = fn => { frames.set(++nextFrame, fn); return nextFrame; };
+  cardWin.cancelAnimationFrame = id => frames.delete(id);
+  function flushFrames() { var work = [...frames.values()]; frames.clear(); work.forEach(fn => fn()); }
+  new Function('document', 'window', 'wsT', 'fetch', PREVIEW)(doc, cardWin, k => k, fetchControlled);
+  cardWin.WsPreview.open = (p, o) => detached.push([p, o]);
+  doc.documentElement.setAttribute('data-rid', 'board-card');
+  // Legacy two-argument callers still get close notification and an independent
+  // pane; destroy must remove its keyboard and wheel listeners and prevent reuse.
+  var legacyEl = doc.body.appendChild(new El('section', doc)), legacyClosed = [];
+  var legacy = cardWin.WsPreview.createPane(legacyEl, focus => legacyClosed.push(focus));
+  legacy.open('legacy.txt', { answer: { kind: 'text', text: 'legacy' } }); await settle();
+  legacyEl.focus(); var legacyPrevious = legacy.close();
+  check('two-arg pane retains close callback and strips preflight on transfer', [legacyClosed, legacyPrevious.path, 'answer' in legacyPrevious.options], [[true], 'legacy.txt', false]);
+  legacy.destroy(); legacy.open('retired.txt');
+  check('pane destroy removes owned listeners and prevents reopening', [legacy.current(), legacyEl.listeners.keydown.length, legacyEl.listeners.wheel.length], [null, 0, 0]);
+  var extendedEl = doc.body.appendChild(new El('section', doc)), leading = new El('button', doc), paneEvents = [];
+  var extended = cardWin.WsPreview.createPane(extendedEl, null, {
+    leadingControls: [leading], renderActions: true,
+    onOpen: current => paneEvents.push(['open', current.path]),
+    onClose: (previous, hadFocus, silent) => paneEvents.push(['close', previous.path, hadFocus, silent])
+  });
+  extended.open('source.html', { zoom: 1.5, answer: { kind: 'frame', frame: '/cap/html' } }); await settle();
+  var transferred = extended.close(true);
+  check('extended pane inserts leading control and returns zoom with callbacks', [extendedEl.querySelector('.file-preview-head').children[2] === leading, transferred.zoom, paneEvents], [true, 1.5, [['open', 'source.html'], ['close', 'source.html', false, true]]]);
+  extended.destroy();
   new Function('document', 'window', 'wsT', 'wsTn', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', FILES)(doc, cardWin, k => k, k => k, fetchControlled, AbortController, later, cancel);
   cardWin.WsFiles.setup({ rid: 'board-card', local: true, load: k => cardStore[k], save: (k, v) => { if (v == null) delete cardStore[k]; else cardStore[k] = v; } });
   var card1 = { id: 'c1', data: {}, body: doc.body.appendChild(new El('div', doc)), title() {}, actions() {} };
@@ -1001,12 +1033,54 @@ async function multiSelectChecks() {
   cardIgn.checked = false; event(cardIgn, 'change');
   var cardRecord = JSON.parse(cardStore['ws.dashboard.explorer.board-card.c1'] || '{}');
   check('board explorer card hides ignored entries and persists ign=false under ws.dashboard.explorer.*', [!!card1.body.querySelector('[data-entry="ignored-card.txt"]'), JSON.parse(cardRecord['ws.dashboard.files.view'])['/card-root'].ign], [false, false]);
-  card1.explorer.destroy(); card1.body.parentNode.removeChild(card1.body);
+  cardKind.dispose(card1); card1.body.parentNode.removeChild(card1.body);
+  check('dispose preserves the persisted explorer record', !!cardStore['ws.dashboard.explorer.board-card.c1'], true);
   var card2 = { id: 'c1', data: {}, body: doc.body.appendChild(new El('div', doc)), title() {}, actions() {} };
   cardKind.open(card2);
   await answer(take('board-card', 'list'), listing('/card-root', [{ name: 'ignored-card.txt', ign: true }, { name: 'main.go' }], true));
   check('restored board explorer card keeps saved ign=false', [!!card2.body.querySelector('[data-entry="ignored-card.txt"]'), card2.body.querySelectorAll('.fpop input')[0].checked], [false, false]);
+  var split = card2.body.querySelector('.d-exp-split'), inline = card2.body.querySelector('.d-exp-preview'), divider = card2.body.querySelector('.d-exp-div');
+  var file = card2.body.querySelector('[data-entry="main.go"]'), observer = observers.at(-1);
+  split.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+  card2.pinned = true;
+  file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'inline sentinel' });
+  check('docked click renders inline with actions and state without a board open', [inline.hidden, inline.querySelector('.pv-txt').textContent, detached.length, file.querySelector('.fstate').getAttribute('data-state'), inline.querySelectorAll('.d-exp-acts button').length], [false, 'inline sentinel', 0, 'preview', 2]);
+  check('wide pane starts row at forty percent', [split.getAttribute('data-orient'), divider.getAttribute('aria-valuenow')], ['row', '40']);
+  observer.resize(500, 700); observer.resize(500, 800);
+  check('resize bursts coalesce into one frame', frames.size, 1); flushFrames();
+  check('narrow tall pane automatically becomes col', [split.getAttribute('data-orient'), divider.getAttribute('aria-valuenow')], ['col', '42']);
+  var toggle = inline.querySelector('button[aria-pressed]'); toggle.click();
+  observer.resize(500, 900); flushFrames();
+  check('manual toggle survives subsequent resize', split.getAttribute('data-orient'), 'row');
+  // Card-level Escape precedes document shortcuts; editable controls keep it.
+  var search = card2.body.querySelector('.fq');
+  event(card2.body, 'keydown', { key: 'Escape', target: search });
+  check('editable Escape leaves inline open', inline.hidden, false);
+  divider.focus(); event(card2.body, 'keydown', { key: 'Escape', target: divider });
+  check('separator Escape collapses split and restores selected row focus', [inline.hidden, split.getAttribute('data-split'), doc.activeElement === file, file.querySelector('.fstate').hidden], [true, 'off', true, true]);
+  file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'new' });
+  check('close resets manual orientation', split.getAttribute('data-orient'), 'row');
+  observer.resize(400, 800); flushFrames();
+  check('reset returns to live responsive mode', split.getAttribute('data-orient'), 'col');
+  inline.querySelector('.btn').click();
+  check('Keep detaches durable and closes inline without reusing preflight', [inline.hidden, detached.at(-1)[0], detached.at(-1)[1].keep, 'answer' in detached.at(-1)[1]], [true, 'main.go', true, false]);
+  file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'dbl' });
+  event(file, 'dblclick'); await answer(take('board-card', 'preview'), { kind: 'text', text: 'dbl' });
+  check('docked double click detaches durable', [inline.hidden, detached.at(-1)[1].keep], [true, true]);
+  file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'before undock' });
+  file.click(); var preUndock = take('board-card', 'preview'), countDetached = detached.length;
+  card2.pinned = false; cardKind.pinned(card2);
+  await answer(preUndock, { kind: 'text', text: 'stale' });
+  check('undock collapses and invalidates pending preflight', [inline.hidden, detached.length], [true, countDetached]);
+  file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'undocked' });
+  event(file, 'dblclick'); await answer(take('board-card', 'preview'), { kind: 'text', text: 'undocked' });
+  check('undocked single and double click retain standalone routing', detached.slice(-2).map(([p, o]) => [p, !!o.keep]), [['main.go', false], ['main.go', true]]);
+  card2.pinned = true; file.click(); await answer(take('board-card', 'preview'), { kind: 'text', text: 'swap' });
+  observer.resize(800, 400); check('open preview schedules resize before unmount', frames.size, 1);
+  cardWin.WsPreview.unmount();
+  check('session unmount closes inline and cancels pending frame', [inline.hidden, frames.size], [true, 0]);
   cardKind.close(card2); card2.body.parentNode.removeChild(card2.body);
+  check('close destroys both observers and global wrapper listeners and deletes saved state', [observers.every(o => o.disconnected), cardWin.listeners.blur.length, card2.body.listeners.keydown.length, inline.listeners.keydown.length, !!cardStore['ws.dashboard.explorer.board-card.c1']], [true, 0, 0, 0, false]);
 
   process.stdout.write(bad.join('\n'));
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -16,6 +16,14 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Alarm provenance and activity are loop-owned and never persisted.
+	alarmActivityGen     uint64
+	alarmCheckPending    bool
+	alarmCheckReport     string
+	turnAlarmCheckOnly   bool
+	turnDaemonInternal   bool
+	alarmNudgeSuppressed bool
+
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
 	r                 *Runner
@@ -202,6 +210,7 @@ type conv struct {
 	// Installed guidance belongs to this process only. Attach after a daemon
 	// restart is unknown; successful launch replaces it, including with false.
 	installedWhiteboardGuidance bool
+	installedCatalogHash        string
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
@@ -646,13 +655,13 @@ func (c *conv) syncLoopBusy() {
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
-// stop right now (ignoring descendants, which must be checked without holding
-// c.mu). Caller holds c.mu.
+// stop manually right now. Daemon children and hosted exec jobs survive sleep.
+// Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
 	if c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
-	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive || c.ownsLiveExec() {
+	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
 		return false
 	}
 	if c.loopBusy.Load() || c.live.hasRunningNativeAgents() {

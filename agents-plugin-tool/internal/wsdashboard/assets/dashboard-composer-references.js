@@ -84,17 +84,40 @@
   // through the topic's pen when it is closed.
   function focusTopicNote(name) {
     if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(name); })) return;
-    var n = topicNote(name), topic = n && n.closest(".topic");
-    if (!n) return;
+    var n = topicNote(name), topic = n ? n.closest(".topic") : boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name; })[0] || null;
+    if (!n && !topic) return;
     if (live && !tabShown("board")) setTab("board");
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic || n);
     if (window.WsCards && window.WsCards.unfoldTopic && topic) window.WsCards.unfoldTopic(topic);
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic || n);
     if (card) anchor.select(card, { smooth: false });
     else if (topic) topic.scrollIntoView({ block: "nearest" });
-    var pen = topic && topic.querySelector(".tnote-toggle");
-    if (n.hidden && pen) pen.click();
-    else n.focus();
+    if (n) {
+      var pen = topic && topic.querySelector(".tnote-toggle");
+      if (n.hidden && pen) pen.click();
+      else n.focus();
+    } else if (topic) {
+      topic.setAttribute("tabindex", "-1");
+      topic.focus({ preventScroll: true });
+    }
+  }
+  function parseTopicHash(h) {
+    var raw = typeof h === "string" ? h : location.hash;
+    if (raw.indexOf("#ws-topic=") !== 0) return "";
+    try { return decodeURIComponent(raw.slice("#ws-topic=".length)).trim(); } catch (e) { return ""; }
+  }
+  function topicJumpFromHash(h) {
+    var name = parseTopicHash(h !== undefined ? h : location.hash);
+    if (!name) return false;
+    focusTopicNote(name);
+    if (location.hash.indexOf("#ws-topic=") === 0 && window.history && typeof window.history.replaceState === "function") {
+      try { window.history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    }
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    window.wsTopicJumpFromHash = topicJumpFromHash;
+    window.addEventListener("hashchange", function () { topicJumpFromHash(); });
   }
   // boardAnswers is the answer block the chips make (answers.js, the
   // grammar the board's copy-answers and the server's delivered message use).

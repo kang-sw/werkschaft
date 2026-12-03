@@ -126,9 +126,9 @@ func TestBuiltinLeadProfilesResolve(t *testing.T) {
 	if claude.PermissionMode != DefaultLeadPermissionMode || codex.PermissionMode != "" {
 		t.Fatalf("permission modes = %q, %q; want the default for claude and none for codex", claude.PermissionMode, codex.PermissionMode)
 	}
-	// Both lead backends default to never idle-stopping.
-	if claude.IdleTimeout() != 0 || codex.IdleTimeout() != 0 {
-		t.Fatalf("idle timeouts = %s, %s; want zero for both", claude.IdleTimeout(), codex.IdleTimeout())
+	// Both lead backends default to fifteen minutes before idle parking.
+	if claude.IdleTimeout() != DefaultLeadIdleTimeout || codex.IdleTimeout() != DefaultLeadIdleTimeout {
+		t.Fatalf("idle timeouts = %s, %s; want DefaultLeadIdleTimeout for both", claude.IdleTimeout(), codex.IdleTimeout())
 	}
 	for _, bad := range []string{
 		`{"backend":"claude","permission_mode":"auto"}`,

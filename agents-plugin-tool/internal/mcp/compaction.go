@@ -196,16 +196,7 @@ func (s *Server) compactAdvertisesSummary() bool {
 
 // compactTool is discoverable before use; an older daemon refuses the unknown
 // tool. It never falls back to sending a slash prompt from a caller.
-func compactTool() map[string]any {
-	return map[string]any{"name": "compact", "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-		"session_key":    map[string]any{"type": "string", "description": "Your ws session key."},
-		"summary":        wscompact.LeadSummarySchema(),
-		"agenda_updates": map[string]any{"type": "object", "description": "Self-only map: key -> null (clear) or {value, merge?} (wrap plain values in {value: ...})."},
-		"target":         map[string]any{"type": "string", "description": "Self key or owned descendant key/id:<id>; default self."},
-		"resume":         map[string]any{"type": "boolean", "description": "Continue turn after compaction; defaults true for self, false for descendant."},
-		"format":         map[string]any{"type": "string", "enum": []string{"text", "json"}},
-	}, "required": []string{"session_key"}}}
-}
+func compactTool() map[string]any { tool, _ := generatedToolDefByName("compact"); return tool }
 
 // selectCompactSummaryArg resolves the carry-forward summary input on compact.
 // Canonical `summary` wins when non-nil and non-empty; otherwise legacy

@@ -17,14 +17,6 @@
     "js.wb.view.cam.zoomin": "Zoom in",
     "js.wb.view.cam.zoomout": "Zoom out",
     "js.wb.view.deep.prefix": "Details",
-    "js.wb.view.depth.badge.collapsed": "🔒 Core locked",
-    "js.wb.view.depth.badge.expanded": "🔒 Full detail",
-    "js.wb.view.depth.badge.free": "Selective",
-    "js.wb.view.depth.count": "{0}/{1} open",
-    "js.wb.view.depth.deep": "Full detail",
-    "js.wb.view.depth.intuition": "Core only",
-    "js.wb.view.depth.label": "Reading depth",
-    "js.wb.view.depth.standard": "Selective",
     "js.wb.view.term.close": "Close",
     "js.wb.view.term.dialog": "Term details",
     "js.wb.view.term.hint.hover": "Click to pin · Hover card to keep open",
@@ -342,14 +334,6 @@
     return String(s).split(",").map(function (x) { return x.trim(); }).filter(Boolean);
   }
 
-  function visualLen(s) {
-    var n = 0;
-    for (var i = 0; i < (s || "").length; i++) {
-      n += s.charCodeAt(i) > 255 ? 1.55 : 0.95;
-    }
-    return n;
-  }
-
   function extractTermBodies(raw, bodies) {
     // Keep block definitions out of the inline term until after HTML parsing:
     // a nested <p> would otherwise close its surrounding prose paragraph.
@@ -410,21 +394,24 @@
             var title = a.title || a["for"] || "";
             var summary = a.summary || a.subtitle || "";
             var badge = a.badge || "";
-            var estW = Math.round(Math.max(
-              visualLen(title) * 8.2 + (badge ? visualLen(badge) * 6.5 + 34 : 26) + 22,
-              visualLen(summary) * 6.8 + 30
-            ));
-            var w = parseInt(a.w || "", 10) || Math.min(238, Math.max(174, estW));
-            var h = parseInt(a.h || "", 10) || (summary ? 64 : 46);
+            var detailHtml = (nBody || "").trim();
+            var parsedW = parseInt(a.w || "", 10);
+            var parsedH = parseInt(a.h || "", 10);
+            var explicitW = (parsedW > 0) ? parsedW : 0;
+            var explicitH = (parsedH > 0) ? parsedH : 0;
+            var w = explicitW > 0 ? Math.max(160, explicitW) : 340;
+            var h = Math.max(explicitH, detailHtml ? 140 : (summary ? 74 : 52));
             nodes.push({
               id: a["for"] || a.node || "",
               title: title,
               summary: summary,
               badge: badge,
               tone: a.tone || "default",
+              explicitW: explicitW,
+              explicitH: explicitH,
               w: w,
               h: h,
-              detailHtml: (nBody || "").trim()
+              detailHtml: detailHtml
             });
             return "";
           }
@@ -488,7 +475,6 @@
   var HOVER_OPEN_MS = 100;
   var HOVER_CLOSE_MS = 200;
   var TERM_NARROW_PX = 360;
-  var currentViewportTop = (typeof global.__wbViewportTop === "number" && isFinite(global.__wbViewportTop)) ? global.__wbViewportTop : null;
 
   function normalizeTone(tone, fallback) {
     var t = String(tone || "").trim().toLowerCase();
@@ -510,7 +496,21 @@
     return /^#(?:item-[1-9]\d*|p[1-9]\d*|topic-(?:[a-f0-9]{2})+|e[1-9]\d*)$/.test(el.getAttribute("href") || "") &&
       el.getAttribute("data-wb-nav") === (el.getAttribute("href") || "").slice(1) && /^topic-(?:[a-f0-9]{2})+$/.test(el.getAttribute("data-wb-topic") || "");
   }
-  function isChipEvent(ev) { return !!(ev.target && ev.target.closest && ev.target.closest(".wbref")); }
+  function validAct(el, actToken) {
+    if (typeof actToken !== "string" || actToken === "" || !el || el.nodeType !== 1 ||
+        el.tagName.toLowerCase() !== "span" || el.getAttribute("role") !== "button" || el.getAttribute("tabindex") !== "0" ||
+        !el.classList.contains("wsact") || el.getAttribute("data-ws-act-trust") !== actToken ||
+        !/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(el.getAttribute("data-ws-act") || "")) return false;
+    var raw = el.getAttribute("data-ws-act-params");
+    if (raw === null) return true;
+    if (new TextEncoder().encode(raw).length > 1024) return false;
+    try {
+      var params = JSON.parse(raw);
+      return !!params && typeof params === "object" && !Array.isArray(params) &&
+        Object.keys(params).every(function (key) { return typeof params[key] === "string"; });
+    } catch (e) { return false; }
+  }
+  function isChipEvent(ev) { return !!(ev.target && ev.target.closest && ev.target.closest(".wbref, .wsact")); }
   function diagramType(source) {
     var header = String(source).replace(/^\s*%%[^\n]*(?:\n|$)/gm, "").trim();
     return (header.match(/^([\w-]+)/) || ["", ""])[1].toLowerCase();
@@ -576,15 +576,18 @@
   function prepareMermaidSource(source, nodes) {
     if (!isFlowDiagram(source)) return source;
     var out = source;
+    // Calibrated against vendored Mermaid 11 with flowchart.padding = 14:
+    // Mermaid wraps foreignObject with 4*padding (56px) horizontally and 2*padding (28px) vertically.
     var padX = 56;
-    var padY = 26;
+    var padY = 28;
+    var declared = declaredFlowIds(source);
     var extraDefs = [];
 
     nodes.forEach(function (n) {
-      if (!n.id || !declaredFlowIds(source).has(n.id)) return;
-      var innerW = Math.max(48, n.w - padX);
-      var innerH = Math.max(20, n.h - padY);
-      var marker = "<span data-wsv-node='" + n.id + "' style='display:inline-block;width:" + innerW + "px;height:" + innerH + "px;'></span>";
+      if (!n.id || !declared.has(n.id)) return;
+      var innerW = Math.max(48, Math.ceil(n.w - padX));
+      var innerH = Math.max(20, Math.ceil(n.h - padY));
+      var marker = "<span data-wsv-node='" + n.id + "' style='display:block;width:" + innerW + "px;height:" + innerH + "px;'></span>";
       // Append clean node definition override so Mermaid Dagre reserves exact tile geometry
       extraDefs.push("  " + n.id + '["' + marker + '"]');
     });
@@ -705,7 +708,24 @@
   }
 
 
-  function createView(rawDsl, mountTarget) {
+  function assignSourceLocators(root) {
+    var map = new Map();
+    function walk(node, loc) {
+      map.set(node, loc);
+      var counts = Object.create(null);
+      for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
+        var tag = c.tagName.toLowerCase();
+        var idx = counts[tag] || 0;
+        counts[tag] = idx + 1;
+        walk(c, loc ? (loc + "/" + tag + "[" + idx + "]") : (tag + "[" + idx + "]"));
+      }
+    }
+    walk(root, "");
+    return map;
+  }
+
+  function createView(rawDsl, mountTarget, diffPayload, sourceEl) {
+    var actToken = sourceEl && sourceEl.getAttribute ? (sourceEl.getAttribute("data-wsv-act-token") || "") : "";
     var prep = preprocessDsl(rawDsl);
     var parsed = new DOMParser().parseFromString(prep.html, "text/html");
     var srcRoot = parsed.body.querySelector("ws\\:view") || parsed.body.firstElementChild;
@@ -715,8 +735,6 @@
     var watchers = [];
     var popovers = [];
     var mermaidControllers = [];
-    var articleControllers = [];
-    var articleStack = [];
     var stepStack = [];
     var svgContextDepth = 0;
     var hasTerms = false;
@@ -724,6 +742,27 @@
 
     var viewEl = doc.createElement("div");
     viewEl.className = "wsv-view";
+
+    var hasDiff = !!(diffPayload && Array.isArray(diffPayload.items) && diffPayload.items.length);
+    var nodeToLoc = hasDiff ? assignSourceLocators(srcRoot) : null;
+    var locatorMap = hasDiff ? new Map() : null;
+    var containerBodyMap = hasDiff ? new Map() : null;
+    var diffDelContainers = hasDiff ? new Set() : null;
+    if (hasDiff) {
+      locatorMap.set("", mountTarget);
+      containerBodyMap.set("", { host: viewEl, block: mountTarget });
+      diffPayload.items.forEach(function (it) {
+        if (it && it.k === "del" && it.cont) diffDelContainers.add(it.cont);
+      });
+    }
+    function recordLocator(srcEl, outEl, headEl, bodyHost) {
+      if (!hasDiff || !outEl || outEl.nodeType !== 1) return;
+      var loc = nodeToLoc.get(srcEl);
+      if (loc === undefined) return;
+      locatorMap.set(loc, outEl);
+      if (headEl !== undefined) locatorMap.set(loc + "/@head", headEl || outEl);
+      containerBodyMap.set(loc, { host: bodyHost || outEl, block: outEl });
+    }
 
     function toneClass(tone, fallback) {
       return "wsv-tone-" + normalizeTone(tone, fallback || "default");
@@ -1232,60 +1271,29 @@
     }
 
     function compileElement(el, prevSibling) {
+      var built = compileElementInner(el, prevSibling);
+      if (hasDiff && built && built.nodeType === 1) {
+        var loc = nodeToLoc.get(el);
+        if (loc !== undefined && !locatorMap.has(loc)) {
+          locatorMap.set(loc, built);
+          containerBodyMap.set(loc, { host: built, block: built });
+        }
+      }
+      return built;
+    }
+
+    function compileElementInner(el, prevSibling) {
       var tag = el.tagName.toLowerCase();
 
       if (tag === "v:article") {
         var art = doc.createElement("article");
         art.className = "wsv-art-root";
-        art.setAttribute("data-depth", "standard");
-
-        var bar = doc.createElement("div");
-        bar.className = "wsv-depth-sticky";
-        bar.setAttribute("role", "region");
-        bar.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
-        bar.hidden = true;
-
-        var barLeft = doc.createElement("div");
-        barLeft.className = "wsv-depth-sticky-left";
-        var badgeEl = doc.createElement("span");
-        badgeEl.className = "wsv-depth-lock-badge";
-        badgeEl.setAttribute("data-locked", "free");
-        badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
-        var countEl = doc.createElement("span");
-        countEl.className = "wsv-depth-count";
-        barLeft.appendChild(badgeEl);
-        barLeft.appendChild(countEl);
-        bar.appendChild(barLeft);
-
-        var seg = doc.createElement("div");
-        seg.className = "wsv-depth-seg";
-        seg.setAttribute("role", "group");
-        seg.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
-        var segDefs = [
-          { mode: "intuition", key: "js.wb.view.depth.intuition" },
-          { mode: "standard", key: "js.wb.view.depth.standard" },
-          { mode: "deep", key: "js.wb.view.depth.deep" }
-        ];
-        var segBtns = segDefs.map(function (def) {
-          var b = doc.createElement("button");
-          b.type = "button";
-          b.className = "wsv-depth-btn";
-          b.setAttribute("data-depth", def.mode);
-          var act = def.mode === "standard";
-          b.setAttribute("data-active", act ? "true" : "false");
-          b.setAttribute("aria-pressed", act ? "true" : "false");
-          b.textContent = viewT(def.key);
-          seg.appendChild(b);
-          return b;
-        });
-        bar.appendChild(seg);
-        art.appendChild(bar);
-
         var eyebrow = el.getAttribute("eyebrow");
         var artTitle = el.getAttribute("title");
         var subtitle = el.getAttribute("subtitle");
+        var header = null;
         if (eyebrow || artTitle || subtitle) {
-          var header = doc.createElement("header");
+          header = doc.createElement("header");
           header.className = "wsv-art-header";
           if (eyebrow) {
             var eb = doc.createElement("span");
@@ -1308,131 +1316,12 @@
           art.appendChild(header);
         }
 
-        var artCtx = {
-          root: art,
-          bar: bar,
-          rails: [],
-          mode: "standard",
-          stuckDy: 0,
-          depthLockDisabled: el.getAttribute("depth-lock") === "false"
-        };
-
-        function docTop(node) {
-          var y = 0;
-          for (var cur = node; cur; cur = cur.offsetParent) {
-            y += cur.offsetTop || 0;
-            if (cur !== node) y += cur.clientTop || 0;
-          }
-          return y;
-        }
-
-        function updateSticky(vpTop) {
-          if (bar.hidden || !art.isConnected) return;
-          if (vpTop === null || vpTop === undefined || rootEl.hasAttribute("data-wb-max")) {
-            artCtx.stuckDy = 0;
-            bar.style.transform = "";
-            bar.removeAttribute("data-stuck");
-            return;
-          }
-          var barRect = bar.getBoundingClientRect();
-          var artRect = art.getBoundingClientRect();
-          if (!barRect.height && !artRect.height) return;
-          // Use layout offsets instead of getBoundingClientRect() + window.scrollY
-          // so a transient inner scrollTop (e.g. from opening/closing an inline
-          // card before the host resizes the iframe) never skews barNaturalTop.
-          var barNaturalTop = docTop(bar);
-          var artBottom = docTop(art) + (artRect.height || art.offsetHeight || 0);
-          var barH = bar.offsetHeight || barRect.height || 0;
-          var maxTop = Math.max(barNaturalTop, artBottom - barH);
-          var targetTop = Math.max(barNaturalTop, Math.min(vpTop, maxTop));
-          var dy = Math.max(0, Math.round(targetTop - barNaturalTop));
-          if (dy !== artCtx.stuckDy) {
-            artCtx.stuckDy = dy;
-            bar.style.transform = dy > 0 ? "translateY(" + dy + "px)" : "";
-            bar.setAttribute("data-stuck", dy > 0 ? "true" : "false");
-          }
-        }
-        artCtx.updateSticky = updateSticky;
-
-        function syncDepthUi() {
-          var openCount = 0;
-          artCtx.rails.forEach(function (r) { if (r.open) openCount++; });
-          if (artCtx.mode === "intuition") {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.collapsed");
-            badgeEl.setAttribute("data-locked", "collapsed");
-          } else if (artCtx.mode === "deep") {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.expanded");
-            badgeEl.setAttribute("data-locked", "expanded");
-          } else {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
-            badgeEl.setAttribute("data-locked", "free");
-          }
-          countEl.textContent = viewT("js.wb.view.depth.count", openCount, artCtx.rails.length);
-          segBtns.forEach(function (btn) {
-            var active = btn.getAttribute("data-depth") === artCtx.mode;
-            btn.setAttribute("data-active", active ? "true" : "false");
-            btn.setAttribute("aria-pressed", active ? "true" : "false");
-          });
-          art.setAttribute("data-depth", artCtx.mode);
-          artCtx.rails.forEach(function (r) {
-            r.el.setAttribute("data-open", r.open ? "true" : "false");
-            r.trigger.setAttribute("aria-expanded", r.open ? "true" : "false");
-            if (r.open) hydrateViewMath(r.el);
-          });
-          updateSticky(currentViewportTop);
-        }
-
-        function applyGlobalDepth(mode) {
-          artCtx.mode = mode;
-          if (mode === "intuition") {
-            artCtx.rails.forEach(function (r) { r.open = false; });
-          } else if (mode === "deep") {
-            artCtx.rails.forEach(function (r) { r.open = true; });
-          } else {
-            var anyOpen = artCtx.rails.some(function (r) { return r.open; });
-            var allOpen = artCtx.rails.every(function (r) { return r.open; });
-            if (!anyOpen || allOpen) {
-              var hasInitial = artCtx.rails.some(function (r) { return r.initialOpen; });
-              artCtx.rails.forEach(function (r, idx) {
-                r.open = hasInitial ? r.initialOpen : (idx === 0);
-              });
-            }
-          }
-          syncDepthUi();
-        }
-
-        artCtx.toggleRail = function (railEntry) {
-          railEntry.open = !railEntry.open;
-          var count = artCtx.rails.filter(function (r) { return r.open; }).length;
-          if (count === 0) artCtx.mode = "intuition";
-          else if (count === artCtx.rails.length) artCtx.mode = "deep";
-          else artCtx.mode = "standard";
-          syncDepthUi();
-        };
-
-        segBtns.forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            applyGlobalDepth(btn.getAttribute("data-depth"));
-          });
-        });
-
         var beatsStack = doc.createElement("div");
         beatsStack.className = "wsv-beats-stack";
-        articleStack.push(artCtx);
         compileEditorialChildren(el, beatsStack, false);
-        articleStack.pop();
         art.appendChild(beatsStack);
+        recordLocator(el, art, header || art, beatsStack);
 
-        if (artCtx.rails.length > 0 && !artCtx.depthLockDisabled) {
-          bar.hidden = false;
-          syncDepthUi();
-          articleControllers.push(artCtx);
-          if (typeof ResizeObserver !== "undefined") {
-            var artRo = new ResizeObserver(function () { updateSticky(currentViewportTop); });
-            artRo.observe(art);
-            cleanups.push(function () { artRo.disconnect(); });
-          }
-        }
         return art;
       }
 
@@ -1443,8 +1332,9 @@
         if (beatId && /^[a-zA-Z0-9_-]+$/.test(beatId)) sec.id = beatId;
         var bNum = el.getAttribute("num");
         var bTitle = el.getAttribute("title");
+        var bHead = null;
         if (bNum || bTitle) {
-          var bHead = doc.createElement("div");
+          bHead = doc.createElement("div");
           bHead.className = "wsv-beat-head";
           if (bNum) {
             var nEl = doc.createElement("span");
@@ -1461,6 +1351,7 @@
           sec.appendChild(bHead);
         }
         compileEditorialChildren(el, sec, true);
+        recordLocator(el, sec, bHead || sec, sec);
         return sec;
       }
 
@@ -1512,8 +1403,9 @@
         var stepId = el.getAttribute("id");
         if (stepId && /^[a-zA-Z0-9_-]+$/.test(stepId)) stepSec.id = stepId;
         var sTitle = el.getAttribute("title");
+        var sHead = null;
         if (sNum || sTitle) {
-          var sHead = doc.createElement("div");
+          sHead = doc.createElement("div");
           sHead.className = "wsv-beat-head";
           if (sNum) {
             var snEl = doc.createElement("span");
@@ -1530,6 +1422,7 @@
           stepSec.appendChild(sHead);
         }
         compileEditorialChildren(el, stepSec, true);
+        recordLocator(el, stepSec, sHead || stepSec, stepSec);
         return stepSec;
       }
 
@@ -1634,22 +1527,19 @@
         deepPanel.appendChild(deepClip);
         rail.appendChild(deepPanel);
 
-        var activeArt = articleStack.length ? articleStack[articleStack.length - 1] : null;
-        if (activeArt) {
-          var railEntry = { el: rail, trigger: trigBtn, open: initOpen, initialOpen: initOpen };
-          activeArt.rails.push(railEntry);
-          trigBtn.addEventListener("click", function () {
-            activeArt.toggleRail(railEntry);
-          });
-        } else {
-          var standaloneOpen = initOpen;
-          trigBtn.addEventListener("click", function () {
-            standaloneOpen = !standaloneOpen;
-            rail.setAttribute("data-open", standaloneOpen ? "true" : "false");
-            trigBtn.setAttribute("aria-expanded", standaloneOpen ? "true" : "false");
-            if (standaloneOpen) hydrateViewMath(rail);
-          });
-        }
+        var open = initOpen;
+        trigBtn.addEventListener("click", function () {
+          open = !open;
+          rail.setAttribute("data-open", open ? "true" : "false");
+          trigBtn.setAttribute("aria-expanded", open ? "true" : "false");
+          if (open) hydrateViewMath(rail);
+          if (global.wbPanelDiff && global.wbPanelDiff.relayout) global.wbPanelDiff.relayout(mountTarget);
+        });
+        deepPanel.addEventListener("transitionend", function (ev) {
+          if (ev.target === deepPanel && global.wbPanelDiff && global.wbPanelDiff.relayout) {
+            global.wbPanelDiff.relayout(mountTarget);
+          }
+        });
         return rail;
       }
 
@@ -1768,12 +1658,18 @@
           btn.textContent = tabSrc.getAttribute("label") || val;
           btn.addEventListener("click", function () { state[sk] = val; sync(); });
           bar.appendChild(btn);
+          var tabLoc = hasDiff ? nodeToLoc.get(tabSrc) : undefined;
           var panel = null;
-          if (tabSrc.innerHTML.trim()) {
+          if (tabSrc.innerHTML.trim() || (tabLoc && diffDelContainers.has(tabLoc))) {
             panel = doc.createElement("div");
             panel.className = "wsv-tab-panel";
             compileChildren(tabSrc, panel);
             wrap.appendChild(panel);
+          }
+          if (hasDiff && tabLoc !== undefined) {
+            var tabTarget = panel || wrap;
+            locatorMap.set(tabLoc, tabTarget);
+            containerBodyMap.set(tabLoc, { host: tabTarget, block: tabTarget });
           }
           watchers.push(function () {
             var active = String(state[sk] || "") === val;
@@ -1782,6 +1678,7 @@
             if (panel) panel.hidden = !active;
           });
         });
+        recordLocator(el, wrap, bar, wrap);
         return wrap;
       }
       if (tag === "v:card") {
@@ -1873,9 +1770,16 @@
         var dr = doc.createElement("div"); dr.className = "wsv-drawer"; dr.setAttribute("data-ws-open", "false");
         var clip = doc.createElement("div"); clip.className = "wsv-drawer-clip";
         var inner = doc.createElement("div"); inner.className = "wsv-drawer-inner";
-        if (el.getAttribute("title")) { var dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
+        var dt = null;
+        if (el.getAttribute("title")) { dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
         compileChildren(el, inner); clip.appendChild(inner); dr.appendChild(clip);
         watchers.push(function () { dr.setAttribute("data-ws-open", evalExpr(drExpr, state) ? "true" : "false"); });
+        dr.addEventListener("transitionend", function (ev) {
+          if (ev.target === dr && global.wbPanelDiff && global.wbPanelDiff.relayout) {
+            global.wbPanelDiff.relayout(mountTarget);
+          }
+        });
+        recordLocator(el, dr, dt || dr, inner);
         return dr;
       }
       if (tag === "v:mermaid") {
@@ -1886,7 +1790,9 @@
       if (DANGEROUS_TAGS.has(tag)) return null;
       var chip = validChip(el);
       var inChip = chip || validChip(el.closest(".wbref"));
-      var svgAllowed = inChip || svgContextDepth > 0;
+      var act = validAct(el, actToken);
+      var inAct = act || Boolean(el.closest && validAct(el.closest(".wsact"), actToken));
+      var svgAllowed = inChip || inAct || svgContextDepth > 0;
       var svgTag = SVG_SAFE_TAGS.has(tag);
       var mathMode = el.getAttribute("data-ws-math");
       var isMathEl = (tag === "span" || tag === "div") && el.classList && el.classList.contains("ws-math") && (mathMode === "inline" || mathMode === "block");
@@ -1899,6 +1805,11 @@
       Array.prototype.forEach.call(el.attributes, function (a) {
         var key = a.name.toLowerCase(), value = a.value;
         if (/^on/.test(key) || key === "style" || key === "srcdoc") return;
+        if (key === "data-ws-act-trust") return;
+        if (key === "data-ws-act" || key === "data-ws-act-params") {
+          if (act) clone.setAttribute(key, value);
+          return;
+        }
         if (key === "data-ws-math") {
           if (isMathEl) clone.setAttribute("data-ws-math", value);
           return;
@@ -1915,6 +1826,7 @@
         if (key === "class") {
           var classes = value.split(/\s+/).filter(function (c) {
             if (/^(?:wbref(?:-ico|-lbl)?|is-paired|is-inline)$/.test(c)) return !!inChip;
+            if (/^wsact(?:-(?:default|blue|green|amber|red|muted|ico|lbl))?$/.test(c)) return !!inAct;
             if (/^ws-math(?:-(?:inline|block))?$/.test(c)) return !!isMathEl;
             return /^(?:wsv-mono|wsv-muted)$/.test(c);
           });
@@ -1922,13 +1834,13 @@
           return;
         }
         if (svgTag && svgAllowed) {
-          if (SVG_SAFE_ATTRS.test(key)) {
+          if (SVG_SAFE_ATTRS.test(key) || (inAct && key === "focusable" && value === "false")) {
             clone.setAttribute(key === "viewbox" ? "viewBox" : key, value);
           }
           return;
         }
         if (/^(?:title|alt|width|height|colspan|rowspan|scope|start|reversed|open|type|disabled|aria-[a-z-]+)$/.test(key) ||
-            (chip && /^(?:role|tabindex)$/.test(key))) {
+            ((chip || act) && /^(?:role|tabindex)$/.test(key))) {
           clone.setAttribute(key, value);
         }
       });
@@ -1946,7 +1858,10 @@
       var targetIds = Array.from(new Set(spec.nodes.map(function (n) { return n.id; }).concat.apply(spec.nodes.map(function (n) { return n.id; }), spec.scenes.concat(spec.beats).map(function (x) { return x.focus; }))));
       var hasBeats = spec.beats.length > 0;
       var hasDetailNodes = spec.nodes.some(function (n) { return !!n.detailHtml; });
-      var canvasH = parseInt(spec.attrs.height || (hasBeats ? "540" : "430"), 10) || 430;
+      var useDetailPanel = !flow && !hasBeats && hasDetailNodes;
+      var canvasH = parseInt(spec.attrs.height, 10);
+      var autoHeight = !(canvasH > 0);
+      if (autoHeight) canvasH = hasBeats ? 440 : 360;
       var reducedMotion = !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
       var shell = doc.createElement("div");
@@ -1955,7 +1870,7 @@
       shell.setAttribute("role", "region");
       shell.setAttribute("aria-label", spec.attrs.title || "인터랙티브 2D 다이어그램");
       if (hasBeats) shell.classList.add("wsv-has-beats");
-      else if (hasDetailNodes) shell.classList.add("wsv-has-detail");
+      else if (useDetailPanel) shell.classList.add("wsv-has-detail");
       shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
 
       function focusShell() {
@@ -2021,19 +1936,31 @@
       minimapEl.setAttribute("aria-label", "다이어그램 미니맵 (클릭/드래그하여 이동)");
       main.appendChild(minimapEl);
 
-      // Plane 2 Floating Frosted-Glass Detail Popover (narrow mode)
-      var glassPop = doc.createElement("div");
-      glassPop.className = "wsv-glass-popover";
-      glassPop.hidden = true;
-      glassPop.addEventListener("click", function (ev) { ev.stopPropagation(); });
-      main.appendChild(glassPop);
+      // Plane 2 Floating Frosted-Glass Detail Popover (narrow mode; non-flowchart native diagrams only)
+      var glassPop = null;
+      if (useDetailPanel) {
+        glassPop = doc.createElement("div");
+        glassPop.className = "wsv-glass-popover";
+        glassPop.hidden = true;
+        glassPop.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        main.appendChild(glassPop);
+      }
 
-      // Wide mode Docked Detail Side Sheet (when <v:node> has detail and no <v:beat>)
+      // Wide mode Docked Detail Side Sheet (non-flowchart native diagrams only)
       var sideSheet = null;
-      if (!hasBeats && hasDetailNodes) {
+      if (useDetailPanel) {
         sideSheet = doc.createElement("aside");
         sideSheet.className = "wsv-side-sheet";
         shell.appendChild(sideSheet);
+      }
+
+      // Offscreen real-DOM measurement host mounted inside shell so it stays laid out in fullscreen (.wsv-focused).
+      var measureHost = null;
+      if (flow) {
+        measureHost = doc.createElement("div");
+        measureHost.className = "wsv-measure-host";
+        measureHost.setAttribute("aria-hidden", "true");
+        shell.appendChild(measureHost);
       }
 
       // ---- 100%-Scale / Fit Overview 2D Camera & Conditional Minimap State ----
@@ -2078,7 +2005,7 @@
         }
 
         if (worldSize.h <= availH) {
-          var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+          var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
           if (narrowGlassOpen) {
             cy = Math.max(pad.top - 56, Math.min(pad.top + availH - worldSize.h, ty));
           } else {
@@ -2192,7 +2119,7 @@
           resetBtn.hidden = true;
         }
         updateMinimapViewport();
-        if (activeNodeId && !hasBeats) positionGlassPopover();
+        if (useDetailPanel && activeNodeId) positionGlassPopover();
       }
 
       function applyFitOverview(animate) {
@@ -2201,10 +2128,10 @@
         var pad = computePadding();
         var availW = Math.max(80, vw - pad.x * 2);
         var availH = Math.max(80, vh - pad.top - pad.bottom);
-        var k = Math.min(1, Math.max(0.28, Math.min(availW / worldSize.w, availH / worldSize.h)));
+        var k = Math.min(1, Math.max(0.14, Math.min(availW / worldSize.w, availH / worldSize.h)));
         cam.k = k;
         cam.tx = (vw - worldSize.w * k) / 2;
-        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
         if (narrowGlassOpen) {
           cam.ty = pad.top + 8;
         } else {
@@ -2256,7 +2183,7 @@
         var availH = vh - pad.top - pad.bottom;
         manuallyPanned = false;
         cam.tx = vw / 2 - cx;
-        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
         if (narrowGlassOpen) {
           cam.ty = pad.top + 8 - minY;
         } else {
@@ -2309,15 +2236,15 @@
       viewport.addEventListener("selectstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("mousedown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, .wsact, a[href]")) return;
         focusShell();
         ev.preventDefault();
       });
       viewport.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, .wsact, a[href]")) return;
         focusShell();
         if ((!overflows || camMode !== "100") && !(focusedMode && camMode === "zoom")) {
-          if (activeNodeId && !hasBeats && shell.clientWidth < 860) {
+          if (activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
             activeNodeId = "";
             refreshFocusState(false);
           }
@@ -2344,7 +2271,7 @@
         drag = null;
         viewport.classList.remove("wsv-panning");
         try { viewport.releasePointerCapture(ev.pointerId); } catch (e) { /* noop */ }
-        if (!wasMoved && activeNodeId && !hasBeats && shell.clientWidth < 860) {
+        if (!wasMoved && activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
           activeNodeId = "";
           refreshFocusState(false);
         }
@@ -2521,7 +2448,7 @@
       }
 
       function positionGlassPopover() {
-        if (glassPop.hidden || !activeNodeId) return;
+        if (!useDetailPanel || !glassPop || glassPop.hidden || !activeNodeId) return;
         // Read one geometry snapshot, then write the final position.
         var b = nodeBoxMap[activeNodeId];
         var mw = main.clientWidth, mh = main.clientHeight;
@@ -2552,7 +2479,7 @@
 
       var detailCache = Object.create(null), mountedDetailId = "";
       function renderDetailViews() {
-        if (hasBeats || !hasDetailNodes) return;
+        if (!useDetailPanel || !glassPop) return;
         var found = detailNodes.find(function (n) { return n.id === activeNodeId; });
         var wasOpen = shell.getAttribute("data-detail-open") === "true";
         if (!found) {
@@ -2825,43 +2752,74 @@
         }
       }
 
-      // ---- Build Machined Plane 1 Tiles ONCE ----
+      // ---- Build 3-Tier Tonal Inset Flowchart Cards ONCE ----
       spec.nodes.forEach(function (n) {
         if (!flow || !declared.has(n.id)) return;
         var item = doc.createElement("div");
         item.className = "wsv-slot-item";
-        var tile = doc.createElement("button");
-        tile.type = "button";
+        var tile = doc.createElement("div");
         tile.className = "wsv-tile " + toneClass(n.tone);
+        tile.setAttribute("role", "button");
+        tile.setAttribute("tabindex", "0");
+        tile.setAttribute("data-node-id", n.id);
+        tile.setAttribute("data-ws-active", "false");
 
-        var top = doc.createElement("div"); top.className = "wsv-tile-top";
-        var tRow = doc.createElement("div"); tRow.className = "wsv-tile-title-row";
-        var dot = doc.createElement("span"); dot.className = "wsv-tile-dot";
-        var titleSpan = doc.createElement("span"); titleSpan.className = "wsv-tile-title"; titleSpan.textContent = n.title;
-        tRow.appendChild(dot); tRow.appendChild(titleSpan);
+        var t12 = doc.createElement("div");
+        t12.className = "wsv-tile-t12";
+
+        var top = doc.createElement("div");
+        top.className = "wsv-tile-top";
+        var tRow = doc.createElement("div");
+        tRow.className = "wsv-tile-title-row";
+        var dot = doc.createElement("span");
+        dot.className = "wsv-tile-dot";
+        var titleSpan = doc.createElement("span");
+        titleSpan.className = "wsv-tile-title";
+        titleSpan.textContent = n.title;
+        tRow.appendChild(dot);
+        tRow.appendChild(titleSpan);
         top.appendChild(tRow);
 
-        var right = doc.createElement("div"); right.className = "wsv-tile-right";
         if (n.badge) {
-          var badgeSpan = doc.createElement("span"); badgeSpan.className = "wsv-tile-badge"; badgeSpan.textContent = n.badge;
-          right.appendChild(badgeSpan);
+          var badgeSpan = doc.createElement("span");
+          badgeSpan.className = "wsv-tile-badge";
+          badgeSpan.textContent = n.badge;
+          top.appendChild(badgeSpan);
         }
-        if (n.detailHtml) {
-          var cue = doc.createElement("span"); cue.className = "wsv-tile-cue"; cue.textContent = "↗";
-          right.appendChild(cue);
-        }
-        top.appendChild(right);
-        tile.appendChild(top);
+        t12.appendChild(top);
 
         if (n.summary) {
-          var sum = doc.createElement("div"); sum.className = "wsv-tile-summary"; sum.textContent = n.summary;
-          tile.appendChild(sum);
+          var sum = doc.createElement("div");
+          sum.className = "wsv-tile-summary";
+          sum.textContent = n.summary;
+          t12.appendChild(sum);
+        }
+        tile.appendChild(t12);
+
+        var detailEl = null;
+        if (n.detailHtml) {
+          detailEl = doc.createElement("div");
+          detailEl.className = "wsv-tile-detail";
+          compileHtmlFragment(n.detailHtml, detailEl);
+          if (detailEl.childNodes.length) {
+            tile.appendChild(detailEl);
+          } else {
+            detailEl = null;
+          }
         }
 
-        tile.addEventListener("mouseenter", function () { hoveredNodeId = n.id; updateEdgeClasses(); });
-        tile.addEventListener("mouseleave", function () { hoveredNodeId = ""; updateEdgeClasses(); });
-        tile.addEventListener("click", function (ev) {
-          ev.stopPropagation();
+        function isInteractiveDescendant(ev) {
+          if (!ev) return false;
+          if (isChipEvent(ev)) return true;
+          var t = ev.target;
+          if (!t || !t.closest) return false;
+          var hit = t.closest("a[href], button, input, textarea, select, summary");
+          return !!(hit && hit !== tile);
+        }
+
+        function activateTile(ev) {
+          if (isInteractiveDescendant(ev)) return;
+          if (ev) ev.stopPropagation();
           if (hasBeats) {
             // Jump to the beat focusing this node
             var beatMatch = beatItems.findIndex(function (bi) { return bi.spec.focus.indexOf(n.id) !== -1; });
@@ -2870,22 +2828,97 @@
             activeNodeId = (activeNodeId === n.id) ? "" : n.id;
             refreshFocusState(true);
           }
+        }
+
+        tile.addEventListener("mouseenter", function () { hoveredNodeId = n.id; updateEdgeClasses(); });
+        tile.addEventListener("mouseleave", function () { hoveredNodeId = ""; updateEdgeClasses(); });
+        tile.addEventListener("click", activateTile);
+        tile.addEventListener("keydown", function (ev) {
+          if (isInteractiveDescendant(ev)) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activateTile(ev);
+          }
         });
 
         item.appendChild(tile);
         slotLayer.appendChild(item);
-        tileMap[n.id] = { spec: n, itemEl: item, tileEl: tile, hostG: null };
+        tileMap[n.id] = { spec: n, itemEl: item, tileEl: tile, detailEl: detailEl, hostG: null };
       });
 
-      var preparedSrc = prepareMermaidSource(spec.source, spec.nodes);
       var knownNodeIds = Array.from(declared);
       var hasValidRender = false;
       var renderPending = false;
       var isRendering = false;
       var degenerateRetries = 0;
+      var heightSettleRetries = 0;
+      var tileCheckRaf = 0;
 
       // Hide tile overlay until a non-degenerate Mermaid layout positions every node
       slotLayer.style.visibility = "hidden";
+
+      function measureFlowTiles() {
+        if (!flow || !measureHost) return false;
+        var ids = Object.keys(tileMap);
+        if (!ids.length) return false;
+        // Hydrate any unhydrated math inside flowchart tiles before measuring.
+        hydrateViewMath(slotLayer);
+        measureHost.replaceChildren();
+        var probes = [];
+        // Batch all DOM writes before layout reads.
+        ids.forEach(function (id) {
+          var entry = tileMap[id];
+          var targetW = entry.spec.explicitW > 0 ? Math.max(160, entry.spec.explicitW) : 340;
+          var slot = doc.createElement("div");
+          slot.className = "wsv-measure-slot";
+          slot.style.width = targetW + "px";
+          var clone = entry.tileEl.cloneNode(true);
+          clone.style.height = "auto";
+          clone.style.minHeight = "0";
+          slot.appendChild(clone);
+          measureHost.appendChild(slot);
+          probes.push({ entry: entry, targetW: targetW, clone: clone });
+        });
+        var changed = false;
+        probes.forEach(function (p) {
+          var rect = p.clone.getBoundingClientRect ? p.clone.getBoundingClientRect() : { height: 0 };
+          var measuredH = Math.ceil(Math.max(rect.height || 0, p.clone.scrollHeight || 0));
+          if (measuredH > 8) {
+            var nextW = p.targetW;
+            var nextH = Math.max(measuredH, p.entry.spec.explicitH || 0, 52);
+            if (Math.abs(nextW - p.entry.spec.w) > 2 || Math.abs(nextH - p.entry.spec.h) > 2) {
+              changed = true;
+            }
+            p.entry.spec.w = nextW;
+            p.entry.spec.h = nextH;
+          }
+        });
+        measureHost.replaceChildren();
+        return changed;
+      }
+
+      function scheduleTileHeightCheck() {
+        if (!flow || !hasValidRender || isRendering || heightSettleRetries >= 3 || tileCheckRaf) return;
+        tileCheckRaf = requestAnimationFrame(function () {
+          tileCheckRaf = 0;
+          if (!hasValidRender || isRendering || !hasUsableLayout() || heightSettleRetries >= 3) return;
+          var grew = false;
+          Object.keys(tileMap).forEach(function (id) {
+            var entry = tileMap[id];
+            var box = nodeBoxMap[id];
+            if (!box) return;
+            var actualH = Math.ceil(Math.max(entry.tileEl.scrollHeight || 0, entry.tileEl.offsetHeight || 0));
+            if (actualH > box.h + 2) {
+              entry.spec.h = Math.max(entry.spec.h, actualH);
+              grew = true;
+            }
+          });
+          if (grew) {
+            heightSettleRetries++;
+            renderDiagram();
+          }
+        });
+      }
 
       function hasUsableLayout() {
         if (!viewport.isConnected) return false;
@@ -2986,6 +3019,19 @@
           }
         });
 
+        var needsHeightRelayout = false;
+        if (flow) {
+          Object.keys(tileMap).forEach(function (id) {
+            var entry = tileMap[id], box = nodeBoxMap[id];
+            if (!box) return;
+            var actualH = Math.ceil(Math.max(entry.tileEl.scrollHeight || 0, entry.tileEl.offsetHeight || 0));
+            if (actualH > box.h + 2) {
+              entry.spec.h = Math.max(entry.spec.h, actualH);
+              needsHeightRelayout = true;
+            }
+          });
+        }
+
         world.style.transform = prevT;
 
         if (isDegenerateLayout()) {
@@ -3004,12 +3050,33 @@
         hasValidRender = true;
         degenerateRetries = 0;
 
+        if (autoHeight && !focusedMode) {
+          var pad = computePadding();
+          var naturalH = Math.ceil(worldSize.h) + pad.top + pad.bottom + 32;
+          var nextH = Math.max(hasBeats ? 440 : 360, Math.min(720, naturalH));
+          if (nextH !== canvasH) {
+            canvasH = nextH;
+            shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
+          }
+        }
+        // Consume our own height resize before observers run. Minimap and camera
+        // must use the resolved viewport, including subsequent card-growth passes.
+        lastW = viewport.clientWidth;
+        lastH = viewport.clientHeight;
         rebuildMinimap();
         refreshFocusState(false);
         var initFocus = getFocusedIds();
         if (camMode === "fit") applyFitOverview(false);
         else if (initFocus.length) focusCameraOn(initFocus, false);
         else fitAll(false);
+        if (needsHeightRelayout) {
+          if (heightSettleRetries < 3) {
+            heightSettleRetries++;
+            renderPending = true;
+          }
+        } else {
+          heightSettleRetries = 0;
+        }
         return true;
       }
 
@@ -3033,47 +3100,63 @@
         isRendering = true;
         renderPending = false;
 
-        return enqueueMermaid(function () {
-          if (!hasUsableLayout()) {
-            isRendering = false;
-            renderPending = true;
-            return;
-          }
-          var dark = isDarkTheme();
-          var palette = resolvePalette(dark);
-          var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
-          mm.initialize(flow ? buildMermaidConfig(dark, palette, font) : sharedMermaid.config("card"));
-          var id = "wsvm" + (++mmdSeq);
-          return Promise.resolve()
-            .then(function () { return mm.render(id, preparedSrc); })
-            .then(function (res) {
-              svgHost.innerHTML = res.svg;
-              if (res.bindFunctions) res.bindFunctions(svgHost);
-              var ok = mountSvgGeometry();
-              if (!ok && degenerateRetries < 3) {
-                degenerateRetries++;
-                renderPending = true;
-                setTimeout(function () {
-                  if (renderPending && hasUsableLayout()) renderDiagram();
-                }, 90 * degenerateRetries);
-              }
-            }, function (err) {
-              var msg = String(err && err.message ? err.message : err || "Mermaid render error");
-              var key = doc.querySelector('meta[name="wb-doc-key"]');
-              if (key && global.parent !== global) global.parent.postMessage({
-                wbDoc: "mermaid-error", docKey: key.content, error: msg.split("\n")[0].slice(0, 240)
-              }, "*");
-              svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
-                msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
-            })
-            .then(function () {
+        var fontGate = (flow && doc.fonts && doc.fonts.status !== "loaded" && doc.fonts.ready)
+          ? doc.fonts.ready.catch(function () {})
+          : Promise.resolve();
+
+        return fontGate.then(function () {
+          var retryAfterQueue = false;
+          return enqueueMermaid(function () {
+            if (!hasUsableLayout()) {
               isRendering = false;
-              var stray = doc.getElementById("d" + id);
-              if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
-              if (renderPending && hasUsableLayout() && degenerateRetries < 3) {
-                renderDiagram();
-              }
-            });
+              renderPending = true;
+              return;
+            }
+            if (flow) measureFlowTiles();
+            var renderSrc = flow ? prepareMermaidSource(spec.source, spec.nodes) : spec.source;
+            var dark = isDarkTheme();
+            var palette = resolvePalette(dark);
+            var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
+            mm.initialize(flow ? buildMermaidConfig(dark, palette, font) : sharedMermaid.config("card"));
+            var id = "wsvm" + (++mmdSeq);
+            var scheduledDegenerateRetry = false;
+            return Promise.resolve()
+              .then(function () { return mm.render(id, renderSrc); })
+              .then(function (res) {
+                svgHost.innerHTML = res.svg;
+                if (res.bindFunctions) res.bindFunctions(svgHost);
+                var ok = mountSvgGeometry();
+                if (!ok && degenerateRetries < 3) {
+                  degenerateRetries++;
+                  renderPending = true;
+                  scheduledDegenerateRetry = true;
+                  setTimeout(function () {
+                    if (renderPending && hasUsableLayout()) renderDiagram();
+                  }, 90 * degenerateRetries);
+                }
+              }, function (err) {
+                var msg = String(err && err.message ? err.message : err || "Mermaid render error");
+                var key = doc.querySelector('meta[name="wb-doc-key"]');
+                if (key && global.parent !== global) global.parent.postMessage({
+                  wbDoc: "mermaid-error", docKey: key.content, error: msg.split("\n")[0].slice(0, 240)
+                }, "*");
+                svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
+                  msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
+              })
+              .then(function () {
+                isRendering = false;
+                var stray = doc.getElementById("d" + id);
+                if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+                if (renderPending && !scheduledDegenerateRetry && hasUsableLayout() && degenerateRetries < 3) {
+                  retryAfterQueue = true;
+                }
+              });
+          }).then(function () {
+            // Schedule pending retry only after releasing the shared Mermaid queue lock.
+            if (retryAfterQueue && renderPending && hasUsableLayout() && degenerateRetries < 3) {
+              return renderDiagram();
+            }
+          });
         });
       }
 
@@ -3094,12 +3177,17 @@
         if (Math.abs(cw - lastW) > 6 || Math.abs(ch - lastH) > 6) {
           lastW = cw;
           lastH = ch;
+          if (flow && measureFlowTiles()) {
+            heightSettleRetries = 0;
+            renderDiagram();
+            return;
+          }
           rebuildMinimap();
           var curFocus = getFocusedIds();
           if (camMode === "fit") applyFitOverview(true);
           else if (curFocus.length) focusCameraOn(curFocus, true);
           else fitAll(true);
-          positionGlassPopover();
+          if (useDetailPanel) positionGlassPopover();
         }
       }
 
@@ -3110,6 +3198,39 @@
         var ro = new ResizeObserver(onLayoutRevealOrResize);
         ro.observe(viewport);
         cleanups.push(function () { ro.disconnect(); });
+      }
+
+      // Observe post-layout Tier 3 growth (e.g., async KaTeX hydration, relayed images, or DOM growth).
+      if (flow && typeof ResizeObserver !== "undefined") {
+        var tileIds = Object.keys(tileMap);
+        if (tileIds.length) {
+          var tileRo = new ResizeObserver(function (entries) {
+            if (!hasValidRender || isRendering || heightSettleRetries >= 3) return;
+            for (var i = 0; i < entries.length; i++) {
+              var el = entries[i].target;
+              var id = el.getAttribute("data-node-id");
+              var box = id && nodeBoxMap[id];
+              if (!box) continue;
+              var h = Math.ceil(Math.max(el.scrollHeight || 0, el.offsetHeight || 0));
+              if (h > box.h + 2) {
+                scheduleTileHeightCheck();
+                return;
+              }
+            }
+          });
+          tileIds.forEach(function (id) { tileRo.observe(tileMap[id].tileEl); });
+          cleanups.push(function () { tileRo.disconnect(); });
+        }
+      }
+      if (flow) {
+        var onTileImgLoad = function (ev) {
+          if (ev.target && ev.target.tagName === "IMG") scheduleTileHeightCheck();
+        };
+        slotLayer.addEventListener("load", onTileImgLoad, true);
+        cleanups.push(function () {
+          slotLayer.removeEventListener("load", onTileImgLoad, true);
+          if (tileCheckRaf) { cancelAnimationFrame(tileCheckRaf); tileCheckRaf = 0; }
+        });
       }
 
       // IntersectionObserver & visibility/window resize safety nets for display:none / 0x0 iframe reveals
@@ -3134,9 +3255,14 @@
       if (doc.fonts && doc.fonts.ready) {
         doc.fonts.ready.then(function () {
           if (!hasValidRender && hasUsableLayout()) renderDiagram();
-          else if (hasValidRender && hasUsableLayout() && isDegenerateLayout() && degenerateRetries < 3) {
-            hasValidRender = false;
-            renderDiagram();
+          else if (hasValidRender && hasUsableLayout()) {
+            if (isDegenerateLayout() && degenerateRetries < 3) {
+              hasValidRender = false;
+              renderDiagram();
+            } else if (flow && measureFlowTiles()) {
+              heightSettleRetries = 0;
+              renderDiagram();
+            }
           }
         });
       }
@@ -3155,6 +3281,7 @@
 
       mermaidControllers.push({ el: shell, render: renderDiagram, focus: function (snapshot) {
         focusedMode = true;
+        heightSettleRetries = 0;
         activeNodeId = typeof snapshot.activeNodeId === "string" ? snapshot.activeNodeId : "";
         activeSceneIdx = Number.isInteger(snapshot.activeSceneIndex) && spec.scenes[snapshot.activeSceneIndex] ? snapshot.activeSceneIndex : (spec.scenes.length ? 0 : -1);
         activeBeatIdx = Number.isInteger(snapshot.activeBeatIndex) && spec.beats[snapshot.activeBeatIndex] ? snapshot.activeBeatIndex : (hasBeats ? 0 : -1);
@@ -3174,6 +3301,7 @@
 
     function sync() {
       watchers.forEach(function (fn) { fn(); });
+      if (global.wbPanelDiff && global.wbPanelDiff.relayout) global.wbPanelDiff.relayout(mountTarget);
     }
 
     compileChildren(srcRoot, viewEl);
@@ -3183,16 +3311,66 @@
     hydrateViewMath(viewEl);
     sync();
 
-    function applyViewViewportTop(top) {
-      articleControllers.forEach(function (artCtx) { artCtx.updateSticky(top); });
-    }
-    if (currentViewportTop !== null && articleControllers.length) {
-      applyViewViewportTop(currentViewportTop);
+    if (hasDiff) {
+      var resolvedItems = [];
+      diffPayload.items.forEach(function (it) {
+        if (!it || (it.k !== "new" && it.k !== "mod" && it.k !== "del")) return;
+        var loc = typeof it.loc === "string" ? it.loc : "";
+        var change = { k: it.k };
+        if (it.after) change.after = true;
+        if (typeof it.old === "string" && it.old) change.old = it.old;
+        if (Array.isArray(it.words) && it.words.length) change.words = it.words;
+        if (it.wd) change.wd = true;
+
+        if (it.k === "del") {
+          var anchor = loc ? locatorMap.get(loc) : null;
+          if (anchor && anchor.parentNode) {
+            resolvedItems.push({
+              change: change,
+              block: anchor,
+              insertHost: anchor.parentNode,
+              insertBefore: it.after ? null : anchor,
+              insertAfter: it.after ? anchor : null
+            });
+          } else {
+            var contKey = typeof it.cont === "string" ? it.cont : "";
+            var cont = containerBodyMap.get(contKey) || containerBodyMap.get("");
+            if (!cont) return;
+            change.after = true;
+            resolvedItems.push({
+              change: change,
+              block: cont.block,
+              insertHost: cont.host,
+              insertBefore: null,
+              insertAfter: null
+            });
+          }
+          return;
+        }
+
+        var targetEl = locatorMap.get(loc);
+        if (!targetEl && loc.slice(-6) === "/@head") {
+          targetEl = locatorMap.get(loc.slice(0, -6));
+        }
+        if (!targetEl) {
+          targetEl = mountTarget;
+        }
+        resolvedItems.push({
+          change: change,
+          block: targetEl
+        });
+      });
+      if (resolvedItems.length) {
+        if (global.wbPanelDiff && typeof global.wbPanelDiff.registerView === "function") {
+          global.wbPanelDiff.registerView(sourceEl || null, mountTarget, resolvedItems);
+        } else {
+          mountTarget.__wsvPanelDiff = { source: sourceEl || null, items: resolvedItems };
+        }
+      }
     }
 
     var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () {
       sync();
-      if (currentViewportTop !== null && articleControllers.length) applyViewViewportTop(currentViewportTop);
     });
 
     function onDocClick(ev) {
@@ -3221,7 +3399,6 @@
       diagrams: mermaidControllers,
       ready: readyPromise,
       sync: sync,
-      setViewportTop: applyViewViewportTop,
       rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
       destroy: function () {
         closeTermPopover();
@@ -3239,13 +3416,6 @@
 
   function refreshTheme() {
     return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
-  }
-
-  function setViewportTop(top) {
-    currentViewportTop = (typeof top === "number" && isFinite(top)) ? top : null;
-    activeViews.forEach(function (v) {
-      if (v && typeof v.setViewportTop === "function") v.setViewportTop(currentViewportTop);
-    });
   }
 
   function focusDiagram(snapshot) {
@@ -3290,27 +3460,29 @@
 
   new MutationObserver(function (muts) {
     var themeChanged = false;
-    var maxChanged = false;
     for (var i = 0; i < muts.length; i++) {
       if (muts[i].attributeName === "data-theme") themeChanged = true;
-      else if (muts[i].attributeName === "data-wb-max") maxChanged = true;
     }
     if (themeChanged) refreshTheme();
-    if (maxChanged) setViewportTop(rootEl.hasAttribute("data-wb-max") ? null : currentViewportTop);
-  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme", "data-wb-max"] });
+  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme"] });
 
   Array.prototype.forEach.call(doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]'), function (source) {
     var target = doc.createElement("div");
     target.className = "wsv-mount";
     source.parentNode.insertBefore(target, source.nextSibling);
     var escape = source.getAttribute("data-wsv-escape");
-    createView(source.textContent.split(escape).join("<"), target);
+    var diffAttr = source.getAttribute("data-wsv-diff");
+    var diffPayload = null;
+    if (diffAttr) {
+      try { diffPayload = JSON.parse(diffAttr); } catch (e) { diffPayload = null; }
+    }
+    createView(source.textContent.split(escape).join("<"), target, diffPayload, source);
+    if (global.wbPanelDiff && global.wbPanelDiff.rebind) global.wbPanelDiff.rebind(source, target);
   });
 
   global.WsView = {
     mount: createView,
     refreshTheme: refreshTheme,
-    setViewportTop: setViewportTop,
     focusDiagram: focusDiagram,
     evalExpr: evalExpr
   };

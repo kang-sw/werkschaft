@@ -427,7 +427,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     connect: () => {}, stopMainStream: () => {}, boardSeed: () => {}, tickTimes: () => {},
     fmtTimes: () => {}, mermaid: () => {}, math: () => {}, startDraftRecovery: () => {}, tlCount: () => {}, apScan: () => {},
     restoreSessionView: nop, nearTop: nop, revealPanes: nop, restoreOpen: nop,
-    bindCapsuleNotes: nop, boardBoxes: () => [], bandBoard: nop, postDoc: nop, scheduleFrameViewports: nop, boardQ: () => [], boardItem: () => null, mountBoardOverview: nop, boardRestoreReload: nop,
+    bindCapsuleNotes: nop, boardBoxes: () => [], bandBoard: nop, postDoc: nop, boardQ: () => [], boardItem: () => null, mountBoardOverview: nop, boardRestoreReload: nop,
     ConvoScroll: { pinPhased: nop, reset: nop },
     BoardViewport: { reset: nop },
     setLayout: nop, setInput: nop, setExtraMotion: nop, setTab: nop, setCtab: nop,

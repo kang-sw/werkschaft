@@ -443,10 +443,6 @@ func isHolderBacked(p Process) bool {
 	return held
 }
 
-func (c *conv) blocksParentSafeStopLocked() bool {
-	return c.keepsAwakeLocked() || (!c.closed && c.proc != nil && !isHolderBacked(c.proc))
-}
-
 func safeStopParent(id string, lead bool) ParentRef {
 	kind := ParentConversation
 	if lead {
@@ -455,108 +451,18 @@ func safeStopParent(id string, lead bool) ParentRef {
 	return ParentRef{Kind: kind, ReplyID: id}
 }
 
-// admitsSafeStop runs inside the root loop. Keep the target tree and its
-// pending spawn slots together under r.mu. TryLock avoids waiting on another
-// conversation's transition while holding the registry lock.
+// admitsSafeStop runs inside the root loop and checks only its own process.
+// Release the registry lock before taking the conversation lock.
 func (r *Runner) admitsSafeStop(rootID string, root *conv) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.convs[rootID] != root || !root.mu.TryLock() {
+	current := r.convs[rootID] == root
+	r.mu.Unlock()
+	if !current {
 		return false
 	}
+	root.mu.Lock()
 	defer root.mu.Unlock()
-	if !root.safeStopSelfLocked() {
-		return false
-	}
-
-	live := []*conv{root}
-	queue := []ParentRef{safeStopParent(rootID, root.rec.Lead)}
-	visited := map[string]bool{rootID: true}
-	for i := 0; i < len(queue); i++ {
-		parent := queue[i]
-		if r.pendingSpawns[parent] > 0 {
-			return false
-		}
-		for id := range r.childrenIndex[parent] {
-			if visited[id] {
-				continue
-			}
-			visited[id] = true
-			child := r.convs[id]
-			if child == nil {
-				// Checkout release can close a worker while its children run
-				// elsewhere. The retained row still carries their ancestry.
-				if rec, ok := r.closedRecordLocked(id); ok {
-					queue = append(queue, safeStopParent(id, rec.Lead))
-				}
-				continue
-			}
-			if !child.mu.TryLock() {
-				return false
-			}
-			defer child.mu.Unlock()
-			if child.blocksParentSafeStopLocked() {
-				return false
-			}
-			live = append(live, child)
-			queue = append(queue, safeStopParent(id, child.rec.Lead))
-		}
-	}
-
-	// The predicates above read exec counts independently. Validate all live
-	// tree members together against one immutable publication with their
-	// conversation state still pinned.
-	if exec := r.exec.live.Load(); exec != nil {
-		for _, c := range live {
-			if !c.closed && (*exec)[c.rec.ReplyID] > 0 {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// descendantsAllowSafeStop is the dashboard advisory for descendant work and
-// pending spawns. Read each parent's edges under r.mu, then inspect the live
-// children after releasing it.
-func (r *Runner) descendantsAllowSafeStop(rootID string, rootIsLead bool) bool {
-	if r == nil {
-		return true
-	}
-	queue := []ParentRef{safeStopParent(rootID, rootIsLead)}
-	visited := map[string]bool{rootID: true}
-	for i := 0; i < len(queue); i++ {
-		parent := queue[i]
-		r.mu.Lock()
-		if r.pendingSpawns[parent] > 0 {
-			r.mu.Unlock()
-			return false
-		}
-		var live []*conv
-		for id := range r.childrenIndex[parent] {
-			if visited[id] {
-				continue
-			}
-			visited[id] = true
-			if child := r.convs[id]; child != nil {
-				live = append(live, child)
-			} else if rec, ok := r.closedRecordLocked(id); ok {
-				queue = append(queue, safeStopParent(id, rec.Lead))
-			}
-		}
-		r.mu.Unlock()
-		for _, child := range live {
-			child.mu.Lock()
-			busy := child.blocksParentSafeStopLocked()
-			next := safeStopParent(child.rec.ReplyID, child.rec.Lead)
-			child.mu.Unlock()
-			if busy {
-				return false
-			}
-			queue = append(queue, next)
-		}
-	}
-	return true
+	return root.safeStopSelfLocked()
 }
 
 // SessionMeta returns in-memory dashboard metadata for replyID without
@@ -582,7 +488,6 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	} else if !closed {
 		return wsdashboard.AgentSessionMeta{}, false
 	}
-	safeStop := selfSafe && r.descendantsAllowSafeStop(replyID, rec.Lead)
 	isCompanion := rec.CompanionRole != ""
 	wbCapable := rec.Lead && !isCompanion
 	if !wbCapable {
@@ -595,7 +500,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		Closed:            closed,
 		Active:            active,
 		HasProcess:        hasProcess,
-		SafeStop:          safeStop,
+		SafeStop:          selfSafe,
 		WhiteboardOnly:    wbCapable && rec.WhiteboardOnly,
 		WhiteboardOnlyRev: wbOnlyRev,
 		Backend:           rec.Backend,

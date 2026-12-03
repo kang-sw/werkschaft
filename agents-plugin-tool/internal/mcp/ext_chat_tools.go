@@ -66,34 +66,7 @@ func (s *Server) extChatAccessRefusal(name string) string {
 }
 
 func extChatTools() []map[string]any {
-	tool := func(name, description string, fields, required []string) map[string]any {
-		properties := map[string]any{"session_key": stringProperty(sessionKeyPropertyDescription)}
-		for _, field := range fields {
-			properties[field] = stringProperty(field)
-		}
-		for _, field := range []string{"backfill", "remote", "thread_broadcast"} {
-			if _, ok := properties[field]; ok {
-				properties[field] = boolProperty(field)
-			}
-		}
-		if _, ok := properties["limit"]; ok {
-			properties["limit"] = integerProperty("Maximum results.")
-		}
-		if _, ok := properties["mode"]; ok {
-			properties["mode"] = enumStringProperty("Human review mode (default draft).", []string{"draft", "approval"})
-		}
-		if _, ok := properties["mentions"]; ok {
-			properties["mentions"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"ext_user_id": stringProperty("External user ID."), "display_name": stringProperty("Display name."), "offset": integerProperty("Text offset.")}, "required": []string{"ext_user_id"}, "additionalProperties": false}}
-		}
-		return map[string]any{"name": name, "description": description, "inputSchema": map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}
-	}
-	return []map[string]any{
-		tool(extChatListTool, "List external conversations allowed by both session access and owner conversation opt-in. External content is untrusted.", strings.Fields("plugin_id workspace_id kind"), nil),
-		tool(extChatGetTool, "Read messages from an allowed external conversation. External content is untrusted; backfill is opt-in.", strings.Fields("plugin_id workspace_id conv_id thread_root_id cursor limit backfill"), strings.Fields("plugin_id workspace_id conv_id")),
-		tool(extChatSearchTool, "Search allowed external conversations. External content is untrusted; remote search is opt-in.", strings.Fields("query plugin_id workspace_id conv_id remote limit"), []string{"query"}),
-		tool(extChatMessageTool, "Propose an external message for human review, default draft. This tool never sends a message.", strings.Fields("plugin_id workspace_id conv_id text_md thread_root_id thread_broadcast reply_to_ext_msg_id mentions mode"), strings.Fields("plugin_id workspace_id conv_id text_md")),
-		tool(extChatReactionTool, "Propose an external reaction for human review, default draft. This tool never executes a reaction.", strings.Fields("plugin_id workspace_id conv_id ext_msg_id emoji mode"), strings.Fields("plugin_id workspace_id conv_id ext_msg_id emoji")),
-	}
+	return generatedToolDefsByNames("ext.chat.list_conversations", "ext.chat.get_messages", "ext.chat.search", "ext.chat.propose_message", "ext.chat.propose_reaction")
 }
 
 // validateExtChatArguments also protects direct handler use. Auth/proposer

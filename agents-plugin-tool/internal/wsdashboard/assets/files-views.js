@@ -196,7 +196,8 @@
   function paintFileState(row) {
     var mark = row.querySelector(".fstate");
     if (!mark) return;
-    var state = !directoriesOnly && window.WsPreview && window.WsPreview.state(row.getAttribute("data-entry"), { root: rootAbs });
+    var path = row.getAttribute("data-entry");
+    var state = !directoriesOnly && ((window.WsPreview && window.WsPreview.state(path, { root: rootAbs })) || (h.previewState ? h.previewState(path, rootAbs) : ""));
     mark.hidden = !state;
     mark.setAttribute("data-state", state || "");
     mark.textContent = state === "preview" ? wsT("js.preview.state.preview") : state === "pinned" ? wsT("js.preview.state.pinned") : state ? wsT("js.preview.state.open") : "";

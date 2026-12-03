@@ -602,6 +602,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// sentUserRev is the user commands' revision this stream last sent (see
 		// userCommandRev); only a page on this machine is sent one.
 		sentUserRev := ""
+		sentAlarmRev := int64(0)
 		// sentAccountRev tracks account/slot mutations; initialized to the
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
@@ -620,6 +621,34 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 			if sink.event("assets", payload) != nil || sink.flush() != nil {
 				return
 			}
+		}
+		var alertWake <-chan struct{}
+		var alertSeq uint64
+		alertSink := d.LocalAlertSink()
+		if src.key.kind == regionRail || !framedRequest(r) {
+			var pending []UserAlert
+			var unsubscribe func()
+			alertSeq, pending, alertWake, unsubscribe = alertSink.subscribe()
+			defer unsubscribe()
+			for _, alert := range pending {
+				payload, _ := json.Marshal(alert)
+				if sink.event(userAlertEvent, payload) != nil {
+					return
+				}
+			}
+			if len(pending) > 0 && sink.flush() != nil {
+				return
+			}
+		}
+		sendAlerts := func() bool {
+			seq, events, wake := alertSink.since(alertSeq)
+			alertSeq, alertWake = seq, wake
+			for _, event := range events {
+				if sink.event(event.event, event.payload) != nil {
+					return false
+				}
+			}
+			return len(events) == 0 || sink.flush() == nil
 		}
 		var consentWake <-chan struct{}
 		consent, hasCredentials := d.credentials.(interface {
@@ -832,6 +861,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			if localStream && src.key.replyID != "" {
+				if rev := d.userAlarmRev(src.key.replyID); rev != sentAlarmRev {
+					if sink.event("user-alarms", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {
+						return false
+					}
+					sentAlarmRev = rev
+					sent = true
+				}
 				if rev := d.userCommandRev(src.key.replyID); rev != "" && rev != sentUserRev {
 					if sink.event("usercmd", fmt.Appendf(nil, `{"rev":%q}`, rev)) != nil {
 						return false
@@ -923,6 +959,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-memoWake:
 				if !sendMemos() {
+					return
+				}
+				continue
+			case <-alertWake:
+				if !sendAlerts() {
 					return
 				}
 				continue

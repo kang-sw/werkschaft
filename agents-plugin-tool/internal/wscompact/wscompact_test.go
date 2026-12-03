@@ -466,6 +466,11 @@ func TestRecoveryMailProjectionWholePayload(t *testing.T) {
 		t.Fatalf("full body count=%d want 2 distinct identical messages:\n%s", n, got)
 	}
 	assertMailReferences(t, got)
+	assertRestoreMailBounds(t, got)
+	_, live, _ := strings.Cut(got, "</dialog>\n")
+	if strings.Count(live, escaped) != 2 || strings.Contains(live, "[mail-ref ") {
+		t.Fatal("full triggering deliveries must remain outside restore")
+	}
 	after, _ := json.Marshal(records)
 	if string(raw) != string(after) {
 		t.Fatal("mutated raw ring")
@@ -488,6 +493,10 @@ func TestRecoveryMailProjectionAfterBudget(t *testing.T) {
 		{Kind: DialogWake, Cause: "mail", Source: "mailbox", Timestamp: at, Text: "mail from id:peer (" + at.Format(time.RFC3339) + "):\n" + body},
 	}
 	got := BuildDialog("", items, 700)
+	if !strings.Contains(got, `mail-id="old"`) {
+		t.Fatalf("pair lost when stub was evicted:\n%s", got)
+	}
+	assertRestoreMailBounds(t, got)
 	if strings.Contains(got, "history-key") || strings.Count(got, body) != 1 {
 		t.Fatalf("budget canonical selection:\n%s", got)
 	}

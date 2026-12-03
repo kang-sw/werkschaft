@@ -14,6 +14,8 @@ const DASHBOARD = Object.freeze({
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
   BROWSER: 'ws:browser', // send { op, ...fields }
   BROWSER_STATE: 'ws:browser-state', // main -> page: state
+  NOTIFY_CLICK: 'ws:notify-click',
+  NOTIFY_CLEAR_ATTENTION: 'ws:notify-clear-attention',
   NOTIFY: 'ws:notify', // invoke { title, body, tag } -> boolean
   CAPTURE: 'ws:capture', // invoke request -> result
   DRAG: 'ws:drag', // invoke request -> result

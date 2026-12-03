@@ -35,6 +35,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   }));
  }
  async function snap(frame,name){if(shots)await frame.locator(".wsv-view").first().screenshot({path:path.join(shots,name+".png"),animations:"disabled"});}
+ await require("./ws-view-auto-height.browser.cjs")({page,open,ready});
  for(const name of ["state","class","er","sequence","gantt","timeline","git","pie","mindmap","missing","declarations"]){
   const f=await open(name);await ready(f);const g=await geometry(f);
   console.log("DIAGRAM",name,JSON.stringify({geometry:g,warnings}));
@@ -73,7 +74,17 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.match(await f.locator(".wsv-glass-popover").textContent(),/Missing detail/);
   assert.equal(await f.locator(".wsv-node-active,.wsv-node-dim").count(),0,"unknown target overview");
   const warns=warnings.filter(x=>x==="ws:view unresolved target: Typo").length;
+  if(name==="state"){
+   await f.evaluate(()=>{
+    window.detailBefore=document.querySelector(".wsv-glass-popover").firstElementChild;
+    window.detailMutations=0;new MutationObserver(ms=>{detailMutations+=ms.filter(m=>m.type==="childList").length}).observe(document.querySelector(".wsv-glass-popover"),{childList:true});
+   });
+  }
   await page.evaluate(()=>switchTheme("light"));await f.waitForFunction(()=>document.documentElement.dataset.theme==="light");await pause(650);
+  if(name==="state"){
+   assert.equal(await f.evaluate(()=>detailBefore===document.querySelector(".wsv-glass-popover").firstElementChild),true,"native popover DOM identity preserved across theme redraw");
+   assert.equal(await f.evaluate(()=>detailMutations),0,"unchanged native popover subtree");
+  }
   assert.equal(warnings.filter(x=>x==="ws:view unresolved target: Typo").length,warns,"warn once across redraw");
   assert.equal(await f.locator(".wsv-native-target").count(),2);await noOverlap(f);
   assert.equal(await page.evaluate(()=>events.filter(x=>x.wbDoc==="view").length),0);
@@ -88,17 +99,18 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  }
  let missing=await open("missing");await ready(missing);
  await missing.locator(".wsv-canvas-shell").press("ArrowRight");await missing.locator(".wsv-canvas-shell").press("ArrowRight");await pause(300);
- assert.match(await missing.locator(".wsv-glass-popover").textContent(),/Missing detail/);
+ assert.equal(await missing.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0,"flowchart retires glass popover and side-sheet");
  assert.equal(await missing.locator('.wsv-tile[data-ws-active="true"],.wsv-slot-dim').count(),0,"flow typo opens overview without dimming");
  assert.equal(warnings.filter(x=>x==="ws:view unresolved target: Typo").length,1);
  await noOverlap(missing);
- // q/p/topic/e chips traverse the existing doc-frame forwarding from every
- // detail surface and from structured cards/narratives without node stepping.
+ // q/p/topic/e chips traverse the existing doc-frame forwarding from embedded
+ // flowchart Tier 3 detail wells and from structured cards/narratives without node stepping.
  for(const width of [640,1280]){
   const f=await open("refs",width);await ready(f,2);
   const shell=f.locator(".wsv-canvas-shell").first();
-  await shell.locator(".wsv-tile").first().click();await pause(400);
-  const detail=width===640?shell.locator(".wsv-glass-popover"):shell.locator(".wsv-side-sheet");
+  assert.equal(await shell.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0,"flowchart embeds Tier 3 directly without popover or side-sheet");
+  const tileA=shell.locator('.wsv-tile[data-node-id="A"]');
+  const detail=tileA.locator(".wsv-tile-detail");
   for(const surface of [f.locator(".wsv-card").first(),detail,f.locator(".wsv-beat").first()]){
    for(const id of ["item-123","p3","topic-706c616e","e12"]){
     const chip=surface.locator('[data-wb-nav="'+id+'"]');
@@ -106,29 +118,219 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     for(const mode of ["click","Enter","Space"]){
      await page.evaluate(()=>{events.length=0});
      const count=await shell.locator(".wsv-dock-count").textContent();
+     const wasActive=await tileA.getAttribute("data-ws-active");
      if(mode==="click")await chip.click();else await chip.press(mode);
      await pause(60);
      const messages=await page.evaluate(()=>events.filter(x=>x.wbDoc==="jump"||x.wbDoc==="view"));
      assert.equal(messages.length,1);assert.equal(messages[0].wbDoc,"jump");assert.equal(messages[0].id,id);
      assert.equal(await shell.locator(".wsv-dock-count").textContent(),count,"chip does not step");
+     assert.equal(await tileA.getAttribute("data-ws-active"),wasActive,"chip inside Tier 3 does not toggle card selection");
     }
    }
-   const missing=surface.locator('.wbref[data-missing="true"]');
-   await page.evaluate(()=>{events.length=0});await missing.click();await pause(60);
+   const missingChip=surface.locator('.wbref[data-missing="true"]');
+   await page.evaluate(()=>{events.length=0});await missingChip.click();await pause(60);
    assert.equal(await page.evaluate(()=>events.filter(x=>x.wbDoc==="jump"||x.wbDoc==="view").length),0);
   }
   await noOverlap(f);console.log("CHIPS",width,"click/Enter/Space q/p/topic/e passed");
  }
+ // Comprehensive 3-tier Option A (340px Tonal Inset) flowchart acceptance suite.
+ {
+  const f=await open("cards3tier",1280,"dark");await ready(f);
+  await f.locator('.wsv-tile[data-node-id="A"] .wsv-tile-detail .ws-math math').first().waitFor({state:"attached"});
+  await pause(300);
+  const shell3=f.locator(".wsv-canvas-shell");
+  assert.equal(await shell3.evaluate(el=>el.classList.contains("wsv-has-detail")),false,"flowchart shell has no wsv-has-detail");
+  assert.equal(await shell3.locator(".wsv-glass-popover,.wsv-side-sheet,.wsv-tile-cue").count(),0,"no flowchart popover, side-sheet, or chevron cue");
+  const inspectCards=()=>f.evaluate(()=>{
+   const world=document.querySelector(".wsv-cam-world");
+   const prevT=world.style.transform;
+   world.style.transform="none";
+   const items=Array.from(document.querySelectorAll(".wsv-slot-item")).map(item=>{
+    const tile=item.querySelector(".wsv-tile");
+    const title=tile.querySelector(".wsv-tile-title");
+    const summary=tile.querySelector(".wsv-tile-summary");
+    const detail=tile.querySelector(".wsv-tile-detail");
+    const ir=item.getBoundingClientRect();
+    const tr=tile.getBoundingClientRect();
+    return {
+     id:tile.getAttribute("data-node-id"),
+     tag:tile.tagName,
+     role:tile.getAttribute("role"),
+     tabindex:tile.getAttribute("tabindex"),
+     hasNestedButton:!!tile.querySelector("button"),
+     boxW:Math.round(ir.width*100)/100,
+     boxH:Math.round(ir.height*100)/100,
+     left:ir.left,top:ir.top,right:ir.right,bottom:ir.bottom,
+     tileW:Math.round(tr.width*100)/100,
+     tileH:Math.round(tr.height*100)/100,
+     scrollH:tile.scrollHeight,
+     clientH:tile.clientHeight,
+     titleWS:getComputedStyle(title).whiteSpace,
+     titleTO:getComputedStyle(title).textOverflow,
+     summaryWS:summary?getComputedStyle(summary).whiteSpace:"",
+     summaryTO:summary?getComputedStyle(summary).textOverflow:"",
+     hasDetail:!!detail,
+     detailBg:detail?getComputedStyle(detail).backgroundColor:"",
+     mathCount:detail?detail.querySelectorAll(".ws-math math").length:0
+    };
+   });
+   world.style.transform=prevT;
+   let overlapCount=0;
+   for(let i=0;i<items.length;i++){
+    for(let j=i+1;j<items.length;j++){
+     const a=items[i],b=items[j];
+     const ox=Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left));
+     const oy=Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+     if(ox*oy>0.5)overlapCount++;
+    }
+   }
+   return {items,overlapCount};
+  });
+  const m=await inspectCards();
+  const byId=Object.fromEntries(m.items.map(x=>[x.id,x]));
+  assert.equal(m.overlapCount,0,"zero pairwise overlaps across 3-tier cards "+JSON.stringify(m));
+  for(const c of m.items){
+   assert.equal(c.tag,"DIV",c.id+" is non-button div");
+   assert.equal(c.role,"button",c.id+" role=button");
+   assert.equal(c.tabindex,"0",c.id+" tabindex=0");
+   assert(c.scrollH<=c.clientH+2,c.id+" zero vertical clipping "+JSON.stringify(c));
+   assert.notEqual(c.titleWS,"nowrap",c.id+" title wraps");
+   assert.notEqual(c.titleTO,"ellipsis",c.id+" title does not truncate");
+   assert.notEqual(c.summaryWS,"nowrap",c.id+" summary wraps");
+   assert.notEqual(c.summaryTO,"ellipsis",c.id+" summary does not truncate");
+  }
+  assert(Math.abs(byId.A.boxW-340)<=2,"A default 340px width: "+byId.A.boxW);
+  assert(Math.abs(byId.C.boxW-340)<=2,"C default 340px width: "+byId.C.boxW);
+  assert(Math.abs(byId.D.boxW-340)<=2,"D default 340px width: "+byId.D.boxW);
+  assert(Math.abs(byId.B.boxW-420)<=2,"B explicit 420px width: "+byId.B.boxW);
+  assert(byId.B.boxH>=260,"B explicit 260px min-height floor: "+byId.B.boxH);
+  assert.equal(byId.C.hasDetail,false,"C omits Tier 3 well when detailHtml empty");
+  for(const id of ["A","B","D"]){
+   assert.equal(byId[id].hasDetail,true,id+" renders Tier 3 well");
+   assert.equal(byId[id].detailBg,"rgb(21, 23, 27)",id+" Option A dark well #15171b");
+  }
+  assert(byId.A.mathCount>=1,"KaTeX math hydrated inside Tier 3 well");
+  // Click card A: active highlight, dimmed siblings (opacity 0.48), dock count updated, no popover/sheet.
+  const tileA=shell3.locator('.wsv-tile[data-node-id="A"]');
+  await tileA.locator(".wsv-tile-title").click();await pause(200);
+  assert.equal(await tileA.getAttribute("data-ws-active"),"true");
+  assert.equal(await shell3.locator(".wsv-slot-item.wsv-slot-dim").count(),3);
+  const dimOpacities=await shell3.locator(".wsv-slot-item.wsv-slot-dim").evaluateAll(ns=>ns.map(n=>getComputedStyle(n).opacity));
+  for(const op of dimOpacities)assert.equal(op,"0.48","dimmed sibling opacity 0.48");
+  assert.equal(await shell3.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0);
+  // Clicking <ws:wref> and <a href> inside Tier 3 does NOT toggle card selection.
+  await page.evaluate(()=>{events.length=0});
+  await tileA.locator('.wsv-tile-detail [data-wb-nav="item-123"]').click();await pause(60);
+  assert.equal(await tileA.getAttribute("data-ws-active"),"true","wref click preserves card selection");
+  assert.equal(await page.evaluate(()=>events.filter(x=>x.wbDoc==="jump"&&x.id==="item-123").length),1);
+  await tileA.locator('.wsv-tile-detail a[href="#item-123"]:not(.wbref)').click();await pause(60);
+  assert.equal(await tileA.getAttribute("data-ws-active"),"true","anchor click preserves card selection");
+  // Fit overview fits all 4 cards inside viewport bounds with zero overlap; 100% restores crisp 1:1.
+  await shell3.focus();await shell3.press("f");await pause(450);
+  assert.equal(await shell3.locator('[data-dock="fit"]').getAttribute("data-mode"),"fit");
+  const fitInfo=await f.evaluate(()=>{
+   const vp=document.querySelector(".wsv-cam-viewport").getBoundingClientRect();
+   const world=document.querySelector(".wsv-cam-world");
+   const k=new DOMMatrixReadOnly(getComputedStyle(world).transform).a;
+   const rects=Array.from(document.querySelectorAll(".wsv-slot-item")).map(el=>el.getBoundingClientRect());
+   let outOfBounds=0,overlap=0;
+   rects.forEach((r,i)=>{
+    if(r.left<vp.left-2||r.right>vp.right+2||r.top<vp.top-2||r.bottom>vp.bottom+2)outOfBounds++;
+    rects.slice(i+1).forEach(b=>{
+     const ox=Math.max(0,Math.min(r.right,b.right)-Math.max(r.left,b.left));
+     const oy=Math.max(0,Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top));
+     if(ox*oy>0.5)overlap++;
+    });
+   });
+   return {k:Math.round(k*1000)/1000,outOfBounds,overlap};
+  });
+  assert(fitInfo.k>=0.14&&fitInfo.k<=1,"Fit scale within [0.14, 1]: "+JSON.stringify(fitInfo));
+  assert.equal(fitInfo.outOfBounds,0,"all cards inside Fit viewport bounds "+JSON.stringify(fitInfo));
+  assert.equal(fitInfo.overlap,0,"zero overlap in Fit mode "+JSON.stringify(fitInfo));
+  await shell3.press("f");await pause(400);
+  assert.equal(await shell3.locator('[data-dock="fit"]').getAttribute("data-mode"),"100");
+  // Post-layout Tier 3 height growth across 4 separated batches triggers Dagre re-layout each time without exhausting a permanent budget.
+  let prevBH=byId.B.boxH;
+  for(const [idx,delta] of [200,90,90,90].entries()){
+   await f.evaluate(({idx,delta})=>{
+    const detail=document.querySelector('.wsv-tile[data-node-id="B"] .wsv-tile-detail');
+    const extra=document.createElement("div");
+    extra.style.height=delta+"px";
+    extra.textContent="Async late-loaded Tier 3 block #"+(idx+1);
+    detail.appendChild(extra);
+   },{idx,delta});
+   await f.waitForFunction(({prev,minInc})=>{
+    const item=document.querySelector('.wsv-tile[data-node-id="B"]').closest(".wsv-slot-item");
+    return item&&parseFloat(item.style.height)>=prev+minInc;
+   },{prev:prevBH,minInc:50},{timeout:10000});
+   await pause(150);
+   const snapAfter=await inspectCards();
+   const bNow=snapAfter.items.find(x=>x.id==="B");
+   assert.equal(snapAfter.overlapCount,0,"zero overlap after Tier 3 growth batch #"+(idx+1)+" "+JSON.stringify(snapAfter));
+   assert(bNow.scrollH<=bNow.clientH+2,"zero clipping after Tier 3 growth batch #"+(idx+1)+" "+JSON.stringify(bNow));
+   prevBH=bNow.boxH;
+  }
+  const afterGrow=await inspectCards();
+  const afterB=afterGrow.items.find(x=>x.id==="B");
+  assert(afterB.boxH>=byId.B.boxH+300,"all 4 separated growth batches applied "+JSON.stringify({before:byId.B.boxH,after:afterB.boxH}));
+  // Forced in-flight renderPending during a real queued Mermaid render must release the shared queue and never deadlock subsequent jobs.
+  const queueRes=await f.evaluate(async()=>{
+   const origRender=window.mermaid.render.bind(window.mermaid);
+   let calls=0;
+   let releaseFirst=null;
+   const firstStarted=new Promise(r=>{ window.__firstStarted=r; });
+   window.mermaid.render=function(id,src){
+    calls++;
+    if(calls===1){
+     window.__firstStarted();
+     return new Promise(r=>{ releaseFirst=r; }).then(()=>origRender(id,src));
+    }
+    return origRender(id,src);
+   };
+   try{
+    const firstP=window.WsView.refreshTheme();
+    await firstStarted;
+    // Queue a second render while the first is in flight -> sets renderPending = true.
+    window.WsView.refreshTheme();
+    let independentRan=false;
+    const indepP=window.__wbMermaid.enqueue(()=>{ independentRan=true; return "ok"; });
+    releaseFirst();
+    const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error("mermaid queue deadlock")),8000));
+    const res=await Promise.race([Promise.all([firstP,indepP]),timeout]);
+    return {calls,independentRan,indepVal:res[1]};
+   }finally{
+    window.mermaid.render=origRender;
+    delete window.__firstStarted;
+   }
+  });
+  assert(queueRes.calls>=2,"in-flight renderPending ran follow-up render "+JSON.stringify(queueRes));
+  assert.equal(queueRes.independentRan,true,"subsequent independent queued job completed "+JSON.stringify(queueRes));
+  assert.equal(queueRes.indepVal,"ok");
+  console.log("CARDS3TIER_QUEUE_AND_4BATCH_GROWTH",JSON.stringify(queueRes));
+  console.log("CARDS3TIER_GEOMETRY",JSON.stringify({
+   cards:m.items.map(x=>({id:x.id,boxW:x.boxW,boxH:x.boxH,scrollH:x.scrollH,clientH:x.clientH})),
+   overlapCount:m.overlapCount,
+   fitScale:fitInfo.k,
+   afterGrowthB:{boxW:afterB.boxW,boxH:afterB.boxH,scrollH:afterB.scrollH,clientH:afterB.clientH,overlapCount:afterGrow.overlapCount}
+  }));
+  // Hidden-container reveal for 3-tier flowchart cards.
+  const hiddenF=await open("cards3tier",1280,"dark","display");await pause(500);
+  assert.equal(await hiddenF.locator(".wsv-mmd-svg svg").count(),0,"cards3tier defers while display:none");
+  await page.evaluate(()=>reveal());await ready(hiddenF);
+  const hg=await geometry(hiddenF);
+  assert.equal(hg[0].tiles,4);assert.equal(hg[0].stacked,0);assert.equal(hg[0].overlap,0);assert.equal(hg[0].visibility,"visible");
+  console.log("CARDS3TIER_HIDDEN_REVEAL",JSON.stringify(hg));
+ }
  let control=await open("s1");await ready(control);
  const shell=control.locator(".wsv-canvas-shell");
- // A redraw preserves detail DOM identity and adds no child-list operations.
+ // A theme redraw preserves flowchart embedded Tier 3 DOM identity with zero childList mutations.
  await control.evaluate(()=>{
-  window.detailBefore=document.querySelector(".wsv-glass-popover").firstElementChild;
-  window.detailMutations=0;new MutationObserver(ms=>{detailMutations+=ms.filter(m=>m.type==="childList").length}).observe(document.querySelector(".wsv-glass-popover"),{childList:true});
+  window.detailBefore=document.querySelector(".wsv-tile .wsv-tile-detail").firstElementChild;
+  window.detailMutations=0;new MutationObserver(ms=>{detailMutations+=ms.filter(m=>m.type==="childList").length}).observe(document.querySelector(".wsv-tile .wsv-tile-detail"),{childList:true});
  });
  await page.evaluate(()=>switchTheme("light"));await pause(800);
- assert.equal(await control.evaluate(()=>detailBefore===document.querySelector(".wsv-glass-popover").firstElementChild),true);
- assert.equal(await control.evaluate(()=>detailMutations),0,"unchanged detail subtree");
+ assert.equal(await control.evaluate(()=>detailBefore===document.querySelector(".wsv-tile .wsv-tile-detail").firstElementChild),true);
+ assert.equal(await control.evaluate(()=>detailMutations),0,"unchanged flowchart Tier 3 subtree");
  await page.evaluate(()=>document.querySelector("iframe").contentWindow.postMessage({docKey:frameKey,wbDoc:"pause",paused:true},"*"));await pause(80);
  assert.equal(await shell.locator(".wsv-edge-active").first().evaluate(e=>getComputedStyle(e).animationPlayState),"paused");
  await page.evaluate(()=>document.querySelector("iframe").contentWindow.postMessage({docKey:frameKey,wbDoc:"pause",paused:false},"*"));
@@ -143,7 +345,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const beforeFit=await shell.locator(".wsv-cam-world").getAttribute("style");await shell.press("ArrowRight");await pause(400);
  assert.equal(await shell.locator(".wsv-cam-world").getAttribute("style"),beforeFit,"Fit holds overview");
  await shell.press("f");await pause(400);await shell.press("Escape");await pause(300);
- assert.equal(await shell.getAttribute("data-detail-open"),"false");
+ assert.equal(await shell.locator('.wsv-tile[data-ws-active="true"]').count(),0,"Escape clears active flowchart card");
+ assert.equal(await shell.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0);
  await shell.locator('[data-cam="zoom"]').click();await control.locator(".wsv-zoom-overlay").waitFor({state:"visible"});
  await control.locator(".wsv-zoom-overlay").press("Escape");assert.equal(await control.locator(".wsv-zoom-overlay").isVisible(),false);
  // Static SVGs still reach the parent viewer while interactive ones do not.
@@ -197,10 +400,6 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  async function katexReset(){await page.request.get(base+'/__katex-reset');}
  async function katexHits(){return Number(await (await page.request.get(base+'/__katex-hits')).text());}
  async function mathReady(frame,selector='.ws-math math') {await frame.locator(selector).first().waitFor({state:'attached'});}
- async function depth(frame,mode,count){
-  await frame.locator('.wsv-depth-btn[data-depth="'+mode+'"]').click();
-  await frame.waitForFunction(({mode,count})=>document.querySelector('.wsv-art-root').dataset.depth===mode&&document.querySelector('.wsv-depth-count').textContent.startsWith(count+'/'),{mode,count});
- }
  async function articleSnap(frame,name){
   if(!shots)return;
   // Expand only the test host for a complete article capture; content/CSS stay production.
@@ -250,19 +449,18 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  // The button has exactly a tonal dot and a label; all metadata stays in the card.
  const chip=article.locator('.wsv-term-chip').first();
  assert.deepEqual(await chip.evaluate(n=>({tags:[...n.children].map(x=>x.tagName),text:n.textContent})),{tags:['I','SPAN'],text:'라모르 복사'});
- assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'standard');
- assert.match(await article.locator('.wsv-depth-count').textContent(),/^0\/4/);
- await depth(article,'deep',4);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),4);
- await depth(article,'standard',1);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),1);
- await depth(article,'intuition',0);await depth(article,'standard',1);
- await article.locator('.wsv-deep-trigger').first().click();
- assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'intuition');
+ assert.equal(await article.locator(['.wsv','depth','sticky'].join('-')).count(),0);
  for(let i=0;i<4;i++){
-  await article.locator('.wsv-deep-trigger').nth(i).click();
-  assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),i===3?'deep':'standard');
-  assert.match(await article.locator('.wsv-depth-count').textContent(),new RegExp('^'+(i+1)+'/4'));
+  const trigger=article.locator('.wsv-deep-trigger').nth(i);
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),i+1);
  }
- await depth(article,'intuition',0);
+ for(const trigger of await article.locator('.wsv-deep-trigger').all()) {
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ }
+ assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),0);
  await chip.hover();await article.locator('.wsv-term-popover:not([hidden])').waitFor();
  assert.equal(await chip.getAttribute('data-pinned'),'false');
  await article.locator('.wsv-term-popover').hover();await pause(250);
@@ -275,7 +473,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const pop=await article.locator('.wsv-term-popover').boundingBox();assert(pop.x>=0&&pop.x+pop.width<=880);
  await chip.press('Escape');assert.equal(await chip.getAttribute('data-open'),'false');
  await chip.click();await article.locator('.wsv-art-h1').click();assert.equal(await chip.getAttribute('data-open'),'false');
- console.log('ARTICLE primitives, Markdown, tones, depth bidirectional sync, hover bridge, pin/Escape/outside and MathML passed');
+ console.log('ARTICLE primitives, Markdown, tones, independent deep toggles, hover bridge, pin/Escape/outside and MathML passed');
  // Unknown tags keep their children; editorial and diagram beats remain distinct.
  let extras=await open('article-extras',880);await ready(extras);await mathReady(extras);
  assert.equal(await extras.locator('.wsv-beat-section:not(.wsv-step)').count(),1);
@@ -362,29 +560,35 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
    await term.click();assert.equal(await article.locator('.wsv-term-inline-card').count(),0);
   }
  }
- article=await open('orbital',880);await ready(article);
- await page.evaluate(()=>scrollHostTo(420));
- await article.waitForFunction(()=>document.querySelector('.wsv-depth-sticky').dataset.stuck==='true');
- async function hostSticky(){
-  const frameBox=await page.locator('#frame').boundingBox();
-  const g=await article.evaluate(()=>{const r=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return{top:r.top,bottom:a.bottom,height:r.height,transform:document.querySelector('.wsv-depth-sticky').style.transform}});
-  assert(Math.abs(frameBox.y+g.top)<3,'height-sized host sticky '+JSON.stringify({frameBox,g}));
-  assert(g.top+g.height<=g.bottom+1,'article bottom clamp');
+ // Both legacy attribute values compile to the same DOM and retain lazy math.
+ const disclosureDOM=[];
+ for(const lock of ['true','false']) {
+  await katexReset();
+  const doc=await open('depth-lock-'+lock,880);await ready(doc,0);
+  assert.equal(await doc.locator(['.wsv','depth','sticky'].join('-')).count(),0);
+  assert.equal(await doc.locator('[data-depth]').count(),0);
+  await mathReady(doc,'.wsv-deep-body math');
+  // Document initialization hydrates even hidden math. Restore an unhydrated
+  // placeholder to exercise the disclosure's lazy retry with real KaTeX.
+  await doc.locator('.wsv-deep-body .ws-math').evaluate(n=>{
+   n.textContent=n.getAttribute('data-ws-tex');n.removeAttribute('data-math-rendered');
+  });
+  disclosureDOM.push(await doc.locator('.wsv-art-root').evaluate(n=>n.outerHTML));
+  const initialHits=await katexHits();
+  assert.equal(await doc.locator('.wsv-deep-body math').count(),0);
+  const trigger=doc.locator('.wsv-deep-trigger');
+  await trigger.click();await mathReady(doc,'.wsv-deep-body math');
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  assert.equal(await doc.locator('.wsv-deep-rail').getAttribute('data-open'),'true');
+  assert.equal(await katexHits(),initialHits,'opening uses the loaded math bundle');
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+  assert.equal(await doc.locator('.wsv-deep-rail').getAttribute('data-open'),'false');
+  await trigger.click();await mathReady(doc,'.wsv-deep-body math');
+  assert.equal(await katexHits(),initialHits,'reopening reuses hydrated math');
  }
- await hostSticky();await page.evaluate(()=>scrollHostTo(680));
- await article.waitForFunction(()=>Math.abs(document.querySelector('.wsv-depth-sticky').getBoundingClientRect().top-680)<3);
- await hostSticky();
- if(shots)await page.screenshot({path:path.join(shots,'live-orbital-dark-880-sticky.png')});
- const end=await article.locator('.wsv-art-root').evaluate(n=>n.getBoundingClientRect().bottom);
- await page.evaluate(y=>scrollHostTo(y-30),end);
- await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return Math.abs(b.bottom-a.bottom)<3});
- article=await open('orbital',880,'dark','&max=1');await ready(article);
- await article.waitForFunction(()=>document.documentElement.hasAttribute('data-wb-max'));
- assert.equal(await page.locator('#frame').evaluate(n=>n.clientHeight),560);
- await article.locator('.doc-body').evaluate(n=>{n.scrollTop=420});
- await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky'),s=document.querySelector('.doc-body');return s.scrollTop>=400&&Math.abs(b.getBoundingClientRect().top-s.getBoundingClientRect().top)<3});
- assert.equal(await article.locator('.wsv-depth-sticky').evaluate(n=>n.style.transform),'');
- console.log('STICKY height-sized host relay, article clamp and maximized native scrolling passed');
+ assert.equal(disclosureDOM[0],disclosureDOM[1],'depth-lock values are DOM no-ops');
+ console.log('ARTICLE depth-lock no-op DOM and lazy disclosure MathML passed');
  async function referenceSnap(name){
   const stage=page.locator('#stage-frame');
   const height=await stage.evaluate(n=>Math.ceil(n.getBoundingClientRect().height)+500);

@@ -81,7 +81,7 @@ function bootstrap() {
     var boardBoxes = function () { return []; }, mountFramesPaced = function () {};
     var boardRestoreReload = anchorInit, applySent = function () {}, startDraftRecovery = function () {};
     var tlCount = function () {}, apScan = function () {}, syncBadge = function () {}, fmtTimes = function () {};
-    var mermaid = function () {}, math = function () {}, scheduleFrameViewports = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
+    var mermaid = function () {}, math = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
     ${shipped(WSD, 'dashboard-lifecycle.js', 'bootSession')}
     var history = doc.createElement('div');
     history.className = 'wb-history';

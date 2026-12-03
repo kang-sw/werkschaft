@@ -125,6 +125,7 @@ func TestPiRPCInspectTierIsExplicitOnlyAndBucketDefaultScopes(t *testing.T) {
 		ItemWorkflowWhiteboardEnabled + ".pi-rpc",
 		ItemWorkflowTrackerEnabled + ".pi-rpc",
 		ItemExecNativeToolRemoval + ".pi-rpc",
+		ItemMCPCodeMode + ".pi-rpc",
 		ItemAgentQuotaContinuation + ".pi-rpc",
 		ItemWorkflowProfile + ".pi-rpc",
 	} {

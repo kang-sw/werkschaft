@@ -38,6 +38,9 @@ const (
 	// processes. Values: ws or wsflow (builtin default). Global-only.
 	HostedPluginPackageKey = "hosted.plugin_package"
 
+	// ItemHostedLeadIdleTimeoutSeconds controls lead auto-parking; 0 disables it.
+	ItemHostedLeadIdleTimeoutSeconds = "hosted.lead_idle_timeout_seconds"
+
 	// ItemWorkflowPreferSubagent is the global preference for default
 	// delegation of eligible general work through lead-delegate. Builtin default: off.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
@@ -285,6 +288,9 @@ const (
 	// reads it at its start.
 	ItemExecNativeToolRemoval = "exec.native_tool_removal"
 
+	// ItemMCPCodeMode selects compact tool discovery at connection start.
+	ItemMCPCodeMode = "mcp.code_mode"
+
 	// ItemAgentQuotaContinuation controls whether a hosted lead session
 	// automatically schedules a continuation turn after hitting a usage limit:
 	// off (builtin default) keeps continuation manual per session, auto
@@ -301,6 +307,7 @@ const (
 
 func init() {
 	RegisterGlobalOnly(HostedPluginPackageKey)
+	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)
 	RegisterGlobalOnly(ItemWorkflowPreferSubagent)
 	// workflow.whiteboard_enabled is a cross-project viewing habit, so a write
 	// naming no scope lands in global; it still resolves through every scope.
@@ -315,6 +322,11 @@ func init() {
 	RegisterDefaultScope(ItemWorkflowTrackerEnabled, ScopeGlobal)
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
 		RegisterDefaultScope(ItemWorkflowTrackerEnabled+"."+bucket, ScopeGlobal)
+	}
+	// Code mode defaults to global on the bare key and every harness bucket.
+	RegisterDefaultScope(ItemMCPCodeMode, ScopeGlobal)
+	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
+		RegisterDefaultScope(ItemMCPCodeMode+"."+bucket, ScopeGlobal)
 	}
 	// exec.native_tool_removal is a machine-wide rollout switch, global on
 	// the bare key and every bucket key.

@@ -139,6 +139,13 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
+	// outside replay. They must be non-blocking and never re-enter c.do.
+	OnLeadBusy        func(replyID string)
+	OnLeadTurnSettled func(replyID string, snap LeadTurnSnapshot)
+	OnLeadIdle        func(replyID string, snap LeadIdleSnapshot)
+	OnLeadClosed      func(replyID string)
+
 	// RemoteMail observes only trusted mail submitted to the active model turn.
 	RemoteMail RemoteMailHooks
 
@@ -195,6 +202,9 @@ type Options struct {
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
 	WorkerNotes func(root string) (string, error)
+	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
+	// Nil or an empty result appends nothing; errors degrade without failing spawn.
+	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)

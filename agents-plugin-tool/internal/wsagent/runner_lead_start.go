@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -35,9 +36,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.installedWhiteboardGuidance = false
 	guidance := false
+	catalogHash := ""
 	launchManual := func() string {
 		manual := c.leadManual(rec)
 		guidance = permanentWhiteboardGuidance(manual)
+		catalogHash = wscompact.ExtractToolCatalogHash(manual)
 		return manual
 	}
 	life := c.r.lifecycle(rec.Backend)
@@ -380,13 +383,17 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
 	})
 	c.installedWhiteboardGuidance = !attach && guidance
+	c.installedCatalogHash = ""
+	if !attach {
+		c.installedCatalogHash = catalogHash
+	}
 	c.events = proc.Events()
 	if durable {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
 		// See startWorker: the daemon's filtered environment is the hosted loop's.
 		spec.MCPSession.Started(durableEnv(environ()), 0)
 	}
-	c.idleAfter = def.IdleTimeout()
+	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if attach {
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil

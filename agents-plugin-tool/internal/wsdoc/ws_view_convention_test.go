@@ -19,13 +19,24 @@ func TestReadConventionWsView(t *testing.T) {
 			"v:card", "v:callout", "v:badge", "v:kv", "v:trigger",
 			"v:when", "v:popover", "v:drawer", "ws:wref",
 			"danger", "accent", "ok", "warn",
-			"depth-lock", "formula", "HTML fragments", "blank line",
+			"formula", "HTML fragments", "blank line",
 			"stateDiagram-v2", "classDiagram", "erDiagram", "sequenceDiagram", "gantt",
 			"not-empty", "ws-set", "ws-toggle", "100%", "Fit",
+			"embedded 3-tier cards", "recessed detail body rendered inline",
+			"auto-sized for Dagre", "click focus/selection", "no detail popover or side-sheet",
+			"click-triggered detail popovers/side-sheets", "full 3-tier content directly",
+			"side sheets on wide panes", "beat rails",
+			"flowchart TD", "360–720px", "440–720px", `height="auto"`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", name, want)
 			}
+		}
+		if strings.Contains(body, `height="430"`) || strings.Contains(body, "    flowchart LR") {
+			t.Errorf("%s still uses fixed-height horizontal default example", name)
+		}
+		if strings.Contains(body, "depth-lock") {
+			t.Errorf("%s still documents retired depth-lock", name)
 		}
 	}
 	_, err := ReadConvention("unknown")

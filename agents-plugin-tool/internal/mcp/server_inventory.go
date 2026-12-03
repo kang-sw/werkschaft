@@ -35,7 +35,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -60,11 +60,11 @@ func companionBodyBaseAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", "runtime.read",
+	case "doc", "do", "call", "workflow_manual", "workflow_state", "runtime.read",
 		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.followups",
 		"tickets.query", "tickets.verify",
 		"agenda.list", "todo.list", "todo.read",
-		"api.list", "project.tree", "rationale.query", "review.marker",
+		"api.list", "project_tree", "rationale.query", "review.marker",
 		"config.get", "config.list", "config.resolve_agent",
 		"infra.read", "convention.read", "playbook.read",
 		dashboardIntakeTool, dashboardInboxDrainTool:
@@ -86,7 +86,7 @@ func companionBodyPhonePostureAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
+	case "doc", "do", "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
 	default:
 		return false
@@ -119,7 +119,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleWork:
-		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || sessionHireTool(name) || userCommandTool(name) {
+		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) {
 			return fmt.Sprintf("tool not available in companion-work %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -156,10 +156,10 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		return strings.EqualFold(strings.TrimSpace(layer), "session")
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
+	case "doc", "do", "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
 		"config.get", "config.list", "config.resolve_agent",
 		"route.resolve_implement", "playbook.read", "playbook.render",
-		"infra.read", "convention.read", "api.list", "project.tree",
+		"infra.read", "convention.read", "api.list", "project_tree",
 		"rationale.query", "review.marker", "review.stamp",
 		"path.generate", "path.write", "note.query", "compact", "session.children",
 		convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convBoardTool, convWorkspaceTool,
@@ -345,6 +345,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
+			continue
+		}
 		if permanentlyHiddenTool(name) && !s.cutoverListedForRole(name, markerEntry) {
 			continue
 		}
@@ -445,6 +448,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if name == sessionCallUserTool && !entry.isTopLevelLead() {
+		return nil, "session.call_user requires a top-level lead session key"
+	}
 	if refusal := s.companionMarkerAllowsTool(entry, name); refusal != "" {
 		return nil, refusal
 	}

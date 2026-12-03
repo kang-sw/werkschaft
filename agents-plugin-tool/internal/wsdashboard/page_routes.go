@@ -74,6 +74,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "user-commands" || strings.HasPrefix(sub, "user-commands/") {
 		d.handleUserCommands(w, r, replyID, strings.TrimPrefix(sub, "user-commands"))
 		return
+	} else if sub == "alarms" || strings.HasPrefix(sub, "alarms/") {
+		d.handleUserAlarms(w, r, replyID, strings.TrimPrefix(sub, "alarms"))
+		return
 	} else if sub == "notes" {
 		d.handleNotes(w, r, replyID)
 		return
@@ -249,6 +252,18 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "remote-chat-") {
 		if name, data := remoteChatAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "user-alert-") {
+		if name, data := userAlertAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "alarm-command-") {
+		if name, data := alarmCommandAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

@@ -7,7 +7,7 @@ Views also render directly in finished chat and Companion Messenger replies: ser
 | Family | Tags and useful attributes |
 |---|---|
 | Diagram | `v:mermaid height/title/active`; nested `v:node for/title/summary/tone/badge/w/h`, `v:scene label/focus`, `v:beat title/focus/tone/badge` |
-| Article | `v:article title/subtitle/eyebrow/depth-lock`, `v:lead`, `v:beat num/title/id` (outside `v:mermaid`), `v:steps`, `v:step num/title/tone`, `v:compare cols="1:1"`, `v:em tone`, `v:term label/tone/title/tag/formula`, `v:deep summary/badge/tone/open` |
+| Article | `v:article title/subtitle/eyebrow`, `v:lead`, `v:beat num/title/id` (outside `v:mermaid`), `v:steps`, `v:step num/title/tone`, `v:compare cols="1:1"`, `v:em tone`, `v:term label/tone/title/tag/formula`, `v:deep summary/badge/tone/open` |
 | Layout | `v:split cols="1:2"`, `v:grid cols="2"`, `v:stack`, `v:row align` |
 | Tabs | `v:tabs state="tab"`; `v:tab value/label` with body |
 | Content | `v:card title/subtitle/badge/badge-tone/tone`, `v:callout title/tone`, `v:figure title/caption/tone`, `v:metric label/value/unit/delta/tone`, `v:badge tone/dot`, `v:kv k/v/mono/tone` |
@@ -21,7 +21,7 @@ Composition:
 - Use `<v:grid>` + `<v:metric>` for headline stats, Markdown tables or `<v:card>` bullets for comparisons/explanations, and `<v:deep>` for detail.
 - Keep `<v:em>` to 1–3 punch words: it is a filled inline chip, so avoid multi-line clauses and inline `<code>`.
 
-Tones: `default`, `blue`, `amber`, `green`, `purple`, `red`, `muted` (unknown → `default`). `v:em` also accepts tone aliases `danger`→`red`, `accent`→`blue`, `ok`→`green`, `warn`→`amber`. Card `badge-tone` defaults to its card tone; callouts and `v:step` default to `blue`; `v:metric` defaults to `muted` (`delta` is literal text colored by `tone`). `dot` (badge), `mono` (kv), and `open` (deep) are presence flags: omit to disable, even `="false"` enables them. `v:article` enables its sticky depth-lock bar automatically when at least one `v:deep` exists; pass `depth-lock="false"` to hide it. `v:step` auto-numbers (`01`, `02`, ...) when `num` is omitted. `v:term` renders only `label` inline; `tag`, `formula`, and body stay inside the hover/pin popover (or inline card on narrow panes). Row `align` accepts `between` or `end`; omitted uses start alignment. Mermaid `title` labels the diagram region; `active` is the initially selected node ID (without beats).
+Tones: `default`, `blue`, `amber`, `green`, `purple`, `red`, `muted` (unknown → `default`). `v:em` also accepts tone aliases `danger`→`red`, `accent`→`blue`, `ok`→`green`, `warn`→`amber`. Card `badge-tone` defaults to its card tone; callouts and `v:step` default to `blue`; `v:metric` defaults to `muted` (`delta` is literal text colored by `tone`). `dot` (badge), `mono` (kv), and `open` (deep) are presence flags: omit to disable, even `="false"` enables them. `v:step` auto-numbers (`01`, `02`, ...) when `num` is omitted. `v:term` renders only `label` inline; `tag`, `formula`, and body stay inside the hover/pin popover (or inline card on narrow panes). Row `align` accepts `between` or `end`; omitted uses start alignment. Mermaid `title` labels the diagram region; `active` is the initially selected node ID (without beats).
 
 Body formatting and math are scoped by `<v:article>`:
 - Outside `<v:article>`, write bodies as HTML fragments; Markdown syntax and `$...$`/`$$...$$` stay literal text (only `<v:term formula="...">` renders TeX in its popover).
@@ -32,8 +32,8 @@ Body formatting and math are scoped by `<v:article>`:
 
 ```xml
 <ws:view state="tab=overview">
-  <v:mermaid height="430">
-    flowchart LR
+  <v:mermaid>
+    flowchart TD
       A[API] --> B[Store]
     <v:node for="A" title="API" summary="Request boundary">
       <p>Inspect the request.</p>
@@ -60,8 +60,10 @@ Body formatting and math are scoped by `<v:article>`:
 </ws:view>
 ```
 
-Declare Mermaid IDs before referencing them. Flowchart/graph nodes become tiles; stateDiagram-v2, classDiagram, erDiagram, sequenceDiagram, and gantt retain native SVG targets with highlighting, panning, and details. Other types (timeline, gitGraph, pie, mindmap) provide full-diagram overview with beat narratives. Scene/beat `focus` accepts comma-separated IDs. Inside `<v:mermaid>`, `<v:beat focus="...">` stays a diagram scrollytelling beat; outside `<v:mermaid>`, `<v:beat num="..." title="...">` is an editorial section.
+Prefer vertical `flowchart TD` by default so diagrams stay readable at `100%` zoom in narrow and medium panes; reserve `LR` for compact 2–3 node horizontal flows. Omit `height` (or use `height="auto"`) for automatic natural sizing clamped to `360–720px` (`440–720px` with `<v:beat>`). Set a positive numeric pixel height, such as `height="480"` or `height="480px"`, for an explicit override.
+
+Declare Mermaid IDs before referencing them. Flowchart/graph `<v:node>` elements render as embedded 3-tier cards: title/badge, summary, and a recessed detail body rendered inline inside the card; cards are auto-sized for Dagre, so omit `w`/`h` unless overriding the default width or minimum height floor. Cards support click focus/selection and have no detail popover or side-sheet. `stateDiagram-v2`, `classDiagram`, `erDiagram`, `sequenceDiagram`, and `gantt` retain native SVG targets with highlighting, panning, and click-triggered detail popovers/side-sheets. Other types (timeline, gitGraph, pie, mindmap) provide full-diagram overview with beat narratives. Scene/beat `focus` accepts comma-separated IDs. Inside `<v:mermaid>`, `<v:beat focus="...">` stays a diagram scrollytelling beat; outside `<v:mermaid>`, `<v:beat num="..." title="...">` is an editorial section.
 
 Root `state="key=value;other=value"` initializes string state. On triggers, cards, and badges, `ws-set="key=value"` assigns state; `ws-toggle="key=value"` toggles that value to/from empty. `active-when="expr"` controls active styling. Pure expressions support keys, `!`, `==`, `!=`, `in` (comma-separated values), `empty`, `not-empty` (`!empty` alias), `&&`, and `||`; use no JavaScript.
 
-Keep narrow-pane titles/summaries short and detail on demand; wide panes unfold side sheets/beat rails. Start at readable 100%; use Fit for overview and focused arrow keys to step.
+Flowchart cards render their full 3-tier content directly at readable `100%`; use `Fit` for overview. Non-flowchart native SVG targets show details on demand (popovers on narrow panes, side sheets on wide panes), and `<v:beat>` diagrams unfold beat rails. Use focused arrow keys to step.

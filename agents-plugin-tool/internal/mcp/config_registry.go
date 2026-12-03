@@ -274,7 +274,18 @@ const tierRoutingDynamicHelp = "Enable opt-in dynamic tier selection on agent.sp
 // configRegistry holds the static per-key entries. The dynamic prompt.*
 // family is not represented here — it is generated per discovered override
 // point by promptKnobEntry at catalog-build time (see buildTuningCatalog).
+var leadIdleTimeoutKey = declaredConfigKey{
+	Key:          wsconfig.ItemHostedLeadIdleTimeoutSeconds,
+	Type:         declaredTypeInteger,
+	Minimum:      int64Ptr(0),
+	Description:  "Seconds of true idle before a hosted lead automatically parks. Default 900 (15 minutes); 0 disables automatic parking. Active children and hosted exec jobs keep the lead awake. Explicit profile timeouts take precedence. Applied when resolving the lead profile.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "900",
+	DefaultValue: int64(900),
+}
+
 var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
+	leadIdleTimeoutKey.entry(),
 	{
 		Key:        wsconfig.HostedPluginPackageKey,
 		WriterTool: "config.tune",
@@ -380,6 +391,32 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		NoAgentVisible:    true,
 		// A lead-only knob at every scope: it shapes the lead's own
 		// recording habit, so a write needs a lead session_key.
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+	},
+	{
+		Key:        wsconfig.ItemMCPCodeMode,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{
+			{
+				Name:        "harness",
+				Description: "Harness bucket the value applies to. When omitted, defaults to the current session's detected harness. Use * explicitly for every harness (all).",
+				Enum:        promptHarnessEnum,
+			},
+			{
+				Name:        "scope",
+				Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+				Enum:        wsconfig.ScopeSchemaEnum(),
+			},
+		},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "on lists compact orchestration and active execution tools at the next connection start; off keeps ordinary tool discovery. Omit when reset is true.",
+			Enum:        onOffEnum,
+		}},
+		HarnessApplicable:     true,
+		NoAgentVisible:        true,
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
 	},

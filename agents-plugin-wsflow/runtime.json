@@ -9,12 +9,15 @@
     "match": "exact"
   },
   "tools": {
+    "doc": ">=0.55.0-dev <0.56.0",
+    "do": ">=0.55.0-dev <0.56.0",
     "compact": ">=0.55.0-dev <0.56.0",
     "runtime.read": ">=0.55.0-dev <0.56.0",
     "runtime.debug_events": ">=0.55.0-dev <0.56.0",
     "ferrule": ">=0.55.0-dev <0.56.0",
     "session.children": ">=0.55.0-dev <0.56.0",
     "session.request_hire": ">=0.55.0-dev <0.56.0",
+    "session.call_user": ">=0.55.0-dev <0.56.0",
     "session.roster": ">=0.55.0-dev <0.56.0",
     "session.register_user_command": ">=0.55.0-dev <0.56.0",
     "session.unregister_user_command": ">=0.55.0-dev <0.56.0",

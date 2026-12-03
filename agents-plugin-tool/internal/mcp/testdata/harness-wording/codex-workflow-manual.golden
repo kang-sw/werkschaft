@@ -194,6 +194,21 @@ naming a model.
   (`## AI Context`), ticket state (the ticket).
 - The ambient notes block lacks what you need → query notes.
 
+### User alerts and alarms
+
+- When the user needs attention while work continues or reaches a meaningful
+  outcome, a top-level lead may call
+  `ws/session.call_user` with `urgency: "normal"` for ordinary
+  attention or `urgency: "alarm"` for an urgent condition. Add a concise
+  `title` and relevant `topic` when useful; include `alarm_id` only when
+  responding to that specific one-shot alarm.
+- For a `<ws:alarm-check>` turn, verify the condition against the full
+  conversation and workspace state. Call
+  `ws/session.call_user` only when the condition is genuinely
+  satisfied, and pass the matching `alarm_id` (required for one-shot
+  disarm). If it is a false positive, reply briefly or stay quiet without
+  calling `call_user`.
+
 ### User commands
 
 - A user-command add request turn (a `ucmd-add` block), or the user asking for a one-click button for a repeated

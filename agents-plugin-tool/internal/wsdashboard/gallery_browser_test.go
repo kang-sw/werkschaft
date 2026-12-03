@@ -206,3 +206,24 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 		t.Fatalf("Chromium gallery quick-launch: %v", err)
 	}
 }
+
+// The inline explorer contract has its own browser script so it can run without
+// the gallery's wheel/touch timing scenarios, using the same disposable daemon.
+func TestGalleryInlinePreviewBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium inline preview acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := startGalleryFixture(t)
+	addLivePeer(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/gallery-inline-preview.browser.cjs", f.base).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium inline explorer preview: %v", err)
+	}
+}

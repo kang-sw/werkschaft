@@ -163,6 +163,7 @@
     if (typeof compact !== "undefined" && compact) {
       if (u.origin === location.origin && u.pathname === location.pathname && u.search === location.search && u.hash) {
         if (/^#entry=/.test(u.hash) && typeof entryJumpFromHash === "function") entryJumpFromHash(u.hash);
+        else if (/^#ws-topic=/.test(u.hash) && typeof topicJumpFromHash === "function") topicJumpFromHash(u.hash);
         else location.hash = u.hash;
         return;
       }
@@ -176,6 +177,10 @@
     }
     if (u.origin === location.origin && u.pathname === location.pathname && u.hash === location.hash && /^#entry=/.test(u.hash) && typeof entryJumpFromHash === "function") {
       entryJumpFromHash(u.hash);
+      return;
+    }
+    if (u.origin === location.origin && u.pathname === location.pathname && u.hash === location.hash && /^#ws-topic=/.test(u.hash) && typeof topicJumpFromHash === "function") {
+      topicJumpFromHash(u.hash);
       return;
     }
     location.href = u.href;
@@ -530,6 +535,8 @@
         } else ent.lateHash = f.hash;
       } else if (/^#entry=/.test(f.hash) && (ent.loaded || ent.ready)) {
         try { if (ent.el.contentWindow.wsEntryJumpFromHash) ent.el.contentWindow.wsEntryJumpFromHash(f.hash); } catch (x) { /* unloading */ }
+      } else if (/^#ws-topic=/.test(f.hash) && (ent.loaded || ent.ready)) {
+        try { if (ent.el.contentWindow.wsTopicJumpFromHash) ent.el.contentWindow.wsTopicJumpFromHash(f.hash); } catch (x) { /* unloading */ }
       }
       ent.f = f;
       // A pending destination whose ready/load already fired never gets another
@@ -598,6 +605,8 @@
       else if (/^#entry=/.test(f.hash)) {
         // Back/Forward and session returns (no push) only restore; a pushed open is a request.
         try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash, push ? undefined : { replay: true }); } catch (e) {}
+      } else if (/^#ws-topic=/.test(f.hash)) {
+        try { if (cached.el.contentWindow.wsTopicJumpFromHash) cached.el.contentWindow.wsTopicJumpFromHash(f.hash); } catch (e) {}
       }
       cached.f = f;
       shWant = cached;

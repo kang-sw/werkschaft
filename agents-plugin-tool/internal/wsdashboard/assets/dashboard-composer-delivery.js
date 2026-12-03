@@ -123,6 +123,19 @@
         (sleepInline && sleepInline.name === "sleep" && !sendText().slice(sleepInline.end).trim())) {
       composerSleepInvoke(); return;
     }
+    if (typeof composerAlarmInvoke === "function") {
+      if (cmdSel && cmdSel.name === "alarm") {
+        var alarmCmdArgs = typeof cmdSel.args === "string" && cmdSel.args ? cmdSel.args + (ctext.value ? " " + ctext.value : "") : ctext.value;
+        composerAlarmInvoke(alarmCmdArgs); return;
+      }
+      if (sleepInline && sleepInline.name === "alarm") {
+        composerAlarmInvoke(sendText().slice(sleepInline.end)); return;
+      }
+      if (!cmdSel) {
+        var alarmMatch = /^\s*\/alarm(?:\s([\s\S]*))?$/i.exec(ctext.value);
+        if (alarmMatch) { composerAlarmInvoke(alarmMatch[1] || ""); return; }
+      }
+    }
     // A first-character `!` is a command for the daemon's composer-exec
     // route, taken before any trimming or message assembly.
     if (cexecSend()) return;

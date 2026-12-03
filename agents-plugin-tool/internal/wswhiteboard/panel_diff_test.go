@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"reflect"
 	"regexp"
@@ -227,4 +228,69 @@ func TestPanelDiffEmptyAndFramedRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAll(t, string(regions.Board), `data-sandbox="`+frameSandbox+`"`, `&lt;!--wbpdg-data:`, `class="pdg-chip"`)
+}
+
+func panelDiffViewPairs() [][2]string {
+	view := "<ws:view><v:card title=\"Stable card\"><p>Current content with enough height.</p><ul><li>First item</li><li>Second item</li></ul></v:card></ws:view>"
+	return [][2]string{
+		{strings.Replace(view, "Current", "Previous", 1), view},
+		{"", view},
+		{view, ""},
+		{"Intro\n\nRemoved paragraph\n\n" + view, "Intro\n\n" + view},
+	}
+}
+
+func panelDiffViewFixture() View {
+	st := &State{Topics: []TopicDoc{{Name: "views"}}}
+	for i, pair := range panelDiffViewPairs() {
+		for _, body := range pair {
+			entries := &st.Topics[0].Entries
+			*entries = append(*entries, Entry{ID: fmt.Sprintf("e%d", len(*entries)+1), Kind: EntryPanel, PanelID: fmt.Sprintf("p%d", i+1), Recap: "View change", Text: body})
+		}
+	}
+	return BuildView(st, ViewInput{Layout: LayoutFull})
+}
+
+func TestPanelDiffWSView(t *testing.T) {
+	for i, pair := range panelDiffViewPairs() {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			diff := diffPanel(pair[0], pair[1])
+			want := [][3]int{{0, 1, 0}, {1, 0, 0}, {0, 0, 1}, {0, 0, 1}}[i]
+			if diff == nil || [3]int{diff.Added, diff.Modified, diff.Removed} != want {
+				t.Fatalf("diff: %+v", diff)
+			}
+			p := &pageData{}
+			out := string(p.renderPanel(EntryView{Entry: Entry{ID: "test", Text: pair[1]}, Diff: diff}))
+			match := panelDiffPayload.FindStringSubmatch(out)
+			var data panelDiffData
+			if len(match) != 2 {
+				t.Fatal(out)
+			}
+			if err := json.Unmarshal([]byte(match[1]), &data); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				payload := wsViewDiffFromOutput(t, out)
+				if len(data.Changes) != 0 || len(payload.Items) != 1 || payload.Items[0].Locator != "v:card[0]" || payload.Items[0].WordDiff || strings.Contains(out, "<!--wbpdg:") {
+					t.Fatalf("decomposed view: %+v / %+v", data, payload)
+				}
+			} else if len(data.Changes) != 1 || len(data.Changes[0].Words) != 0 {
+				t.Fatalf("whole-view words: %+v", data)
+			}
+			if i == 2 {
+				old := data.Changes[0].Old
+				if !strings.Contains(old, "<pre>") || !strings.Contains(old, "&lt;ws:view&gt;") || strings.Contains(old, "<script") || strings.Contains(old, "<ws:view>") {
+					t.Fatal(old)
+				}
+			} else {
+				if i != 0 && !strings.Contains(out, "<!--wbpdg:0-->") {
+					t.Fatal(out)
+				}
+				capture := regexp.MustCompile(`(?s)<script type="text/ws-view"[^>]*>(.*?)</script>`).FindStringSubmatch(out)
+				if len(capture) != 2 || strings.Contains(capture[1], "wbpdg:") {
+					t.Fatal(out)
+				}
+			}
+		})
+	}
 }

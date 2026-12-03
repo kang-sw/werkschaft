@@ -161,6 +161,7 @@ func TestHostedDirectToolDiscovery(t *testing.T) {
 				want[s.connectionDescriptor().aliases.advertised(name)] = true
 			}
 			want["call"] = true
+			want["doc"] = true
 			for _, name := range []string{"runtime.read", "runtime_read"} {
 				if result := callToolOnce(t, s, 1, name, map[string]any{}); toolIsError(t, result) {
 					t.Fatalf("%s: %s", name, result)
@@ -206,7 +207,7 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 			t.Errorf("%s: missing alwaysLoad metadata: %v", name, tool["_meta"])
 		}
 	}
-	want := map[string]bool{"call": true}
+	want := map[string]bool{"doc": true, "call": true}
 	aliases := s.connectionDescriptor().aliases
 	for _, name := range regs[wsagent.BackendAgy].DirectTools {
 		want[aliases.advertised(name)] = true

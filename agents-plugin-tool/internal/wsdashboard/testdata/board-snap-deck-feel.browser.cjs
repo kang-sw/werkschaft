@@ -113,7 +113,6 @@ function buildScripts() {
       function boardKeep() { return null; }
       function postTheme() {}
       function convoFrameHeights() {}
-      function scheduleFrameViewports() {}
       ${anchorJs}
       ${dialJs}
       window.__anchorInit = anchorInit;

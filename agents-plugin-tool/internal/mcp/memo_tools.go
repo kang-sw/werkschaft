@@ -34,62 +34,6 @@ func isCompanionMemoTool(name string) bool {
 	}
 }
 
-func memoTools() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        memoListTool,
-			"description": "List all machine-global Dashboard Memos shared across every workspace and shown in Dashboard Memo.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-			},
-		},
-		{
-			"name":        memoAddTool,
-			"description": "Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"text":        stringProperty("Memo text to add (1 to 8000 UTF-8 bytes after trimming)."),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-				"required": []string{"text"},
-			},
-		},
-		{
-			"name":        memoEditTool,
-			"description": "Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"id":          stringProperty("ID of the memo to update."),
-					"text":        stringProperty("Replacement memo text (1 to 8000 UTF-8 bytes after trimming)."),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-				"required": []string{"id", "text"},
-			},
-		},
-		{
-			"name":        memoDeleteTool,
-			"description": "Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"id":          stringProperty("ID of the memo to delete."),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-				"required": []string{"id"},
-			},
-		},
-	}
-}
-
 func (s *Server) companionMemoHost() CompanionMemoHost {
 	if host, ok := s.companion.(CompanionMemoHost); ok {
 		return host

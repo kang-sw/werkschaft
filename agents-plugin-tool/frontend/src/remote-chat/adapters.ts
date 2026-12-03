@@ -482,7 +482,7 @@ export class LocalRemoteAPI {
     return requestJSON<T>(this.fetcher, new URL("/api/remote/" + path, this.baseURL), {
       method, credentials: "same-origin", cache: "no-store", signal,
       ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-    });
+    }, true);
   }
   listSessions(signal?: AbortSignal): Promise<{ entries: SessionDirectoryEntry[] }> { return this.request("sessions", "GET", undefined, signal); }
   setSessionBinding(id: string, binding_mode: BindingMode, signal?: AbortSignal): Promise<{ entry: SessionDirectoryEntry }> {
@@ -496,6 +496,15 @@ export class LocalRemoteAPI {
   startCFDeploy(account_id = "", signal?: AbortSignal): Promise<Pick<CFDeployStatus, "job_id" | "state">> {
     return this.request("serve/cf-deploy/start", "POST", { account_id }, signal);
   }
+  verifyPendingCFDeploy(signal?: AbortSignal): Promise<{ job_id: string; state: string }> {
+    return this.request("serve/cf-deploy/verify", "POST", {}, signal);
+  }
+  disconnectRemote(signal?: AbortSignal): Promise<ServeStatusView> {
+    return this.request("serve/disconnect", "POST", {}, signal);
+  }
+  teardownCFWorker(accountId?: string, signal?: AbortSignal): Promise<ServeStatusView> {
+    return this.request("serve/cf-deploy/teardown", "POST", accountId ? { account_id: accountId } : {}, signal);
+  }
   cfDeployStatus(signal?: AbortSignal): Promise<CFDeployStatus> { return this.request("serve/cf-deploy/status", "GET", undefined, signal); }
   cancelCFDeploy(signal?: AbortSignal): Promise<{ cancelled: boolean }> { return this.request("serve/cf-deploy/cancel", "POST", {}, signal); }
   createPairing(signal?: AbortSignal): Promise<PairCreateResult> { return this.request("pair/create", "POST", {}, signal); }
@@ -503,24 +512,52 @@ export class LocalRemoteAPI {
   revokeDevice(id: string, signal?: AbortSignal): Promise<{ revoked: boolean }> { return this.request(`devices/${encodeURIComponent(id)}`, "DELETE", undefined, signal); }
 }
 
+export interface RemoteRequestErrorDetail {
+  readonly serverMessage?: string;
+  readonly accounts?: { id: string; name: string }[];
+}
+
 export class RemoteRequestError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  readonly serverMessage?: string;
+  readonly accounts?: { id: string; name: string }[];
+  constructor(status: number, code: string, detail?: RemoteRequestErrorDetail) {
     // Relay diagnostics may reflect credentials. Never copy their text into errors.
     super(`Remote request failed (HTTP ${status})`);
     this.name = "RemoteRequestError";
     this.status = status;
     this.code = /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : "request_failed";
+    if (detail?.serverMessage) this.serverMessage = detail.serverMessage;
+    if (detail?.accounts?.length) this.accounts = detail.accounts;
   }
 }
-async function requestJSON<T>(fetcher: typeof globalThis.fetch, url: URL, init: RequestInit): Promise<T> {
+async function requestJSON<T>(fetcher: typeof globalThis.fetch, url: URL, init: RequestInit, trustedLocal = false): Promise<T> {
   const response = await fetcher(url.href, init);
   const value: unknown = await response.json();
   if (!response.ok) {
     const error = object(value).error;
-    const code = typeof error === "string" ? error : (error && typeof error === "object" ? object(error).code : "");
-    throw new RemoteRequestError(response.status, typeof code === "string" ? code : "request_failed");
+    const errorObj = error && typeof error === "object" && !Array.isArray(error) ? error as Record<string, unknown> : undefined;
+    const rawCode = typeof error === "string" ? error : (typeof errorObj?.code === "string" ? errorObj.code : "request_failed");
+    let detail: RemoteRequestErrorDetail | undefined;
+    if (trustedLocal && errorObj) {
+      const serverMessage = typeof errorObj.message === "string" ? errorObj.message.replace(/\s+/g, " ").trim().slice(0, 240) : "";
+      const rawAccounts = rawCode === "multiple_accounts_select"
+        && errorObj.detail && typeof errorObj.detail === "object" && !Array.isArray(errorObj.detail)
+        ? (errorObj.detail as Record<string, unknown>).accounts : undefined;
+      const accounts = Array.isArray(rawAccounts)
+        ? rawAccounts
+          .filter((item): item is { id: string; name: string } =>
+            Boolean(item) && typeof item === "object" && !Array.isArray(item)
+            && typeof (item as Record<string, unknown>).id === "string" && ((item as Record<string, unknown>).id as string).trim() !== ""
+            && typeof (item as Record<string, unknown>).name === "string")
+          .map((item) => ({ id: item.id, name: item.name }))
+        : undefined;
+      if (serverMessage || accounts?.length) {
+        detail = { ...(serverMessage ? { serverMessage } : {}), ...(accounts?.length ? { accounts } : {}) };
+      }
+    }
+    throw new RemoteRequestError(response.status, rawCode, detail);
   }
   return value as T;
 }
@@ -557,7 +594,7 @@ export async function redeemPairingURI(uri: string, options: RedeemPairingOption
     const base = `/v1/hosts/${encodeURIComponent(pair.hostID)}/pair/`;
     const request = <T>(url: URL, init: RequestInit) => requestJSON<T>(fetcher, url, {
       ...init, mode: "cors", credentials: "omit", cache: "no-store", signal: controller.signal,
-    });
+    }, false);
     const redeemed = await request<{ status: string; redeem_ticket: string }>(relayEndpoint(pair.relayURL, base + "redeem"), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pairing_code: pair.pairingCode, client_blob }),
     });

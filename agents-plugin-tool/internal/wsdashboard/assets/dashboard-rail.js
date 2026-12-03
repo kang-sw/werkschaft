@@ -265,7 +265,7 @@
   // railRefocus puts it back on the new row after the swap, unless the
   // focus went elsewhere meanwhile. A keyboard move (Alt and an arrow)
   // lands its swap on the row it moved, so the next key still finds it.
-  var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".drren", ".drcopy", ".drstop", ".drarch", ".rrev"];
+  var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".rc-rail-more", ".drren", ".drcopy", ".drstop", ".drarch", ".rrev"];
   function railFocus() {
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
     if (!row) return null;
@@ -276,7 +276,14 @@
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
     var row = WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid }), n = row && row.querySelector(f.sel);
-    if (n && n.getClientRects().length) n.focus({ preventScroll: true });
+    if (!n) return;
+    var rfocus = n.closest && n.closest(".d-rhover") ? row : null;
+    if (rfocus) rfocus.classList.add("d-rfocus");
+    try {
+      if (n.getClientRects().length) n.focus({ preventScroll: true });
+    } finally {
+      if (rfocus) rfocus.classList.remove("d-rfocus");
+    }
   }
   // railSay says text in the rail's live line (rlive, made once outside
   // the rail region): what a keyboard or menu move did.
@@ -579,7 +586,7 @@
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
-      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".hosted"), row.querySelector(".rbt")], route: "/s/" + encodeURIComponent(id) + "/label",
+      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".rbt")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
       saved: function (label) {

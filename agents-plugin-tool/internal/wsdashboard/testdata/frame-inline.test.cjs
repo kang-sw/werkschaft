@@ -119,8 +119,7 @@ function sliceCtx(wait) {
   const context = {
     frames: [],
     shHidden: false, shStaged: false, mountList: [], mountTask: false, mountTimer: 0, mountGen: 0, frameSizes: new Map(), frameSizeFrame: 0,
-    performance: { now: () => 0 }, setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}, cancelAnimationFrame() {}, frameVpRaf: 0, frameVpEpoch: 0, scheduleFrameViewports() {},
-    frameShown: () => true, frameNear: () => true, mountFrame(p) { mounted.push(p); }, frameInlineWait: wait,
+    performance: { now: () => 0 }, setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}, cancelAnimationFrame() {}, frameShown: () => true, frameNear: () => true, mountFrame(p) { mounted.push(p); }, frameInlineWait: wait,
     q() { return context.frames; }, postDoc(f, m) { posts.push([f, m.wbDoc, m.paused]); }, frameReveal() {},
   };
   vm.createContext(context);

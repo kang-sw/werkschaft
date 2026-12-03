@@ -77,11 +77,83 @@ flowchart LR
 <v:node for="2" title="Two">Second detail</v:node>
 <v:node for="sends" title="Label typo">Unresolved label detail</v:node>
 </v:mermaid></ws:view>`
+	cases["cards3tier"] = `<ws:view><v:article title="3-tier Option A cards">
+Intro note with $E = mc^2$.
+<v:mermaid height="560" title="3-tier Option A cards">
+flowchart TD
+  A --> B
+  A --> C
+  B --> D
+  C --> D
+  <v:node for="A" title="긴 한국어 제목과 English Title이 줄바꿈 없이 잘리지 않고 자연스럽게 표시되는 진입 단계" summary="Multi-line Tier 2 summary explaining the incoming request pipeline, validation latency, and state handoff." badge="Step 1" tone="blue">
+    <v:kv k="Protocol" v="JSON-RPC 2.0" mono/>
+    <v:kv k="Budget" v="12 ms p95" mono/>
+    <ul>
+      <li>Validates <code>session_key</code> and workspace lease before dispatch.</li>
+      <li>Reference <ws:wref q="123">Question</ws:wref> and <a href="#item-123">Anchor link</a> inline.</li>
+    </ul>
+    <p>Inline math: <span class="ws-math ws-math-inline" data-ws-math="inline">E = mc^2</span>.</p>
+  </v:node>
+  <v:node for="B" title="Explicit Width &amp; Min-Height Floor" summary="Explicit w=420 and h=260 floor should never truncate." badge="Wide" tone="green" w="420" h="260">
+    <p>Short Tier 3 body inside a taller explicit floor card.</p>
+  </v:node>
+  <v:node for="C" title="Compact Two-Tier Card" summary="No Tier 3 body so the recessed well is omitted cleanly." badge="Compact" tone="amber"/>
+  <v:node for="D" title="Tall Unconstrained Aggregator Card" summary="Auto-measured offscreen height expands Dagre spacing with zero overlap." badge="Sink" tone="purple">
+    <v:kv k="Merge" v="Deterministic serial plan" mono/>
+    <v:kv k="Retries" v="Bounded 3 passes" mono/>
+    <ul>
+      <li>Collects branch diffs and verifies clean worktree state.</li>
+      <li>Runs full unit and Chromium Playwright geometry sweeps.</li>
+      <li>Emits final structured report with <code>box.w</code> and <code>box.h</code>.</li>
+    </ul>
+    <v:callout tone="blue" title="Invariant">Zero click gating for flowchart cards; native SVG diagrams keep detail panels.</v:callout>
+  </v:node>
+</v:mermaid>
+</v:article></ws:view>`
+	// Auto-height cases use the real Mermaid renderer and doc-frame sizing.
+	for name, config := range map[string]struct {
+		attrs string
+		ranks int
+		beats bool
+	}{
+		"auto-small":       {"", 2, false},
+		"auto-token":       {` height=" AuTo "`, 2, false},
+		"auto-medium":      {"", 4, false},
+		"auto-tall":        {"", 15, false},
+		"auto-explicit":    {` height="480"`, 4, false},
+		"auto-explicit-px": {` height="480px"`, 4, false},
+		"auto-beats":       {"", 4, true},
+	} {
+		var source strings.Builder
+		fmt.Fprintf(&source, "<ws:view><v:article title=\"Height acceptance\"><v:mermaid%s>\n", config.attrs)
+		direction := "TD"
+		if strings.HasPrefix(name, "auto-explicit") {
+			direction = "LR"
+		}
+		fmt.Fprintf(&source, "flowchart %s\n", direction)
+		for i := 0; i < config.ranks-1; i++ {
+			fmt.Fprintf(&source, " N%d --> N%d\n", i, i+1)
+		}
+		for i := 0; i < config.ranks; i++ {
+			fmt.Fprintf(&source, `<v:node for="N%d" title="Step %d"/>`, i, i+1)
+		}
+		if config.beats {
+			source.WriteString(`<v:beat title="First" focus="N0">First narrative.</v:beat><v:beat title="Last" focus="N3">Last narrative.</v:beat>`)
+		}
+		source.WriteString("</v:mermaid></v:article></ws:view>")
+		cases[name] = source.String()
+	}
 	orbital, err := os.ReadFile("testdata/ws-view-orbital-article.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cases["orbital"] = string(orbital)
+	for _, lock := range []string{"true", "false"} {
+		cases["depth-lock-"+lock] = `<ws:view><v:article title="Disclosure" depth-lock="` + lock + `"><v:deep summary="Lazy math">$E=mc^2$</v:deep></v:article></ws:view>`
+		if warnings := viewSchemaWarnings(cases["depth-lock-"+lock]); len(warnings) != 0 {
+			t.Fatalf("depth-lock=%s schema warnings: %v", lock, warnings)
+		}
+	}
 	cases["article-extras"] = `<ws:view>
 <v:article title="Article extras">
 Direct article ` + "`inline`" + ` text.
@@ -145,15 +217,13 @@ window.maximized=new URLSearchParams(location.search).get("max")==="1";
 var host=document.getElementById("host"),src=document.querySelector("[data-srcdoc]"),frameKey=src.dataset.docKey,frame=document.createElement("iframe");frame.id="frame";frame.setAttribute("sandbox",src.dataset.sandbox);frame.srcdoc=src.dataset.srcdoc;src.replaceWith(frame);
 function post(data){frame.contentWindow.postMessage(Object.assign({docKey:frameKey},data),"*")}
 function size(){post({wbDoc:"size",maximized})}
-function viewport(){post({wbDoc:"viewport",top:Math.max(0,host.getBoundingClientRect().top-frame.getBoundingClientRect().top)})}
-var viewportTask=0;host.addEventListener("scroll",()=>{if(!viewportTask)viewportTask=requestAnimationFrame(()=>{viewportTask=0;viewport()})});
-window.scrollHostTo=y=>{host.scrollTop=y;viewport()};window.addEventListener("resize",viewport);
+window.scrollHostTo=y=>{host.scrollTop=y};
 if(maximized)frame.style.height="560px";
 if(mode==="display")frame.style.display="none";if(mode==="zero"){frame.style.width="0";frame.style.height="0";}
-window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height=maximized?"560px":"1800px";size();viewport()};
+window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height=maximized?"560px":"1800px";size()};
 window.switchTheme=t=>{window.tone=t;document.body.style.background=t==="light"?"#ffffff":"#15171c";post({wbDoc:"theme",theme:t})};
-window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){post({wbDoc:"theme",theme:tone});if(!mode&&!maximized)frame.style.height=Math.max(200,e.data.height+8)+"px";viewport()}});
-frame.onload=()=>{switchTheme(tone);size();viewport()};
+window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){post({wbDoc:"theme",theme:tone});if(!mode&&!maximized)frame.style.height=Math.max(200,e.data.height+8)+"px"}});
+frame.onload=()=>{switchTheme(tone);size()};
 </script></body></html>`
 	}
 	mermaidName, mermaid := MermaidAsset()
