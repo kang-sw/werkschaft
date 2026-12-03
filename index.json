@@ -481,7 +481,14 @@
       "registered_at": "2026-12-03T05:01:55Z"
     },
     "261203-feat-idle-compaction-nudge": {
-      "registered_at": "2026-12-02T22:48:22Z"
+      "registered_at": "2026-12-02T22:48:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T12:22:44Z"
+      }
     },
     "261203-feat-mcp-ts-sot-codegen-and-ws-doc": {
       "registered_at": "2026-12-03T06:57:33Z"
