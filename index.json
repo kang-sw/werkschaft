@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/v0.55.1",
         "phase": "active",
-        "touched_at": "2026-12-03T14:30:33Z"
+        "touched_at": "2026-12-03T14:34:10Z",
+        "impl": {
+          "branch": "impl/track/v0.55.1/canal-truck-slate"
+        }
       }
     },
     "261203-feat-settings-appearance-fonts-and-messenger-themes": {
