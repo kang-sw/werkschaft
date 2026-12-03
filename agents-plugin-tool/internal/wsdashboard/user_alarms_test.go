@@ -227,3 +227,64 @@ func TestUserAlarmFailedSinkRetainsAlarm(t *testing.T) {
 		t.Fatalf("unknown %+v %v", got, err)
 	}
 }
+
+func waitAlarmRevision(t *testing.T, events <-chan sseEvent, rev int64) {
+	t.Helper()
+	waitFor(t, "alarm revision", func() bool {
+		for {
+			select {
+			case ev, ok := <-events:
+				if !ok {
+					t.Fatal("alarm stream closed")
+				}
+				if ev.name != "user-alarms" {
+					continue
+				}
+				var body struct {
+					Rev int64 `json:"rev"`
+				}
+				if err := json.Unmarshal([]byte(ev.data), &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Rev == rev {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
+}
+
+func TestUserAlarmAcceptedDispatchPublishesDisarmRevision(t *testing.T) {
+	for _, status := range []string{"queued", "delivered"} {
+		t.Run(status, func(t *testing.T) {
+			f, s := alarmFixture(t)
+			f.d.SetAlarmDisarmer(s.store.Disarm)
+			alarm, _, rev, err := s.Add("livesession", "done")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events <-chan sseEvent
+			if status == "delivered" {
+				events = openSSE(t, f.base+"/s/livesession/events")
+				waitAlarmRevision(t, events, rev)
+			}
+			result, err := f.d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: "livesession", AlarmID: alarm.ID})
+			if err != nil || result.Status != status || !result.AlarmDisarmed {
+				t.Fatalf("dispatch %+v, %v", result, err)
+			}
+			if status == "queued" && result.DeliveredTo != 0 {
+				t.Fatalf("queued receivers %d", result.DeliveredTo)
+			}
+			alarms, after := s.store.List("livesession")
+			if len(alarms) != 0 || after != rev+1 {
+				t.Fatalf("disarm alarms=%v rev=%d, want %d", alarms, after, rev+1)
+			}
+			if events == nil {
+				events = openSSE(t, f.base+"/s/livesession/events")
+			}
+			waitAlarmRevision(t, events, after)
+		})
+	}
+}
