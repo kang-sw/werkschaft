@@ -235,15 +235,7 @@ const snapshot = '/api/config/snapshot';
         assert.equal(await frame().locator('.top').isVisible(), false);
         await row('workflow.whiteboard_enabled').locator('[data-settings-bucket=claude]').click();
         assert.equal(await row('workflow.whiteboard_enabled').locator('[data-settings-bucket=claude]').getAttribute('data-bucket-override'), 'other');
-        await row('workflow.profile').locator('[data-settings-bucket=claude]').click();
-        assert.equal(await row('workflow.profile').locator('[data-settings-bucket=claude]').getAttribute('data-bucket-override'), 'own');
-        const profile = row('workflow.profile');
-        await profile.locator('[data-settings-option=orchestrate]').click();
-        const configured = page.waitForResponse(r => r.url().endsWith('/api/config/set'));
-        await profile.locator('button[type=submit]').click();
-        assert.equal((await configured).status(), 200);
-        await profile.locator('.inline-warn').waitFor();
-        assert.doesNotMatch(await profile.locator('.inline-warn').textContent(), /Unverified harness/);
+        assert.equal(await row('workflow.profile').count(), 0);
 
         // Expand workflow.lang full-width horizontal layer strip and verify width/height & zero dead void.
         const langRow = row('workflow.lang');
@@ -269,7 +261,7 @@ const snapshot = '/api/config/snapshot';
 
           await pickSection('compaction');
           await pickSection('adapters');
-          await pickSection('profiles');
+          await pickSection('agents');
           const claudeProfHead = await frame().locator('[data-config-key="agent.profile.agent-worker-claude"] .prof-head').evaluate(head => {
             const hRect = head.getBoundingClientRect();
             const pillRect = head.querySelector('.kprov').getBoundingClientRect();
@@ -325,15 +317,15 @@ const snapshot = '/api/config/snapshot';
         await gear('repo', root).click();
         await show('repo', root, root);
         await row('workflow.whiteboard_enabled').locator('[data-settings-bucket=claude]').click();
-        await row('workflow.profile').locator('[data-settings-bucket=claude]').click();
-        await profile.locator('[data-settings-option=direct]').click();
-        await profile.locator('button[type=submit]').click();
+        const whiteboard = row('workflow.whiteboard_enabled');
+        await whiteboard.locator('.tg').click();
+        await whiteboard.locator('button[type=submit]').click();
         await setLanguage('English', null, false);
         await proposal('toggle').click();
         await frame().locator('.proposal-patch').waitFor();
         const repoAlign = await frame().locator('body').evaluate(() => {
           const langRow = document.querySelector('[data-config-key="workflow.lang"]');
-          const profRow = document.querySelector('[data-config-key="workflow.profile"]');
+          const profRow = document.querySelector('[data-config-key="workflow.whiteboard_enabled"]');
           const langCtl = langRow.querySelector('.kctl-wrap').getBoundingClientRect();
           const profCtl = profRow.querySelector('.kctl-wrap').getBoundingClientRect();
           const langResets = Array.from(langRow.querySelectorAll('.reset-btn')).filter(el => el.getBoundingClientRect().width > 0);
@@ -349,7 +341,7 @@ const snapshot = '/api/config/snapshot';
         assert(repoAlign.ctlLeftDelta <= 1, 'expected aligned .kctl-wrap on repo draft rows, delta=' + repoAlign.ctlLeftDelta);
         assert.equal(repoAlign.visibleResetCount, 1, 'expected single visible discard reset button on repo draft row');
         assert.equal(repoAlign.langClipped, false, 'expected workflow.lang origin-pill text not clipped');
-        assert.equal(repoAlign.profClipped, false, 'expected workflow.profile origin-pill text not clipped');
+        assert.equal(repoAlign.profClipped, false, 'expected whiteboard origin-pill text not clipped');
         await page.screenshot({path: path.join(captures, 'implementation-repo-' + theme + '.png')});
         await proposal('clear').click();
       }
@@ -429,6 +421,7 @@ const snapshot = '/api/config/snapshot';
     assert(!namespaces.includes('pi'));
     await ensureRailOpen();
     await page.locator('#gear').click();
+    await page.locator('#gmenu').waitFor({ state: 'visible' });
     // The gear menu's layout group was retired (see "gearitems" in dashboard.tmpl); the
     // motion group took its place, so pin that and the layout buttons' absence.
     assert.equal(await page.locator('#gmenu [data-layout]').count(), 0, 'retired layout buttons are gone');
@@ -466,7 +459,9 @@ const snapshot = '/api/config/snapshot';
     await scopeButton('project').click();
     await show('project', workspace);
     await recordBadgeCenter('project');
+    await pickSection('agents');
     assert(await row('workflow.prefer_subagent').locator('button.tg').isDisabled());
+    await pickSection('workflow');
     await ensureRailOpen();
     await gear('session', session).click();
     await show('session', session, root, session);
@@ -481,6 +476,16 @@ const snapshot = '/api/config/snapshot';
     await gear('repo', root).click();
     await show('repo', root, root);
     await recordBadgeCenter('repo');
+    await pickSection('compaction');
+    await frame().locator('[data-cmp-role=worker]').click();
+    const cmpDraft = row('compaction.worker_hard');
+    await cmpDraft.locator('.cmp-num-input').fill('530');
+    await cmpDraft.locator('.cmp-num-input').press('Enter');
+    await proposal('toggle').click();
+    await frame().locator('.proposal-patch').waitFor();
+    assert.match(await frame().locator('.proposal-patch').textContent(), /compaction.worker_hard/);
+    await proposal('clear').click();
+    await pickSection('workflow');
     const centerVals = Object.values(badgeCenters);
     assert(Math.max(...centerVals) - Math.min(...centerVals) <= 1,
       'expected header badge vertical center to match across scopes: ' + JSON.stringify(badgeCenters));
@@ -490,7 +495,7 @@ const snapshot = '/api/config/snapshot';
     await scopeButton('repo').click();
     await show('repo', root, root);
 
-    await pickSection('profiles');
+    await pickSection('agents');
     const profile = row('agent.profile.reviewer-readonly');
     await profile.locator('[data-settings-profile-json] summary').click();
     const raw = await profile.locator('.prof-json').textContent();

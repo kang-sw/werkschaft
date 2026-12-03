@@ -343,19 +343,21 @@
     if (bucketTitle) button.title = bucketTitle(key, st);
   }
 
+  function mountProfileFamily(list, prefix, titleKey) {
+    const rows = [...list.querySelectorAll("[data-config-key]")].filter(row => row.dataset.configKey?.startsWith(prefix));
+    if (!rows.length) return;
+    const host = rows[0].parentNode || list;
+    const group = node("section", "settings-profile-family");
+    group.append(node("h3", "", tr(titleKey)));
+    const grid = node("div", "prof-grid");
+    host.insertBefore(group, rows[0]);
+    grid.append(...rows);
+    group.append(grid);
+  }
+
   function afterRender({ section, list, entries, bucketState, bucketTitle }) {
-    if (section === "profiles") {
-      for (const family of ["worktree", "agent"]) {
-        const rows = [...list.children].filter(row => row.dataset.configKey?.startsWith(family + ".profile."));
-        if (!rows.length) continue;
-        const group = node("section", "settings-profile-family");
-        group.append(node("h3", "", tr(family === "worktree" ? "js.settings.profile.family.worktree" : "js.settings.profile.family.agent")));
-        const grid = node("div", "prof-grid");
-        grid.append(...rows);
-        group.append(grid);
-        list.append(group);
-      }
-    }
+    if (section === "execution") mountProfileFamily(list, "worktree.profile.", "js.settings.profile.family.worktree");
+    if (section === "agents") mountProfileFamily(list, "agent.profile.", "js.settings.profile.family.agent");
     if (section !== "prompts") return;
     const cards = [...list.children].filter(row => row.dataset.settingsPromptCard || row.dataset.configKey?.startsWith("prompt."));
     if (!cards.length) return;
