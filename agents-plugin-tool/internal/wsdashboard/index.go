@@ -288,6 +288,7 @@ type indexEntry struct {
 	retry             bool // bypass endedApplied until a successful read
 	snapshotStaleAt   time.Time
 	snapshotStale     bool
+	validatedAt       time.Time
 }
 
 type indexLiveClock struct {
@@ -325,9 +326,10 @@ func (x *Index) Refresh() {
 	sweep := &RefreshSweep{}
 	seen := map[string]bool{}
 	type listedRow struct {
-		reg     Registration
-		stamp   wsstate.DirStamp
-		changed bool
+		reg         Registration
+		stamp       wsstate.DirStamp
+		changed     bool
+		revalidated bool
 	}
 	var rows []listedRow
 	_, err := readRegistrationsDetailed(x.opts.Dir, func(id string, err error) {
@@ -336,8 +338,8 @@ func (x *Index) Refresh() {
 		seen[id] = true
 		x.retry(id)
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", id, err)
-	}, func(reg Registration, stamp wsstate.DirStamp, changed bool) {
-		rows = append(rows, listedRow{reg, stamp, changed})
+	}, func(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool) {
+		rows = append(rows, listedRow{reg, stamp, changed, revalidated})
 	})
 	if err != nil {
 		fmt.Fprintf(x.opts.Log, "dashboard: read session registry: %v\n", err)
@@ -345,7 +347,7 @@ func (x *Index) Refresh() {
 	}
 	for _, row := range rows {
 		seen[row.reg.ReplyID] = true
-		x.refreshListed(row.reg, row.stamp, row.changed, sweep)
+		x.refreshListed(row.reg, row.stamp, row.changed, row.revalidated, sweep)
 	}
 	x.mu.Lock()
 	var gone []string
@@ -879,11 +881,14 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	next := Session{Registration: *reg, Live: reg.Live(now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: DeriveSessionLifecycle(*reg, hidden, now)}
 	if !known {
 		next.Rev = 1
-		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale}
+		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now}
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s added (project %s)\n", replyID, reg.Project)
 		return true
 	}
 	entry.retry = false
+	if full {
+		entry.validatedAt = now
+	}
 	entry.raw = raw
 	entry.data = data
 	sameClock := entry.snapshotStale == snapshotStale

@@ -81,7 +81,7 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
 		cold := !eff.Live(now) && !row.CachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
-		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != ""}
+		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
 		lane := x.hold(id)
 		x.lanesMu.Unlock()
@@ -188,7 +188,10 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp) {
 
 // refreshListed serializes both the freeze decision and its aged-stamp update
 // with point reads, so a newer lane update cannot be persisted with an old stamp.
-func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed bool, sweep *RefreshSweep) {
+// revalidated indicates periodic deadline expiry (registrationListedRevalidate /
+// registrationListedEndedRevalidate), which must always force a disk reread
+// even when a listing stamp lags behind os.Stat.
+func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep) {
 	x.lanesMu.Lock()
 	l := x.hold(reg.ReplyID)
 	x.lanesMu.Unlock()
@@ -197,13 +200,43 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed 
 	defer l.mu.Unlock()
 	x.mu.Lock()
 	entry := x.sessions[reg.ReplyID]
-	if x.opts.SessionIndex != nil && entry != nil && entry.observedStamp.Identity != "" && entry.observedStamp != stamp {
+	var observed, persisted wsstate.DirStamp
+	var validatedAt time.Time
+	var retry, dirStampPersisted, persistPending bool
+	if entry != nil {
+		observed, persisted, retry = entry.observedStamp, entry.dirStamp, entry.retry
+		dirStampPersisted, persistPending = entry.dirStampPersisted, entry.persistPending
+		validatedAt = entry.validatedAt
+	}
+	if x.opts.SessionIndex != nil && entry != nil && observed.Identity != "" && observed != stamp {
 		changed = true
 	}
 	x.mu.Unlock()
-	if !changed && (x.endedApplied(reg) || x.coldApplied(reg)) {
+	revalidate := registrationListedRevalidate
+	if reg.EndedAt != "" {
+		revalidate = registrationListedEndedRevalidate
+	}
+	if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= revalidate {
+		revalidated = true
+	}
+	if !changed && !revalidated && (x.endedApplied(reg) || x.coldApplied(reg)) {
 		x.persistAgedStamp(reg.ReplyID, stamp)
 		return
+	}
+	// On Windows NTFS, os.ReadDir ($INDEX_ALLOCATION) can lag behind os.Stat
+	// ($STANDARD_INFORMATION) after SetFileTime/child updates, zeroing stamp
+	// inside the racy window or returning an older stamp than observedStamp.
+	// When an aged os.Stat stamp is already persisted and matches os.Stat, skip
+	// re-reading the session's stores from disk unless periodic revalidation
+	// expired.
+	if !revalidated && x.opts.SessionIndex != nil && !retry && dirStampPersisted && !persistPending &&
+		observed.Identity != "" && observed == persisted && stamp != observed &&
+		(x.endedApplied(reg) || x.coldApplied(reg)) {
+		statStamp := x.readIndexStamp(reg.ReplyID)
+		if statStamp == observed && agedIndexStamp(statStamp, x.opts.Now()).Identity != "" &&
+			time.Since(time.Unix(0, statStamp.MtimeNS)) >= fileCacheRacyWindow {
+			return
+		}
 	}
 	x.readLaneLocked(reg.ReplyID, true, AllLiveStores, sweep)
 	x.persistAgedStamp(reg.ReplyID, stamp)
