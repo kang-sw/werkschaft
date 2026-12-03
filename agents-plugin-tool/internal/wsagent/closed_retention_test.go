@@ -56,9 +56,15 @@ func assertRetainedRing(t *testing.T, dir string) {
 func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 	for _, startup := range []bool{false, true} {
 		t.Run(fmt.Sprintf("startup=%v", startup), func(t *testing.T) {
-			h, clk := expiryHarness(t)
+			clk := newTestClock()
+			h, _ := agentHarness(t, func(o *Options) {
+				o.Now = clk.Now
+				o.ChildWaitingDays = 2
+				// Drive retirement explicitly below so background heartbeat expiry
+				// cannot drain the seeded queues between clk.advance and expire.
+				o.heartbeat = time.Hour
+			})
 			a, b := settledPair(t, h)
-			h.config.heartbeat = time.Hour
 			if startup {
 				h.runner.Close()
 			}
@@ -678,6 +684,7 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 				h, _ := agentHarness(t, func(o *Options) {
 					o.Now = clk.Now
 					o.ChildWaitingDays = 2
+					o.heartbeat = time.Hour
 					if durable {
 						backends := maps.Clone(o.Backends)
 						reg := backends[BackendClaude]
@@ -686,7 +693,6 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 						o.Backends = backends
 					}
 				})
-				h.config.heartbeat = time.Hour
 
 				var id string
 				if durable {

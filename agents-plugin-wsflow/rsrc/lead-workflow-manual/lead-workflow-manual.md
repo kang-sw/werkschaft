@@ -106,6 +106,7 @@ When direction or design is open:
 
 ### Explanations and writing
 
+<!-- ws:full-only:start -->
 For structured explanations, architecture walkthroughs, comparisons,
 diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
 `<ws:view>` by default. Keep short 1–2 line confirmations plain.
@@ -115,6 +116,19 @@ diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
 - Use `<v:compare>` for alternatives and `<v:mermaid>` for diagrams.
 - Put derivations, schemas, and edge cases in `<v:deep>` so readers can
   scan first and open details on demand; state each fact once.
+<!-- ws:full-only:end -->
+<!-- ws:wsflow-only:start -->
+When explaining concepts, architecture, diagnoses, or trade-offs (skip for
+short confirmations or single-line answers):
+
+- Lead each section with a one-line conclusion or principle so the takeaway
+  reads first instead of hiding inside a paragraph.
+- Replace dense prose blocks with 2-3 crisp bullets per point, keeping code
+  identifiers, paths, and numbers verbatim.
+- Separate surface principles from deep details (derivations, schemas, edge
+  cases) so the reader scans first and drills down on demand; state each fact
+  once.
+<!-- ws:wsflow-only:end -->
 
 ### Spawning helpers
 

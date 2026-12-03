@@ -29,6 +29,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 		t.Run(endpoint, func(t *testing.T) {
 			var c gitReadCache
 			var calls atomic.Int32
+			key := gitKey("/repo") + "\x00" + endpoint
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
@@ -44,7 +45,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			first := make(chan struct{})
 			go func() {
 				defer close(first)
-				_, err := c.get(ctx, "/repo\x00"+endpoint, read)
+				_, err := c.get(ctx, key, read)
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("cancelled waiter: %v", err)
 				}
@@ -54,7 +55,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			wstestutil.WaitSignal(t, "cancelled waiter returned", first)
 			// Join through the same entry while the detached reader remains blocked.
 			c.mu.Lock()
-			e := c.entries["/repo\x00"+endpoint]
+			e := c.entries[key]
 			c.mu.Unlock()
 			if e == nil {
 				t.Fatal("cancel removed active read")
@@ -68,7 +69,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 				ctx := gitJoinedContext{context.Background(), joined[i]}
 				go func() {
 					defer wg.Done()
-					v, err := c.get(ctx, "/repo\x00"+endpoint, read)
+					v, err := c.get(ctx, key, read)
 					if err != nil || v != endpoint {
 						t.Errorf("sibling: %v %v", v, err)
 					}
@@ -80,7 +81,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			unblock()
 			wg.Wait()
 			for i := 0; i < 3; i++ {
-				if _, err := c.get(context.Background(), "/repo\x00"+endpoint, read); err != nil {
+				if _, err := c.get(context.Background(), key, read); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -89,14 +90,14 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			}
 			c.invalidate("/repo")
 			n := func() (any, error) { calls.Add(1); return endpoint, nil }
-			c.get(context.Background(), "/repo\x00"+endpoint, n)
+			c.get(context.Background(), key, n)
 			if calls.Load() != 2 {
 				t.Fatal("refresh did not invalidate")
 			}
 			c.mu.Lock()
-			c.entries["/repo\x00"+endpoint].expires = time.Now().Add(-time.Second)
+			c.entries[key].expires = time.Now().Add(-time.Second)
 			c.mu.Unlock()
-			c.get(context.Background(), "/repo\x00"+endpoint, n)
+			c.get(context.Background(), key, n)
 			if calls.Load() != 3 {
 				t.Fatal("expired result reused")
 			}
@@ -177,7 +178,7 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 		for _, oldFails := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/oldFails=%v", endpoint, oldFails), func(t *testing.T) {
 				var c gitReadCache
-				key := "/repo\x00" + endpoint
+				key := gitKey("/repo") + "\x00" + endpoint
 				entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var once sync.Once
 				unblock := func() { once.Do(func() { close(release) }) }
@@ -224,7 +225,7 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 
 func TestGitReadCacheBoundsDetachedGenerations(t *testing.T) {
 	var c gitReadCache
-	const key = "/repo\x00status"
+	key := gitKey("/repo") + "\x00status"
 	release := make(chan struct{})
 	var wg sync.WaitGroup
 	defer func() { close(release); wg.Wait() }()
