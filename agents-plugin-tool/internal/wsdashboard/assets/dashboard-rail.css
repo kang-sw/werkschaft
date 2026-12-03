@@ -243,7 +243,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 /* the name (.rl, the one tab stop), first-line tail (.drtail), and message
    (.drmsg) all open the session; a rename input goes before the tail */
 .rail .drbody { flex: 1 1 auto; min-width: 0; max-width: 100%; }
-.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0; color: inherit; text-decoration: none; border-radius: 6px; }
+.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px; margin-left: -5px; color: inherit; text-decoration: none; border-radius: 6px; }
 .rail .rl:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .rail .s1 { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .rail .s1 [hidden] { display: none; }
