@@ -44,6 +44,30 @@ func TestConversationLogMarkdownInlineRendering(t *testing.T) {
 	}
 }
 
+func TestConversationLogMarkdownDoubleTildeStrikethrough(t *testing.T) {
+	for _, tt := range []struct {
+		in       string
+		wantDel  string
+		wantText string
+	}{
+		{in: "~~a~~", wantDel: "<del>a</del>"},
+		{in: "~a~", wantText: "~a~"},
+		{in: "10~20분 and 100%~119%", wantText: "10~20분 and 100%~119%"},
+		{in: "~~~a~~~", wantText: "~~~a~~~"},
+	} {
+		got := string(renderConversationLogMarkdown(tt.in, nil))
+		if tt.wantDel != "" && !strings.Contains(got, tt.wantDel) {
+			t.Errorf("input %q missing %q in %s", tt.in, tt.wantDel, got)
+		}
+		if tt.wantText != "" && !strings.Contains(got, tt.wantText) {
+			t.Errorf("input %q missing literal text %q in %s", tt.in, tt.wantText, got)
+		}
+		if tt.wantDel == "" && strings.Contains(got, "<del>") {
+			t.Errorf("input %q unexpectedly rendered strikethrough: %s", tt.in, got)
+		}
+	}
+}
+
 func TestConversationLogMarkdownXSSAndEscaping(t *testing.T) {
 	hostile := `<script>alert(1)</script><img src=x onerror="attack()"> Vec<T> [bad](javascript:alert(1)) [mail](mailto:hi@example.com) ![pic <svg onload=1>](https://x.test/a.png)`
 	got := string(renderConversationLogMarkdown(hostile, nil))

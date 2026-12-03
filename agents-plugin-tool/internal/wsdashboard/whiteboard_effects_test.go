@@ -200,6 +200,7 @@ func TestWhiteboardPanelPreviewMarkdownAndBounds(t *testing.T) {
 		"## Overview",
 		"",
 		"- **Bold** and `inline`",
+		"- ~~old~~ and 10~20분 and 100%~119%",
 		"- [Safe](https://example.com) and [Bad](javascript:alert(1))",
 		"",
 		"> Quoted note",
@@ -213,6 +214,7 @@ func TestWhiteboardPanelPreviewMarkdownAndBounds(t *testing.T) {
 		"<h2>Overview</h2>",
 		"<strong>Bold</strong>",
 		"<code>inline</code>",
+		"<del>old</del>",
 		`<a href="https://example.com" target="_blank" rel="noopener noreferrer">Safe</a>`,
 		"<blockquote>",
 		"<table>",
@@ -220,6 +222,9 @@ func TestWhiteboardPanelPreviewMarkdownAndBounds(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing markdown preview element %q: %s", want, out)
 		}
+	}
+	if strings.Contains(out, "<del>20분") || strings.Contains(out, "<del>119%") {
+		t.Errorf("single-tilde ranges rendered as strikethrough: %s", out)
 	}
 	if strings.Contains(out, "javascript:") {
 		t.Fatalf("unsafe javascript link survived: %s", out)
