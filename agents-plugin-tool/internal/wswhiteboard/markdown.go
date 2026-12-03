@@ -194,7 +194,7 @@ func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
 	return goldmark.New(
 		goldmark.WithParser(parser.NewParser(append(parserOptions, parser.WithBlockParsers(blocks...))...)),
 		goldmark.WithExtensions(
-			extension.Table, extension.Strikethrough, extension.TaskList,
+			extension.Table, DoubleTildeStrikethrough, extension.TaskList,
 			extension.NewFootnote(extension.WithFootnoteIDPrefixFunction(func(ast.Node) []byte {
 				return []byte(p.footnotePrefix)
 			})),

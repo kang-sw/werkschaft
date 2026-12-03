@@ -112,7 +112,7 @@ func getPreviewMarkdown() goldmark.Markdown {
 				parser.WithInlineParsers(inlines...),
 				parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 			)),
-			goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList),
+			goldmark.WithExtensions(extension.Table, wswhiteboard.DoubleTildeStrikethrough, extension.TaskList),
 			goldmark.WithRendererOptions(
 				renderer.WithNodeRenderers(util.Prioritized(&panelPreviewRenderer{}, 100)),
 			),

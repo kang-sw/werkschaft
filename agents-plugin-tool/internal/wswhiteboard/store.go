@@ -70,7 +70,7 @@ var (
 	// docParser parses a topic body as renderDoc's pipeline does (default
 	// block and inline parsers, raw HTML on, tables, strikethrough, task lists, footnotes, math).
 	docParser = goldmark.New(
-		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Footnote),
+		goldmark.WithExtensions(extension.Table, DoubleTildeStrikethrough, extension.TaskList, extension.Footnote),
 		goldmark.WithParserOptions(
 			parser.WithBlockParsers(util.Prioritized(mathBlockParser{}, 750)),
 			parser.WithInlineParsers(util.Prioritized(mathInlineParser{}, 150)),
