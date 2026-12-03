@@ -214,7 +214,7 @@ function checkStrip(label, g) {
         });
         await page.locator('#desktop-caps .desktop-cap.min').click();
         await page.locator('#desktop-caps .desktop-cap.max').click();
-        await page.locator('#desktop-caps .desktop-cap.close').click();
+        await page.locator('#desktop-caps .desktop-cap-close').click();
         assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
 
         // Maximized state toggles maximize/restore SVG glyphs and aria-label without re-sending inset.
@@ -254,12 +254,12 @@ function checkStrip(label, g) {
           window.__testModal = dlg;
         });
         const modalHit = await page.evaluate(() => {
-          const b = document.querySelector('#desktop-caps .desktop-cap.close').getBoundingClientRect();
+          const b = document.querySelector('#desktop-caps .desktop-cap-close').getBoundingClientRect();
           const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-          return !!(el && el.closest('#desktop-caps .desktop-cap.close'));
+          return !!(el && el.closest('#desktop-caps .desktop-cap-close'));
         });
         assert.equal(modalHit, true, 'Linux caption control stays above modal <dialog> top layer');
-        await page.locator('#desktop-caps .desktop-cap.close').click();
+        await page.locator('#desktop-caps .desktop-cap-close').click();
         assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['close'], 'Linux caption control stays clickable (not inert) over modal <dialog>');
         // Nested transient confirm dialog calling close() + remove() evacuates #desktop-caps cleanly.
         await page.evaluate(() => {

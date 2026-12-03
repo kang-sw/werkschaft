@@ -151,5 +151,5 @@ test('Linux custom caption controls live outside .dwrap above --z-modal with 46p
   for (const decl of ['width: 46px', 'height: 100%', 'border-radius: 0', '-webkit-app-region: no-drag']) {
     assert.ok(cap.includes(decl), decl);
   }
-  assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap.close:hover'), /background: #c42b1c/);
+  assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap-close:hover'), /background: #c42b1c/);
 });

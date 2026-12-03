@@ -644,7 +644,7 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 }
 :root[data-desktop-titlebar="linux"] .desktop-cap:hover { background: var(--wb-muted); color: var(--wb-fg); }
 :root[data-desktop-titlebar="linux"] .desktop-cap:active { background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted)); color: var(--wb-fg); }
-:root[data-desktop-titlebar="linux"] .desktop-cap.close:hover { background: #c42b1c; color: #ffffff; }
-:root[data-desktop-titlebar="linux"] .desktop-cap.close:active { background: #b22a1b; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap-close:hover { background: #c42b1c; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap-close:active { background: #b22a1b; color: #ffffff; }
 :root[data-desktop-titlebar="linux"] .desktop-cap .restore, :root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
 :root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }

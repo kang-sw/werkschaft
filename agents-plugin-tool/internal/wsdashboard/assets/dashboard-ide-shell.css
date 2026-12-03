@@ -871,11 +871,11 @@
   background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted));
   color: var(--wb-fg);
 }
-:root[data-desktop-titlebar="linux"] .desktop-cap.close:hover {
+:root[data-desktop-titlebar="linux"] .desktop-cap-close:hover {
   background: #c42b1c;
   color: #ffffff;
 }
-:root[data-desktop-titlebar="linux"] .desktop-cap.close:active {
+:root[data-desktop-titlebar="linux"] .desktop-cap-close:active {
   background: #b22a1b;
   color: #ffffff;
 }
