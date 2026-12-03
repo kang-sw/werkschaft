@@ -17,11 +17,12 @@ Apply before dispatch, and again when scope changes.
   - new structure: a type, exported symbol, module, or external contract
   - the work spans phases or outlives this session
   - the scope cannot be named up front
-- A ticket already owns the work → {{.SkillNamespace}}:lead-run.
-  Exception: a trivial change (no open decision, no new structure, files
-  named in the ticket, one commit) → propose delegating it instead; delegate
-  on the user's yes, then close the ticket with
-  `{{.McpNamespace}}/tickets.close`, citing the commit.
+- A ticket already owns the work → {{.SkillNamespace}}:lead-run. Exception: a
+  trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open
+  decision or new structure, and zero design or compatibility risk → propose
+  {{.SkillNamespace}}:lead-delegate instead; on the user's yes, delegate it
+  and close the ticket with `{{.McpNamespace}}/tickets.close`, citing the
+  commit.
 - A local repair of {{.SkillNamespace}}:lead-review findings → this gate.
 - Needing review is no reason for a ticket: review follows the commit. With a
   `review-track` in the project's `AGENTS.md` `### Review Policy`, its sweep
