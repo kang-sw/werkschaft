@@ -539,7 +539,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/v0.55.1",
         "phase": "active",
-        "touched_at": "2026-12-03T13:02:35Z"
+        "touched_at": "2026-12-03T13:05:21Z",
+        "impl": {
+          "branch": "impl/track/v0.55.1/hanky-step-wool"
+        }
       }
     },
     "261203-feat-session-retention-180d-bottlenecks-and-bin-gc": {
