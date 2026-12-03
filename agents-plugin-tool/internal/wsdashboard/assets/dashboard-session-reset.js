@@ -59,13 +59,18 @@
       }
       ucmdRender();
     }
+    if (typeof userAlarmsReset === "function") userAlarmsReset();
   }
   // The next session's commands: its recorded attempt, admission token and
   // user-command list, as a page load reads them.
   onSessionBoot(function () {
     if (typeof cexecPrime === "function") cexecPrime();
     if (typeof ucmdFetch === "function") ucmdFetch();
+    if (typeof userAlarmsBoot === "function") userAlarmsBoot();
   });
+  if (typeof composerCanAlarm === "function" && composerCanAlarm() && typeof userAlarmsBoot === "function") {
+    userAlarmsBoot();
+  }
   // resetSessionDoc ends what the old session's nodes hold outside the
   // script's variables: its body frames and their pending mounts, sizes and
   // viewport bands, the conversation's scroll follow, and the reveal pass.

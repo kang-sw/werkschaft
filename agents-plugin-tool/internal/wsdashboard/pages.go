@@ -747,6 +747,7 @@ type pageAssetsData struct {
 	BoardAuditFile     string
 	RemoteChatFile     string
 	UserAlertFile      string
+	AlarmCommandFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -882,6 +883,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	ephemeralAuditName, _ := ephemeralAuditAsset()
 	remoteChatName, _ := remoteChatAsset()
 	userAlertName, _ := userAlertAsset()
+	alarmCommandName, _ := alarmCommandAsset()
 	wrefHoverName, _ := wrefHoverAsset()
 	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
@@ -980,6 +982,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			EphemeralAuditFile: ephemeralAuditName,
 			RemoteChatFile:     remoteChatName,
 			UserAlertFile:      userAlertName,
+			AlarmCommandFile:   alarmCommandName,
 			WrefHoverFile:      wrefHoverName,
 			TopbarGitDiffFile:  topbarGitDiffName,
 			BoardAuditFile:     boardAuditName,

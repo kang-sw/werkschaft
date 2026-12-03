@@ -137,8 +137,17 @@
       typeof lead !== "undefined" && lead.st && lead.st.id === rid &&
       leadCan() && lead.st.process);
   }
+  function composerCanAlarm() {
+    return !!(rid && typeof hostedPage !== "undefined" && hostedPage &&
+      !root.hasAttribute("data-child") && !root.hasAttribute("data-handed") &&
+      root.hasAttribute("data-sysopen") &&
+      (typeof liveMode === "undefined" || liveMode));
+  }
   function commandList() {
-    var list = hostCommandList().filter(function (c) { return c.name !== "sleep"; });
+    var list = hostCommandList().filter(function (c) { return c.name !== "sleep" && c.name !== "alarm"; });
+    if (typeof composerCanAlarm === "function" && composerCanAlarm()) {
+      list.unshift({ name: "alarm", description: wsT("js.alarm.description"), source: "", layer: "" });
+    }
     if (composerCanSleep()) list.unshift({ name: "sleep", description: wsT("js.sleep.description"), source: "", layer: "" });
     return list;
   }
@@ -192,6 +201,78 @@
     if (typeof resetAutoMultiline === "function") resetAutoMultiline();
     saveDraft();
     composerSleepPost(rid, false);
+  }
+  var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;
+  function clearComposerForAlarm(targetRid, targetGen) {
+    if (targetGen !== userAlarmBridgeGen || targetRid !== rid) return;
+    if (cmdSel) clearCommand();
+    ctext.value = ""; grow(); clearMentions();
+    if (typeof resetAutoMultiline === "function") resetAutoMultiline();
+    saveDraft();
+  }
+  function userAlarmsFlush(api) {
+    var pending = userAlarmQueue;
+    userAlarmQueue = [];
+    pending.forEach(function (item) {
+      if (item.gen !== userAlarmBridgeGen || item.rid !== rid) return;
+      if (item.kind === "boot") api.boot();
+      else if (item.kind === "wake") api.wake(item.rev);
+      else if (item.kind === "invoke") {
+        api.invoke(item.args, function () { clearComposerForAlarm(item.rid, item.gen); });
+      }
+    });
+  }
+  function userAlarmsEnsure() {
+    if (userAlarmApi) return userAlarmApi;
+    if (userAlarmLoading || !root) return null;
+    var modPath = root.getAttribute("data-alarm-command-module");
+    if (!modPath) return null;
+    userAlarmLoading = import(modPath).then(function (mod) {
+      userAlarmLoading = null;
+      if (!mod || typeof mod.mountUserAlarms !== "function") { userAlarmQueue = []; return; }
+      userAlarmApi = mod.mountUserAlarms({
+        doc: doc,
+        root: root,
+        getRid: function () { return rid; },
+        canAlarm: composerCanAlarm,
+        translate: typeof wsT === "function" ? wsT : undefined,
+        onOk: function (msg) { if (typeof noteOk === "function") noteOk(msg); },
+        onWarn: function (msg) { if (typeof noteWarn === "function") noteWarn(msg); },
+        focusComposer: function () { if (ctext && typeof ctext.focus === "function") ctext.focus(); }
+      });
+      userAlarmsFlush(userAlarmApi);
+    }).catch(function () {
+      userAlarmLoading = null;
+      userAlarmQueue = [];
+    });
+    return null;
+  }
+  function userAlarmsBoot() {
+    if (!composerCanAlarm()) { userAlarmsReset(); return; }
+    var api = userAlarmsEnsure();
+    if (api) api.boot();
+    else userAlarmQueue.push({ kind: "boot", rid: rid, gen: userAlarmBridgeGen });
+  }
+  function userAlarmsWake(rev) {
+    if (!composerCanAlarm()) return;
+    var api = userAlarmsEnsure();
+    if (api) api.wake(rev);
+    else userAlarmQueue.push({ kind: "wake", rev: rev, rid: rid, gen: userAlarmBridgeGen });
+  }
+  function userAlarmsReset() {
+    userAlarmBridgeGen++;
+    userAlarmQueue = [];
+    if (userAlarmApi) userAlarmApi.reset();
+  }
+  function composerAlarmInvoke(args) {
+    if (!composerCanAlarm()) { noteWarn(wsT("js.alarm.unavailable")); return; }
+    var targetRid = rid, targetGen = userAlarmBridgeGen;
+    var api = userAlarmsEnsure();
+    if (api) {
+      api.invoke(args, function () { clearComposerForAlarm(targetRid, targetGen); });
+      return;
+    }
+    userAlarmQueue.push({ kind: "invoke", args: args, rid: targetRid, gen: targetGen });
   }
   // Fuzzy rows keep stable host order on ties and retain the advertised
   // user/agent layer headings.
