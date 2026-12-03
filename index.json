@@ -581,7 +581,14 @@
       "registered_at": "2026-12-02T22:52:12Z"
     },
     "261203-feat-ws-remote-cf-verify-and-worker-teardown": {
-      "registered_at": "2026-12-03T13:06:53Z"
+      "registered_at": "2026-12-03T13:06:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T13:32:26Z"
+      }
     },
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z",
