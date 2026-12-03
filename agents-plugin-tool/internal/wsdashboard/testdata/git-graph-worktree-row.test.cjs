@@ -239,18 +239,19 @@ test('opening the row opens the working tree and never reads gl.commits', () => 
 function loadCtx(answers) {
   const fails = [], drawn = [];
   const ctx = vm.createContext({
-    rid: 'r1', gSeq: 0, gDone: [], window: { fetch: true },
+    rid: 'r1', gSeq: 0, gDone: [], window: { fetch: true }, doc: { hidden: false }, gpShown: () => true,
     wsT: k => k, gitFail: m => fails.push(m),
     gitDraw: v => { if (v.boom) throw new Error('boom'); drawn.push(v); },
     fetch: () => answers.shift()(),
   });
+  vm.runInContext(git.slice(git.indexOf('  var gitRequests ='), git.indexOf('  function gitOpened()')), ctx);
   vm.runInContext(fn(git, 'gitLoad'), ctx);
   return { ctx, fails, drawn };
 }
 const answer = (ok, body, status) => () => Promise.resolve({ ok, status: status || 200, text: () => (body instanceof Error ? Promise.reject(body) : Promise.resolve(body)) });
 const flush = () => new Promise(r => setTimeout(r, 0));
 
-test('gitLoad answers every done once, a superseded one by the newer read', async () => {
+test('gitLoad coalesces reads and answers every done once', async () => {
   let release;
   const slow = () => new Promise(r => { release = () => r({ ok: true, status: 200, text: () => Promise.resolve('{"a":1}') }); });
   const { ctx, drawn } = loadCtx([slow, answer(true, '{"b":2}')]);
@@ -258,10 +259,11 @@ test('gitLoad answers every done once, a superseded one by the newer read', asyn
   ctx.gitLoad((ok, err) => heard.push(['first', ok, err]));
   ctx.gitLoad((ok, err) => heard.push(['second', ok, err]));
   await flush();
-  assert.deepEqual(heard, [['first', true, ''], ['second', true, '']]);
+  assert.deepEqual(heard, [], 'callbacks wait for the shared response');
   release(); await flush();
+  assert.deepEqual(heard, [['first', true, ''], ['second', true, '']]);
   assert.equal(heard.length, 2, 'the stale read answers nobody again');
-  assert.deepEqual(drawn.map(v => JSON.stringify(v)), ['{"b":2}']);
+  assert.deepEqual(drawn.map(v => JSON.stringify(v)), ['{"a":1}']);
 });
 
 test('gitLoad answers false once when the fetch, the body, the draw, or the server fails', async () => {

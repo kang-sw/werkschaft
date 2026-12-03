@@ -338,6 +338,7 @@ func (d *Daemon) handleGitAction(w http.ResponseWriter, r *http.Request, replyID
 	// Whatever the outcome, the handle reads the root again: a refusal or a
 	// failure says its figures are out of date as much as a success changes
 	// them.
+	d.gitReads.invalidate(s.Project)
 	if d.git != nil {
 		d.git.refresh(s.Project)
 	}

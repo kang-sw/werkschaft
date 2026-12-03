@@ -148,15 +148,64 @@
   // files again, and the graph with them; the badge's own re-read arrives
   // through the stream (the git region, the page's data carrier).
   var gpRoot = $("gitpage"), gmsg = $("gmsg"), gSeq = 0, gBusy = false, gitLast = null, gDone = [];
+  // One transport per session endpoint. Read the body once so coalesced
+  // callers can independently consume it. Cooldowns are memory-only.
+  var gitRequests = Object.create(null);
+  var gitRequestClock = 0, gitRequestIdleCap = 32;
+  function gitRequestPrune() {
+    var idle = Object.keys(gitRequests).filter(function (key) {
+      return !gitRequests[key].pending && !gitRequests[key].queued;
+    }).sort(function (a, b) { return gitRequests[a].used - gitRequests[b].used; });
+    idle.slice(0, Math.max(0, idle.length - gitRequestIdleCap)).forEach(function (key) { delete gitRequests[key]; });
+  }
+  function gitRequest(path, explicit) {
+    if (!explicit && (doc.hidden || !gpShown())) return Promise.resolve(null);
+    return gitRequestFor(rid, path, explicit);
+  }
+  function gitRequestFor(session, path, explicit) {
+    var key = session + "/" + path.split("?")[0];
+    var state = gitRequests[key] || (gitRequests[key] = { pending: null, queued: null, path: "", failures: 0, until: 0 });
+    state.used = ++gitRequestClock;
+    if (state.queued) return state.queuedPath === path ? state.queued : Promise.resolve(null);
+    if (state.pending) {
+      if (!explicit) return state.path === path ? state.pending : Promise.resolve(null);
+      state.queuedPath = path;
+      // Preserve refresh intent and session through body consumption or failure.
+      function refresh() {
+        state.queued = null;
+        return gitRequestFor(session, path, true);
+      }
+      state.queued = state.pending.then(refresh, refresh);
+      return state.queued;
+    }
+    if (explicit) { state.failures = 0; state.until = 0; }
+    if (Date.now() < state.until) return Promise.resolve(null);
+    state.path = path;
+    var url = "/s/" + session + "/" + path;
+    function failed() {
+      state.failures = Math.min(state.failures + 1, 6);
+      state.until = Date.now() + Math.min(30000, 1000 * Math.pow(2, state.failures - 1));
+    }
+    state.pending = Promise.resolve().then(function () {
+      return fetch(url, { method: path === "git" ? "POST" : "GET", headers: explicit ? { "X-Git-Refresh": "1" } : {}, credentials: "same-origin", cache: "no-store" });
+    }).then(function (r) {
+      return r.text().then(function (body) {
+        if (r.status >= 500) failed();
+        else if (r.ok) { state.failures = 0; state.until = 0; }
+        return { ok: r.ok, status: r.status, text: function () { return Promise.resolve(body); } };
+      });
+    }).catch(function (err) { failed(); throw err; }).finally(function () { state.pending = null; gitRequestPrune(); });
+    return state.pending;
+  }
   function gitOpened() {
-    if (!gpRoot || !window.fetch) return;
-    fetch("/s/" + rid + "/git", { method: "POST", credentials: "same-origin", cache: "no-store" }).catch(function () {});
-    gitLoad();
-    glLoad(false);
+    if (!gpRoot || !window.fetch || doc.hidden || !gpShown()) return;
+    gitRequest("git", true).catch(function () {});
+    gitLoad(null, true);
+    glLoad(false, null, true);
   }
   // gitLoad reads the changed files; done (optional) hears once whether the
   // read drew (ok, err), a read a newer one replaced by the newer one's end.
-  function gitLoad(done) {
+  function gitLoad(done, explicit) {
     var seq = ++gSeq;
     if (done) gDone.push(done);
     function end(ok, err) {
@@ -164,7 +213,8 @@
       gDone.splice(0).forEach(function (d) { d(ok, err); });
     }
     if (!window.fetch) { end(false, wsT("js.post.nobrowser")); return; }
-    fetch("/s/" + rid + "/git/status", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+    gitRequest("git/status", explicit).then(function (r) {
+      if (!r) { if (seq === gSeq) gDone.splice(0).forEach(function (d) { d(false, ""); }); return; }
       return r.text().then(function (s) {
         if (seq !== gSeq) return;
         var v = null;
@@ -208,8 +258,8 @@
       btn.title = idle[0];
       btn.setAttribute("aria-label", idle[1]);
       gitMsg(text, err);
-      gitLoad();
-      glLoad(false);
+      gitLoad(null, true);
+      glLoad(false, null, true);
       gpActed();
     }
     fetch("/s/" + rid + "/git/" + btn.getAttribute("data-git"), { method: "POST", credentials: "same-origin", cache: "no-store" }).then(function (r) {
@@ -458,9 +508,14 @@
   // drawn once after the walk. done(index) hears the row, or -1 when the
   // pages ran out, the cap was reached, or a read failed (msg). A later
   // read of the log cancels the walk.
+  function gitRequestResetLog() {
+    var state = gitRequests[rid + "/git/log"];
+    if (state) { state.failures = 0; state.until = 0; }
+  }
   function glWalkTo(oid, cap, done) {
     var at = glFind(oid);
     if (at >= 0 || !window.fetch) { done(at); return; }
+    gitRequestResetLog();
     var seq = ++gl.seq, pages = 0;
     gl.busy = true;
     function finish(i, msg) {
@@ -472,7 +527,8 @@
     function next() {
       if (!gl.more || pages >= cap) { finish(-1); return; }
       pages++;
-      fetch("/s/" + rid + "/git/log?offset=" + gl.more, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      gitRequest("git/log?offset=" + gl.more).then(function (r) {
+        if (!r) { finish(-1); return; }
         return r.text().then(function (s) {
           if (seq !== gl.seq) return;
           var v = null;
@@ -485,7 +541,7 @@
           for (var i = from; i < gl.commits.length; i++) if (gl.commits[i].oid === oid || gl.commits[i].oid.indexOf(oid) === 0) { finish(i); return; }
           next();
         });
-      }, function () { finish(-1, wsT("js.post.unreachable")); });
+      }).catch(function () { finish(-1, wsT("js.post.unreachable")); });
     }
     next();
   }
@@ -505,7 +561,7 @@
   function glRowEl(i) { return glrows ? glrows.querySelector('.glr[data-i="' + i + '"]') : null; }
   // glLoad reads the first page again, or (append) the next one; done
   // (optional) hears whether that read drew.
-  function glLoad(append, done) {
+  function glLoad(append, done, explicit) {
     function end(ok) { if (done) done(ok); }
     if (!glog || !window.fetch) { end(false); return; }
     // Hidden (narrow layout): read it again once it shows.
@@ -516,7 +572,8 @@
     gl.busy = true;
     if (append) q(".glmore-b", glrows).forEach(function (b) { b.disabled = true; });
     else { gl.err = ""; if (!gl.commits.length) glDraw(); }
-    fetch("/s/" + rid + "/git/log" + (offset ? "?offset=" + offset : ""), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+    gitRequest("git/log" + (offset ? "?offset=" + offset : ""), explicit).then(function (r) {
+      if (!r) { if (seq === gl.seq) { gl.busy = false; gl.loaded = false; end(false); } return; }
       return r.text().then(function (s) {
         if (seq !== gl.seq) return;
         gl.busy = false;
@@ -531,7 +588,7 @@
         glDraw();
         end(true);
       });
-    }, function () { if (seq === gl.seq) { gl.busy = false; glFail(wsT("js.post.unreachable"), append); end(false); } });
+    }).catch(function () { if (seq === gl.seq) { gl.busy = false; glFail(wsT("js.post.unreachable"), append); end(false); } });
   }
   // The tooltip: subject, refs, author, age, short hash, under the row.
   var gltip = null;
@@ -561,7 +618,7 @@
     glrows.addEventListener("mouseleave", glTipHide);
     glscroll.addEventListener("scroll", glTipHide);
     glrows.addEventListener("click", function (e) {
-      if (e.target.closest(".glmore-b")) { glLoad(true); return; }
+      if (e.target.closest(".glmore-b")) { glLoad(true, null, true); return; }
       var row = e.target.closest(".glr");
       if (row) { glTipHide(); glOpenRow(row); }
     });

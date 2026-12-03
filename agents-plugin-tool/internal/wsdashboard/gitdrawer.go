@@ -163,7 +163,10 @@ func (d *Daemon) handleGitStatus(w http.ResponseWriter, r *http.Request, replyID
 	if !ok {
 		return
 	}
-	c, err := readGitChanges(root)
+	if r.Header.Get("X-Git-Refresh") == "1" {
+		d.gitReads.invalidate(root)
+	}
+	c, err := d.gitReads.get(r.Context(), gitKey(root)+"\x00status", func() (any, error) { return readGitChanges(root) })
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
