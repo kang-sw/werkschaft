@@ -556,6 +556,9 @@
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z"
     },
+    "261203-feat-ws-view-panel-diff-gutter": {
+      "registered_at": "2026-12-03T06:43:19Z"
+    },
     "261203-feat-ws-view-schema-warnings-and-kv-block-layout": {
       "registered_at": "2026-12-03T03:38:55Z"
     },
