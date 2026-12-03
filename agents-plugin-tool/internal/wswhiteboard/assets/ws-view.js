@@ -2751,7 +2751,7 @@
       var renderPending = false;
       var isRendering = false;
       var degenerateRetries = 0;
-      var heightRelayouts = 0;
+      var heightSettleRetries = 0;
       var tileCheckRaf = 0;
 
       // Hide tile overlay until a non-degenerate Mermaid layout positions every node
@@ -2798,10 +2798,10 @@
       }
 
       function scheduleTileHeightCheck() {
-        if (!flow || !hasValidRender || isRendering || heightRelayouts >= 3 || tileCheckRaf) return;
+        if (!flow || !hasValidRender || isRendering || heightSettleRetries >= 3 || tileCheckRaf) return;
         tileCheckRaf = requestAnimationFrame(function () {
           tileCheckRaf = 0;
-          if (!hasValidRender || isRendering || !hasUsableLayout() || heightRelayouts >= 3) return;
+          if (!hasValidRender || isRendering || !hasUsableLayout() || heightSettleRetries >= 3) return;
           var grew = false;
           Object.keys(tileMap).forEach(function (id) {
             var entry = tileMap[id];
@@ -2814,7 +2814,7 @@
             }
           });
           if (grew) {
-            heightRelayouts++;
+            heightSettleRetries++;
             renderDiagram();
           }
         });
@@ -2956,9 +2956,13 @@
         if (camMode === "fit") applyFitOverview(false);
         else if (initFocus.length) focusCameraOn(initFocus, false);
         else fitAll(false);
-        if (needsHeightRelayout && heightRelayouts < 3) {
-          heightRelayouts++;
-          renderPending = true;
+        if (needsHeightRelayout) {
+          if (heightSettleRetries < 3) {
+            heightSettleRetries++;
+            renderPending = true;
+          }
+        } else {
+          heightSettleRetries = 0;
         }
         return true;
       }
@@ -2988,6 +2992,7 @@
           : Promise.resolve();
 
         return fontGate.then(function () {
+          var retryAfterQueue = false;
           return enqueueMermaid(function () {
             if (!hasUsableLayout()) {
               isRendering = false;
@@ -3001,6 +3006,7 @@
             var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
             mm.initialize(flow ? buildMermaidConfig(dark, palette, font) : sharedMermaid.config("card"));
             var id = "wsvm" + (++mmdSeq);
+            var scheduledDegenerateRetry = false;
             return Promise.resolve()
               .then(function () { return mm.render(id, renderSrc); })
               .then(function (res) {
@@ -3010,6 +3016,7 @@
                 if (!ok && degenerateRetries < 3) {
                   degenerateRetries++;
                   renderPending = true;
+                  scheduledDegenerateRetry = true;
                   setTimeout(function () {
                     if (renderPending && hasUsableLayout()) renderDiagram();
                   }, 90 * degenerateRetries);
@@ -3027,10 +3034,15 @@
                 isRendering = false;
                 var stray = doc.getElementById("d" + id);
                 if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
-                if (renderPending && hasUsableLayout() && degenerateRetries < 3) {
-                  return renderDiagram();
+                if (renderPending && !scheduledDegenerateRetry && hasUsableLayout() && degenerateRetries < 3) {
+                  retryAfterQueue = true;
                 }
               });
+          }).then(function () {
+            // Schedule pending retry only after releasing the shared Mermaid queue lock.
+            if (retryAfterQueue && renderPending && hasUsableLayout() && degenerateRetries < 3) {
+              return renderDiagram();
+            }
           });
         });
       }
@@ -3052,8 +3064,8 @@
         if (Math.abs(cw - lastW) > 6 || Math.abs(ch - lastH) > 6) {
           lastW = cw;
           lastH = ch;
-          if (flow && heightRelayouts < 3 && measureFlowTiles()) {
-            heightRelayouts++;
+          if (flow && measureFlowTiles()) {
+            heightSettleRetries = 0;
             renderDiagram();
             return;
           }
@@ -3080,7 +3092,7 @@
         var tileIds = Object.keys(tileMap);
         if (tileIds.length) {
           var tileRo = new ResizeObserver(function (entries) {
-            if (!hasValidRender || isRendering || heightRelayouts >= 3) return;
+            if (!hasValidRender || isRendering || heightSettleRetries >= 3) return;
             for (var i = 0; i < entries.length; i++) {
               var el = entries[i].target;
               var id = el.getAttribute("data-node-id");
@@ -3134,8 +3146,8 @@
             if (isDegenerateLayout() && degenerateRetries < 3) {
               hasValidRender = false;
               renderDiagram();
-            } else if (flow && heightRelayouts < 3 && measureFlowTiles()) {
-              heightRelayouts++;
+            } else if (flow && measureFlowTiles()) {
+              heightSettleRetries = 0;
               renderDiagram();
             }
           }
@@ -3156,7 +3168,7 @@
 
       mermaidControllers.push({ el: shell, render: renderDiagram, focus: function (snapshot) {
         focusedMode = true;
-        heightRelayouts = 0;
+        heightSettleRetries = 0;
         activeNodeId = typeof snapshot.activeNodeId === "string" ? snapshot.activeNodeId : "";
         activeSceneIdx = Number.isInteger(snapshot.activeSceneIndex) && spec.scenes[snapshot.activeSceneIndex] ? snapshot.activeSceneIndex : (spec.scenes.length ? 0 : -1);
         activeBeatIdx = Number.isInteger(snapshot.activeBeatIndex) && spec.beats[snapshot.activeBeatIndex] ? snapshot.activeBeatIndex : (hasBeats ? 0 : -1);

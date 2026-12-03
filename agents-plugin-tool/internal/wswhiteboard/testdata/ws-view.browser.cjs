@@ -248,24 +248,64 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(fitInfo.overlap,0,"zero overlap in Fit mode "+JSON.stringify(fitInfo));
   await shell3.press("f");await pause(400);
   assert.equal(await shell3.locator('[data-dock="fit"]').getAttribute("data-mode"),"100");
-  // Post-layout Tier 3 height growth triggers Dagre re-layout with zero overlap and zero clipping.
-  const beforeBH=byId.B.boxH;
-  await f.evaluate(()=>{
-   const detail=document.querySelector('.wsv-tile[data-node-id="B"] .wsv-tile-detail');
-   const extra=document.createElement("div");
-   extra.style.height="300px";
-   extra.textContent="Async late-loaded Tier 3 block";
-   detail.appendChild(extra);
-  });
-  await f.waitForFunction(prev=>{
-   const item=document.querySelector('.wsv-tile[data-node-id="B"]').closest(".wsv-slot-item");
-   return item&&parseFloat(item.style.height)>prev+100;
-  },beforeBH,{timeout:10000});
-  await pause(300);
+  // Post-layout Tier 3 height growth across 4 separated batches triggers Dagre re-layout each time without exhausting a permanent budget.
+  let prevBH=byId.B.boxH;
+  for(const [idx,delta] of [200,90,90,90].entries()){
+   await f.evaluate(({idx,delta})=>{
+    const detail=document.querySelector('.wsv-tile[data-node-id="B"] .wsv-tile-detail');
+    const extra=document.createElement("div");
+    extra.style.height=delta+"px";
+    extra.textContent="Async late-loaded Tier 3 block #"+(idx+1);
+    detail.appendChild(extra);
+   },{idx,delta});
+   await f.waitForFunction(({prev,minInc})=>{
+    const item=document.querySelector('.wsv-tile[data-node-id="B"]').closest(".wsv-slot-item");
+    return item&&parseFloat(item.style.height)>=prev+minInc;
+   },{prev:prevBH,minInc:50},{timeout:10000});
+   await pause(150);
+   const snapAfter=await inspectCards();
+   const bNow=snapAfter.items.find(x=>x.id==="B");
+   assert.equal(snapAfter.overlapCount,0,"zero overlap after Tier 3 growth batch #"+(idx+1)+" "+JSON.stringify(snapAfter));
+   assert(bNow.scrollH<=bNow.clientH+2,"zero clipping after Tier 3 growth batch #"+(idx+1)+" "+JSON.stringify(bNow));
+   prevBH=bNow.boxH;
+  }
   const afterGrow=await inspectCards();
   const afterB=afterGrow.items.find(x=>x.id==="B");
-  assert.equal(afterGrow.overlapCount,0,"zero overlap after Tier 3 growth relayout "+JSON.stringify(afterGrow));
-  assert(afterB.scrollH<=afterB.clientH+2,"zero clipping after Tier 3 growth relayout "+JSON.stringify(afterB));
+  assert(afterB.boxH>=byId.B.boxH+300,"all 4 separated growth batches applied "+JSON.stringify({before:byId.B.boxH,after:afterB.boxH}));
+  // Forced in-flight renderPending during a real queued Mermaid render must release the shared queue and never deadlock subsequent jobs.
+  const queueRes=await f.evaluate(async()=>{
+   const origRender=window.mermaid.render.bind(window.mermaid);
+   let calls=0;
+   let releaseFirst=null;
+   const firstStarted=new Promise(r=>{ window.__firstStarted=r; });
+   window.mermaid.render=function(id,src){
+    calls++;
+    if(calls===1){
+     window.__firstStarted();
+     return new Promise(r=>{ releaseFirst=r; }).then(()=>origRender(id,src));
+    }
+    return origRender(id,src);
+   };
+   try{
+    const firstP=window.WsView.refreshTheme();
+    await firstStarted;
+    // Queue a second render while the first is in flight -> sets renderPending = true.
+    window.WsView.refreshTheme();
+    let independentRan=false;
+    const indepP=window.__wbMermaid.enqueue(()=>{ independentRan=true; return "ok"; });
+    releaseFirst();
+    const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error("mermaid queue deadlock")),8000));
+    const res=await Promise.race([Promise.all([firstP,indepP]),timeout]);
+    return {calls,independentRan,indepVal:res[1]};
+   }finally{
+    window.mermaid.render=origRender;
+    delete window.__firstStarted;
+   }
+  });
+  assert(queueRes.calls>=2,"in-flight renderPending ran follow-up render "+JSON.stringify(queueRes));
+  assert.equal(queueRes.independentRan,true,"subsequent independent queued job completed "+JSON.stringify(queueRes));
+  assert.equal(queueRes.indepVal,"ok");
+  console.log("CARDS3TIER_QUEUE_AND_4BATCH_GROWTH",JSON.stringify(queueRes));
   console.log("CARDS3TIER_GEOMETRY",JSON.stringify({
    cards:m.items.map(x=>({id:x.id,boxW:x.boxW,boxH:x.boxH,scrollH:x.scrollH,clientH:x.clientH})),
    overlapCount:m.overlapCount,

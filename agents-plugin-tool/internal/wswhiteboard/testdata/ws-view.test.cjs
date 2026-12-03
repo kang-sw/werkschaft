@@ -499,4 +499,7 @@ test('flowchart Option A 3-tier CSS removes clipping/cues and retires flowchart 
   assert.match(viewSource, /var useDetailPanel = !flow && !hasBeats && hasDetailNodes;/);
   assert.match(viewSource, /var tile = doc\.createElement\("div"\);\s*tile\.className = "wsv-tile " \+ toneClass\(n\.tone\);\s*tile\.setAttribute\("role", "button"\);\s*tile\.setAttribute\("tabindex", "0"\);/);
   assert.match(viewSource, /t\.closest\("a\[href\], button, input, textarea, select, summary"\)/);
+  assert.doesNotMatch(viewSource, /if \(renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/, 'nested renderDiagram must not run inside enqueueMermaid lock');
+  assert.match(viewSource, /retryAfterQueue = true;[\s\S]*?\}\)\.then\(function \(\) \{[\s\S]*?if \(retryAfterQueue && renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/);
+  assert.match(viewSource, /if \(needsHeightRelayout\) \{\s*if \(heightSettleRetries < 3\) \{\s*heightSettleRetries\+\+;\s*renderPending = true;\s*\}\s*\} else \{\s*heightSettleRetries = 0;\s*\}/);
 });
