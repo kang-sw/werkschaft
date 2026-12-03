@@ -1,11 +1,13 @@
 package wsagent
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -73,5 +75,52 @@ func TestCompanionWorkBrainLeadInstructionsAndCompaction(t *testing.T) {
 	}
 	if got := c.compactionStateInstruction(); got == "" {
 		t.Fatalf("companion-work Brain compactionStateInstruction = empty, want lead guidance")
+	}
+}
+
+func TestLeadViewSyntaxInstructions(t *testing.T) {
+	convention, err := wsdoc.ReadConvention("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		for _, whiteboard := range []bool{false, true} {
+			for _, role := range []string{"", companionRoleWork, "companion-body"} {
+				t.Run(backend+"/"+role+fmt.Sprint(whiteboard), func(t *testing.T) {
+					rec := Record{WSKey: "key", Lead: true, Backend: backend, WhiteboardOnly: whiteboard, CompanionRole: role}
+					path, err := composeLeadInstructions(t.TempDir(), rec, "# Manual", "", backend == BackendAgy)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					text := string(raw)
+					full := strings.Count(text, strings.TrimSpace(convention))
+					wantFull := 0
+					if whiteboard && role == "" {
+						wantFull = 1
+					}
+					if full != wantFull {
+						t.Fatalf("full convention count = %d, want %d", full, wantFull)
+					}
+					compact := strings.Contains(text, "only for advanced tags or state expressions")
+					if compact != (!whiteboard && role != companionRoleWork) {
+						t.Fatalf("compact guide presence = %v", compact)
+					}
+					if compact {
+						for _, want := range []string{"column 0", "<wb:raw>", "<v:article>", "<v:beat num=", "<v:lead>", "<v:compare>", "<v:deep>", "<v:mermaid>", "Markdown is enabled"} {
+							if !strings.Contains(text, want) {
+								t.Fatalf("missing syntax %q", want)
+							}
+						}
+					}
+					if strings.Contains(text, "before authoring one") {
+						t.Fatal("mandatory convention read gate remains")
+					}
+				})
+			}
+		}
 	}
 }

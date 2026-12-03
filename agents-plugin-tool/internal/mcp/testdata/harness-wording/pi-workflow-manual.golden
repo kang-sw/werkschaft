@@ -113,16 +113,15 @@ When direction or design is open:
 
 ### Explanations and writing
 
-When explaining concepts, architecture, diagnoses, or trade-offs (skip for
-short confirmations or single-line answers):
+For structured explanations, architecture walkthroughs, comparisons,
+diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
+`<ws:view>` by default. Keep short 1–2 line confirmations plain.
 
-- Lead each section with a one-line conclusion or principle so the takeaway
-  reads first instead of hiding inside a paragraph.
-- Replace dense prose blocks with 2-3 crisp bullets per point, keeping code
-  identifiers, paths, and numbers verbatim.
-- Separate surface principles from deep details (derivations, schemas, edge
-  cases) so the reader scans first and drills down on demand; state each fact
-  once.
+- Use `<v:article>` with `<v:beat num="01" title="...">` sections and
+  `<v:lead>` for the conclusion the reader should see first.
+- Use `<v:compare>` for alternatives and `<v:mermaid>` for diagrams.
+- Put derivations, schemas, and edge cases in `<v:deep>` so readers can
+  scan first and open details on demand; state each fact once.
 
 ### Spawning helpers
 

@@ -868,8 +868,8 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 	}
 	manualOff := read("lead-workflow-manual")
 	ticketOff := read("lead-ticket")
-	if strings.Contains(strings.ToLower(manualOff), "whiteboard") {
-		t.Fatalf("knob off: the manual must carry no whiteboard text")
+	if strings.Contains(manualOff, "### Whiteboard") || strings.Contains(manualOff, "<wb:topic") {
+		t.Fatalf("knob off: the manual must carry no whiteboard operational guidance")
 	}
 	if !strings.Contains(manualOff, lineDiscussionNoCounter) || strings.Contains(ticketOff, "wb:floor") {
 		t.Fatalf("knob off: the shipped rules must render unchanged")
