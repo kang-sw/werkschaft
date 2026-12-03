@@ -15,7 +15,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const enTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'en.json'), 'utf8'));
 
 const at = Date.UTC(2026, 10, 19, 12, 0);

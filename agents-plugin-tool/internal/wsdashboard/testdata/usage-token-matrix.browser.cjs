@@ -83,7 +83,8 @@ async function captureReference(browser, mode, width, out) {
     assert.equal(await host.locator('.up-tv-a-row').first().locator('.up-tv-a-week .up-tv-a-num').getAttribute('title'), expected);
     const expand = host.locator('.up-tv-a-row').first().locator('button');
     assert.equal(await host.locator('.up-tv-a-row button[aria-expanded="true"]').count(), 1);
-    await expand.click();
+    const topHarness = roster.filter(id => total(payload.tokenMatrix.harnesses[id].rolling['35d'].totals) > 0).sort((a, b) => total(payload.tokenMatrix.harnesses[b].rolling['7d'].totals) - total(payload.tokenMatrix.harnesses[a].rolling['7d'].totals))[0];
+    assert.equal(await host.locator('.up-tv-a-row').filter({ has: page.locator('button[aria-expanded="true"]') }).getAttribute('data-harness'), topHarness);
     await assertFitsViewport(pop);
     assert.equal(await host.locator('.up-tv-a-models tbody tr').count(), 2);
     assert.equal(await host.locator('.up-tv-a-bar').count(), 5);
@@ -145,6 +146,11 @@ async function captureReference(browser, mode, width, out) {
         assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
         if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
         reference = box;
+        if (width === 1440 && ['matrix', 'telemetry'].includes(mode)) {
+          const metrics = await pop.locator('.up-scroll').evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, overflow: getComputedStyle(node).overflowY }));
+          assert.ok(metrics.scroll <= metrics.client + 1, mode + ': outer scroll overflow');
+          assert.equal(metrics.overflow, 'hidden');
+        }
         await assertFitsViewport(pop);
         assert.ok(box.x >= 0 && box.x + box.width <= width);
         const anchor = await page.locator('#shell-bottom').boundingBox();

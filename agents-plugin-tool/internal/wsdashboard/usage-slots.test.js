@@ -544,3 +544,45 @@ test('sessions drawer requires positive liveness (excluding legacy parked rows),
   assert.match(css, /\.up-sess-body\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;/);
   assert.ok(!css.includes(':has('), 'usage.css must never use :has()');
 });
+
+test('session placement defaults follow Werk until user choice persists across redraw and reopen', async () => {
+  const at = Date.UTC(2026, 10, 30, 9);
+  const env = environment(at);
+  const cli = { harness: 'codex', asOf: at, windows: [] };
+  const connected = { harness: 'openrouter', asOf: at, openrouter: { creditsRestricted: true } };
+  const account = { loopback_peer: true, slots: { codex: [
+    { id: 'default', harness: 'codex', implicit: true, active: true },
+    { id: 'work', harness: 'codex', active: false }
+  ] }, conversations: [{ id: 'live', backend: 'codex', process: true, lifecycle: 'active_on', status: 'running', account_slot_id: 'default' }] };
+  const baseFetch = env.window.fetch;
+  env.window.fetch = (url, options) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(account) }) : baseFetch(url, options);
+  env.set({ entries: [cli] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true }); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+  function check(isConnected, expanded) {
+    const sess = pop.el.querySelector('.up-sess');
+    assert.equal(sess.parentNode, pop.el.querySelector(isConnected ? '.up-col1' : '.up-col2'));
+    assert.equal(sess.querySelector('.up-sess-hd').getAttribute('aria-expanded'), String(expanded));
+    assert.equal(sess.className.split(/\s+/).includes('open'), expanded);
+    assert.equal(!!sess.querySelector('.up-sess-body'), expanded);
+    const group = pop.el.querySelector('.up-grp2');
+    assert.equal(group.className.includes('is-werk-slim'), !isConnected);
+    assert.equal(group.parentNode, pop.el.querySelector(isConnected ? '.up-col2' : '.up-body-grid'));
+    if (isConnected) assert.equal(sess.parentNode.children.indexOf(sess), sess.parentNode.children.indexOf(pop.el.querySelector('.up-grp1')) + 1);
+  }
+  async function redraw(isConnected) {
+    env.set({ entries: isConnected ? [cli, connected] : [cli] });
+    env.doc.events['ws-account-changed'](); await flush();
+  }
+  check(false, true);
+  await redraw(true); check(true, false);
+  await redraw(false); check(false, true);
+  pop.el.querySelector('.up-sess-hd').emit('click'); check(false, false);
+  await redraw(true); check(true, false);
+  await redraw(false); check(false, false);
+  pop.close(); pop.open(); await flush(); check(false, false);
+  pop.el.querySelector('.up-sess-hd').emit('click'); check(false, true);
+  await redraw(true); check(true, true);
+  pop.close(); pop.open(); await flush(); check(true, true);
+});

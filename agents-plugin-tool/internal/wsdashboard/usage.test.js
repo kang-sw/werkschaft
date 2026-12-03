@@ -366,7 +366,7 @@ test('agy renders compact footer groups and nested Group 1 rows with disabled di
   pop.close();
 });
 
- test('usage styles use explicit state selectors', () => {
+test('usage styles use explicit state selectors', () => {
   for (const name of ['usage.css', 'usage-werk.css', 'usage-token-views.css'])
     assert.ok(!readAssetSource('wsdashboard', name).includes(':has('), name);
 });

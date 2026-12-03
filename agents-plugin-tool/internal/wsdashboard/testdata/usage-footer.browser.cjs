@@ -18,7 +18,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard-ide-shell.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const at = Date.UTC(2026, 10, 15);
 function entries(variant) {
   const observed = variant === 'stale' ? at - 42 * 60000 : at;
@@ -99,8 +99,8 @@ function entries(variant) {
           assert.notEqual(staleStyle.decorationStyle, 'dotted');
         }
         const prefix = `${theme}-${width}-${variant}`;
-        const refLocator = (await reference.locator('.usage-toggle').count())
-          ? reference.locator('.usage-toggle')
+        const refLocator = (await reference.locator('.usage-toggle:visible').count())
+          ? reference.locator('.usage-toggle:visible')
           : reference.locator('.sr4-h[data-a="usage"]');
         const expected = await refLocator.first().screenshot({ path: path.join(output, `${prefix}-mockup.png`) });
         const actual = await page.locator('.usage-toggle').screenshot({ path: path.join(output, `${prefix}-actual.png`) });

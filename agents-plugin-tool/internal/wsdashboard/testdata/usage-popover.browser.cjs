@@ -24,7 +24,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard-ide-shell.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const koTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'ko.json'), 'utf8'));
 
 function buildHtml(theme) {
@@ -92,7 +92,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
   try {
     // 1. Visual side-by-side comparison + geometry across Dark & Light at 1000 / 480 / 360 popover widths
     const widths = [
-      { label: '1000', viewport: 1280, mockW: 'auto', minW: 1079, maxW: 1081 },
+      { label: '1000', viewport: 1280, mockW: 'auto', minW: 999, maxW: 1001 },
       { label: '480', viewport: 496, mockW: 'compact', minW: 460, maxW: 482 },
       { label: '360', viewport: 376, mockW: 'narrow', minW: 340, maxW: 362 },
     ];

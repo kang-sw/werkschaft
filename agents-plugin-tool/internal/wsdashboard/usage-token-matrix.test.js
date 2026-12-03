@@ -168,9 +168,10 @@ test('five exclusive header choices and rolling matrix values', async () => {
   assert.equal(kpis[0].title, grand('35d').toLocaleString('en'));
   assert.equal(kpis[2].title, grand('3h').toLocaleString('en'));
   assert.equal(nodes(pop.el, '.up-tv-a-models').length, 1);
+  assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 5);
   row.emit('click');
   assert.equal(nodes(pop.el, '.up-tv-a-models').length, 0);
-  assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 5);
+  assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 0);
   nodes(pop.el, '.up-tv-a-row').at(-1).emit('click');
   assert.match(pop.el.textContent, /No token usage in selected harness/);
   for (const name of ['timeline', 'progress']) {
@@ -611,3 +612,20 @@ for (const values of [[0, 0, 0], [10, 0, 0], [10, 30, 20], [20, 20, 20]]) {
     assert.deepEqual(expanded(), retained);
   });
 }
+
+test('token view attributes follow active mode and clear on close', async () => {
+  const pop = await open(makeEnv({ now }), quotaFixture(now), tokenFixture(now));
+  const targets = ['.up-scroll', '.up-pinned'].map(cls => pop.el.querySelector(cls));
+  for (const view of ['matrix', 'heatmap', 'telemetry']) {
+    modeButton(pop, view).emit('click');
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), view));
+    for (const mode of ['progress', 'timeline']) {
+      modeButton(pop, mode).emit('click');
+      targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+      modeButton(pop, view).emit('click');
+    }
+    pop.close();
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+    pop.open(); await flush();
+  }
+});

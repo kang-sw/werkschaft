@@ -663,3 +663,45 @@ test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes,
   assert.match(css, /\.up-col2 > \.up-sess\s*\{[^}]*margin-top: 0/);
   assert.match(css, /\.up-w-bstrip\s*\{[^}]*border-top:\s*1px solid/);
 });
+
+test('slim Werk survives initial and subsequent ResizeObserver redraws', async () => {
+  const env = makeEnv();
+  let observer, target;
+  env.window.ResizeObserver = class {
+    constructor(cb) { observer = cb; }
+    observe(node) { target = node; }
+  };
+  env.set({ entries: [{ harness: 'claude', asOf: Date.UTC(2026, 10, 29, 12), windows: [] }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); pop.el.hidden = false; pop.focus(); await flush();
+  const slim = pop.el.querySelector('.up-w-slim');
+  assert.ok(slim);
+  for (const width of [1000, 720, 420]) {
+    target.clientWidth = width;
+    observer([]);
+    env.timers.filter(t => t.live && t.ms === 60).forEach(t => { t.live = false; t.fn(); });
+    assert.equal(pop.el.querySelector('.up-w-slim'), slim);
+    assert.ok(hasClass(pop.el.querySelector('.up-grp2'), 'is-werk-slim'));
+  }
+});
+
+for (const entry of [
+  ...['keyRejected', 'keyPending', 'creditsRestricted', 'unavailable'].map(status => ({ harness: 'openrouter', openrouter: { [status]: true } })),
+  { harness: 'werk_openai', windows: [] },
+  { harness: 'openrouter', openrouter: { creditsRestricted: true, usage: 0 } }
+]) test('connected Werk retains full Column 2 for ' + JSON.stringify(entry), async () => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const env = makeEnv({ now });
+  env.set({ entries: [{ harness: 'claude', asOf: now, windows: [] }, { ...entry, asOf: now }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); await flush();
+  const group = pop.el.querySelector('.up-grp2');
+  assert.equal(group.parentNode, pop.el.querySelector('.up-col2'));
+  assert.ok(!hasClass(group, 'is-werk-slim'));
+  assert.ok(group.querySelector('.up-w-root'));
+  assert.equal(group.querySelector('.up-w-slim'), null);
+});
