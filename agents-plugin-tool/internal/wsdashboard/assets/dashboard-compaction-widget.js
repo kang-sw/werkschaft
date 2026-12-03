@@ -80,7 +80,8 @@
     var hasSibling = typeof siblingK === "number" && Number.isFinite(siblingK) && siblingK > 0;
     if (isSoftKind(kind)) {
       if (hasSibling && siblingK <= SOFT_MIN_K) {
-        var safeMax = Math.max(1, Math.floor(siblingK) - 1);
+        var safeMax = Math.ceil(siblingK) - 1;
+        if (safeMax < 1) return null;
         return { min: 1, max: safeMax };
       }
       var maxSoft = hasSibling
@@ -100,6 +101,7 @@
 
   function clampRoleK(kind, rawK, siblingK) {
     var bounds = getBoundsFor(kind, siblingK);
+    if (!bounds) return null;
     var n = Math.round(Number(rawK));
     if (!Number.isFinite(n)) return bounds.min;
     if (n < bounds.min) return bounds.min;
@@ -196,6 +198,10 @@
 
     var activeRole = opts.initialRole === "worker" ? "worker" : "lead";
     var liveK = { soft: null, hard: null };
+    var roleQueues = {
+      lead: { inFlight: false, items: [] },
+      worker: { inFlight: false, items: [] }
+    };
     var statusTimer = null;
 
     var root = el("section", "cmp-widget" + (mode === "settings" ? " cmp-mode-settings" : " cmp-mode-hub"));
@@ -299,6 +305,10 @@
       }
     }
 
+    function roleOfSlot(slotState) {
+      return slotState.slot.indexOf("worker_") === 0 ? "worker" : "lead";
+    }
+
     function activeSlots() {
       return {
         soft: slots[activeRole + "_advisory"],
@@ -313,13 +323,18 @@
       return slotState.fallbackK;
     }
 
-    function siblingKFor(kind) {
-      var pair = activeSlots();
-      var sib = kind === "soft" ? pair.hard : pair.soft;
+    function siblingKForSlot(slotState) {
+      var role = roleOfSlot(slotState);
+      var sib = slotState.kind === "soft" ? slots[role + "_hard"] : slots[role + "_advisory"];
       if (sib.parsed.tokensK != null && Number.isFinite(sib.parsed.tokensK) && sib.parsed.tokensK > 0) {
         return sib.parsed.tokensK;
       }
       return null;
+    }
+
+    function siblingKFor(kind) {
+      var pair = activeSlots();
+      return siblingKForSlot(kind === "soft" ? pair.soft : pair.hard);
     }
 
     function effectiveParsedFor(kind, slotState) {
@@ -330,7 +345,116 @@
           raw: formatThreshold(kind, liveK[kind])
         };
       }
+      if (slotState.pendingK != null) {
+        return {
+          pct: slotState.expectedPct,
+          tokensK: slotState.pendingK,
+          raw: formatThreshold(kind, slotState.pendingK)
+        };
+      }
       return slotState.parsed;
+    }
+
+    function drainRoleQueue(role) {
+      var q = roleQueues[role];
+      while (!q.inFlight && q.items.length > 0) {
+        var next = q.items.shift();
+        executeSlotCommit(next.slotState, next.rawK);
+      }
+    }
+
+    function executeSlotCommit(slotState, rawK) {
+      if (!slotState.editable) return;
+      var role = roleOfSlot(slotState);
+      var q = roleQueues[role];
+      var kind = slotState.kind;
+      liveK[kind] = null;
+      var finalK = clampRoleK(kind, rawK, siblingKForSlot(slotState));
+      if (finalK === null) {
+        slotState.pendingK = null;
+        if (slotState.syncUI) slotState.syncUI();
+        if (role === activeRole) updatePreview();
+        showStatus(tr("js.compaction_widget.save_error"), true);
+        return;
+      }
+
+      var formatted = formatThreshold(kind, finalK);
+      if (formatted === slotState.raw) {
+        slotState.pendingK = null;
+        if (slotState.syncUI) slotState.syncUI();
+        if (role === activeRole) updatePreview();
+        return;
+      }
+
+      slotState.pendingK = finalK;
+      if (slotState.syncUI) slotState.syncUI();
+      if (role === activeRole) updatePreview();
+
+      if (!onSaveKey) {
+        slotState.raw = formatted;
+        slotState.parsed = parseThreshold(formatted);
+        slotState.pendingK = null;
+        if (slotState.syncUI) slotState.syncUI();
+        if (role === activeRole) updatePreview();
+        return;
+      }
+
+      function finishSuccess() {
+        slotState.raw = formatted;
+        slotState.parsed = parseThreshold(formatted);
+        slotState.pendingK = null;
+        if (slotState.syncUI) slotState.syncUI();
+        if (role === activeRole) updatePreview();
+        if (mode === "hub") showStatus(tr("js.compaction_widget.saved"), false);
+        q.inFlight = false;
+        drainRoleQueue(role);
+      }
+
+      function finishFailure() {
+        slotState.pendingK = null;
+        if (slotState.syncUI) slotState.syncUI();
+        if (role === activeRole) updatePreview();
+        showStatus(tr("js.compaction_widget.save_error"), true);
+        q.inFlight = false;
+        drainRoleQueue(role);
+      }
+
+      q.inFlight = true;
+      try {
+        var pending = onSaveKey(slotState.key, formatted, slotState.item);
+        if (pending && typeof pending.then === "function") {
+          pending.then(function (res) {
+            if (res && res.ok === false) {
+              finishFailure();
+              return;
+            }
+            finishSuccess();
+          }, function () {
+            finishFailure();
+          });
+        } else {
+          finishSuccess();
+        }
+      } catch (err) {
+        finishFailure();
+      }
+    }
+
+    function enqueueSlotCommit(slotState, rawK) {
+      if (!slotState.editable) return;
+      var q = roleQueues[roleOfSlot(slotState)];
+      if (q.inFlight) {
+        liveK[slotState.kind] = null;
+        for (var i = 0; i < q.items.length; i++) {
+          if (q.items[i].slotState === slotState) {
+            q.items[i].rawK = rawK;
+            return;
+          }
+        }
+        q.items.push({ slotState: slotState, rawK: rawK });
+        return;
+      }
+      executeSlotCommit(slotState, rawK);
     }
 
     function updatePreview() {
@@ -444,7 +568,7 @@
       slider.min = String(isSoft ? SOFT_MIN_K : HARD_MIN_K);
       slider.max = String(isSoft ? SOFT_MAX_K : HARD_MAX_K);
       slider.step = "10";
-      var initialK = displayKFor(slotState);
+      var initialK = slotState.pendingK != null ? slotState.pendingK : displayKFor(slotState);
       slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), initialK)));
       slider.disabled = !slotState.editable;
       slider.setAttribute("aria-label", tr(isSoft ? "js.compaction_widget.soft.slider_aria" : "js.compaction_widget.hard.slider_aria"));
@@ -457,57 +581,16 @@
       numInput.dataset.cmpInput = kind;
 
       var numHandle = null;
-      var commitValue = function (clampedK) {
-        if (!slotState.editable) return;
-        var prevRaw = slotState.raw;
-        var prevParsed = slotState.parsed;
-        var prevK = displayKFor(slotState);
-        var finalK = clampRoleK(kind, clampedK, siblingKFor(kind));
-        var formatted = formatThreshold(kind, finalK);
-        liveK[kind] = null;
-        slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), finalK)));
-        if (numHandle) numHandle.setValue(finalK);
-        else numInput.value = String(finalK);
-
-        if (formatted === prevRaw) {
-          updatePreview();
-          return;
-        }
-
-        slotState.raw = formatted;
-        slotState.parsed = parseThreshold(formatted);
+      slotState.syncUI = function () {
+        var displayVal = slotState.pendingK != null ? slotState.pendingK : displayKFor(slotState);
+        slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), displayVal)));
+        if (numHandle) numHandle.setValue(displayVal);
+        else numInput.value = String(displayVal);
         syncLegacyChip();
-        updatePreview();
+      };
 
-        if (!onSaveKey) return;
-        try {
-          var pending = onSaveKey(slotState.key, formatted, slotState.item);
-          if (pending && typeof pending.then === "function") {
-            pending.then(function () {
-              if (mode === "hub") showStatus(tr("js.compaction_widget.saved"), false);
-            }, function () {
-              slotState.raw = prevRaw;
-              slotState.parsed = prevParsed;
-              slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), prevK)));
-              if (numHandle) numHandle.setValue(prevK);
-              else numInput.value = String(prevK);
-              syncLegacyChip();
-              updatePreview();
-              showStatus(tr("js.compaction_widget.save_error"), true);
-            });
-          } else if (mode === "hub") {
-            showStatus(tr("js.compaction_widget.saved"), false);
-          }
-        } catch (err) {
-          slotState.raw = prevRaw;
-          slotState.parsed = prevParsed;
-          slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), prevK)));
-          if (numHandle) numHandle.setValue(prevK);
-          else numInput.value = String(prevK);
-          syncLegacyChip();
-          updatePreview();
-          showStatus(tr("js.compaction_widget.save_error"), true);
-        }
+      var commitValue = function (clampedK) {
+        enqueueSlotCommit(slotState, clampedK);
       };
 
       if (window.WsNumericInput && typeof window.WsNumericInput.attach === "function") {
@@ -520,6 +603,13 @@
           onPreview: function (parsed) {
             if (!slotState.editable) return;
             var previewK = clampRoleK(kind, parsed, siblingKFor(kind));
+            if (previewK === null) {
+              liveK[kind] = null;
+              var fallback = slotState.pendingK != null ? slotState.pendingK : displayKFor(slotState);
+              slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), fallback)));
+              updatePreview();
+              return;
+            }
             liveK[kind] = previewK;
             slider.value = String(Math.max(Number(slider.min), Math.min(Number(slider.max), previewK)));
             updatePreview();
@@ -546,6 +636,12 @@
       slider.addEventListener("input", function () {
         if (!slotState.editable) return;
         var clamped = clampRoleK(kind, slider.value, siblingKFor(kind));
+        if (clamped === null) {
+          liveK[kind] = null;
+          if (slotState.syncUI) slotState.syncUI();
+          updatePreview();
+          return;
+        }
         slider.value = String(clamped);
         numInput.value = String(clamped);
         liveK[kind] = clamped;
@@ -555,7 +651,7 @@
       slider.addEventListener("change", function () {
         if (!slotState.editable) return;
         var clamped = clampRoleK(kind, slider.value, siblingKFor(kind));
-        commitValue(clamped);
+        commitValue(clamped === null ? slider.value : clamped);
       });
 
       numBox.append(numInput, el("span", "cmp-num-unit", "K"));

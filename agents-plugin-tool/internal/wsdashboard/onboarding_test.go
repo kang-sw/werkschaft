@@ -13,6 +13,8 @@ func TestHomeOnboardingContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "testdata/onboarding.test.cjs")
+	runNodeTestSuite(t, "testdata/onboarding-companion.test.cjs")
+	runNodeTestSuite(t, "frontend-compaction-widget.test.js")
 }
 
 // TestHomeOnboardingTourContracts runs the live tour suite: the visible-target
