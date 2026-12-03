@@ -138,6 +138,13 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
+	// outside replay. They must be non-blocking and never re-enter c.do.
+	OnLeadBusy        func(replyID string)
+	OnLeadTurnSettled func(replyID string, snap LeadTurnSnapshot)
+	OnLeadIdle        func(replyID string, snap LeadIdleSnapshot)
+	OnLeadClosed      func(replyID string)
+
 	// RemoteMail observes only trusted mail submitted to the active model turn.
 	RemoteMail RemoteMailHooks
 

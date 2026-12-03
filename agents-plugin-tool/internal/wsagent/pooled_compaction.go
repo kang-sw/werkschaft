@@ -364,11 +364,16 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if err != nil {
 				c.compactCommand = false
 			}
+			c.finishAlarmCompactionBoundary()
 			p.finish(err, true)
 			if p.err == nil {
 				c.kick()
 			}
 			c.releaseHeld()
+			if !c.turn && !c.compacting && !c.compactCommand {
+				c.armIdle()
+				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
+			}
 		})
 	}()
 	return p

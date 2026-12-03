@@ -125,10 +125,12 @@ func (c *conv) handle(ev Event) {
 			if !c.compactCommand {
 				c.stopCompactWatchdog()
 			}
+			c.finishAlarmCompactionBoundary()
 			c.kick()
 			c.releaseHeld()
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
+				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}
 	case ev.Card != nil:
@@ -474,6 +476,8 @@ func (c *conv) beginTurn(quiet bool) {
 		c.wbRev, c.wbRevOK = 0, false
 	}
 	if !quiet {
+		c.turnDaemonInternal = c.turnDaemonInternal || c.compactInternalTurn || c.compactCommand || c.compacting
+		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
 		if !c.compactCommand && !c.compactInternalTurn {
 			c.discardCollectionTurn()
@@ -635,6 +639,12 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	wasAlarmCheckOnly := c.turnAlarmCheckOnly
+	wasDaemonInternal := !wasAlarmCheckOnly && (c.compactInternalTurn || compactCommand || wasCompacting || c.turnDaemonInternal)
+	c.turnAlarmCheckOnly, c.turnDaemonInternal = false, false
+	// Late usage samples belong to the completed alarm check too. Keep its
+	// advisory suppression until another real turn is admitted.
+	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
 	// Observers must see the terminal diagnostic in the same emission as
@@ -662,7 +672,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 			c.retryDurableTurn()
 			return
 		}
-		if !wasCompacting {
+		if !wasCompacting && !wasAlarmCheckOnly {
 			c.stageWhiteboardNudge(turnErr, turnReply)
 		}
 		if c.r.lifecycle(c.rec.Backend).TurnActivity && c.r.opts.AgyActivity != nil {
@@ -671,6 +681,10 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	}
 	if c.replaying {
 		return
+	}
+	alarmSnap := c.leadTurnSnapshot(wasAlarmCheckOnly, wasDaemonInternal, turnReply)
+	if ran || wasDaemonInternal {
+		c.notifyLeadTurnSettled(alarmSnap)
 	}
 	if c.rec.Lead {
 		// Track hosted lead activity in memory only; persists when agent.json
@@ -695,6 +709,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.flushRecord()
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
+		c.notifyLeadIdle(alarmSnap)
 	}
 }
 

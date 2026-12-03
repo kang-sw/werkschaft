@@ -32,10 +32,11 @@ func (r alarmTargets) Exists(id string) bool {
 }
 
 type userAlarms struct {
-	store  *wsalarm.Store
-	runner userAlarmRunner
-	boards alarmBoardVersions
-	logw   io.Writer
+	watcher *wsalarm.Watcher
+	store   *wsalarm.Store
+	runner  userAlarmRunner
+	boards  alarmBoardVersions
+	logw    io.Writer
 }
 
 var _ wsdashboard.UserAlarmService = (*userAlarms)(nil)
@@ -121,7 +122,12 @@ func (u *userAlarms) sessionForgotten(replyID string) {
 	}()
 }
 
-func (u *userAlarms) Close() error { return u.store.Close() }
+func (u *userAlarms) Close() error {
+	if u.watcher != nil {
+		u.watcher.Close()
+	}
+	return u.store.Close()
+}
 
 // The index hook is installed before startup can open the store under the
 // singleton lock. Reconciliation after binding covers notices from that gap.

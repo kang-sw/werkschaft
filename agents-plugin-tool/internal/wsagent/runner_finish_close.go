@@ -5,6 +5,9 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // finishClose is the rest of a close, once the conversation is marked
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
+	if c.rec.Lead && c.rec.Parent == nil && !c.replaying && c.r.opts.OnLeadClosed != nil {
+		c.r.opts.OnLeadClosed(c.rec.ReplyID)
+	}
 	c.stopQuotaTimer()
 	c.syncHost(false)
 	c.stopProcess("")

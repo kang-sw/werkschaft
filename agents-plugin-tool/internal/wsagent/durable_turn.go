@@ -120,6 +120,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 // the same journal as every other prompt. A cut's continuation supersedes
 // the unfinished result atomically, leaving ordinary inputs queued.
 func (c *conv) compactDurableContinue() bool {
+	c.turnDaemonInternal = true
 	c.compactResume = false
 	if !c.compactCutResume && c.heldRes != nil && c.holdsReport() {
 		c.compactResume = true
@@ -239,6 +240,7 @@ func (c *conv) resumeDurableTurn() {
 		return
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
+	c.notifyLeadBusy()
 	c.started()
 }
 

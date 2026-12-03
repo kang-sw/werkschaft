@@ -256,7 +256,7 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -399,6 +399,7 @@ func dashboardCommand(args []string) {
 			onHired.Store(&hiredFn)
 		},
 		BeforeUnlock: func() {
+			alarmsHost.closeWatcher()
 			remoteStartupMu.Lock()
 			cancelRemoteMail()
 			stopRemoteMail.call()
@@ -545,6 +546,7 @@ func dashboardCommand(args []string) {
 	if alarms, err := openUserAlarms(dir, alarmTargets{agents}, boards, daemon.UserAlarmsChanged, logw); err != nil {
 		fmt.Fprintf(logw, "dashboard: alarms unavailable: %v\n", err)
 	} else {
+		alarms.watcher = newAlarmWatcher(alarms, agents, boards, ephemeralPool, host, logw)
 		alarmsHost.alarms.Store(alarms)
 		daemon.SetUserAlarms(alarms)
 		daemon.SetAlarmDisarmer(alarms.Disarm)
