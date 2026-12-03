@@ -115,6 +115,17 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 			if d.railInputs.onRead != nil {
 				d.railInputs.onRead(reg.ReplyID)
 			}
+		} else if railSnapshotChanged(cached.input.Snapshot, r, reg.ReplyID, now) {
+			// If a liveDep wake was missed, refresh only the snapshot from cache
+			// without re-reading the ring or touching disk.
+			snap, err := r.snapshots.snapshotResult(r.dir, reg.ReplyID)
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				cached.input.Snapshot = snap
+				d.railInputs.sessions[reg.ReplyID] = cached
+			} else {
+				cached.retry = true
+				d.railInputs.sessions[reg.ReplyID] = cached
+			}
 		}
 		in := cached.input
 		in.Retention = d.sessionRetention()
@@ -209,6 +220,19 @@ func (d *Daemon) railInputVersion(s Session) railInputVersion {
 		d.broker.mu.Unlock()
 	}
 	return v
+}
+
+func railSnapshotChanged(cached *wslive.Snapshot, r pageReader, replyID string, now time.Time) bool {
+	if r.snapshots == nil {
+		return false
+	}
+	last := r.snapshots.lastKnown(r.dir, replyID)
+	if cached == last {
+		return false
+	}
+	cp, ce := adapterStampOf(cached, now)
+	lp, le := adapterStampOf(last, now)
+	return cp != lp || ce != le
 }
 
 // renderRailRegion renders the rail region in lang.

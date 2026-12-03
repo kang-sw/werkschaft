@@ -122,3 +122,214 @@ func TestRailBurstReadsOnlyNamedSessionAndKeepsTrailingPass(t *testing.T) {
 		t.Fatal("heartbeat-only handoff reread inputs")
 	}
 }
+
+func TestAdapterStampLeadPhaseAndApprovalTransitions(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Millisecond)
+	opens := 0
+	cache := &SnapshotCache{load: func(path string) (parsedSnapshot, error) { opens++; return loadSnapshot(path) }}
+	index := NewIndex(IndexOptions{})
+	reg := Registration{ReplyID: "alpha", Project: dir, Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
+	index.sessions["alpha"] = &indexEntry{session: Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}}
+	r := pageReader{dir: dir, index: index, snapshots: cache, now: func() time.Time { return now }}
+	in := refreshInputs{ids: []string{"alpha"}}
+
+	setSnap := func(snap wslive.Snapshot) (string, string, string) {
+		t.Helper()
+		snap.SchemaVersion = 1
+		snap.ReplyID = "alpha"
+		snap.Adapter = "pi"
+		snap.HeartbeatMs = 30000
+		cache.SetLive(dir, "alpha", snap)
+		present, evidence := r.adapterStamp("alpha", now)
+		if !present {
+			t.Fatalf("adapterStamp reported present=false for %+v", snap)
+		}
+		idxStamp, ok := r.indexStamp()
+		if !ok {
+			t.Fatal("indexStamp returned ok=false")
+		}
+		sessStamp, ok := r.sessionStamp("alpha", in)
+		if !ok {
+			t.Fatal("sessionStamp returned ok=false")
+		}
+		return evidence, idxStamp, sessStamp
+	}
+
+	evThink, idxThink, sessThink := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
+	})
+	evIdle, idxIdle, sessIdle := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+	})
+	if evThink == evIdle || idxThink == idxIdle || sessThink == sessIdle {
+		t.Fatalf("thinking->idle did not advance stamps: ev=(%q,%q) idx=(%q,%q) sess=(%q,%q)", evThink, evIdle, idxThink, idxIdle, sessThink, sessIdle)
+	}
+
+	// Healthy heartbeat on unchanged idle state must keep the exact same stamp.
+	now = now.Add(5 * time.Second)
+	index.sessions["alpha"].session.Registration.HeartbeatAt = stampFor(now)
+	evIdleBeat, idxIdleBeat, sessIdleBeat := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+	})
+	if evIdleBeat != evIdle || idxIdleBeat != idxIdle || sessIdleBeat != sessIdle {
+		t.Fatalf("idle heartbeat churned stamps: ev=(%q,%q) idx=(%q,%q) sess=(%q,%q)", evIdle, evIdleBeat, idxIdle, idxIdleBeat, sessIdle, sessIdleBeat)
+	}
+
+	// Permission / approval transition advances the stamp, and changing tool/args advances it again.
+	evPerm1, idxPerm1, sessPerm1 := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead: wslive.Lead{Activity: wslive.Activity{
+			Phase:      wslive.PhasePermission,
+			Permission: &wslive.Permission{ToolName: "bash", ArgsPreview: "ls", StartedAt: now.UnixMilli()},
+		}},
+	})
+	if evPerm1 == evIdle || idxPerm1 == idxIdle || sessPerm1 == sessIdle {
+		t.Fatal("idle->permission did not advance stamps")
+	}
+	evPerm2, idxPerm2, _ := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead: wslive.Lead{Activity: wslive.Activity{
+			Phase:      wslive.PhasePermission,
+			Permission: &wslive.Permission{ToolName: "edit", ArgsPreview: "a.go", StartedAt: now.UnixMilli() + 1},
+		}},
+	})
+	if evPerm2 == evPerm1 || idxPerm2 == idxPerm1 {
+		t.Fatal("permission payload change did not advance stamps")
+	}
+
+	// Subagent, background task, and failure changes advance the stamp too.
+	evSub, idxSub, _ := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Agents:    []wslive.Agent{{ID: "kid-1", Status: wslive.StatusRunning}},
+	})
+	if evSub == evIdle || idxSub == idxIdle {
+		t.Fatal("running subagent change did not advance stamps")
+	}
+	bg := 1
+	evBg, idxBg, _ := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Host:      &wslive.Host{Background: &bg},
+	})
+	if evBg == evIdle || idxBg == idxIdle {
+		t.Fatal("background task change did not advance stamps")
+	}
+	evFail, idxFail, _ := setSnap(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Host:      &wslive.Host{Failure: &wslive.Notice{Kind: wslive.NoticeLogin, Text: "login needed"}},
+	})
+	if evFail == evIdle || idxFail == idxIdle {
+		t.Fatal("host failure change did not advance stamps")
+	}
+	if opens != 0 {
+		t.Fatalf("stamps probed disk %d times, want 0", opens)
+	}
+}
+
+func TestRailRefreshAdvancesOnMissedLiveDepWakeAndSkipsUnchanged(t *testing.T) {
+	now := time.Now().Truncate(time.Millisecond)
+	stats := &streamStats{}
+	d := &Daemon{dir: t.TempDir(), log: io.Discard, stats: stats, broker: newBroker(stats), railMsgs: newRailMessages(), snapshots: &SnapshotCache{}, workspaces: openWorkspaceStore(filepath.Join(t.TempDir(), "workspaces.json"))}
+	if _, err := d.workspaces.add("/rail-test", false); err != nil {
+		t.Fatal(err)
+	}
+	d.broker.after = func(time.Duration, func()) {}
+	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
+	reg := Registration{ReplyID: "lead0", Project: "/rail-test", Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
+	d.index.sessions["lead0"] = &indexEntry{session: Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}}
+
+	setLiveNoWake := func(snap wslive.Snapshot) {
+		snap.SchemaVersion = 1
+		snap.ReplyID = "lead0"
+		snap.Adapter = "pi"
+		snap.HeartbeatMs = 30000
+		d.snapshots.SetLive(d.dir, "lead0", snap)
+	}
+	setLiveNoWake(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
+	})
+
+	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
+	src := d.railSource(pages, "en", "")
+	cache := newPageCache(d.broker, stats)
+	cache.now = func() time.Time { return now }
+	cache.wait = func(delay time.Duration) { now = now.Add(delay) }
+	page := cache.acquire(src.key)
+	defer cache.release(src.key, page)
+
+	// Initial render + first refresh tick establish p.stamp while Lead.Phase == thinking.
+	r0, _ := cache.get(page, src, false)
+	if !strings.Contains(string(r0.regions[regionRail].HTML), `class="hbr"`) {
+		t.Fatalf("initial thinking rail missing spinner:\n%s", r0.regions[regionRail].HTML)
+	}
+	cache.get(page, src, true)
+
+	// Unchanged snapshot past pageStampInterval skips via RefreshSkips without re-rendering.
+	now = now.Add(pageStampInterval + time.Millisecond)
+	skipsBefore := stats.RefreshSkips.Load()
+	rendersBefore := stats.RailRenders.Load()
+	cache.get(page, src, true)
+	if stats.RefreshSkips.Load() != skipsBefore+1 || stats.RailRenders.Load() != rendersBefore {
+		t.Fatalf("unchanged thinking snapshot did not skip: skips %d->%d renders %d->%d",
+			skipsBefore, stats.RefreshSkips.Load(), rendersBefore, stats.RailRenders.Load())
+	}
+
+	// Simulate missed liveDep wake: transition thinking -> idle in SnapshotCache without waking broker.
+	setLiveNoWake(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+	})
+	now = now.Add(pageStampInterval + time.Millisecond)
+	skipsBefore = stats.RefreshSkips.Load()
+	rendersBefore = stats.RailRenders.Load()
+	rIdle, _ := cache.get(page, src, true)
+	if stats.RefreshSkips.Load() != skipsBefore || stats.RailRenders.Load() != rendersBefore+1 {
+		t.Fatalf("thinking->idle without wake skipped or failed to render: skips %d->%d renders %d->%d",
+			skipsBefore, stats.RefreshSkips.Load(), rendersBefore, stats.RailRenders.Load())
+	}
+	if strings.Contains(string(rIdle.regions[regionRail].HTML), `class="hbr"`) {
+		t.Fatalf("idle rail still shows stale spinner:\n%s", rIdle.regions[regionRail].HTML)
+	}
+
+	// Healthy heartbeat on idle state keeps the stamp identical and hits RefreshSkips.
+	now = now.Add(pageStampInterval + time.Millisecond)
+	d.index.sessions["lead0"].session.Registration.HeartbeatAt = stampFor(now)
+	setLiveNoWake(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead:      wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+	})
+	skipsBefore = stats.RefreshSkips.Load()
+	rendersBefore = stats.RailRenders.Load()
+	cache.get(page, src, true)
+	if stats.RefreshSkips.Load() != skipsBefore+1 || stats.RailRenders.Load() != rendersBefore {
+		t.Fatalf("idle heartbeat did not skip: skips %d->%d renders %d->%d",
+			skipsBefore, stats.RefreshSkips.Load(), rendersBefore, stats.RailRenders.Load())
+	}
+
+	// Transition idle -> permission without liveDep wake triggers refresh and shows approval.
+	setLiveNoWake(wslive.Snapshot{
+		UpdatedAt: now.UnixMilli(),
+		Lead: wslive.Lead{Activity: wslive.Activity{
+			Phase:      wslive.PhasePermission,
+			Permission: &wslive.Permission{ToolName: "bash", ArgsPreview: "pwd", StartedAt: now.UnixMilli()},
+		}},
+	})
+	now = now.Add(pageStampInterval + time.Millisecond)
+	skipsBefore = stats.RefreshSkips.Load()
+	rendersBefore = stats.RailRenders.Load()
+	rPerm, _ := cache.get(page, src, true)
+	if stats.RefreshSkips.Load() != skipsBefore || stats.RailRenders.Load() != rendersBefore+1 {
+		t.Fatalf("idle->permission without wake skipped: skips %d->%d renders %d->%d",
+			skipsBefore, stats.RefreshSkips.Load(), rendersBefore, stats.RailRenders.Load())
+	}
+	if !strings.Contains(string(rPerm.regions[regionRail].HTML), `data-ap="1"`) {
+		t.Fatalf("permission rail missing approval attribute:\n%s", rPerm.regions[regionRail].HTML)
+	}
+}
