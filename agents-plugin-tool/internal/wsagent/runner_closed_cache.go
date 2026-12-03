@@ -30,6 +30,8 @@ type closedSummary struct {
 	hasPendingReports, deadBinding        bool
 	hostPID                               int
 	commands                              []wslive.SlashCommand
+	commandsLoaded                        bool
+	hydrated                              bool
 }
 
 func (s closedSummary) record() Record {
@@ -81,6 +83,8 @@ func (r *Runner) recordOf(id string) (Record, bool) {
 func cloneClosedState(st State) State {
 	st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 	st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
+	st.Observations = slices.Clone(st.Observations)
+	st.ContextCompaction = cloneUsageCompaction(st.ContextCompaction)
 	return st
 }
 
@@ -92,11 +96,12 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if at.IsZero() {
 		at, _ = time.Parse(time.RFC3339, rec.HandedOffAt)
 	}
+	prev := r.closedIndex[rec.ReplyID]
 	s := closedSummary{state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
-		commands: r.closedIndex[rec.ReplyID].commands}
+		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated}
 	s.rootLeadHarness = rec.RootLeadHarness
 	s.awaitingReport = rec.TurnOpen || len(rec.PendingReports) > 0
 	if last := rec.LastTurn; last != nil {
@@ -152,7 +157,9 @@ func (r *Runner) pruneClosedLocked() {
 			if r.closedLRU == nil {
 				r.closedLRU = map[string]*list.Element{}
 			}
-			r.closedLRU[id] = r.closedCold.PushBack(id)
+			// Aged-out warm residents enter at the eviction frontier so they do
+			// not displace more recently accessed cold entries at the back.
+			r.closedLRU[id] = r.closedCold.PushFront(id)
 		}
 	}
 	r.evictClosedColdLocked()
@@ -201,14 +208,24 @@ func (r *Runner) storeClosedLocked(rec Record, st State) {
 	if r.closed == nil {
 		r.closed = map[string]Record{}
 	}
-	if r.closedRows == nil {
-		r.closedRows = map[string]State{}
-	}
 	r.closed[rec.ReplyID] = rec
-	r.closedRows[rec.ReplyID] = cloneClosedState(st)
 	r.indexClosedLocked(rec, st)
+	if r.closedIndex[rec.ReplyID].hydrated {
+		if r.closedRows == nil {
+			r.closedRows = map[string]State{}
+		}
+		r.closedRows[rec.ReplyID] = cloneClosedState(st)
+	}
 	r.touchClosedLocked(rec.ReplyID)
 	r.evictClosedColdLocked()
+}
+
+func (r *Runner) storeHydratedClosedLocked(rec Record, st State) {
+	r.indexClosedLocked(rec, st)
+	s := r.closedIndex[rec.ReplyID]
+	s.hydrated = true
+	r.closedIndex[rec.ReplyID] = s
+	r.storeClosedLocked(rec, st)
 }
 
 // removeClosedLocked is a lifecycle removal; cache eviction keeps both indexes.
@@ -344,8 +361,15 @@ func (r *Runner) closedActivity(id string) (closedSummary, bool) {
 }
 
 func (r *Runner) rememberClosedCommandsLocked(id string, commands []wslive.SlashCommand) {
+	r.setClosedCommandsLocked(id, commands, true)
+}
+
+func (r *Runner) setClosedCommandsLocked(id string, commands []wslive.SlashCommand, loaded bool) {
 	if s, ok := r.closedIndex[id]; ok {
 		s.commands = slices.Clone(commands)
+		if loaded {
+			s.commandsLoaded = true
+		}
 		r.closedIndex[id] = s
 	}
 }

@@ -462,8 +462,8 @@ func (c *conv) release() {
 		delete(c.r.convs, rec.ReplyID)
 		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	}
-	c.r.storeClosedLocked(rec, st)
-	c.r.rememberClosedCommandsLocked(rec.ReplyID, c.offeredCommands)
+	c.r.storeHydratedClosedLocked(rec, st)
+	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
 	c.r.mu.Unlock()
 	c.r.pruneClosedBase()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: handed to a terminal session\n", rec.ReplyID)

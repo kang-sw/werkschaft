@@ -481,10 +481,7 @@ func (r *Runner) hydrateClosedRows() {
 		publish := stillClosed && !hydrated && current.OpenGen == rec.OpenGen &&
 			current.ClosedAt == rec.ClosedAt && current.HandedOffAt == rec.HandedOffAt
 		if publish {
-			if r.closedRows == nil {
-				r.closedRows = make(map[string]State, len(records))
-			}
-			r.storeClosedLocked(rec, st)
+			r.storeHydratedClosedLocked(rec, st)
 			r.rememberClosedCommandsLocked(rec.ReplyID, commands)
 		}
 		r.mu.Unlock()

@@ -522,3 +522,134 @@ func TestClosedRetentionParkedMailWakeAfterCachePressure(t *testing.T) {
 	}
 	p.reply("mail done")
 }
+
+func writeRetentionSnapshotEvidence(t *testing.T, dir, id, model string, tokens, window int, cmd string) {
+	t.Helper()
+	sd := wsdashboard.SessionDir(dir, id)
+	tok := int64(tokens)
+	snap := wslive.Snapshot{
+		ReplyID:  id,
+		Commands: []wslive.SlashCommand{{Name: cmd}},
+		Usage: &wslive.Usage{
+			Context: &wslive.UsageContext{Tokens: &tok, Window: int64(window)},
+		},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wslive.SnapshotPath(sd), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	obs := wslive.ObservedRecord{ModelObservation: wslive.ModelObservation{
+		ID: "obs-" + id, Model: model, Source: "claude.assistant", At: 1,
+	}}
+	if err := wslive.AppendObserved(sd, []wslive.ObservedRecord{obs}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClosedRetentionRestartSnapshotEvidenceAndCommands(t *testing.T) {
+	clk := newTestClock()
+	var reads atomic.Int64
+	dir := t.TempDir()
+	r := NewRunner(Options{Dir: dir, Now: clk.Now, closedColdCap: 2,
+		closedSnapshotRead: func(string) { reads.Add(1) }})
+	oldLead := retentionRecord(r, "oldlead", nil, clk.Now().Add(-3*day))
+	oldLead.Lead = true
+	warmLead := retentionRecord(r, "warmlead", nil, clk.Now().Add(-2*time.Hour))
+	warmLead.Lead, warmLead.Profile = true, "warm-profile"
+	warmChild := retentionRecord(r, "warmchild", &leadParent, clk.Now().Add(-time.Hour))
+	for _, rec := range []Record{oldLead, warmLead, warmChild} {
+		if err := writeRecord(wsdashboard.SessionDir(dir, rec.ReplyID), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRetentionSnapshotEvidence(t, dir, oldLead.ReplyID, "claude-old", 1200, 200000, "old-cmd")
+	writeRetentionSnapshotEvidence(t, dir, warmLead.ReplyID, "claude-warm", 3400, 200000, "warm-cmd")
+	writeRetentionSnapshotEvidence(t, dir, warmChild.ReplyID, "claude-child", 5600, 200000, "child-cmd")
+
+	r.Start(nil)
+	t.Cleanup(r.Close)
+	// Startup hydrates only warm (<24h) rows, skipping the >24h cold lead.
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("startup snapshot reads = %d, want 2 (warm rows only)", got)
+	}
+
+	// lastCommands still inherits commands from the >24h cold lead after restart,
+	// reading its snapshot once and serving subsequent calls from memory.
+	newOldLead := oldLead
+	newOldLead.ReplyID = "fresh-old"
+	if got := r.lastCommands(newOldLead); len(got) != 1 || got[0].Name != "old-cmd" {
+		t.Fatalf("lastCommands cold restart = %+v, want old-cmd", got)
+	}
+	beforeCmdIO := wsstate.FileIOCounters()
+	if got := r.lastCommands(newOldLead); len(got) != 1 || got[0].Name != "old-cmd" {
+		t.Fatalf("cached lastCommands cold restart = %+v, want old-cmd", got)
+	}
+	if afterCmdIO := wsstate.FileIOCounters(); !reflect.DeepEqual(beforeCmdIO, afterCmdIO) {
+		t.Fatalf("cached lastCommands performed I/O: before=%v after=%v", beforeCmdIO, afterCmdIO)
+	}
+
+	// Calling recordOf before Get must not poison Get with unhydrated state.
+	if _, ok := r.recordOf(oldLead.ReplyID); !ok {
+		t.Fatal("recordOf cold lead failed")
+	}
+	gotOld, err := r.Get(oldLead.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotOld.Observed == nil || gotOld.Observed.Model != "claude-old" ||
+		gotOld.ContextTokens == nil || *gotOld.ContextTokens != 1200 ||
+		gotOld.ContextWindow != 200000 || len(gotOld.Observations) != 1 {
+		t.Fatalf("Get after recordOf missed snapshot evidence: %+v", gotOld)
+	}
+
+	// Advance past warm window and push cold LRU past cap so all three evict.
+	clk.advance(25 * time.Hour)
+	for i := 0; i < 4; i++ {
+		storeRetentionRecord(t, r, retentionRecord(r, fmt.Sprintf("evictor%d", i), nil, clk.Now().Add(-3*day)))
+	}
+	r.pruneClosedCache()
+	r.mu.Lock()
+	for _, id := range []string{oldLead.ReplyID, warmLead.ReplyID, warmChild.ReplyID} {
+		if _, resident := r.closed[id]; resident {
+			r.mu.Unlock()
+			t.Fatalf("%s remained resident after eviction", id)
+		}
+	}
+	r.mu.Unlock()
+
+	// Evicted hydrated rows keep Observed/ContextTokens/ContextWindow/Observations
+	// and slash commands across List, Children, and lastCommands with zero I/O.
+	beforeIO := wsstate.FileIOCounters()
+	snapReads := reads.Load()
+	byID := map[string]State{}
+	for _, st := range r.List() {
+		byID[st.ID] = st
+	}
+	for id, wantModel := range map[string]string{
+		oldLead.ReplyID:   "claude-old",
+		warmLead.ReplyID:  "claude-warm",
+		warmChild.ReplyID: "claude-child",
+	} {
+		st, ok := byID[id]
+		if !ok || st.Observed == nil || st.Observed.Model != wantModel ||
+			st.ContextTokens == nil || st.ContextWindow != 200000 || len(st.Observations) != 1 {
+			t.Fatalf("List evicted %s lost snapshot evidence: %+v", id, st)
+		}
+	}
+	kids := r.Children(leadParent)
+	if len(kids) != 1 || kids[0].ID != warmChild.ReplyID || kids[0].Observed == nil || kids[0].Observed.Model != "claude-child" ||
+		kids[0].ContextTokens == nil || *kids[0].ContextTokens != 5600 {
+		t.Fatalf("Children evicted lost snapshot evidence: %+v", kids)
+	}
+	newWarmLead := warmLead
+	newWarmLead.ReplyID = "fresh-warm"
+	if got := r.lastCommands(newWarmLead); len(got) != 1 || got[0].Name != "warm-cmd" {
+		t.Fatalf("lastCommands evicted warm lead = %+v, want warm-cmd", got)
+	}
+	if afterIO := wsstate.FileIOCounters(); !reflect.DeepEqual(beforeIO, afterIO) || reads.Load() != snapReads {
+		t.Fatalf("post-eviction enumeration performed I/O: before=%v after=%v snapshots=%d", beforeIO, afterIO, reads.Load()-snapReads)
+	}
+}

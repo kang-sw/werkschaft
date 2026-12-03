@@ -373,8 +373,12 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	}
 	r.mu.Lock()
 	if err != nil {
-		r.storeClosedLocked(closedRec, previous.state)
-		r.rememberClosedCommandsLocked(id, previous.commands)
+		if previous.hydrated {
+			r.storeHydratedClosedLocked(closedRec, previous.state)
+		} else {
+			r.storeClosedLocked(closedRec, previous.state)
+		}
+		r.setClosedCommandsLocked(id, previous.commands, previous.commandsLoaded)
 		r.indexChildLocked(closedRec)
 	} else {
 		r.removeClosedLocked(id)

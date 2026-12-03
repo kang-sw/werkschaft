@@ -19,8 +19,9 @@ func (r *Runner) Get(id string) (State, error) {
 	r.mu.Lock()
 	c := r.convs[id]
 	rec, resident := r.closed[id]
+	hydrated := resident && r.closedIndex[id].hydrated
 	var st State
-	if resident && c == nil {
+	if resident && hydrated && c == nil {
 		st = r.memoryClosedState(rec)
 	}
 	r.mu.Unlock()
@@ -31,7 +32,7 @@ func (r *Runner) Get(id string) (State, error) {
 		}
 		return c.state(), nil
 	}
-	if resident && st.Status != StatusHandedOff {
+	if resident && hydrated && st.Status != StatusHandedOff {
 		return r.permissionState(st, rec, wsdashboard.SessionDir(r.opts.Dir, id)), nil
 	}
 	rec, ok := r.loadClosedRecord(id)
@@ -41,7 +42,7 @@ func (r *Runner) Get(id string) (State, error) {
 	st, commands := r.closedStateWithCommands(rec)
 	r.mu.Lock()
 	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen {
-		r.storeClosedLocked(rec, st)
+		r.storeHydratedClosedLocked(rec, st)
 		r.rememberClosedCommandsLocked(id, commands)
 	}
 	r.mu.Unlock()
@@ -875,8 +876,8 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	if r.convs[id] == expected {
 		delete(r.convs, id)
 		r.liveOwners.CompareAndDelete(id, expected)
-		r.storeClosedLocked(closedRec, st)
-		r.rememberClosedCommandsLocked(id, commands)
+		r.storeHydratedClosedLocked(closedRec, st)
+		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}
 	r.mu.Unlock()
 	r.pruneClosedBase()
@@ -951,8 +952,8 @@ func (r *Runner) closeOne(id string) (State, error) {
 	if c, ok := r.convs[id]; ok {
 		delete(r.convs, id)
 		r.liveOwners.CompareAndDelete(id, c)
-		r.storeClosedLocked(closedRec, st)
-		r.rememberClosedCommandsLocked(id, commands)
+		r.storeHydratedClosedLocked(closedRec, st)
+		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}
 	r.mu.Unlock()
 	r.pruneClosedBase()
@@ -1169,6 +1170,7 @@ func (r *Runner) SetExtChatAccess(id string, plugins []string) (State, error) {
 	st.ExtChatAccessEffective = slices.Clone(plugins)
 	r.storeClosedLocked(rec, st)
 	r.mu.Unlock()
+	r.pruneClosedBase()
 	unlock()
 	unlock = func() {}
 	r.notify(rec.ReplyID, rec.Root)

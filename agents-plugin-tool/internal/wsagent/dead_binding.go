@@ -168,8 +168,8 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.r.mu.Lock()
 	delete(c.r.convs, rec.ReplyID)
 	c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
-	c.r.storeClosedLocked(rec, st)
-	c.r.rememberClosedCommandsLocked(rec.ReplyID, c.offeredCommands)
+	c.r.storeHydratedClosedLocked(rec, st)
+	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
 	c.r.mu.Unlock()
 	c.r.pruneClosedBase()
 	c.lifecycle("closed")
@@ -524,5 +524,6 @@ func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 			r.storeClosedLocked(rec, r.memoryClosedState(rec))
 		}
 		r.mu.Unlock()
+		r.pruneClosedBase()
 	}
 }
