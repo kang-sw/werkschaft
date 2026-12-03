@@ -1,0 +1,17 @@
+{
+  "id": "template-chat-adapter",
+  "name": "Chat Adapter Template",
+  "version": "0.1.0",
+  "protocol": "ws-ext/v1",
+  "runtime": "python",
+  "entrypoint": "adapter.py",
+  "run_mode": "background",
+  "description": "Offline starter for a downstream chat adapter",
+  "config_schema": {
+    "fields": [
+      {"key": "service_url", "type": "string", "label": "Service URL"},
+      {"key": "api_token", "type": "secret", "label": "API token"},
+      {"key": "session_bootstrap", "type": "multiline_secret", "label": "Initial session"}
+    ]
+  }
+}
