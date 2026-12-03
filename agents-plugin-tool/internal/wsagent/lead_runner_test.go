@@ -234,20 +234,28 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	h.opts.LeadSessionState = func(string) (string, error) { return sessionState, nil }
 	h.start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID
+	if !h.record(id).WhiteboardOnly {
+		t.Fatal("new lead must start in whiteboard-only mode")
+	}
 	h.send(id, "one")
 	holder := h.holder(id)
 	eventually(t, "the first input", func() bool { return len(h.userInputs(holder)) == 1 })
 	key := h.record(id).WSKey
-	check := func(argv []string) {
+	check := func(argv []string, whiteboard bool) {
+		// Plain Send inputs clear the default sticky mode after the first launch.
+		suffix := withLeadSplit(".\n\n# Workflow Manual\n\n## Session Key\nrendered")
+		if whiteboard {
+			suffix = withWhiteboardLeadSplit(".\n\n# Workflow Manual\n\n## Session Key\nrendered")
+		}
 		t.Helper()
 		text := appendedPrompt(t, argv)
 		if !strings.HasPrefix(text, leadKeySentence(key)+"The workflow manual below is binding") ||
 			!strings.Contains(text, "Use the session state delivered with your first turn or in a `## Hosted Session Restore` bundle: it already carries fresh `## Session State` after compaction or daemon restart") ||
-			!strings.HasSuffix(text, withWhiteboardLeadSplit(".\n\n# Workflow Manual\n\n## Session Key\nrendered")) || strings.Contains(text, "\n## Session State") {
+			!strings.HasSuffix(text, suffix) || strings.Contains(text, "\n## Session State") {
 			t.Fatalf("the appended prompt is not the key sentence and the manual:\n%s", text)
 		}
 	}
-	check(h.holders.spawned(holder).Argv)
+	check(h.holders.spawned(holder).Argv, true)
 	if got, want := h.userInputs(holder), []string{sessionState + "\n\n" + h.envelope("one")}; !slices.Equal(got, want) {
 		t.Fatalf("first input = %q, want %q", got, want)
 	}
@@ -258,7 +266,13 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
+	if h.record(id).WhiteboardOnly {
+		t.Fatal("plain user input must clear whiteboard-only mode")
+	}
 	h.restart()
+	if h.record(id).WhiteboardOnly {
+		t.Fatal("restart must preserve the cleared whiteboard-only mode")
+	}
 	if got := h.holder(id); got != holder {
 		t.Fatalf("the rejoin replaced the process: %q -> %q", holder, got)
 	}
@@ -279,7 +293,10 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	h.send(id, "three")
 	var second string
 	eventually(t, "a new holder", func() bool { second = h.record(id).HolderID; return second != "" && second != holder })
-	check(h.holders.spawned(second).Argv)
+	if h.record(id).WhiteboardOnly {
+		t.Fatal("resume must preserve the cleared whiteboard-only mode")
+	}
+	check(h.holders.spawned(second).Argv, false)
 	eventually(t, "the first input after resume", func() bool { return len(h.userInputs(second)) == 1 })
 	if got := h.userInputs(second)[0]; got != sessionState+"\n\n"+h.envelope("three") {
 		t.Fatalf("first input after resume lacks session state: %q", got)
