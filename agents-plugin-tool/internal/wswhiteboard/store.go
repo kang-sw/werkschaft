@@ -659,7 +659,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		return out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
-	out.Warnings = changedMermaidWarnings(state, work)
+	out.Warnings = changedViewWarnings(state, work)
 	// work is already a deep private copy, including when state is a shared
 	// cache read. Commit only to this caller's header, never the cache's.
 	*state = *work

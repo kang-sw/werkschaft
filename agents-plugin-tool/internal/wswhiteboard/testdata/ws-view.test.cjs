@@ -421,3 +421,32 @@ test('canvas selection guards preserve focus and interactive click targets', () 
   }
   assert.match(viewSource, /viewport.addEventListener\("mousedown",[\s\S]*?focusShell\(\);\s*ev.preventDefault\(\)/);
 });
+
+test('kv scalar rows stay horizontal and body values stack only when compiled children exist', () => {
+  const branch = viewSource.slice(viewSource.indexOf('      if (tag === "v:kv")'), viewSource.indexOf('      if (tag === "v:trigger")'));
+  const element = () => ({className:'',childNodes:[],appendChild(n){this.childNodes.push(n);},
+    classList:{add(name){this.owner.className+=' '+name;}}});
+  const doc = {createElement(){const el=element();el.classList.owner=el;return el;}};
+  const compile = new Function('el','doc','compileChildren','toneClass','const tag="v:kv";'+branch);
+  for(const [attrs,children,block,value] of [
+    [{k:'LEO',v:'7.8 km/s',mono:''},['ignored'],false,'7.8 km/s'],
+    [{k:'Details'},['long first line','second line'],true,undefined],
+    [{label:'Alias',value:'scalar'},['ignored'],false,'scalar'],
+    [{k:'Empty v',v:''},['body'],true,undefined],
+    [{k:'Fallback',v:'',value:'scalar'},['ignored'],false,'scalar'],
+    [{k:'Empty'},[],false,undefined],
+  ]) {
+    const src={getAttribute:k=>attrs[k]??null,hasAttribute:k=>Object.hasOwn(attrs,k)};
+    const row=compile(src,doc,(_,dest)=>children.forEach(x=>dest.appendChild(x)),x=>'wsv-tone-'+x);
+    assert.equal(row.className.includes('wsv-kv-block'),block,JSON.stringify(attrs));
+    assert.equal(row.childNodes[1].textContent,value);
+    if(block) assert.deepEqual(row.childNodes[1].childNodes,children);
+  }
+  const rules=cssRules(fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8'));
+  const body=selector=>rules.find(r=>r.selector===selector).body;
+  assert.match(body('.wsv-kv'),/justify-content: space-between/);
+  assert.match(body('.wsv-kv'),/align-items: baseline/);
+  assert.match(body('.wsv-kv-v'),/text-align: right/);
+  assert.match(body('.wsv-kv.wsv-kv-block'),/flex-direction: column; align-items: stretch; gap: 4px/);
+  assert.match(body('.wsv-kv.wsv-kv-block .wsv-kv-v'),/text-align: left/);
+});
