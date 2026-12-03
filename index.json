@@ -482,16 +482,13 @@
       "registered_at": "2026-12-01T08:42:42Z"
     },
     "261203-bug-compaction-zero-tool-runaway-guard": {
-      "registered_at": "2026-12-03T03:16:30Z"
-    },
-    "261203-bug-wsxmlcmd-multiline-raw-indent": {
-      "registered_at": "2026-12-03T05:01:43Z",
+      "registered_at": "2026-12-03T03:16:30Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T05:51:43Z"
+        "phase": "active",
+        "touched_at": "2026-12-03T05:59:17Z"
       }
     },
     "261203-chore-ws-view-authoring-guidance-and-em-code-reset": {
