@@ -107,6 +107,10 @@ func relayProbeError(err error) *APIError {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return relayProbeAPIError(0, "timeout")
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return relayProbeAPIError(0, "timeout")
+	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		return relayProbeAPIError(0, "dns_lookup_failed")
@@ -114,9 +118,9 @@ func relayProbeError(err error) *APIError {
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return relayProbeAPIError(0, "connection_refused")
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return relayProbeAPIError(0, "timeout")
+	var recordValue tls.RecordHeaderError
+	if errors.As(err, &recordValue) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
 	}
 	var recordErr *tls.RecordHeaderError
 	if errors.As(err, &recordErr) {
@@ -126,16 +130,44 @@ func relayProbeError(err error) *APIError {
 	if errors.As(err, &verifyErr) {
 		return relayProbeAPIError(0, "tls_handshake_failed")
 	}
+	var alertValue tls.AlertError
+	if errors.As(err, &alertValue) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var alertErr *tls.AlertError
+	if errors.As(err, &alertErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var systemRoots x509.SystemRootsError
+	if errors.As(err, &systemRoots) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var systemRootsErr *x509.SystemRootsError
+	if errors.As(err, &systemRootsErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
 	var unknownAuthority x509.UnknownAuthorityError
 	if errors.As(err, &unknownAuthority) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var unknownAuthorityErr *x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthorityErr) {
 		return relayProbeAPIError(0, "tls_handshake_failed")
 	}
 	var hostnameErr x509.HostnameError
 	if errors.As(err, &hostnameErr) {
 		return relayProbeAPIError(0, "tls_handshake_failed")
 	}
+	var hostnamePtr *x509.HostnameError
+	if errors.As(err, &hostnamePtr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
 	var invalidCert x509.CertificateInvalidError
 	if errors.As(err, &invalidCert) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var invalidCertPtr *x509.CertificateInvalidError
+	if errors.As(err, &invalidCertPtr) {
 		return relayProbeAPIError(0, "tls_handshake_failed")
 	}
 	var syntaxErr *json.SyntaxError
@@ -407,11 +439,11 @@ func CheckRelayHealth(ctx context.Context, client *http.Client, relayURL, hostID
 	if err = c.request(ctx, http.MethodGet, "/v1/health", nil, http.StatusOK, &out); err != nil {
 		return fail(err)
 	}
-	h.Protocol = out.Protocol
 	if out.Status != "ok" || out.Protocol != "ws-remote-relay/v1" {
-		return fail(&APIError{Code: "invalid_relay_protocol", Message: "unexpected relay health response"})
+		return fail(&APIError{Code: "decode_error", Message: "unexpected relay health response"})
 	}
 	h.HealthOK = true
+	h.Protocol = "ws-remote-relay/v1"
 	if hostID != "" && hostToken != "" {
 		c.hostID, c.hostToken = hostID, hostToken
 		if err = c.request(ctx, http.MethodGet, c.hostPath("slots"), nil, http.StatusOK, nil); err != nil {

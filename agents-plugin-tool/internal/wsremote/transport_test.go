@@ -3,6 +3,7 @@ package wsremote
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -522,11 +523,11 @@ func TestTransportRelayHTTPPairingHealthAndRevocation(t *testing.T) {
 }
 
 func TestTransportHealthRejectsWrongProtocolAndStatus(t *testing.T) {
-	for _, body := range []string{`{"status":"ok","protocol":"wrong"}`, `{"status":"down","protocol":"ws-remote-relay/v1"}`, `not-json`} {
+	for _, body := range []string{`{"status":"ok","protocol":"wrong-secret"}`, `{"status":"down","protocol":"ws-remote-relay/v1"}`, `not-json`} {
 		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 		health, err := CheckRelayHealth(context.Background(), h.Client(), h.URL, "", "")
 		h.Close()
-		if err == nil || health.HealthOK || health.Error == nil {
+		if err == nil || health.HealthOK || health.Error == nil || health.Error.Code != "decode_error" || health.Protocol != "" {
 			t.Fatalf("invalid health %+v %v", health, err)
 		}
 	}
@@ -538,13 +539,29 @@ func TestRelayProbeErrorClosedVocabularyAndSanitizedAPI(t *testing.T) {
 	if cert == nil {
 		cert = &tls.CertificateVerificationError{}
 	}
+	alert := tls.AlertError(42)
+	invalidCert := x509.CertificateInvalidError{Reason: x509.Expired}
+	systemRoots := x509.SystemRootsError{Err: errors.New(token)}
 	cases := []struct {
 		name string
 		err  error
 		code string
 	}{
 		{"dns", &net.DNSError{Err: token, Name: token}, "dns_lookup_failed"},
+		{"dns-timeout", &net.DNSError{Err: token, Name: token, IsTimeout: true}, "timeout"},
 		{"tls", cert, "tls_handshake_failed"},
+		{"tls-record-value", tls.RecordHeaderError{Msg: token}, "tls_handshake_failed"},
+		{"tls-record-pointer", &tls.RecordHeaderError{Msg: token}, "tls_handshake_failed"},
+		{"tls-alert-value", alert, "tls_handshake_failed"},
+		{"tls-alert-pointer", &alert, "tls_handshake_failed"},
+		{"x509-system-roots-value", systemRoots, "tls_handshake_failed"},
+		{"x509-system-roots-pointer", &systemRoots, "tls_handshake_failed"},
+		{"x509-unknown-authority-value", x509.UnknownAuthorityError{}, "tls_handshake_failed"},
+		{"x509-unknown-authority-pointer", &x509.UnknownAuthorityError{}, "tls_handshake_failed"},
+		{"x509-hostname-value", x509.HostnameError{}, "tls_handshake_failed"},
+		{"x509-hostname-pointer", &x509.HostnameError{}, "tls_handshake_failed"},
+		{"x509-invalid-cert-value", invalidCert, "tls_handshake_failed"},
+		{"x509-invalid-cert-pointer", &invalidCert, "tls_handshake_failed"},
 		{"refused", fmt.Errorf("wrapped: %w", syscall.ECONNREFUSED), "connection_refused"},
 		{"timeout", context.DeadlineExceeded, "timeout"},
 		{"decode", fmt.Errorf("wrapped: %w", io.ErrUnexpectedEOF), "decode_error"},

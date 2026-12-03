@@ -258,8 +258,8 @@ func TestBridgeStoreCFMetadataPromotionDisconnectAndReset(t *testing.T) {
 	if err := s.DisconnectServeConfig(); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.CFDeployMetadata(); got != (CFDeployMetadata{}) {
-		t.Fatalf("direct credentials leaked into CF metadata: %+v", got)
+	if got := s.CFDeployMetadata(); got.WorkerName != metadata.WorkerName || got.AccountID != metadata.AccountID || got.CFOwnedDevices || got.PendingRelayURL != "" {
+		t.Fatalf("direct disconnect did not retain safe CF metadata: %+v", got)
 	}
 	if err := s.SetCFDeployMetadata(metadata); err != nil {
 		t.Fatal(err)
@@ -269,6 +269,62 @@ func TestBridgeStoreCFMetadataPromotionDisconnectAndReset(t *testing.T) {
 	}
 	if s.CFDeployMetadata() != (CFDeployMetadata{}) || s.ServeConfig().TransportKind != TransportLocalOnly {
 		t.Fatalf("teardown reset incomplete: metadata=%+v config=%+v", s.CFDeployMetadata(), s.ServeConfig())
+	}
+}
+
+func TestBridgeStoreDisconnectPreservesPendingCFState(t *testing.T) {
+	s := testBridgeStore(t)
+	host := s.HostIdentity()
+	meta := CFDeployMetadata{WorkerName: "worker", AccountID: "account", PendingRelayURL: "https://pending.example", CFOwnedDevices: true}
+	if err := s.SetCFDeployMetadata(meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetServeConfig(ServeConfig{TransportKind: TransportLocalOnly, HostID: host.HostID, PendingHostToken: "pending-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisconnectServeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ServeConfig(); got.PendingHostToken != "pending-token" {
+		t.Fatalf("repeated local disconnect discarded pending token: %+v", got)
+	}
+	if got := s.CFDeployMetadata(); got != meta {
+		t.Fatalf("repeated local disconnect discarded pending metadata: %+v", got)
+	}
+	if err := s.SetServeConfig(ServeConfig{TransportKind: TransportDirectRelayWS, HostID: host.HostID, RelayURL: "https://direct.example", HostToken: "direct-token", PendingHostToken: "pending-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisconnectServeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ServeConfig(); got.PendingHostToken != "pending-token" {
+		t.Fatalf("direct disconnect discarded pending token: %+v", got)
+	}
+	got := s.CFDeployMetadata()
+	if got.WorkerName != meta.WorkerName || got.AccountID != meta.AccountID || got.PendingRelayURL != meta.PendingRelayURL || got.CFOwnedDevices {
+		t.Fatalf("direct disconnect did not retain safe CF metadata: %+v", got)
+	}
+}
+
+func TestBridgeStoreZeroMetadataTimestampReopensAsZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), BridgeDBName)
+	s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetCFDeployMetadata(CFDeployMetadata{WorkerName: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.CFDeployMetadata(); !got.UpdatedAt.IsZero() {
+		t.Fatalf("zero metadata timestamp changed on reopen: %v", got.UpdatedAt)
 	}
 }
 

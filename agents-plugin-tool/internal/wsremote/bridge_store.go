@@ -369,11 +369,15 @@ func (s *BridgeStore) CFDeployMetadata() CFDeployMetadata {
 }
 
 func writeCFDeployMetadata(tx *sql.Tx, m CFDeployMetadata) error {
+	updatedAt := int64(0)
+	if !m.UpdatedAt.IsZero() {
+		updatedAt = m.UpdatedAt.UnixNano()
+	}
 	_, err := tx.Exec(`INSERT INTO bridge_cf_deploy(singleton,worker_name,account_id,pending_relay_url,cf_owned_devices,updated_at)
 VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET worker_name=excluded.worker_name,
  account_id=excluded.account_id,pending_relay_url=excluded.pending_relay_url,
  cf_owned_devices=excluded.cf_owned_devices,updated_at=excluded.updated_at`,
-		m.WorkerName, m.AccountID, m.PendingRelayURL, m.CFOwnedDevices, m.UpdatedAt.UnixNano())
+		m.WorkerName, m.AccountID, m.PendingRelayURL, m.CFOwnedDevices, updatedAt)
 	return err
 }
 
@@ -526,9 +530,13 @@ func (s *BridgeStore) PromotePendingHostToken(kind TransportKind, relayURL strin
 		return err
 	}
 	m := s.cfDeploy
-	m.PendingRelayURL = ""
-	m.CFOwnedDevices = kind == TransportCFOAuth
-	m.UpdatedAt = s.opts.Now()
+	if kind == TransportCFOAuth {
+		m.PendingRelayURL = ""
+		m.CFOwnedDevices = true
+		m.UpdatedAt = s.opts.Now()
+	} else {
+		m.CFOwnedDevices = false
+	}
 	if err := s.delta(func(tx *sql.Tx) error {
 		if err := writeBridgeConfig(tx, c); err != nil {
 			return err
@@ -557,9 +565,8 @@ func (s *BridgeStore) DisconnectServeConfig() error {
 		next.PendingHostToken = c.HostToken
 		m.PendingRelayURL, m.CFOwnedDevices, m.UpdatedAt = c.RelayURL, true, s.opts.Now()
 	} else {
-		next.PendingHostToken = ""
 		if c.TransportKind == TransportDirectRelayWS {
-			m = CFDeployMetadata{}
+			m.CFOwnedDevices = false
 		}
 	}
 	if next == c && m == s.cfDeploy {
