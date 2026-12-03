@@ -127,6 +127,17 @@ func remoteChatError(w http.ResponseWriter, status int, code, message string) {
 	}{&wsremote.APIError{Code: code, Message: message}})
 }
 
+func remoteChatErrorDetail(w http.ResponseWriter, status int, code, message string, detail map[string]any) {
+	writeJSON(w, status, struct {
+		Error *wsremote.APIError `json:"error"`
+	}{&wsremote.APIError{Code: code, Message: message, Detail: detail}})
+}
+
+// The bridge predates a not-started sentinel; match its exact lifecycle error.
+func remoteChatBridgeUnavailable(err error) bool {
+	return errors.Is(err, wsremote.ErrClosed) || err != nil && err.Error() == "wsremote: bridge is not started"
+}
+
 // The outer access/host guards still authorize every request. This prefix-only
 // adapter makes their refusals follow the remote API's error contract as well.
 func (d *Daemon) remoteChatGuard(next http.Handler) http.Handler {
@@ -253,7 +264,7 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		method = http.MethodGet
 	case "serve/config":
 		method = http.MethodPut
-	case "serve/health", "serve/cf-deploy/start", "serve/cf-deploy/cancel", "pair/create":
+	case "serve/health", "serve/disconnect", "serve/cf-deploy/verify", "serve/cf-deploy/teardown", "serve/cf-deploy/start", "serve/cf-deploy/cancel", "pair/create":
 		method = http.MethodPost
 	default:
 		switch {
@@ -331,6 +342,72 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"job_id": status.JobID, "state": wsremote.DeployRunning})
+	case "serve/cf-deploy/verify":
+		var req struct{}
+		if !remoteChatBody(w, r, &req, true) {
+			return
+		}
+		status, err := b.VerifyPendingCFDeploy()
+		switch {
+		case errors.Is(err, wsremote.ErrDeployRunning):
+			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
+		case errors.Is(err, wsremote.ErrNoPendingDeploy):
+			remoteChatError(w, 409, "no_pending_deploy", "no pending Cloudflare deployment to verify")
+		case remoteChatBridgeUnavailable(err):
+			remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		case err != nil:
+			remoteChatError(w, 409, "invalid_pending_deploy", "pending Cloudflare deployment could not be verified")
+		default:
+			writeJSON(w, 200, map[string]any{"job_id": status.JobID, "state": wsremote.DeployRunning})
+		}
+	case "serve/disconnect":
+		var req struct{}
+		if !remoteChatBody(w, r, &req, true) {
+			return
+		}
+		view, err := b.DisconnectRemote(r.Context())
+		switch {
+		case errors.Is(err, wsremote.ErrDeployRunning):
+			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
+		case remoteChatBridgeUnavailable(err):
+			remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		case err != nil:
+			remoteChatError(w, 500, "disconnect_failed", "remote connection could not be disconnected")
+		default:
+			writeJSON(w, 200, view)
+		}
+	case "serve/cf-deploy/teardown":
+		var req struct {
+			AccountID string `json:"account_id"`
+		}
+		if !remoteChatBody(w, r, &req, true) {
+			return
+		}
+		view, err := b.TeardownCFWorker(r.Context(), req.AccountID)
+		var stepErr *wsremote.DeployStepError
+		switch {
+		case errors.Is(err, wsremote.ErrDeployRunning):
+			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
+		case errors.As(err, &stepErr):
+			switch stepErr.Code {
+			case wsremote.DeployMultipleAccountsSelect:
+				accounts := stepErr.Accounts
+				if accounts == nil {
+					accounts = []wsremote.DeployAccount{}
+				}
+				remoteChatErrorDetail(w, 409, "multiple_accounts_select", "select a Cloudflare account", map[string]any{"accounts": accounts})
+			case wsremote.DeployErrorAuthRequired:
+				remoteChatError(w, 401, "auth_required", "Cloudflare authentication is required")
+			default:
+				remoteChatError(w, 502, "teardown_failed", "Cloudflare worker deletion failed")
+			}
+		case remoteChatBridgeUnavailable(err):
+			remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		case err != nil:
+			remoteChatError(w, 502, "teardown_failed", "Cloudflare worker deletion failed")
+		default:
+			writeJSON(w, 200, view)
+		}
 	case "serve/cf-deploy/status":
 		writeJSON(w, 200, b.CFDeployStatus())
 	case "serve/cf-deploy/cancel":
