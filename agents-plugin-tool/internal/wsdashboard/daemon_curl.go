@@ -87,6 +87,16 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	if allowed, classified := daemonCurlAccessExemptPolicy[lower]; classified && !allowed {
 		return true
 	}
+	// Extension credential management is browser-only, including write-only
+	// credential routes which must not be mutated through agent self-curl.
+	parts := strings.Split(strings.Trim(lower, "/"), "/")
+	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "extensions" {
+		if parts[2] == "sources" && parts[3] == "token" ||
+			parts[3] == "webhook-secret" || parts[3] == "config" ||
+			parts[3] == "auth" {
+			return true
+		}
+	}
 	switch {
 	case isExtensionIngressPath(lower):
 		// Webhook secrets and OAuth callbacks stay outside agent self-curl.

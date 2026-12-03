@@ -30,6 +30,9 @@ func (c *extensionSourceCache) peek(source string, now time.Time) (*extensionSou
 	if c.entry == nil || c.entry.origin.Source != source || now.Sub(c.fetched) >= companionSourceCacheTTL {
 		return nil, false
 	}
+	if !c.entry.Retain() {
+		return nil, false
+	}
 	return c.entry, true
 }
 
@@ -43,23 +46,29 @@ func (c *extensionSourceCache) put(bundle *extensionSourceBundle, now time.Time)
 	c.entry = bundle
 	c.fetched = now
 	if bundle != nil {
-		c.timer = time.AfterFunc(companionSourceCacheTTL, func() {
-			c.mu.Lock()
-			var expired *extensionSourceBundle
-			if c.entry == bundle {
-				expired = c.entry
-				c.entry = nil
-				c.timer = nil
-			}
-			c.mu.Unlock()
-			if expired != nil {
-				expired.Close()
-			}
-		})
+		c.timer = time.AfterFunc(companionSourceCacheTTL, func() { c.expire(bundle) })
 	}
 	c.mu.Unlock()
 	if old != nil && old != bundle {
 		old.Close()
+	}
+}
+
+// expire is shared by the timer and deterministic expiry tests.
+func (c *extensionSourceCache) expire(bundle *extensionSourceBundle) {
+	c.mu.Lock()
+	var expired *extensionSourceBundle
+	if c.entry == bundle {
+		expired = c.entry
+		c.entry = nil
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+		c.timer = nil
+	}
+	c.mu.Unlock()
+	if expired != nil {
+		expired.Close()
 	}
 }
 

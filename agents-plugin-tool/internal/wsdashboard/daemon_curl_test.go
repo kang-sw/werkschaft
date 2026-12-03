@@ -191,6 +191,14 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 
 	// Forbidden paths rejected for EVERY method (including GET and POST without even asking confirmation).
 	forbidden := []string{
+		"/api/extensions/demo/webhook-secret",
+		"/api/extensions/demo/webhook-secret/",
+		"/API/EXTENSIONS/demo/WEBHOOK-SECRET",
+		"/api/extensions//demo/./webhook-secret",
+		"/api/extensions/demo/%77ebhook-secret",
+		"/api/extensions/sources/token",
+		"/api/extensions/demo/auth/submit",
+		"/api/extensions/demo/config",
 		"/api/ext/demo/webhook/secret/event",
 		"/api/ext/demo/oauth/callback",
 		"/API/EXT/demo/OAUTH/CALLBACK",
