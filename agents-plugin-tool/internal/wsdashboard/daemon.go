@@ -324,19 +324,20 @@ type Daemon struct {
 	extLifecycleMu              sync.Mutex
 	extTestBeforeLifecycleLock  func(op string)
 	extTestAfterLocalUnregister func(id string)
+	extTestBeforeEnableWait     func(id string)
 	extFetch                    extensionFetcher
-	extSources     extensionSourceCache
-	extPanels      extensionPanelStore
-	extCache       *wsext.CacheStore
-	extCacheErr    string
-	extBlobs       *wsext.BlobStore
-	extEphemeral   *wsext.EphemeralBus
-	extState       *wsext.StateStore
-	extSupervisor  *wsext.Supervisor
-	extChat        *wschat.Service
-	extChatEvents  extChatEventBus
-	extChatNamesMu sync.RWMutex
-	extChatNames   map[string]string
+	extSources                  extensionSourceCache
+	extPanels                   extensionPanelStore
+	extCache                    *wsext.CacheStore
+	extCacheErr                 string
+	extBlobs                    *wsext.BlobStore
+	extEphemeral                *wsext.EphemeralBus
+	extState                    *wsext.StateStore
+	extSupervisor               *wsext.Supervisor
+	extChat                     *wschat.Service
+	extChatEvents               extChatEventBus
+	extChatNamesMu              sync.RWMutex
+	extChatNames                map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).

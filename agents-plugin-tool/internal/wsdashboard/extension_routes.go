@@ -657,6 +657,9 @@ func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 	// Release d.extLifecycleMu before WaitRunning so slow adapter startup
 	// cannot block concurrent register/unregister/uninstall operations.
 	if req.Enabled && snap.RunMode == wsext.RunModeBackground {
+		if fn := d.extTestBeforeEnableWait; fn != nil {
+			fn(id)
+		}
 		waitCtx, cancel := context.WithTimeout(r.Context(), extensionEnableWaitMax)
 		_ = d.extSupervisor.WaitRunning(waitCtx, id)
 		cancel()

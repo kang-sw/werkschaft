@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -1452,59 +1451,29 @@ func TestExtensionLocalDevUnregisterEnableSerialization(t *testing.T) {
 		requirePython3InDashboardTest(t)
 		d, base, cookie := startExtensionTestDaemon(t, false, "")
 		const id = "enable-wait-local"
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		port := ln.Addr().(*net.TCPAddr).Port
-		adapterPy := fmt.Sprintf(`import json, socket, sys
-while True:
-    line = sys.stdin.readline()
-    if not line:
-        break
-    msg = json.loads(line)
-    m = msg.get("method")
-    rid = msg.get("id")
-    if m == "ext/initialize":
-        with socket.create_connection(("127.0.0.1", %d)) as s:
-            s.recv(1)
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"protocol": "ws-ext/v1", "name": "Gate", "version": "1.0.0", "capabilities": []}}) + "\n")
-        sys.stdout.flush()
-    elif m == "ext/shutdown":
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}}) + "\n")
-        sys.stdout.flush()
-        sys.exit(0)
-`, port)
-
 		dir, _ := localRegistryFixture(t, id)
-		localRegistryWrite(t, filepath.Join(dir, "src", "adapter.py"), []byte(adapterPy))
+		localRegistryWrite(t, filepath.Join(dir, "src", "adapter.py"), []byte(phase3TestAdapterPy))
 		localDevRegisterHTTP(t, base, cookie, dir)
 
-		accepted := make(chan net.Conn, 1)
+		enteredWait := make(chan struct{})
+		var enteredOnce sync.Once
+		releaseWait := make(chan struct{})
+		var releaseWaitOnce sync.Once
+		release := func() { releaseWaitOnce.Do(func() { close(releaseWait) }) }
 		var wg sync.WaitGroup
-		var connMu sync.Mutex
-		var gateConn net.Conn
+
 		t.Cleanup(func() {
-			_ = ln.Close()
-			connMu.Lock()
-			if gateConn != nil {
-				_ = gateConn.Close()
-			}
-			connMu.Unlock()
+			d.extTestBeforeEnableWait = nil
+			release()
 			wg.Wait()
 		})
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c, err := ln.Accept()
-			if err == nil {
-				connMu.Lock()
-				gateConn = c
-				connMu.Unlock()
-				accepted <- c
+
+		d.extTestBeforeEnableWait = func(waitID string) {
+			if waitID == id {
+				enteredOnce.Do(func() { close(enteredWait) })
+				<-releaseWait
 			}
-		}()
+		}
 
 		type enableResult struct {
 			status int
@@ -1518,23 +1487,45 @@ while True:
 			enableDone <- enableResult{status: code, err: err}
 		}()
 
+		wstestutil.WaitSignal(t, "enable to reach WaitRunning gate", enteredWait)
+
+		unregErr := make(chan error, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, body, err := postExtJSON(base, cookie, "/local/unregister", map[string]any{"id": id})
+			if err != nil {
+				unregErr <- err
+				return
+			}
+			if code != http.StatusOK {
+				unregErr <- fmt.Errorf("unregister status=%d body=%s", code, body)
+				return
+			}
+			unregErr <- nil
+		}()
+
 		deadline := wstestutil.Deadline(t, 0)
 		timer := time.NewTimer(time.Until(deadline))
 		defer timer.Stop()
 
-		var conn net.Conn
+		// Local unregister must acquire d.extLifecycleMu and complete while enable is still gated before WaitRunning.
 		select {
-		case conn = <-accepted:
+		case err := <-unregErr:
+			if err != nil {
+				t.Fatalf("unregister during WaitRunning failed: %v", err)
+			}
 		case <-timer.C:
-			t.Fatal("timed out waiting for adapter ext/initialize gate connection")
+			t.Fatal("timed out waiting for unregister to acquire lifecycle lock while enable is gated before WaitRunning")
 		}
 
-		// Local unregister must acquire d.extLifecycleMu without waiting for enable's WaitRunning.
-		code, body, err := postExtJSON(base, cookie, "/local/unregister", map[string]any{"id": id})
-		if err != nil || code != http.StatusOK {
-			t.Fatalf("unregister during WaitRunning failed: status=%d err=%v body=%s", code, err, body)
+		select {
+		case res := <-enableDone:
+			t.Fatalf("enable completed while still gated before WaitRunning: %+v", res)
+		default:
 		}
-		_ = conn.Close()
+
+		release()
 
 		select {
 		case res := <-enableDone:
