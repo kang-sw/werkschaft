@@ -44,6 +44,7 @@ type MessagePage struct {
 	LocalLastReadTSMS     int64     `json:"local_last_read_ts_ms"`
 }
 type UserQuery struct {
+	Cursor       string
 	PluginID     string
 	WorkspaceID  string
 	Query        string
@@ -223,6 +224,16 @@ func usersTx(ctx context.Context, tx *sql.Tx, q UserQuery) ([]User, error) {
 			args = append(args, id)
 		}
 	}
+	if q.Cursor != "" {
+		var cursor []string
+		if err := json.Unmarshal([]byte(q.Cursor), &cursor); err != nil || len(cursor) != 3 {
+			return nil, invalid("invalid users cursor")
+		}
+		where += " AND (r.department,r.display_name,r.ext_user_id)>(?,?,?)"
+		for _, value := range cursor {
+			args = append(args, value)
+		}
+	}
 	query := "SELECT r.* FROM chat_users r WHERE " + where + " ORDER BY r.department,r.display_name,r.ext_user_id"
 	if q.Limit > 0 {
 		query += " LIMIT ?"
@@ -264,7 +275,7 @@ func (s *Store) OrgTree(ctx context.Context, pluginID, workspaceID string, nativ
 func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 	page := SearchPage{Hits: []SearchHit{}}
 	if q.Domain != "" && !oneOf(q.Domain, "chat", "mail") {
-		return page, fmt.Errorf("invalid search domain")
+		return page, invalid("invalid search domain")
 	}
 	terms := ftsQuery(q.Query)
 	if terms == "" {
@@ -290,7 +301,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 	if q.Cursor != "" {
 		var cursor []string
 		if err := json.Unmarshal([]byte(q.Cursor), &cursor); err != nil || len(cursor) != 5 {
-			return page, fmt.Errorf("invalid search cursor")
+			return page, invalid("invalid search cursor")
 		}
 		query += " AND (r.sort_key,r.ext_msg_id,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id)<(?,?,?,?,?)"
 		for _, value := range cursor {

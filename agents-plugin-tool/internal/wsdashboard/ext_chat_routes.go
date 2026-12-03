@@ -12,6 +12,7 @@ import (
 
 func (d *Daemon) registerExtChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/ext/chat/plugins/{plugin_id}/blobs/resolve", d.handleExtChatBlobResolve)
+	d.registerExtChatAPI(mux)
 }
 
 // Resolve only on demand. Metadata uses the existing held Type 4 SQLite store;
@@ -81,7 +82,7 @@ func (d *Daemon) handleExtChatBlobResolve(w http.ResponseWriter, r *http.Request
 		}
 		result, err := d.extSupervisor.BlobFetch(r.Context(), plugin, ref, purpose)
 		if err != nil {
-			extensionSupervisorError(w, err)
+			extChatError(w, err)
 			return
 		}
 		blobID = result.BlobID

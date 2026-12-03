@@ -74,6 +74,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
+{{if and .SysOpen .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}
 
@@ -514,6 +515,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+{{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}
 

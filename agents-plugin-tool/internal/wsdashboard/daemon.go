@@ -316,17 +316,20 @@ type Daemon struct {
 	companionSources companionSourceCache
 
 	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
-	extensions    ExtensionStore
-	extFetch      extensionFetcher
-	extSources    extensionSourceCache
-	extPanels     extensionPanelStore
-	extCache      *wsext.CacheStore
-	extCacheErr   string
-	extBlobs      *wsext.BlobStore
-	extEphemeral  *wsext.EphemeralBus
-	extState      *wsext.StateStore
-	extSupervisor *wsext.Supervisor
-	extChat       *wschat.Service
+	extensions     ExtensionStore
+	extFetch       extensionFetcher
+	extSources     extensionSourceCache
+	extPanels      extensionPanelStore
+	extCache       *wsext.CacheStore
+	extCacheErr    string
+	extBlobs       *wsext.BlobStore
+	extEphemeral   *wsext.EphemeralBus
+	extState       *wsext.StateStore
+	extSupervisor  *wsext.Supervisor
+	extChat        *wschat.Service
+	extChatEvents  extChatEventBus
+	extChatNamesMu sync.RWMutex
+	extChatNames   map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).

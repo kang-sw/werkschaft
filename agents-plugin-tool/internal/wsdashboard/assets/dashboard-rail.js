@@ -68,6 +68,7 @@
     if (window.WsOverview && window.WsOverview.holding()) { window.WsOverview.after(railKey); return; }
     if (framed) {
       if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore();
+      if (window.WsExtChat) window.WsExtChat.close();
       shPost("key", { key: "rail" });
       return;
     }
@@ -82,6 +83,7 @@
     if (!railEl) return;
     if (open) {
       if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore();
+      if (window.WsExtChat) window.WsExtChat.close();
       if (typeof shell !== "undefined" && shell && typeof shOn !== "undefined" && shOn) shSend(shOn, "rail-open");
     }
     root.classList.toggle("rail-open", !!open);

@@ -1525,6 +1525,75 @@ and this ticket in `ready/`; do not close, merge, or push.
      (pending row in that folder) and falls back to the selected folder when no
      folder declares `sent`.
 
+### Result (815dff1c0) - 2026-12-03
+
+Integrated the seven Phase 3 commits through `7c7226a36` onto develop
+`e65d9ab18175` in merge checkpoint `2f9fef85e`; fixture repairs are in
+`815dff1c04f7284bef5dfc4efe1616475d469914`, per owner decision (50)=a.
+
+- Added the local-only HTTP/SSE client surface, generalized Tracker/Chat/Mail
+  handles and universal add menu, capability-driven TypeScript drawer, safe AST
+  rendering, Mail folders/composer, proposals, incremental updates and translations.
+  Kept develop's shell capability replay, caption inset, remote-chat asset coverage,
+  fullscreen overlay coverage and all existing locale values during conflict resolution.
+- All eleven locales contain the same 86 `js.extchat.*` keys; every pre-existing
+  develop key/value was checked and retained. Existing Phase 1/2 stores and raw
+  records remain authoritative; no schema/protocol boundary is introduced (T0).
+- Finding A: optimistic Mail DOM presence preceded the POST/RPC record. Await the
+  successful fallback-send response before asserting its Inbox target.
+- Finding B: the lead confirmed the historical log predates `04ccbd1a0`, which
+  added resolved HTTP persistence polling before leaving the room. It does not
+  reproduce on this tree. Both JavaScript cursor checks and the final Go prefs
+  assertion pass; observed persisted cursor was 1800000000000. The SQL upsert
+  advances only for a greater timestamp, and `/live` updates message projection,
+  not host preferences. No product assertion was weakened or store change needed.
+- Finding C: develop also had the stale three-button shell expectation. Include
+  the rendered memo control between Home and global settings.
+
+Verification ran on w5090 through admitted parallel-run slots with sync inside
+the slot; no Go build/test ran on local Windows.
+
+- Job `exec_blanching-rhyme-prewar`:
+  `node frontend/build.mjs --install`, package asset generation, and
+  `npm run --prefix frontend verify` passed (typechecks, 645 tests).
+  `go test -v -count=1 -timeout 5m -run
+  'Test(ExtChatDrawerBrowser|ShellTopbarBrowser|Ext|Tracker)' ./internal/wsdashboard`
+  passed (63.070s; drawer browser 38.30s, shell browser 6.27s).
+  `go test -count=1 ./internal/wsi18n ./internal/wschat`: wschat passed
+  (0.773s); wsi18n failed on historical fixture references to
+  `gear.theme.auto` and `gear.theme.auto.sub`. Both keys were already absent
+  at `5a8761df4`, `e65d9ab18175`, and `2f9fef85e`; left unchanged.
+- Final job `exec_alright-grill-outer`:
+  `go test -count=1 -run '^TestTestwaitRatchet$' ./internal/wstestutil`
+  passed (1.089s), confirming zero new timer violations.
+  `go test -race -count=1 ./internal/wsext ./internal/wschat ./internal/wscred
+  ./internal/wsi18n`: wsext (5.839s), wschat (6.136s), wscred (3.062s)
+  passed; wsi18n retained the same baseline failure.
+  `go test -race -short -count=1 ./internal/wsdashboard` failed (204.305s)
+  on unchanged `audit_routes_test.go:626` (17 allocations for a 1 MiB seam)
+  and the pre-existing `css_collision_test.go:345` dashboard/whiteboard
+  `.close` collision. Neither file was edited.
+  `GOOS=windows go build ./...` passed. The shell ran these commands
+  separately; its exit 0 reflects the successful build, not a green test gate.
+- Eight screenshot pairs were refreshed from the tested final code at 1440x1000:
+  lv1-rail, lv2-rail, lv3-rail, group-rail, lv4-chat, rich-proposal, popover,
+  and Mail. All actual/reference pairs were inspected side by side, including
+  the recaptured Mail reader and composer; zero `failure.actual.png`.
+  Structure, capability Hide behavior and tonal styling align; fixture content,
+  language and shell geometry differ, so this is not pixel equality.
+- Local frontend bundles were regenerated; package asset `--check` passed
+  after regeneration. LF checks report CR=0 and `git diff --check` passes.
+  Read-only merge-tree against develop is clean.
+- Removed local `D:/Temp/wschat-p3-captures`, `D:/Temp/wschat-p3-fresh`,
+  the new final capture directory and all remote `/tmp/wschat-p3-*` plus
+  the temporary capture export. No binary captures were committed.
+
+No new independent review was requested for this integration; imported review
+fixes remain included. No Windows V3 syscall/latency measurements were performed.
+The broader suite failures remain visible for lead follow-up; they do not justify
+unrelated edits in this assignment. Phase 4 remains unresolved. Keep the ticket in
+`ready/`; do not merge, push, close the ticket or release the worktree.
+
 ### Phase 4: Deterministic Mock Adapter (`ws-ext/v1` Simulator) & Python Adapter SDK/Template
 
 *Depends on Phase 3.*
