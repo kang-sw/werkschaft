@@ -110,11 +110,15 @@ func (u *userAlarms) Disarm(replyID, alarmID string) (bool, error) {
 }
 
 func (u *userAlarms) sessionForgotten(replyID string) {
-	if !u.store.HasActive(replyID) {
+	if u.watcher == nil && !u.store.HasActive(replyID) {
 		return
 	}
 	go func() {
 		if !u.runner.Exists(replyID) {
+			if u.watcher != nil {
+				u.watcher.OnLeadClosed(replyID)
+				return
+			}
 			if _, err := u.store.PurgeSession(replyID); err != nil && !errors.Is(err, wsalarm.ErrStoreClosed) && u.logw != nil {
 				fmt.Fprintf(u.logw, "dashboard: alarm cleanup: %v\n", err)
 			}

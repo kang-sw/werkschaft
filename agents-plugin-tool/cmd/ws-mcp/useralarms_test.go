@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -206,5 +209,75 @@ func TestUserAlarmsHostBindingAndClose(t *testing.T) {
 	h.close(io.Discard)
 	if _, _, _, err := u.Add("lead", "later"); !errors.Is(err, wsalarm.ErrStoreClosed) {
 		t.Fatalf("closed add = %v", err)
+	}
+}
+
+func TestUserAlarmsForgetCancelsWatcher(t *testing.T) {
+	for _, inflight := range []bool{false, true} {
+		t.Run(map[bool]string{false: "debounce", true: "inflight"}[inflight], func(t *testing.T) {
+			r := &userAlarmRunnerFake{open: map[string]bool{"lead": true}, existsRead: make(chan struct{}, 4)}
+			changed := make(chan struct{}, 4)
+			u := openUserAlarmsFixture(t, t.TempDir(), r, nil, func(string) { changed <- struct{}{} })
+			a, _, _, err := u.Add("lead", "done")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.WaitSignal(t, "alarm added", changed)
+			clock := &alarmE2EClock{now: time.Unix(0, 0)}
+			entered, cancelled, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			calls, deliveries := 0, 0
+			u.watcher = wsalarm.NewWatcher(wsalarm.WatcherOptions{
+				Store: u.store, AfterFunc: clock.after,
+				BoardVersion: func(string, string) string { return "new-evidence" },
+				RunStage1: func(ctx context.Context, _, _, _, _, _ string, _ json.RawMessage) (string, error) {
+					calls++
+					close(entered)
+					<-ctx.Done()
+					close(cancelled)
+					return `{"suspected":[{"alarm_id":"` + a.ID + `","urgency":"alarm","reason":"late","evidence":"late"}]}`, nil
+				},
+				DeliverCheck: func(string, uint64, string) error { deliveries++; return nil },
+			})
+			u.watcher.OnLeadIdle("lead", wsalarm.IdleSnapshot{})
+			if clock.count() != 1 {
+				t.Fatal("fixture did not reach debounce")
+			}
+			if inflight {
+				go func() { clock.flush(); close(done) }()
+				wstestutil.WaitSignal(t, "stage1 entered", entered)
+			}
+			// Losing only the index row is not enough to end a live lead.
+			u.sessionForgotten("lead")
+			wstestutil.WaitSignal(t, "live owner checked", r.existsRead)
+			if !u.store.HasActive("lead") {
+				t.Fatal("index-only removal purged live lead")
+			}
+			r.mu.Lock()
+			r.open["lead"] = false
+			r.mu.Unlock()
+			u.sessionForgotten("lead")
+			wstestutil.WaitSignal(t, "missing owner checked", r.existsRead)
+			wstestutil.WaitSignal(t, "forgotten alarm purge committed", changed)
+			if inflight {
+				wstestutil.WaitSignal(t, "forgotten stage1 cancelled", cancelled)
+				wstestutil.WaitSignal(t, "cancelled evaluation joined", done)
+			} else {
+				clock.mu.Lock()
+				stopped := clock.timers[0].stopped
+				clock.mu.Unlock()
+				if !stopped {
+					t.Fatal("forget did not stop debounce")
+				}
+				clock.flush() // force the cancelled callback through its stale guard
+			}
+			u.watcher.Close()
+			wantCalls := 0
+			if inflight {
+				wantCalls = 1
+			}
+			if calls != wantCalls || deliveries != 0 || u.store.HasActive("lead") {
+				t.Fatalf("calls=%d deliveries=%d active=%v", calls, deliveries, u.store.HasActive("lead"))
+			}
+		})
 	}
 }
