@@ -3,6 +3,9 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
+const selectionSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/dashboard-composer-selections.js'), 'utf8');
+const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf('  function selectionMentions('), selectionSource.indexOf('  // hostMention'));
+
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -28,7 +31,7 @@ const [base] = process.argv.slice(2);
     await frame.evaluate(() => {
       const fixture = document.createElement('div');
       fixture.id = 'diagram-selection-fixture';
-      fixture.innerHTML = '<p>Prose excerpt</p><div class="wsv-cam-viewport"><svg><foreignObject><span>SVG LABEL</span></foreignObject></svg></div>';
+      fixture.innerHTML = '<p>First paragraph</p><p>Second<br>line</p><div class="wsv-cam-viewport"><svg><foreignObject><span>SVG LABEL</span></foreignObject></svg></div>';
       document.querySelector('.doc-body').appendChild(fixture);
       const range = document.createRange();
       range.setStart(fixture.querySelector('p').firstChild, 0);
@@ -36,7 +39,19 @@ const [base] = process.argv.slice(2);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     });
-    await page.waitForFunction(() => window.diagramSelections.includes('Prose excerpt'));
+    await page.waitForFunction(() => window.diagramSelections.includes('First paragraph\n\nSecond\nline'));
+    const filteredHostText = await frame.evaluate(source => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const topic = document.createElement('section');
+      topic.setAttribute('data-topic', 'test');
+      // Run the production no-entry path against real DOM ranges and fragments.
+      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+        source + '; return selectionMentions;')(document,
+        selector => Array.from(fixture.querySelectorAll(selector)),
+        (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+      return mentions(getSelection().getRangeAt(0), topic, topic, 'ignored')[0].text;
+    }, selectionMentionsSource);
+    assert.equal(filteredHostText, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)));
     await frame.evaluate(() => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector('#diagram-selection-fixture span'));

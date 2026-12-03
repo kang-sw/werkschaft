@@ -360,7 +360,13 @@
         else if (base.querySelectorAll && Array.prototype.some.call(base.querySelectorAll(".wsv-cam-viewport"), function (el) { return range.intersectsNode(el); })) {
           var fragment = range.cloneContents();
           fragment.querySelectorAll("script, style, template, [hidden], .wsv-cam-viewport").forEach(function (el) { el.remove(); });
-          text = fragment.textContent;
+          // Detached textContent omits rendered block and explicit line breaks.
+          fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
+            el.parentNode.insertBefore(d.createTextNode("\n"), el);
+            if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(d.createTextNode("\n"), el.nextSibling);
+            else el.remove();
+          });
+          text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
         }
       }
       if (!text && !selLast) return;

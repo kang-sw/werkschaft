@@ -239,6 +239,15 @@ check("diagram-only selection makes no mention", hostMention(), null);
 sel = nativeSelection(boundedText, 7, label, label.nodeValue.length);
 check("prose into diagram excludes labels", hostMention().m, {topic:"ship-gate", text:"Complete sentence ending. STRAY next element", entry:"e40"});
 
+var sandwich = t1.add(new El("div", "entry", {"data-entry":"e41"}));
+var leftLabel = new Text(sandwich.add(new El("div", "wsv-cam-viewport")), "LEFT DIAGRAM");
+var middle = new Text(sandwich.add(new El("p")), "Keep this prose");
+var rightLabel = new Text(sandwich.add(new El("div", "wsv-cam-viewport")), "RIGHT DIAGRAM");
+[false, true].forEach(function (backwards) {
+  sel = nativeSelection(leftLabel, 0, rightLabel, rightLabel.nodeValue.length, backwards);
+  check("two-diagram sandwich retains prose " + backwards, hostMention().m, {topic:"ship-gate", text:"Keep this prose", entry:"e41"});
+});
+
 var pending = null; mpend = null;
 function placeMention(p) { pending = p; mpend = p; }
 function hideMention() { pending = null; mpend = null; }

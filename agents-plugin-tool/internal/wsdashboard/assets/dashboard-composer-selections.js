@@ -60,7 +60,13 @@
       if (boardQ(".wsv-cam-viewport").some(function (el) { return range.intersectsNode(el); })) {
         var fragment = range.cloneContents();
         fragment.querySelectorAll(".wsv-cam-viewport").forEach(function (el) { el.remove(); });
-        text = fragment.textContent;
+        // Detached textContent omits rendered block and explicit line breaks.
+        fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
+          el.parentNode.insertBefore(doc.createTextNode("\n"), el);
+          if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(doc.createTextNode("\n"), el.nextSibling);
+          else el.remove();
+        });
+        text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
       }
       var plain = ta === tf && mentionOf(ta.getAttribute("data-topic"), itemIdAt(range.startContainer), itemIdAt(range.endContainer), text);
       return plain ? [plain] : [];
@@ -99,7 +105,8 @@
     if (!region("board") || !sel || sel.isCollapsed || !sel.rangeCount) return null;
     var a = selEl(sel.anchorNode), f = selEl(sel.focusNode), act = doc.activeElement;
     if (!a || !f || !inBoard(a) || !inBoard(f)) return null;
-    if (a.closest(".wsv-cam-viewport") && f.closest(".wsv-cam-viewport")) return null;
+    var diagram = a.closest(".wsv-cam-viewport");
+    if (diagram && diagram === f.closest(".wsv-cam-viewport")) return null;
     if (act && (/^(TEXTAREA|INPUT)$/.test(act.tagName) || act.isContentEditable) && inBoard(act)) return null;
     var ta = a.closest("section.topic[data-topic]"), tf = f.closest("section.topic[data-topic]");
     if (!ta || !tf) return null;
