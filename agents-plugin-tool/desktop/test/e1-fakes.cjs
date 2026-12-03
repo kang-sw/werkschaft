@@ -179,14 +179,14 @@ function fakeDialog(responses = []) {
 
 // Loads a preload file with a fake 'electron' module (contextBridge +
 // ipcRenderer) and returns what it exposed.
-function loadPreload(file, { sendSync = () => null, globals = {} } = {}) {
+function loadPreload(file, { sendSync = () => null, invoke = null, globals = {} } = {}) {
   const exposed = {};
   const sent = [];
   const listeners = new Map();
   const ipcRenderer = {
     send: (channel, ...args) => sent.push([channel, ...args]),
     sendSync: (channel, ...args) => sendSync(channel, ...args),
-    invoke: (channel, ...args) => { sent.push([channel, ...args]); return Promise.resolve(true); },
+    invoke: (channel, ...args) => { sent.push([channel, ...args]); return invoke ? invoke(channel, ...args) : Promise.resolve(true); },
     on: (channel, fn) => { listeners.set(channel, [...(listeners.get(channel) || []), fn]); },
   };
   const electron = { contextBridge: { exposeInMainWorld: (key, value) => { exposed[key] = value; } }, ipcRenderer };

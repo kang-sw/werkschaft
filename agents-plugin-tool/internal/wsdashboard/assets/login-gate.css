@@ -81,3 +81,23 @@ kbd { font:600 10.5px var(--wb-mono); border:1px solid var(--wb-line); border-bo
 :root[data-desktop-titlebar][data-mode="rig-studio"] .rs-app { height: calc(100vh - 36px); }
 
 :root[data-desktop-titlebar] .lg-page { min-height: calc(100dvh - 36px); }
+.desktop-caps { display: none; }
+:root[data-desktop-titlebar="linux"] .desktop-caps {
+  position: fixed; top: 0; right: 0; height: 36px; z-index: 80;
+  display: flex; align-items: stretch; pointer-events: auto; user-select: none;
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap {
+  box-sizing: border-box; width: 46px; height: 36px; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--desktop-fallback-fg, #5f646b);
+  display: grid; place-items: center; cursor: default; -webkit-app-region: no-drag; app-region: no-drag;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap svg {
+  width: 10px; height: 10px; display: block; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap:hover { background: var(--wb-muted); color: var(--wb-fg); }
+:root[data-desktop-titlebar="linux"] .desktop-cap:active { background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted)); color: var(--wb-fg); }
+:root[data-desktop-titlebar="linux"] .desktop-cap.close:hover { background: #c42b1c; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap.close:active { background: #b22a1b; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap .restore, :root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
+:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }

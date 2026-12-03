@@ -5,32 +5,57 @@ const vm = require('node:vm');
 const assets = path.join(__dirname, '../assets');
 const source = fs.readFileSync(path.join(assets, 'dashboard-shell-host.js'), 'utf8');
 const block = source.slice(source.indexOf('  var shCaptionInset'), source.indexOf('  var shSettingsDialog'));
-const events = {}, clicks = {}, attrs = new Set(), properties = new Map();
-let writes = 0, broadcasts = 0, home = 0, popup;
+const events = {}, clicks = {}, attrs = new Map(), properties = new Map(), maxAttrs = new Map();
+let writes = 0, broadcasts = 0, home = 0, popup, capCalls = [];
+const maxBtn = { setAttribute: (k, v) => maxAttrs.set(k, v) };
 const context = { shell: true, Number, root: {
-  hasAttribute: key => attrs.has(key), removeAttribute: key => attrs.delete(key),
+  hasAttribute: key => attrs.has(key),
+  getAttribute: key => (attrs.has(key) ? attrs.get(key) : null),
+  setAttribute: (key, value) => attrs.set(key, String(value)),
+  removeAttribute: key => attrs.delete(key),
   style: {setProperty: (key, value) => { properties.set(key, value); writes++; }}
-}, $: id => ({addEventListener: (_, fn) => {clicks[id] = fn;}, getBoundingClientRect: () => ({left: 12, bottom: 36})}),
-window: {addEventListener: (name, fn) => {events[name] = fn;}, __wsDesktopTitlebar: {popup: value => {popup = value;}}},
+}, $: id => ({
+  addEventListener: (_, fn) => {clicks[id] = fn;},
+  getBoundingClientRect: () => ({left: 12, bottom: 36}),
+  querySelector: sel => (id === 'desktop-caps' && sel === '.desktop-cap.max' ? maxBtn : null),
+}),
+window: {addEventListener: (name, fn) => {events[name] = fn;}, __wsDesktopTitlebar: {
+  popup: value => {popup = value;},
+  minimize: () => {capCalls.push('minimize');},
+  toggleMaximize: () => {capCalls.push('toggleMaximize');},
+  close: () => {capCalls.push('close');},
+}},
 railHome: () => {home++;}, shTop: {style: {transform: 'translateY(-100px)'}},
 shFrames: [{id: 1}, {id: 2}], shSettings: () => {broadcasts++;}, shSettingsEntry: null };
 vm.createContext(context); vm.runInContext(block, context);
 const change = detail => events['ws-titlebar-change']({detail});
 change({inset: 138}); clicks['desktop-home'](); clicks['desktop-menu']();
-assert.equal(writes, 0); assert.equal(home, 0); assert.equal(popup, undefined);
-attrs.add('data-desktop-titlebar'); attrs.add('data-fscrolled');
+clicks['desktop-caps']({target: {closest: () => ({getAttribute: () => 'minimize'})}});
+assert.equal(writes, 0); assert.equal(home, 0); assert.equal(popup, undefined); assert.deepEqual(capCalls, []);
+attrs.set('data-desktop-titlebar', 'win32'); attrs.set('data-fscrolled', '');
 change({inset: 138, height: 36, maximized: false});
 assert.equal(properties.get('--desktop-caption-inset'), '138px');
 assert.equal(broadcasts, 2); assert.equal(context.shTop.style.transform, '');
 assert.equal(attrs.has('data-fscrolled'), false);
+assert.equal(attrs.has('data-desktop-maximized'), false);
+assert.equal(maxAttrs.get('aria-label'), 'Maximize');
 change({inset: 138, height: 36, maximized: true});
 assert.equal(writes, 1); assert.equal(broadcasts, 2);
+assert.equal(attrs.get('data-desktop-maximized'), '1');
+assert.equal(maxAttrs.get('aria-label'), 'Restore');
+clicks['desktop-caps']({target: {closest: () => ({getAttribute: () => 'minimize'})}});
+assert.deepEqual(capCalls, [], 'Windows mode ignores Linux caption clicks');
+attrs.set('data-desktop-titlebar', 'linux');
+for (const cap of ['minimize', 'toggle-maximize', 'close']) {
+  clicks['desktop-caps']({target: {closest: () => ({getAttribute: () => cap})}});
+}
+assert.deepEqual(capCalls, ['minimize', 'toggleMaximize', 'close']);
 for (const inset of [-1, NaN, Infinity, 'invalid']) change({inset});
 assert.equal(writes, 1);
 change({inset: 92}); assert.equal(writes, 2); assert.equal(broadcasts, 4);
 clicks['desktop-home'](); clicks['desktop-menu']();
 assert.equal(home, 1); assert.equal(popup.x, 12); assert.equal(popup.y, 36);
-console.log('titlebar gating, zoom, duplicate-update cost, Home and popup passed');
+console.log('titlebar gating, zoom, duplicate-update cost, Home, popup and Linux caps passed');
 
 const scrollSource = source.slice(source.indexOf('  function shScroll(ent)'), source.indexOf('  function shSearch()'));
 let scrollWrites = 0;
@@ -109,4 +134,22 @@ test('frame popovers keep their stacking and disable native drag hit testing', (
   const inactive = rule(`${desktop}:is([data-fpopover], [data-fdim]) .top,
 ${desktop}:is([data-fpopover], [data-fdim]) .top *`);
   assert.match(inactive, /-webkit-app-region: no-drag/);
+});
+
+test('Linux custom caption controls live outside .dwrap above --z-modal with 46px rectangular geometry', () => {
+  const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
+  const shellTmpl = template.slice(template.indexOf('{{define "shell"}}'), template.indexOf('{{define "railbtn"}}'));
+  const dwrapClose = shellTmpl.indexOf('{{template "memopad"}}</div></div>');
+  const capsAt = shellTmpl.indexOf('id="desktop-caps"');
+  assert.ok(dwrapClose > 0 && capsAt > dwrapClose, 'desktop-caps lives outside .dwrap');
+  assert.match(rule('.desktop-caps'), /display: none/);
+  const caps = rule(':root[data-desktop-titlebar="linux"] .desktop-caps');
+  for (const decl of ['position: fixed', 'top: 0', 'right: 0', 'z-index: calc(var(--z-modal, 70) + 10)', 'pointer-events: auto', '-webkit-app-region: no-drag']) {
+    assert.ok(caps.includes(decl), decl);
+  }
+  const cap = rule(':root[data-desktop-titlebar="linux"] .desktop-cap');
+  for (const decl of ['width: 46px', 'height: 100%', 'border-radius: 0', '-webkit-app-region: no-drag']) {
+    assert.ok(cap.includes(decl), decl);
+  }
+  assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap.close:hover'), /background: #c42b1c/);
 });

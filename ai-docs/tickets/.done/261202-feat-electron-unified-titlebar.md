@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dc89272a449cfde4
 sage-review-completeness-reviewed: dc89272a449cfde4
+completed: 2026-12-03
 ---
 
 # Electron unified titlebar (Windows titleBarOverlay + Linux custom caption controls)
@@ -450,3 +451,39 @@ Verification:
   drag, double-click maximize; controls usable with a popover, a dimmed
   frame modal and a shell `<dialog>` open; T0 legacy strip with its caps
   against an older daemon.
+
+### Result (a54b34270) - 2026-12-03
+
+Implemented Phase 2 on `impl/develop/siren-xerox-doily`, completing all phases of this ticket.
+
+- **Native-window architecture adaptation (`(2044)=a` / `874eafadf`):** Rather than re-introducing the child `WebContentsView` and `mainHandle` facade removed on `develop`, Phase 2 extends the direct `BrowserWindow.webContents` hosting to Linux (`frame: false` in `window-chrome.cjs` `windowOptions`; `main-policy.cjs` merges chrome options and adds `titlebar.v1` on `win32` and `linux`; `main.cjs` loads `window-chrome.cjs` on both). `attachTitleStrip` attaches the detached 34px fallback strip only for legacy documents.
+- **DevTools preservation (`(2058)=b` / `792b50ae`):** Preserved unconditional `devToolsAllowed() === true` for main and secondary dashboard windows while keeping utility views (`window-chrome.cjs` strip, `browser-cards.cjs`) at `devTools: false`.
+- **Legacy strip & Linux IPC (`desktop/electron/`, `desktop/ui/`):** Added `StripState.customCaps` (`true` on Linux, `false` on Windows) driving `:root.custom-caps` in `strip.css`/`strip.js` so legacy daemons retain `[— □ ×]` controls under `frame: false` on Linux while Windows keeps `.caps` hidden behind `titleBarOverlay`. `titlebarState()` pushes unscaled `3 * CAPTION_WIDTH` (138) CSS px on Linux (DOM controls scale with page zoom) and skips `setTitleBarOverlay` on Linux. Added `ws:titlebar:command` across `ipc-channels.cjs`, `preload.cjs`, `local-pages.cjs`, and `local-preload.cjs`, gated on `platform === 'linux' && unified && fromDashboard(event)` plus user activation in preload, sharing the `minimize` / `toggle-maximize` / `close` action table with the legacy strip. Added Linux 46×36 rectangular `#desktop-caps` to local pages (`index.html`, `python-missing.html`, `titlebar.css`, `titlebar.js`).
+- **Dashboard shell & fallback pages (`internal/wsdashboard/assets/`):** Placed `#desktop-caps` directly under `<body>` outside `.dwrap` at `z-index: calc(var(--z-modal, 70) + 10)` in `dashboard.tmpl` / `dashboard-ide-shell.css` with 46px × full topbar-height rectangular Windows-parity geometry per owner `(2021)=a`. `dashboard-shell-host.js` wires caption commands, updates `data-desktop-maximized` and `aria-label` without redundant inset writes/broadcasts, and reparents `#desktop-caps` into the topmost open modal `<dialog>` with `popover="manual"` + `showPopover()` so controls stay non-inert and above `::backdrop` / `overflow: hidden`, synchronously evacuating back to `document.body` before `close()` / `remove()`. Added matching Linux `#desktop-caps` and maximized state toggling to `login-gate.{tmpl,css,js}` and `companion-rig-studio.tmpl` / `dashboard-companion-rig-studio.{css,js}`.
+- **Compatibility & performance:** T0 unchanged (no new required fields, no stored data or MCP protocol changes; non-Linux and browser pages leave `#desktop-caps` hidden). Interactive state/inset updates perform zero file I/O and guard against redundant DOM writes.
+
+Verification (Go/frontend/Playwright on `w5090` with `--sync` inside `D:/sys_lock.sh remote w5090 parallel-run`; focused Node tests locally):
+
+- Focused desktop titlebar tests locally (`NODE_PATH=... node --test desktop/test/{window-chrome,strip-page,main,preload,local-pages}.test.cjs`): 87 passed, 0 failed (`exec_runt-silo-desecrate`).
+- Desktop tests on Linux `w5090` (`npm test --prefix desktop`): 604 passed, 5 platform skipped; only the 2 Windows `resedit`-dependent test files (`package-win.test.cjs`, `windows-version-info.test.cjs`, 7 failing cases on Linux due to absent `resedit` module) ran locally with `NODE_PATH` and passed 14/14 (`exec_snack-renewably-viselike`).
+- Dashboard titlebar JS tests locally (`node internal/wsdashboard/testdata/titlebar.test.cjs`): 5 passed, 0 failed (`exec_runt-silo-desecrate`).
+- `go vet ./internal/wsdashboard`: pass (`exec_designate-epilogue-perennial`).
+- `go test -short -count=1 ./internal/wsdashboard -run "TestDesktopTitlebar|TestLucideIcons|TestCompanionRigStudioBundleIsolationAndCaps"`: pass (0.353s); same selector with `-race`: pass (8.709s) (`exec_designate-epilogue-perennial`).
+- Chromium Playwright tests on `w5090` (`WS_PLAYWRIGHT_MODULE` + `PLAYWRIGHT_BROWSERS_PATH` + `frontend/build.mjs` 18 bundles):
+  - `TestUnifiedTitlebarBrowser`: pass (13.24s, `exec_strive-acrobat-relive`) — verifies 46×36 rectangular geometry outside `.dwrap`, minimize/toggle-maximize/close clicks, maximize/restore SVG glyph and `aria-label` toggling, hit-testing/clickability over `data-fpopover`, `data-fdim`, and modal `<dialog>` (`showModal()` top layer, non-inert), and nested transient `close()+remove()` evacuation.
+  - `TestLoginGateBrowser`: pass (31.56s, `exec_strive-acrobat-relive`) — verifies fallback bar and Linux caption controls + maximize/restore glyph toggling in dark and light themes.
+  - `TestCompanionRigStudioBrowser`: pass (30.30s, `exec_reminder-unfasten-flap`) — verifies Rig Studio fallback bar and Linux caption controls + maximize/restore glyph toggling alongside full VRM 0.x/1.0 studio suite.
+- Visual side-by-side comparison against `ai-docs/assets/mockups/261202/electron-unified-titlebar/index.html` (inspected fetched PNGs in `D:/Temp/titlebar-p2-shots/`, cleaned up afterward):
+  - `compared titlebar-unified-linux-dark-1280.png vs titlebar-reference-dark-1280.png` (Windows 46×36 geometry reference per owner `(2021)=a`, overriding mockup's rounded Linux CSD toggle): match on unified 36px chrome layout, 46×36 rectangular flush-right caption buttons, hover tokens, and non-overlap down to 800px (`titlebar-unified-linux-dark-800.png`); expected fixture-content differences only.
+  - `compared {dark,light}-unified-titlebar-linux-1280.png vs titlebar-fallback-reference-{dark,light}-1280.png`: match on 36px fallback bar, 46×36 rectangular caption buttons, `#c42b1c` close hover, and light/dark tokens; expected login-gate vs connection-standby body difference only.
+- Fresh one-pass `code-review-lite` review (`id:geckopromenademobilityponcho`): clean (0 Critical, 0 Important, 0 Minor) over actual branch range `792b50ae..a54b3427` (33 files). Review artifact: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@5ed38275/review-paths/58dd797e-01-findings.md` (supersedes `b117c821-01-findings.md`, which had inspected two-dot `develop..HEAD` after `develop` advanced).
+
+Unresolved / verification limits:
+
+- Native Linux X11 and Wayland host acceptance remains unexecuted in this Windows/headless-Linux environment: outer frameless resize edges/corners, actual Electron drag and double-click maximize, application-menu accelerators on frameless Linux windows, live modal hit testing inside Electron, and T0 legacy strip with visible `.caps` against an older daemon. Headless Chromium and Node unit tests do not claim these.
+- Pre-existing `TestShellTopbarBrowser` baseline failure at 1920px (`rail toggle button sits in Top-Left`, unchanged from Phase 1 Result) was left untouched.
+
+
+## Resolution (2026-12-03)
+
+Phase 1 (Windows titleBarOverlay, unified topbar, T0 fallback) and Phase 2 (Linux frameless with custom 46px rectangular caption controls across shell, fallback, local, and legacy strip surfaces) are implemented and verified. Native Linux X11/Wayland host acceptance remains a manual follow-up outside this headless verification environment.
