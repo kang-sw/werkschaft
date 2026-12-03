@@ -1640,3 +1640,66 @@ unrelated edits in this assignment. Phase 4 remains unresolved. Keep the ticket 
    - Python SDK unit tests (`python -m unittest discover`) and Go supervisor
      smoke test against `template-chat-adapter` (skipped cleanly only when no
      Python 3 interpreter is present in the test environment).
+
+### Result (566bdcb763) - 2026-12-03
+
+Implemented Phase 4 in `566bdcb763002d08882f650b194c65f4cc1a657c`.
+
+- Added the zero-network Go `ws-ext-mock-chat` CLI and reusable
+  `wschat/mockadapter` simulator with all eleven scenarios, seeded fixtures,
+  capability presets, configurable limits/delays, idempotent rate-limit retry,
+  two-step reauthentication with staged challenge image, offline cache continuity,
+  echo-before-reply ordering, RAM ephemeral bursts and lazy image/thumbnail/file
+  staging. Mail fixtures include Inbox, Sent, Drafts, Trash and an unclassified
+  folder. All sends acknowledge their cache echo before returning.
+- Added the stdlib Python 3.10+ SDK with bounded binary NDJSON, a reentrant
+  synchronous JSON-RPC router, lifecycle/auth/cursor helpers, capabilities and
+  limits builders, delta/full-conversation snapshot builder, blob staging with
+  SHA-256 and abort cleanup, ephemeral emitter and canonical errors. The
+  installable marketplace template vendors the SDK, declares configurable
+  secrets, and documents two-tier wscred ownership and Sent `folder_role`.
+  Tests enforce vendored-source and manifest equality.
+- Added supervisor/dashboard E2E coverage for all eleven scenarios through real
+  isolated stdio processes, HTTP/SSE, projection/FTS, mail folder roles, rich AST
+  and lazy blob routes, approval, rate-limit deduplication and ephemeral TTL
+  expiry with zero SQLite changes. Python template supervisor smoke skips only
+  when no Python 3 interpreter is available. Mock unit/protocol tests cover
+  validation, deterministic seeds, framing, bidirectional calls and send limits.
+- No existing production files or protected parallel-review files changed.
+  This is additive T0 reference code: it uses the existing `ws-ext/v1` handlers,
+  schema-version-1 cache and host-owned Type 4 metadata/Type 5 blobs.
+
+Verification ran on w5090 through admitted parallel-run slots with sync inside
+slots; no Go test or build ran locally on Windows.
+
+- Final job `exec_maternity-valid-coyness` exited 0 with fail-fast shell semantics:
+  - `python3 -m unittest discover -v` in `sdk/ws-ext-python`: 12 passed (0.071s).
+  - `go test -race -count=1 -timeout 5m ./internal/wschat/mockadapter
+    ./internal/wsext ./internal/wschat`: passed (1.082s, 5.795s, 5.687s).
+  - `go test -race -count=1 -timeout 5m -run
+    'Test(ChatMock|DaemonChat|ExtChatBlob)' ./internal/wsdashboard`: passed
+    (17.126s), including all eleven simulator scenarios.
+  - `go test -count=1 -run '^TestTestwaitRatchet$' ./internal/wstestutil`:
+    passed (1.150s).
+  - `python3 scripts/generate-package-assets.py --check` and
+    `GOOS=windows go build ./...`: passed.
+- Targeted dashboard iteration `exec_ecard-keenness-sepia` passed all scenarios
+  (0.623s). Initial `exec_unmasked-chain-confidant` compiled and passed the
+  Python supervisor smoke but exposed an absolute executable path in the new
+  dashboard fixture; fixed the fixture to link/copy a plugin-relative executable.
+  No production launcher guard was changed.
+- Remote frontend/package preparation `exec_qualify-passable-refract` passed.
+  New Go files were formatted remotely and retrieved. All 21 implementation and
+  plan files have CR=0; `git diff --check` passes.
+
+No independent review or new browser screenshot run was requested for this
+phase; the Go E2E checks existing rich rendering AST and byte routes. The Python
+transport deliberately has one thread and requires bounded handlers. Callers
+must unblock abstract nonclosable readers when cancelling the Go simulator.
+No Windows security-software syscall/latency measurement was performed.
+Keep this ticket in `ready/`; lead review/merge/closing remains outstanding.
+
+Read-only `git merge-tree --write-tree HEAD develop` passed against the current
+`develop` tip with no conflicts. `ws/tickets.verify` passed with the existing
+Sage digest freshness warning; this update only appends implementation evidence
+and leaves the settled decisions and phase plans unchanged.
