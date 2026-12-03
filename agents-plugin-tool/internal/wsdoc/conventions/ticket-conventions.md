@@ -24,7 +24,7 @@ housekeeping outside product behavior.
   backlog with recoverable intent. `ready/` contains actionable work whose
   prerequisites are themselves ready or done. `.done/` and `.dropped/` contain
   completed and abandoned work.
-- Active attention is discovered from the status directories via `tickets.query`/`project_tree`, not a cached index section; only `ready/` entries are direct implementation targets.
+- Active attention is discovered from the status directories via `tickets.query`/`project_tree`, not a cached index section; standard execution targets `ready/` entries after fact-population and configured Sage review, with a narrow exception for a trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open decision or new structure, and zero design or compatibility risk, which may use the delegate-and-close shortcut without `ready/` promotion overhead.
 - Move tickets with `tickets.close(stem, status)` (to done/dropped) or
   `tickets.move(stem, to)` (idea/todo/ready) MCP tools; use native `git mv`
   as fallback when MCP tools are unavailable. No cross-link updates needed.
