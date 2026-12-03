@@ -293,6 +293,10 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view, err := b.UpdateServeConfig(r.Context(), req)
+		if errors.Is(err, wsremote.ErrDeployRunning) {
+			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
+			return
+		}
 		if err != nil {
 			remoteChatError(w, 400, "invalid_request", "invalid relay configuration")
 			return

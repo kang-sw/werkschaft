@@ -584,6 +584,7 @@ func TestRemoteChatCFDeployRoutesAndProgress(t *testing.T) {
 	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
 		remoteError(t, remoteRequest(t, f.d, "POST", path, "{}"), 409, "deploy_running")
 	}
+	remoteError(t, remoteRequest(t, f.d, "PUT", "serve/config", `{"transport_kind":"direct_relay_ws","relay_url":"https://direct.example","host_token":"direct-token"}`), 409, "deploy_running")
 	frame := drawer.receive(t, "cf_deploy_progress")
 	if frame["job_id"] == "" || frame["state"] != "running" {
 		t.Fatal(frame)
@@ -1169,6 +1170,7 @@ func TestRemoteVerifyAndDisconnectHTTP(t *testing.T) {
 	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
 		remoteError(t, remoteRequest(t, f.d, "POST", path, "{}"), 409, "deploy_running")
 	}
+	remoteError(t, remoteRequest(t, f.d, "PUT", "serve/config", `{"transport_kind":"direct_relay_ws","relay_url":"https://direct.example","host_token":"direct-token"}`), 409, "deploy_running")
 	status := remoteObject(t, remoteRequest(t, f.d, "GET", "serve/cf-deploy/status", ""), 200, "worker_url", "can_verify_only", "last_probe_detail")
 	if strings.Contains(string(status["last_probe_detail"]), "private-probe-secret") {
 		t.Fatal(status)

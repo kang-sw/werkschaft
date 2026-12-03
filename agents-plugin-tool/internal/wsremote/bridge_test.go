@@ -1982,8 +1982,10 @@ func TestBridgeCFTeardownCLIFailurePreservesEverything(t *testing.T) {
 		{"not authenticated 10007", DeployErrorAuthRequired},
 		{"Multiple accounts available 404", DeployMultipleAccountsSelect},
 		{"private-token", DeployErrorTeardownFailed},
+		{"npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/wrangler", DeployErrorTeardownFailed},
+		{"HTTP 404", DeployErrorTeardownFailed},
 	} {
-		t.Run(string(tc.want), func(t *testing.T) {
+		t.Run(string(tc.want)+"/"+tc.output[:min(len(tc.output), 16)], func(t *testing.T) {
 			f := newBridgeTestFixture(t, false)
 			d, _ := f.seed("keep-phone")
 			cfg := f.store.ServeConfig()
@@ -2021,5 +2023,79 @@ func TestBridgeCFTeardownCLIFailurePreservesEverything(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestBridgeVerifyPendingSerializesWithUpdateServeConfig(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	cfg := f.store.ServeConfig()
+	cfg.TransportKind = TransportCFOAuth
+	cfg.RelayURL = "https://cf-worker.example.workers.dev"
+	if err := f.store.SetServeConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var closeRelease sync.Once
+	t.Cleanup(func() { closeRelease.Do(func() { close(release) }) })
+	var probeEntered sync.Once
+	f.opts.CFDeploy.HTTPClient = &http.Client{Transport: cfTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/v1/health" {
+			probeEntered.Do(func() { close(entered) })
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-release:
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":"ok","protocol":"ws-remote-relay/v1"}`)), Header: make(http.Header)}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"slots":[]}`)), Header: make(http.Header)}, nil
+	})}
+	f.opts.CFDeploy.Commands = &cfTestCommands{missing: "node"}
+	f.start()
+
+	if _, err := f.bridge.DisconnectRemote(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.bridge.VerifyPendingCFDeploy(); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "verify probe blocked", entered)
+
+	// Attempting to save a direct relay while verification is in flight must be
+	// rejected so the pending promotion cannot silently overwrite accepted config.
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{
+		TransportKind: TransportDirectRelayWS,
+		RelayURL:      "https://direct.example",
+		HostToken:     "direct-token",
+	}); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("UpdateServeConfig during verify=%v; want ErrDeployRunning", err)
+	}
+	if got := f.store.ServeConfig(); got.TransportKind != TransportLocalOnly || got.RelayURL != "" || got.HostToken != "" {
+		t.Fatalf("rejected UpdateServeConfig mutated store: %+v", got)
+	}
+
+	closeRelease.Do(func() { close(release) })
+	final := cfTestFinished(t, f.bridge.deploy)
+	if final.State != DeploySucceeded {
+		t.Fatalf("verify final=%+v", final)
+	}
+	if got := f.store.ServeConfig(); got.TransportKind != TransportCFOAuth || got.RelayURL != cfg.RelayURL || got.HostToken != cfg.HostToken {
+		t.Fatalf("after verify=%+v", got)
+	}
+
+	// Once verification is no longer running, switching to direct relay succeeds
+	// and clears CF device ownership.
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{
+		TransportKind: TransportDirectRelayWS,
+		RelayURL:      "https://direct.example",
+		HostToken:     "direct-token",
+	}); err != nil {
+		t.Fatalf("sequential UpdateServeConfig=%v", err)
+	}
+	if got := f.store.ServeConfig(); got.TransportKind != TransportDirectRelayWS || got.RelayURL != "https://direct.example" || got.HostToken != "direct-token" {
+		t.Fatalf("sequential direct config=%+v", got)
+	}
+	if f.store.CFDeployMetadata().CFOwnedDevices {
+		t.Fatal("direct config kept CF ownership")
 	}
 }

@@ -1042,7 +1042,12 @@ func relayOrigin(raw string) string {
 	return u.Scheme + "://" + host + ":" + port
 }
 func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (ServeStatusView, error) {
-	err := b.call(ctx, func() error {
+	release, err := b.deploy.TryBeginOperation()
+	if err != nil {
+		return b.ServeStatus(), err
+	}
+	defer release()
+	err = b.call(ctx, func() error {
 		c := b.opts.Store.ServeConfig()
 		if u.HostToken == "" && relayOrigin(c.RelayURL) != relayOrigin(u.RelayURL) {
 			c.HostToken = ""

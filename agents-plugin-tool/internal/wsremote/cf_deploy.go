@@ -549,6 +549,45 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 
 var cfWorkerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 var cfAuthErrorCode = regexp.MustCompile(`(?:code["'\s:=\[]*|\[)(?:10000|9109)\b`)
+var cfScriptNotFoundCode = regexp.MustCompile(`(?:code["'\s:=\[]*|\[)10007\b`)
+var cfWorkerAbsentPhrase = regexp.MustCompile(`(?:^|[\s"'(])(?:this\s+)?(?:worker|script)\b[^\r\n]{0,80}\b(?:does not exist|not found|could not be found)\b`)
+
+// isCFWorkerAbsentOutput confirms that Cloudflare's Workers API reported the
+// target Worker absent rather than an npm/npx download error, missing
+// executable, missing local config file, or unrelated HTTP 404.
+func isCFWorkerAbsentOutput(output string) bool {
+	lower := strings.ToLower(output)
+	for _, nonAPI := range []string{
+		"npm error", "npm err!", "code e404", "registry.npmjs.org",
+		"command not found", "cannot find module", "not recognized as an internal or external command",
+		"enoent", "no such file or directory",
+	} {
+		if strings.Contains(lower, nonAPI) {
+			return false
+		}
+	}
+	if strings.Contains(lower, "workers.api.error.script_not_found") ||
+		strings.Contains(lower, "script_not_found") ||
+		cfScriptNotFoundCode.MatchString(lower) {
+		return true
+	}
+	for _, localCfg := range []string{"wrangler.toml", "wrangler.json", "config file"} {
+		if strings.Contains(lower, localCfg) {
+			return false
+		}
+	}
+	if strings.Contains(lower, "/workers/scripts/") {
+		for _, phrase := range []string{"404", "not found", "does not exist", "could not be found"} {
+			if strings.Contains(lower, phrase) {
+				return true
+			}
+		}
+	}
+	if strings.Contains(lower, "cloudflare") && (strings.Contains(lower, "worker") || strings.Contains(lower, "script")) && strings.Contains(lower, "404") {
+		return true
+	}
+	return cfWorkerAbsentPhrase.MatchString(lower)
+}
 
 func cfWorkerDir(workDir, worker string) (string, error) {
 	if workDir == "" || !cfWorkerNamePattern.MatchString(worker) {
@@ -633,11 +672,7 @@ func (r *CFDeployRunner) Teardown(ctx context.Context, accountID string, onRemot
 		if accountErr := classifyCFAccounts("", output); accountErr != nil {
 			return accountErr
 		}
-		absent := false
-		for _, phrase := range []string{"10007", "script_not_found", "does not exist", "not found", "404"} {
-			absent = absent || strings.Contains(lower, phrase)
-		}
-		if !absent {
+		if !isCFWorkerAbsentOutput(output) {
 			return fail(DeployErrorTeardownFailed, "Cloudflare Worker deletion failed. Retry deletion.")
 		}
 	}
