@@ -632,7 +632,10 @@ func TestTwoStageFallbackHardThresholdAndUsageLimitSuppression(t *testing.T) {
 			sends, _ := p1.sent()
 			return len(sends) == 2
 		})
-		// Stage 1 ends without calling ws/compact -> Stage 2 native /compact runs.
+		// A fresh Stage 1 sample reaches 120% of hard (80k), allowing
+		// automatic Stage 2 native /compact when no summary was supplied.
+		tokens = 96000
+		p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 100000}}}
 		p1.events <- Event{TurnEnd: true}
 		waitWSCompact(t, "stage 2 native /compact sent", func() bool {
 			_, cmds := p1.sent()

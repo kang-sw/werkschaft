@@ -247,6 +247,8 @@ type conv struct {
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
 	compactNativeFallback                                                                                         *nativeCompactFallback
+	compactNativeFallbackPercent                                                                                  int
+	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
 	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
@@ -465,9 +467,9 @@ type conv struct {
 	rejoinIncompleteLogged        bool
 	rejoinIncompleteTimeoutLogged bool
 	rejoinIncompleteSince         time.Time
-	mcpChecking            bool
-	mcpAgain               bool
-	mcpAgainNames          []string
+	mcpChecking                   bool
+	mcpAgain                      bool
+	mcpAgainNames                 []string
 	// retry is the API request retry under way; alerted that the running
 	// turn brought a typed failure, so its end clears none.
 	retry   *wslive.Retry

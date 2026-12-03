@@ -668,6 +668,7 @@ func (c *conv) loadCompactionThresholds() {
 			*slot.to = wsconfig.Threshold{}
 		}
 	}
+	c.loadNativeFallbackPercent(&r)
 	c.loadCompactionSummary(gen)
 	c.compactGen = gen
 }
@@ -1071,6 +1072,12 @@ func (c *conv) compactIdle() bool {
 					c.releaseHeld()
 					return false
 				}
+				if c.suppressAutoNativeDispatchOnStage1SendError(req, pendingAccountSwitch, pinnedAccountSwitch) {
+					req.err = err
+					c.setStatus(func() { c.lastErr = "compaction stage 1: " + err.Error() })
+					c.releaseHeld()
+					return false
+				}
 				// Stage 1 steer failed to dispatch; fall through to Stage 2 native /compact.
 				req.stage1 = false
 			} else {
@@ -1343,8 +1350,9 @@ func (c *conv) aboveCompactHard() bool {
 // stageHardCompaction runs before settlement so a worker's report can wait
 // through a compaction and its continuation. Dispatch still waits for idle.
 func (c *conv) stageHardCompaction(resume, internal bool) {
+	c.refreshCompaction()
 	if c.quitting || c.replaying || c.compacting || c.compactCommand || c.leverC != nil ||
-		!c.aboveCompactHard() || c.compactHardHandled || c.compactHardIssued {
+		!c.aboveCompactHard() || c.compactHardHandled {
 		return
 	}
 	if c.compactPending != nil {
@@ -1352,6 +1360,10 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		if c.compactPending.promptRefresh && c.compactHardForce {
 			c.compactPending.resume = true
 		}
+		return
+	}
+	deferredFallback := c.shouldDispatchDeferredNativeFallback()
+	if c.compactHardIssued && !deferredFallback {
 		return
 	}
 	if c.compactTurnRotations >= compactTurnRotationCap {
@@ -1386,11 +1398,19 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	// A legacy companion-body session has no ws/compact tool: the daemon
 	// rotates it from the ring dialog without a Stage 1 prose round trip.
 	// companion-work (Brain) is a Full Lead and uses standard Lead compaction.
-	companion := c.rec.CompanionRole == companionRoleBody
-	req := &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
-	if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
-		// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
-		req.lead = emptyWorkerSummary()
+	var req *compactRequest
+	if c.gatesAutoNativeFallback() {
+		req = c.stageLeadAutoHardCompaction(resume, internal, deferredFallback, triggerPath)
+		if req == nil {
+			return
+		}
+	} else {
+		companion := c.rec.CompanionRole == companionRoleBody
+		req = &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
+		if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
+			// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
+			req.lead = emptyWorkerSummary()
+		}
 	}
 	c.compactPending = req
 	c.publishCompaction(false)
@@ -1409,6 +1429,7 @@ const compactTurnRotationCap = 3
 // fell below hard, or a fresh session replaced the overflowed one. It never
 // resets compactTurnRotations, which spans rotations within a logical turn.
 func (c *conv) resetHardOverflow() {
+	c.clearNativeFallbackState()
 	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 	c.compactHardBoundaries, c.compactNoShrink = 0, 0
 	c.compactHardStepPending = false
@@ -1438,6 +1459,8 @@ func (c *conv) escalateHardOverflow() {
 	switch {
 	case pendingFallbackRotate:
 		trigger = true
+	case c.gatesAutoNativeFallback():
+		trigger = c.escalateLeadOverflowHard(over)
 	case c.compactHardSteered:
 		if c.compactHardStepPending {
 			c.compactHardStepPending = false
@@ -2219,6 +2242,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	defer func() { c.publishCompaction(completed) }()
 	switch ev.Phase {
 	case wslive.CompactStart:
+		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {
 			c.compactHardAtStart = c.aboveCompactHard() || c.compactHardSteered
@@ -2248,6 +2272,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.stageNativeFallbackRotation(fb, "native_fallback_error", false)
 		}
 	case wslive.CompactEnd:
+		c.clearNativeFallbackState()
 		// Duplicate ends carry neither a second note nor another continue turn.
 		if !c.compacting {
 			return

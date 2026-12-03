@@ -578,6 +578,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 					// Quota exhausted during Stage 1 with no authenticated pending slot:
 					// suppress immediate Stage 2 native /compact so quota continuation
 					// can recover cleanly.
+				} else if c.suppressAutoStage1Fallback(auto) {
+					c.markAutoNativeFallbackDeferred()
 				} else if c.proc != nil {
 					c.compactPending = &compactRequest{resume: resume, internal: internal, auto: auto, crossing: auto, triggerPath: "stage1_fallback"}
 					c.publishCompaction(false)
