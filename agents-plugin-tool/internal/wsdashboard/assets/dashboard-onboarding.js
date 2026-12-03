@@ -1,23 +1,16 @@
-// --- Home onboarding: the permanent setup card ----------------------
+// --- Home tutorial hub: the permanent 7-chapter setup & reference card ------
 // Home (data-mode="index", #grid > .dlanding) always shows a local viewer
-// (data-sysopen) one centered, viewport-fitted card: a gradient table of
-// contents on the left (the three Setup chapters with live status marks) and
-// the open chapter, scrolling inside the card, with Back/Next on the right. Any chapter opens at any time and nothing hides the
-// card; a LAN viewer keeps the plain Home. dashboard.onboarding_completed
-// (global config, read through /api/config/snapshot and written through
-// /api/config/set) is the setup-complete badge: an unfinished setup opens on
-// its first unfinished step, a finished one on the first step. The
-// completion is cached in localStorage so a returning Home opens at once; the server value is read again on every mount, when the shell
-// shows this frame again ("shown"), when the shell's Settings modal closes
-// ("settings-closed", which reads harness readiness again as well), and when
-// another page changes the cache (storage). A MutationObserver on #grid
-// remounts whenever the landing renders again. Chapter modules
-// (dashboard-onboarding-{harness,vrm,tour}.js) register on
-// window.WsOnboarding before this file runs. On every
-// page this file also keeps data-home-rail on the root while Home shows (the
-// shell's route, a framed Home's own path), which docks the session rail open
-// on Home at every width (dashboard-home-rail.css); in the shell page it
-// starts the tour module's shell-side runner as well.
+// (data-sysopen) one viewport-fitted stage (.wob-stage) housing the 7-chapter
+// tutorial hub (.wob) plus hidden Release Notes slots owned by a follow-up
+// feature. Chapters 1-3 form the Basic setup group (Harnesses, Workflow &
+// Whiteboard, Companion & Tour) with live status marks; Chapters 4-7 form the
+// Advanced group (Playbook Tier Routing, Compaction, Worktree Management,
+// Review & Quality Gates). Any chapter opens at any time and nothing hides the
+// card; a LAN viewer keeps the plain Home. Chapter modules register on
+// window.WsOnboarding before this file runs. On every page this file also
+// keeps data-home-rail on the root while Home shows, which docks the session
+// rail open on Home at every width (dashboard-home-rail.css); in the shell
+// page it starts the tour module's shell-side runner as well.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -25,14 +18,24 @@
   var PACK_KEY = "dashboard.companion_pack";
   var LEVEL_KEY = "dashboard.companion_level";
   var ENABLED_KEY = "dashboard.companion_enabled";
+  var LANG_KEY = "workflow.lang";
   var LEVELS = ["off", "messenger", "avatar"];
   var CACHE_KEY = "ws.onboarding.done";
   var HOME_RAIL = "data-home-rail";
-  var SETUP = [
-    { id: "harness", label: "js.onboarding.step.harness" },
-    { id: "vrm", label: "js.onboarding.step.companion" },
-    { id: "tour", label: "js.onboarding.step.tour" }
+  var GROUPS = [
+    { id: "basic", label: "js.onboarding.toc.basic" },
+    { id: "advanced", label: "js.onboarding.toc.advanced" }
   ];
+  var CHAPTERS = [
+    { id: "harness", group: "basic", kind: "setup", label: "js.onboarding.step.harness", deepLink: "/settings?section=account" },
+    { id: "workflow", group: "basic", kind: "setup", label: "js.onboarding.step.workflow", deepLink: "/settings?section=workflow" },
+    { id: "vrm", group: "basic", kind: "setup", label: "js.onboarding.step.companion", deepLink: "/settings?section=companion" },
+    { id: "tier-routing", group: "advanced", kind: "advanced", label: "js.onboarding.step.tier_routing", deepLink: "/settings?section=tier_routing" },
+    { id: "compaction", group: "advanced", kind: "advanced", label: "js.onboarding.step.compaction", deepLink: "/settings?section=compaction" },
+    { id: "worktree", group: "advanced", kind: "advanced", label: "js.onboarding.step.worktree", deepLink: "/settings?section=profiles" },
+    { id: "review-gates", group: "advanced", kind: "advanced", label: "js.onboarding.step.review_gates", deepLink: "/settings?section=workflow" }
+  ];
+  var BASIC = CHAPTERS.filter(function (c) { return c.group === "basic"; });
   var controller = null;
 
   function t(key) {
@@ -70,15 +73,45 @@
   function setConfig(key, value) {
     return postJson("/api/config/set", { scope: "global", key: key, value: value });
   }
-  function entryValue(snapshot, key) {
+  function setConfigWith(key, value, opts) {
+    opts = opts || {};
+    var body = { scope: opts.scope || "global", key: key, value: value };
+    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
+    return postJson("/api/config/set", body);
+  }
+  function resetConfig(key, opts) {
+    opts = opts || {};
+    var body = { scope: opts.scope || "global", key: key };
+    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
+    return postJson("/api/config/reset", body);
+  }
+  function entryOf(snapshot, key, harness) {
     var list = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : [];
-    for (var i = 0; i < list.length; i++) if (list[i] && list[i].key === key) return list[i].value;
-    return undefined;
+    var fallback = null;
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || item.key !== key) continue;
+      var h = item.selectors && typeof item.selectors.harness === "string" ? item.selectors.harness : "";
+      if (harness) {
+        if (h === harness) return item;
+        if (!fallback && !h) fallback = item;
+      } else {
+        if (!h || h === "*") return item;
+        if (!fallback) fallback = item;
+      }
+    }
+    return fallback;
+  }
+  function entryValue(snapshot, key, harness) {
+    var item = entryOf(snapshot, key, harness);
+    return item ? item.value : undefined;
   }
   function truthy(v) { return v === true || v === "true"; }
 
   function chapters() {
-    return SETUP.map(function (c) { return { id: c.id, label: c.label, kind: "setup" }; });
+    return CHAPTERS.map(function (c) {
+      return { id: c.id, group: c.group, kind: c.kind, label: c.label, deepLink: c.deepLink };
+    });
   }
   // levelOf answers the companion level the facts hold: the stored
   // dashboard.companion_level, else (an older daemon) the legacy enabled
@@ -88,21 +121,27 @@
     if (LEVELS.indexOf(f.companionLevel) >= 0) return f.companionLevel;
     return f.companionOn ? "avatar" : "off";
   }
-  // status answers which Setup chapters are done: one ready harness, a
-  // companion at the messenger level (no avatar needed) or at the avatar
-  // level with a pack picked, and the finished setup.
+  // status answers which Basic setup chapters are done: one ready harness, a
+  // configured workflow language, and a companion at the messenger level or at
+  // the avatar level with a pack picked (plus tour completion).
   function status(f) {
     f = f || {};
     var level = levelOf(f);
-    return { harness: f.readyCount > 0, vrm: level === "messenger" || (level === "avatar" && !!f.companionPack), tour: !!f.completed };
+    return {
+      harness: f.readyCount > 0,
+      workflow: !!(f.workflowLang && String(f.workflowLang).trim()),
+      vrm: level === "messenger" || (level === "avatar" && !!f.companionPack),
+      tour: !!f.completed
+    };
   }
-  // initialChapter picks the chapter Home opens on: Setup's first unfinished
-  // step, or the first step once the setup is finished.
+  // initialChapter picks the chapter Home opens on: the first unfinished Basic
+  // step, or Chapter 3 (Companion & Tour) if all Basic items are set before
+  // completion, or Chapter 1 once setup is finished.
   function initialChapter(f) {
     if (!f || f.forced || f.completed) return 0;
     var s = status(f);
-    for (var i = 0; i < SETUP.length; i++) if (!s[SETUP[i].id]) return i;
-    return SETUP.length - 1;
+    for (var i = 0; i < BASIC.length; i++) if (!s[BASIC[i].id]) return i;
+    return BASIC.length - 1;
   }
   function forcedQuery(search) { return /(?:^|[?&])onboarding=1(?:&|$)/.test(String(search || "")); }
   function forcedByUrl() {
@@ -125,11 +164,32 @@
     try { if (n.getClientRects && n.getClientRects().length === 0) return false; } catch (_) {}
     return true;
   }
+  function groupLabelKey(groupId) {
+    for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === groupId) return GROUPS[i].label;
+    return GROUPS[0].label;
+  }
+  function rememberInSnap(snap, key, value, harness) {
+    if (!snap || !Array.isArray(snap.entries)) return;
+    var list = snap.entries;
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || item.key !== key) continue;
+      var h = item.selectors && typeof item.selectors.harness === "string" ? item.selectors.harness : "";
+      if ((harness && h === harness) || (!harness && (!h || h === "*"))) {
+        item.value = value;
+        return;
+      }
+    }
+    var entry = { key: key, value: value };
+    if (harness) entry.selectors = { harness: harness };
+    list.push(entry);
+  }
 
   function Controller(grid) {
     this.grid = grid;
     this.observer = null;
     this.landing = null;
+    this.stage = null;
     this.node = null;
     this.parts = null;
     this.list = chapters();
@@ -140,11 +200,10 @@
     this.facts = {};
     this.userMoved = false;
     this.forceNext = forcedByUrl();
+    this.autoSeedTried = false;
     this.listeners = [];
     this.watchers = [];
     this.shown = true;
-    // A Home opened in a background tab starts unseen, so no chapter polls
-    // before the user looks.
     this.seen = typeof document === "undefined" || document.visibilityState !== "hidden";
     this.checking = false;
     this.stopped = false;
@@ -184,19 +243,15 @@
   P.sync = function () {
     if (this.stopped) return;
     var landing = this.grid.querySelector(".dlanding");
-    if (landing === this.landing && (!landing || !this.node || landing.contains(this.node))) return;
+    if (landing === this.landing && (!landing || !this.stage || landing.contains(this.stage))) return;
     this.clear();
     this.landing = landing;
     if (landing) this.mount();
   };
-  // mount draws the card at once. A cached completion opens the first step
-  // right away; otherwise the chapter waits for the config and readiness reads, so
-  // Home never flashes the wrong step. A chapter the user opens meanwhile
-  // wins over the computed one.
   P.mount = function () {
     var token = ++this.token;
     this.userMoved = false;
-    this.facts = { completed: readCache(), readyCount: 0, companionOn: false, companionLevel: "", companionPack: "" };
+    this.facts = { completed: readCache(), readyCount: 0, workflowLang: "", companionOn: false, companionLevel: "", companionPack: "" };
     this.renderCard();
     if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
     else if (this.facts.completed) this.go(0, false);
@@ -206,16 +261,39 @@
   P.load = function (token) {
     var self = this, H = NS.harness;
     this.snapPromise = null;
+    this.projSnapPromise = null;
     var harness = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
-    return Promise.all([this.snapshot(), harness]).then(function (r) {
+    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
       if (token !== self.token || self.stopped) return;
-      self.state.harnessRaw = r[1];
+      var globalSnap = r[0];
+      var projectSnap = r[1];
+      self.state.harnessRaw = r[2];
       self.state.harnessAt = Date.now();
-      self.state.harness = H && H.aggregate ? H.aggregate(r[1].choices, r[1].status) : { readyCount: 0 };
-      self.apply(r[0]);
-      if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
-      var want = initialChapter(self.facts);
-      if (!self.userMoved && want !== self.index) self.go(want, false);
+      self.state.harness = H && H.aggregate ? H.aggregate(r[2].choices, r[2].status) : { readyCount: 0 };
+      self.apply(globalSnap, projectSnap);
+      var seedDone = Promise.resolve();
+      if (!self.autoSeedTried && globalSnap && NS.workflow && typeof NS.workflow.autoSeedLang === "function") {
+        self.autoSeedTried = true;
+        seedDone = NS.workflow.autoSeedLang({
+          globalSnap: globalSnap,
+          projectSnap: projectSnap,
+          setConfig: setConfig,
+          remember: function (key, value) {
+            rememberInSnap(self.state.snapshot, key, value, "");
+            if (self.state.projectSnapshot) rememberInSnap(self.state.projectSnapshot, key, value, "");
+            self.fact(key, value);
+          }
+        }).then(function () {
+          if (token !== self.token || self.stopped) return;
+          self.marks();
+        });
+      }
+      return seedDone.then(function () {
+        if (token !== self.token || self.stopped) return;
+        if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
+        var want = initialChapter(self.facts);
+        if (!self.userMoved && want !== self.index) self.go(want, false);
+      });
     });
   };
   P.snapshot = function () {
@@ -230,14 +308,24 @@
     }
     return this.snapPromise;
   };
+  P.projectSnapshot = function () {
+    var self = this;
+    if (!this.projSnapPromise) {
+      this.projSnapPromise = api("/api/config/snapshot?scope=project").then(function (r) {
+        var snap = r.ok && r.data && Array.isArray(r.data.entries) ? r.data : null;
+        self.state.projectSnapshot = snap;
+        return snap;
+      });
+    }
+    return this.projSnapPromise;
+  };
   P.config = function (key) {
     return this.snapshot().then(function (snap) { return entryValue(snap, key); });
   };
-  // apply folds a config snapshot (when read) and the cached harness
-  // readiness into the facts, then redraws the status marks.
-  P.apply = function (snap) {
+  P.apply = function (snap, projSnap) {
     var f = this.facts;
     snap = snap || this.state.snapshot || null;
+    projSnap = projSnap !== undefined ? projSnap : (this.state.projectSnapshot || null);
     if (snap) {
       f.completed = truthy(entryValue(snap, DONE_KEY));
       writeCache(f.completed);
@@ -247,40 +335,40 @@
       var pack = entryValue(snap, PACK_KEY);
       f.companionPack = typeof pack === "string" ? pack : "";
     }
+    var lang = entryValue(projSnap, LANG_KEY);
+    if (lang == null || String(lang).trim() === "") lang = entryValue(snap, LANG_KEY);
+    f.workflowLang = typeof lang === "string" ? lang.trim() : "";
     f.readyCount = this.state.harness ? this.state.harness.readyCount || 0 : 0;
     this.marks();
   };
-  // revalidate reads the server config again (a reset in Settings, a tour
-  // finished in the shell) and redraws the marks without moving the user.
   P.revalidate = function () {
-    if (this.stopped || this.checking || !this.landing) return;
+    if (this.stopped || this.checking || !this.landing) return Promise.resolve();
     var self = this, token = this.token;
     this.checking = true;
     this.snapPromise = null;
-    this.snapshot().then(function (snap) {
+    this.projSnapPromise = null;
+    return Promise.all([this.snapshot(), this.projectSnapshot()]).then(function (r) {
       self.checking = false;
-      if (token !== self.token || self.stopped || !snap) return;
-      self.apply(snap);
+      if (token !== self.token || self.stopped || !r[0]) return;
+      self.apply(r[0], r[1]);
     });
   };
-  // settingsClosed reads again what the Settings modal may have changed (the
-  // completion, the companion, a harness sign-in), redraws the marks, and
-  // redraws an open Harness or Companion chapter with it.
   P.settingsClosed = function () {
     if (this.stopped || !this.landing) return;
     var self = this, token = this.token, H = NS.harness;
     this.snapPromise = null;
+    this.projSnapPromise = null;
     var harness = H && H.load ? H.load(api) : Promise.resolve(null);
-    return Promise.all([this.snapshot(), harness]).then(function (r) {
+    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
       if (token !== self.token || self.stopped) return;
-      if (r[1] && H.aggregate) {
-        self.state.harnessRaw = r[1];
+      if (r[2] && H.aggregate) {
+        self.state.harnessRaw = r[2];
         self.state.harnessAt = Date.now();
-        self.state.harness = H.aggregate(r[1].choices, r[1].status);
+        self.state.harness = H.aggregate(r[2].choices, r[2].status);
       }
-      self.apply(r[0]);
+      self.apply(r[0], r[1]);
       var c = self.list[self.index];
-      if (c && (c.id === "harness" || c.id === "vrm")) self.go(self.index, false);
+      if (c && c.id !== "tier-routing") self.go(self.index, false);
     });
   };
   P.message = function (e) {
@@ -297,8 +385,6 @@
       this.listeners.slice().forEach(function (fn) { try { fn(m); } catch (_) {} });
     }
   };
-  // visibility tells the chapter watchers whether the card can be seen: the
-  // tab is visible and the shell shows this frame.
   P.visibility = function () {
     var seen = this.shown && document.visibilityState !== "hidden";
     if (seen === this.seen) return;
@@ -308,7 +394,9 @@
 
   P.clear = function () {
     this.disposeStep();
-    if (this.node) this.node.remove();
+    if (this.stage) this.stage.remove();
+    else if (this.node) this.node.remove();
+    this.stage = null;
     this.node = null;
     this.parts = null;
     this.index = -1;
@@ -324,6 +412,7 @@
     var b = button("wob-toc-item", "", function () { self.go(i, true); });
     b.setAttribute("data-chapter", c.id);
     b.setAttribute("data-kind", c.kind);
+    b.setAttribute("data-group", c.group);
     var n = el("span", "wob-toc-n", String(i + 1));
     n.setAttribute("aria-hidden", "true");
     b.appendChild(n);
@@ -334,14 +423,25 @@
   };
   P.renderCard = function () {
     var self = this, list = this.list;
+    var stage = el("div", "wob-stage");
+    stage.setAttribute("data-onboarding", "stage");
+
     var w = el("section", "wob");
     w.setAttribute("data-onboarding", "card");
     w.setAttribute("aria-labelledby", "wob-title");
     var shell = el("div", "wob-shell");
+
     var toc = el("nav", "wob-toc");
     toc.setAttribute("aria-label", t("js.onboarding.toc.label"));
     var head = el("div", "wob-toc-head");
-    head.appendChild(el("span", "wob-kicker", t("js.onboarding.kicker")));
+    var headRow = el("div", "wob-toc-head-row");
+    headRow.appendChild(el("span", "wob-kicker", t("js.onboarding.kicker")));
+    var rnBadgeSlot = el("div", "wob-rn-badge-slot");
+    rnBadgeSlot.setAttribute("data-wob-slot", "release-notes-badge");
+    rnBadgeSlot.hidden = true;
+    headRow.appendChild(rnBadgeSlot);
+    head.appendChild(headRow);
+
     var h = el("h2", "wob-title", t("js.onboarding.hub.title"));
     h.id = "wob-title";
     head.appendChild(h);
@@ -349,12 +449,18 @@
     badge.setAttribute("data-onboarding-badge", "1");
     head.appendChild(badge);
     toc.appendChild(head);
-    toc.appendChild(el("p", "wob-toc-label", t("js.onboarding.toc.setup")));
-    var ol = el("ol", "wob-toc-list");
-    ol.setAttribute("data-group", "setup");
-    list.forEach(function (c, i) { ol.appendChild(self.tocItem(c, i)); });
-    toc.appendChild(ol);
+
+    GROUPS.forEach(function (grp) {
+      toc.appendChild(el("p", "wob-toc-label", t(grp.label)));
+      var ol = el("ol", "wob-toc-list");
+      ol.setAttribute("data-group", grp.id);
+      list.forEach(function (c, i) {
+        if (c.group === grp.id) ol.appendChild(self.tocItem(c, i));
+      });
+      toc.appendChild(ol);
+    });
     shell.appendChild(toc);
+
     var main = el("div", "wob-main");
     var crumb = el("p", "wob-crumb");
     main.appendChild(crumb);
@@ -362,21 +468,39 @@
     main.appendChild(body);
     var foot = el("div", "wob-foot");
     var back = button("wob-btn wob-ghost wob-back", t("js.onboarding.back"), function () { self.go(self.index - 1, true); });
+    var settingsLink = button("wob-btn wob-ghost wob-settings-link", t("js.onboarding.view_in_settings"), function () {
+      var href = settingsLink.getAttribute("data-href");
+      if (href) openSettings(href);
+    });
+    settingsLink.setAttribute("data-onboarding-settings-link", "1");
     var next = button("wob-btn wob-primary wob-next", t("js.onboarding.next"), function () { self.go(self.index + 1, true); });
     foot.appendChild(back);
+    foot.appendChild(settingsLink);
     foot.appendChild(el("span", "wob-foot-sp"));
     foot.appendChild(next);
     main.appendChild(foot);
     shell.appendChild(main);
     w.appendChild(shell);
-    this.parts = { root: w, toc: toc, badge: badge, main: main, crumb: crumb, body: body, foot: foot, back: back, next: next };
+
+    var rnSlot = el("aside", "wob-rn-slot");
+    rnSlot.setAttribute("data-wob-slot", "release-notes");
+    rnSlot.hidden = true;
+
+    stage.appendChild(w);
+    stage.appendChild(rnSlot);
+
+    this.parts = {
+      stage: stage, root: w, toc: toc, badge: badge, main: main,
+      crumb: crumb, body: body, foot: foot, back: back,
+      settingsLink: settingsLink, next: next,
+      rnSlot: rnSlot, rnBadgeSlot: rnBadgeSlot
+    };
+    this.stage = stage;
     this.node = w;
     this.landing.setAttribute("data-onboarding", "card");
-    this.place(w);
+    this.place(stage);
     this.marks();
   };
-  // marks redraws the live status: a check on each finished Setup chapter
-  // and the badge (the finished setup, or how many Setup steps are done).
   P.marks = function () {
     var parts = this.parts;
     if (!parts) return;
@@ -391,7 +515,7 @@
     }
     var complete = !!this.facts.completed;
     parts.badge.setAttribute("data-state", complete ? "done" : "progress");
-    parts.badge.textContent = complete ? t("js.onboarding.badge.done") : t("js.onboarding.badge.progress", done, SETUP.length);
+    parts.badge.textContent = complete ? t("js.onboarding.badge.done") : t("js.onboarding.badge.progress", done, BASIC.length);
   };
   P.waiting = function () {
     var parts = this.parts;
@@ -417,23 +541,45 @@
       if (k === i) items[k].setAttribute("aria-current", "step");
       else items[k].removeAttribute("aria-current");
     }
-    parts.crumb.textContent = t("js.onboarding.toc.setup") + " · " + t("js.onboarding.step_label", i + 1, list.length);
+    parts.crumb.textContent = t(groupLabelKey(c.group)) + " · " + t("js.onboarding.step_label", i + 1, list.length);
     parts.foot.hidden = false;
     parts.back.hidden = i === 0;
     parts.next.hidden = i === list.length - 1;
+    parts.settingsLink.setAttribute("data-href", c.deepLink || "/settings");
+    parts.settingsLink.hidden = !c.deepLink;
     parts.body.textContent = "";
-    var mod = NS[c.id];
-    if (mod && typeof mod.mount === "function") this.stepApi = mod.mount(this.ctx(), parts.body) || null;
+    parts.body.scrollTop = 0;
+
+    var ctx = this.ctx();
+    if (c.id === "vrm") {
+      var vrmApi = NS.vrm && typeof NS.vrm.mount === "function" ? NS.vrm.mount(ctx, parts.body) : null;
+      var tourWrap = el("section", "wob-hub-tour-section");
+      tourWrap.setAttribute("data-onboarding-tour-section", "1");
+      parts.body.appendChild(tourWrap);
+      var tourApi = NS.tour && typeof NS.tour.mount === "function" ? NS.tour.mount(ctx, tourWrap) : null;
+      this.stepApi = {
+        handleFile: vrmApi && vrmApi.handleFile ? function (f) { return vrmApi.handleFile(f); } : undefined,
+        sync: function () {
+          if (vrmApi && typeof vrmApi.sync === "function") vrmApi.sync();
+          if (tourApi && typeof tourApi.sync === "function") tourApi.sync();
+        },
+        dispose: function () {
+          if (vrmApi && typeof vrmApi.dispose === "function") try { vrmApi.dispose(); } catch (_) {}
+          if (tourApi && typeof tourApi.dispose === "function") try { tourApi.dispose(); } catch (_) {}
+          tourWrap.remove();
+        }
+      };
+    } else {
+      var mod = NS[c.id];
+      if (mod && typeof mod.mount === "function") this.stepApi = mod.mount(ctx, parts.body) || null;
+    }
     if (user) this.reveal();
   };
-  // reveal focuses the new chapter's title and scrolls the chapter body back
-  // to its top (Next at the end of a long chapter).
   P.reveal = function () {
     var parts = this.parts, landing = this.landing;
     var title = parts && parts.body.querySelector(".wob-step-title");
     if (title && typeof title.focus === "function") { title.setAttribute("tabindex", "-1"); try { title.focus({ preventScroll: true }); } catch (_) {} }
     parts.body.scrollTop = 0;
-    // Phone width: the body does not scroll itself, the landing does.
     try {
       var top = parts.root.getBoundingClientRect().top, box = landing.getBoundingClientRect().top;
       if (landing.scrollHeight > landing.clientHeight && top < box) landing.scrollTop += top - box - 16;
@@ -444,8 +590,6 @@
     this.stepApi = null;
     if (s && typeof s.dispose === "function") { try { s.dispose(); } catch (_) {} }
   };
-  // persist records completion; the cache is written only once the daemon
-  // accepted it, so a failed write keeps the setup unfinished.
   P.persist = function () {
     var self = this;
     return setConfig(DONE_KEY, true).then(function (r) {
@@ -453,25 +597,21 @@
       return r.ok;
     });
   };
-  // completed records a completion someone else saved (the shell's tour
-  // runner) or this page saved.
   P.completed = function (ok) {
     if (!ok) return;
     writeCache(true);
     this.facts.completed = true;
-    var snap = this.state.snapshot;
-    if (snap && Array.isArray(snap.entries)) remember(snap, DONE_KEY, true);
+    rememberInSnap(this.state.snapshot, DONE_KEY, true, "");
     this.marks();
   };
   P.refresh = function () { this.apply(null); };
-  // fact keeps the facts in step with a config write, which also holds when
-  // the snapshot could not be read (apply has nothing to fold then).
   P.fact = function (key, value) {
     var f = this.facts;
     if (key === ENABLED_KEY) f.companionOn = truthy(value);
     else if (key === LEVEL_KEY) f.companionLevel = typeof value === "string" ? value : "";
     else if (key === PACK_KEY) f.companionPack = typeof value === "string" ? value : "";
     else if (key === DONE_KEY) f.completed = truthy(value);
+    else if (key === LANG_KEY) f.workflowLang = typeof value === "string" ? value.trim() : "";
   };
   P.newSession = function () {
     if (framedInShell()) { this.post("new-session", {}); return; }
@@ -485,11 +625,6 @@
     if (!framedInShell()) return false;
     try { window.parent.postMessage({ wsShell: "onboarding", op: op, params: params || {} }, location.origin); return true; } catch (_) { return false; }
   };
-  function remember(snap, key, value) {
-    var list = snap.entries;
-    for (var i = 0; i < list.length; i++) if (list[i] && list[i].key === key) { list[i].value = value; return; }
-    list.push({ key: key, value: value });
-  }
   function subscribe(arr, fn) {
     arr.push(fn);
     return function () { var k = arr.indexOf(fn); if (k >= 0) arr.splice(k, 1); };
@@ -497,22 +632,40 @@
   P.ctx = function () {
     var self = this;
     return {
-      t: t, el: el, button: button, api: api, postJson: postJson, setConfig: setConfig,
+      t: t, el: el, button: button, api: api, postJson: postJson,
+      setConfig: setConfig, setConfigWith: setConfigWith, resetConfig: resetConfig,
       state: this.state,
       config: function (key) { return self.config(key); },
-      // level is the companion level the card knows now (the tour picks its
-      // companion step by it).
+      entry: function (key, harness, scope) {
+        if (scope === "project") {
+          return entryOf(self.state.projectSnapshot, key, harness) || entryOf(self.state.snapshot, key, harness);
+        }
+        return entryOf(self.state.snapshot, key, harness) || entryOf(self.state.projectSnapshot, key, harness);
+      },
+      projectAvailable: function () {
+        return !!(self.state.projectSnapshot && Array.isArray(self.state.projectSnapshot.entries));
+      },
+      projectSnapshot: function () { return self.state.projectSnapshot || null; },
       level: function () { return levelOf(self.facts); },
-      // remember keeps the cached snapshot (when one was read) and the facts
-      // in step with a write, then redraws the status marks.
       remember: function (key, value) {
-        var snap = self.state.snapshot;
-        if (snap && Array.isArray(snap.entries)) remember(snap, key, value);
+        rememberInSnap(self.state.snapshot, key, value, "");
+        self.fact(key, value);
+        self.refresh();
+      },
+      rememberBucket: function (key, value, harness, scope) {
+        if (scope === "project") {
+          rememberInSnap(self.state.projectSnapshot, key, value, harness || "");
+        } else {
+          rememberInSnap(self.state.snapshot, key, value, harness || "");
+          if (self.state.projectSnapshot) rememberInSnap(self.state.projectSnapshot, key, value, harness || "");
+        }
         self.fact(key, value);
         self.refresh();
       },
       changed: function () { self.refresh(); },
+      revalidate: function () { self.revalidate(); },
       openSettings: openSettings,
+      openChapter: function (id) { NS.open(id); },
       next: function () { self.go(self.index + 1, true); },
       back: function () { self.go(self.index - 1, true); },
       complete: function () { return self.persist(); },
@@ -537,9 +690,6 @@
     };
   };
 
-  // homeRail keeps data-home-rail on the root while Home shows: in the shell
-  // from its route (ws-shell-route names the shown path), in a framed page
-  // from its own path. dashboard-home-rail.css docks the rail open under it.
   function homeRail(root, mode) {
     var mark = function (path) {
       if (path === "/") root.setAttribute(HOME_RAIL, "");
@@ -574,13 +724,15 @@
   NS.initialChapter = initialChapter;
   NS.chapters = chapters;
   NS.forcedQuery = forcedQuery;
+  NS.entryOf = entryOf;
   NS.entryValue = entryValue;
   NS.cacheKey = CACHE_KEY;
   NS.doneKey = DONE_KEY;
   NS.controller = function () { return controller; };
   NS.open = function (id) {
     if (!controller) return;
-    var i = controller.list.map(function (c) { return c.id; }).indexOf(id || "harness");
+    var target = id === "tour" ? "vrm" : (id || "harness");
+    var i = controller.list.map(function (c) { return c.id; }).indexOf(target);
     controller.go(i < 0 ? 0 : i, true);
   };
   NS.unmount = function () { if (controller) controller.stop(); controller = null; };

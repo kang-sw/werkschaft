@@ -15,14 +15,17 @@ const DONE = "dashboard.onboarding_completed";
 const PACK = "dashboard.companion_pack";
 const ENABLED = "dashboard.companion_enabled";
 const LEVEL = "dashboard.companion_level";
-const CHAPTER_IDS = ["harness", "vrm", "tour"];
+const LANG = "workflow.lang";
+const SEEDED = "dashboard.lang_seeded";
+const CHAPTER_IDS = ["harness", "workflow", "vrm", "tier-routing", "compaction", "worktree", "review-gates"];
 
 function routes(over) {
   return Object.assign({
-    "GET /api/config/snapshot": { entries: [{ key: DONE, value: false }] },
+    "GET /api/config/snapshot": { entries: [{ key: DONE, value: false }, { key: LANG, value: "English" }] },
     "/support/choices": { harnesses: [{ harness: "claude", available: true }, { harness: "codex", available: false, error: "codex: not found" }, { harness: "agy", available: true }] },
     "/api/account/status": { harness_auth: [{ harness: "agy", available: true, auth_required: true, sign_in: { state: "idle" } }], pi_runtime: { installed: false } },
     "POST /api/config/set": { ok: true },
+    "POST /api/config/reset": { ok: true },
     "/api/companion/packs": { packs: [] }
   }, over || {});
 }
@@ -34,7 +37,9 @@ const parentWin = () => ({ location: { search: "" }, postMessage() {} });
 function open(opts) {
   opts = opts || {};
   return page({
-    mode: opts.mode || "index", local: opts.local, frame: opts.frame, pathname: opts.pathname, search: opts.search, routes: routes(opts.routes), parent: opts.parent,
+    mode: opts.mode || "index", local: opts.local, frame: opts.frame, pathname: opts.pathname, search: opts.search,
+    navigator: opts.navigator, languages: opts.languages, tierRoutingAssets: opts.tierRoutingAssets,
+    routes: routes(opts.routes), parent: opts.parent,
     build: (doc, win) => {
       if (opts.home !== false) doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc)]));
       if (opts.build) opts.build(doc, win);
@@ -51,13 +56,25 @@ const chapter = (p) => q(p, ".wob").getAttribute("data-chapter");
 const item = (p, id) => q(p, `.wob-toc-item[data-chapter=${id}]`);
 const badge = (p) => q(p, "[data-onboarding-badge]");
 const reads = (p, url) => p.log.filter((c) => c.url.split("?")[0] === url).length;
-const snap = (extra) => ({ entries: [{ key: DONE, value: false }].filter((e) => !(extra || []).some((x) => x.key === e.key)).concat(extra || []) });
+const snap = (extra) => ({
+  entries: [{ key: DONE, value: false }, { key: LANG, value: "English" }]
+    .filter((e) => !(extra || []).some((x) => x.key === e.key))
+    .concat(extra || [])
+});
 
 test("chapters, status, and initialChapter pick the first unfinished setup step, then the first", () => {
   const p = open({ mode: "session", home: false });
   const { chapters, status, initialChapter, forcedQuery } = NS(p);
-  assert.deepEqual(plain(chapters().map((c) => [c.id, c.kind])), CHAPTER_IDS.map((id) => [id, "setup"]));
-  assert.deepEqual(plain(status({ readyCount: 1, companionLevel: "avatar", companionPack: "a" })), { harness: true, vrm: true, tour: false });
+  assert.deepEqual(plain(chapters().map((c) => [c.id, c.group, c.kind])), [
+    ["harness", "basic", "setup"],
+    ["workflow", "basic", "setup"],
+    ["vrm", "basic", "setup"],
+    ["tier-routing", "advanced", "advanced"],
+    ["compaction", "advanced", "advanced"],
+    ["worktree", "advanced", "advanced"],
+    ["review-gates", "advanced", "advanced"]
+  ]);
+  assert.deepEqual(plain(status({ readyCount: 1, workflowLang: "English", companionLevel: "avatar", companionPack: "a" })), { harness: true, workflow: true, vrm: true, tour: false });
   assert.equal(status({ readyCount: 1, companionLevel: "messenger" }).vrm, true, "messenger finishes the step without an avatar");
   assert.equal(status({ readyCount: 2, companionLevel: "avatar" }).vrm, false, "avatar needs a pack picked too");
   assert.equal(status({ readyCount: 0, companionLevel: "off", companionPack: "a" }).vrm, false, "off leaves the step unfinished");
@@ -67,8 +84,9 @@ test("chapters, status, and initialChapter pick the first unfinished setup step,
   assert.deepEqual(["messenger", "avatar", "off", "bogus", ""].map((l) => NS(p).levelOf({ companionLevel: l })), ["messenger", "avatar", "off", "off", "off"]);
   assert.equal(initialChapter({ readyCount: 0 }), 0);
   assert.equal(initialChapter({ readyCount: 1 }), 1);
-  assert.equal(initialChapter({ readyCount: 1, companionLevel: "avatar", companionPack: "a" }), 2);
-  assert.equal(initialChapter({ readyCount: 1, companionLevel: "messenger" }), 2);
+  assert.equal(initialChapter({ readyCount: 1, workflowLang: "한국어" }), 2);
+  assert.equal(initialChapter({ readyCount: 1, workflowLang: "한국어", companionLevel: "avatar", companionPack: "a" }), 2);
+  assert.equal(initialChapter({ readyCount: 1, workflowLang: "한국어", companionLevel: "messenger" }), 2);
   assert.equal(initialChapter({ completed: true, readyCount: 0 }), 0, "a finished setup opens the first step");
   assert.equal(initialChapter({ completed: true, forced: true }), 0, "?onboarding=1 opens Setup");
   assert.equal(forcedQuery("?frame=1&onboarding=1"), true);
@@ -113,29 +131,35 @@ test("boot mounts only on a local Home, the shell arms the tour runner, and Home
   assert.equal(open({}).doc.documentElement.hasAttribute("data-home-rail"), false, "an unframed Home keeps its own rail rules");
 });
 
-test("the card draws at once beside the logo with a one-group TOC and opens on the first unfinished step", async () => {
+test("the card draws at once beside the logo with a two-group 7-chapter TOC and hidden Release Notes slots", async () => {
   const p = open();
   const land = q(p, ".dlanding");
   assert.equal(land.getAttribute("data-onboarding"), "card", "the card mounts at once");
-  assert.equal(land.children[1].getAttribute("data-onboarding"), "card", "the card sits right under the logo");
+  assert.equal(land.children[1].getAttribute("data-onboarding"), "stage", "the stage sits right under the logo");
+  assert.ok(q(p, ".wob-stage .wob[data-onboarding=card]"), "the card lives inside .wob-stage");
+  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, true, "Release Notes slot starts hidden");
+  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, true, "Release Notes badge slot starts hidden");
   assert.equal(!!q(p, ".dguide"), false, "no legacy landing guide");
   assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
-  assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["setup", 3]]);
+  assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["basic", 3], ["advanced", 4]]);
   assert.equal(q(p, ".wob-loading").getAttribute("role"), "status", "the chapter waits for the reads");
   assert.equal(q(p, ".wob-foot").hidden, true);
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|0,3");
   await flush();
-  assert.equal(chapter(p), "vrm", "one ready harness skips to the Companion");
+  assert.equal(chapter(p), "vrm", "ready harness + set language opens Companion & Tour");
   assert.equal(item(p, "vrm").getAttribute("aria-current"), "step");
   assert.equal(item(p, "harness").getAttribute("aria-current"), null);
   assert.equal(item(p, "harness").getAttribute("data-status"), "done");
+  assert.equal(item(p, "workflow").getAttribute("data-status"), "done");
   assert.equal(item(p, "harness").querySelector(".wob-toc-sr").textContent, " js.onboarding.toc.done");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
   assert.equal(badge(p).getAttribute("data-state"), "progress");
-  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|1,3");
-  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,3");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.basic · js.onboarding.step_label|3,7");
   assert.equal(q(p, ".wob-back").hidden, false);
   assert.equal(q(p, ".wob-next").hidden, false);
+  assert.equal(q(p, "[data-onboarding-settings-link]").getAttribute("data-href"), "/settings?section=companion");
+  assert.doesNotMatch(q(p, ".wob-foot").text(), /\/settings\?section=/, "raw settings query never appears in visible text");
   assert.equal(q(p, "[data-onboarding-skip]"), null, "there is no Skip");
   assert.equal(q(p, "[data-onboarding-replay]"), null, "there is no Replay");
   assert.doesNotMatch(q(p, ".wob").text(), /skip|replay|dismiss/i);
@@ -156,8 +180,8 @@ test("no ready harness opens on Harnesses with readiness cards; Next always move
   assert.match(q(p, ".wob-harness").text(), /js\.onboarding\.harness\.none_ready/);
   assert.equal(q(p, ".wob-next").disabled, false);
   q(p, ".wob-next").click();
-  assert.equal(chapter(p), "vrm");
-  assert.equal(p.doc.activeElement, q(p, ".wob-vrm .wob-step-title"), "the new chapter's title takes focus");
+  assert.equal(chapter(p), "workflow");
+  assert.equal(p.doc.activeElement, q(p, ".wob-workflow .wob-step-title"), "the new chapter's title takes focus");
 });
 
 test("a finished setup opens on the first step; a cached one at once, revalidated on mount", async () => {
@@ -166,9 +190,8 @@ test("a finished setup opens on the first step; a cached one at once, revalidate
   assert.equal(chapter(done), "harness");
   assert.equal(badge(done).getAttribute("data-state"), "done");
   assert.equal(badge(done).textContent, "js.onboarding.badge.done");
-  assert.equal(item(done, "tour").getAttribute("data-status"), "done");
   assert.equal(done.storage.get("ws.onboarding.done"), "1");
-  assert.equal(q(done, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|1,3");
+  assert.equal(q(done, ".wob-crumb").textContent, "js.onboarding.toc.basic · js.onboarding.step_label|1,7");
 
   const cached = open({ build: (doc, win) => win.localStorage.setItem("ws.onboarding.done", "1") });
   assert.equal(chapter(cached), "harness", "the cache opens the first step synchronously");
@@ -190,19 +213,22 @@ test("any chapter opens from the TOC at any time and the user's pick wins over t
   assert.equal(chapter(p), "vrm", "a click before the reads settle opens the chapter");
   await flush();
   assert.equal(chapter(p), "vrm", "the late reads do not move the user");
-  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,3");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.basic · js.onboarding.step_label|3,7");
   q(p, ".wob-next").click();
-  assert.equal(chapter(p), "tour");
-  assert.equal(q(p, ".wob-next").hidden, true, "the last chapter has no Next");
+  assert.equal(chapter(p), "tier-routing");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.advanced · js.onboarding.step_label|4,7");
   q(p, ".wob-back").click();
   assert.equal(chapter(p), "vrm");
+  NS(p).open("review-gates");
+  assert.equal(chapter(p), "review-gates");
+  assert.equal(q(p, ".wob-next").hidden, true, "the last chapter has no Next");
   NS(p).open("unknown-chapter");
   assert.equal(chapter(p), "harness", "an unknown chapter id falls back to the first step");
   item(p, "harness").click();
   assert.equal(chapter(p), "harness");
   assert.equal(q(p, ".wob-back").hidden, true);
   NS(p).open("tour");
-  assert.equal(chapter(p), "tour");
+  assert.equal(chapter(p), "vrm", "NS.open('tour') aliases to Companion & Tour");
   assert.equal(qa(p, ".wob-toc-item[aria-current]").length, 1);
 });
 
@@ -218,7 +244,7 @@ test("the shell showing the frame again and a storage change reread the config w
   assert.equal(reads(p, "/api/config/snapshot"), before, "hiding does not read");
   p.message({ wsShell: "shown", shown: true }, parent);
   await flush();
-  assert.equal(reads(p, "/api/config/snapshot"), before + 1);
+  assert.equal(reads(p, "/api/config/snapshot"), before + 2, "both global and project snapshots refresh");
   assert.equal(badge(p).getAttribute("data-state"), "done");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   assert.equal(chapter(p), "vrm", "revalidation only redraws the marks");
@@ -226,14 +252,13 @@ test("the shell showing the frame again and a storage change reread the config w
 
   snapshot = snap();
   p.win.dispatchEvent({ type: "storage", key: "unrelated" });
-  assert.equal(reads(p, "/api/config/snapshot"), before + 1, "an unrelated key is ignored");
+  assert.equal(reads(p, "/api/config/snapshot"), before + 2, "an unrelated key is ignored");
   p.win.dispatchEvent({ type: "storage", key: "ws.onboarding.done" });
   await flush();
-  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|1,3");
-  assert.equal(item(p, "tour").getAttribute("data-status"), "todo");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
   p.message({ wsShell: "shown", shown: true }, {}, p.win.location.origin);
   p.message({ wsShell: "shown", shown: true }, parent, "http://evil.example");
-  assert.equal(reads(p, "/api/config/snapshot"), before + 2, "a message from anything but the parent is ignored");
+  assert.equal(reads(p, "/api/config/snapshot"), before + 4, "a message from anything but the parent is ignored");
 });
 
 test("the shell closing Settings rereads the config and harnesses and redraws an open Companion chapter", async () => {
@@ -248,17 +273,17 @@ test("the shell closing Settings rereads the config and harnesses and redraws an
   snapshot = snap([{ key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
   p.message({ wsShell: "settings-closed" }, parent);
   await flush();
-  assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "the config is read again");
+  assert.equal(reads(p, "/api/config/snapshot"), cfg + 2, "the config is read again");
   assert.equal(reads(p, "/api/account/status"), status + 1, "and the harness readiness with it");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
-  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|3,3");
   assert.equal(chapter(p), "vrm", "the user stays where they were");
   assert.equal(q(p, `[data-onboarding-level=avatar]`).getAttribute("aria-checked"), "true", "the open chapter shows the new value");
   assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
   snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
   p.message({ wsShell: "settings-closed" }, {});
   await flush();
-  assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "only the parent shell is heard");
+  assert.equal(reads(p, "/api/config/snapshot"), cfg + 2, "only the parent shell is heard");
 });
 
 test("a Home opened in a background tab starts unseen: a sign-in polls only once the tab is shown", async () => {
@@ -288,6 +313,8 @@ test("a Companion write still checks Companion when the config snapshot could no
     "GET /api/config/snapshot": { status: 500, body: { error: "down" } },
     "/api/companion/packs": { packs: [{ id: "a", name: "Aria", renderer: "vrm" }] }
   } });
+  await flush();
+  NS(p).open("vrm");
   await flush();
   assert.equal(chapter(p), "vrm");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
@@ -470,7 +497,7 @@ test("Companion explains itself and offers off/messenger/avatar; below avatar th
   assert.equal(seg("messenger").getAttribute("aria-checked"), "true");
   assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "messenger");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done", "messenger finishes the step at once");
-  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|3,3");
   const ready = q(p, "[data-onboarding-ready=messenger]");
   assert.ok(ready, "messenger confirms with quick links");
   assert.equal(!!q(p, "[data-onboarding-open-messenger]"), false, "an unframed Home has no shell to open the Messenger in");
@@ -562,7 +589,7 @@ test("Official cast installs the first official pack and turns the companion on 
   assert.match(q(p, "[data-onboarding-ready=avatar]").text(), /ready\|Wren/);
   assert.equal(q(p, ".wob-pack[data-pack=wren]").getAttribute("data-active"), "1");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
-  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|3,3");
   assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
   q(p, "[data-onboarding-level=messenger]").click();
   await flush();
@@ -676,9 +703,7 @@ test("installed packs offer a quick pick", async () => {
     "GET /api/config/snapshot": snap([{ key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }])
   } });
   await flush();
-  assert.equal(chapter(p), "tour", "the avatar level with an avatar is done");
-  NS(p).open("vrm");
-  await flush();
+  assert.equal(chapter(p), "vrm", "all basic items set stays on Companion & Tour until finished");
   assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
   assert.equal(q(p, "[data-onboarding-use=a]").disabled, true);
   q(p, "[data-onboarding-use=b]").click();
@@ -696,12 +721,159 @@ test("a failed completion save keeps the setup unfinished", async () => {
   assert.equal(p.storage.has("ws.onboarding.done"), false);
   assert.match(q(p, "[data-onboarding-done]").text(), /js\.onboarding\.save_failed/);
   assert.equal(badge(p).getAttribute("data-state"), "progress");
-  assert.equal(item(p, "tour").getAttribute("data-status"), "todo");
+});
+
+test("Chapter 2 workflow controls and one-time browser-locale auto-seed preserve free-form values and never touch cookies", async () => {
+  const seeded = open({
+    navigator: { languages: ["ko-KR", "en-US"] },
+    routes: {
+      "GET /api/config/snapshot": { entries: [{ key: DONE, value: false }, { key: SEEDED, value: false }, { key: LANG, value: "" }] }
+    }
+  });
+  await flush();
+  assert.deepEqual(sets(seeded), [
+    { scope: "global", key: LANG, value: "한국어" },
+    { scope: "global", key: SEEDED, value: true }
+  ], "auto-seed writes autonym from live wsi18n.Languages() and sets dashboard.lang_seeded=true");
+
+  const alreadySet = open({
+    navigator: { languages: ["ja-JP"] },
+    routes: {
+      "GET /api/config/snapshot": { entries: [{ key: DONE, value: false }, { key: SEEDED, value: false }, { key: LANG, value: "Korean" }] }
+    }
+  });
+  await flush();
+  assert.deepEqual(sets(alreadySet), [{ scope: "global", key: SEEDED, value: true }], "existing free-form workflow.lang is never overwritten");
+  NS(alreadySet).open("workflow");
+  const langSel = q(alreadySet, '[data-wob-config="workflow.lang"]');
+  assert.equal(langSel.value, "Korean", "existing free-form value is preserved in picker");
+  assert.equal(qa(alreadySet, '[data-wob-config="workflow.lang"] option[data-lang-code]').length, 11, "all 11 live wsi18n locales are listed");
+  q(alreadySet, '[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="off"]').click();
+  await flush();
+  q(alreadySet, '[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="off"]').click();
+  await flush();
+  assert.deepEqual(sets(alreadySet).slice(-2), [
+    { scope: "global", key: "workflow.prefer_subagent", value: "off" },
+    { scope: "global", key: "workflow.whiteboard_enabled", value: "off", selectors: { harness: "*" } }
+  ]);
+});
+
+test("Chapter 4 interactive diagram and lazy tier-routing renderer mount cleanly without duplicating agents.tier", async () => {
+  let renderedCtx = null;
+  const p = open({
+    build: (doc, win) => {
+      win.WsSettingsTierRouting = {
+        render(ctx) {
+          renderedCtx = ctx;
+          return h(doc, "section.sgroup.tr-card[data-mock-tr=1]");
+        }
+      };
+    }
+  });
+  await flush();
+  NS(p).open("tier-routing");
+  await flush();
+  assert.ok(q(p, '[data-wob-rt-diagram="1"]'));
+  q(p, '[data-wob-scenario="review"]').click();
+  assert.match(q(p, ".wob-rt-flow").text(), /review:medium/);
+  assert.ok(q(p, '[data-mock-tr="1"]'), "single-source WsSettingsTierRouting.render mounted");
+  assert.equal(renderedCtx.scope, "global");
+  assert.equal(renderedCtx.entry.key, "agent.tier_routing");
+  q(p, '[data-wob-goto-harness="1"]').click();
+  assert.equal(chapter(p), "harness");
+});
+
+test("Chapter 5 compaction modes and shared WsCompactionWidget preserve untouched legacy siblings", async () => {
+  const p = open({
+    routes: {
+      "GET /api/config/snapshot": {
+        entries: [
+          { key: DONE, value: false },
+          { key: LANG, value: "English" },
+          { key: "compaction.lead_mode", value: "ws", selectors: { harness: "*" } },
+          { key: "compaction.worker_mode", value: "ws", selectors: { harness: "*" } },
+          { key: "compaction.summary_mode", value: "self", selectors: { harness: "*" } },
+          { key: "compaction.lead_advisory", value: "70%|180k", selectors: { harness: "*" } },
+          { key: "compaction.lead_hard", value: "85%|300k", selectors: { harness: "*" } },
+          { key: "compaction.worker_advisory", value: "70%|200k", selectors: { harness: "*" } },
+          { key: "compaction.worker_hard", value: "80%|500k", selectors: { harness: "*" } }
+        ]
+      }
+    }
+  });
+  await flush();
+  NS(p).open("compaction");
+  await flush();
+  assert.ok(q(p, '[data-cmp-widget="1"]'), "shared WsCompactionWidget renders inside Ch. 5");
+  q(p, '[data-wob-config="compaction.lead_mode"] [data-wob-choice="native"]').click();
+  await flush();
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: "compaction.lead_mode", value: "native", selectors: { harness: "*" } });
+  const softInput = q(p, '[data-cmp-kind="soft"] .cmp-num-input');
+  softInput.value = "160";
+  softInput.dispatchEvent({ type: "blur" });
+  await flush();
+  const writes = sets(p).slice(-1);
+  assert.deepEqual(writes, [{ scope: "global", key: "compaction.lead_advisory", value: "70%|160k", selectors: { harness: "*" } }], "only the edited threshold key is saved, leaving legacy lead_hard untouched");
+});
+
+test("Chapters 6 and 7 write project-scoped worktree and review controls and disable gracefully when unavailable", async () => {
+  const p = open({
+    routes: {
+      "GET /api/config/snapshot": (url) => {
+        if (url.includes("scope=project")) {
+          return {
+            entries: [
+              { key: "worktree_pool", value: "$(GitRoot)/../pool" },
+              { key: "worktree.nudge_stale_days", type: "integer", value: 7 },
+              { key: "worktree.nudge_preserved_gb", type: "integer", value: 2 },
+              { key: "worktree.profile.build", value: {} },
+              { key: "sage_review_design", value: "off" },
+              { key: "sage_review", value: "auto" },
+              { key: "ticket_review_auto_ack", value: "off" },
+              { key: "review_phase", value: "lite" },
+              { key: "review.watermark_mode", value: "require" },
+              { key: "review.watermark_merges", type: "integer", value: 10 },
+              { key: "review.watermark_lines", type: "integer", value: 5000 }
+            ]
+          };
+        }
+        return snap();
+      }
+    }
+  });
+  await flush();
+  NS(p).open("worktree");
+  assert.match(q(p, ".wob-profile-chips").text(), /build/);
+  const stale = q(p, '[data-wob-config="worktree.nudge_stale_days"]');
+  stale.value = "14";
+  stale.dispatchEvent({ type: "blur" });
+  await flush();
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", key: "worktree.nudge_stale_days", value: 14 });
+
+  NS(p).open("review-gates");
+  q(p, '[data-wob-config="sage_review_design"] [data-wob-choice="ask"]').click();
+  await flush();
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", key: "sage_review_design", value: "ask" });
+
+  const noProj = open({
+    routes: {
+      "GET /api/config/snapshot": (url) => (url.includes("scope=project") ? { status: 404, body: { error: "unavailable" } } : snap())
+    }
+  });
+  await flush();
+  NS(noProj).open("worktree");
+  assert.ok(q(noProj, '[data-wob-project-unavailable="1"]'));
+  assert.equal(q(noProj, '[data-wob-config="worktree_pool"]').disabled, true);
 });
 
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {
-  const files = ["dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
-    "dashboard-onboarding.css", "dashboard-home-rail.css", "shell.js", "dashboard-daemon-guide-intro.js"];
+  const files = [
+    "dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js",
+    "dashboard-onboarding-workflow.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js",
+    "dashboard-onboarding-tour.js", "dashboard-onboarding-routing.js", "dashboard-onboarding-advanced.js",
+    "dashboard-onboarding.css", "dashboard-onboarding-hub.css", "dashboard-home-rail.css",
+    "shell.js", "dashboard-daemon-guide-intro.js"
+  ];
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
@@ -713,6 +885,9 @@ test("budgets: every onboarding source stays under 40,960 bytes and keeps litera
   assert.equal((js.match(/setInterval\(/g) || []).length, 1, "the only interval is the sign-in poll");
   const order = fs.readFileSync(path.join(__dirname, "..", "pages.go"), "utf8");
   const at = (n) => order.indexOf("\"" + n + "\"");
-  ["tiers", "harness", "vrm", "tour"].forEach((m) => assert.ok(at("dashboard-onboarding-" + m + ".js") > 0 && at("dashboard-onboarding-" + m + ".js") < at("dashboard-onboarding.js"), m + " loads before the orchestrator"));
-  assert.ok(at("dashboard-onboarding.css") < at("dashboard-home-rail.css"), "the Home rail rules load after the card's");
+  ["tiers", "harness", "workflow", "vrm", "tour", "routing", "advanced"].forEach((m) =>
+    assert.ok(at("dashboard-onboarding-" + m + ".js") > 0 && at("dashboard-onboarding-" + m + ".js") < at("dashboard-onboarding.js"), m + " loads before the orchestrator")
+  );
+  assert.ok(at("dashboard-onboarding.css") < at("dashboard-onboarding-hub.css"), "hub CSS loads after base onboarding CSS");
+  assert.ok(at("dashboard-onboarding-hub.css") < at("dashboard-home-rail.css"), "the Home rail rules load after the hub's");
 });

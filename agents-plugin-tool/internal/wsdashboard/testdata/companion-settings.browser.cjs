@@ -179,9 +179,9 @@ async function shot(page, name) {
     await directorRow.locator('button[type="submit"]').click();
     await page.waitForTimeout(250);
     const cooldownRow = panel.locator('[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
-    await cooldownRow.locator('input[type="number"]').waitFor();
-    assert.equal(await cooldownRow.locator('input[type="number"]').isDisabled(), false, 'cooldown enabled under agent director');
-    await cooldownRow.locator('input[type="number"]').fill('45');
+    await cooldownRow.locator('input[inputmode="numeric"]').waitFor();
+    assert.equal(await cooldownRow.locator('input[inputmode="numeric"]').isDisabled(), false, 'cooldown enabled under agent director');
+    await cooldownRow.locator('input[inputmode="numeric"]').fill('45');
     await cooldownRow.locator('button[type="submit"]').click();
     await page.waitForTimeout(250);
     assert.ok(writes.some(w => w.scope === 'global' && w.key === 'dashboard.companion_agent_cooldown_seconds' && w.value === 45),

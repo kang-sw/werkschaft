@@ -1,5 +1,5 @@
 /* Tier routing editor (agent.tier_routing): the card, scope bar, controls, inspector, dock and toast. Borderless Material tonal surfaces (ai-docs/manuals/dashboard-style.md): --wb-card -> --wb-muted, hairlines only on floating popovers. Every selector below is scoped under .tr-card (enforced by TestTierRoutingStylesAreScoped); the graph and drag rules live in dashboard-settings-tiers-graph.css. */
-.tr-card.tr-card { --tr-well: color-mix(in srgb, var(--wb-bg) 72%, var(--wb-card)); --tr-hover: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); --tr-dim: color-mix(in srgb, var(--wb-muted-fg) 72%, transparent); --dock-h: 84px; position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 0; min-width: 0; overflow-x: clip; }
+.tr-card.tr-card { --tr-well: color-mix(in srgb, var(--wb-bg) 72%, var(--wb-card)); --tr-hover: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); --tr-dim: color-mix(in srgb, var(--wb-muted-fg) 72%, transparent); --dock-h: 84px; position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 0; min-width: 0; overflow-x: clip; container-type: inline-size; container-name: tr-card; }
 .tr-card .tr-head { display: flex; flex-direction: column; gap: 8px; }
 .tr-card .title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tr-card .title { font-size: 14px; font-weight: 800; }
@@ -149,6 +149,17 @@
   .tr-card .prec { order: 5; }
   .tr-card .status { margin-left: 0; }
   .tr-card .bres { display: none; }
+}
+@container tr-card (max-width: 820px) {
+  .tr-card .legend { margin-left: 0; }
+  .tr-card .prec { order: 5; }
+  .tr-card .status { margin-left: 0; }
+  .tr-card .bres { display: none; }
+}
+@container tr-card (max-width: 640px) {
+  .tr-card .bare-rows { grid-template-columns: 1fr; }
+  .tr-card .bar { gap: 6px 8px; }
+  .tr-card .bm-preview-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tr-card * { animation: none !important; transition: none !important; }

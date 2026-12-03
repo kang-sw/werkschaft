@@ -153,11 +153,16 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-numeric-input.js",
+	"dashboard-compaction-widget.js",
 	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
+	"dashboard-onboarding-workflow.js",
 	"dashboard-vrm-discovery.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
+	"dashboard-onboarding-routing.js",
+	"dashboard-onboarding-advanced.js",
 	"dashboard-onboarding.js",
 }
 
@@ -278,7 +283,9 @@ var dashboardStyleFiles = []string{
 	"dashboard-jank.css",
 	"dashboard-compact.css",
 	"dashboard-compact-composer.css",
+	"dashboard-compaction-widget.css",
 	"dashboard-onboarding.css",
+	"dashboard-onboarding-hub.css",
 	"dashboard-home-rail.css",
 }
 
@@ -634,8 +641,10 @@ type dashboardAssets struct {
 	mentionParts  []scriptPart
 	usageParts    []scriptPart
 	cardsParts    []scriptPart
-	filesParts    []scriptPart
-	webParts      []scriptPart
+	filesParts        []scriptPart
+	webParts          []scriptPart
+	tierRoutingCSS    string
+	tierRoutingScript string
 }
 
 type dashboardFile struct {
@@ -679,9 +688,12 @@ type pageAssetsData struct {
 	SettingsCatalog    template.JS
 	TransferFile       string
 	ExtChatFile        string
-	SettingsCSSFile    string
-	SettingsScriptFile string
-	SettingsI18nFiles  map[string]string
+	SettingsCSSFile       string
+	SettingsScriptFile    string
+	SettingsI18nFiles     map[string]string
+	TierRoutingCSSFile    string
+	TierRoutingScriptFile string
+	TierRoutingI18nFiles  map[string]string
 	Sprite             template.HTML
 	WhiteboardCSS      template.CSS
 	WhiteboardSprite   template.HTML
@@ -928,14 +940,16 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
-		wbFormParts:   wbFormParts,
-		wbViewerParts: wbViewerParts,
-		trackerParts:  trackerParts,
-		mentionParts:  mentionParts,
-		usageParts:    usageParts,
-		cardsParts:    cardsParts,
-		filesParts:    filesParts,
-		webParts:      webParts,
+		wbFormParts:       wbFormParts,
+		wbViewerParts:     wbViewerParts,
+		trackerParts:      trackerParts,
+		mentionParts:      mentionParts,
+		usageParts:        usageParts,
+		cardsParts:        cardsParts,
+		filesParts:        filesParts,
+		webParts:          webParts,
+		tierRoutingCSS:    get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css"),
+		tierRoutingScript: get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
 		data: pageAssetsData{
 			CSS:                template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:             template.JS(script),
@@ -968,8 +982,8 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			ExtChatFile:        extChatName,
-			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css")),
-			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:    template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:     template.JS(get("overview.js")),
 			CardsScript:        template.JS(cardsJoined),

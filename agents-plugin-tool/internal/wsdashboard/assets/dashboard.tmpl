@@ -513,7 +513,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.UsageScript}}</script>
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
-<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
+<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 {{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>

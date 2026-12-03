@@ -150,6 +150,8 @@ func transferExcludedKey(key string) bool {
 		return true
 	case "dashboard.lan_enabled":
 		return true
+	case "dashboard.lang_seeded":
+		return true
 	case "dashboard.onboarding_completed":
 		return true
 	case "dashboard.voice_openrouter_shared_key":
