@@ -183,6 +183,9 @@ func (s *Server) handleExtChatTool(ctx context.Context, id json.RawMessage, name
 	if err := validateExtChatArguments(name, args); err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	if name == extChatListTool || name == extChatGetTool || name == extChatSearchTool {
+		return s.handleExtChatRead(ctx, id, name, args, svc)
+	}
 	plugin, _ := args["plugin_id"].(string)
 	workspace, _ := args["workspace_id"].(string)
 	conversation, _ := args["conv_id"].(string)
