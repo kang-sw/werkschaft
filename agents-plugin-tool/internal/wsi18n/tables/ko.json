@@ -901,6 +901,7 @@
   "js.composer.send.key": "보내기 ({0})",
   "js.confirm.accept": "확인",
   "js.confirm.cancel": "취소",
+  "js.conv.act.no_host": "이 작업은 호스트에 임베드된 화면에서만 사용할 수 있습니다.",
   "js.conv.cluster.mails.one": "메일 1건",
   "js.conv.cluster.mails.other": "메일 {0}건",
   "js.conv.cluster.toggle": "접힌 턴 펼치기/접기",

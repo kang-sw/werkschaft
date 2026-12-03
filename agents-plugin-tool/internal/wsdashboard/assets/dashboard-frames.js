@@ -635,7 +635,11 @@
     var key = f.getAttribute("data-doc-key");
     if (!key || m.docKey !== key || f.getAttribute("data-doc") !== key) return;
     if (convoFrame(f) && !convoFrameAllowed(m)) return;
-    if (m.wbDoc === "height") {
+    if (m.wbDoc === "act") {
+      if (!convoFrame(f) || !Boolean(navigator.userActivation && navigator.userActivation.isActive === true) ||
+          !validWsActMessage(m)) return;
+      dispatchWsAct({ action: m.action, params: m.params, label: m.label.trim(), rid: rid });
+    } else if (m.wbDoc === "height") {
       var h = num(m.height);
       // A pending frame (frameGraft) keeps the old frame's height: once
       // shown it is asked for its height again.

@@ -901,6 +901,7 @@
   "js.composer.send.key": "Enviar ({0})",
   "js.confirm.accept": "Confirmar",
   "js.confirm.cancel": "Cancelar",
+  "js.conv.act.no_host": "Esta acción solo está disponible en una vista integrada en un anfitrión.",
   "js.conv.cluster.mails.one": "1 mensaje",
   "js.conv.cluster.mails.other": "{0} mensajes",
   "js.conv.cluster.toggle": "Mostrar u ocultar los turnos plegados",

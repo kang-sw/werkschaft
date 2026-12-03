@@ -407,35 +407,45 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 	// Rendering is sequential per page; the footnote renderer reads the prefix
 	// through its closure (blockMarkdown).
 	p.footnotePrefix = footnoteIDPrefix(salt, s)
-	var protected []text.Segment
-	if md == p.markdown().panel || md == p.markdown().reply {
-		src := []byte(s)
-		doc := md.Parser().Parse(text.NewReader(src))
-		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-			if v, ok := n.(*wsViewBlock); ok && entering {
-				for i := 0; i < v.Lines().Len(); i++ {
-					protected = append(protected, v.Lines().At(i))
+	viewSegments := func(source string) []text.Segment {
+		var protected []text.Segment
+		if md == p.markdown().panel || md == p.markdown().reply {
+			src := []byte(source)
+			doc := md.Parser().Parse(text.NewReader(src))
+			_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+				if v, ok := n.(*wsViewBlock); ok && entering {
+					for i := 0; i < v.Lines().Len(); i++ {
+						protected = append(protected, v.Lines().At(i))
+					}
+					return ast.WalkSkipChildren, nil
 				}
-				return ast.WalkSkipChildren, nil
-			}
-			return ast.WalkContinue, nil
-		})
+				return ast.WalkContinue, nil
+			})
+		}
+		return protected
 	}
 	var refParser parser.Parser
 	if md == p.markdown().viewArticle || md == p.markdown().viewArticleInline {
 		refParser = md.Parser()
 	}
-	refs := prepareReferenceText(s, p.References, protected, refParser)
-	prefix := refs.prefix
-	if prefix == "" && p.replyViewKey != "" {
+	refs := prepareReferenceText(s, p.References, viewSegments(s), refParser)
+	// Reparse view segments after reference masking: marker lengths change offsets.
+	var actionProtected []text.Segment
+	if strings.Contains(refs.Source, "<ws:act") {
+		actionProtected = viewSegments(refs.Source)
+	}
+	acts := prepareActionText(refs.Source, actionProtected, refParser)
+	prefix := ""
+	if refs.prefix != "" || acts.prefix != "" || p.replyViewKey != "" {
 		prefix = "WSWREFTOKEN"
 		decoded := stdhtml.UnescapeString(s)
 		for strings.Contains(s, prefix) || strings.Contains(decoded, prefix) {
 			prefix += "X"
 		}
+		prefix += "TRUST"
 	}
-	p.refTrustPrefix = prefix + "TRUST"
-	s = refs.Source
+	p.refTrustPrefix = prefix
+	s = acts.Source
 	var buf bytes.Buffer
 	var err error
 	if prepare == nil {
@@ -451,7 +461,8 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		// returns; escaped text is the safe fallback all the same.
 		return template.HTML(template.HTMLEscapeString(s))
 	}
-	return template.HTML(refs.restoreHTML(strings.TrimRight(buf.String(), "\n"), func(ref Reference, inLink bool) string {
+	fragment := acts.restoreHTMLWith(strings.TrimRight(buf.String(), "\n"), p.enclosingControls, p.renderAction)
+	return template.HTML(refs.restoreHTMLWith(fragment, p.enclosingControls, func(ref Reference, inLink bool) string {
 		return referenceHTML(ref, inLink, p.trusted, p.refTrustPrefix)
 	}))
 }

@@ -494,6 +494,11 @@ func PageScriptFragments() (form, viewer []ScriptFragment, err error) {
 
 // pageData is what the fragment templates execute on.
 type pageData struct {
+	// Only finished conversation replies may emit interactive actions.
+	allowActions      bool
+	actionViewToken   string
+	actionViewUsed    bool
+	enclosingControls *inlineRestoreContext
 	View
 	// docs holds each topic body's sandboxed frame, keyed by topic name.
 	docs    map[string]template.HTML
@@ -525,8 +530,8 @@ type pageData struct {
 	Mermaid                        bool
 	hasMath                        bool
 	hasView, viewMermaid, viewMath bool
-	replyViewKey         string
-	replyViews           []replyView
+	replyViewKey                   string
+	replyViews                     []replyView
 	// noMermaid renders a mermaid fence as a plain code block (RenderText
 	// without TextTargets.Mermaid).
 	noMermaid bool

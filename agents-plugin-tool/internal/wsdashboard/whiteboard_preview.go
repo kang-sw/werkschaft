@@ -161,8 +161,11 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 	if len(lookups) > 0 {
 		lookup = lookups[0]
 	}
-	refs := wswhiteboard.PrepareReferenceText(sliced, lookup)
-	prepared := collapseAdjacentSentinels(replacePreviewFragments(refs.Source, refs.RetainMarkers))
+	acts := wswhiteboard.PrepareActionText(sliced)
+	refs := wswhiteboard.PrepareReferenceText(acts.Source, lookup)
+	prepared := collapseAdjacentSentinels(replacePreviewFragments(refs.Source, func(fragment string) string {
+		return strings.TrimSpace(refs.RetainMarkers(fragment) + " " + acts.RetainMarkers(fragment))
+	}))
 
 	var rawBuf bytes.Buffer
 	if err := getPreviewMarkdown().Convert([]byte(prepared), &rawBuf); err != nil {
@@ -173,7 +176,7 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 	if prefixHTML.Len() > 0 {
 		rendered = prefixHTML.String() + "\n" + rendered
 	}
-	return refs.HTML(string(sanitizePreviewHTML(rendered)))
+	return refs.HTML(string(sanitizePreviewHTML(string(acts.HTML(rendered)))))
 }
 
 // replacePreviewViews projects only physical-line ws:view blocks, matching the
@@ -282,6 +285,8 @@ func previewViewSummary(source string) string {
 	lead := summaryTextBuf{limit: leadLimit}
 	articleSeen, leadSeen, inLead := false, false, false
 	skip := ""
+	acts := wswhiteboard.PrepareActionText(source)
+	source = string(acts.HTML(acts.Source))
 	z := xhtml.NewTokenizer(strings.NewReader(source))
 	for {
 		tt := z.Next()

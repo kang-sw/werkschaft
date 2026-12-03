@@ -20,13 +20,13 @@ function harness() {
         });
       }
     } : ({style:{}}), getElementById: () => null};
-  const context = {document:doc, console, Promise, Set, setTimeout, mermaid:{startOnLoad:true},
+  const context = {document:doc, console, Promise, Set, setTimeout, TextEncoder, mermaid:{startOnLoad:true},
     MutationObserver:class {observe() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
     getComputedStyle:() => ({getPropertyValue:() => '',fontFamily:'system-ui'}),
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
   const ctx=vm.createContext(context);
-  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS,assignSourceLocators};\n  global.WsView = {');
+  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS,assignSourceLocators,validAct,isChipEvent};\n  global.WsView = {');
   return {ctx,view:()=>vm.runInContext(source,ctx),static:()=>vm.runInContext(staticSource,ctx)};
 }
 
@@ -522,102 +522,116 @@ test('Mermaid height initializes a usable pixel floor and preserves positive num
   }
 });
 
-test('ws-view locator mapping, server-only data-wsv-diff consumption, and reverse-order queueing', () => {
-  function makeDomNode(tag, attrs = {}, text = null) {
-    if (text !== null) {
-      return { nodeType: 3, textContent: text, data: text, parentNode: null };
+function makeDomNode(tag, attrs = {}, text = null) {
+  if (text !== null) {
+    return { nodeType: 3, textContent: text, data: text, parentNode: null };
+  }
+  const attrMap = new Map(Object.entries(attrs).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  const childNodes = [];
+  const classes = new Set((attrMap.get('class') || '').split(/\s+/).filter(Boolean));
+  const detach = c => {
+    if (c && c.parentNode && c.parentNode.childNodes) {
+      const i = c.parentNode.childNodes.indexOf(c);
+      if (i !== -1) c.parentNode.childNodes.splice(i, 1);
     }
-    const attrMap = new Map(Object.entries(attrs).map(([k, v]) => [k.toLowerCase(), String(v)]));
-    const childNodes = [];
-    const classes = new Set();
-    const detach = c => {
-      if (c && c.parentNode && c.parentNode.childNodes) {
-        const i = c.parentNode.childNodes.indexOf(c);
-        if (i !== -1) c.parentNode.childNodes.splice(i, 1);
-      }
-    };
-    const node = {
-      nodeType: 1,
-      tagName: tag.toUpperCase(),
-      style: { setProperty() {} },
-      childNodes,
-      parentNode: null,
-      get children() { return childNodes.filter(c => c.nodeType === 1); },
-      get firstChild() { return childNodes[0] || null; },
-      get firstElementChild() { return this.children[0] || null; },
-      get nextSibling() {
-        if (!this.parentNode) return null;
-        const siblings = this.parentNode.childNodes;
-        const i = siblings.indexOf(this);
-        return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
-      },
-      get nextElementSibling() {
-        if (!this.parentNode) return null;
-        const siblings = this.parentNode.children;
-        const i = siblings.indexOf(this);
-        return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
-      },
-      get attributes() { return Array.from(attrMap.entries()).map(([name, value]) => ({ name, value })); },
-      get className() { return Array.from(classes).join(' '); },
-      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
-      classList: {
-        add(...xs) { xs.forEach(c => String(c || '').split(/\s+/).filter(Boolean).forEach(k => classes.add(k))); },
-        remove(...xs) { xs.forEach(c => classes.delete(c)); },
-        contains(c) { return classes.has(c); },
-        toggle(c, on) { if (on === undefined) on = !classes.has(c); if (on) classes.add(c); else classes.delete(c); return on; },
-      },
-      get textContent() { return childNodes.map(c => c.textContent || '').join(''); },
-      set textContent(v) { childNodes.length = 0; if (v !== '' && v != null) this.appendChild(makeDomNode('', {}, String(v))); },
-      get innerHTML() { return this._innerHTML !== undefined ? this._innerHTML : (childNodes.length ? 'content' : ''); },
-      set innerHTML(v) { this._innerHTML = v; if (!v) childNodes.length = 0; },
-      getAttribute(k) { const key = k.toLowerCase(); return attrMap.has(key) ? attrMap.get(key) : null; },
-      setAttribute(k, v) { attrMap.set(k.toLowerCase(), String(v)); if (k.toLowerCase() === 'class') this.className = v; },
-      hasAttribute(k) { return attrMap.has(k.toLowerCase()); },
-      appendChild(c) {
-        if (c && c.nodeType === 11) {
-          c.childNodes.slice().forEach(item => this.appendChild(item));
-          return c;
-        }
-        detach(c); c.parentNode = this; childNodes.push(c); return c;
-      },
-      insertBefore(c, ref) {
-        if (c && c.nodeType === 11) {
-          c.childNodes.slice().forEach(item => this.insertBefore(item, ref));
-          return c;
-        }
-        detach(c); c.parentNode = this;
-        if (!ref) { childNodes.push(c); return c; }
-        const idx = childNodes.indexOf(ref);
-        if (idx === -1) childNodes.push(c);
-        else childNodes.splice(idx, 0, c);
+  };
+  const node = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    style: { setProperty() {} },
+    childNodes,
+    parentNode: null,
+    get children() { return childNodes.filter(c => c.nodeType === 1); },
+    get firstChild() { return childNodes[0] || null; },
+    get firstElementChild() { return this.children[0] || null; },
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const siblings = this.parentNode.childNodes;
+      const i = siblings.indexOf(this);
+      return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
+    },
+    get nextElementSibling() {
+      if (!this.parentNode) return null;
+      const siblings = this.parentNode.children;
+      const i = siblings.indexOf(this);
+      return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
+    },
+    get attributes() { return Array.from(attrMap.entries()).map(([name, value]) => ({ name, value })); },
+    get className() { return Array.from(classes).join(' '); },
+    set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+    classList: {
+      add(...xs) { xs.forEach(c => String(c || '').split(/\s+/).filter(Boolean).forEach(k => classes.add(k))); },
+      remove(...xs) { xs.forEach(c => classes.delete(c)); },
+      contains(c) { return classes.has(c); },
+      toggle(c, on) { if (on === undefined) on = !classes.has(c); if (on) classes.add(c); else classes.delete(c); return on; },
+    },
+    get textContent() { return childNodes.map(c => c.textContent || '').join(''); },
+    set textContent(v) { childNodes.length = 0; if (v !== '' && v != null) this.appendChild(makeDomNode('', {}, String(v))); },
+    get innerHTML() { return this._innerHTML !== undefined ? this._innerHTML : (childNodes.length ? 'content' : ''); },
+    set innerHTML(v) { this._innerHTML = v; if (!v) childNodes.length = 0; },
+    getAttribute(k) { const key = k.toLowerCase(); return attrMap.has(key) ? attrMap.get(key) : null; },
+    setAttribute(k, v) { attrMap.set(k.toLowerCase(), String(v)); if (k.toLowerCase() === 'class') this.className = v; },
+    hasAttribute(k) { return attrMap.has(k.toLowerCase()); },
+    appendChild(c) {
+      if (c && c.nodeType === 11) {
+        c.childNodes.slice().forEach(item => this.appendChild(item));
         return c;
-      },
-      closest() { return null; },
-      querySelector(sel) {
-        if (sel === 'ws\\:view') {
-          const stack = [...this.children];
-          while (stack.length) {
-            const cur = stack.shift();
-            if (cur.tagName === 'WS:VIEW') return cur;
-            stack.push(...cur.children);
-          }
+      }
+      detach(c); c.parentNode = this; childNodes.push(c); return c;
+    },
+    insertBefore(c, ref) {
+      if (c && c.nodeType === 11) {
+        c.childNodes.slice().forEach(item => this.insertBefore(item, ref));
+        return c;
+      }
+      detach(c); c.parentNode = this;
+      if (!ref) { childNodes.push(c); return c; }
+      const idx = childNodes.indexOf(ref);
+      if (idx === -1) childNodes.push(c);
+      else childNodes.splice(idx, 0, c);
+      return c;
+    },
+    matches(sel) {
+      return sel.split(',').some(part => {
+        part = part.trim().replace('\\\\:', ':');
+        return part[0] === '.' ? this.classList.contains(part.slice(1)) : this.tagName.toLowerCase() === part.toLowerCase();
+      });
+    },
+    closest(sel) {
+      for (let el = this; el; el = el.parentNode) if (el.matches && el.matches(sel)) return el;
+      return null;
+    },
+    querySelector(sel) {
+      if (sel === 'ws\\:view') {
+        const stack = [...this.children];
+        while (stack.length) {
+          const cur = stack.shift();
+          if (cur.tagName === 'WS:VIEW') return cur;
+          stack.push(...cur.children);
         }
-        return null;
-      },
-      querySelectorAll() { return []; },
-      addEventListener() {},
-      removeEventListener() {},
-    };
-    return node;
-  }
+      }
+      for (const child of this.children) {
+        if (child.matches(sel)) return child;
+        const nested = child.querySelector(sel);
+        if (nested) return nested;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return node;
+}
 
-  function buildTree(spec) {
-    if (typeof spec === 'string') return makeDomNode('', {}, spec);
-    const el = makeDomNode(spec.tag, spec.attrs || {});
-    (spec.children || []).forEach(c => el.appendChild(buildTree(c)));
-    return el;
-  }
+function buildTree(spec) {
+  if (typeof spec === 'string') return makeDomNode('', {}, spec);
+  const el = makeDomNode(spec.tag, spec.attrs || {});
+  (spec.children || []).forEach(c => el.appendChild(buildTree(c)));
+  return el;
+}
 
+test('ws-view locator mapping, server-only data-wsv-diff consumption, and reverse-order queueing', () => {
   // Verify assignSourceLocators matches Go's ws_view_diff.go traversal (counting dropped scripts & unknown wrappers).
   const h = harness();
   h.view();
@@ -799,4 +813,122 @@ test('ws-view locator mapping, server-only data-wsv-diff consumption, and revers
     assert.equal(entries[3].block.className, 'wsv-tabs');
     assert.equal(entries[4].block.className, 'wsv-drawer-title');
   }
+});
+
+function actionView({token = 'server-token', trust = 'server-token', tag = 'span', attrs = {}} = {}) {
+  const h = harness();
+  const script = makeDomNode('script', {type:'text/ws-view', 'data-wsv-escape':'WSVEND'});
+  if (token !== null) script.setAttribute('data-wsv-act-token', token);
+  script.textContent = '<ws:view></ws:view>';
+  const parent = makeDomNode('div'); parent.appendChild(script);
+  const action = buildTree({
+    tag, attrs:{
+      role:'button', tabindex:'0', class:'wsact wsact-green wsact-forged',
+      'data-ws-act':'document.focus', 'data-ws-act-params':'{"target":"chapter"}',
+      ...(trust === null ? {} : {'data-ws-act-trust':trust}), ...attrs,
+    },
+    children:[
+      {tag:'span',attrs:{class:'wsact-ico', 'aria-hidden':'true'},children:[
+        {tag:'svg',attrs:{viewBox:'0 0 16 16',width:'12',height:'12',focusable:'false'},children:[
+          {tag:'path',attrs:{d:'M3 8h10M9 4l4 4-4 4'}},
+        ]},
+      ]},
+      {tag:'span',attrs:{class:'wsact-lbl'},children:['\u2060Focus chapter']},
+    ],
+  });
+  const srcRoot = makeDomNode('ws:view'); srcRoot.appendChild(action);
+  const body = makeDomNode('body'); body.appendChild(srcRoot);
+  Object.assign(h.ctx.document, {
+    body:makeDomNode('body'), createElement:tag => makeDomNode(tag),
+    createElementNS:(_,tag) => makeDomNode(tag), createTextNode:text => makeDomNode('',{},text),
+    createDocumentFragment:() => ({nodeType:11,childNodes:[],appendChild(c){this.childNodes.push(c);return c;}}),
+    querySelectorAll:() => [script], addEventListener(){}, removeEventListener(){},
+  });
+  h.ctx.DOMParser = class { parseFromString() { return {body}; } };
+  h.view();
+  return {h, action, clone:script.nextElementSibling.children[0].children[0]};
+}
+
+test('trusted ws:act clones its attributes, tone, label and SVG cue without exposing provenance', () => {
+  const {clone} = actionView();
+  assert.equal(clone.tagName, 'SPAN');
+  assert.equal(clone.getAttribute('role'), 'button');
+  assert.equal(clone.getAttribute('tabindex'), '0');
+  assert.equal(clone.getAttribute('data-ws-act'), 'document.focus');
+  assert.equal(clone.getAttribute('data-ws-act-params'), '{"target":"chapter"}');
+  assert.equal(clone.getAttribute('data-ws-act-trust'), null);
+  assert.equal(clone.className, 'wsact wsact-green');
+  const [icon,label] = clone.children;
+  assert.equal(icon.className, 'wsact-ico'); assert.equal(icon.getAttribute('aria-hidden'), 'true');
+  assert.equal(label.className, 'wsact-lbl'); assert.equal(label.textContent, '\u2060Focus chapter');
+  const svg = icon.children[0];
+  assert.equal(svg.tagName,'SVG'); assert.equal(svg.getAttribute('viewBox'),'0 0 16 16');
+  assert.equal(svg.getAttribute('width'),'12'); assert.equal(svg.getAttribute('height'),'12');
+  assert.equal(svg.getAttribute('focusable'),'false');
+  assert.equal(svg.children[0].getAttribute('d'),'M3 8h10M9 4l4 4-4 4');
+});
+
+test('forged ws:act loses action attributes, all action classes and SVG cues', () => {
+  for (const options of [
+    {trust:null}, {trust:'wrong'}, {token:null}, {token:''},
+    {attrs:{role:'link'}}, {attrs:{tabindex:'-1'}}, {attrs:{'data-ws-act':'Bad.action'}},
+    {tag:'button',trust:null,attrs:{type:'button'}}, {tag:'button',attrs:{type:'button'}},
+    {attrs:{'data-ws-act-params':'null'}}, {attrs:{'data-ws-act-params':'[]'}},
+    {attrs:{'data-ws-act-params':'{"a":1}'}}, {attrs:{'data-ws-act-params':'{'}},
+    {attrs:{'data-ws-act-params':JSON.stringify({a:'😀'.repeat(256)})}},
+  ]) {
+    const {clone} = actionView(options);
+    const walk = node => {
+      assert.equal(node.getAttribute('role'),null);
+      assert.equal(node.getAttribute('tabindex'),null);
+      assert.equal(node.getAttribute('data-ws-act'),null);
+      assert.equal(node.getAttribute('data-ws-act-params'),null);
+      assert.equal(node.getAttribute('data-ws-act-trust'),null);
+      assert.doesNotMatch(node.className, /wsact/);
+      assert.notEqual(node.tagName, 'SVG');
+      node.children.forEach(walk);
+    };
+    walk(clone);
+  }
+});
+
+test('validAct checks provenance and shape, and chip guards recognize action descendants', () => {
+  const {h,action} = actionView();
+  const {validAct,isChipEvent} = h.ctx.helpers;
+  assert.equal(validAct(action,'server-token'),true);
+  assert.equal(validAct(null,'server-token'),false);
+  assert.equal(validAct(action,undefined),false);
+  const anchor = makeDomNode('a',{'data-ws-act-trust':'server-token',class:'wsact'});
+  assert.equal(validAct(anchor,'server-token'),false);
+  // Absent params is an allowed empty payload.
+  const noParams = makeDomNode('span',{role:'button',tabindex:'0',class:'wsact','data-ws-act':'document.focus','data-ws-act-trust':'server-token'});
+  assert.equal(validAct(noParams,'server-token'),true);
+  for (const target of [action,action.children[0],action.children[0].children[0].children[0],makeDomNode('a',{class:'wbref'})]) {
+    assert.equal(isChipEvent({target}),true);
+  }
+  assert.equal(isChipEvent({target:makeDomNode('p')}),false);
+  assert.equal(isChipEvent({target:null}),false);
+});
+
+test('inline action cues stay outside canvas pointer pan and tile activation', () => {
+  for (const type of ['mousedown','pointerdown']) {
+    const start = viewSource.indexOf('viewport.addEventListener("' + type + '", function (ev) {');
+    const body = viewSource.slice(viewSource.indexOf('{',start)+1,viewSource.indexOf('\n      });',start));
+    assert.notEqual(start,-1);
+    for (const target of ['.wsact','.wbref','button']) {
+      let focused = 0, prevented = 0;
+      const ev = {button:0,target:{closest(selector){return selector.split(', ').includes(target) ? {} : null;}},
+        preventDefault(){prevented++;}};
+      new Function('ev','focusShell',body)(ev,()=>focused++);
+      assert.equal(focused,0,type+' '+target);
+      assert.equal(prevented,0,type+' '+target);
+    }
+  }
+  const start = viewSource.indexOf('        function isInteractiveDescendant(ev) {');
+  const body = viewSource.slice(viewSource.indexOf('{',start)+1,viewSource.indexOf('\n        }',start));
+  const h = harness(); h.view();
+  const isInteractive = new Function('ev','isChipEvent','tile',body);
+  const action = makeDomNode('span',{role:'button',tabindex:'0',class:'wsact'});
+  const label = makeDomNode('span',{class:'wsact-lbl'}); action.appendChild(label);
+  assert.equal(isInteractive({target:label},h.ctx.helpers.isChipEvent,makeDomNode('div')),true);
 });

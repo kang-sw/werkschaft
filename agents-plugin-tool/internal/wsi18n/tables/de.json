@@ -901,6 +901,7 @@
   "js.composer.send.key": "Senden ({0})",
   "js.confirm.accept": "Bestätigen",
   "js.confirm.cancel": "Abbrechen",
+  "js.conv.act.no_host": "Diese Aktion ist nur in einer eingebetteten Hostansicht verfügbar.",
   "js.conv.cluster.mails.one": "1 Nachricht",
   "js.conv.cluster.mails.other": "{0} Nachrichten",
   "js.conv.cluster.toggle": "Eingeklappte Turns ein- oder ausblenden",

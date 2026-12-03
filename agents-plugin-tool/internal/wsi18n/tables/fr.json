@@ -901,6 +901,7 @@
   "js.composer.send.key": "Envoyer ({0})",
   "js.confirm.accept": "Confirmer",
   "js.confirm.cancel": "Annuler",
+  "js.conv.act.no_host": "Cette action est disponible uniquement dans une vue intégrée à une application hôte.",
   "js.conv.cluster.mails.one": "1 message",
   "js.conv.cluster.mails.other": "{0} messages",
   "js.conv.cluster.toggle": "Afficher ou masquer les tours repliés",
