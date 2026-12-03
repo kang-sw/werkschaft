@@ -103,6 +103,8 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
     Math,
   };
   vm.createContext(ctx);
+  ctx.document = ctx.doc;
+  vm.runInContext(readAssetSource('wsdashboard', 'ws-input.js'), ctx);
   vm.runInContext(inlineSendBlock + '\n' + indentBlock + '\n  }\n', ctx);
 
   function setState(value, a = value.length, b = a) {
@@ -504,11 +506,17 @@ test('structural changes use one minimal replacement including trailing number c
 });
 
 
-test('independently loaded editors keep the same pure structural helpers', () => {
-  const shared = readAssetSource('wsdashboard', 'ws-input.js');
-  const begin = '  // Structural edits reindex';
-  const end = '    return canonicalListEdit(value, ls, le, lines, na, a === b ? na : Math.max(na, b + total), moved);';
-  assert.equal(slice(dashboardJS, begin, end), slice(shared, begin, end));
+test('composer and field editors share the exact structural engine in both modes', () => {
+  const h = createKeyboardHarness();
+  assert.equal(h.ctx.canonicalListEdit, h.ctx.window.WsInput.canonicalListEdit);
+  assert.equal(h.ctx.listIndentEdit, h.ctx.window.WsInput.listIndentEdit);
+  for (const smart of [true, false]) {
+    const change = h.ctx.listIndentEdit('10. foo', 5, 5, false, smart);
+    assert.equal('10. foo'.slice(0, change.start) + change.insert + '10. foo'.slice(change.end), '  1. foo');
+    assert.equal(change.caret, 6);
+    const plain = h.ctx.listIndentEdit('abc', 0, 3, false, smart);
+    assert.equal('abc'.slice(0, plain.start) + plain.insert + 'abc'.slice(plain.end), smart ? '  ' : '  abc');
+  }
 });
 
 
