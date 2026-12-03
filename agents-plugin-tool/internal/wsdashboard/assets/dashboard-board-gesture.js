@@ -46,7 +46,7 @@ const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes
 const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; return i >= 0 ? i : Math.max(0, visStart); };
 // Boot writes regions and slots before its shared layout pass. A mounting
 // selection joins that pass instead of measuring half-built session content.
-var bootFrameGen = 0;
+var bootFrameGen = 0, resetCol = null;
 const flushNow = () => {
   if (depth) return;
   if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot && typeof wsReadPhase === "function") {
@@ -199,7 +199,10 @@ function bind(el) {
     // A session swapped in place opens at its board's start, as a page load
     // does, never at the ended session's offset. It is a default, not a
     // navigation: a stored place, a select or any later scroll replaces it.
-    if (swapped) writeTop(0, "instant", true, "jump");
+    // reset() already cancelled native motion and zeroed this retained column.
+    // Repeating scrollTo after fragment writes forces another layout in Chromium.
+    if (swapped && col !== resetCol) writeTop(0, "instant", true, "jump");
+    resetCol = null;
   }
   if (mode === IDLE) mode = READING;
   listen(col, "scroll", onScroll); listen(col, "scrollend", onScrollEnd); listen(col, "wheel touchstart pointerdown", onInput);
@@ -513,6 +516,7 @@ function reset() {
   gen++; intent++; vpDisconnectObservers(); unlisten();
   var board = region("board");
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
+  resetCol = col;
   clearRuntime(); pending.clear(); forgetEcho();
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
   depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1;

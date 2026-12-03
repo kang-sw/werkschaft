@@ -311,3 +311,17 @@ test('boot mounting selection waits for the shared layout pass and drops stale w
   assert.equal(c.BoardViewport.selectedKey(), 't:t6');
   assert.ok(bcol.scrollTop > 0);
 });
+
+test('binding the reset column avoids a redundant scroll write after fragment changes', () => {
+  const w = world(10), { ctx: c, bcol } = w;
+  bcol.scrollTop = 500;
+  c.BoardViewport.reset();
+  assert.equal(bcol.scrollTop, 0, 'reset cancels motion and returns to the start');
+  bcol.scrollWrites.length = 0;
+  c.BoardViewport.bind(bcol);
+  assert.deepEqual(bcol.scrollWrites, [], 'retained column needs no second zero write');
+  c.BoardViewport.reset();
+  const other = { ...bcol, style: {}, scrollTop: 500, scrollTo(o) { this.scrollTop = o.top; } };
+  c.BoardViewport.bind(other);
+  assert.equal(other.scrollTop, 0, 'a replacement column still starts at zero');
+});
