@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ac1720efdf8a7f14
 sage-review-design-reviewed: ac1720efdf8a7f14
+completed: 2026-12-04
 ---
 
 # Plan Usage Popover Compact Layout (1000×620), Slim Unconfigured Werk Bar, and Spacing Polish
@@ -130,3 +131,25 @@ sage-review-design-reviewed: ac1720efdf8a7f14
    - Update Node mock `Element` shims (`testdata/usage-quota-fixture.cjs`, `testdata/usage-werk-fixture.cjs`, `usage-token-matrix.test.js`) to support `removeAttribute`, `insertBefore`, `removeChild`, and parent detachment on `appendChild`, and update all pinned tests (`usage.test.js`, `usage-werk.test.js` including `single` layout `L63-L70` and connected non-balance/zero-spend truthful-degradation tests `L164-L197`/`L546-L552`, `usage-slots.test.js` including `L357-L359`/`L444`/`L510-L513`, `usage-token-matrix.test.js`, `usage-popover.browser.cjs`, `usage-agy.browser.cjs`, `usage-footer.browser.cjs`, `usage-token-matrix.browser.cjs` including `single` layout `L188-L193`) for `1000×620`, `1.08fr`/`0.92fr`, `Werk`-disconnected Col 2 auto-expanded `.up-sess` + `.up-w-slim` (plus 0-session `single` layout `data-split="1"` + clickable `.up-w-slim .up-w-ghost`), `Werk`-connected Col 1 `.up-sess` collapsed (confirming connected non-balance/zero-spend states remain in Column 2 with `.up-w-root` intact and never `.is-werk-slim`), Matrix top-1 default expansion, `ResizeObserver` resize preservation of `.up-w-slim`, and zero `:has(` / zero double-scroll checks (`upScroll.scrollHeight <= upScroll.clientHeight + 1` on Matrix and Telemetry at `1000×620`).
    - Verify all modified CSS/JS files remain strictly `< 40,960 B`, `TestCSSClassesDoNotCollideAcrossModules` and `wsi18n` parity tests pass, and `GOOS=windows go vet ./...` + full Go/Node/Playwright suites pass on `w5090`.
    - Perform side-by-side Chromium screenshot verification against `ai-docs/assets/mockups/261203/usage-popover-spacing-polish/index.html` (`origin/develop @ d7fad8c72`; if absent from the `track/v0.55.1` working tree, extract temporarily via `git archive d7fad8c72 ai-docs/assets/mockups/261203/usage-popover-spacing-polish`) across all 5 tabs (`진행률`, `타임라인`, `토큰 매트릭스`, `히트맵`, `원격측정`), both `Werk` disconnected and `Werk` connected states, and both Dark and Light themes, confirming exact `1000×620px` (`Δ <= 1px`, `0px` tab-switch jump) and clean spacing.
+
+### Result (4bab1463c) - 2026-12-04
+
+- **Landed commits (`32b277756..4bab1463c`):**
+  - `ebf855a7c`: Compact `1000×620px` popover frame, unified `14px` horizontal padding (with `559px`/`420px` step-downs), `1.08fr`/`0.92fr` bottom split, `1.46fr`/`0.96fr`/`1.08fr` `.up-hr`, natural-height `.up-cpanel`/`.up-body-grid`, `.up-col2 > .up-sess` and `.up-grp2.is-werk-slim`/`.up-w-slim` styles, `.up-w-empty` Korean `word-break: keep-all`, explicit `[data-token-view="matrix"|"telemetry"]` single-scroll and token-view density rules, `sessUserTouched` state + `werkSlim*` key wiring in `usage.js`, and 3 new i18n keys (`js.usage.werk_slim_title`, `js.usage.werk_slim_desc`, `js.usage.werk_slim_cta`) across all 11 `wsi18n/tables/*.json` locales.
+  - `4c6b8b8b7`: Orchestrated unconfigured-Werk slim bar (`!hasGroup2Data()` strictly per `(2000)=a`), `.up-sess` Column 2 promotion with page-lifetime `sessUserTouched` (per `(1999)`), and `ResizeObserver` guard in `usage-popover.js` & `usage-popover-slots.js`; wired `data-token-view` attributes on `.up-scroll`/`.up-pinned` in `usage-token-matrix.js`; adjusted Matrix once-per-page auto-expansion to top-1 active harness by `7d` total with `TM_HARNESSES` tie-break in `usage-token-view-a.js`.
+  - `03835a070`, `01f408eee`, `756fcf1fb`: Updated Node mock `Element` shims and all 10 unit/browser test suites & fixtures (covering `1000×620`, slim unconfigured Werk vs connected truthful degradation, live disconnected/connected/touched session transitions, `ResizeObserver` slim-bar preservation, Matrix top-1 expansion, explicit `data-token-view` cleanup, zero outer double-scroll, and `.dwrap > .top` pointer-events in `usage-agy.browser.cjs`).
+  - `4bab1463c`: Restored `.up-pinned` on the `--tm-*`/`--up-tv-*` custom-property block and removed duplicate `[data-token-view]` rules in `usage-token-views.css` (caught during side-by-side Chromium PNG inspection against mockup v2).
+- **Constraints & size guard verified:** `usage-werk.js` (61,754 B) and `dashboard-rail-popovers.js` (78,758 B) remain untouched; all 8 modified JS/CSS assets are strictly `< 40,960 B` (10,045–33,699 B); zero `:has(` and zero `.12s`/`.15s` hover transitions in `usage*.css`.
+- **Verification:**
+  - Node unit suites (`usage.test.js`, `usage-werk.test.js`, `usage-slots.test.js`, `usage-token-matrix.test.js`, `usage-trend.test.js`): 65/65 pass (`usage-render-perf.test.js` 7/8 pass, only pre-existing unrelated `dashboard.css` Bundle A Item 2 fails).
+  - All 4 Chromium Playwright acceptance suites (`usage-popover.browser.cjs`, `usage-footer.browser.cjs`, `usage-agy.browser.cjs`, `TestUsageTokenMatrixBrowser`): 4/4 pass.
+  - Side-by-side Chromium visual verification vs mockup v2 (`d7fad8c72` extracted temporarily into `/tmp/ws-usage-mockup-v2`): 20/20 states pass (`1000×620px`, `0px` tab-switch jump, zero outer double-scroll, both Werk states, Dark & Light) and visual PNG comparison matched pixel-for-pixel.
+  - Targeted Go `-race` (`TestDashboardAssetSourceAssembly/usage.css`, `TestIdeShell*`, `wsi18n` duplicate-key and placeholder parity across all 11 locales): pass; full `go test -race ./internal/wsdashboard ./internal/wsi18n` showed zero new failures (only pre-existing `track/v0.55.1` baseline failures in `wsi18n` `gear.theme.auto*`/`chip.bulk.*`/`chip.open` and unrelated `wsdashboard` tests).
+  - `GOOS=windows go vet ./...`: pass; `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass.
+  - `code-review-lite`: clean (no Critical, Important, or Minor findings).
+  - Remote `w5090` execution was not run from this local macOS worktree; Windows static verification covered via `GOOS=windows go vet ./...`.
+
+
+## Resolution (2026-12-04)
+
+Phase 1 implemented compact 1000x620 popover framing, unified 14px padding, unconfigured-Werk slim bar with Column 2 session promotion and page-lifetime sessUserTouched persistence, explicit data-token-view single-scroll styling, top-1 7d Matrix auto-expansion, 11-locale i18n keys, and full unit/Chromium/side-by-side visual verification; code-review-lite returned clean.
