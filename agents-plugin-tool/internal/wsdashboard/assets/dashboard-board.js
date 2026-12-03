@@ -168,6 +168,10 @@
               if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
               ins.forEach(bandBoard);
               ins.forEach(function (n) {
+                if (n.tagName === "TEMPLATE") {
+                  if (n.hasAttribute("data-history-topic") && n.hasAttribute("data-lazy") && window.wbHistory) window.wbHistory.init(n);
+                  return;
+                }
                 var taken = n && n.__wbVirtualTaken || null;
                 if (taken) delete n.__wbVirtualTaken;
                 // Materialize the reader's older pages before restoring disclosures
@@ -379,12 +383,14 @@
   // nodes it inserted, in order, for the caller to prepare.
   function morphBoard(el, html, prev) {
     var seen = {}, want = [], ins = [], live = {}, liveClosed = [], pages = [], more = null, grafts = [], changed = [];
+    var lazyLive = new Map();
     var prevTopics = prev && typeof prev !== "string" ? prev.topics : null;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", "morphBoard") : null;
     try {
     var docked = window.WsCards.docked();
     Array.prototype.forEach.call(el.children, function (n) {
       var k = topicKey(n);
+      if (n.tagName === "TEMPLATE" && n.hasAttribute("data-history-topic") && n.hasAttribute("data-lazy")) lazyLive.set(n.getAttribute("data-history-topic"), n);
       if (k !== null) { live["t:" + k] = n; if (n.classList.contains("closed")) liveClosed.push(n); }
       else if (n.classList.contains("closed-page")) pages.push(n);
     });
@@ -401,6 +407,12 @@
     boardNodes(html, live).forEach(function (n) {
       var k = topicKey(n);
       if (k === null) {
+        var retained = n.nodeType === 1 && n.tagName === "TEMPLATE" && n.hasAttribute("data-lazy") && lazyLive.get(n.getAttribute("data-history-topic"));
+        if (retained && retained.attributes.length === n.attributes.length && Array.prototype.every.call(n.attributes, function (a) { return retained.getAttribute(a.name) === a.value; })) {
+          want.push(retained);
+          lazyLive.delete(n.getAttribute("data-history-topic"));
+          return;
+        }
         want.push(n);
         if (n.nodeType !== 1) return;
         ins.push(n);
