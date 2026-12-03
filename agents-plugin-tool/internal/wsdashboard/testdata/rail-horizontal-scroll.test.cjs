@@ -47,9 +47,21 @@ test('rail list prevents horizontal scroll and constrains descendant widths', ()
   assert.match(rule(popCSS, '.rail .unreg-filter'), /box-sizing:\s*border-box;/);
 });
 
+test('session links leave badge overhang room while retaining their clipping boundary', () => {
+  const rl = rule(railCSS, '.rail .rl');
+  assert.match(rl, /overflow:\s*hidden;/, 'session link still clips its row contents');
+  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the qdot ring and hstar overhang');
+  assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
+
+  const qdot = rule(railCSS, '.rail .qdot');
+  assert.match(qdot, /left:\s*-3px;/);
+  assert.match(qdot, /box-shadow:\s*0 0 0 1\.5px/);
+  assert.match(rule(railCSS, '.rail .hstar'), /left:\s*-4px;/);
+});
+
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {
   assert.ok(Buffer.byteLength(railCSS) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railCSS)} B`);
   assert.ok(Buffer.byteLength(popCSS) < 40960, `dashboard-rail-popovers.css is ${Buffer.byteLength(popCSS)} B`);
-  assert.equal((railCSS.match(/:has\(/g) || []).length, 3);
+  assert.equal((railCSS.match(/:has\(/g) || []).length, 5);
   assert.equal((popCSS.match(/:has\(/g) || []).length, 0);
 });
