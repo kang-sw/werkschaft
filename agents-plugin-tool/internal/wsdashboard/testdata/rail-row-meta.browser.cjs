@@ -168,6 +168,10 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
             plainrow: inspectRow('plainrow'),
           };
         });
+        if (shots) {
+          await page.waitForFunction(() => { const p = document.querySelector('.rpop.shp'); return !p || p.hidden; });
+          await page.locator('#r-rail .rsessions').first().screenshot({ path: path.join(shots, `rest-${scheme}-${railW}.png`), scale: 'device' });
+        }
         assert.ok(restMetrics.scrollWidth <= restMetrics.clientWidth, `${scheme}@${railW}px: rest zero horizontal overflow`);
         for (const id of ['metaparent', 'agentsrow', 'dotrow', 'kidone', 'plainrow']) {
           const m = restMetrics[id];
@@ -232,6 +236,9 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         }
         // C1 narrow-width container hide on hover & focus-within at 200px (.s1 <= 186px), visible at 260px.
         await page.locator(row('agentsrow')).hover();
+        if (shots) {
+          await page.locator('#r-rail .rsessions').first().screenshot({ path: path.join(shots, `hover-${scheme}-${railW}.png`), scale: 'device' });
+        }
         const hoverAgents = await page.locator(row('agentsrow')).evaluate(rs => ({
           s1W: rs.querySelector('.s1').getBoundingClientRect().width,
           sbnDisplay: getComputedStyle(rs.querySelector('.sbn')).display,
