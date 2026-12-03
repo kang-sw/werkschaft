@@ -397,7 +397,7 @@ async function mint(next = '/s/livesession') {
       assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
       await page.locator('#desktop-caps .desktop-cap.min').click();
       await page.locator('#desktop-caps .desktop-cap.max').click();
-      await page.locator('#desktop-caps .desktop-cap.close').click();
+      await page.locator('#desktop-caps .desktop-cap-close').click();
       assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
       await page.screenshot({ path: path.join(cfg.shots, `${theme}-unified-titlebar-linux-1280.png`) });
       await context.close();

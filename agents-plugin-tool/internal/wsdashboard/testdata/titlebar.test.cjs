@@ -68,11 +68,27 @@ assert.equal(scrollWrites, 0, 'unified scrolling leaves settled topbar untouched
 const test = require('node:test');
 const css = fs.readFileSync(path.join(assets, 'dashboard-ide-shell.css'), 'utf8');
 const shellCSS = fs.readFileSync(path.join(assets, 'dashboard-shell.css'), 'utf8');
+const captionCSS = [
+  fs.readFileSync(path.join(assets, 'dashboard-companion-rig-studio.css'), 'utf8'),
+  fs.readFileSync(path.join(assets, 'login-gate.css'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../../../desktop/ui/titlebar.css'), 'utf8'),
+];
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
 function rule(selector) {
   const found = rules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*(?=:root)/).includes(selector));
   assert.ok(found, selector);
   return found[2];
+}
+function selectorSpecificity(selector) {
+  const withoutPseudoElements = selector.replace(/::[-\w]+/g, '');
+  const ids = (withoutPseudoElements.match(/#[\w-]+/g) || []).length;
+  const classes = (withoutPseudoElements.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+(?:\([^)]*\))?/g) || []).length;
+  const elements = (withoutPseudoElements.replace(/#[\w-]+|\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+(?:\([^)]*\))?/g, ' ').match(/\b[a-zA-Z][\w-]*/g) || []).length;
+  return [ids, classes, elements];
+}
+function specificityAtLeast(close, generic) {
+  const a = selectorSpecificity(close), b = selectorSpecificity(generic);
+  return a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] >= b[2])));
 }
 const desktop = ':root[data-shell][data-desktop-titlebar]';
 test('left client island is bounded by content and accepts input without ancestor clipping', () => {
@@ -151,5 +167,20 @@ test('Linux custom caption controls live outside .dwrap above --z-modal with 46p
   for (const decl of ['width: 46px', 'height: 100%', 'border-radius: 0', '-webkit-app-region: no-drag']) {
     assert.ok(cap.includes(decl), decl);
   }
-  assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap.close:hover'), /background: #c42b1c/);
+  assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover'), /background: #c42b1c/);
+});
+
+test('Linux close caption keeps generic hover/active specificity in light and dark themes', () => {
+  const genericLight = ':root[data-desktop-titlebar="linux"] .desktop-cap:hover';
+  const genericDark = ':root:not([data-theme="light"])[data-desktop-titlebar="linux"] .desktop-cap:hover';
+  const closeLight = ':root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover';
+  const closeActive = ':root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:active';
+  assert.ok(specificityAtLeast(closeLight, genericLight));
+  assert.ok(specificityAtLeast(closeActive, ':root[data-desktop-titlebar="linux"] .desktop-cap:active'));
+  assert.ok(specificityAtLeast(closeLight, genericDark));
+  for (const cssText of [css, ...captionCSS]) {
+    assert.ok(cssText.includes(closeLight), 'close hover selector keeps both cap classes');
+    assert.ok(cssText.includes(closeActive), 'close active selector keeps both cap classes');
+  }
+  assert.ok(captionCSS[2].includes(genericDark), 'desktop fallback keeps its dark generic rule');
 });

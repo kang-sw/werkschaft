@@ -185,7 +185,7 @@ async function saveShot(page, name) {
     assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
     await studioPage.locator('#desktop-caps .desktop-cap.min').click();
     await studioPage.locator('#desktop-caps .desktop-cap.max').click();
-    await studioPage.locator('#desktop-caps .desktop-cap.close').click();
+    await studioPage.locator('#desktop-caps .desktop-cap-close').click();
     assert.deepEqual(await studioPage.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
     await studioPage.evaluate(() => {
       document.documentElement.removeAttribute('data-desktop-titlebar');
