@@ -670,3 +670,88 @@ test("WsCompactionWidget guards legacy hard thresholds <= 1k so soft never clamp
   wSoftSlider.dispatchEvent("change");
   assert.equal(saved.length, 0, "soft slider against 0.5k hard never persists 70%|1k");
 });
+
+test("WsCompactionWidget serializes saves across Settings rerenders that replace the widget instance", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  const state = {
+    lead_advisory: "70%|180k",
+    lead_hard: "80%|250k",
+    worker_advisory: "70%|200k",
+    worker_hard: "80%|500k"
+  };
+  const calls = [];
+  const deferreds = [];
+  let currentWidget = null;
+
+  function mountWidget() {
+    currentWidget = WsCompactionWidget.render({
+      mode: "settings",
+      queueKey: "global::*",
+      initialRole: "lead",
+      values: {
+        lead_advisory: { raw: state.lead_advisory, defaultRaw: "70%|180k", editable: true, entry: { key: "compaction.lead_advisory", selectors: { harness: "*" } } },
+        lead_hard: { raw: state.lead_hard, defaultRaw: "80%|250k", editable: true, entry: { key: "compaction.lead_hard", selectors: { harness: "*" } } },
+        worker_advisory: { raw: state.worker_advisory, defaultRaw: "70%|200k", editable: true, entry: { key: "compaction.worker_advisory", selectors: { harness: "*" } } },
+        worker_hard: { raw: state.worker_hard, defaultRaw: "80%|500k", editable: true, entry: { key: "compaction.worker_hard", selectors: { harness: "*" } } }
+      },
+      onSaveKey: (key, formatted) => {
+        const slot = key.replace("compaction.", "");
+        let resolve, reject;
+        const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+        calls.push({ key, formatted, slot });
+        deferreds.push({
+          key,
+          formatted,
+          slot,
+          succeed: () => {
+            state[slot] = formatted;
+            mountWidget(); // Simulate Settings rows.submitConfig -> renderContent() before promise resolves.
+            resolve({ entry: { key, value: formatted } });
+          },
+          fail: () => reject(new Error("save failed"))
+        });
+        return promise;
+      }
+    });
+    return currentWidget;
+  }
+
+  mountWidget();
+  const w1Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
+  const w1Hard = currentWidget.querySelector('[data-cmp-input="hard"]');
+
+  // 1) Commit soft=100 on W1; while pending, queue hard=190 on W1.
+  w1Soft.value = "100";
+  w1Soft.dispatchEvent("blur");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { key: "compaction.lead_advisory", formatted: "70%|100k", slot: "lead_advisory" });
+
+  w1Hard.value = "190";
+  w1Hard.dispatchEvent("blur");
+  assert.equal(calls.length, 1, "hard=190 queues behind soft=100");
+
+  // 2) soft=100 succeeds -> Settings rerenders replacement W2 (100/250); W2 drains queued hard=190.
+  deferreds[0].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 2, "queued hard=190 starts after soft=100 settles");
+  assert.deepEqual(calls[1], { key: "compaction.lead_hard", formatted: "80%|190k", slot: "lead_hard" });
+
+  // 3) While hard=190 is pending, edit soft=220 on replacement W2 -> must NOT dispatch concurrently!
+  const w2Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
+  w2Soft.value = "220";
+  w2Soft.dispatchEvent("blur");
+  assert.equal(calls.length, 2, "W2 soft=220 serializes behind pending hard=190 from prior widget");
+
+  // 4) hard=190 succeeds -> Settings rerenders W3 (100/190); W3 clamps queued soft=220 against confirmed 190 -> 180.
+  deferreds[1].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2], { key: "compaction.lead_advisory", formatted: "70%|180k", slot: "lead_advisory" });
+
+  deferreds[2].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(state.lead_advisory, "70%|180k");
+  assert.equal(state.lead_hard, "80%|190k");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="soft"]').value, "180");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="hard"]').value, "190");
+});
