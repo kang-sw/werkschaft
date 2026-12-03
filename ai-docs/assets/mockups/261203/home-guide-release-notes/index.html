@@ -58,7 +58,7 @@
             </button>
             <section class="rn-popover" id="rnPopover" hidden aria-label="릴리즈 노트 팝업"></section>
           </div>
-          <button type="button" class="ci-icon-btn" title="전체 설정 열기 (/settings)" aria-label="설정 열기">
+          <button type="button" class="ci-icon-btn" data-href="/settings" title="전체 설정 열기" aria-label="설정 열기">
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="8" cy="8" r="2.3"></circle>
               <path d="M8 1.8v1.4M8 12.8v1.4M2.9 4.9l1.2.7M11.9 10.4l1.2.7M2.9 11.1l1.2-.7M11.9 5.6l1.2-.7"></path>
@@ -132,9 +132,9 @@
                 </div>
 
                 <div class="wob-toc-foot">
-                  <button type="button" class="wob-toc-settings-link">
-                    <span>전체 설정</span>
-                    <code>/settings</code>
+                  <button type="button" class="wob-toc-settings-link" data-href="/settings" title="전체 설정 열기">
+                    <span>전체 설정 열기</span>
+                    <span aria-hidden="true">↗</span>
                   </button>
                 </div>
               </nav>
@@ -229,7 +229,7 @@
                       <span class="wob-chip" data-tone="ok">연결됨</span>
                       <span class="wob-foot-sp"></span>
                       <button type="button" class="wob-link" id="jumpToAdvRouting">심화 · 4. 에이전트 티어 라우팅 →</button>
-                      <button type="button" class="wob-link-pill">/settings?section=account ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=account" title="계정 및 Werk 런타임 설정 열기">설정에서 상세 보기 ↗</button>
                     </div>
                   </article>
 
@@ -327,7 +327,7 @@
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill">/settings?section=workflow 프로젝트 오버라이드 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=workflow" title="프로젝트별 워크플로우 설정 열기">설정에서 상세 보기 · 프로젝트 오버라이드 ↗</button>
                     </div>
                   </article>
 
@@ -555,7 +555,7 @@
                             <span class="prec-step" id="trPrecProj">프로젝트(상속)</span>
                           </div>
                           <span class="sp"></span>
-                          <button type="button" class="btn tr-open-scope" title="/settings?section=tier_routing 에서 전체 화면으로 열기">/settings?section=tier_routing ↗</button>
+                          <button type="button" class="btn tr-open-scope" data-href="/settings?section=tier_routing" title="설정에서 전체 화면으로 열기">설정에서 상세 보기 ↗</button>
                         </div>
 
                         <div class="bar tool-bar">
@@ -897,7 +897,7 @@
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill">/settings?section=compaction 워커 임계치 및 세부 설정 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=compaction" title="컴팩션 세부 설정 열기">설정에서 상세 보기 · 워커 임계치 ↗</button>
                     </div>
                   </article>
 
@@ -913,7 +913,7 @@
                         <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
                         <strong>품질 게이트와 병렬 워크트리 풀, 프롬프트 오버라이드를 프로젝트 특성에 맞게 조율합니다</strong>
                       </div>
-                      <p>전역 기본값을 여기에서 정해 두고, 저장소별 예외 규칙이나 커스텀 프롬프트 슬롯은 <code>/settings</code>에서 프로젝트 스코프로 덮어쓸 수 있습니다.</p>
+                      <p>전역 기본값을 여기에서 정해 두고, 저장소별 예외 규칙이나 커스텀 프롬프트 슬롯은 <b>설정</b> 화면에서 프로젝트 스코프로 덮어쓸 수 있습니다.</p>
                     </div>
 
                     <div class="wob-live-list">
@@ -977,8 +977,8 @@
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill">/settings?section=prompts 프롬프트 오버라이드 슬롯 ↗</button>
-                      <button type="button" class="wob-link-pill">/settings?section=worktree 워크트리 풀 관리 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=prompts" title="프롬프트 오버라이드 설정 열기">프롬프트 오버라이드 설정 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=worktree" title="워크트리 풀 설정 열기">워크트리 풀 설정 ↗</button>
                     </div>
                   </article>
                 </div>
@@ -987,7 +987,7 @@
                 <footer class="wob-foot">
                   <button type="button" class="wob-btn wob-ghost" id="wobPrevBtn">← 이전</button>
                   <span class="wob-foot-sp"></span>
-                  <button type="button" class="wob-link" id="wobDeepLink">/settings 에서 고급 설정 보기</button>
+                  <button type="button" class="wob-link" id="wobDeepLink" data-href="/settings?section=account" title="하네스 &amp; 기본 티어 — 설정에서 상세 보기">설정에서 상세 보기</button>
                   <button type="button" class="wob-btn wob-primary" id="wobNextBtn">다음 →</button>
                 </footer>
               </div>

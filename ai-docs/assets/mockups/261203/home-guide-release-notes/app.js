@@ -293,7 +293,9 @@
     wobPrevBtn.disabled = idx === 0;
     wobNextBtn.disabled = idx === CHAPTERS.length - 1;
     wobNextBtn.textContent = idx === CHAPTERS.length - 1 ? "완료됨" : "다음 →";
-    wobDeepLink.textContent = ch.deepLink + " 에서 상세 보기";
+    wobDeepLink.setAttribute("data-href", ch.deepLink);
+    wobDeepLink.setAttribute("title", ch.label + " — 설정에서 상세 보기");
+    wobDeepLink.textContent = "설정에서 상세 보기";
     wobBody.scrollTop = 0;
 
     if (id === "tier-routing") {
