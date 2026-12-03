@@ -134,6 +134,7 @@ function onInput(e) {
     if (active && active !== doc.body && active !== doc.documentElement && !col.contains(active)) return false;
     keysDown.add(e.key); armDeadman();
   } else {
+    if (type === "pointerdown" && e.button > 0) return false;
     if (inInnerScroller(target)) return false;
     if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
     armDeadman();
