@@ -1,0 +1,72 @@
+package mcp
+
+import "github.com/kang-sw/devenv/internal/wsconfig"
+
+// codeModeEnabled latches discovery for the connection. Initialization may
+// supply a harness after an early inventory probe; only that transition retries.
+func (s *Server) codeModeEnabled() bool {
+	s.codeModeMu.Lock()
+	defer s.codeModeMu.Unlock()
+	harness := s.playbookHarness()
+	if s.codeModeResolved && (s.codeModeHarness != "" || harness == "") {
+		return s.codeModeOn
+	}
+	s.codeModeOn = s.resolveCodeMode(s.hostedSessionKey())
+	s.codeModeHarness = harness
+	s.codeModeResolved = true
+	return s.codeModeOn
+}
+
+func (s *Server) resolveCodeMode(key string) bool {
+	opts := s.sessionConfigOptions(key)
+	if opts.RepoRoot == "" && s.root != "" && s.root != "." {
+		opts.RepoRoot = s.root
+	}
+	adapter := sessionConfigAdapter{s: s.sessions}
+	resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
+	on, err := s.bucketedKnobOn(&resolver, key, wsconfig.ItemMCPCodeMode)
+	return err == nil && on
+}
+
+func (s *Server) codeModeEnabledForKey(sessionKey string) bool {
+	if sessionKey == "" || sessionKey == s.hostedSessionKey() {
+		return s.codeModeEnabled()
+	}
+	return s.resolveCodeMode(sessionKey)
+}
+
+func (s *Server) codeModeBypassConnection() bool {
+	entry, ok := s.hostedSessionEntry()
+	return ok && (entry.companionRole == CompanionRoleRigStudio || entry.companionRole == CompanionRoleBody)
+}
+
+func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
+	switch canonicalName {
+	case "do", "doc":
+		return true
+	case "whiteboard.update":
+		if s.readOnlyAuthority() {
+			return false
+		}
+		if entry, ok := s.hostedSessionEntry(); ok {
+			if s.permissionRefusal("whiteboard.update", nil) != "" {
+				return false
+			}
+			_, refusal := s.sessionToolAccess("whiteboard.update", s.hostedSessionKey(), entry)
+			return refusal == ""
+		}
+		return true
+	default:
+		return s.cutoverListed(canonicalName) && !isWebFetchTool(canonicalName)
+	}
+}
+
+func (s *Server) filterCodeModeTier0(descriptor connectionDescriptor, listed []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(listed))
+	for _, tool := range listed {
+		if s.isCodeModeTier0Tool(descriptor.aliases.canonical(tool["name"].(string))) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}

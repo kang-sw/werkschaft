@@ -3099,6 +3099,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "主代理閒置休眠逾時",
   "js.settings.key.hosted.plugin_package.description": "選擇常駐程式啟動程序時使用的外掛程式套件。",
   "js.settings.key.hosted.plugin_package.label": "託管外掛程式套件",
+  "js.settings.key.mcp.code_mode.description": "在下次連線啟動時顯示精簡的協調工具和已啟用的執行工具。",
+  "js.settings.key.mcp.code_mode.label": "程式碼模式",
   "js.settings.key.preference.*.description": "納入工作流程偏好區段的具名指令。",
   "js.settings.key.preference.*.label": "工作流程偏好",
   "js.settings.key.prompt.*.description": "依覆寫點和主機群組替換的操作手冊文字。",

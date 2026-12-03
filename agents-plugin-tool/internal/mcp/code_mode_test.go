@@ -1,0 +1,373 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
+)
+
+func TestCodeModeDefaultAndLatch(t *testing.T) {
+	s, _ := doTestServer(t)
+	if s.codeModeEnabled() {
+		t.Fatal("default must be off")
+	}
+	resolver := s.sessionResolver("", builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if s.codeModeEnabled() {
+		t.Fatal("live connection changed after disk edit")
+	}
+	fresh := newCallTestServer(s.root)
+	defer fresh.Close()
+	if !fresh.codeModeEnabled() {
+		t.Fatal("new connection did not pick up change")
+	}
+	resp := fresh.handle(context.Background(), request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+	if resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	listed := resp.Result.(map[string]any)["tools"].([]map[string]any)
+	seen := map[string]bool{}
+	for _, tool := range listed {
+		name := tool["name"].(string)
+		seen[name] = true
+		if !fresh.isCodeModeTier0Tool(name) {
+			t.Errorf("unexpected Tier 0 tool %s", name)
+		}
+		raw, err := json.Marshal(tool["inputSchema"])
+		if err != nil || len(raw) > 1450 {
+			t.Errorf("schema %s: %d bytes, %v", name, len(raw), err)
+		}
+	}
+	if !seen["do"] || !seen["doc"] || seen["call"] {
+		t.Fatalf("Tier 0 inventory: %v", seen)
+	}
+}
+
+func TestCodeModeTier0ExcludesIndirectTools(t *testing.T) {
+	s, _ := doTestServer(t)
+	for _, name := range []string{"call", "conv.sessions", "daemon.tabs", "ext.chat.list", "web.fetch", "config.get", "workflow_manual"} {
+		if s.isCodeModeTier0Tool(name) {
+			t.Errorf("%s must stay indirect", name)
+		}
+	}
+	for _, name := range []string{"do", "doc", "whiteboard.update"} {
+		if !s.isCodeModeTier0Tool(name) {
+			t.Errorf("%s must be direct", name)
+		}
+	}
+}
+
+func TestCodeModeHostedDiscoveryAndCall(t *testing.T) {
+	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
+		for _, on := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%v", backend, on), func(t *testing.T) {
+				s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
+				if on {
+					r := s.sessionResolver(f.hosted, builtinConfigDefaults())
+					if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				names := codeModeListedNames(t, s)
+				if on {
+					if !names["do"] || !names["doc"] || names["call"] || names["workflow_manual"] {
+						t.Fatal(names)
+					}
+					if backend == wsagent.BackendAgy {
+						var wire struct {
+							Result struct{ Tools []map[string]any }
+						}
+						if err := json.Unmarshal([]byte(callToolsList(t, s)), &wire); err != nil {
+							t.Fatal(err)
+						}
+						for _, tool := range wire.Result.Tools {
+							meta, _ := tool["_meta"].(map[string]any)
+							if meta["antigravity/alwaysLoad"] != true {
+								t.Fatalf("missing alwaysLoad: %v", tool)
+							}
+						}
+					}
+				} else if backend == wsagent.BackendAgy {
+					if !names["call"] || !names["doc"] || !names["workflow_manual"] || names["do"] {
+						t.Fatal(names)
+					}
+				} else if !names["do"] || !names["workflow_manual"] {
+					t.Fatal(names)
+				}
+				// Call fallback dispatch remains available even when discovery hides it.
+				if backend == wsagent.BackendAgy {
+					raw := callToolOnce(t, s, 3, "call", map[string]any{"tool": "do", "arguments": map[string]any{"code": "return 7;"}})
+					if callResponseIsError(t, raw) {
+						t.Fatal(raw)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCodeModeConfigHarnessScopes(t *testing.T) {
+	for _, h := range []string{"claude", "codex", "pi-rpc", "agy", "werk", "*"} {
+		for _, scope := range []string{"global", "repo", "project", "session"} {
+			t.Run(h+"/"+scope, func(t *testing.T) {
+				f := newWhiteboardFixture(t)
+				raw := f.call(t, "config.tune", map[string]any{"key": "mcp.code_mode", "value": "on", "harness": h, "scope": scope})
+				if isToolError(raw) {
+					t.Fatal(raw)
+				}
+				raw = f.call(t, "config.get", map[string]any{"key": "mcp.code_mode." + strings.ReplaceAll(h, "*", "all")})
+				if isToolError(raw) || !strings.Contains(toolText(t, raw), "on") {
+					t.Fatal(raw)
+				}
+				raw = f.call(t, "config.list", map[string]any{"format": "json"})
+				if isToolError(raw) || !strings.Contains(toolText(t, raw), "mcp.code_mode") {
+					t.Fatal(raw)
+				}
+			})
+		}
+	}
+}
+
+func TestCodeModeOptInToolsRemainIndirect(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+	s := f.server
+	s.conversation = "lead"
+	s.recordReader = newTestRecordReader(wsagent.Record{ReplyID: "lead", Lead: true, DashboardControlAccess: true})
+	s.dashboardControlEffective = true
+	s.daemonControl = newFakeGuideHost()
+	s.convHistoryListed = true
+	s.conv = &fakeConvHost{access: map[string]bool{"lead": true}}
+	r := s.sessionResolver(f.key, builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	names := codeModeListedNames(t, s)
+	for _, name := range []string{daemonTabsTool, convSessionsTool} {
+		if names[name] {
+			t.Fatalf("indirect tool listed: %s", name)
+		}
+		assertDocVisibility(t, s, f.key, name, true)
+		code := "return ws." + name + "({});"
+		if resp := runDo(t, s, f.key, code); responseIsError(resp) {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+}
+
+func codeModeListedNames(t *testing.T, s *Server) map[string]bool {
+	t.Helper()
+	var wire struct {
+		Result struct{ Tools []struct{ Name string } }
+	}
+	if err := json.Unmarshal([]byte(callToolsList(t, s)), &wire); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, tool := range wire.Result.Tools {
+		out[tool.Name] = true
+	}
+	return out
+}
+
+func TestCodeModeCutoverSchemas(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			s := f.server
+			if enabled {
+				hosted := &execjob.Hosted{}
+				s.conversation = "lead"
+				s.execCutover = wsagent.BackendWerk
+				s.exec = func() *execjob.Hosted { return hosted }
+				s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityFull, Record: func(context.Context, FileWriteCall) error { return nil }}
+			}
+			r := s.sessionResolver(f.key, builtinConfigDefaults())
+			if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			names := codeModeListedNames(t, s)
+			for _, name := range append(append([]string{}, cutoverExecTools...), append(fsReadToolNames, "fs.edit", "fs.write")...) {
+				if names[name] != enabled {
+					t.Errorf("%s listed=%v want %v", name, names[name], enabled)
+				}
+			}
+			if names["web.fetch"] {
+				t.Fatal("web.fetch must stay Tier 2")
+			}
+			if enabled && !s.cutoverListed("web.fetch") {
+				t.Fatal("fixture must expose web.fetch before Tier 0 filter")
+			}
+			var wire struct {
+				Result struct{ Tools []map[string]any }
+			}
+			if err := json.Unmarshal([]byte(callToolsList(t, s)), &wire); err != nil {
+				t.Fatal(err)
+			}
+			for _, tool := range wire.Result.Tools {
+				raw, err := json.Marshal(tool["inputSchema"])
+				if err != nil || len(raw) > 1450 {
+					t.Errorf("schema %s: %d bytes, %v", tool["name"], len(raw), err)
+				}
+			}
+		})
+	}
+}
+
+func TestCodeModeCompanionBypass(t *testing.T) {
+	for _, role := range []string{CompanionRoleBody, CompanionRoleRigStudio, CompanionRoleWork} {
+		t.Run(role, func(t *testing.T) {
+			s, _ := doTestServer(t)
+			companion := mintCompanionTestKey(t, s, s.root, role)
+			bound := hostedStudioServer(s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
+			defer bound.Close()
+			before := codeModeListedNames(t, bound)
+			r := bound.sessionResolver(companion, builtinConfigDefaults())
+			if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			// A fresh connection observes the changed start-time setting.
+			fresh := hostedStudioServer(s.root, companion, wsagent.BackendAgy, &fakeStudioHost{})
+			defer fresh.Close()
+			if !fresh.codeModeEnabled() {
+				t.Fatal("code mode not enabled")
+			}
+			bypass := role != CompanionRoleWork
+			if fresh.codeModeBypassConnection() != bypass {
+				t.Fatal("wrong bypass role")
+			}
+			after := codeModeListedNames(t, fresh)
+			if bypass && !reflect.DeepEqual(before, after) {
+				t.Fatalf("bypass changed inventory: %v -> %v", before, after)
+			}
+			if !bypass && (!after["do"] || !after["doc"] || after["call"]) {
+				t.Fatal(after)
+			}
+		})
+	}
+}
+
+func TestCodeModeRoleWhiteboard(t *testing.T) {
+	for _, role := range []string{"lead", "worker", "sublead", "read-only"} {
+		t.Run(role, func(t *testing.T) {
+			f := newWhiteboardFixture(t)
+			s, key := f.s, f.key
+			switch role {
+			case "worker", "read-only":
+				var err error
+				key, err = s.sessions.mint(s.root, roleDelegate, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "sublead":
+				seedLeadBoard(t, s, key, subleadSeed)
+				key = mintSublead(t, s, s.root, key, "ticket-runner")
+			}
+			bound := hostedStudioServer(s.root, key, "claude", nil)
+			defer bound.Close()
+			if role == "read-only" {
+				bound.fileWrites = &FileWriteSession{CurrentAuthority: func() wsfs.Authority { return wsfs.AuthorityReadOnly }}
+			}
+			r := bound.sessionResolver(key, builtinConfigDefaults())
+			if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			names := codeModeListedNames(t, bound)
+			want := role == "lead" || role == "sublead"
+			if names["whiteboard.update"] != want {
+				t.Fatalf("whiteboard listed=%v want %v: %v", names["whiteboard.update"], want, names)
+			}
+		})
+	}
+}
+
+func TestCodeModeHarnessArrivesAfterInitialize(t *testing.T) {
+	s, _ := doTestServer(t)
+	s.sessionHarness = ""
+	r := s.sessionResolver("", builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".claude", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if s.codeModeEnabled() {
+		t.Fatal("unidentified harness must not read claude bucket")
+	}
+	// initialize supplies sessionHarness on the live connection.
+	s.sessionHarness = "claude"
+	if !s.codeModeEnabled() {
+		t.Fatal("late harness did not resolve its bucket")
+	}
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".claude", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.codeModeEnabledForKey("") {
+		t.Fatal("cached own-key render changed")
+	}
+}
+
+func TestCodeModeStandaloneRepoScopeAndForeignKey(t *testing.T) {
+	s, key := doTestServer(t)
+	s.sessionHarness = "claude"
+	opts := s.configOptions()
+	opts.RepoRoot = s.root
+	r := wsconfig.NewResolver(opts, builtinConfigDefaults(), nil, nil)
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".claude", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeRepo}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.codeModeEnabled() {
+		t.Fatal("standalone repo setting ignored")
+	}
+	foreign, err := s.sessions.mint(s.root, roleDelegate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr := s.sessionResolver(foreign, builtinConfigDefaults())
+	if err := sr.Set(wsconfig.ItemMCPCodeMode+".claude", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeSession, SessionKey: foreign}); err != nil {
+		t.Fatal(err)
+	}
+	if s.codeModeEnabledForKey(foreign) {
+		t.Fatal("foreign render ignored session override")
+	}
+	if !s.codeModeEnabled() {
+		t.Fatal("foreign render changed connection latch")
+	}
+}
+
+func TestCodeModeReadErrorsFailClosedAndDoNotInvalidateLatch(t *testing.T) {
+	s, _ := doTestServer(t)
+	s.sessionHarness = "claude"
+	r := s.sessionResolver("", builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.codeModeEnabled() {
+		t.Fatal("setting not resolved")
+	}
+	path, err := wsconfig.GlobalPath(s.configOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A reread would now fail closed. The live connection must use only its latch.
+	for i := 0; i < 10; i++ {
+		if !s.codeModeEnabled() {
+			t.Fatal("live connection reread corrupt config")
+		}
+	}
+	fresh := newCallTestServer(s.root)
+	defer fresh.Close()
+	if fresh.codeModeEnabled() {
+		t.Fatal("new connection must fail closed")
+	}
+}

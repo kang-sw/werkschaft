@@ -3099,6 +3099,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Lead idle parking timeout",
   "js.settings.key.hosted.plugin_package.description": "Select the plugin package used by daemon-hosted processes.",
   "js.settings.key.hosted.plugin_package.label": "Hosted plugin package",
+  "js.settings.key.mcp.code_mode.description": "Show compact orchestration and active execution tools at the next connection start.",
+  "js.settings.key.mcp.code_mode.label": "Code mode",
   "js.settings.key.preference.*.description": "Named guidance included in the workflow's preference section.",
   "js.settings.key.preference.*.label": "Workflow preference",
   "js.settings.key.prompt.*.description": "Override text for a named playbook point and harness bucket.",

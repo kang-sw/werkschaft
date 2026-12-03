@@ -3099,6 +3099,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Тайм-аут простоя ведущего агента",
   "js.settings.key.hosted.plugin_package.description": "Выбор пакета для процессов, запускаемых службой.",
   "js.settings.key.hosted.plugin_package.label": "Пакет плагина для размещённых процессов",
+  "js.settings.key.mcp.code_mode.description": "Показывать компактные инструменты оркестрации и активные инструменты выполнения при следующем подключении.",
+  "js.settings.key.mcp.code_mode.label": "Режим кода",
   "js.settings.key.preference.*.description": "Именованная инструкция для раздела предпочтений.",
   "js.settings.key.preference.*.label": "Предпочтение рабочего процесса",
   "js.settings.key.prompt.*.description": "Текст замены для именованной точки руководства и группы среды.",

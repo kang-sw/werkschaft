@@ -3099,6 +3099,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "主代理空闲休眠超时",
   "js.settings.key.hosted.plugin_package.description": "选择守护进程启动时使用的插件包。",
   "js.settings.key.hosted.plugin_package.label": "托管插件包",
+  "js.settings.key.mcp.code_mode.description": "在下次连接启动时显示精简的编排工具和已启用的执行工具。",
+  "js.settings.key.mcp.code_mode.label": "代码模式",
   "js.settings.key.preference.*.description": "纳入工作流偏好部分的具名指令。",
   "js.settings.key.preference.*.label": "工作流偏好",
   "js.settings.key.prompt.*.description": "按覆盖点和宿主分组替换的操作手册文本。",

@@ -37,6 +37,7 @@ var transferPortableKeys = map[string]string{
 	"agent.child_waiting_days":                   "agents",
 	"agent.keep_awake_during_turns":              "agents",
 	"agent.quota_continuation":                   "agents",
+	"mcp.code_mode":                              "agents",
 	"exec.native_tool_removal":                   "agents",
 	"agent.worker_supervisor":                    "agents",
 	"agent.worker_supervisor_cooldown_minutes":   "agents",

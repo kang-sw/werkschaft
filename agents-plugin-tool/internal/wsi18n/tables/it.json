@@ -3099,6 +3099,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Timeout di inattività del leader",
   "js.settings.key.hosted.plugin_package.description": "Seleziona il pacchetto per i processi avviati dal demone.",
   "js.settings.key.hosted.plugin_package.label": "Pacchetto del plugin ospitato",
+  "js.settings.key.mcp.code_mode.description": "Mostra gli strumenti compatti di orchestrazione e di esecuzione attivi all’avvio della prossima connessione.",
+  "js.settings.key.mcp.code_mode.label": "Modalità codice",
   "js.settings.key.preference.*.description": "Istruzione con nome inclusa nella sezione delle preferenze.",
   "js.settings.key.preference.*.label": "Preferenza del flusso di lavoro",
   "js.settings.key.prompt.*.description": "Testo sostitutivo per un punto del manuale e un gruppo di ambiente.",

@@ -403,6 +403,32 @@ var configRegistry = []configKeyEntry{
 		ResolverBacked:        true,
 	},
 	{
+		Key:        wsconfig.ItemMCPCodeMode,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{
+			{
+				Name:        "harness",
+				Description: "Harness bucket the value applies to. When omitted, defaults to the current session's detected harness. Use * explicitly for every harness (all).",
+				Enum:        promptHarnessEnum,
+			},
+			{
+				Name:        "scope",
+				Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+				Enum:        wsconfig.ScopeSchemaEnum(),
+			},
+		},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "on lists compact orchestration and active execution tools at the next connection start; off keeps ordinary tool discovery. Omit when reset is true.",
+			Enum:        onOffEnum,
+		}},
+		HarnessApplicable:     true,
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+	},
+	{
 		Key:        wsconfig.ItemExecNativeToolRemoval,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",
