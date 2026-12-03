@@ -117,9 +117,10 @@
         syncDesktopCapsLayer();
       }
       var inset = Number(detail.inset);
+      if (Number.isFinite(inset) && inset >= 0 && isLinuxTitlebar()) inset = Math.max(138, inset);
       if (!Number.isFinite(inset) || inset < 0 || inset === shCaptionInset) return;
       shCaptionInset = inset;
-      root.style.setProperty("--desktop-caption-inset", inset + "px");
+      window.WsDesktopTitlebarInset.set(root, inset);
       if (shTop) shTop.style.transform = "";
       root.removeAttribute("data-fscrolled");
       shFrames.forEach(shSettings);
@@ -832,7 +833,7 @@
       swap("head", "f" + shSeq, html);
     }
     if (qs && !(qs.hasAttribute && qs.hasAttribute("data-shell-qs")) && qs.innerHTML !== (m ? m.qs : "")) qs.innerHTML = m ? m.qs : "";
-    var rightW = m && typeof m.pad === "number" && isFinite(m.pad) && m.pad > 0 ? Math.max(0, Math.ceil(m.pad - 8)) : 0;
+    var rightW = m && typeof m.pad === "number" && isFinite(m.pad) && m.pad > 0 ? Math.ceil(m.pad) : 0;
     shTop.style.setProperty("--sh-right-w", rightW ? rightW + "px" : "");
     shTop.style.paddingRight = $("slot-top-right") ? "" : (m ? m.pad + "px" : "");
     var side = m && typeof m.side === "number" && isFinite(m.side) && m.side > 0 ? m.side : 0;

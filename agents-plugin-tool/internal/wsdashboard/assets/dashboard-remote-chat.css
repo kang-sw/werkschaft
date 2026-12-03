@@ -1,12 +1,10 @@
 /* class prefix: rc */
-#rc-trigger-wrap { display: flex; flex: none; pointer-events: auto; -webkit-app-region: no-drag; }
-.rc-trigger-btn { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; color: var(--wb-muted-fg); background: transparent; cursor: pointer; pointer-events: auto; -webkit-app-region: no-drag; }
+#rc-trigger-wrap { display: flex; flex: none; }
+.rc-trigger-btn { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; color: var(--wb-muted-fg); background: transparent; cursor: pointer; }
 .rc-trigger-btn:hover, .rc-trigger-btn[aria-expanded="true"] { color: var(--wb-primary); background: var(--wb-wash); }
 .rc-trigger-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .rc-trigger-badge { position: absolute; top: -2px; right: -3px; min-width: 13px; padding: 0 3px; border-radius: 999px; background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 9px; line-height: 14px; font-variant-numeric: tabular-nums; }
 .rc-trigger-badge[hidden], .rc-drawer[hidden] { display: none; }
-:root[data-shell][data-desktop-titlebar][data-fdim] #rc-trigger-wrap,
-:root[data-shell][data-desktop-titlebar][data-fdim] .rc-trigger-btn { pointer-events: none; }
 .rc-drawer { position: fixed; top: calc(var(--toph, 36px) + 4px); right: 8px; bottom: calc(var(--botbar-h, 26px) + 8px); width: min(860px, calc(100vw - var(--rail-w, 280px) - 24px)); min-width: min(640px, calc(100vw - 16px)); max-width: calc(100vw - 16px); z-index: 60; border-radius: 12px; box-shadow: var(--wb-shadow-hi); overflow: hidden; background: var(--wb-card); color: var(--wb-fg); }
 .rc-drawer-host { height: 100%; }
 .rc-drawer-host[aria-busy="true"] { display: grid; place-items: center; color: var(--wb-muted-fg); }

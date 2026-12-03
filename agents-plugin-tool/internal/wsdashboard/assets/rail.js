@@ -1353,7 +1353,7 @@
   // handles). The head region's wrapper lays out as its items (display:
   // contents), so they are measured in its place.
   function topOver(top, win) {
-    var left = top.querySelector(":scope > .top-left");
+    var left = top.querySelector(".top-left");
     if (left) {
       if (left.scrollWidth > left.clientWidth + 0.5) return true;
       var lbox = left.getBoundingClientRect(), lend = lbox.right, lover = false;
@@ -1406,7 +1406,7 @@
     };
     var inSlot = function (rec) { var n = rec.target; n = n && n.nodeType !== 1 ? n.parentNode : n; return !!(n && n.closest && n.closest(".qsslot")); };
     if (win.ResizeObserver) {
-      var ro = new win.ResizeObserver(deferFit), slot = top.querySelector(".qsslot"), left = top.querySelector(":scope > .top-left");
+      var ro = new win.ResizeObserver(deferFit), slot = top.querySelector(".qsslot"), left = top.querySelector(".top-left");
       ro.observe(top);
       if (left) ro.observe(left);
       if (slot) ro.observe(slot); // its search handle is a strip item

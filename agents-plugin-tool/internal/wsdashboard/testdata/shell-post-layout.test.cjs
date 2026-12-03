@@ -92,6 +92,27 @@ const headerObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.heade
 run('reads = []; header.innerHTML = "new header";'); headerObserver.fn([]); run('flush();');
 assert.equal(run('posts.filter(function (p) { return p[0] === "head"; }).slice(-1)[0][1].html'), 'new header');
 
+// Home retains an empty head-region node. Its observer must publish the
+// existing nullable-head contract so the shell selects its sh-own layout.
+for (const empty of ['', ' \n\t ']) {
+  c.emptyHead = empty;
+  run('posts = []; header.innerHTML = emptyHead;');
+  headerObserver.fn([]);
+  assert.equal(c.frames.size, 1, 'empty head mutation schedules one frame');
+  assert.equal(c.posts.length, 0, 'empty head waits for the queued read phase');
+  run('flush();');
+  const heads = Array.from(c.posts).filter(p => p[0] === 'head');
+  assert.equal(heads.length, 1, 'empty head emits one updated head message');
+  assert.equal(heads[0][1].html, null, 'empty or whitespace-only region selects shell-owned header');
+
+  // A later session header must leave the fallback and preserve its markup.
+  run('posts = []; header.innerHTML = "  <span>Restored head</span>  ";');
+  headerObserver.fn([]); run('flush();');
+  const restored = Array.from(c.posts).find(p => p[0] === 'head');
+  assert.ok(restored, 'restoring content emits a head message');
+  assert.equal(restored[1].html, '  <span>Restored head</span>  ', 'nonempty markup is forwarded unchanged');
+}
+
 // Regression: shFrameInit must support compact absent, false, and true without ReferenceError.
 for (const mode of ['absent', false, true]) {
   const ctx = vm.createContext({ console });

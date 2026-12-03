@@ -1,9 +1,13 @@
+/* Only empty flex leaves participate in native dragging. Controls and the
+   reserved caption inset remain outside their boxes. */
+.tb-drag { flex: 1 1 0; min-width: 0; align-self: stretch; -webkit-app-region: drag; app-region: drag; }
 .local-titlebar, .desktop-caps { display: none; }
-:root[data-desktop-titlebar] .local-titlebar { display: flex; align-items: center; gap: 8px; position: fixed; inset: 0 0 auto; height: 36px; padding: 0 calc(var(--desktop-caption-inset, 138px) + 8px) 0 8px; box-sizing: border-box; background: #e7e7e2; color: #5f646b; -webkit-app-region: drag; font: 13px system-ui; user-select: none; }
-:root[data-desktop-titlebar] .local-titlebar button { -webkit-app-region: no-drag; border: 0; background: transparent; color: inherit; height: 32px; width: 32px; cursor: pointer; }
+:root[data-desktop-titlebar] .local-titlebar { display: flex; align-items: stretch; gap: 8px; position: fixed; inset: 0 0 auto; height: 36px; padding: 0 calc(var(--desktop-caption-inset, 138px) + 8px) 0 8px; box-sizing: border-box; background: #e7e7e2; color: #5f646b; font: 13px system-ui; user-select: none; }
+:root[data-desktop-titlebar] .local-titlebar > :not(.tb-drag) { flex: none; align-self: center; }
+:root[data-desktop-titlebar] .local-titlebar button { border: 0; background: transparent; color: inherit; height: 32px; width: 32px; cursor: pointer; }
 :root:not([data-theme="light"])[data-desktop-titlebar] .local-titlebar { background: #111216; color: #a2a6ad; }
-:root[data-desktop-titlebar="linux"] .desktop-caps { display: flex; align-items: stretch; position: fixed; top: 0; right: 0; height: 36px; z-index: 80; -webkit-app-region: no-drag; app-region: no-drag; pointer-events: auto; user-select: none; }
-:root[data-desktop-titlebar="linux"] .desktop-cap { all: unset; box-sizing: border-box; width: 46px; height: 36px; display: grid; place-items: center; color: #5f646b; cursor: default; -webkit-app-region: no-drag; app-region: no-drag; }
+:root[data-desktop-titlebar="linux"] .desktop-caps { display: flex; align-items: stretch; position: fixed; top: 0; right: 0; height: 36px; z-index: 80; pointer-events: auto; user-select: none; }
+:root[data-desktop-titlebar="linux"] .desktop-cap { all: unset; box-sizing: border-box; width: 46px; height: 36px; display: grid; place-items: center; color: #5f646b; cursor: default; }
 :root:not([data-theme="light"])[data-desktop-titlebar="linux"] .desktop-cap { color: #a2a6ad; }
 :root[data-desktop-titlebar="linux"] .desktop-cap svg { width: 10px; height: 10px; display: block; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
 :root[data-desktop-titlebar="linux"] .desktop-cap:hover { background: #e9e8e3; color: #1b1d21; }

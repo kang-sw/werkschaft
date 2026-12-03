@@ -1,0 +1,110 @@
+/* Native regions have one owner. Only empty layout leaves drag; they
+   share no pixels with controls, frame handles or native captions. */
+:root { --tb-caption-w: 0px; }
+:root[data-desktop-titlebar] { --tb-caption-w: var(--desktop-caption-inset, 138px); }
+:root[data-desktop-titlebar="linux"] { --tb-caption-w: max(138px, var(--desktop-caption-inset, 138px)); }
+.tb-drag { flex: 1 0 12px; align-self: stretch; visibility: hidden; }
+:root[data-desktop-titlebar] .tb-drag {
+  visibility: visible; pointer-events: auto; -webkit-app-region: drag; app-region: drag;
+}
+:root:is([data-fpopover], [data-fdim]) .tb-drag { visibility: hidden; pointer-events: none; }
+.tb-caption-inset { flex: none; width: var(--tb-caption-w); height: 100%; }
+/* Unified chrome is negotiated by the shell-owned preload. */
+.desktop-logo, .desktop-menu, .rail-panel-icon { display: none; }
+:root[data-desktop-titlebar] .desktop-logo,
+:root[data-desktop-titlebar] .desktop-menu {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 28px; height: 28px; padding: 4px; border: 0;
+  border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer;
+}
+:root[data-desktop-titlebar] .desktop-logo svg { width: 20px; height: 20px; }
+:root[data-desktop-titlebar] :is(.desktop-logo, .desktop-menu):hover { background: var(--wb-wash); }
+:root[data-desktop-titlebar] .rail-menu-icon { display: none; }
+:root[data-desktop-titlebar] .rail-panel-icon { display: block; }
+:root[data-shell][data-desktop-titlebar] .top.sh-own .top-left > :is(.desktop-logo, .desktop-menu) { display: inline-flex; }
+:root[data-shell][data-desktop-titlebar] #workflow-settings { top: 36px; height: min(960px, calc(100% - 52px)); }
+.desktop-fallback { display: none; }
+:root:not([data-theme="light"]) { --desktop-fallback-bg: #111216; --desktop-fallback-fg: #a2a6ad; }
+:root[data-desktop-titlebar] .desktop-fallback {
+  height: 36px; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
+  padding: 0 8px; background: var(--desktop-fallback-bg, #e7e7e2); color: var(--desktop-fallback-fg, #5f646b);
+  user-select: none;
+}
+:root[data-desktop-titlebar] .desktop-fallback :is(a, button) {
+  color: inherit; background: transparent; border: 0; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 4px; border-radius: 6px; cursor: pointer;
+}
+.desktop-fallback svg { width: 20px; height: 20px; }
+:root[data-desktop-titlebar][data-mode="rig-studio"] .rs-app { height: calc(100vh - 36px); }
+:root[data-desktop-titlebar] .lg-page { min-height: calc(100dvh - 36px); }
+/* Linux custom caption controls: 46px x full topbar height, rectangular, outside .dwrap and above .frames/--z-modal. */
+.desktop-caps { display: none; }
+:root[data-desktop-titlebar="linux"] .desktop-caps {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  height: var(--toph, 36px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: calc(var(--z-modal, 70) + 10);
+  display: flex;
+  align-items: stretch;
+  pointer-events: auto;
+  user-select: none;
+}
+:root[data-desktop-titlebar="linux"] .desktop-caps::backdrop { display: none; }
+:root[data-desktop-titlebar="linux"] .desktop-cap {
+  box-sizing: border-box;
+  width: 46px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  display: grid;
+  place-items: center;
+  cursor: default;
+  pointer-events: auto;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap:hover {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap:active {
+  background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:active {
+  background: #b22a1b;
+  color: #ffffff;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap .restore,
+:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
+:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }
+
+/* The rail and memo entrance share a full-window clickable scrim. Withdraw
+   native dragging for the whole overlay lifetime, including wide memo mode. */
+:root.rail-open .tb-drag { visibility: hidden; pointer-events: none; }

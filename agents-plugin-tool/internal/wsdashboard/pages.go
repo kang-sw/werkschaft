@@ -263,6 +263,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-titlebar.css",
 	"dashboard-remote-chat.css",
 	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",

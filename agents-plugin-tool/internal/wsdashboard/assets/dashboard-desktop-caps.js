@@ -70,3 +70,16 @@
   caps.forWindow = forWindow;
   window.WsDesktopCaps = caps;
 })();
+
+;(function () {
+  window.WsDesktopTitlebarInset = {
+    set: function (root, inset) {
+      inset = Number(inset);
+      if (!Number.isFinite(inset) || inset < 0) return false;
+      var value = inset + "px";
+      if (root.style.getPropertyValue("--desktop-caption-inset") === value) return false;
+      root.style.setProperty("--desktop-caption-inset", value);
+      return true;
+    }
+  };
+})();

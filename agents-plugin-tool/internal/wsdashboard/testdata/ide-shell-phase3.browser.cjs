@@ -83,6 +83,9 @@ function makeUsagePayload() {
         viewport: { width: 1920, height: 1080 },
         colorScheme: theme
       });
+      // The dashboard's saved choice is cookie-driven; OS colorScheme
+      // does not select the served light theme.
+      await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;
@@ -126,9 +129,9 @@ function makeUsagePayload() {
           const root = document.documentElement;
           const fdoc = document.querySelector('.sframe.on').contentDocument;
           const top = document.querySelector('.dwrap > .top');
-          const topLeft = top.querySelector(':scope > .top-left');
+          const topLeft = top.querySelector('.top-left');
           const topCenter = top.querySelector(':scope > .top-center');
-          const topRight = top.querySelector(':scope > .top-right');
+          const topRight = top.querySelector('.top-right');
           const well = document.getElementById('stage-well-bg');
           const bot = document.getElementById('shell-bottom');
           const cur = document.querySelector('#rlist .rs.cur');
@@ -154,6 +157,7 @@ function makeUsagePayload() {
             topLeftRect: box(topLeft),
             topCenterRect: box(topCenter),
             topRightPE: getComputedStyle(topRight).pointerEvents,
+            frameInsetPE: getComputedStyle(top.querySelector('.tb-frame-inset')).pointerEvents,
             botRect: box(bot),
             botLeftKids: [...document.getElementById('slot-bot-left').children].map(c => c.className),
             botRightUsage: !!document.querySelector('#slot-bot-right .usage-toggle'),
@@ -184,12 +188,13 @@ function makeUsagePayload() {
         assert.ok(m.wellShadow && m.wellShadow !== 'none', `${theme}/${vp.width}: subtle 1px well rim`);
         assert.equal(Math.round(m.topRect.h), 36, `${theme}/${vp.width}: 36px topbar`);
         assert.equal(Math.round(m.botRect.h), 26, `${theme}/${vp.width}: 26px bottom bar`);
-        assert.equal(m.topCols, 3, `${theme}/${vp.width}: 3-column grid topbar`);
-        assert.equal(m.topRightPE, 'none', `${theme}/${vp.width}: .top-right passes clicks through`);
+        assert.equal(m.topCols, 4, `${theme}/${vp.width}: three centered tracks plus caption reservation`);
+        assert.equal(m.topRightPE, 'auto', `${theme}/${vp.width}: .top-right accepts control clicks`);
+        assert.equal(m.frameInsetPE, 'none', `${theme}/${vp.width}: explicit frame reservation passes clicks through`);
         assert.equal(m.memoBottom, '38px', `${theme}/${vp.width}: #memo-pad clears 26px bottom bar (26 + 12 = 38px)`);
 
         // Bottom-bar cluster contents.
-        assert.deepEqual(m.botLeftKids, ['bot-btn rail-home', 'bot-btn r-config-global', 'bot-btn settings-toggle']);
+        assert.deepEqual(m.botLeftKids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle']);
         assert.equal(m.botRightUsage, true, `${theme}/${vp.width}: usage-toggle in bottom-right`);
         if (vp.wide) {
           assert.equal(m.curAfterW, '2.5px', `${theme}/${vp.width}: active rail row accent bar`);
@@ -197,7 +202,9 @@ function makeUsagePayload() {
         }
 
         // Top-Left per-session telemetry.
-        assert.ok(m.railbtn && m.railbtn.w === 26 && m.railbtn.h === 26, `${theme}/${vp.width}: #railbtn visible`);
+        // The docked wide rail hides its redundant toggle; overlay widths retain it.
+        if (vp.wide) assert.equal(m.railbtn, null, `${theme}/${vp.width}: docked rail hides #railbtn`);
+        else assert.ok(m.railbtn && m.railbtn.w === 26 && m.railbtn.h === 26, `${theme}/${vp.width}: #railbtn visible`);
         assert.ok(m.branchText.length > 0 && m.branchBox, `${theme}/${vp.width}: .worktree-branch visible on git-backed session (${m.branchText})`);
         assert.equal(m.harnessBox, null, `${theme}/${vp.width}: harness pill removed`);
         assert.ok(m.sseBox, `${theme}/${vp.width}: live stream indicator visible`);

@@ -57,7 +57,7 @@ func (d *Daemon) serveLoginGateState(w http.ResponseWriter, r *http.Request, inv
 		TitlebarLogo      template.HTML
 	}{Lang: lang, Theme: requestTheme(r), Next: path, Invalid: invalid,
 		Clipboard: localViewer(r) && d.clipboardAvailable(), RateLimited: rateLimited,
-		CSS: template.CSS(get("css")), Script: template.JS(get("js"))}
+		CSS: template.CSS(get("css") + "\n" + string(mustEmbeddedTitlebarAsset("dashboard-titlebar.css"))), Script: template.JS(string(mustEmbeddedTitlebarAsset("dashboard-desktop-caps.js")) + "\n" + get("js"))}
 	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
 	data.TitlebarLogo = desktopTitlebarLogo(string(logo))
 	_, logoBody, _ := strings.Cut(string(logo), ">")
@@ -83,4 +83,12 @@ func (d *Daemon) serveLoginGateState(w http.ResponseWriter, r *http.Request, inv
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(out.Bytes())
 	}
+}
+
+func mustEmbeddedTitlebarAsset(name string) []byte {
+	raw, err := embeddedDashboardAsset(name)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
