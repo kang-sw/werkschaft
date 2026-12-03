@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
-	)
+)
 
 // StartDaemon takes the single-instance lock, binds the port, writes the
 // endpoint file, and starts serving. It returns ErrLocked when another
@@ -28,14 +28,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
-}
+	}
 	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 		return nil, err
-}
+	}
 	wait := opts.LockWait
 	if wait <= 0 {
 		wait = DefaultLockWait
-}
+	}
 	lock := flock.New(filepath.Join(opts.Dir, lockFileName))
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	locked, err := lock.TryLockContext(ctx, lockRetryDelay)
@@ -44,14 +44,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		_ = lock.Close()
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("dashboard lock: %w", err)
-}
+		}
 		return nil, ErrLocked
-}
+	}
 
 	var endLog func()
 	if opts.LogUnderLock != nil {
 		endLog = opts.LogUnderLock()
-}
+	}
 	var (
 		metaStore *wsmeta.Store
 		metaSnap  *wsmeta.Snapshot
@@ -59,26 +59,26 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	started := false
 	defer func() {
 		if !started {
-		if metaStore != nil {
-			_ = metaStore.Close()
-}
+			if metaStore != nil {
+				_ = metaStore.Close()
+			}
 			if endLog != nil {
 				endLog()
-}
+			}
 			_ = lock.Unlock()
-}
-		}()
+		}
+	}()
 
 	logw := opts.Log
 	if logw == nil {
 		logw = io.Discard
-}
+	}
 	defer totalPhase.Log(logw, "dashboard", "StartDaemon_total")
 	floor, hasFloor, err := checkMinorFloorForIntent(opts.Dir, opts.Version, opts.StartIntent, opts.BelowFloor)
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
-}
+	}
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
 	// (2122) and run the one-time legacy cutover (2125, 2135, 2136).
@@ -88,78 +88,78 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: open metadata store: %v\n", err)
 		return nil, fmt.Errorf("open metadata store: %w", err)
-}
+	}
 	validators := map[string]wsmeta.LegacyValidator{
 		wsmeta.StoreUsageHistory:      ValidateLegacyUsageHistory,
 		wsmeta.StoreUsageHistoryCodex: ValidateLegacyUsageHistory,
 		wsmeta.StoreUsageHistoryAgy:   ValidateLegacyUsageHistory,
-}
+	}
 	if opts.AgentRecordValidator != nil {
 		validators[wsmeta.StoreAgentRecord] = opts.AgentRecordValidator
 	} else if v, ok := opts.Agents.(AgentRecordValidatorHost); ok {
 		validators[wsmeta.StoreAgentRecord] = v.ValidateLegacyRecord
-}
-		metaPhase = wsstate.BeginStartupPhase()
+	}
+	metaPhase = wsstate.BeginStartupPhase()
 	if _, err := openedMeta.Cutover(context.Background(), wsmeta.CutoverOptions{Validate: validators}); err != nil {
 		metaPhase.Log(logw, "dashboard", "wsmeta.Cutover")
-			_ = openedMeta.Close()
+		_ = openedMeta.Close()
 		if errors.Is(err, wsmeta.ErrCutoverUnsupported) {
 			fmt.Fprintf(logw, "dashboard: metadata SQLite cutover unsupported, staying on legacy files: %v\n", err)
 			if sm, ok := opts.Support.(SupportMetaHost); ok {
 				sm.LoadLegacy()
-}
+			}
 			if opts.OnLegacyFallback != nil {
 				opts.OnLegacyFallback()
-}
-	} else {
+			}
+		} else {
 			fmt.Fprintf(logw, "dashboard: metadata SQLite cutover failed: %v\n", err)
 			return nil, fmt.Errorf("metadata cutover: %w", err)
-}
+		}
 	} else {
 		metaPhase.Log(logw, "dashboard", "wsmeta.Cutover")
 		metaPhase = wsstate.BeginStartupPhase()
 		snap, err := openedMeta.Load(context.Background())
 		metaPhase.Log(logw, "dashboard", "wsmeta.Load")
-	if err != nil {
+		if err != nil {
 			_ = openedMeta.Close()
 			fmt.Fprintf(logw, "dashboard: load metadata snapshot: %v\n", err)
 			return nil, fmt.Errorf("load metadata snapshot: %w", err)
-}
+		}
 		metaStore = openedMeta
 		metaSnap = snap
-}
+	}
 
 	listener, err := listen(bindHostFor(opts), portCandidates(opts.Dir, opts.Port))
 	if err != nil {
 		return nil, err
-}
+	}
 	// Recorded under the lock; losing it only costs the next restart its
 	// sticky port.
 	if err := writeLastPort(opts.Dir, listener.Addr().(*net.TCPAddr).Port); err != nil {
 		fmt.Fprintf(logw, "dashboard: record last port: %v\n", err)
-}
+	}
 	token, err := newToken()
 	if err != nil {
 		_ = listener.Close()
 		return nil, err
-}
+	}
 	if opts.Executable != "" {
 		phase := wsstate.BeginStartupPhase()
 		runningErr := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime, opts.ExecutableInfo)
 		phase.Log(logw, "dashboard", "recordRunningExecutable")
 		if err := runningErr; err != nil {
-		_ = listener.Close()
+			_ = listener.Close()
 			return nil, fmt.Errorf("record running executable: %w", err)
-}
-}
+		}
+	}
 	if opts.Pprof {
 		enableContentionProfiles()
-}
+	}
 	// A nil *wscred.Store must stay a nil interface: the routes test it.
 	var credentials credentialStore = opts.credentialSource
 	if credentials == nil && opts.Credentials != nil {
 		credentials = opts.Credentials
-}
+	}
 	// Under the lock, before the store's first use: a credential file a
 	// pre-release build left beside this directory moves into it.
 	migrateCredentials(credentials, logw)
@@ -167,71 +167,71 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	d := &Daemon{
 		initialRefreshDone: make(chan struct{}),
 
-		dir:                        opts.Dir,
-		home:                       opts.Home,
-		lock:                       lock,
-		endLog:                     endLog,
-		listener:                   listener,
-		log:                        logw,
-		agents:                     opts.Agents,
-		credentials:                credentials,
-		accountSlots:               opts.AccountSlots,
-		slotAuthPreflight:          opts.SlotAuthPreflight,
-		slotLoginCmd:               opts.slotLoginCmd,
-		slotSignInTimeout:          opts.slotSignInTimeout,
-		harnessAuthCmd:             opts.harnessAuthCmd,
-		harnessAuthTimeout:         opts.harnessAuthTimeout,
-		piRuntime:                  opts.PiRuntime,
-		onPiRuntimeChanged:         opts.OnPiRuntimeChanged,
-		piLoginTimeout:             opts.piLoginTimeout,
-		piLoginIdleTimeout:         opts.piLoginIdleTimeout,
-		piLoginDisconnectGrace:     opts.piLoginDisconnectGrace,
-		piLoginCommand:             opts.piLoginCommand,
-		config:                     opts.Config,
-		harnesses:                  opts.Harnesses,
-		cardBound:                  opts.CardBound,
-		execJobs:                   opts.ExecJobs,
-		hostedExecJobs:             opts.HostedExecJobs,
-		forgotten:                  opts.SessionForgotten,
-		leadNudges:                 opts.LeadNudges,
-		beforeUnlock:               opts.BeforeUnlock,
-		mailWake:                   opts.MailWake,
-		tracker:                    opts.Tracker,
-		broker:                     newBroker(stats),
-		stats:                      stats,
-		refreshInterval:            opts.refreshInterval,
-		keepAlive:                  opts.keepAlive,
-		entries:                    newEntryCache(),
-		entryFiles:                 newEntryFiles(),
-		snapshots:                  &SnapshotCache{},
-		lan:                        opts.LAN,
-		pprof:                      opts.Pprof,
-		buildTime:                  opts.BuildTime,
-		contentHash:                opts.ContentHash,
-		executable:                 opts.Executable,
-		sessionPruneEvery:          opts.sessionPruneEvery,
-		proxy:                      opts.Proxy,
-		openSystem:                 opts.openSystem,
-		hostFiles:                  opts.hostFiles,
-		auditRead:                  opts.auditRead,
-		browseRoots:                opts.browseRoots,
-		worktrees:                  opts.Worktrees,
-		sizes:                      newSizeCache(),
-		files:                      newFileListCache(),
-		support:                    opts.Support,
-		holders:                    opts.Holders,
-		boardAuditBackend:          opts.BoardAudit,
-		ephemeralCalls:             opts.EphemeralCalls,
-		hireNow:                    opts.hireNow,
-		auth:                       localhostAuth{now: opts.authNow},
-		clipboard:                  opts.clipboard,
-		hireWake:                   make(chan struct{}, 1),
-		hireDone:                   make(chan struct{}),
+		dir:             opts.Dir,
+		home:            opts.Home,
+		lock:            lock,
+		endLog:          endLog,
+		listener:        listener,
+		log:             logw,
+		agents:            opts.Agents,
+		credentials:       credentials,
+		accountSlots:      opts.AccountSlots,
+		slotAuthPreflight: opts.SlotAuthPreflight,
+		slotLoginCmd:       opts.slotLoginCmd,
+		slotSignInTimeout:  opts.slotSignInTimeout,
+		harnessAuthCmd:         opts.harnessAuthCmd,
+		harnessAuthTimeout:     opts.harnessAuthTimeout,
+		piRuntime:              opts.PiRuntime,
+		onPiRuntimeChanged:     opts.OnPiRuntimeChanged,
+		piLoginTimeout:         opts.piLoginTimeout,
+		piLoginIdleTimeout:     opts.piLoginIdleTimeout,
+		piLoginDisconnectGrace: opts.piLoginDisconnectGrace,
+		piLoginCommand:         opts.piLoginCommand,
+		config:                 opts.Config,
+		harnesses:       opts.Harnesses,
+		cardBound:       opts.CardBound,
+		execJobs:        opts.ExecJobs,
+		hostedExecJobs:  opts.HostedExecJobs,
+		forgotten:       opts.SessionForgotten,
+		leadNudges:      opts.LeadNudges,
+		beforeUnlock:    opts.BeforeUnlock,
+		mailWake:        opts.MailWake,
+		tracker:         opts.Tracker,
+		broker:          newBroker(stats),
+		stats:           stats,
+		refreshInterval: opts.refreshInterval,
+		keepAlive:       opts.keepAlive,
+		entries:         newEntryCache(),
+		entryFiles:      newEntryFiles(),
+		snapshots:       &SnapshotCache{},
+		lan:             opts.LAN,
+		pprof:           opts.Pprof,
+		buildTime:       opts.BuildTime,
+		contentHash:     opts.ContentHash,
+		executable:      opts.Executable,
+		sessionPruneEvery: opts.sessionPruneEvery,
+		proxy:           opts.Proxy,
+		openSystem:      opts.openSystem,
+		hostFiles:       opts.hostFiles,
+		auditRead:       opts.auditRead,
+		browseRoots:     opts.browseRoots,
+		worktrees:       opts.Worktrees,
+		sizes:           newSizeCache(),
+		files:           newFileListCache(),
+		support:         opts.Support,
+		holders:         opts.Holders,
+		boardAuditBackend: opts.BoardAudit,
+		ephemeralCalls:  opts.EphemeralCalls,
+		hireNow:         opts.hireNow,
+		auth:            localhostAuth{now: opts.authNow},
+		clipboard:       opts.clipboard,
+		hireWake:        make(chan struct{}, 1),
+		hireDone:        make(chan struct{}),
 		meta:                       metaStore,
 		metaSnap:                   metaSnap,
 		screenshotPlaywrightModule: opts.ScreenshotPlaywrightModule,
 		stop:                       make(chan struct{}),
-		done:                       make(chan struct{}),
+		done:            make(chan struct{}),
 		endpoint: Endpoint{
 			SchemaVersion: endpointSchemaVersion,
 			Port:          listener.Addr().(*net.TCPAddr).Port,
@@ -240,45 +240,45 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			Token:         token,
 			StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		},
-}
+	}
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
 	d.initUserAlerts()
 	d.piLogin.daemon = d
 	if d.accountSlots != nil {
 		if err := d.accountSlots.Load(); err != nil {
 			fmt.Fprintf(logw, "dashboard: load account slots: %v\n", err)
-}
+		}
 		d.accountSlots.SetOnChange(d.accountChanged)
-}
+	}
 	d.director.pool = opts.CompanionPool
 	_ = d.companionEpoch()
 	if err := d.refreshCompanion(); err != nil {
 		fmt.Fprintf(logw, "dashboard: load companion settings: %v\n", err)
-}
+	}
 	d.openCompanionMessengerRing()
 	if d.clipboard == nil {
 		d.clipboard = newNativeClipboardWriter()
-}
+	}
 	if opts.ScratchCapture {
 		if d.browseRoots == nil {
 			d.browseRoots = func() browseRoots {
 				return browseRoots{Host: "scratch", Home: d.pathHost.Home, Volumes: []string{}}
-}
-}
+			}
+		}
 	} else {
 		home, getenv := opts.Home, os.Getenv
 		if home == "" {
 			home, _ = os.UserHomeDir()
-	} else {
+		} else {
 			// Explicit embedding/fixture homes must not escape through inherited
 			// CLAUDE_CONFIG_DIR or CODEX_HOME overrides.
 			getenv = func(string) string { return "" }
-}
-	if d.meta != nil {
+		}
+		if d.meta != nil {
 			d.planUsage = newPlanUsageStoreFromMeta(opts.Dir, home, getenv, d.meta, d.metaSnap)
-	} else {
+		} else {
 			d.planUsage = newPlanUsageStore(opts.Dir, home, getenv)
-}
+		}
 		d.planUsage.explicitHome = opts.Home
 		d.planUsage.accountSlots = d.accountSlots
 		d.planUsage.credentials = d.credentials
@@ -287,22 +287,22 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
 		d.planUsage.startPricing()
-}
+	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
 	d.web = newWebRegistry(d.endpoint.Port, d.endpoint.Token, logw)
 	if d.refreshInterval <= 0 {
 		d.refreshInterval = sseRefreshInterval
-}
+	}
 	if d.keepAlive <= 0 {
 		d.keepAlive = sseKeepAlive
-}
+	}
 	if d.openSystem == nil {
 		d.openSystem = systemOpen
-}
+	}
 	if d.hostFiles == nil {
 		d.hostFiles = defaultHostFiles()
-}
+	}
 	if host, ok := opts.Holders.(TerminalHost); ok {
 		// The terminals take the holders' events before the first scan
 		// (Run, below), so they see a predecessor's terminals attach.
@@ -311,14 +311,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		host.AddSink(&d.piLogin)
 		if d.shell = opts.terminalShell; d.shell == nil {
 			d.shell = daemonShell
-}
-}
+		}
+	}
 	gitStamps := newGitStampCache()
 	if !opts.noGitBadge {
 		read := opts.gitRead
 		if read == nil {
 			read = readGitBadge
-}
+		}
 		d.git = newGitWatcher(read, func(root string) {
 			d.bootstrap.invalidate(root) // a change may be the bootstrap itself
 			d.gitReads.invalidate(root)
@@ -327,11 +327,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}, d.stop)
 		d.git.probe = gitStamps.probe
 		d.git.probeFresh = gitStamps.probeFresh
-}
+	}
 	var railRead func(string, []Registration) (RepoWorktrees, error)
 	if src, ok := opts.Worktrees.(RepoWorktreeSource); ok {
 		railRead = src.ReadRepoWorktrees
-}
+	}
 	d.railMsgs = newRailMessages()
 	d.rail = newRailLister(railRead, func() { d.broker.wake(railListRepoKey) }, d.stop)
 	d.rail.probe = gitStamps.probe
@@ -344,13 +344,13 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.loadLabelsFromMeta(d.metaSnap)
 		if d.metaSnap != nil {
 			d.bootstrap.load(d.metaSnap.BootstrapDismissals, d.metaSnap.BootstrapStaleDismissals)
-}
+		}
 		d.loadAckChecksFromMeta(d.metaSnap)
 		d.loadHiringFromMeta(d.metaSnap)
 	} else {
 		d.layout = openRailLayoutStore(opts.Dir)
 		d.loadGlobalMemosFallback()
-}
+	}
 	d.rail.admission = newRailAdmissionTracker(d.layout)
 	d.pathHost = daemonPathHost()
 	if d.workspaces != nil {
@@ -358,42 +358,42 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			c1 := d.workspaces.sweep()
 			c2 := d.wsAdmission.sweep()
 			return c1 || c2
-}
-}
+		}
+	}
 	if d.lan {
 		// Mint the token now, so the localhost index shows it before any
 		// LAN request; a failure leaves every LAN request refused.
 		if _, err := d.lanToken(); err != nil {
 			fmt.Fprintf(logw, "dashboard: LAN access token unavailable: %v\n", err)
-}
-}
+		}
+	}
 	if opts.Sessions != nil {
 		d.source = agentSessions{inner: opts.Sessions, dir: opts.Dir, now: time.Now, snaps: d.snapshots, hosted: d.live.hasOwner, onNonHostedRead: d.reconcileNonHostedOnRead}
 		d.pages().bindBoardAgents()
 		if ms, ok := d.source.(BoardMockupSource); ok {
 			ms.SetMockupEvictor(d.getMockupLRU().EvictBoard)
-}
+		}
 		delay := opts.ackDelay
 		if delay <= 0 {
 			delay = ackCheckDelay
-}
+		}
 		d.acks = &ackChecker{delay: delay, run: d.checkAnswers}
 		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
-	if d.meta != nil {
+		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
-}
+		}
 		if h, ok := opts.Agents.(interface{ OwnsLive(replyID string) bool }); ok {
 			// The runner's sessions never rewrite their heartbeat on disk:
 			// their liveness is its memory.
 			idxOpts.OwnedLive = h.OwnsLive
-}
+		}
 		if h, ok := opts.Agents.(interface {
 			ReconcileClosedRegistration(Registration) Registration
 		}); ok {
 			idxOpts.ReconcileRegistration = h.ReconcileClosedRegistration
-}
+		}
 		d.index = NewIndex(idxOpts)
-}
+	}
 	d.loadSessionRetention()
 	d.loadBootstrapAlarm()
 	phaseopenAudit := wsstate.BeginStartupPhase()
@@ -412,47 +412,47 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	if d.meta != nil {
 		if am, ok := d.agents.(AgentMetaHost); ok {
 			am.SetMeta(d.meta, d.metaSnap)
-}
+		}
 		if sm, ok := d.support.(SupportMetaHost); ok {
 			sm.LoadFromMeta(d.meta, d.metaSnap)
-}
+		}
 		if opts.OnMetaReady != nil {
 			opts.OnMetaReady(d, d.meta, d.metaSnap)
-}
-}
+		}
+	}
 	// The runner takes its change hook before the first request can reach
 	// it.
-		if d.agents != nil {
+	if d.agents != nil {
 		if lh, ok := d.agents.(AgentLiveHost); ok {
 			lh.SetLiveHost(d)
-}
+		}
 		if eh, ok := d.agents.(AgentEndpointHost); ok {
 			eh.SetEndpoint(endpointURL(d.endpoint, ""))
-}
+		}
 		if ah, ok := d.agents.(AgentAuditHost); ok {
 			ah.SetAuditSink(d.AuditSink())
-}
+		}
 		d.agentStarting.Store(true)
 		if startup, ok := d.agents.(AgentStartupHost); ok {
 			startup.StartForPublication(d.agentChanged, accepting)
-	} else {
+		} else {
 			d.agents.Start(d.agentChanged)
-}
+		}
 		d.agentStarting.Store(false)
-}
+	}
 	cleanupBeforePublish := func() {
 		close(d.stop)
 		if d.planUsage != nil {
 			d.planUsage.close(context.Background())
-}
+		}
 		if d.agents != nil {
 			d.agents.Close()
-}
+		}
 		// OnMetaReady may have opened daemon-owned stores before the runner
 		// started. Drain them under the singleton on publication failure too.
 		if d.beforeUnlock != nil {
 			d.beforeUnlock()
-}
+		}
 		d.closeAudit()
 		d.closeConvIndex()
 		d.closeExtensions()
@@ -461,17 +461,17 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			_ = metaStore.Close()
 			metaStore = nil
 			d.meta = nil
-}
+		}
 		d.closeCompanionMemory()
 		d.companionPresence.cancel()
 		d.closeCompanionMessengerRing()
 		_ = listener.Close()
-}
+	}
 	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
 		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
 		cleanupBeforePublish()
 		return nil, fmt.Errorf("write minor floor: %w", err)
-}
+	}
 	endpointPhase := wsstate.BeginStartupPhase()
 	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
 	endpointPhase.Log(logw, "dashboard", "writeEndpoint")
@@ -480,14 +480,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		fmt.Fprintf(logw, "dashboard: write endpoint file: %v\n", err)
 		cleanupBeforePublish()
 		return nil, fmt.Errorf("write endpoint file: %w", err)
-}
+	}
 	// Read the agents' global settings only now that the endpoint is
 	// published: a writer that committed while no endpoint was discoverable
 	// could not notify, and this serialized read still observes its value.
 	d.reloadAgentGlobalConfig()
 	if d.leadNudges != nil {
 		d.leadNudges.Start()
-}
+	}
 	// Read them once more as Serve starts accepting: a writer's notification
 	// is one attempt with a timeout, so one that could not be served before
 	// this point committed before this read, and every later one is served.
@@ -504,42 +504,42 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		cfg := CacheGCConfigFromEnv(os.Getenv)
 		if opts.CacheGC != nil {
 			cfg = *opts.CacheGC
-}
+		}
 		if cfg.Enabled {
 			gcCfg = &cfg
 			d.gcDone = make(chan struct{})
-}
-}
-		go func() {
+		}
+	}
+	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
 			d.Close()
-}
-		}()
+		}
+	}()
 	go d.hireLoop()
 	if d.index != nil {
 		d.pollDone = make(chan struct{})
 		go d.poll(opts.PollInterval)
 	} else {
 		d.pokeHires()
-}
+	}
 	go d.web.run(webSweepEvery)
 	// Background cache GC: asynchronous, after startup, then slowly. The
 	// loop's done channel was created before Serve started.
 	if gcCfg != nil {
 		go d.cacheGCLoop(*gcCfg)
-}
+	}
 	// The holder scans start only now, under the single-instance lock: a
 	// predecessor has let go of its holders before this daemon attaches.
 	if d.holders != nil {
 		go func() {
 			if d.terminals != nil {
 				d.terminals.firstScan()
-}
+			}
 			d.sweepOrphanPiLoginHolders()
 			d.holders.Run()
 		}()
-}
+	}
 	fmt.Fprintf(d.log, "dashboard: version %s listening on %s (lan %v, pid %d)\n", d.endpoint.Version, listener.Addr(), d.lan, d.endpoint.PID)
 	started = true
 	return d, nil
@@ -567,7 +567,7 @@ func bindHostFor(opts DaemonOptions) string {
 		return opts.bindHost
 	case opts.LAN:
 		return ""
-}
+	}
 	return "127.0.0.1"
 }
 
@@ -579,11 +579,11 @@ func bindHostFor(opts DaemonOptions) string {
 func portCandidates(dir string, preferred int) []int {
 	if preferred <= 0 {
 		return nil
-}
+	}
 	ports := []int{preferred}
 	if last, ok := readLastPort(dir); ok && last != preferred {
 		ports = append(ports, last)
-}
+	}
 	return ports
 }
 
@@ -593,8 +593,8 @@ func listen(host string, ports []int) (net.Listener, error) {
 	for _, port := range ports {
 		if l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port))); err == nil {
 			return l, nil
-}
-}
+		}
+	}
 	return net.Listen("tcp", net.JoinHostPort(host, "0"))
 }
 
@@ -602,6 +602,6 @@ func newToken() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
-}
+	}
 	return hex.EncodeToString(buf), nil
 }
