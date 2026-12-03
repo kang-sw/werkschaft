@@ -516,7 +516,14 @@
       }
     },
     "261203-feat-settings-workflow-ia-reorg-and-search": {
-      "registered_at": "2026-12-03T05:02:08Z"
+      "registered_at": "2026-12-03T05:02:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T12:16:48Z"
+      }
     },
     "261203-feat-user-alarm-and-call-user": {
       "registered_at": "2026-12-03T06:46:07Z"
