@@ -141,6 +141,7 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 	for _, p := range []string{
 		"", "health", "//127.0.0.1/health", "http://127.0.0.1/health",
 		"https://example.com/", "/health?a=1", "/health#frag",
+		"/api/ext/chat/plugins/demo/messages?workspace_id=w", "/api/ext/chat?query=1",
 		"/a/../settings", "/a/%2e%2e/settings", `/a\b`, "/health\r\nX: 1",
 		// Double-encoded paths must be rejected up front: a second decode would
 		// otherwise resolve them to forbidden routes or traversal.
@@ -193,8 +194,7 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 	forbidden := []string{
 		"/api/ext/chat",
 		"/api/ext/chat/",
-		"/api/ext/chat/plugins/demo/messages?workspace_id=w",
-		"/api/ext/chat?query=1",
+		"/api/ext/chat/plugins/demo/messages",
 		"/api/ext//chat/./plugins/demo",
 		"/api/ext/%63hat/plugins/demo",
 		"/API/EXT/CHAT/plugins/demo",
@@ -422,5 +422,29 @@ func TestDaemonCurlResponseTruncationCap(t *testing.T) {
 	_, _ = rec.Write([]byte("EXTRA"))
 	if !rec.truncated || rec.buf.String() != "0123456789abcdef" {
 		t.Fatalf("truncated=%v buf=%q, want true and 16-byte prefix", rec.truncated, rec.buf.String())
+	}
+}
+
+// Validation returns before touching daemon state, so this privacy regression
+// needs no listener fixture and remains covered in the short race lane.
+func TestDaemonCurlExtChatPrivacy(t *testing.T) {
+	d := &Daemon{}
+	for _, method := range []string{"GET", "HEAD", "POST", "DELETE"} {
+		for _, p := range []string{"/api/ext/chat", "/api/ext/chat/", "/api/ext/chat/plugins/demo/messages", "/api/ext//chat/./plugins/demo", "/api/ext/%63hat/plugins/demo", "/API/EXT/CHAT/plugins/demo"} {
+			t.Run(method+" "+p, func(t *testing.T) {
+				_, err := d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: method, Path: p, Query: map[string]string{"workspace_id": "w", "query": "1"}})
+				if dce, ok := IsDaemonControlError(err); !ok || dce.Code != "forbidden_path" {
+					t.Fatalf("request with query -> %v, want forbidden_path", err)
+				}
+			})
+		}
+		for _, p := range []string{"/api/ext/chat/plugins/demo/messages?workspace_id=w", "/api/ext/chat?query=1"} {
+			t.Run(method+" inline query "+p, func(t *testing.T) {
+				_, err := d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: method, Path: p})
+				if dce, ok := IsDaemonControlError(err); !ok || dce.Code != "invalid_request" {
+					t.Fatalf("inline query -> %v, want invalid_request", err)
+				}
+			})
+		}
 	}
 }
