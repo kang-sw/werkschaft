@@ -815,15 +815,15 @@ test('ws-view locator mapping, server-only data-wsv-diff consumption, and revers
   }
 });
 
-function actionView({token = 'server-token', trust = 'server-token', attrs = {}} = {}) {
+function actionView({token = 'server-token', trust = 'server-token', tag = 'span', attrs = {}} = {}) {
   const h = harness();
   const script = makeDomNode('script', {type:'text/ws-view', 'data-wsv-escape':'WSVEND'});
   if (token !== null) script.setAttribute('data-wsv-act-token', token);
   script.textContent = '<ws:view></ws:view>';
   const parent = makeDomNode('div'); parent.appendChild(script);
   const action = buildTree({
-    tag:'button', attrs:{
-      type:'button', class:'wsact wsact-green wsact-forged',
+    tag, attrs:{
+      role:'button', tabindex:'0', class:'wsact wsact-green wsact-forged',
       'data-ws-act':'document.focus', 'data-ws-act-params':'{"target":"chapter"}',
       ...(trust === null ? {} : {'data-ws-act-trust':trust}), ...attrs,
     },
@@ -851,8 +851,9 @@ function actionView({token = 'server-token', trust = 'server-token', attrs = {}}
 
 test('trusted ws:act clones its attributes, tone, label and SVG cue without exposing provenance', () => {
   const {clone} = actionView();
-  assert.equal(clone.tagName, 'BUTTON');
-  assert.equal(clone.getAttribute('type'), 'button');
+  assert.equal(clone.tagName, 'SPAN');
+  assert.equal(clone.getAttribute('role'), 'button');
+  assert.equal(clone.getAttribute('tabindex'), '0');
   assert.equal(clone.getAttribute('data-ws-act'), 'document.focus');
   assert.equal(clone.getAttribute('data-ws-act-params'), '{"target":"chapter"}');
   assert.equal(clone.getAttribute('data-ws-act-trust'), null);
@@ -870,13 +871,16 @@ test('trusted ws:act clones its attributes, tone, label and SVG cue without expo
 test('forged ws:act loses action attributes, all action classes and SVG cues', () => {
   for (const options of [
     {trust:null}, {trust:'wrong'}, {token:null}, {token:''},
-    {attrs:{type:'submit'}}, {attrs:{'data-ws-act':'Bad.action'}},
+    {attrs:{role:'link'}}, {attrs:{tabindex:'-1'}}, {attrs:{'data-ws-act':'Bad.action'}},
+    {tag:'button',trust:null,attrs:{type:'button'}}, {tag:'button',attrs:{type:'button'}},
     {attrs:{'data-ws-act-params':'null'}}, {attrs:{'data-ws-act-params':'[]'}},
     {attrs:{'data-ws-act-params':'{"a":1}'}}, {attrs:{'data-ws-act-params':'{'}},
     {attrs:{'data-ws-act-params':JSON.stringify({a:'😀'.repeat(256)})}},
   ]) {
     const {clone} = actionView(options);
     const walk = node => {
+      assert.equal(node.getAttribute('role'),null);
+      assert.equal(node.getAttribute('tabindex'),null);
       assert.equal(node.getAttribute('data-ws-act'),null);
       assert.equal(node.getAttribute('data-ws-act-params'),null);
       assert.equal(node.getAttribute('data-ws-act-trust'),null);
@@ -897,11 +901,34 @@ test('validAct checks provenance and shape, and chip guards recognize action des
   const anchor = makeDomNode('a',{'data-ws-act-trust':'server-token',class:'wsact'});
   assert.equal(validAct(anchor,'server-token'),false);
   // Absent params is an allowed empty payload.
-  const noParams = makeDomNode('button',{type:'button',class:'wsact','data-ws-act':'document.focus','data-ws-act-trust':'server-token'});
+  const noParams = makeDomNode('span',{role:'button',tabindex:'0',class:'wsact','data-ws-act':'document.focus','data-ws-act-trust':'server-token'});
   assert.equal(validAct(noParams,'server-token'),true);
   for (const target of [action,action.children[0],action.children[0].children[0].children[0],makeDomNode('a',{class:'wbref'})]) {
     assert.equal(isChipEvent({target}),true);
   }
   assert.equal(isChipEvent({target:makeDomNode('p')}),false);
   assert.equal(isChipEvent({target:null}),false);
+});
+
+test('inline action cues stay outside canvas pointer pan and tile activation', () => {
+  for (const type of ['mousedown','pointerdown']) {
+    const start = viewSource.indexOf('viewport.addEventListener("' + type + '", function (ev) {');
+    const body = viewSource.slice(viewSource.indexOf('{',start)+1,viewSource.indexOf('\n      });',start));
+    assert.notEqual(start,-1);
+    for (const target of ['.wsact','.wbref','button']) {
+      let focused = 0, prevented = 0;
+      const ev = {button:0,target:{closest(selector){return selector.split(', ').includes(target) ? {} : null;}},
+        preventDefault(){prevented++;}};
+      new Function('ev','focusShell',body)(ev,()=>focused++);
+      assert.equal(focused,0,type+' '+target);
+      assert.equal(prevented,0,type+' '+target);
+    }
+  }
+  const start = viewSource.indexOf('        function isInteractiveDescendant(ev) {');
+  const body = viewSource.slice(viewSource.indexOf('{',start)+1,viewSource.indexOf('\n        }',start));
+  const h = harness(); h.view();
+  const isInteractive = new Function('ev','isChipEvent','tile',body);
+  const action = makeDomNode('span',{role:'button',tabindex:'0',class:'wsact'});
+  const label = makeDomNode('span',{class:'wsact-lbl'}); action.appendChild(label);
+  assert.equal(isInteractive({target:label},h.ctx.helpers.isChipEvent,makeDomNode('div')),true);
 });

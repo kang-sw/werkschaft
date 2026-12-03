@@ -57,18 +57,25 @@
     wsActPendingAcks.forEach(function (timer) { clearTimeout(timer); });
     wsActPendingAcks.clear();
   });
-  doc.addEventListener("click", function (ev) {
-    if (ev.isTrusted !== true || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-    var btn = ev.target && ev.target.closest && ev.target.closest("button.wsact[data-ws-act]");
+  function wsActActivate(ev) {
+    var keyboard = ev.type === "keydown";
+    if (keyboard && ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var btn = ev.target && ev.target.closest && ev.target.closest('span.wsact[role="button"][data-ws-act]');
     if (!btn) return;
     var box = entriesBox(), liveBox = region("convlive");
     if (!(box && box.contains(btn)) && !(liveBox && liveBox.contains(btn))) return;
+    // A span has no native keyboard click; handle it once and keep Space from scrolling.
+    if (keyboard) ev.preventDefault();
+    if (ev.isTrusted !== true || (keyboard ? ev.repeat : ev.button !== 0)) return;
     var sel = window.getSelection();
     if ((sel && !sel.isCollapsed) || (navigator.userActivation && navigator.userActivation.isActive !== true)) return;
-    ev.preventDefault();
+    if (!keyboard) ev.preventDefault();
     dispatchWsAct({
       action: btn.getAttribute("data-ws-act"),
       params: wsActReadParams(btn.getAttribute("data-ws-act-params")),
       label: wsActLabel(btn), rid: rid
     });
-  });
+  }
+  doc.addEventListener("click", wsActActivate);
+  doc.addEventListener("keydown", wsActActivate);

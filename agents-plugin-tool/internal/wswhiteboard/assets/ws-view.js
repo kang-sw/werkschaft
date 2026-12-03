@@ -498,7 +498,7 @@
   }
   function validAct(el, actToken) {
     if (typeof actToken !== "string" || actToken === "" || !el || el.nodeType !== 1 ||
-        el.tagName.toLowerCase() !== "button" || el.getAttribute("type") !== "button" ||
+        el.tagName.toLowerCase() !== "span" || el.getAttribute("role") !== "button" || el.getAttribute("tabindex") !== "0" ||
         !el.classList.contains("wsact") || el.getAttribute("data-ws-act-trust") !== actToken ||
         !/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(el.getAttribute("data-ws-act") || "")) return false;
     var raw = el.getAttribute("data-ws-act-params");
@@ -1840,7 +1840,7 @@
           return;
         }
         if (/^(?:title|alt|width|height|colspan|rowspan|scope|start|reversed|open|type|disabled|aria-[a-z-]+)$/.test(key) ||
-            (chip && /^(?:role|tabindex)$/.test(key))) {
+            ((chip || act) && /^(?:role|tabindex)$/.test(key))) {
           clone.setAttribute(key, value);
         }
       });
@@ -2236,12 +2236,12 @@
       viewport.addEventListener("selectstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("mousedown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, a[href]")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, .wsact, a[href]")) return;
         focusShell();
         ev.preventDefault();
       });
       viewport.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, a[href]")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, .wsact, a[href]")) return;
         focusShell();
         if ((!overflows || camMode !== "100") && !(focusedMode && camMode === "zoom")) {
           if (activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {

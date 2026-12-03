@@ -434,10 +434,15 @@
     e.preventDefault();
     post({ wbDoc: "view", kind: "svg", svg: flat });
   }, true);
-  d.addEventListener("click", function (ev) {
-    if (ev.isTrusted !== true || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-    var btn = ev.target && ev.target.closest && ev.target.closest("button.wsact[data-ws-act]");
+  function activateWsAct(ev) {
+    var keyboard = ev.type === "keydown";
+    if (keyboard && ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var btn = ev.target && ev.target.closest && ev.target.closest('span.wsact[role="button"][data-ws-act]');
     if (!btn) return;
+    // A span has no native keyboard click; handle it once and keep Space from scrolling.
+    if (keyboard) ev.preventDefault();
+    if (ev.isTrusted !== true || (keyboard ? ev.repeat : ev.button !== 0)) return;
     var sel = window.getSelection();
     if ((sel && !sel.isCollapsed) || (navigator.userActivation && navigator.userActivation.isActive !== true)) return;
     var params = {};
@@ -447,9 +452,11 @@
     } catch (e) { /* malformed params fall back to an empty object */ }
     var labelEl = btn.querySelector(".wsact-lbl");
     var label = (labelEl ? labelEl.textContent : btn.textContent).replace(/^\u2060+/, "").trim();
-    ev.preventDefault();
+    if (!keyboard) ev.preventDefault();
     post({ wbDoc: "act", action: btn.getAttribute("data-ws-act"), params: params, label: label });
-  });
+  }
+  d.addEventListener("click", activateWsAct);
+  d.addEventListener("keydown", activateWsAct);
   d.addEventListener("click", function (e) {
     var t = e.target, a = t && t.closest && t.closest("a");
     if (!a || e.button !== 0) return;

@@ -39,13 +39,16 @@ function harness({standalone = false, frames = false} = {}) {
     scope: 'entries', textContent: '\u2060Fallback',
     getAttribute: key => attrs[key] ?? null,
     querySelector: () => ({textContent: '\u2060  Focus chapter '}),
-    closest: selector => selector === 'button.wsact[data-ws-act]' ? btn : null,
+    closest: selector => selector === 'span.wsact[role="button"][data-ws-act]' ? btn : null,
   };
-  const click = (overrides = {}) => {
-    const ev = {target: btn, button: 0, isTrusted: true, preventDefault() { this.defaultPrevented = true; }, ...overrides};
-    (listeners.doc.click || []).forEach(fn => fn(ev));
+  const fire = (type, overrides = {}) => {
+    const ev = {type, target: btn, button: 0, isTrusted: true, preventDefault() { this.defaultPrevented = true; }, ...overrides};
+    (listeners.doc[type] || []).forEach(fn => fn(ev));
     return ev;
   };
+  const click = overrides => fire('click', overrides);
+  const keydown = (key, overrides) => fire('keydown', {key, ...overrides});
+  const keyup = key => fire('keyup', {key});
   const message = ev => (listeners.window.message || []).forEach(fn => fn(ev));
   const ack = (handled, overrides = {}) => message({
     source: context.parent, origin: context.location.origin,
@@ -72,7 +75,7 @@ function harness({standalone = false, frames = false} = {}) {
     })) + ')', context);
     message({source: frame.contentWindow, data, ...envelope});
   };
-  return {context, messages, events, toasts, timers, reset, btn, attrs, click, ack, expire, plain, relay, frame, frameAttrs};
+  return {context, messages, events, toasts, timers, reset, btn, attrs, click, keydown, keyup, ack, expire, plain, relay, frame, frameAttrs};
 }
 
 test('direct clicks require trusted unmodified primary activation, collapsed selection and conversation scope', () => {
@@ -193,47 +196,104 @@ test('frame relay rejects malformed action, params and label payloads before dis
   assert.equal(h.events.length, 1, 'limits count Unicode code points, bytes count UTF-8');
 });
 
-test('doc-frame relays only trusted unmodified action clicks and preserves its document identity', () => {
+function docFrameHarness() {
   const source = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'), 'utf8');
-  const start = source.indexOf('  d.addEventListener("click", function (ev) {');
+  const start = source.indexOf('  function activateWsAct(ev) {');
   assert.notEqual(start,-1);
-  const handler = source.slice(start,source.indexOf('\n  });',start)+6);
+  const handler = source.slice(start,source.indexOf('\n  d.addEventListener("click", function (e) {',start));
   const post = source.match(/  function post\(m\) \{[^\n]+\}/)[0];
   assert.match(source, /closest\("\.wsv-canvas-shell, \.wsv-zoom-overlay, \.wbref, \.wsact"\)/);
+  const sent = [], listeners = {};
+  const attrs = {'data-ws-act':'document.focus','data-ws-act-params':'{"target":"chapter"}'};
+  const btn = {
+    textContent:'\u2060Focus chapter', getAttribute:key=>attrs[key],
+    querySelector:()=>({textContent:'\u2060Focus chapter'}),
+    closest:selector=>selector==='span.wsact[role="button"][data-ws-act]' ? btn : null,
+  };
+  const context = {
+    d:{addEventListener(type,fn){(listeners[type] ||= []).push(fn);}},
+    docKey:'entry:e1', window:{
+      getSelection:()=>({isCollapsed:true}),
+      parent:{postMessage:(m,origin)=>sent.push({m,origin})},
+    },
+    navigator:{userActivation:{isActive:true}},
+  };
+  vm.runInNewContext(post+'\n'+handler,context);
+  const fire = (type,overrides = {}) => {
+    const ev = {type,isTrusted:true,button:0,target:btn,preventDefault(){this.defaultPrevented=true;},...overrides};
+    (listeners[type] || []).forEach(fn=>fn(ev));
+    return ev;
+  };
+  return {sent,context,attrs,btn,click:overrides=>fire('click',overrides),
+    keydown:(key,overrides)=>fire('keydown',{key,...overrides}),keyup:key=>fire('keyup',{key})};
+}
+
+test('doc-frame relays only trusted unmodified action clicks and preserves its document identity', () => {
   for (const variant of [
-    'pointer', 'keyboard', 'no-activation-api', 'selected', 'inactive', 'truthy-activation',
+    'pointer', 'no-activation-api', 'selected', 'inactive', 'truthy-activation',
     'untrusted', 'middle', 'metaKey', 'ctrlKey', 'shiftKey', 'altKey', 'bad-params', 'label-fallback',
   ]) {
-    let click;
-    const sent = [];
-    const attrs = {'data-ws-act':'document.focus','data-ws-act-params':'{"target":"chapter"}'};
-    const btn = {
-      textContent:'\u2060Focus chapter', getAttribute:key=>attrs[key],
-      querySelector:()=>({textContent:'\u2060Focus chapter'}),
-      closest:selector=>selector==='button.wsact[data-ws-act]' ? btn : null,
-    };
-    const context = {
-      d:{addEventListener(type,fn){assert.equal(type,'click');click=fn;}},
-      docKey:'entry:e1', window:{
-        getSelection:()=>({isCollapsed:variant!=='selected'}),
-        parent:{postMessage:(m,origin)=>sent.push({m,origin})},
-      },
-      navigator:{userActivation:{isActive:true}},
-    };
-    const ev = {isTrusted:true,button:0,target:btn,detail:variant==='keyboard'?0:1,preventDefault(){}};
-    if (variant==='inactive') context.navigator.userActivation.isActive=false;
-    if (variant==='truthy-activation') context.navigator.userActivation.isActive=1;
-    if (variant==='no-activation-api') delete context.navigator.userActivation;
-    if (variant==='untrusted') ev.isTrusted=false;
-    if (variant==='middle') ev.button=1;
-    if (variant.endsWith('Key')) ev[variant]=true;
-    if (variant==='bad-params') attrs['data-ws-act-params']='[]';
-    if (variant==='label-fallback') btn.querySelector=()=>null;
-    vm.runInNewContext(post+'\n'+handler,context); click(ev);
-    const accepted=['pointer','keyboard','no-activation-api','bad-params','label-fallback'].includes(variant);
-    assert.equal(sent.length,accepted?1:0,variant);
-    if (accepted) assert.deepEqual(JSON.parse(JSON.stringify(sent[0].m)), {
+    const h = docFrameHarness(), overrides = {};
+    if (variant==='selected') h.context.window.getSelection=()=>({isCollapsed:false});
+    if (variant==='inactive') h.context.navigator.userActivation.isActive=false;
+    if (variant==='truthy-activation') h.context.navigator.userActivation.isActive=1;
+    if (variant==='no-activation-api') delete h.context.navigator.userActivation;
+    if (variant==='untrusted') overrides.isTrusted=false;
+    if (variant==='middle') overrides.button=1;
+    if (variant.endsWith('Key')) overrides[variant]=true;
+    if (variant==='bad-params') h.attrs['data-ws-act-params']='[]';
+    if (variant==='label-fallback') h.btn.querySelector=()=>null;
+    h.click(overrides);
+    const accepted=['pointer','no-activation-api','bad-params','label-fallback'].includes(variant);
+    assert.equal(h.sent.length,accepted?1:0,variant);
+    if (accepted) assert.deepEqual(JSON.parse(JSON.stringify(h.sent[0].m)), {
       wbDoc:'act',action:'document.focus',params:variant==='bad-params'?{}:{target:'chapter'},label:'Focus chapter',docKey:'entry:e1',
     });
   }
 });
+
+for (const [name,makeHarness] of [['dashboard',harness],['doc-frame',docFrameHarness]]) {
+  test(name+' activates Enter and both Space key names once, cancels scroll, and ignores repeats/keyups', () => {
+    for (const key of ['Enter',' ','Spacebar']) {
+      const h = makeHarness();
+      const ev = h.keydown(key);
+      assert.equal(ev.defaultPrevented,true,key);
+      assert.equal((h.sent || h.events).length,1,key);
+      const repeated = h.keydown(key,{repeat:true});
+      assert.equal(repeated.defaultPrevented,true,key+' repeat still prevents scroll');
+      h.keyup(key);
+      assert.equal((h.sent || h.events).length,1,key+' must not fire twice');
+      if (name==='dashboard') assert.equal(h.messages.length,1);
+      else assert.equal(h.sent[0].m.docKey,'entry:e1');
+    }
+    const h = makeHarness(); delete h.context.navigator.userActivation; h.keydown(' ');
+    assert.equal((h.sent || h.events).length,1,'optional activation API remains optional for direct keys');
+  });
+
+  test(name+' keyboard guards preserve trust, selection, activation, modifiers and target scope', () => {
+    for (const key of ['Enter',' ','Spacebar']) for (const variant of [
+      'untrusted','repeat','selected','inactive','truthy-activation','foreign-target',
+      'metaKey','ctrlKey','shiftKey','altKey',
+    ]) {
+      const h = makeHarness(), overrides = {};
+      if (variant==='untrusted') overrides.isTrusted=false;
+      if (variant==='repeat') overrides.repeat=true;
+      if (variant==='selected') (h.context.window || h.context).getSelection=()=>({isCollapsed:false});
+      if (variant==='inactive') h.context.navigator.userActivation.isActive=false;
+      if (variant==='truthy-activation') h.context.navigator.userActivation.isActive=1;
+      if (variant==='foreign-target') overrides.target={closest:()=>null};
+      if (variant.endsWith('Key')) overrides[variant]=true;
+      const ev = h.keydown(key,overrides);
+      assert.equal((h.sent || h.events).length,0,key+' '+variant);
+      assert.equal(!!ev.defaultPrevented,!variant.endsWith('Key') && variant!=='foreign-target',key+' '+variant);
+    }
+    const h = makeHarness();
+    assert.equal(h.keydown('Escape').defaultPrevented,undefined);
+    assert.equal((h.sent || h.events).length,0);
+    if (name==='dashboard') {
+      h.btn.scope='board';
+      assert.equal(h.keydown(' ').defaultPrevented,undefined);
+      assert.equal(h.events.length,0);
+    }
+  });
+}
