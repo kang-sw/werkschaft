@@ -2,7 +2,7 @@
   // Far topics start as stubs (data-wb-virtual + data-wb-stub) and fill via
   // /s/<id>/board/topics in priority order (wanted, visible, mounted, outward).
   var stubState;
-  var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 512, STUB_SLICE_MS = 6;
+  var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 64, STUB_SLICE_MS = 6;
   function stubSt() { return stubState || (stubState = { want: new Set(), load: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0 }); }
   function boardStubs() {
     return doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("section.topic[data-wb-stub]")) : [];

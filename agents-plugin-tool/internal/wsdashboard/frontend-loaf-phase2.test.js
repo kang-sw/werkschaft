@@ -51,6 +51,14 @@ function createHarness(bundleSource) {
   };
   vm.createContext(ctx);
   vm.runInContext(prelude, ctx);
+  // Browser sibling navigation is used by deferred history host resolution.
+  vm.runInContext(`Object.defineProperty(E.prototype, 'previousElementSibling', {
+    get: function () {
+      if (!this.parentElement) return null;
+      var kids = this.parentElement.children;
+      return kids[kids.indexOf(this) - 1] || null;
+    }
+  });`, ctx);
 
   const stat = {
     dirty: false,
@@ -1542,4 +1550,94 @@ test('Delta Important 2: rehydrate retains identity-guarded unfilled snapshot wh
   assert.ok(sec2.querySelector('.history-live > [data-row="e1"]'), 'owner-loaded e1 survived into restored live DOM');
   assert.ok(sec2.querySelector('[id="e1"]'), 'entry e1 present in restored live DOM');
   assert.equal(sec2.querySelector('details[data-key="fold-e1"]').open, true, 'fold-e1 open state survived into restored live DOM');
+});
+
+test('269 deferred templates resolve in one linear pass; template init never scans siblings', () => {
+  const h = createHarness();
+  const board = h.setDocument('<div id="r-board"><button class="closed-more"></button>' +
+    Array.from({length: 269}, (_, i) => '<template data-history-topic="t' + i + '" data-lazy></template>').join('') + '</div>').querySelector('[id="r-board"]');
+  const templates = board.querySelectorAll('template');
+  let steps = 0, scans = 0;
+  templates.forEach((tpl, i) => Object.defineProperty(tpl, 'previousElementSibling', {
+    get() { steps++; return i ? templates[i - 1] : board.children[0]; }
+  }));
+  const query = board.querySelectorAll.bind(board);
+  board.querySelectorAll = sel => { scans++; return query(sel); };
+  h.window.wbHistory.init(board);
+  assert.ok(steps <= 271, 'one sibling read per template, plus first host resolution: ' + steps);
+  steps = 0; scans = 0;
+  h.window.wbHistory.init(templates[0]);
+  assert.equal(scans, 0, 'template-only init must not query parent');
+  assert.ok(steps <= 2);
+  const watch = h.watches.find(w => w.node === board.children[0] && !w.unwatched);
+  assert.ok(watch);
+  assert.equal(board.children[0]._wbDeferredTpls.size, 269);
+});
+
+test('morphBoard retains all 269 identical lazy templates and replaces changed attributes', () => {
+  const source = readAssetSource('wsdashboard', 'dashboard-board.js');
+  const fn = source.slice(source.indexOf('  function morphBoard('), source.indexOf('  // --- incremental board inputs'));
+  function template(i, rev = '1') {
+    const attrs = { 'data-history-topic': 't' + i, 'data-lazy': rev };
+    return { nodeType: 1, tagName: 'TEMPLATE', attributes: Object.entries(attrs).map(([name,value]) => ({name,value})),
+      getAttribute: k => attrs[k] ?? null, hasAttribute: k => k in attrs,
+      classList: { contains: () => false }, matches: () => false };
+  }
+  const old = Array.from({length:269}, (_,i) => template(i));
+  let incoming = Array.from({length:269}, (_,i) => template(i)), wanted;
+  const c = vm.createContext({ Map, Array, Object, boardSeen: {}, topicKey: () => null,
+    boardNodes: () => incoming, frameKeep: () => [], frameGrafts: () => [], frameKept() {},
+    window: { WsCards: { docked: () => [], weave: want => ({board: want, pins: []}), settle: (_,p) => { wanted = p.board; } } } });
+  vm.runInContext(fn, c);
+  assert.equal(c.morphBoard({children: old}, {}).length, 0);
+  old.forEach((n,i) => assert.equal(wanted[i], n));
+  incoming[135] = template(135, '2');
+  assert.equal(c.morphBoard({children: old}, {}).length, 1);
+  assert.equal(wanted[135], incoming[135]);
+});
+
+test('WebSocket state messages leave pending region applies on their scheduled frame', () => {
+  const source = readAssetSource('wsdashboard', 'dashboard-stream.js');
+  const fn = source.slice(source.indexOf('  function openStream('), source.indexOf('  // Immutable tree inputs'));
+  let socket, flushes = 0, handled = 0;
+  function WS() { socket = this; }
+  WS.OPEN = 1;
+  const c = vm.createContext({ WebSocket: WS, location: {protocol: 'http:', host: 'localhost'}, pageHidden: () => false,
+    flushRegionApplies: () => flushes++, doc: {addEventListener() {}, removeEventListener() {}},
+    JSON, encodeURIComponent });
+  vm.runInContext(fn, c);
+  const state = ['tracker','execjobs','usercmd','board-audit','memos','ephemeral-calls','companion','daemon-grant-state'];
+  const dom = ['conv-reveal','account-changed','openai-consent','wb-items'];
+  const events = Object.fromEntries([...state,...dom].map(e => [e, () => handled++]));
+  c.openStream('/events', {events});
+  state.forEach(event => socket.onmessage({data: JSON.stringify({event})}));
+  assert.equal(handled, state.length);
+  assert.equal(flushes, 0);
+  dom.forEach(event => socket.onmessage({data: JSON.stringify({event})}));
+  assert.equal(flushes, dom.length);
+  assert.match(readAssetSource('wsdashboard', 'dashboard-board-stub.js'), /STUB_BATCH = 64[,;]/);
+});
+
+test('inserted section init re-arms retained trailing lazy templates on its new host', () => {
+  const h = createHarness();
+  const board = h.setDocument('<div id="r-board"><template data-history-topic="older" data-lazy></template></div>').querySelector('[id="r-board"]');
+  const sec = h.parse(topicHtml('inserted', { noGap: true, anchor: 1 })).querySelector('section.topic');
+  board.insertBefore(sec, board.children[0]);
+  h.window.wbHistory.init(sec);
+  assert.ok(h.watches.some(w => !w.unwatched && w.node === sec && w.opt.margin === '800px'));
+  assert.equal(sec._wbDeferredTpls.size, 1);
+});
+
+test('inserted inert templates skip all board decoration and restoration passes', () => {
+  const source = readAssetSource('wsdashboard', 'dashboard-board.js');
+  const start = source.indexOf('ins.forEach(function (n) {', source.indexOf('ins = morphBoard'));
+  const end = source.indexOf('// The morph retains unchanged', start);
+  const calls = [];
+  const c = vm.createContext({ ins: [], window: { wbHistory: { init: n => calls.push(n) } } });
+  const lazy = {tagName: 'TEMPLATE', hasAttribute: () => true};
+  const inert = {tagName: 'TEMPLATE', hasAttribute: () => false};
+  c.ins = [lazy, inert];
+  // All later passes are deliberately absent: reaching one fails this test.
+  vm.runInContext(source.slice(start, end), c);
+  assert.deepEqual(calls, [lazy]);
 });

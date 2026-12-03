@@ -299,7 +299,9 @@
         if (m.event === "ping") { skipCrumb = true; try { ws.send('{"event":"pong"}'); } catch (x) {} return; }
         var fn = on.events && Object.prototype.hasOwnProperty.call(on.events, m.event) && on.events[m.event];
         if (typeof fn === "function") {
-          if (!/^(region|board-topics|rail-rows|tree-rows|entry-rows|panel-rows)$/.test(m.event)) flushRegionApplies();
+          // These handlers consume region DOM or dispatch account/banner changes.
+          // mode is a region payload and flushes in onRegion below.
+          if (/^(conv-reveal|account-changed|openai-consent|wb-items)$/.test(m.event)) flushRegionApplies();
           fn(m.data);
         }
       } finally {

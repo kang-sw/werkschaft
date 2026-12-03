@@ -315,10 +315,7 @@
     }
     var parent = tpl.parentElement;
     if (!parent) return null;
-    var kids = parent.children ? Array.from(parent.children) : [];
-    var idx = kids.indexOf(tpl);
-    for (var i = idx - 1; i >= 0; i--) {
-      var prev = kids[i];
+    for (var prev = tpl.previousElementSibling; prev; prev = prev.previousElementSibling) {
       if (!prev || prev.tagName === 'TEMPLATE') continue;
       if (prev.hasAttribute && prev.hasAttribute('data-wb-history-placeholder')) continue;
       return prev;
@@ -341,14 +338,17 @@
     var scope = root || document;
     if (!scope) return;
     var list = deferredTemplates(scope, true);
-    if (scope !== document && scope.parentElement && scope.parentElement.nodeType === 1) {
+    if (scope.tagName !== 'TEMPLATE' && scope !== document && scope.parentElement && scope.parentElement.nodeType === 1) {
       var sibs = deferredTemplates(scope.parentElement, true);
       if (sibs.length) list = Array.from(new Set(list.concat(sibs)));
     }
     if (!list.length) return;
-    var byHost = new Map();
+    var byHost = new Map(), resolved = new Map();
     list.forEach(function (tpl) {
-      var host = deferredHost(tpl);
+      // Consecutive inert templates share a host; resolve each chain once.
+      var prev = tpl.previousElementSibling;
+      var host = resolved.has(prev) ? resolved.get(prev) : deferredHost(tpl);
+      resolved.set(tpl, host);
       if (!host) return;
       if (!byHost.has(host)) byHost.set(host, []);
       byHost.get(host).push(tpl);
