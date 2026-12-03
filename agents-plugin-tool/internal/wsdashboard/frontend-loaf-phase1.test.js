@@ -258,12 +258,12 @@ test("a failed region prepare/apply does not discard later regions or the event 
     return apply;
   };
   vm.runInContext(fn("dashboard-stream.js","openStream"),c);
-  c.openStream("/events",{events:{tracker(){log.push("tracker");}}});
+  c.openStream("/events",{events:{"conv-reveal"(){log.push("conv-reveal");}}});
   for(const name of ["bad-prepare","bad-apply","good"])c.queueRegionApply({name,hash:"h",html:"x"});
-  assert.doesNotThrow(()=>socket.onmessage({data:JSON.stringify({event:"tracker",data:{}})}));
-  assert.deepEqual(log,["bad-apply","dispose:bad-apply","good","dispose:good","tracker"]);
+  assert.doesNotThrow(()=>socket.onmessage({data:JSON.stringify({event:"conv-reveal",data:{}})}));
+  assert.deepEqual(log,["bad-apply","dispose:bad-apply","good","dispose:good","conv-reveal"]);
   assert.equal(errors.length,2);
-  w.frame();assert.equal(log.at(-1),"tracker");
+  w.frame();assert.equal(log.at(-1),"conv-reveal");
 });
 
 test("reading capture ignores zero-box/maximized search pivots and preserves nested node selection",()=>{

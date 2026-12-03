@@ -111,7 +111,8 @@ test('cold boot and warm swap bind before the first real history init keep', () 
     assert.equal(w.bcol.listeners.get('wheel').length, 1);
     assert.equal(w.bcol.wbScrollOwner, true); assert.equal(w.bcol.style.overflowAnchor, 'none');
   }
-  assert.equal(calls, 4);
+  // snapshot.scroller resolves ownership without a throwaway keep handle.
+  assert.equal(calls, 2);
 });
 
 test('free-canvas writer families all attribute their outer writes to BoardScroll', () => {
