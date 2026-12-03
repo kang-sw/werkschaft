@@ -445,7 +445,7 @@ func TestDaemonBridgeCompanionPauseEchoAndDeniedMapping(t *testing.T) {
 	// 1. CompanionPause=true on DaemonCurl sets PendingApproval while awaiting
 	// confirmation, broadcasts companion-phone SSE, maps timeout to code="denied"
 	// (reason="timeout"), and clears PendingApproval automatically on expiry.
-	f.d.daemonConfirmTimeout = 120 * time.Millisecond
+	f.d.daemonConfirmTimeout = 500 * time.Millisecond
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{

@@ -426,6 +426,7 @@ function createHarness(bundleSource) {
   }
 
   async function stepOneIdleSlice() {
+    if (rafQueue.size) { const b = Array.from(rafQueue.entries()); rafQueue.clear(); for (const [, r] of b) r(); }
     const first = idleQueue.entries().next();
     if (first.done) return false;
     const [id, fn] = first.value;
@@ -612,16 +613,19 @@ test('multi-topic reveal parses hydrateWith templates in separate slices (at mos
   }));
   h.requests[0].resolve(fullPayload);
 
-  // Microtask slice 0: parses ONLY 1 topic (t1); t2..t4 remain queued in separate slices!
+  // First hydrate uses slice scheduler (not microtask).
   await h.drainMicrotasks();
+  assert.equal(h.stat.parses, 0);
+  assert.equal(h.idleQueue.size, 1);
+  assert.equal(await h.stepOneIdleSlice(), true);
   assert.equal(h.stat.parses, 1, 'slice 0 parses at most 1 topic');
   assert.deepEqual(h.stat.sliceParses, [1]);
-  assert.equal(!!topicOf('t1').querySelector('.history-gap[data-loading]'), false, 't1 cleared loading when its slice landed');
-  assert.equal(!!topicOf('t1').querySelector('.history-gap[data-lazy]'), false, 't1 hydrated in slice 0');
-  assert.equal(topicOf('t2').querySelector('.history-gap').getAttribute('data-loading'), '1', 't2 keeps loading until its own slice lands');
-  assert.equal(h.idleQueue.size, 1, 'remaining topics scheduled in next slice');
+  assert.equal(!!topicOf('t1').querySelector('.history-gap[data-loading]'), false);
+  assert.equal(!!topicOf('t1').querySelector('.history-gap[data-lazy]'), false);
+  assert.equal(topicOf('t2').querySelector('.history-gap').getAttribute('data-loading'), '1');
+  assert.equal(h.idleQueue.size, 1);
 
-  // Step through remaining 3 slices one by one: strictly 1 topic parse per slice.
+  // Step through remaining 3 slices: strictly 1 topic parse per slice.
   for (let i = 1; i < names.length; i++) {
     const stepped = await h.stepOneIdleSlice();
     assert.equal(stepped, true, `slice ${i} runs`);
@@ -688,7 +692,7 @@ test('wbHistory.reset cancels queued hydrate slices, fill slices, and active wat
   const h = createHarness();
   const board = h.mount(
     `<div id="bcol"><div id="r-board">` +
-      topicHtml('long', { gapRows: makeRowsRange(1, 80, 20), gapCount: 80, anchor: 81 }) +
+      topicHtml('long', { gapRows: makeRowsRange(1, 100, 10), gapCount: 100, anchor: 101 }) +
       topicHtml('lazy1', { lazy: true, gapCount: 2, anchor: 10 }) +
       topicHtml('lazy2', { lazy: true, gapCount: 2, anchor: 10 }) +
       topicHtml('lazy3', { lazy: true, gapCount: 2, anchor: 10 }) +
@@ -715,7 +719,10 @@ test('wbHistory.reset cancels queued hydrate slices, fill slices, and active wat
     { name: 'lazy2', html: topicHtml('lazy2', { lazy: false, gapRows: makeRowsRange(8, 9), gapCount: 2, anchor: 10 }) },
     { name: 'lazy3', html: topicHtml('lazy3', { lazy: false, gapRows: makeRowsRange(8, 9), gapCount: 2, anchor: 10 }) },
   ]);
-  await h.drainMicrotasks(); // slice 0 parses lazy1, queues lazy2 & lazy3
+  await h.drainMicrotasks();
+  assert.equal(h.stat.parses, 0);
+  await h.stepOneIdleSlice(); // long Round 2 -> queues Round 3
+  assert.equal(await h.stepOneIdleSlice(), true); // lazy1 -> queues lazy2..3
   assert.equal(h.stat.parses, 1);
 
   const liveBeforeReset = topicOf('long').querySelector('.history-live').children.filter(c => c.matches('.timeline-row')).length;
@@ -767,7 +774,7 @@ test('trailing lazy topic template hydrates once on bottom-reach band of its exi
   await h.drainMicrotasks();
   assert.equal(h.requests.length, 0, 'offscreen host triggers zero fetches');
 
-  // Host enters the 800px bottom-reach band: triggers ONE batched fetch for closed-1 & closed-2.
+  // Host enters 800px band: ONE batched fetch for closed-1 & closed-2.
   moreWatch.opt.onChange({ visible: true });
   await h.drainMicrotasks();
   assert.equal(h.requests.length, 1, 'entering 800px band fetches trailing lazy topics once');
@@ -778,6 +785,8 @@ test('trailing lazy topic template hydrates once on bottom-reach band of its exi
     { name: 'closed-2', html: topicHtml('closed-2', { lazy: false, gapRows: makeRowsRange(1, 2), gapCount: 2, anchor: 3 }) },
   ]);
   await h.drainMicrotasks();
+  assert.equal(h.stat.parses, 0);
+  await h.stepOneIdleSlice();
   assert.equal(h.stat.parses, 1, 'slice 0 parses only closed-1');
   await h.stepOneIdleSlice();
   assert.equal(h.stat.parses, 2, 'slice 1 parses closed-2 in separate slice');
@@ -877,18 +886,16 @@ test('data-board-free / BoardViewport regression (b2e233c3a guardrails): zero no
   assert.equal(h.requests.length, 1);
   assert.equal(h.requests[0].query, 'name=live-a');
 
-  // Resolve refresh fetch: real rows replace placeholder atomically inside one kit.keep(liveH).
+  // Resolve refresh fetch: rows replace placeholder atomically in one kit.keep(liveH).
   h.keepEvents.length = 0;
   h.requests[0].resolve([{
     name: 'live-a',
     html: topicHtml('live-a', { lazy: false, gapRows: makeRowsRange(1, 20, 20), gapCount: 20, anchor: 21, anchorH: 20 }),
   }]);
   await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
 
-  // After hydration lands:
-  // - Real 21 rows present in live DOM
-  // - Reserved minHeight and placeholder cleanly cleared
-  // - Final height still 420px (zero jump from 420 -> 20 -> 420!)
+  // Real 21 rows present, minHeight/placeholder cleared, final height stays 420px.
   const finalRows = liveA.children.filter(c => c.matches('.timeline-row'));
   assert.equal(finalRows.length, 21, 'all 21 history rows restored into live DOM');
   assert.equal(liveA.style.minHeight, '', 'minHeight cleared once real rows replaced placeholder');
@@ -940,9 +947,9 @@ test('Important 1: ws-page-visibility resumes slices parked under data-animation
     { name: 'def-pause', html: topicHtml('def-pause', { lazy: false, gapRows: '', gapCount: 0, anchor: 1, anchorH: 20 }) },
   ]);
   await h.drainMicrotasks();
-  // First topic ran in microtask; second topic's slice is parked because data-animation-paused is set.
-  assert.equal(h.idleQueue.size, 0, 'second parse slice parked instead of burning background idle callbacks');
-  assert.equal(board.querySelector('template[data-history-topic="def-pause"]').hasAttribute('data-lazy'), true, 'second topic waits while paused');
+  // Hydrate slices are parked while data-animation-paused is set.
+  assert.equal(h.idleQueue.size, 0);
+  assert.equal(board.querySelector('template[data-history-topic="def-pause"]').hasAttribute('data-lazy'), true);
 
   // Shell shows frame again via data-animation-paused removal + ws-page-visibility (NO visibilitychange).
   h.document.documentElement.removeAttribute('data-animation-paused');
