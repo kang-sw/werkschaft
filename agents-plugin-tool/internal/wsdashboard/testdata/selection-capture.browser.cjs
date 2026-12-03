@@ -35,7 +35,7 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       document.querySelector('.doc-body').appendChild(fixture);
       const range = document.createRange();
       range.setStart(fixture.querySelector('p').firstChild, 0);
-      range.setEnd(fixture.querySelector('span').firstChild, 9);
+      range.setEnd(fixture.querySelector('.wsv-cam-viewport span').firstChild, 9);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     });
@@ -52,9 +52,38 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       return mentions(getSelection().getRangeAt(0), topic, topic, 'ignored')[0].text;
     }, selectionMentionsSource);
     assert.equal(filteredHostText, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)));
+    const hiddenHostText = await frame.evaluate(source => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const hidden = document.createElement('div');
+      hidden.innerHTML = '<span hidden>internal text</span><script type="application/json">embedded source</script><style>.selection-css-hidden { display: none } .selection-invisible { visibility: hidden }</style><template>template source</template><noscript>noscript source</noscript><p class="selection-css-hidden">CSS hidden paragraph</p><span class="selection-invisible">invisible text</span><span style="display:none">inline hidden</span>';
+      fixture.insertBefore(hidden, fixture.querySelector('.wsv-cam-viewport'));
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(fixture.querySelector('.wsv-cam-viewport span').firstChild, 9);
+      const topic = document.createElement('section');
+      topic.setAttribute('data-topic', 'test');
+      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+        source + '; return selectionMentions;')(document,
+        selector => Array.from(fixture.querySelectorAll(selector)),
+        (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+      const crossing = mentions(range, topic, topic, 'ignored')[0].text;
+      const first = fixture.querySelector('.wsv-cam-viewport');
+      const middle = document.createElement('p');
+      middle.textContent = 'Between diagrams';
+      const second = first.cloneNode(true);
+      fixture.append(middle, second);
+      range.setStart(first.querySelector('span').firstChild, 2);
+      range.setEnd(second.querySelector('span').firstChild, 4);
+      const sandwich = mentions(range, topic, topic, 'ignored')[0].text;
+      middle.remove();
+      second.remove();
+      return { crossing, sandwich };
+    }, selectionMentionsSource);
+    assert.equal(hiddenHostText.crossing, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)), 'crossing mention contains only visible prose and retains paragraph/br boundaries');
+    assert.equal(hiddenHostText.sandwich, 'Between diagrams', 'selection between two diagrams retains only the intervening prose');
     await frame.evaluate(() => {
       const range = document.createRange();
-      range.selectNodeContents(document.querySelector('#diagram-selection-fixture span'));
+      range.selectNodeContents(document.querySelector('#diagram-selection-fixture .wsv-cam-viewport span'));
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     });
