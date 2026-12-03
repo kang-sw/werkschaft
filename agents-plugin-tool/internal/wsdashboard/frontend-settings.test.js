@@ -282,8 +282,7 @@ test("rail gears preserve native activation and separate it from row actions", (
   const markup = read("dashboard.tmpl");
   assert.match(markup, /<button type="button" class="r-config-gear"[^>]*data-scope-entry=/);
   assert.match(markup, /<a class="settings-page-link" href="\/settings">/);
-  const rail = read("dashboard-rail.js");
-  assert.match(rail, /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
+  assert.match(read("dashboard-rail-interactions.js"), /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
   const css = readAssetSource("wsdashboard", "dashboard.css");
   assert.match(css, /\.r-config-gear \{[^}]*opacity: 0;/);
   assert.match(css, /\.r-config-gear:hover,\n:root\[data-can-control\] \.rail \.r-config-gear:focus-visible,\n:root\[data-can-control\] \.rail \.r-config-gear\[aria-current="page"\] \{ opacity: 1; \}/);
