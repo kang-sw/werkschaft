@@ -410,14 +410,11 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		if cause == "mail" {
 			appendAttr(&attrs, "mail-id", mailID)
 			body = annotateMailEnvelopes(body)
+			text, allowance := formatRestoredMailWake("<wake"+attrs.String()+">", "</wake>", body, min(innerBudget, restoredMailMaxBytes), item.Truncated, mailID)
+			return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 		}
 		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(body, -1))
-		var text string
-		if cause == "mail" {
-			text = formatRestoredMailBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, min(innerBudget, restoredMailMaxBytes)-allowance), item.Truncated, mailID)
-		} else {
-			text = formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, innerBudget-allowance))
-		}
+		text := formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, innerBudget-allowance))
 		return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 
 	case DialogCommand:
@@ -497,6 +494,57 @@ func formatRestoredMailBlock(openTag, closeTag, body string, budget int, truncat
 		}
 	}
 	return openTag + "\n" + escaped + "\n" + closeTag
+}
+
+// formatRestoredMailWake reserves framing and the mandatory truncation notice
+// first, charging projection overhead only for envelopes that survive preview
+// bounding so large batched mail wakes never exhaust the 1 KiB ceiling or drop
+// their notice.
+func formatRestoredMailWake(openTag, closeTag, body string, totalBudget int, truncated bool, id string) (string, int) {
+	overhead := len(openTag) + len(closeTag) + 3
+	maxBody := max(0, totalBudget-overhead)
+	escaped := EscapeFramingCloseTags(body)
+	fullAllowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(escaped, -1))
+	if !truncated && len(escaped)+fullAllowance <= maxBody {
+		return openTag + "\n" + escaped + "\n" + closeTag, fullAllowance
+	}
+	notice := restoredMailGenericNotice
+	if id != "" {
+		notice = fmt.Sprintf("[truncated; call mailbox.read(id: %q) for full body]", id)
+	}
+	if len(notice) >= maxBody {
+		return openTag + "\n" + boundEscapedBody(notice, maxBody) + "\n" + closeTag, 0
+	}
+	avail := maxBody - len(notice) - 1
+	if avail <= 0 {
+		return openTag + "\n" + notice + "\n" + closeTag, 0
+	}
+	if len(escaped) <= avail {
+		candidate := escaped + "\n" + notice
+		if allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(candidate, -1)); len(candidate)+allowance <= maxBody {
+			return openTag + "\n" + candidate + "\n" + closeTag, allowance
+		}
+	}
+	bestBody := notice
+	bestAllowance := 0
+	lo, hi := 1, min(len(escaped), avail)
+	if len(escaped) <= avail {
+		hi = len(escaped) - 1
+	}
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		preview := boundEscapedBody(body, mid)
+		candidate := preview + "\n" + notice
+		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(candidate, -1))
+		if len(candidate)+allowance <= maxBody {
+			bestBody = candidate
+			bestAllowance = allowance
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return openTag + "\n" + bestBody + "\n" + closeTag, bestAllowance
 }
 
 var restoreMailBatchHeadRE = regexp.MustCompile(`^\[(?:ws|wsflow) mailbox\] [1-9][0-9]* message\(s\) arrived for session_key [^\s.]+\. They were already received through [^\s;]+; do not call it again for these\.$`)

@@ -494,3 +494,75 @@ func TestRestoredMailProjectionKeepsReferenceProvenance(t *testing.T) {
 		t.Fatalf("new unread delivery merged with older wake:\n%s", got)
 	}
 }
+
+// A large batched mail wake with 13+ envelopes must not exhaust the 1 KiB cap
+// on projection overhead for envelopes that do not survive preview bounding.
+func TestRestoredMailLargeBatchedWakePreservesNoticeAndCap(t *testing.T) {
+	at := restoreMailAt
+	var batch strings.Builder
+	for i := 0; i < 15; i++ {
+		if i > 0 {
+			batch.WriteString("\n\n")
+		}
+		fmt.Fprintf(&batch, "mail from id:peer-%02d (%s):\nbatch body %02d payload", i, at.Add(time.Duration(i)*time.Second).Format(time.RFC3339), i)
+	}
+	wakeText := batch.String()
+	for _, tc := range []struct {
+		name string
+		got  string
+	}{
+		{
+			name: "BuildDialog",
+			got: BuildDialog("", []DialogItem{
+				{Kind: DialogWake, Timestamp: at.Add(time.Minute), Cause: "mail", Source: "mailbox", Text: wakeText},
+				{Kind: DialogUser, Timestamp: at.Add(2 * time.Minute), Text: "tail check"},
+			}, DialogBytes),
+		},
+		{
+			name: "BuildRingDialog",
+			got: BuildRingDialog([]wslive.RingRecord{
+				{At: at.Add(time.Minute), RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Source: "mailbox", Text: wakeText, BodyBytes: len(wakeText)}},
+				{At: at.Add(2 * time.Minute), RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "tail check"}},
+			}, "ring").Dialog,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.got
+			if !strings.Contains(got, "tail check") {
+				t.Fatalf("surrounding tail lost:\n%s", got)
+			}
+			m := wakeBlockRE.FindStringSubmatchIndex(got)
+			if m == nil {
+				t.Fatalf("missing <wake> block:\n%s", got)
+			}
+			wakeBlock := got[m[0]:m[1]]
+			wakeBody := got[m[4]:m[5]]
+			if len(wakeBlock)+1 > restoredMailMaxBytes {
+				t.Fatalf("batched wake exceeded 1 KiB: %d > %d\n%s", len(wakeBlock)+1, restoredMailMaxBytes, wakeBlock)
+			}
+			if !strings.Contains(wakeBody, restoredMailGenericNotice) {
+				t.Fatalf("missing complete generic truncation notice:\n%s", wakeBlock)
+			}
+			if strings.Contains(wakeBody, "mailbox.read") {
+				t.Fatalf("unmatched batched wake fabricated mailbox.read pointer:\n%s", wakeBlock)
+			}
+			if !strings.Contains(wakeBody, "mail from id:peer-00") || !strings.Contains(wakeBody, "batch body 00 payload") {
+				t.Fatalf("batched wake lost leading preview content:\n%s", wakeBlock)
+			}
+			// Projecting again with duplicate recent-mail for surviving envelopes must
+			// stay within 1 KiB and remain idempotent with valid references.
+			recent := restoreRecent("m0", "id:peer-00", "batch body 00 payload", at.Add(time.Second), "batch body 00 payload")
+			projected := assertRestoreProjection(t, "<ws-restore>\n"+recent+got+"</ws-restore>\n")
+			pm := wakeBlockRE.FindStringSubmatchIndex(projected)
+			if pm == nil {
+				t.Fatalf("missing projected wake:\n%s", projected)
+			}
+			if len(projected[pm[0]:pm[1]])+1 > restoredMailMaxBytes {
+				t.Fatalf("projected batched wake exceeded 1 KiB: %d > %d\n%s", len(projected[pm[0]:pm[1]])+1, restoredMailMaxBytes, projected[pm[0]:pm[1]])
+			}
+			if !strings.Contains(projected[pm[4]:pm[5]], restoredMailGenericNotice) {
+				t.Fatalf("projected batched wake lost generic notice:\n%s", projected[pm[0]:pm[1]])
+			}
+		})
+	}
+}
