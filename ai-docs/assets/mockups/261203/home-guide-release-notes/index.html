@@ -356,26 +356,29 @@
                         <span class="wob-tier-pill">활성 · Aria_Default</span>
                       </div>
                       <div class="wob-cast">
-                        <div class="wob-castcard" data-cast="official">
-                          <div class="wob-sil">
-                            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l1.7 4.4L14 7l-4.3 1.6L8 13l-1.7-4.4L2 7l4.3-1.6L8 1z"></path></svg>
-                          </div>
+                        <article class="wob-castcard" data-cast="official">
+                          <span class="wob-sil" data-sil="official" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"></path></svg>
+                          </span>
                           <div class="wob-cast-body">
-                            <div class="wob-cast-title">공식 기본 캐스트 (Aria)</div>
-                            <div class="wob-cast-text">thinking · tool · perm 단계 모션이 사전 리깅된 경량 VRM 팩입니다.</div>
-                            <button type="button" class="wob-btn wob-primary wob-cast-btn">적용 중</button>
+                            <strong class="wob-cast-title">Werkschaft 공식 아바타</strong>
+                            <span class="wob-cast-text">공식 팩에서 바로 쓸 수 있는 3D VRM 아바타를 적용합니다.</span>
+                            <button type="button" class="wob-btn wob-ghost wob-cast-btn">사용 중</button>
                           </div>
-                        </div>
-                        <div class="wob-castcard" data-cast="byo">
-                          <div class="wob-sil" data-sil="byo">
-                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10"></path></svg>
-                          </div>
+                        </article>
+                        <article class="wob-castcard" data-cast="byo">
+                          <span class="wob-sil" data-sil="byo" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
+                          </span>
                           <div class="wob-cast-body">
-                            <div class="wob-cast-title">직접 .vrm 파일 가져오기</div>
-                            <div class="wob-cast-text">여기에 VRM 0.x/1.0 파일을 끌어다 놓으면 립싱크·블렌드셰이프를 자동 매핑합니다.</div>
-                            <button type="button" class="wob-btn wob-ghost wob-cast-btn">파일 선택…</button>
+                            <strong class="wob-cast-title">직접 가져온 .vrm</strong>
+                            <span class="wob-cast-text">가지고 있는 .vrm 파일을 올려 로컬 팩으로 바로 적용합니다.</span>
+                            <button type="button" class="wob-btn wob-primary wob-cast-btn" id="byoVrmApplyBtn">내 .vrm 적용</button>
+                            <p class="wob-cast-text wob-cast-discovery" id="byoVrmDiscovery">
+                              .vrm 아바타가 필요하신가요? <button type="button" class="wob-link wob-link-inline" data-target="hub.vroid.com" title="hub.vroid.com (새 창에서 열기)">VRoid Hub ↗</button> 에서 다운로드 가능한 모델을 찾거나 <button type="button" class="wob-link wob-link-inline" data-target="vroid.com/studio" title="vroid.com/studio (새 창에서 열기)">VRoid Studio ↗</button> 로 무료 제작할 수 있습니다. 각 모델의 이용 조건을 확인하세요.
+                            </p>
                           </div>
-                        </div>
+                        </article>
                       </div>
                     </div>
 
