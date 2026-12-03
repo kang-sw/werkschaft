@@ -38,6 +38,9 @@ const (
 	// processes. Values: ws or wsflow (builtin default). Global-only.
 	HostedPluginPackageKey = "hosted.plugin_package"
 
+	// ItemHostedLeadIdleTimeoutSeconds controls lead auto-parking; 0 disables it.
+	ItemHostedLeadIdleTimeoutSeconds = "hosted.lead_idle_timeout_seconds"
+
 	// ItemWorkflowPreferSubagent is the global preference for default
 	// delegation of eligible general work through lead-delegate. Builtin default: off.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
@@ -301,6 +304,7 @@ const (
 
 func init() {
 	RegisterGlobalOnly(HostedPluginPackageKey)
+	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)
 	RegisterGlobalOnly(ItemWorkflowPreferSubagent)
 	// workflow.whiteboard_enabled is a cross-project viewing habit, so a write
 	// naming no scope lands in global; it still resolves through every scope.

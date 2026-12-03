@@ -643,13 +643,13 @@ func (c *conv) syncLoopBusy() {
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
-// stop right now (ignoring descendants, which must be checked without holding
-// c.mu). Caller holds c.mu.
+// stop manually right now. Daemon children and hosted exec jobs survive sleep.
+// Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
 	if c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
-	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive || c.ownsLiveExec() {
+	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
 		return false
 	}
 	if c.loopBusy.Load() || c.live.hasRunningNativeAgents() {

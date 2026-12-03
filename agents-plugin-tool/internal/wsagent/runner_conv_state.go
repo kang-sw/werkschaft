@@ -83,7 +83,6 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.ConvHistoryAccessEffective = c.rec.ConvHistoryAccess
 	}
 	selfSafe := c.safeStopSelfLocked()
-	replyID, isLead := c.rec.ReplyID, c.rec.Lead
 	st.Holding = c.holding && !c.closed
 	st.HoldingShell = st.Holding && c.holdingShell
 	st.Hidden = c.hidden
@@ -155,9 +154,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st = c.r.permissionState(st, c.rec, c.dir)
 	}
 	c.mu.Unlock()
-	if selfSafe {
-		st.SafeStop = c.r.descendantsAllowSafeStop(replyID, isLead)
-	}
+	st.SafeStop = selfSafe
 	return st
 }
 
