@@ -2364,6 +2364,87 @@
   box-shadow: none;
 }
 
+/* Panel diff compare-mode & hover tonal washes for <ws:view> components (light + dark). */
+.wsv-view :is(.wsv-card, .wsv-callout, .wsv-metric, .wsv-figure, .wsv-kv, .wsv-deep-rail, .wsv-canvas-shell, .wsv-tabs).pdg-b::before,
+.wsv-view pre.pdg-gone::before {
+  content: none;
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-card.pdg-b, .wsv-card.pdg-b.pdg-hot, .pdg-diffview .wsv-metric.pdg-b, .wsv-metric.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 12%, var(--wsv-surface));
+  box-shadow: var(--wsv-tile-specular), var(--wsv-tile-shadow), inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 42%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-callout.pdg-b, .wsv-callout.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 14%, var(--wsv-surface-recessed));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 42%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-figure.pdg-b, .wsv-figure.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 11%, var(--wsv-surface-recessed));
+  box-shadow: var(--wsv-tile-specular), var(--wsv-tile-shadow), inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 40%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-kv.pdg-b, .wsv-kv.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 10%, transparent);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 32%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-deep-rail.pdg-b, .wsv-deep-rail.pdg-b.pdg-hot) {
+  border-left-color: color-mix(in srgb, var(--pdg-c) 78%, transparent);
+  background: color-mix(in srgb, var(--pdg-c) 8%, transparent);
+  border-radius: 0 8px 8px 0;
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-deep-rail.pdg-b, .wsv-deep-rail.pdg-b.pdg-hot) > .wsv-deep-trigger {
+  background: color-mix(in srgb, var(--pdg-c) 13%, var(--wsv-surface-recessed));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 38%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-deep-rail.pdg-b, .wsv-deep-rail.pdg-b.pdg-hot) .wsv-deep-body {
+  background: color-mix(in srgb, var(--pdg-c) 10%, var(--wsv-surface-recessed));
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-canvas-shell.pdg-b, .wsv-canvas-shell.pdg-b.pdg-hot) {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pdg-c) 55%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-canvas-shell.pdg-b, .wsv-canvas-shell.pdg-b.pdg-hot)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 6;
+  background: color-mix(in srgb, var(--pdg-c) 10%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pdg-c) 55%, transparent);
+  pointer-events: none;
+}
+.wsv-focused .wsv-canvas-shell.pdg-b::after {
+  display: none;
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-tabs.pdg-b, .wsv-tabs.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 13%, var(--wsv-surface-recessed));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pdg-c) 40%, transparent);
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-beat-section.pdg-b, .wsv-beat-section.pdg-b.pdg-hot, .pdg-diffview .wsv-step.pdg-b, .wsv-step.pdg-b.pdg-hot, .pdg-diffview .wsv-art-header.pdg-b, .wsv-art-header.pdg-b.pdg-hot, .pdg-diffview .wsv-beat-head.pdg-b, .wsv-beat-head.pdg-b.pdg-hot, .pdg-diffview .wsv-drawer-title.pdg-b, .wsv-drawer-title.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 9%, transparent);
+  border-radius: 8px;
+}
+/* Keep .wsv-scannable-list > li::before circular bullet intact; tint the row itself. */
+:is(.pdg-diffview .wsv-scannable-list > li.pdg-b, .wsv-scannable-list > li.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 10%, transparent);
+  border-radius: 4px;
+}
+.pdg-diffview .wsv-scannable-list > li.pdg-gone {
+  background: color-mix(in srgb, var(--pdg-del) 10%, transparent);
+  border-radius: 4px;
+}
+.pdg-diffview .wsv-view pre.pdg-gone {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pdg-del) 10%, var(--wsv-surface-recessed));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pdg-del) 34%, transparent);
+  font: 11.5px/1.5 var(--wb-mono);
+  color: var(--wb-muted-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* Maximized frame geometry is supplied by the host's size message. */
 :root[data-wb-max], :root[data-wb-max] body { height: 100%; }
 :root[data-wb-max] .doc-body,
