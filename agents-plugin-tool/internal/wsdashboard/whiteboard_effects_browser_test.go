@@ -316,7 +316,7 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 		view,
 		"Before prose.\n\n" + view + "\n\nAfter prose.",
 		`<ws:view><v:mermaid title="System architecture">flowchart TD; BODY-SECRET-->B</v:mermaid></ws:view>`,
-		`<ws:view><v:article title="` + strings.Repeat("雪", 2000) + `"><v:lead>` + strings.Repeat("Lead words ", 1000) + `</v:lead>BODY-SECRET</v:article></ws:view>`,
+		`<ws:view><v:article title="` + strings.Repeat("雪", 200) + `"><v:lead>` + strings.Repeat("Lead words ", 60) + `</v:lead>` + strings.Repeat("<p>BODY-SECRET</p>", 300) + `</v:article></ws:view>`,
 	}
 	var entries []wslive.RingEntry
 	for i, payload := range payloads {

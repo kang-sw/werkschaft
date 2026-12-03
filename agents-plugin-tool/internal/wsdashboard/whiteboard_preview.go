@@ -225,6 +225,12 @@ func replacePreviewViews(s string) string {
 						end = closeEnd
 					}
 				}
+				if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n\n") {
+					if !strings.HasSuffix(out.String(), "\n") {
+						out.WriteByte('\n')
+					}
+					out.WriteByte('\n')
+				}
 				out.WriteString(previewViewSummary(s[i:end]))
 				// Keep following prose outside the block in a separate paragraph.
 				out.WriteString("\n\n")
@@ -273,7 +279,7 @@ func previewViewSummary(source string) string {
 		leadLimit     = 240
 	)
 	var eyebrow, title, subtitle, diagram string
-	var lead strings.Builder
+	lead := summaryTextBuf{limit: leadLimit}
 	articleSeen, leadSeen, inLead := false, false, false
 	skip := ""
 	z := xhtml.NewTokenizer(strings.NewReader(source))
@@ -283,9 +289,8 @@ func previewViewSummary(source string) string {
 			break
 		}
 		if tt == xhtml.TextToken {
-			if inLead && skip == "" && lead.Len() < 4*leadLimit {
-				lead.WriteString(previewSummaryText(string(z.Text()), leadLimit))
-				lead.WriteByte(' ')
+			if inLead && skip == "" {
+				lead.add(string(z.Text()))
 			}
 			continue
 		}
@@ -304,12 +309,15 @@ func previewViewSummary(source string) string {
 			if tag == "v:lead" {
 				inLead = false
 			}
-			if inLead && lead.Len() < 4*leadLimit {
-				lead.WriteByte(' ')
+			if inLead && previewSummaryBlock(tag) {
+				lead.addSpace()
 			}
 			continue
 		}
 		if previewDroppedHTMLTags[tag] || previewRawOpaqueTags[tag] {
+			if inLead {
+				lead.addSpace()
+			}
 			if tt != xhtml.SelfClosingTagToken && !previewVoidTags[tag] {
 				skip = tag
 			}
@@ -334,6 +342,9 @@ func previewViewSummary(source string) string {
 				diagram = previewSummaryText(string(value), titleLimit)
 			}
 		}
+		if tag == "v:mermaid" && inLead {
+			lead.addSpace()
+		}
 		if tag == "v:mermaid" && tt != xhtml.SelfClosingTagToken {
 			skip = tag
 		}
@@ -341,54 +352,116 @@ func previewViewSummary(source string) string {
 		if tag == "v:lead" && !leadSeen {
 			leadSeen = true
 			inLead = tt != xhtml.SelfClosingTagToken
-		} else if inLead && lead.Len() < 4*leadLimit {
-			lead.WriteByte(' ')
+		} else if inLead && previewSummaryBlock(tag) {
+			lead.addSpace()
 		}
 	}
-	fields := []string{eyebrow, title, subtitle, previewSummaryText(lead.String(), leadLimit), diagram}
-	var out strings.Builder
-	out.WriteString(sentinelToken("html"))
-	for _, field := range fields {
-		if field == "" {
-			continue
-		}
-		out.WriteString("\n\n")
-		for _, r := range field {
+	leadText := lead.String()
+	badge := "html"
+	if diagram != "" && eyebrow == "" && title == "" && subtitle == "" && leadText == "" {
+		badge = "diagram"
+	}
+	esc := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
 			if r < 128 && wswhiteboard.IsASCIIPunct(byte(r)) {
-				out.WriteByte('\\')
+				b.WriteByte('\\')
 			}
-			out.WriteRune(r)
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	var out strings.Builder
+	out.WriteString(sentinelToken(badge))
+	header, bold := "", false
+	switch {
+	case eyebrow != "" && title != "":
+		out.WriteString(" " + esc(eyebrow) + " ·")
+		header, bold = title, true
+	case title != "":
+		header, bold = title, true
+	case eyebrow != "":
+		header, bold = eyebrow, true
+	case diagram != "":
+		header, bold, diagram = diagram, true, ""
+	case subtitle != "":
+		header, subtitle = subtitle, ""
+	case leadText != "":
+		header, leadText = leadText, ""
+	}
+	if header != "" {
+		out.WriteByte(' ')
+		if bold {
+			out.WriteString("**")
+		}
+		out.WriteString(esc(header))
+		if bold {
+			out.WriteString("**")
 		}
 	}
-	// Escaping can expand the source. Bound the replacement itself as well as
-	// the full prose-plus-view preview sliced by the caller.
-	return preSlicePanelPayload(out.String(), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+	for _, field := range []string{subtitle, leadText, diagram} {
+		if field != "" {
+			out.WriteString("\n\n" + esc(field))
+		}
+	}
+	bounded := preSlicePanelPayload(out.String(), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+	trailing := len(bounded) - len(strings.TrimRight(bounded, "\\"))
+	if trailing%2 != 0 {
+		bounded = bounded[:len(bounded)-1]
+	}
+	return bounded
 }
 
-func previewSummaryText(s string, limit int) string {
-	var out strings.Builder
-	space := false
-	n := 0
+func previewSummaryBlock(tag string) bool {
+	switch tag {
+	case "br", "hr", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6":
+		return true
+	}
+	return false
+}
+
+type summaryTextBuf struct {
+	out          strings.Builder
+	runes, limit int
+	space, full  bool
+}
+
+func (b *summaryTextBuf) addSpace() { b.space = b.out.Len() > 0 }
+
+func (b *summaryTextBuf) add(s string) {
 	for _, r := range s {
+		if b.full {
+			return
+		}
 		if r == '\uE000' || r == '\uE001' {
 			continue
 		}
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			space = out.Len() > 0
+			b.addSpace()
 			continue
 		}
-		if space {
-			out.WriteByte(' ')
-			n++
-			space = false
+		if b.space {
+			b.out.WriteByte(' ')
+			b.runes++
+			b.space = false
 		}
-		out.WriteRune(r)
-		n++
-		if n > limit {
-			return truncateRunes(out.String(), limit)
-		}
+		b.out.WriteRune(r)
+		b.runes++
+		b.full = b.runes > b.limit
 	}
-	return out.String()
+}
+
+func (b *summaryTextBuf) String() string {
+	if b.full {
+		return truncateRunes(b.out.String(), b.limit)
+	}
+	return b.out.String()
+}
+
+func previewSummaryText(s string, limit int) string {
+	b := summaryTextBuf{limit: limit}
+	b.add(s)
+	return b.String()
 }
 
 func trimLeadingBlankLines(s string) string {
@@ -459,7 +532,10 @@ func preSlicePanelPayload(s string, maxLines, maxRunes int) string {
 		rem := maxRunes - runes
 		if lineRunes > rem {
 			line = sliceRunes(line, rem)
-			lineRunes = rem
+			if lastOpen := strings.LastIndex(line, "\uE000"); lastOpen >= 0 && !strings.Contains(line[lastOpen:], "\uE001") {
+				line = strings.TrimRight(line[:lastOpen], " \t")
+			}
+			lineRunes = utf8.RuneCountInString(line)
 		}
 		out.WriteString(line)
 		runes += lineRunes

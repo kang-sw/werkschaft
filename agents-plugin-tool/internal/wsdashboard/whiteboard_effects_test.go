@@ -534,3 +534,60 @@ func TestWhiteboardPanelPreviewViewCodeExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestWhiteboardPanelPreviewViewFormatting(t *testing.T) {
+	for _, lang := range []string{"en", "ko"} {
+		out := string(whiteboardPanelPreview(`<ws:view><v:mermaid title="Architecture &amp; flow">secret</v:mermaid></ws:view>`, lang))
+		label := "Diagram"
+		if lang == "ko" {
+			label = "다이어그램"
+		}
+		if !strings.Contains(out, `">`+label+`</span> <strong>Architecture &amp; flow</strong>`) {
+			t.Fatal(out)
+		}
+	}
+	for _, title := range []string{"雪の題", "!title!", "[title]", `\title\`, "*title*", "&title&"} {
+		out := string(whiteboardPanelPreview(`<ws:view><v:article eyebrow="Context" title="`+html.EscapeString(title)+`" subtitle="Subtitle"><v:lead>Lead</v:lead></v:article></ws:view>`, "en"))
+		if !strings.Contains(out, `</span> Context · <strong>`+html.EscapeString(title)+`</strong></p>`+"\n<p>Subtitle</p>\n<p>Lead</p>") {
+			t.Fatal(out)
+		}
+	}
+	for _, tc := range []struct{ source, want string }{
+		{`This is <b>done</b>.`, "This is done."},
+		{`Safe<script>BODY-SECRET</script>lead`, "Safe lead"},
+		{`<p>One</p><p>Two</p>`, "One Two"},
+	} {
+		out := string(whiteboardPanelPreview(`<ws:view><v:lead>`+tc.source+`</v:lead></ws:view>`, "en"))
+		if !strings.Contains(out, `</span> `+tc.want+`</p>`) {
+			t.Fatal(out)
+		}
+	}
+	out := string(whiteboardPanelPreview("Before prose.\n<ws:view><v:article title=\"Next\"/></ws:view>", "en"))
+	if !strings.Contains(out, "<p>Before prose.</p>\n<p><span") {
+		t.Fatal(out)
+	}
+	for n := panelPreviewMaxRunes - 16; n <= panelPreviewMaxRunes; n++ {
+		out := string(whiteboardPanelPreview(strings.Repeat("x", n)+"\n\n<ws:view><v:article title=\"Late\"/></ws:view>", "en"))
+		for _, bad := range []string{"\uE000", "\uE001", "WSB:"} {
+			if strings.Contains(out, bad) {
+				t.Fatalf("n=%d: %s", n, out)
+			}
+		}
+	}
+	field := strings.Repeat(`!&\*[]`, 100)
+	source := `<ws:view><v:article title="` + html.EscapeString(field) + `"><v:lead>` + html.EscapeString(field) + `</v:lead></v:article></ws:view>`
+	summary := previewViewSummary(source)
+	if (len(summary)-len(strings.TrimRight(summary, `\`)))%2 != 0 || utf8.RuneCountInString(summary) > panelPreviewMaxRunes {
+		t.Fatal(summary)
+	}
+	out = string(whiteboardPanelPreview(source, "en"))
+	if strings.Contains(out, "**") || strings.Contains(out, "BODY-SECRET") {
+		t.Fatal(out)
+	}
+	want := "Inline HTML content " + truncateRunes(field, 120) + " " + truncateRunes(field, 240)
+	// Escaped source consumes the shared budget, so compare its exact visible prefix.
+	got := strings.Join(strings.Fields(previewVisibleText(t, out)), " ")
+	if !strings.HasPrefix(want, got) || utf8.RuneCountInString(got) > panelPreviewMaxRunes {
+		t.Fatalf("display %q; expected prefix of %q", got, want)
+	}
+}
