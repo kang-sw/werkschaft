@@ -494,16 +494,6 @@
         }
       }
     },
-    "261203-chore-ws-view-authoring-guidance-and-em-code-reset": {
-      "registered_at": "2026-12-03T05:52:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T06:13:24Z"
-      }
-    },
     "261203-epic-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T05:41:54Z"
     },
@@ -554,7 +544,14 @@
       "registered_at": "2026-12-02T22:52:12Z"
     },
     "261203-feat-ws-usage-popover-unified-size": {
-      "registered_at": "2026-12-03T03:04:25Z"
+      "registered_at": "2026-12-03T03:04:25Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T06:38:18Z"
+      }
     },
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z"
