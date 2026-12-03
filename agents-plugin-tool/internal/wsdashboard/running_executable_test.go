@@ -344,14 +344,50 @@ func TestStageExecutableSinglePassAndRepairsTamper(t *testing.T) {
 	if err := os.WriteFile(src, []byte("source build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	beforeCreate := wsstate.FileIOCounters()["file_io_create_temp"]
 	before := executableReadOpens()
 	target, err := StageExecutable(src, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One source stream plus the attempted verification of the absent target.
+	if got := wsstate.FileIOCounters()["file_io_create_temp"] - beforeCreate; got != 1 {
+		t.Fatalf("first staging created %d temp files, want 1", got)
+	}
+	// Source hash, absent-target verification open, and single-pass verified copy.
+	if got := executableReadOpens() - before; got != 3 {
+		t.Fatalf("first staging opens = %d, want 3", got)
+	}
+	// Repeat staging when target already exists avoids creating a temp copy.
+	beforeCreate = wsstate.FileIOCounters()["file_io_create_temp"]
+	before = executableReadOpens()
+	reused, err := StageExecutable(src, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused != target {
+		t.Fatalf("repeat staging path = %q, want %q", reused, target)
+	}
+	if got := wsstate.FileIOCounters()["file_io_create_temp"] - beforeCreate; got != 0 {
+		t.Fatalf("repeat staging created %d temp files, want 0", got)
+	}
 	if got := executableReadOpens() - before; got != 2 {
-		t.Fatalf("first staging opens = %d, want 2", got)
+		t.Fatalf("repeat staging opens = %d, want 2", got)
+	}
+	// Staging an already-staged executable reuses SameFile with a single read and zero temp files.
+	beforeCreate = wsstate.FileIOCounters()["file_io_create_temp"]
+	before = executableReadOpens()
+	selfReused, err := StageExecutable(target, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selfReused != target {
+		t.Fatalf("self staging path = %q, want %q", selfReused, target)
+	}
+	if got := wsstate.FileIOCounters()["file_io_create_temp"] - beforeCreate; got != 0 {
+		t.Fatalf("self staging created %d temp files, want 0", got)
+	}
+	if got := executableReadOpens() - before; got != 1 {
+		t.Fatalf("self staging opens = %d, want 1", got)
 	}
 	if err := os.WriteFile(target, []byte("tampered"), 0o755); err != nil {
 		t.Fatal(err)
@@ -361,8 +397,8 @@ func TestStageExecutableSinglePassAndRepairsTamper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := executableReadOpens() - before; got != 2 {
-		t.Fatalf("repair opens = %d, want 2", got)
+	if got := executableReadOpens() - before; got != 3 {
+		t.Fatalf("repair opens = %d, want 3", got)
 	}
 	if again != target || ExecutableContentHash(again) != ExecutableContentHash(src) {
 		t.Fatal("tampered target not repaired")

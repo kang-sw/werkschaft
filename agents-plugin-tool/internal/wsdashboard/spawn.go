@@ -154,18 +154,27 @@ func stageExecutable(exe, binDir string) (string, string, error) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return "", "", err
 	}
-	// The content-addressed name is known only after reading the source.
-	// Hash while copying so first staging reads the source just once.
-	name, sum, err := copyExecutableTemp(exe, binDir)
+	preInfo, preErr := wsstate.Lstat(exe)
+	sum, err := fileSHA256(exe)
 	if err != nil {
 		return "", "", err
 	}
-	defer os.Remove(name)
+	postInfo, postErr := wsstate.Lstat(exe)
 	target := filepath.Join(binDir, stagedExecutableName(exe, sum))
+	if preErr == nil && postErr == nil &&
+		preInfo.Mode().IsRegular() && postInfo.Mode().IsRegular() &&
+		os.SameFile(preInfo, postInfo) &&
+		preInfo.Size() == postInfo.Size() && preInfo.ModTime().Equal(postInfo.ModTime()) {
+		if targetInfo, err := wsstate.Lstat(target); err == nil && targetInfo.Mode().IsRegular() &&
+			os.SameFile(postInfo, targetInfo) &&
+			postInfo.Size() == targetInfo.Size() && postInfo.ModTime().Equal(targetInfo.ModTime()) {
+			return target, sum, nil
+		}
+	}
 	if existing, err := fileSHA256(target); err == nil && existing == sum {
 		return target, sum, nil
 	}
-	if err := publishExecutableTemp(name, target, sum); err != nil {
+	if err := copyExecutableVerified(exe, target, sum); err != nil {
 		return "", "", err
 	}
 	return target, sum, nil
