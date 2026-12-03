@@ -1,3 +1,4 @@
+import { createStudioHostActions } from "./host-actions.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
@@ -558,8 +559,17 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
   };
 
+  const hostAction = createStudioHostActions(S, {
+    previewStd, drawer: setDrawerMode, seek,
+    cue(step, slot) { selectedStep = step; selectedSlot = slot; pose(); inspector(); },
+    calibration: target => calibrationStrip.selectTarget(target),
+    simulator: (event, label) => simulator.focusEvent(event, label),
+    export: () => modals.openExportModal(), flash: key => deck.flashItem(key),
+  });
+
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
+    if (hostAction(event.data, ack => frame?.contentWindow?.postMessage(ack, location.origin))) return;
     const data = event.data as Record<string, unknown> | null; if (!data) return;
     if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {
       const reply = (ok: boolean, error?: string) => {

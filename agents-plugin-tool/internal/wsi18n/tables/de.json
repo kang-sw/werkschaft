@@ -658,6 +658,7 @@
   "js.companion.resize": "Begleitergröße ändern",
   "js.companion.resize_bay": "Hintergrundhöhe ändern",
   "js.companion.return_home": "Zur Startposition",
+  "js.companion.rig_studio.author.action_invalid": "Studio: Aktion oder Ziel nicht verfügbar",
   "js.companion.rig_studio.author.agent": "Studio-Agent",
   "js.companion.rig_studio.author.chat_collapse": "Chat einklappen",
   "js.companion.rig_studio.author.chat_expand": "Studio-Chat erweitern",

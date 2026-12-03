@@ -658,6 +658,7 @@
   "js.companion.resize": "Cambiar tamaño del compañero",
   "js.companion.resize_bay": "Cambiar altura del fondo",
   "js.companion.return_home": "Volver a casa",
+  "js.companion.rig_studio.author.action_invalid": "Studio: acción o destino no disponible",
   "js.companion.rig_studio.author.agent": "Agente de Studio",
   "js.companion.rig_studio.author.chat_collapse": "Contraer chat",
   "js.companion.rig_studio.author.chat_expand": "Ampliar el chat de Studio",

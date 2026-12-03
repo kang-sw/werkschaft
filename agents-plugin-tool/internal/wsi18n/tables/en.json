@@ -658,6 +658,7 @@
   "js.companion.resize": "Resize companion",
   "js.companion.resize_bay": "Resize background",
   "js.companion.return_home": "Return home",
+  "js.companion.rig_studio.author.action_invalid": "Studio: unavailable action or invalid target",
   "js.companion.rig_studio.author.agent": "Studio Agent",
   "js.companion.rig_studio.author.chat_collapse": "Collapse chat",
   "js.companion.rig_studio.author.chat_expand": "Expand Studio chat",

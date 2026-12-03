@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -212,5 +213,26 @@ func TestCompanionStudioWriteAndTurnHooksCoalesceDrain(t *testing.T) {
 	}
 	if _, err := rt.StudioSession("pack", t.TempDir()); err == nil {
 		t.Fatal("closed runtime launched")
+	}
+}
+
+func TestCompanionStudioPromptNavigation(t *testing.T) {
+	if regexp.MustCompile(`\b26[0-9]{4}-[a-z]|\b[0-9a-f]{7,40}\b`).MatchString(companionStudioPrompt) {
+		t.Fatal("repository ticket or commit leaked into prompt")
+	}
+	for _, action := range []string{"clip.focus", "bone.select", "tab.open", "sm.focus", "export.open"} {
+		if !strings.Contains(companionStudioPrompt, `<ws:act name="studio.`+action+`">`) {
+			t.Errorf("missing directive %s", action)
+		}
+	}
+	for _, id := range []string{"lead_thinking", "lead_tool", "lead_replying", "lead_idle", "approval", "error", "turn_done", "subagent_spawn", "subagent_return", "unread_mail", "other_done", "scroll", "hover", "window_mode", "morning", "afternoon", "evening", "night"} {
+		if !strings.Contains(companionStudioPrompt, id) {
+			t.Errorf("missing canonical preset %s", id)
+		}
+	}
+	for _, leak := range []string{"ai-docs/", "agents-plugin-tool/", "agents-plugin-wsflow/", "261203-", "ask.open", "session.replying"} {
+		if strings.Contains(companionStudioPrompt, leak) {
+			t.Errorf("shipped prompt leak: %s", leak)
+		}
 	}
 }

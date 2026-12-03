@@ -658,6 +658,7 @@
   "js.companion.resize": "Изменить размер компаньона",
   "js.companion.resize_bay": "Изменить высоту фона",
   "js.companion.return_home": "Вернуться домой",
+  "js.companion.rig_studio.author.action_invalid": "Studio: действие или цель недоступны",
   "js.companion.rig_studio.author.agent": "Агент студии",
   "js.companion.rig_studio.author.chat_collapse": "Свернуть чат",
   "js.companion.rig_studio.author.chat_expand": "Развернуть чат студии",

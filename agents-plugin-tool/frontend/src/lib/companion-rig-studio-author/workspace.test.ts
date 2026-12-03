@@ -423,3 +423,39 @@ test("Phase 2A drawer modes, initial tab routing, Mode D pin, and Phase 3A hooks
   await f.workspace.focusClip?.("hips");
   assert.equal(f.state.selectedKey, "hips");
 });
+
+
+test("embedded host actions acknowledge immediately and reject untrusted messages silently", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!;
+  const send = (action: string, origin = "http://studio.test", source: unknown = frame.contentWindow) => f.messages.get("message")!({ origin, source, data: { wsHostAction: "invoke", requestId: "host-r", action } });
+  let selections = 0, toasts = 0;
+  f.S.selectClip = async () => { selections++; }; f.S.showToast = () => { toasts++; };
+  for (const action of ["studio.clip.focus", "studio.bone.select", "studio.tab.open", "studio.sm.focus", "studio.export.open", "studio.unknown"]) {
+    frame.messages.length = 0; send(action);
+    assert.deepEqual(frame.messages, [{ wsHostAction: "ack", requestId: "host-r", handled: true }]);
+  }
+  frame.messages.length = 0; send("other.ping");
+  assert.deepEqual(frame.messages, [{ wsHostAction: "ack", requestId: "host-r", handled: false }]);
+  frame.messages.length = 0; toasts = 0;
+  send("studio.unknown", "https://wrong.test"); send("studio.unknown", "http://studio.test", {});
+  send("studio.clip.focus", "https://wrong.test");
+  assert.deepEqual(frame.messages, []); assert.equal(toasts, 0); assert.equal(selections, 0);
+  await tick();
+});
+
+
+test("host clip navigation seeks and export opens only the checklist request", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!;
+  const requests: string[] = [];
+  Object.assign(globalThis, { fetch: async (url: string) => { requests.push(url); return { ok: true, json: async () => ({}) }; } });
+  const invoke = (action: string, params: unknown = {}) => f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow,
+    data: { wsHostAction: "invoke", requestId: "nav", action, params } });
+  invoke("studio.clip.focus", { clip: "hips", frame: "30" });
+  assert.deepEqual(frame.messages.at(-1), { wsHostAction: "ack", requestId: "nav", handled: true });
+  await tick(); assert.equal(f.state.playTime, 1); assert.equal(f.state.drawerMode, "timeline-v2");
+  invoke("studio.clip.focus", { clip: "hips", cue: "keep" }); await tick(); assert.equal(f.state.playTime, 0);
+  invoke("studio.tab.open", { tab: "simulator", event: "approval" }); assert.equal(f.state.drawerMode, "sm");
+  invoke("studio.export.open"); await tick();
+  assert.equal(f.nodes.get("exportModal")!.hidden, false);
+  assert.deepEqual(requests, ["/api/companion/packs/one/export-check"]);
+});
