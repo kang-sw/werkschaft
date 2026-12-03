@@ -174,6 +174,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		listener:        listener,
 		log:             logw,
 		agents:            opts.Agents,
+		alarmDisarmer:     opts.AlarmDisarmer,
 		credentials:       credentials,
 		accountSlots:      opts.AccountSlots,
 		slotAuthPreflight: opts.SlotAuthPreflight,
@@ -241,6 +242,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		},
 	}
+	d.initUserAlerts()
 	d.piLogin.daemon = d
 	if d.accountSlots != nil {
 		if err := d.accountSlots.Load(); err != nil {

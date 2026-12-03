@@ -621,6 +621,34 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			}
 		}
+		var alertWake <-chan struct{}
+		var alertSeq uint64
+		alertSink := d.LocalAlertSink()
+		if src.key.kind == regionRail || !framedRequest(r) {
+			var pending []UserAlert
+			var unsubscribe func()
+			alertSeq, pending, alertWake, unsubscribe = alertSink.subscribe()
+			defer unsubscribe()
+			for _, alert := range pending {
+				payload, _ := json.Marshal(alert)
+				if sink.event(userAlertEvent, payload) != nil {
+					return
+				}
+			}
+			if len(pending) > 0 && sink.flush() != nil {
+				return
+			}
+		}
+		sendAlerts := func() bool {
+			seq, events, wake := alertSink.since(alertSeq)
+			alertSeq, alertWake = seq, wake
+			for _, event := range events {
+				if sink.event(event.event, event.payload) != nil {
+					return false
+				}
+			}
+			return len(events) == 0 || sink.flush() == nil
+		}
 		var consentWake <-chan struct{}
 		consent, hasCredentials := d.credentials.(interface {
 			OpenAIConsentPrompt() (uint64, <-chan struct{})
@@ -923,6 +951,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-memoWake:
 				if !sendMemos() {
+					return
+				}
+				continue
+			case <-alertWake:
+				if !sendAlerts() {
 					return
 				}
 				continue

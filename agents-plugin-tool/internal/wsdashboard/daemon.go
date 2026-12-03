@@ -106,6 +106,9 @@ type DaemonOptions struct {
 	// Agents is the agent runner the daemon hosts; nil serves no agent
 	// routes.
 	Agents AgentHost
+	// AlarmDisarmer removes a one-shot alarm after an alert channel accepts it.
+	// Nil leaves alarms untouched.
+	AlarmDisarmer AlarmDisarmer
 	// LeadNudges starts after runner recovery and stops before the daemon
 	// releases its cache-root lock. It runs without pages or an index.
 	LeadNudges interface {
@@ -377,7 +380,11 @@ type Daemon struct {
 	// convReveals broadcasts conv.reveal highlight/jump events to rail streams.
 	convReveals convRevealHub
 	// memosHub broadcasts global memo mutations as "memos" events to streams.
-	memosHub memoEventHub
+	memosHub       memoEventHub
+	userAlertsOnce sync.Once
+	userAlerts     *UserAlertRouter
+	localAlertSink *LocalDashboardSink
+	alarmDisarmer  AlarmDisarmer
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store
