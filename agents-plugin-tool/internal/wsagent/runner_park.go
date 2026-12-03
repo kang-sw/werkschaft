@@ -103,7 +103,7 @@ func (r *Runner) loadParked(rec Record) {
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}
-	r.closedRows[rec.ReplyID] = st
+	r.storeClosedLocked(rec, st)
 	r.mu.Unlock()
 	r.watchParked(rec, gen)
 }
@@ -115,7 +115,7 @@ var parkedOwnerSentinel = new(struct{})
 // registerParkedLocked puts rec in the closed set as a parked child and
 // returns its updated incarnation generation.
 func (r *Runner) registerParkedLocked(rec Record) uint64 {
-	r.closed[rec.ReplyID] = rec
+	r.storeClosedLocked(rec, r.parkedState(rec))
 	if r.parked == nil {
 		r.parked = map[string]bool{}
 	}
@@ -430,7 +430,7 @@ func (c *conv) maybePark() bool {
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}
-	r.closedRows[rec.ReplyID] = st
+	r.storeClosedLocked(rec, st)
 	c.mu.Unlock()
 	r.mu.Unlock()
 	r.watchParked(rec, gen)
@@ -463,6 +463,7 @@ func (r *Runner) hasOpenChildLocked(id string) bool {
 // those past agent.child_waiting_days are deleted as an awake child's own
 // heartbeat deletes it, and their descendants with them. It reads memory.
 func (r *Runner) sweepParkedExpiry() {
+	r.pruneClosedCache()
 	if !r.startupReady() {
 		return
 	}

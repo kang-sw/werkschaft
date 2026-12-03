@@ -481,17 +481,22 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 // so without this an empty session would offer none until then.
 func (r *Runner) lastCommands(rec Record) []wslive.SlashCommand {
 	r.mu.Lock()
-	recs := make([]Record, 0, len(r.convs)+len(r.closed))
+	recs := make([]Record, 0, len(r.convs)+len(r.closedIndex))
+	commands := map[string][]wslive.SlashCommand{}
 	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
 		convs = append(convs, c)
 	}
-	for _, prev := range r.closed {
+	for _, summary := range r.closedIndex {
+		prev := summary.record()
 		recs = append(recs, prev)
+		commands[prev.ReplyID] = slices.Clone(summary.commands)
 	}
 	r.mu.Unlock()
 	for _, c := range convs {
-		recs = append(recs, c.record())
+		prev := c.record()
+		recs = append(recs, prev)
+		commands[prev.ReplyID] = c.cachedCommands()
 	}
 	recs = slices.DeleteFunc(recs, func(prev Record) bool {
 		return !prev.Lead || prev.ReplyID == rec.ReplyID || prev.Root != rec.Root || prev.Profile != rec.Profile || prev.Backend != rec.Backend
@@ -503,9 +508,8 @@ func (r *Runner) lastCommands(rec Record) []wslive.SlashCommand {
 		return recs[i].ReplyID > recs[j].ReplyID
 	})
 	for _, prev := range recs {
-		snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(wsdashboard.SessionDir(r.opts.Dir, prev.ReplyID)))
-		if err == nil && len(snap.Commands) > 0 {
-			return snap.Commands
+		if list := commands[prev.ReplyID]; len(list) > 0 {
+			return list
 		}
 	}
 	return nil

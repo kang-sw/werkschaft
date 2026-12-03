@@ -36,7 +36,7 @@ func (r *Runner) holdParentAdmission(parent *ParentRef) func() {
 // detached-lead ceiling; new explicit generic workers require current parent
 // state. A conversation parent always needs its record and current level.
 func (r *Runner) agentCeiling(parent ParentRef, detachedLeadFallback bool) (PermissionLevel, error) {
-	rec, ok := r.recordOf(parent.ReplyID)
+	rec, ok := r.memoryRecordOf(parent.ReplyID)
 	dir := wsdashboard.SessionDir(r.opts.Dir, parent.ReplyID)
 	if parent.Kind == ParentLead {
 		if !ok || !rec.Lead {
@@ -98,7 +98,7 @@ func (r *Runner) legacyDetachedWorkerLevel(parent *ParentRef, level PermissionLe
 	if level.rank() != 0 || source != "legacy-derived" || parent == nil || parent.Kind != ParentLead {
 		return level
 	}
-	if _, ok := r.recordOf(parent.ReplyID); !ok {
+	if _, ok := r.memoryRecordOf(parent.ReplyID); !ok {
 		return PermissionWorkdirWrite
 	}
 	return level
@@ -260,7 +260,7 @@ func (r *Runner) reserveParentSlot(parent ParentRef, checkWidth bool) (claimLock
 			continue
 		}
 		if parent.Kind == ParentConversation && r.convs[parent.ReplyID] == nil && !r.parked[parent.ReplyID] {
-			_, closed := r.closed[parent.ReplyID]
+			_, closed := r.closedIndex[parent.ReplyID]
 			if waited || closed {
 				r.mu.Unlock()
 				return nil, nil, errClosed

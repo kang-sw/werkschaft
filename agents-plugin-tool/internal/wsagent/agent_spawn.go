@@ -323,7 +323,7 @@ func readBounded(path string, limit int64) ([]byte, error) {
 // else an ownership error.
 func (r *Runner) ownAgent(tool string, caller AgentCaller, address string) (string, error) {
 	id := agentID(address)
-	if rec, ok := r.recordOf(id); ok && rec.Parent != nil && *rec.Parent == caller.Parent {
+	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && *rec.Parent == caller.Parent {
 		return id, nil
 	}
 	return "", &requestError{status: http.StatusNotFound, msg: fmt.Sprintf("%s: %s is not an agent this session spawned (agent.list lists them)", tool, address)}
@@ -547,7 +547,7 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 	states := r.Children(caller.Parent)
 	out := make([]AgentChild, 0, len(states))
 	for _, st := range states {
-		rec, _ := r.recordOf(st.ID)
+		rec, _ := r.memoryRecordOf(st.ID)
 		activity := &AgentChildActivity{
 			LastActiveAt:   rec.LastActiveAt,
 			AwaitingReport: st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen || len(rec.PendingReports) > 0,
@@ -577,6 +577,11 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			activity.AwaitingReport = activity.AwaitingReport || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
 			// A settled interruption may leave its reason in State.Error.
 			activity.SettledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
+		}
+		if summary, closed := r.closedActivity(st.ID); closed {
+			child.LastReport = summary.lastReport
+			activity.AwaitingReport = summary.awaitingReport
+			activity.SettledInterruptError = summary.settledInterruptError
 		}
 		out = append(out, child)
 	}

@@ -35,7 +35,7 @@ func (r *Runner) CompanionHandoffCheckpoint(id, residual string) (string, error)
 // to seed into the replacement session's ring (companionCarryHistory), both
 // from one read of id's ring (served from RAM while id is still hosted).
 func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.RingRecord, error) {
-	rec, ok := r.recordOf(id)
+	rec, ok := r.memoryRecordOf(id)
 	if !ok || rec.CompanionRole == "" {
 		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
@@ -96,7 +96,7 @@ func (r *Runner) SeedCompanionRing(id string, carry []wslive.RingRecord) (int, e
 	if len(carry) == 0 {
 		return 0, nil
 	}
-	rec, ok := r.recordOf(id)
+	rec, ok := r.memoryRecordOf(id)
 	if !ok || rec.CompanionRole == "" {
 		return 0, fmt.Errorf("%s is not a companion conversation", id)
 	}
@@ -121,7 +121,7 @@ func (r *Runner) CompanionSessions(role string) []Record {
 	}
 	var out []Record
 	for id := range r.parked {
-		if rec, ok := r.closed[id]; ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() {
+		if rec, ok := r.closedRecordLocked(id); ok && r.convs[id] == nil && rec.CompanionRole == role && !rec.handedOff() {
 			out = append(out, rec)
 		}
 	}

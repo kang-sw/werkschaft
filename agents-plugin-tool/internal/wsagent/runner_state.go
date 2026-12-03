@@ -182,17 +182,27 @@ func (r *Runner) memoryClosedState(rec Record) State {
 		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
 		return st
 	}
+	if summary, ok := r.closedIndex[rec.ReplyID]; ok {
+		return cloneClosedState(summary.state)
+	}
 	return r.closedRecordState(rec)
 }
 
 // closedState reads the presentation of a record no loop serves.
 func (r *Runner) closedState(rec Record) State {
+	st, _ := r.closedStateWithCommands(rec)
+	return st
+}
+
+func (r *Runner) closedStateWithCommands(rec Record) (State, []wslive.SlashCommand) {
+	var commands []wslive.SlashCommand
 	st := r.closedRecordState(rec)
 	if r.opts.closedSnapshotRead != nil {
 		r.opts.closedSnapshotRead(rec.ReplyID)
 	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir)); err == nil {
+		commands = slices.Clone(snap.Commands)
 		if records, err := wslive.ReadObserved(dir); err == nil {
 			wslive.OverlayObserved(&snap, records)
 			for _, rec := range records {
@@ -217,7 +227,7 @@ func (r *Runner) closedState(rec Record) State {
 	if st.Status == StatusHandedOff {
 		st.ResumeCommand = r.resumeCommand(rec, dir)
 	}
-	return r.permissionState(st, rec, dir)
+	return r.permissionState(st, rec, dir), commands
 }
 
 func (r *Runner) closedRecordState(rec Record) State {

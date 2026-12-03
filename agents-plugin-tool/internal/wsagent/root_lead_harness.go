@@ -11,7 +11,7 @@ func (r *Runner) RootLeadHarness(caller AgentCaller) string {
 		if h := r.rootRecordHarness(*caller.holder); h != "" {
 			return h
 		}
-	} else if rec, ok := r.recordOf(caller.Parent.ReplyID); ok {
+	} else if rec, ok := r.memoryRecordOf(caller.Parent.ReplyID); ok {
 		if h := r.rootRecordHarness(rec); h != "" {
 			return h
 		}
@@ -37,7 +37,7 @@ func (r *Runner) rootRecordHarness(rec Record) string {
 			return ""
 		}
 		seen[parent.ReplyID] = true
-		if next, ok := r.recordOf(parent.ReplyID); ok {
+		if next, ok := r.memoryRecordOf(parent.ReplyID); ok {
 			rec = next
 			continue
 		}

@@ -64,7 +64,7 @@ func (r *Runner) findHireLead(requestID string) (*Record, error) {
 		if replyID == "" {
 			return nil, nil
 		}
-		rec, ok := r.recordOf(replyID)
+		rec, ok := r.memoryRecordOf(replyID)
 		if !ok {
 			return nil, nil
 		}
