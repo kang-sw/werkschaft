@@ -197,16 +197,38 @@ function checkStrip(label, g) {
           await shot(page, 'titlebar-unified-' + theme + '-' + width);
         }
         const headerlessControls = await page.evaluate(() => {
-          const top = document.querySelector('.dwrap > .top'), own = top.classList.contains('sh-own');
-          top.classList.add('sh-own');
+          const root = document.documentElement;
+          const top = document.querySelector('.dwrap > .top'), strip = top.querySelector(':scope > .desktop-drag-strip');
+          const own = top.classList.contains('sh-own'), titlebar = root.getAttribute('data-desktop-titlebar');
+          const stripState = () => {
+            const style = getComputedStyle(strip), rect = strip.getBoundingClientRect();
+            let empty = false;
+            for (let x = rect.left; x < rect.right; x += 4) {
+              if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
+            }
+            return {display: style.display, width: rect.width, height: rect.height, empty,
+              pointer: style.pointerEvents, appRegion: style.getPropertyValue('-webkit-app-region')};
+          };
           const shown = ['desktop-home', 'desktop-menu'].map(id => {
             const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
             return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
           });
+          top.classList.add('sh-own');
+          root.removeAttribute('data-desktop-titlebar');
+          const outside = stripState();
+          root.setAttribute('data-desktop-titlebar', titlebar);
+          const inside = stripState();
           top.classList.toggle('sh-own', own);
-          return shown;
+          if (titlebar === null) root.removeAttribute('data-desktop-titlebar');
+          return {shown, outside, inside};
         });
-        assert.deepEqual(headerlessControls, [true, true], 'headerless Home keeps unified app controls visible');
+        assert.deepEqual(headerlessControls.shown, [true, true], 'headerless Home keeps unified app controls visible');
+        assert.equal(headerlessControls.outside.display, 'none', 'headerless strip stays hidden outside desktop titlebar');
+        assert.notEqual(headerlessControls.inside.display, 'none', 'headerless strip is visible inside desktop titlebar');
+        assert.ok(headerlessControls.inside.width > 0 && headerlessControls.inside.height > 0, 'headerless strip has non-zero geometry');
+        assert.equal(headerlessControls.inside.empty, true, 'headerless strip receives empty titlebar hit-testing');
+        assert.equal(headerlessControls.inside.appRegion, 'drag', 'headerless strip carries native drag region');
+        assert.equal(headerlessControls.inside.pointer, 'auto', 'headerless strip accepts pointer hit-testing');
 
         // Phase 2: Linux frameless custom 46px caption controls geometry, commands, maximized toggle, and stacking.
         await page.setViewportSize({ width: 1280, height: 900 });

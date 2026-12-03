@@ -74,8 +74,14 @@ const captionCSS = [
   fs.readFileSync(path.join(__dirname, '../../../desktop/ui/titlebar.css'), 'utf8'),
 ];
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+const shellRules = [...shellCSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
 function rule(selector) {
   const found = rules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*(?=:root)/).includes(selector));
+  assert.ok(found, selector);
+  return found[2];
+}
+function shellRule(selector) {
+  const found = shellRules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*/).includes(selector));
   assert.ok(found, selector);
   return found[2];
 }
@@ -122,6 +128,20 @@ test('empty titlebar space drags while search and iframe handles retain client h
   assert.match(shellCSS, /\.top-center > \* \{ pointer-events: auto/);
   const bridge = fs.readFileSync(path.join(assets, 'dashboard-shell-bridge.js'), 'utf8');
   assert.ok(bridge.includes('if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }'));
+});
+
+test('headerless shell-owned titlebar keeps the drag strip scoped to desktop chrome', () => {
+  const ownHide = shellRule(':root[data-shell] .dwrap > .top.sh-own > :not(.back):not(.tcen):not(.top-left):not(.top-center):not(.top-right):not(.desktop-drag-strip)');
+  assert.match(ownHide, /display: none/);
+  assert.match(rule('.desktop-drag-strip'), /display: none/);
+  const desktopStrip = rule(desktop + ' .dwrap > .top > .desktop-drag-strip');
+  assert.match(desktopStrip, /display: block/);
+  assert.match(desktopStrip, /pointer-events: auto/);
+  assert.match(desktopStrip, /-webkit-app-region: drag/);
+  assert.match(desktopStrip, /position: absolute/);
+  assert.match(desktopStrip, /left: 0/);
+  assert.match(desktopStrip, /top: 0/);
+  assert.match(desktopStrip, /bottom: 0/);
 });
 test('mirrored header keeps delegated copy and rename behavior after replacement', () => {
   const actions = fs.readFileSync(path.join(assets, 'dashboard-actions.js'), 'utf8');
