@@ -5616,6 +5616,8 @@
   "rail.kids.approval.other": "이 세션 아래 승인 대기 중인 세션 {0}개",
   "rail.kids.busy.one": "이 세션 아래 작업 중인 세션 {0}개",
   "rail.kids.busy.other": "이 세션 아래 작업 중인 세션 {0}개",
+  "rail.kids.idle": "쉬는 직계 하위 세션 {0}개",
+  "rail.kids.total": "하위 세션 및 서브에이전트 총 {0}개",
   "rail.kids.one": "이 세션 아래 세션 {0}개: 펼치기 또는 접기",
   "rail.kids.other": "이 세션 아래 세션 {0}개: 펼치기 또는 접기",
   "rail.lastactive": "마지막 활성",

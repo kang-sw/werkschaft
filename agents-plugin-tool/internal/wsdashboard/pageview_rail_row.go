@@ -121,8 +121,9 @@ type RailRow struct {
 	// an ended child, which can never become a child. KidApprovals and
 	// KidWorking roll the children's approval waits and work up onto the
 	// parent, shown while the page collapses it. KidBusy counts the
-	// descendants at work (railKidBusy), shown beside the toggle whatever
-	// the collapse state.
+	// descendants at work (railKidBusy). KidRunning and KidIdle partition
+	// direct attached sessions. KidSubagents totals descendant sessions and
+	// their running snapshot agents; these tokens stay visible when collapsed.
 	Group        string
 	Children     []RailRow
 	Child        bool
@@ -132,6 +133,9 @@ type RailRow struct {
 	KidApprovals int
 	KidWorking   bool
 	KidBusy      int
+	KidRunning   int
+	KidIdle      int
+	KidSubagents int
 	// Revive is how the dashboard brings an ended session back, on a daemon
 	// that hosts lead sessions: ReviveReopen for a closed hosted session,
 	// ReviveTakeover for a session a terminal harness ran, empty when it

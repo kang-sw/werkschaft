@@ -1310,6 +1310,7 @@ func (s layoutScope) orderTree(groups []railGroupRows) {
 				p.Children = append(p.Children, k)
 			}
 			p.KidBusy = railKidBusy(p.Children)
+			p.KidRunning, p.KidIdle, p.KidSubagents = railKidTokens(p.Children)
 			railSetBusy(p)
 		}
 	}
@@ -1386,4 +1387,20 @@ func (s layoutScope) orderRows(live, ended []RailRow) {
 		ended[i].Starred = s.starOn(ended[i].ReplyID)
 	}
 	sort.SliceStable(ended, func(i, j int) bool { return ended[i].Starred && !ended[j].Starred })
+}
+
+// railKidTokens uses only the attached in-memory rows. Running and idle
+// partition direct children; subagents includes each descendant session and
+// the running snapshot subagents owned by those sessions.
+func railKidTokens(rows []RailRow) (running, idle, subagents int) {
+	for _, r := range rows {
+		if r.Working || r.runningAgents > 0 || r.Subagents > 0 {
+			running++
+		} else {
+			idle++
+		}
+		_, _, nested := railKidTokens(r.Children)
+		subagents += 1 + max(r.runningAgents, r.Subagents) + nested
+	}
+	return
 }
