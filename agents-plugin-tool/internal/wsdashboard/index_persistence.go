@@ -212,12 +212,17 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 		changed = true
 	}
 	x.mu.Unlock()
-	revalidate := registrationListedRevalidate
-	if reg.EndedAt != "" {
-		revalidate = registrationListedEndedRevalidate
-	}
-	if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= revalidate {
-		revalidated = true
+	ownedLive := x.opts.OwnedLive != nil && reg.EndedAt == "" && x.opts.OwnedLive(reg.ReplyID)
+	if !ownedLive {
+		revalidate := registrationListedRevalidate
+		if reg.EndedAt != "" {
+			revalidate = registrationListedEndedRevalidate
+		}
+		if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= revalidate {
+			revalidated = true
+		}
+	} else if revalidated && (x.opts.SessionIndex == nil || observed.Identity == "" || observed == stamp) {
+		changed, revalidated = false, false
 	}
 	if !changed && !revalidated && (x.endedApplied(reg) || x.coldApplied(reg)) {
 		x.persistAgedStamp(reg.ReplyID, stamp)

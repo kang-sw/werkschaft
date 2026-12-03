@@ -234,11 +234,45 @@ func worktreePoolRoots(pools []string, primary string) []string {
 		filepath.Join(primary, ".ws-worktrees"))
 }
 
+// resolveWorktreeMatchPath canonicalizes symlinks along path so a caller path
+// (for example macOS /var/folders/...) matches git worktree list's realpath
+// (/private/var/folders/...). When the leaf directory is already absent, it
+// resolves the parent directory and reattaches the base name.
+func resolveWorktreeMatchPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(real)
+	}
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	if dir != path {
+		if realDir, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Clean(filepath.Join(realDir, base))
+		}
+	}
+	return ""
+}
+
 // worktreePooled reports a path at or below one of roots.
 func worktreePooled(roots []string, path string) bool {
+	realPath := ""
+	realPathResolved := false
 	for _, r := range roots {
-		if r != "" && pathWithin(r, path) {
+		if r == "" {
+			continue
+		}
+		if pathWithin(r, path) {
 			return true
+		}
+		if !realPathResolved {
+			realPath = resolveWorktreeMatchPath(path)
+			realPathResolved = true
+		}
+		if realPath != "" && pathWithin(r, realPath) {
+			return true
+		}
+		if realRoot := resolveWorktreeMatchPath(r); realRoot != "" {
+			if pathWithin(realRoot, path) || (realPath != "" && pathWithin(realRoot, realPath)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -439,6 +473,20 @@ func (d *Daemon) checkWorktreeDelete(ctx context.Context, root, path string, now
 		if samePath(e.Path, c.Path) {
 			at = i
 			break
+		}
+	}
+	if at < 0 {
+		if realPath := resolveWorktreeMatchPath(c.Path); realPath != "" {
+			for i, e := range entries {
+				if samePath(e.Path, realPath) {
+					at = i
+					break
+				}
+				if realEntry := resolveWorktreeMatchPath(e.Path); realEntry != "" && samePath(realEntry, realPath) {
+					at = i
+					break
+				}
+			}
 		}
 	}
 	if at < 0 {

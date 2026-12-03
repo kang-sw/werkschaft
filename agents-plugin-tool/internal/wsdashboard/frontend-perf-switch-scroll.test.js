@@ -26,7 +26,7 @@ const wsAdmSrc = readAssetSource('wsdashboard', 'dashboard-workspace-admission.j
 const railSrc = readAssetSource('wsdashboard', 'rail.js');
 const dashRailSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
 const shellSrc = readAssetSource('wsdashboard', 'shell.js');
-const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
+const capsSrc = readAssetSource('wsdashboard', 'dashboard-desktop-caps.js');
 const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
 
 function extractFunc(source, name) {
@@ -700,14 +700,13 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     clearTimeout(id) { timers.delete(id); },
   };
   vm.createContext(ctx);
-  vm.runInContext(shellSrc, ctx);
+  vm.runInContext(capsSrc + shellSrc, ctx);
   assert.equal(ctx.window.WsShell.cacheLimit, 1, 'production cacheLimit is 1');
   assert.ok(ctx.window.WsShell.message({ wsShell: 'ready' }), 'shell.js accepts T0 ready message');
-  ctx.window.WsShell.cacheLimit = 5; // >1 exercises multi-frame shStart/shShow reveal
+  ctx.window.WsShell.cacheLimit = 5;
 
-  // Real shell glue + shShellInit.
-  const shellGlueMatch = lifecycleSrc.match(/\n  var shFrames = \[\][\s\S]*?\n  \/\/ shFrameInit wires/);
-  const shellInitMatch = lifecycleSrc.match(/\n  function shShellInit\(\) \{[\s\S]*?\n  \}\n/);
+  const shellGlueMatch = dashSrc.match(/\n  var shFrames = \[\][\s\S]*?\n  \/\/ shFrameInit wires/);
+  const shellInitMatch = dashSrc.match(/\n  function shShellInit\(\) \{[\s\S]*?\n  \}\n/);
   assert.ok(shellGlueMatch && shellInitMatch, 'shell glue and shShellInit present');
   vm.runInContext(shellGlueMatch[0] + '\n' + shellInitMatch[0] + '\nshShellInit();\n', ctx);
   assert.equal(ctx.shOn.el, frameA, 'initial loaded frame A is active');
@@ -1113,9 +1112,9 @@ test('vpAttachColObserver only marks the viewport for re-measure: #bcol sizes ar
 
 test('session switch (shown:true) schedules a coalesced reveal after showRegions and mountFramesPaced; anchor no longer gates on _skippedHidden', () => {
   // The shown:true handler: hidden flag, native-browser relay, then page visibility.
-  const shownAt = lifecycleSrc.indexOf('shHidden = false;\n        if (window.WsWebNative) window.WsWebNative.frameHidden(false);\n        syncPageVisibility();');
+  const shownAt = dashSrc.indexOf('shHidden = false;\n        if (window.WsWebNative) window.WsWebNative.frameHidden(false);\n        syncPageVisibility();');
   assert.notEqual(shownAt, -1, 'shown:true handler anchor (shHidden -> frameHidden(false) -> syncPageVisibility) must exist');
-  const shown = lifecycleSrc.slice(shownAt);
+  const shown = dashSrc.slice(shownAt);
   const iShow = shown.indexOf('showRegions();'), iMount = shown.indexOf('mountFramesPaced(doc);'), iReveal = shown.indexOf('boardRevealSchedule()');
   assert.ok(iShow > 0 && iMount > iShow && iReveal > iMount && iReveal < shown.indexOf('queue();'), 'reveal is scheduled once the held board swap and frames were applied');
   assert.ok(!anchorSrc.includes('freeHeightCache._skippedHidden) {'), 'ws-page-visibility handler is no longer gated on _skippedHidden');

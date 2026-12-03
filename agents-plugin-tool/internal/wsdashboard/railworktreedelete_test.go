@@ -827,3 +827,18 @@ func TestRailRowsOfferDeleteOnLinkedWorktrees(t *testing.T) {
 		t.Error("a daemon without stored workspaces offers a delete")
 	}
 }
+
+func TestWorktreeDeleteMatchesSymlinkedPath(t *testing.T) {
+	f := newDeleteFixture(t)
+	wt := filepath.Join(f.tmp, "linked")
+	gitRun(t, f.root, "worktree", "add", "-q", "-b", "sym", wt)
+	alias := filepath.Join(f.tmp, "alias")
+	if err := os.Symlink(f.tmp, alias); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	aliasedWt := filepath.Join(alias, "linked")
+	c := f.check(t, aliasedWt)
+	if c.Refusal != "" || !samePath(c.Path, wt) {
+		t.Fatalf("preview of symlinked worktree = %+v, want allowed with canonical path %s", c, wt)
+	}
+}
