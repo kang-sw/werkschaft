@@ -162,6 +162,11 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp) {
 		entry.dirStamp = agedIndexStamp(stamp, x.opts.Now())
 		entry.dirStampPersisted = false
 		entry.persistPending = true
+	} else if !entry.retry && !entry.dirStampPersisted && !x.readErrors[id] {
+		if aged := agedIndexStamp(stamp, x.opts.Now()); aged.Identity != "" {
+			entry.dirStamp = aged
+			entry.persistPending = true
+		}
 	}
 	if !entry.persistPending || !x.indexSeeded {
 		x.mu.Unlock()

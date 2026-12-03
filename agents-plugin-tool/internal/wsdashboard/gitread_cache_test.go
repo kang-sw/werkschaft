@@ -43,6 +43,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			first := make(chan struct{})
+			defer func() { cancel(); unblock(); <-first }()
 			go func() {
 				defer close(first)
 				_, err := c.get(ctx, key, read)
@@ -62,6 +63,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			}
 			const waiters = 12
 			var wg sync.WaitGroup
+			defer func() { unblock(); wg.Wait() }()
 			joined := make([]chan struct{}, waiters)
 			for i := 0; i < waiters; i++ {
 				wg.Add(1)
@@ -136,13 +138,14 @@ func TestGitHTTPReadsShareCache(t *testing.T) {
 			entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
-			defer unblock()
+			defer func() { unblock(); <-finished }()
 			go func() {
 				defer close(finished)
 				f.d.gitReads.get(context.Background(), key, func() (any, error) { close(entered); <-release; return value, nil })
 			}()
 			wstestutil.WaitSignal(t, "shared execution entered", entered)
 			var wg sync.WaitGroup
+			defer func() { unblock(); wg.Wait() }()
 			joins := make([]chan struct{}, 8)
 			for i := range joins {
 				joins[i] = make(chan struct{})
@@ -182,7 +185,12 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 				entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var once sync.Once
 				unblock := func() { once.Do(func() { close(release) }) }
-				defer func() { unblock(); wstestutil.WaitSignal(t, "obsolete waiter finished", finished) }()
+				type readOutcome struct {
+					v   any
+					err error
+				}
+				oldOutcome := make(chan readOutcome, 1)
+				defer func() { unblock(); <-finished }()
 				go func() {
 					defer close(finished)
 					v, err := c.get(context.Background(), key, func() (any, error) {
@@ -193,27 +201,31 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 						}
 						return "old", nil
 					})
-					if oldFails {
-						if err == nil {
-							t.Error("old failure lost")
-						}
-					} else if err != nil || v != "old" {
-						t.Errorf("old waiter = %v %v", v, err)
-					}
+					oldOutcome <- readOutcome{v: v, err: err}
 				}()
 				wstestutil.WaitSignal(t, "obsolete read entered", entered)
 				c.invalidate("/repo")
 				freshDone := make(chan struct{})
+				freshOutcome := make(chan readOutcome, 1)
+				defer func() { unblock(); <-freshDone }()
 				go func() {
 					defer close(freshDone)
 					v, err := c.get(context.Background(), key, func() (any, error) { return "fresh", nil })
-					if err != nil || v != "fresh" {
-						t.Errorf("post-invalidation waiter = %v %v", v, err)
-					}
+					freshOutcome <- readOutcome{v: v, err: err}
 				}()
 				wstestutil.WaitSignal(t, "fresh read finished while obsolete read blocked", freshDone)
+				if res := <-freshOutcome; res.err != nil || res.v != "fresh" {
+					t.Errorf("post-invalidation waiter = %v %v", res.v, res.err)
+				}
 				unblock()
 				wstestutil.WaitSignal(t, "obsolete read finished", finished)
+				if res := <-oldOutcome; oldFails {
+					if res.err == nil {
+						t.Error("old failure lost")
+					}
+				} else if res.err != nil || res.v != "old" {
+					t.Errorf("old waiter = %v %v", res.v, res.err)
+				}
 				v, err := c.get(context.Background(), key, func() (any, error) { t.Error("fresh entry overwritten or removed"); return nil, nil })
 				if err != nil || v != "fresh" {
 					t.Fatalf("cached fresh result = %v %v", v, err)

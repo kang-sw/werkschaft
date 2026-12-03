@@ -138,6 +138,36 @@ func TestSessionIndexWriteThroughAndAgedStamp(t *testing.T) {
 	}
 }
 
+func TestSessionIndexRefreshListedPersistsAgedStatStampWhenListingLags(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	store := &countingIndexStore{SessionIndexStore: meta}
+	source := newFakeSource()
+	now := time.Now().Truncate(time.Millisecond)
+	x := NewIndex(IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return now }, LabelLookup: func(string) string { return "" }, SessionIndex: store})
+	x.Refresh()
+	reg := register(t, dir, "lagstamp01", project, now)
+	reg.EndedAt = stampFor(now)
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	source.set(reg.ReplyID, SessionData{Fingerprint: "a"})
+	x.RefreshSession(reg.ReplyID)
+	ageRegistration(t, dir, reg.ReplyID)
+	before := store.puts
+	// Simulate Windows NTFS ReadDir returning a stale pre-Chtimes listing stamp
+	// (zeroed as racy) while os.Stat sees the aged directory mtime.
+	x.refreshListed(reg, wsstate.DirStamp{}, false, &RefreshSweep{})
+	row := loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID]
+	if row.DirIdentity == "" || store.puts != before+1 {
+		t.Fatalf("aged stat stamp not persisted once: %+v puts %d -> %d", row, before, store.puts)
+	}
+	x.refreshListed(reg, wsstate.DirStamp{}, false, &RefreshSweep{})
+	if store.puts != before+1 {
+		t.Fatalf("aged stat stamp wrote repeatedly: puts %d -> %d", before+1, store.puts)
+	}
+}
+
 func TestSessionIndexColdStartConstantIO(t *testing.T) {
 	for _, n := range []int{10, 500} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
