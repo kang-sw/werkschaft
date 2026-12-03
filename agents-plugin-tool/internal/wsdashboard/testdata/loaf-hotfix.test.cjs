@@ -33,3 +33,36 @@ test('stub settle encloses hydration and reconcile in one transaction, even on f
   assert.throws(() => ctx.stubSettle([{}]), /failure/);
   assert.equal(calls.at(-1), 42);
 });
+
+test('fold placement measures the constrained box on first open and after viewport growth', () => {
+  let reads = [], writes = [], phase = 'read', measured = [];
+  const style = { visibility: 'hidden' };
+  const root = { clientWidth: 1000, clientHeight: 800 };
+  const el = { style,
+    get offsetWidth() { assert.equal(phase, 'read'); return parseFloat(style.width) || 400; },
+    get offsetHeight() { assert.equal(phase, 'read'); return Math.min(1400, parseFloat(style.maxHeight) || root.clientHeight - 16); } };
+  const btn = { getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 280 }) };
+  const ctx = { root, window: {}, botBarEl: null,
+    rp: { kind: 'fold', P: { el, focus() {} } }, railPopBtn: () => btn,
+    railEl: { getBoundingClientRect: () => ({ left: 0, right: 280, width: 280 }) },
+    wsReadPhase: f => reads.push(f), wsWritePhase: f => writes.push(f), WsRail: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fn(asset('rail.js'), 'popPlace'), ctx);
+  ctx.WsRail.popPlace = (...args) => { measured.push(args.slice(1, 3)); return ctx.popPlace(...args); };
+  vm.runInContext(fn(asset('dashboard-rail-popovers.js'), 'railPopPlace'), ctx);
+  const frame = () => {
+    phase = 'read'; reads.splice(0).forEach(f => f());
+    phase = 'write'; writes.splice(0).forEach(f => f());
+    phase = 'read';
+  };
+  ctx.railPopPlace();
+  assert.equal(measured.length, 0, 'never places with pre-constraint dimensions');
+  frame(); frame();
+  assert.deepEqual(measured[0], [268, 668]);
+  assert.equal(style.top, '124px');
+  assert.equal(style.visibility, '');
+  root.clientHeight = 1100;
+  ctx.railPopPlace(); frame(); frame();
+  assert.deepEqual(measured[1], [268, 968], 'new cap allows the previously clamped box to grow');
+  assert.equal(style.top, '124px');
+});

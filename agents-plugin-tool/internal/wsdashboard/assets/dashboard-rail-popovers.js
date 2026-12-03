@@ -447,15 +447,38 @@
     }
     var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
     var rr = rp.kind === "row" ? b.closest(".rs").getBoundingClientRect() : null;
-    el.style.maxHeight = "";
     if (rp.kind === "fold") {
-      // the archived/deleted popup is as wide as the rail it hangs from
-      el.style.width = Math.max(0, Math.min(vw - 16, Math.round(rail.width - 12))) + "px";
-      // Fit on one side of the header so its toggle remains clickable.
-      el.style.maxHeight = Math.max(0, Math.floor(Math.max(vh - a.bottom - 12, a.top - 12))) + "px";
-      el.style.overflowY = "auto";
-      a = { top: a.top, bottom: a.bottom, left: rail.left + 6, right: rail.right - 6 };
-    } else if (rp.kind === "row") {
+      // Width changes can rewrap rows, and a larger viewport can release an
+      // old height cap. Measure the actual constrained box in the next frame.
+      var state = rp, placement = (state.foldPlacement || 0) + 1;
+      state.foldPlacement = placement;
+      var width = Math.max(0, Math.min(vw - 16, Math.round(rail.width - 12)));
+      var maxHeight = Math.max(0, Math.floor(Math.max(vh - a.bottom - 12, a.top - 12)));
+      wsWritePhase(function () {
+        if (rp !== state || state.foldPlacement !== placement) return;
+        el.style.width = width + "px";
+        el.style.maxHeight = maxHeight + "px";
+        el.style.overflowY = "auto";
+        wsReadPhase(function () {
+          if (rp !== state || state.foldPlacement !== placement) return;
+          var box = b.getBoundingClientRect(), railBox = railEl.getBoundingClientRect();
+          var at = WsRail.popPlace({ top: box.top, bottom: box.bottom, left: railBox.left + 6, right: railBox.right - 6 },
+            el.offsetWidth, el.offsetHeight, root.clientWidth || window.innerWidth, root.clientHeight || window.innerHeight);
+          wsWritePhase(function () {
+            if (rp !== state || state.foldPlacement !== placement) return;
+            var opening = el.style.visibility === "hidden";
+            el.style.top = at.top + "px";
+            el.style.left = at.left + "px";
+            el.style.visibility = "";
+            state.placeClean = true;
+            if (opening) state.P.focus();
+          });
+        });
+      });
+      return;
+    }
+    el.style.maxHeight = "";
+    if (rp.kind === "row") {
       var o = rp.at;
       a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + popW } : rp.more ? a : rr;
     } else if (rp.kind === "usage") {
@@ -758,9 +781,11 @@
       if (rp.P !== P) return;
       rp.anchor = anchor;
       railPopPlace();
-      P.el.style.visibility = "";
-      rp.placeClean = true;
-      P.focus();
+      if (kind !== "fold") {
+        P.el.style.visibility = "";
+        rp.placeClean = true;
+        P.focus();
+      }
     });
   }
   // railRevive brings an ended row's session back by its entry's move (take
