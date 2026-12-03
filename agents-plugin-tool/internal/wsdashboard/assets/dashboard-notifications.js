@@ -117,8 +117,13 @@
     if (notifViewed(e.rid)) return;
     var who = notifWho(e.row), title, lines = [], keep;
     if (e.kind === "idle") {
-      var msg = e.row.querySelector(".drmsg .s2"), text = msg ? msg.textContent : "", by = msg && msg.querySelector(".who");
-      if (by && text.indexOf(by.textContent) === 0) text = by.textContent + " · " + text.slice(by.textContent.length);
+      var source = e.row.querySelector(".drbody"), text = source ? source.getAttribute("data-notify-message") : null;
+      // Older rails carry their message in the visible preview instead.
+      if (text === null) {
+        var msg = e.row.querySelector(".drmsg .s2"), by = msg && msg.querySelector(".who");
+        text = msg ? msg.textContent : "";
+        if (by && text.indexOf(by.textContent) === 0) text = by.textContent + " · " + text.slice(by.textContent.length);
+      }
       // bounded to 200 code points, so an emoji is never cut in half
       var chars = Array.from(text.replace(/\s+/g, " ").trim());
       if (chars.length) lines.push(chars.length > 200 ? chars.slice(0, 199).join("") + "…" : chars.join(""));

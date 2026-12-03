@@ -5616,6 +5616,8 @@
   "rail.kids.approval.other": "{0} sessions under this one await approval",
   "rail.kids.busy.one": "{0} session under this one at work",
   "rail.kids.busy.other": "{0} sessions under this one at work",
+  "rail.kids.idle": "Idle direct child sessions: {0}",
+  "rail.kids.total": "Total descendant sessions and subagents: {0}",
   "rail.kids.one": "{0} session under this one: show or hide",
   "rail.kids.other": "{0} sessions under this one: show or hide",
   "rail.lastactive": "last active",

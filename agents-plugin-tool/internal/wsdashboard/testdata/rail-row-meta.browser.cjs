@@ -53,19 +53,17 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       for (const id of ['kidone', 'kidtwo', 'kidthree', 'kidfive']) {
         assert.ok(Math.abs(await height(id) - kidH) < 0.5, scheme + ': ' + id + ' one line');
       }
-      // The parent's second line: toggle (chevron, person, count), working
-      // subscript, then the message.
       const meta = row('metaparent') + ' .drmeta';
-      assert.equal(await page.locator(meta + ' .kidtog .kn').textContent(), '5', scheme + ': child count');
-      assert.equal(await page.locator(meta + ' .drkwork').textContent(), '3', scheme + ': working count');
-      assert.equal(await page.locator(meta + ' .drkwork').evaluate(b => b.previousElementSibling.className), 'kidtog', scheme + ': subscript after the toggle');
-      assert.ok((await page.locator(meta + ' .drmsg .s2').textContent()).startsWith('Whiteboard:'), scheme + ': message after the meta');
-      assert.equal(await page.locator(row('idleparent') + ' .drkwork').count(), 0, scheme + ': no working count at zero');
-      assert.equal(await page.locator(row('agentsrow') + ' .drmeta').count(), 0, scheme + ': no meta line without children');
-      // Pulses honour reduced motion.
-      for (const sel of [row('metaparent') + ' .sbn', meta + ' .drkwork']) {
-        const anim = await page.locator(sel).evaluate(b => getComputedStyle(b).animationName);
-        assert.equal(anim, motion === 'reduce' ? 'none' : 'rail-blink', scheme + ': ' + sel + ' pulse');
+      assert.equal(await page.locator(meta + ' .kidtog .kn').textContent(), '5');
+      assert.equal(await page.locator(meta + ' .b-tok.run').textContent(), '3');
+      assert.equal(await page.locator(meta + ' .b-tok.idle').textContent(), '2');
+      assert.equal(await page.locator('#r-rail .drmsg').count(), 0);
+      assert.equal(await page.locator(row('agentsrow') + ' .drmeta').count(), 0);
+      for (const id of ['metaparent', 'agentsrow', 'kidone']) {
+        await page.locator(row(id)).hover();
+        const s1 = await page.locator(row(id) + ' .s1').boundingBox();
+        const acts = await page.locator(row(id) + ' .dracts').boundingBox();
+        assert.ok(Math.abs((acts.y + acts.height/2) - (s1.y + s1.height/2)) < 1, 'actions centered on row 1');
       }
       await page.addStyleTag({ content: '*{animation-play-state:paused !important; animation-delay:0s !important; animation:none !important}' });
       // idleparent folded keeps the shot to the six states.

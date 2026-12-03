@@ -218,10 +218,10 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs.kcol .kidtog .i:first-child { transform: rotate(-90deg); }
 /* after the toggle's count: the descendants at work, a small blue
    subscript pulsing like the subagent count; absent while none works */
-.rail .drkwork { flex: none; align-self: flex-end; margin: 0 0 3px; font-size: 9px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: var(--wb-primary); cursor: default; animation: rail-blink 1.4s steps(4) infinite; }
+
 /* a parent's second line: the toggle and working count, then its message
    link filling the rest (empty when it has no message) */
-.rail .drmeta { display: flex; align-items: center; gap: 0; min-width: 0; margin-top: -4px; padding-bottom: 5px; }
+.rail .drmeta { display: flex; align-items: center; gap: 7px; min-width: 0; margin-top: -4px; padding-bottom: 5px; }
 .rail .drmeta > .drmsg { flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; margin: 0 0 0 8px; padding: 0 8px 0 0; }
 .rail .drmeta > .drmsg .s2 { margin-top: 0; }
 .rail .rbt { display: inline-flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; max-width: 45%; font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); white-space: nowrap; }
@@ -483,3 +483,15 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs:not(.hosted-row)[data-remote-binding="remote_bound"] .hiw::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--rc-remote-green); box-shadow: 0 0 0 1.5px var(--rs-ground); }
 .rail .rs:has(.rc-rail-more) .drslot { min-width: 66px; }
 .rail .rs.hosted-row:has(.rc-rail-more) .drslot { min-width: 88px; }
+
+/* Actions are positioned against .s1 on both one- and two-row cards. */
+.rail .b-tokens { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }
+.rail .b-tok { display: inline-flex; align-items: center; gap: 3.5px; line-height: 1; }
+.rail .b-dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex: none; }
+.rail .b-dot.run { background: var(--wb-primary); }
+.rail .b-dot.idle { box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--wb-muted-fg) 75%, transparent); }
+.rail .b-dot.perm { background: var(--wb-warn-ink); }
+.rail .b-tok.run { color: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); font-weight: 600; }
+.rail .b-tok.perm { color: var(--wb-warn-ink); font-weight: 600; }
+.rail .b-tok.sub { color: color-mix(in srgb, var(--wb-muted-fg) 78%, transparent); gap: 2.5px; margin-left: 1px; }
+.rail .b-tok.sub .i { width: 10.5px; height: 10.5px; opacity: .85; }
