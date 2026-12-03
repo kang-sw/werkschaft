@@ -1554,6 +1554,14 @@
   -webkit-box-decoration-break: clone;
 }
 
+.wsv-em code {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  color: inherit;
+  font-weight: inherit;
+}
+
 .wsv-em-red {
   background: color-mix(in srgb, var(--wsv-red) 14%, transparent);
   color: color-mix(in srgb, var(--wsv-red) 82%, var(--wb-fg));
