@@ -7,6 +7,21 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
+// AuditVersion peeks at an already-held board without renewing its idle lease
+// or serializing its contents. An absent board has no activity fingerprint.
+func (s *WhiteboardStores) AuditVersion(root, replyID string) string {
+	if root == "" || replyID == "" {
+		return ""
+	}
+	version, err := s.withHeldBoard(root, replyID, false, func(board *wswhiteboard.BoardDB) (uint64, error) {
+		return board.Revision(), nil
+	})
+	if err != nil {
+		return ""
+	}
+	return version
+}
+
 // AuditSnapshot reads only an already held BoardDB. It never opens a store;
 // instance plus revision protects results across board replacement/reopening.
 func (s *WhiteboardStores) AuditSnapshot(root, replyID, topic string) ([]byte, string, error) {
