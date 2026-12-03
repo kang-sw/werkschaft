@@ -2,7 +2,8 @@
 // tool vocabulary to fresh Go MCP definitions. It has no runtime MCP dependency.
 //
 // Declarations live in namespace ws (nested namespaces are supported). Functions
-// take zero arguments or one optional/required inline object argument. Types are
+// may export a local function under a keyword name (export { local as delete }).
+// Functions take zero arguments or one optional/required inline object argument. Types are
 // primitives, literal unions, nullable unions, arrays, nested objects and Record.
 // Common type/interface declarations are ignored; referenced aliases require a
 // schemaRef or rawSchema. Unsupported syntax fails instead of silently degrading.
@@ -14,6 +15,7 @@
 // @enumRef and @itemEnumRef take Go expressions; @schemaRef replaces a schema
 // with a Go expression; @rawSchema replaces it with a JSON object. @default,
 // @minimum, @maximum, @minItems, @maxItems and @uniqueItems take JSON values.
+// @itemAdditionalProperties sets items.additionalProperties;
 // @itemDescription adds items.description; @emptyDescription retains an empty
 // description. int and @integer map to integer. @union oneOf switches an
 // anyOf union to oneOf. @requiredEmpty emits []string{}; @omitProperties removes

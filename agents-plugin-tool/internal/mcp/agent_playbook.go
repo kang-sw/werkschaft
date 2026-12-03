@@ -77,27 +77,6 @@ func agentPlaybookSpawnResponse(id json.RawMessage, res wsagent.AgentSpawnResult
 	return toolTextResponse(id, formatAgentSpawn(res, worker), nil)
 }
 
-func agentPlaybookToolDefinition(key, format map[string]string) map[string]any {
-	return map[string]any{
-		"name":        spawnPlaybookTool,
-		"description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.",
-		"inputSchema": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"session_key": key,
-				"playbook":    stringProperty("<stem>[:<group>][:<size>]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size."),
-				"prompt":      stringProperty("Child's first message."),
-				"authority":   stringProperty("read-only (default), workdir-write or full; capped at your own level."),
-				"cwd":         stringProperty("Working directory, absolute or relative to the session's root. Excludes worktree."),
-				"worktree":    stringProperty("Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd."),
-				"label":       stringProperty("User-facing label; workflow.lang or prompt line."),
-				"format":      format,
-			},
-			"required": []string{"session_key", "playbook", "prompt"},
-		},
-	}
-}
-
 // RenderAgentPlaybook prepares a token holder's render inside the daemon. The
 // holder's record and key supply the caller identity to the shared renderer.
 func RenderAgentPlaybook(env []string, render HostedRender, caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {

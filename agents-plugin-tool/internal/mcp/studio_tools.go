@@ -43,55 +43,6 @@ func isStudioTool(name string) bool {
 	return false
 }
 
-func studioTools() []map[string]any {
-	object := func(props map[string]any, required ...string) map[string]any {
-		schema := map[string]any{"type": "object", "properties": props}
-		if len(required) > 0 {
-			schema["required"] = required
-		}
-		return schema
-	}
-	format := stringProperty(formatPropertyDescription)
-	return []map[string]any{
-		{
-			"name":        studioStdListTool,
-			"description": "List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.",
-			"inputSchema": object(map[string]any{"format": format}),
-		},
-		{
-			"name":        studioStdReadTool,
-			"description": "Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list). Read-only.",
-			"inputSchema": object(map[string]any{"ref": stringProperty("Std clip ref, for example std:motion/nod.")}, "ref"),
-		},
-		{
-			"name":        studioUnpackTool,
-			"description": "Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.",
-			"inputSchema": object(map[string]any{
-				"ref":        stringProperty("Std clip ref from studio.std_list."),
-				"target_key": stringProperty("Optional local clip key; defaults to the template's own key."),
-				"overwrite":  boolProperty("Replace an existing clip with the same key. Defaults to false."),
-				"format":     format,
-			}, "ref"),
-		},
-		{
-			"name":        studioInspectTool,
-			"description": "Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.",
-			"inputSchema": object(map[string]any{"format": format}),
-		},
-		{
-			"name":        studioPreviewTool,
-			"description": "Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload. Waits briefly for the tab to acknowledge; returns connected:false at once when no tab is open.",
-			"inputSchema": object(map[string]any{
-				"action":   enumStringProperty("Preview action.", []string{"select", "play", "pause", "seek", "reload"}),
-				"clip_key": stringProperty("select: a clips-v2 key in this pack."),
-				"std_ref":  stringProperty("select: a std template ref."),
-				"time_sec": numberProperty("seek: playhead time in seconds."),
-				"format":   format,
-			}, "action"),
-		},
-	}
-}
-
 // studioReplyID resolves the trusted Rig Studio binding of this connection.
 func (s *Server) studioReplyID() (string, error) {
 	if s.studio == nil {

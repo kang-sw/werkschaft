@@ -286,3 +286,42 @@ func TestSchemaPresenceAndUnion(t *testing.T) {
 		t.Fatal(desc)
 	}
 }
+
+func TestFunctionProseAndArrayItemRules(t *testing.T) {
+	out, err := generate(t, "namespace ws {"+header+` function sample(args: {
+ /** @itemAdditionalProperties false */
+ items?: Array<{x:string}>;
+ }): string; }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), `"description": "Full tool description."`) != 1 {
+		t.Fatalf("function prose leaked into input schema: %s", out)
+	}
+	if !strings.Contains(string(out), `"additionalProperties": false`) {
+		t.Fatal(string(out))
+	}
+	if !strings.Contains(string(out), `switch name`) || strings.Contains(string(out), `range generatedToolDefs()`) {
+		t.Fatal("named lookup constructs the complete inventory")
+	}
+}
+
+func TestKeywordExportAlias(t *testing.T) {
+	out, err := generate(t, "namespace ws {namespace memo {"+header+"function remove(args:{id:string}):string;export {remove as delete};}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Name: \"memo.delete\"", "TSPath: \"ws.memo.delete\"", "case \"memo.delete\":"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, source := range []string{
+		"namespace ws {export {missing as delete};}",
+		"namespace ws {{missing as delete};}",
+	} {
+		if _, err := generate(t, source); err == nil {
+			t.Fatal("invalid alias accepted", source)
+		}
+	}
+}

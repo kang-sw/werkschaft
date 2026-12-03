@@ -74,16 +74,26 @@ func GenerateDir(dir string) (out []byte, err error) {
 	seen := map[string]bool{}
 	var body strings.Builder
 	body.WriteString("func generatedToolDefs() []map[string]any { return []map[string]any{\n")
-	for _, t := range tools {
+	for i, t := range tools {
 		if seen[t.name] {
 			return nil, fmt.Errorf("%s: duplicate tool %q", t.origin, t.name)
 		}
 		seen[t.name] = true
-		body.WriteString(emit(map[string]any{"name": t.name, "description": dynamic(t.description), "inputSchema": t.schema}) + ",\n")
+		fmt.Fprintf(&body, "generatedTool%d(),\n", i)
 	}
 	body.WriteString("}\n}\n")
-	body.WriteString(`func generatedToolDefByName(name string) (map[string]any,bool) { for _, d := range generatedToolDefs() { if d["name"] == name {return d,true} };return nil,false }
-func generatedToolDefsByNames(names ...string) []map[string]any { result := make([]map[string]any,0,len(names)); for _,name := range names { if d,ok:=generatedToolDefByName(name);ok {result=append(result,d)} };return result }
+	// Individual constructors keep validation of one tool independent of the
+	// size of the inventory while preserving fresh nested maps and slices.
+	for i, t := range tools {
+		fmt.Fprintf(&body, "func generatedTool%d() map[string]any { return %s }\n", i,
+			emit(map[string]any{"name": t.name, "description": dynamic(t.description), "inputSchema": t.schema}))
+	}
+	body.WriteString("func generatedToolDefByName(name string) (map[string]any,bool) { switch name {\n")
+	for i, t := range tools {
+		fmt.Fprintf(&body, "case %q: return generatedTool%d(),true\n", t.name, i)
+	}
+	body.WriteString("};return nil,false }\n")
+	body.WriteString(`func generatedToolDefsByNames(names ...string) []map[string]any { result := make([]map[string]any,0,len(names)); for _,name := range names { if d,ok:=generatedToolDefByName(name);ok {result=append(result,d)} };return result }
 func generatedToolCatalogEntries() []ToolCatalogEntry {return []ToolCatalogEntry{
 `)
 	for _, t := range tools {
@@ -265,14 +275,43 @@ func (p *parser) declarations(ns []string, nested bool) {
 			return
 		}
 		m := p.metadata()
+		exported := false
 		for p.peek() == "declare" || p.peek() == "export" {
-			p.pop()
+			if p.pop() == "export" {
+				exported = true
+			}
 		}
 		switch p.pop() {
 		case "namespace":
 			name := p.pop()
 			p.need("{")
 			p.declarations(append(append([]string{}, ns...), name), true)
+		case "{":
+			if !exported {
+				panic("alias requires export")
+			}
+			local := p.pop()
+			p.need("as")
+			alias := p.pop()
+			p.need("}")
+			p.need(";")
+			from := strings.Join(append(append([]string{}, ns...), local), ".")
+			to := strings.Join(append(append([]string{}, ns...), alias), ".")
+			found := false
+			for i := range p.tools {
+				if p.tools[i].path != from {
+					continue
+				}
+				if p.tools[i].name != strings.TrimPrefix(from, "ws.") && p.tools[i].name != strings.TrimPrefix(to, "ws.") {
+					panic("export alias conflicts with @tool")
+				}
+				p.tools[i].path = to
+				p.tools[i].name = strings.TrimPrefix(to, "ws.")
+				found = true
+			}
+			if !found {
+				panic("export alias has no local tool declaration")
+			}
 		case "function":
 			p.function(ns, m)
 		case "type", "interface":
@@ -345,7 +384,9 @@ func (p *parser) function(ns []string, m metadata) {
 	}
 	ret := p.typeText(start, p.pos)
 	p.need(";")
-	schema = apply(schema, m)
+	inputMetadata := m
+	inputMetadata.description = "" // Function prose describes the tool, not inputSchema.
+	schema = apply(schema, inputMetadata)
 	path := strings.Join(append(append([]string{}, ns...), name), ".")
 	canonical := strings.TrimPrefix(path, "ws.")
 	if v := m.tags["tool"]; v != "" {
@@ -574,7 +615,7 @@ func apply(s map[string]any, m metadata) map[string]any {
 	if v, ok := m.tags["enumRef"]; ok {
 		setEnum(s, v)
 	}
-	for _, k := range []string{"itemEnumRef", "itemDescription"} {
+	for _, k := range []string{"itemEnumRef", "itemDescription", "itemAdditionalProperties"} {
 		if v, ok := m.tags[k]; ok {
 			items, ok := s["items"].(map[string]any)
 			if !ok {
@@ -582,6 +623,8 @@ func apply(s map[string]any, m metadata) map[string]any {
 			}
 			if k == "itemEnumRef" {
 				items["enum"] = expr("append([]string{}, " + v + "...)")
+			} else if k == "itemAdditionalProperties" {
+				items["additionalProperties"] = jsonValue(v)
 			} else {
 				items["description"] = dynamic(v)
 			}
@@ -725,7 +768,7 @@ func setEnum(s map[string]any, ref string) {
 
 func validateTags(m metadata) {
 	allowed := map[string]bool{}
-	for _, k := range strings.Fields("tier brief tool additionalProperties schemaOneOf requiredNil requiredEmpty omitProperties enumRef itemEnumRef schemaRef default minimum maximum minItems maxItems uniqueItems itemDescription emptyDescription rawSchema integer union") {
+	for _, k := range strings.Fields("tier brief tool additionalProperties schemaOneOf requiredNil requiredEmpty omitProperties enumRef itemEnumRef schemaRef default minimum maximum minItems maxItems uniqueItems itemDescription itemAdditionalProperties emptyDescription rawSchema integer union") {
 		allowed[k] = true
 	}
 	for k := range m.tags {
