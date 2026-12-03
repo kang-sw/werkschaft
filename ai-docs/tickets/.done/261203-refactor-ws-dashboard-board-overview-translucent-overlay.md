@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a332cd72ac96d100
 sage-review-completeness-reviewed: a332cd72ac96d100
+completed: 2026-12-03
 ---
 
 # Whiteboard Overview Panel: Translucent Overlay with Zero-Touch Virtual Scroll and Height-Locked Quick Look Placeholder
@@ -136,3 +137,26 @@ This ticket restructures Overview into a **standalone translucent overlay** that
   - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
   - `cd agents-plugin-tool && GOOS=windows go vet ./...`
   - `git diff --check` (LF-only, clean tree).
+
+### Result (64d6a11de) - 2026-12-03
+
+- **Landed commits (`792b50aee..64d6a11de`):**
+  - `6b161698d`: Replaced in-column `:root[data-overview]` folding with a standalone translucent fixed overlay (`.d-ov-layer`, `.d-ov-scrim`, `.d-ov-panel`, `.d-ov-scroll`, `.d-ov-list`, `.d-ov-card`) in new `agents-plugin-tool/internal/wsdashboard/assets/dashboard-overview.css` (`7,618` B, `0` `:has(`) wired into `pages.go` and layered at `--z-overview: 50` in `dashboard-shell.css` (`dashboard-gallery.css` raised to `calc(var(--z-overview, 50) + 1)`). Retired `suspendForOverview` / `resumeFromOverview` (preserving `SUSPENDED(hidden)`), `boardOverviewHeld` full-board freeze coupling, frame overview deferral, and synthetic `scroll` dispatch on fast exit; recorded supersession note in `261202-refactor-ws-dashboard-board-viewport-controller`. Preserved 4-col Quick Look live card hosting in `#bgal > .overview-preview > .overview-preview-stage` with inert, `aria-hidden="true"`, `BoardViewport`-keyed `[data-overview-placeholder]` locked to exact subpixel cached height (`0px` shift), RO/`skipsMeasure` isolation for `[data-overview-live]`/`[data-overview-placeholder]`, clean off-window `data-wb-stub` hydration in `.overview-preview-stage`, and focus blur + `style.top` handoff before `moveBefore` in `restorePreviewNode`.
+  - `860fc2e41`: Updated Go/Node/Playwright test contracts (`asset_source_test.go`, `overview_test.go`, `overview_focus_test.go`, `overview_shortcut_browser_test.go`, `testdata/css-layers.test.cjs`, `testdata/overview-preview-shape.test.cjs`, `testdata/board-{anchor,free-canvas,navigation}.test.cjs`, `testdata/board-{hold-header-overview-rail,scroll-stability,scroll-update-boundary,snap-deck-0512,snap-deck-p3,snap-deck-p4}.browser.cjs`) and added the 4-invariant Chromium regression suite `testdata/overview-translucent-overlay.browser.cjs` (`TestBoardOverviewTranslucentOverlayBrowser`).
+  - `64d6a11de`: Resolved the sole Important `code-review-lite` finding in `overview_focus_test.go` (`commitLand(selKey, done, options, liveKeep)` and `teardownPreview(...)` assertions) and updated `dashboard-board-gesture.js` `onInput` to ignore non-primary `pointerdown` (`e.button > 0`) so middle-click Overview toggles on `#bcol` do not clear `landedKey`.
+- **Verification (on `w5090` with real Chromium Playwright + local hygiene checks):**
+  - Post-fix `w5090` gate (`64d6a11de`): `TestOverview*` (6/6), `TestBoardAnchor*`, `TestBoardFreeCanvas*` (16/16), `TestCSSClassesDoNotCollideAcrossModules`, `TestBoardSnapDeckP3Browser` (4/4), `TestBoardOverviewTranslucentOverlayBrowser` (4/4 invariants), `TestBoardOverviewShortcutBrowser` (ko/en/visible-session/no-board), and `GOOS=windows go vet ./...` — all **PASS**.
+  - Prior full-matrix `w5090` runs on identical board/scroll code: `TestBoardFrameBands`, `TestBoardHoldHeaderOverviewRailBrowser` (dark + light), `TestBoardScrollUpdateBoundaryBrowser` (36/36), `TestBoardScrollStabilityBrowser` (6/6), `TestBoardViewportLiveBlankBrowser` (2/2), `TestBoardNavigation`, `TestBoardHomeAck`, `TestBoardSnapDeck0512`, `TestSessionSwapBrowser` (4/4, including `board-restore-1/280/1000`) — all **PASS**.
+  - Local hygiene: `overview.js` `40,674` B (`< 40,960` B), `dashboard-overview.css` `7,618` B (`< 40,960` B), `dashboard-board.css` `47,576` B (down `-8,764` B from `56,340` B), `dashboard-frames.js` `42,371` B (down `-1,439` B from `43,810` B), total `:has(` = `57` (`<= 58`), `git diff --check` clean.
+- **Pre-existing/out-of-scope observations:**
+  - `dashboard-shell-bridge.js:556,595` has a pre-existing race where `shShellInit()` sets `ent.ready = true` without setting `ent.swap` when an initial iframe finishes before the shell registers its message listener (and `sync` does not re-post `ready`), causing intermittent cold reload in `TestSessionSwapBrowser` step 1 on `w5090`.
+  - `asset_source_test.go:43-44` already lacked pre-existing `dashboard-ticketmap-date.{js,css}` on `develop` (`792b50a`); `w5090` remote `frontend/node_modules` lacked `@noble/ciphers`, `@noble/curves`, `qr` (untouched `frontend/`); `generate-package-assets.py --check` reported pre-existing `wsflow/` drift (untouched `agents-plugin-wsflow/`).
+- **Decisions:**
+  - Blurring focused descendants and copying `ph.style.top` onto `node` before `moveBefore` in `overview.js` `restorePreviewNode` prevents Chromium from auto-scrolling `#bcol` to `0` when returning a live card whose `<summary>` or control held focus inside Quick Look.
+  - Using `Math.round(cached * 100) / 100` in `overview.js` `lockedHeight()` matches `BoardViewport` `vpPx()` subpixel precision to eliminate `0.5px` placeholder drift.
+  - Ignoring non-primary `pointerdown` (`e.button > 0`) in `dashboard-board-gesture.js` `onInput` prevents middle-click Overview toggle on `#bcol` from falsely entering `GESTURING` and clearing `landedKey`.
+
+
+## Resolution (2026-12-03)
+
+Replaced the in-column board Overview folding mode with a standalone translucent fixed overlay decoupled from #bcol and BoardViewport, retired Overview suspension and full-board freeze coupling, kept 4-column Quick Look interactive with BoardViewport-keyed height-locked inert placeholders, added the 4-invariant Chromium regression suite, resolved the lite code review finding, and verified all affected Go/Node/Chromium suites plus go vet on w5090.
