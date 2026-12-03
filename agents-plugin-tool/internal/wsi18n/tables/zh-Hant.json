@@ -901,6 +901,7 @@
   "js.composer.send.key": "傳送 ({0})",
   "js.confirm.accept": "確認",
   "js.confirm.cancel": "取消",
+  "js.conv.act.no_host": "此操作僅在嵌入宿主的檢視中可用。",
   "js.conv.cluster.mails.one": "1 封郵件",
   "js.conv.cluster.mails.other": "{0} 封郵件",
   "js.conv.cluster.toggle": "顯示或隱藏已摺疊的輪次",

@@ -421,7 +421,7 @@
   d.addEventListener("click", function (e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, a = t && t.closest && t.closest("a"), img = t && t.closest && t.closest("img");
-    if (t && t.closest && t.closest(".wsv-canvas-shell, .wsv-zoom-overlay, .wbref")) return;
+    if (t && t.closest && t.closest(".wsv-canvas-shell, .wsv-zoom-overlay, .wbref, .wsact")) return;
     if (!t || !t.closest || (a && (a.hasAttribute("data-wl") || (a.getAttribute("href") || "").charAt(0) === "#"))) return;
     if (img) {
       if (!img.complete || !img.naturalWidth) return;
@@ -434,6 +434,22 @@
     e.preventDefault();
     post({ wbDoc: "view", kind: "svg", svg: flat });
   }, true);
+  d.addEventListener("click", function (ev) {
+    if (ev.isTrusted !== true || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var btn = ev.target && ev.target.closest && ev.target.closest("button.wsact[data-ws-act]");
+    if (!btn) return;
+    var sel = window.getSelection();
+    if ((sel && !sel.isCollapsed) || (navigator.userActivation && navigator.userActivation.isActive !== true)) return;
+    var params = {};
+    try {
+      var p = JSON.parse(btn.getAttribute("data-ws-act-params"));
+      if (p && typeof p === "object" && !Array.isArray(p)) params = p;
+    } catch (e) { /* malformed params fall back to an empty object */ }
+    var labelEl = btn.querySelector(".wsact-lbl");
+    var label = (labelEl ? labelEl.textContent : btn.textContent).replace(/^\u2060+/, "").trim();
+    ev.preventDefault();
+    post({ wbDoc: "act", action: btn.getAttribute("data-ws-act"), params: params, label: label });
+  });
   d.addEventListener("click", function (e) {
     var t = e.target, a = t && t.closest && t.closest("a");
     if (!a || e.button !== 0) return;

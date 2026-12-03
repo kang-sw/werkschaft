@@ -901,6 +901,7 @@
   "js.composer.send.key": "Отправить ({0})",
   "js.confirm.accept": "Подтвердить",
   "js.confirm.cancel": "Отмена",
+  "js.conv.act.no_host": "Это действие доступно только во встроенном представлении хост-приложения.",
   "js.conv.cluster.mails.one": "1 сообщение",
   "js.conv.cluster.mails.other": "сообщений: {0}",
   "js.conv.cluster.toggle": "Показать или скрыть свёрнутые ходы",

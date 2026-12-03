@@ -901,6 +901,7 @@
   "js.composer.send.key": "Invia ({0})",
   "js.confirm.accept": "Conferma",
   "js.confirm.cancel": "Annulla",
+  "js.conv.act.no_host": "Questa azione è disponibile solo in una vista incorporata in un'applicazione host.",
   "js.conv.cluster.mails.one": "1 messaggio",
   "js.conv.cluster.mails.other": "{0} messaggi",
   "js.conv.cluster.toggle": "Mostra o nascondi i turni ripiegati",

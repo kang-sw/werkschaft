@@ -901,6 +901,7 @@
   "js.composer.send.key": "Send ({0})",
   "js.confirm.accept": "Confirm",
   "js.confirm.cancel": "Cancel",
+  "js.conv.act.no_host": "This action is only available in an embedded host view.",
   "js.conv.cluster.mails.one": "1 mail",
   "js.conv.cluster.mails.other": "{0} mails",
   "js.conv.cluster.toggle": "Show or hide the folded turns",

@@ -297,6 +297,57 @@ a { color: var(--wb-primary); }
   box-shadow: none;
   transform: none;
 }
+/* Inline host actions share the reference wash and wrap with the sentence. */
+.wsact {
+  --wsact-color: var(--wb-primary);
+  display: inline;
+  appearance: none;
+  border: 0;
+  border-radius: 5.5px;
+  padding: .045em .24em;
+  font: inherit;
+  text-align: start;
+  line-height: 1.7;
+  vertical-align: baseline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--wsact-color) 88%, var(--wb-fg));
+  background: color-mix(in srgb, var(--wsact-color) 11%, transparent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--wsact-color) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.wsact-default, .wsact-blue { --wsact-color: var(--wb-primary); }
+.wsact-green { --wsact-color: var(--wb-ok); }
+.wsact-amber { --wsact-color: var(--wb-warn); }
+.wsact-red { --wsact-color: var(--wb-fail); }
+.wsact-muted { --wsact-color: var(--wb-muted-fg); }
+.wsact:hover {
+  background: color-mix(in srgb, var(--wsact-color) 19%, transparent);
+  text-decoration-color: var(--wsact-color);
+}
+.wsact:focus-visible {
+  outline: 2px solid var(--wsact-color);
+  outline-offset: 2px;
+}
+.wsact-ico {
+  display: inline-block;
+  margin-right: .16em;
+  vertical-align: -.06em;
+  line-height: 1;
+}
+.wsact-ico svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wsact-lbl { white-space: normal; overflow-wrap: anywhere; }
+
 .wbref-pop {
   position: fixed;
   z-index: var(--z-popovers, 60);

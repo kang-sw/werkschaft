@@ -901,6 +901,7 @@
   "js.composer.send.key": "送信 ({0})",
   "js.confirm.accept": "確認",
   "js.confirm.cancel": "キャンセル",
+  "js.conv.act.no_host": "この操作はホストに埋め込まれたビューでのみ利用できます。",
   "js.conv.cluster.mails.one": "メール 1 件",
   "js.conv.cluster.mails.other": "メール {0} 件",
   "js.conv.cluster.toggle": "折りたたんだターンを表示/非表示",
