@@ -1,0 +1,24 @@
+// Package toolgen compiles the deliberately small declaration-only TypeScript
+// tool vocabulary to fresh Go MCP definitions. It has no runtime MCP dependency.
+//
+// Declarations live in namespace ws (nested namespaces are supported). Functions
+// take zero arguments or one optional/required inline object argument. Types are
+// primitives, literal unions, nullable unions, arrays, nested objects and Record.
+// Common type/interface declarations are ignored; referenced aliases require a
+// schemaRef or rawSchema. Unsupported syntax fails instead of silently degrading.
+//
+// JSDoc prose is the full description. Each function requires @tier 0|1|2 and
+// @brief text. @tool overrides its canonical dotted name. Schema tags apply to
+// the annotated function's input or annotated property: @additionalProperties
+// and @schemaOneOf take JSON; @requiredNil emits a typed nil required slice;
+// @enumRef and @itemEnumRef take Go expressions; @schemaRef replaces a schema
+// with a Go expression; @rawSchema replaces it with a JSON object. @default,
+// @minimum, @maximum, @minItems, @maxItems and @uniqueItems take JSON values.
+// @itemDescription adds items.description; @emptyDescription retains an empty
+// description. int and @integer map to integer. @union oneOf switches an
+// anyOf union to oneOf. @requiredEmpty emits []string{}; @omitProperties removes
+// the properties key. enumRef propagates through scalar/array unions and copies
+// shared slices; nullable enum references append nil. Tags continue over subsequent
+// JSDoc lines until the next tag. ${wsusercmd.MaxName} in descriptions emits
+// fmt.Sprint of that Go constant. Only referenced internal Go packages import.
+package toolgen
