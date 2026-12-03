@@ -1,6 +1,7 @@
+import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
-import { harnessShort, metadata, stopped } from "./ui-strings.ts";
+import { formatRemoteError, harnessShort, metadata, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { CFDeployStatus, ContactSession, MountOptions, PairedDeviceView, PairCreateResult, ServeStatusView } from "./types.ts";
 
@@ -29,6 +30,15 @@ export function safePairingSVG(doc: Document, raw: string): SVGSVGElement {
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Pairing QR"); return svg;
 }
 
+function safeHTTPSURL(raw?: string): { href: string; label: string } | null {
+  const label = raw?.trim() ?? "";
+  if (!label) return null;
+  try {
+    const target = new URL(label);
+    return target.protocol === "https:" ? { href: target.href, label } : null;
+  } catch { return null; }
+}
+
 export function createServe(root: HTMLElement, options: MountOptions, t: Translate, run: (task: () => Promise<unknown>) => void,
   onStatus: (status: ServeStatusView) => void) {
   const doc = root.ownerDocument; const broker = options.broker; const adapter = options.localAdapter; const api = adapter?.api;
@@ -36,6 +46,12 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   const controller = new AbortController(); const signal = controller.signal;
   let visible = false; let destroyed = false; let pair: PairCreateResult | undefined; let tick: ReturnType<typeof globalThis.setTimeout> | undefined;
   let deployRevision = 0;
+  let serveState: ServeStatusView | undefined;
+  let deployState: CFDeployStatus | undefined;
+  let canVerifyOnly = false;
+  let startBusy = false; let verifyBusy = false; let redeployBusy = false;
+  let disconnectBusy = false; let teardownBusy = false; let pairingBusy = false;
+  let closeTeardownModal: (() => void) | undefined;
   const cleanups = new Map<string, () => void>();
   function action(text: string, task: () => Promise<unknown>, className = "rc-chip-btn") {
     const btn = button(doc, text, () => {
@@ -47,16 +63,63 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const section = el(doc, "section", "rc-serve-card"); section.append(el(doc, "h3", "", title)); element.append(section); return section;
   }
   const primary = card(t("Cloudflare 자동 연결"));
-  const start = action(t("Cloudflare로 로그인 & 자동 연결"), async () => {
-    if (!api) return; await api.startCFDeploy("", signal); await refreshDeploy();
+  const start = button(doc, t("Cloudflare로 로그인 & 자동 연결"), () => {
+    if (!api || start.disabled) return;
+    startBusy = true; syncControls();
+    run(async () => {
+      try { await api.startCFDeploy("", signal); await refreshDeploy(); }
+      finally { startBusy = false; if (!destroyed) syncControls(); }
+    });
   }, "rc-primary");
   const progress = el(doc, "div", "rc-serve-progress"); progress.setAttribute("role", "status");
+  const probeDetail = el(doc, "p", "rc-serve-probe-detail"); probeDetail.hidden = true;
   const oauth = el(doc, "a", "rc-serve-link", t("로그인 페이지 열기")); oauth.target = "_blank"; oauth.rel = "noopener noreferrer"; oauth.hidden = true;
   const copyOAuth = action(t("로그인 URL 복사"), () => doc.defaultView!.navigator.clipboard.writeText(oauth.href)); copyOAuth.hidden = true;
+  const workerUrlWrap = el(doc, "div", "rc-serve-worker-url"); workerUrlWrap.hidden = true;
+  const workerUrlLink = el(doc, "a", "rc-serve-link rc-serve-worker-link"); workerUrlLink.target = "_blank"; workerUrlLink.rel = "noopener noreferrer";
+  workerUrlWrap.append(workerUrlLink);
   const cancel = action(t("취소"), async () => { if (api) { await api.cancelCFDeploy(signal); await refreshDeploy(); } }); cancel.hidden = true;
   const error = el(doc, "p", "rc-modal-error"); const accounts = el(doc, "div", "rc-stack");
+  const verifyActions = el(doc, "div", "rc-serve-actions"); verifyActions.hidden = true;
+  const verifyRetry = button(doc, t("검증·연결만 다시 시도"), () => {
+    if (!api || verifyRetry.disabled) return;
+    verifyBusy = true; syncControls();
+    run(async () => {
+      try { await api.verifyPendingCFDeploy(signal); await refreshDeploy(); }
+      finally { verifyBusy = false; if (!destroyed) syncControls(); }
+    });
+  }, "rc-primary"); verifyRetry.hidden = true;
+  const fullRedeploy = button(doc, t("전체 재배포"), () => {
+    if (!api || fullRedeploy.disabled) return;
+    redeployBusy = true; syncControls();
+    run(async () => {
+      try { await api.startCFDeploy("", signal); await refreshDeploy(); }
+      finally { redeployBusy = false; if (!destroyed) syncControls(); }
+    });
+  }, "rc-chip-btn"); fullRedeploy.hidden = true;
+  verifyActions.append(verifyRetry, fullRedeploy);
   const retry = action(t("다시 시도"), async () => { if (api) { await api.startCFDeploy("", signal); await refreshDeploy(); } }); retry.hidden = true;
-  primary.append(start, progress, oauth, copyOAuth, cancel, error, accounts, retry);
+  const manageActions = el(doc, "div", "rc-serve-actions"); manageActions.hidden = true;
+  const disconnectBtn = button(doc, t("원격 연결 끊기 (Worker 유지)"), () => {
+    if (!api || disconnectBtn.disabled) return;
+    disconnectBusy = true; syncControls();
+    run(async () => {
+      try {
+        const status = await api.disconnectRemote(signal);
+        if (destroyed) return;
+        clearPairing();
+        applyServeStatus(status);
+        onStatus(status);
+        await refreshDeploy();
+      } finally { disconnectBusy = false; if (!destroyed) syncControls(); }
+    });
+  }, "rc-chip-btn"); disconnectBtn.hidden = true;
+  const teardownBtn = button(doc, t("Cloudflare Worker 삭제"), () => {
+    if (!api || teardownBtn.disabled) return;
+    openTeardownModal();
+  }, "rc-danger-btn"); teardownBtn.hidden = true;
+  manageActions.append(disconnectBtn, teardownBtn);
+  primary.append(start, progress, probeDetail, oauth, copyOAuth, workerUrlWrap, cancel, error, accounts, verifyActions, retry, manageActions);
   const advanced = el(doc, "details", "rc-serve-advanced");
   advanced.append(el(doc, "summary", "", t("고급: 직접 연결 (자가 호스팅 · 사설망 · Tunnel · SSH)")));
   const url = field(doc, "Worker URL"); const token = field(doc, "HOST_TOKEN") as HTMLInputElement; token.type = "password"; token.autocomplete = "off";
@@ -65,7 +128,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   advanced.append(url, token, name, action(t("저장"), async () => {
     if (!api) return;
     const status = await api.configureServe({ transport_kind: "direct_relay_ws", relay_url: url.value.trim(), host_token: token.value, host_name: name.value.trim() }, signal);
-    token.value = ""; if (!destroyed) onStatus(status);
+    token.value = ""; if (!destroyed) { applyServeStatus(status); onStatus(status); }
   }), action(t("연결 테스트"), async () => {
     if (!api) return;
     const result = await api.checkHealth(url.value.trim(), token.value, signal);
@@ -76,18 +139,146 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   const qr = el(doc, "div", "rc-serve-qr"); qr.hidden = true;
   const uri = el(doc, "textarea", "rc-input rc-serve-uri"); uri.readOnly = true; uri.setAttribute("aria-label", "ws-pair://v1 URI"); uri.hidden = true;
   const copy = action(t("URI 복사"), () => doc.defaultView!.navigator.clipboard.writeText(uri.value)); copy.hidden = true;
-  const issue = action(t("QR 발급 / 재발급"), async () => {
-    if (!api) return;
-    const result = await api.createPairing(signal); if (destroyed) return;
-    const svg = safePairingSVG(doc, result.qr_svg);
-    qr.firstChild?.remove(); qr.append(svg); pair = result;
-    uri.value = result.pair_uri; uri.hidden = false; copy.hidden = false; qr.hidden = false; countdownTick();
+  const issue = button(doc, t("QR 발급 / 재발급"), () => {
+    if (!api || issue.disabled) return;
+    pairingBusy = true; syncControls();
+    run(async () => {
+      try {
+        const result = await api.createPairing(signal); if (destroyed) return;
+        const svg = safePairingSVG(doc, result.qr_svg);
+        qr.firstChild?.remove(); qr.append(svg); pair = result;
+        uri.value = result.pair_uri; uri.hidden = false; copy.hidden = false; qr.hidden = false; countdownTick();
+      } finally { pairingBusy = false; if (!destroyed) syncControls(); }
+    });
   }, "rc-primary");
-  pairing.append(countdown, qr, uri, copy, issue);
+  const pairHint = el(doc, "p", "rc-serve-hint", t("먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요"));
+  pairing.append(countdown, qr, uri, copy, issue, pairHint);
   const devicesCard = card(t("페어링된 기기")); const devices = el(doc, "div", "rc-serve-devices"); devicesCard.append(devices);
   const sessionCard = card(t("이 PC 세션 원격 노출")); const sessions = el(doc, "div", "rc-serve-sessions"); sessionCard.append(sessions);
-  if (!api) { start.disabled = true; issue.disabled = true; setText(progress, t("이 PC 연결을 사용할 수 없습니다")); }
+  if (!api) setText(progress, t("이 PC 연결을 사용할 수 없습니다"));
   function stopTick() { if (tick !== undefined) globalThis.clearTimeout(tick); tick = undefined; }
+  function clearPairing() {
+    pair = undefined;
+    stopTick();
+    setText(countdown, "00:00");
+    qr.firstChild?.remove();
+    qr.hidden = true;
+    uri.value = "";
+    uri.hidden = true;
+    copy.hidden = true;
+  }
+  function syncControls() {
+    const deployRunning = deployState?.state === "running";
+    const opBusy = deployRunning || startBusy || verifyBusy || redeployBusy || disconnectBusy || teardownBusy;
+    start.disabled = !api || opBusy;
+    cancel.hidden = !deployRunning;
+    const showVerifyOnly = Boolean(api && canVerifyOnly && !deployRunning);
+    verifyActions.hidden = !showVerifyOnly;
+    verifyRetry.hidden = !showVerifyOnly;
+    verifyRetry.disabled = !api || opBusy;
+    fullRedeploy.hidden = !showVerifyOnly;
+    fullRedeploy.disabled = !api || opBusy;
+    retry.hidden = canVerifyOnly || (deployState?.state !== "failed" && deployState?.state !== "cancelled");
+    const connected = Boolean(api && serveState && serveState.transport_kind !== "local_only");
+    const hasCFWorker = Boolean(api && (serveState?.transport_kind === "cf_oauth" || serveState?.has_staged_cf_worker || canVerifyOnly));
+    disconnectBtn.hidden = !connected;
+    disconnectBtn.disabled = !api || opBusy;
+    teardownBtn.hidden = !hasCFWorker;
+    teardownBtn.disabled = !api || opBusy;
+    manageActions.hidden = !connected && !hasCFWorker;
+    const relayReady = Boolean(api && serveState && serveState.transport_kind !== "local_only" && serveState.relay_url && serveState.has_host_token);
+    issue.disabled = !relayReady || pairingBusy;
+    pairHint.hidden = !api || relayReady;
+  }
+  function applyServeStatus(status: ServeStatusView) {
+    serveState = status;
+    if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;
+    syncControls();
+  }
+  function openTeardownModal() {
+    if (!api || destroyed) return;
+    closeTeardownModal?.();
+    const previous = (doc as { activeElement?: unknown }).activeElement;
+    const modalController = new AbortController();
+    const modalSignal = modalController.signal;
+    const backdrop = el(doc, "div", "rc-modal-backdrop");
+    const modalCard = el(doc, "section", "rc-modal-card");
+    modalCard.setAttribute("role", "dialog"); modalCard.setAttribute("aria-modal", "true");
+    modalCard.setAttribute("aria-label", t("Cloudflare Worker 삭제")); modalCard.tabIndex = -1;
+    const heading = el(doc, "div", "rc-modal-head");
+    const closeModal = () => {
+      if (modalSignal.aborted) return;
+      modalController.abort();
+      backdrop.remove();
+      if (closeTeardownModal === closeModal) closeTeardownModal = undefined;
+      if (previous && typeof (previous as { focus?: unknown }).focus === "function" && (previous as { isConnected?: boolean }).isConnected) {
+        (previous as HTMLElement).focus();
+      }
+    };
+    closeTeardownModal = closeModal;
+    const closeBtn = button(doc, t("닫기"), closeModal);
+    heading.append(el(doc, "h3", "rc-modal-title", t("Cloudflare Worker 삭제")), closeBtn);
+    const modalError = el(doc, "p", "rc-modal-error"); modalError.setAttribute("role", "alert");
+    const workerName = serveState?.worker_name || deployState?.worker_name || "";
+    const notice = el(doc, "p", "rc-modal-notice",
+      t("이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 로컬 에이전트 세션 기록은 그대로 유지됩니다."));
+    const modalAccounts = el(doc, "div", "rc-stack");
+    const actionsRow = el(doc, "div", "rc-modal-actions");
+    const cancelBtn = button(doc, t("취소"), closeModal, "rc-chip-btn");
+    const confirmBtn = button(doc, t("Worker 삭제 확인"), () => { run(() => runTeardown("")); }, "rc-danger-btn");
+    actionsRow.append(cancelBtn, confirmBtn);
+    modalCard.append(heading, modalError);
+    if (workerName) modalCard.append(el(doc, "code", "rc-serve-worker-pill", workerName));
+    modalCard.append(notice, modalAccounts, actionsRow);
+    backdrop.append(modalCard);
+    root.append(backdrop);
+    backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeModal(); }, { signal: modalSignal });
+    const onKeyDown = (event: Event) => {
+      const keyEvent = event as KeyboardEvent;
+      if (keyEvent.key === "Escape") { event.stopPropagation(); closeModal(); return; }
+      if (keyEvent.key === "Tab" && typeof modalCard.querySelectorAll === "function") {
+        const nodes = [...modalCard.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href]")].filter((n) => !n.hidden);
+        const first = nodes[0]; const last = nodes.at(-1);
+        if (!first) { event.preventDefault(); modalCard.focus?.(); }
+        else if (keyEvent.shiftKey && (doc.activeElement === first || doc.activeElement === modalCard)) { event.preventDefault(); last?.focus?.(); }
+        else if (!keyEvent.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus?.(); }
+      }
+    };
+    modalCard.addEventListener("keydown", onKeyDown, { signal: modalSignal });
+    doc.addEventListener("keydown", (event) => { if ((event as KeyboardEvent).key === "Escape") closeModal(); }, { signal: modalSignal });
+    modalCard.focus?.();
+    async function runTeardown(accountId: string) {
+      if (!api || teardownBusy || destroyed || modalSignal.aborted) return;
+      teardownBusy = true; syncControls();
+      confirmBtn.disabled = true; cancelBtn.disabled = true;
+      setText(modalError, "");
+      reconcileKeyedChildren(modalAccounts, [] as { id: string; name: string }[], (a) => a.id, () => el(doc, "button"), () => {});
+      let succeeded = false;
+      try {
+        const status = await api.teardownCFWorker(accountId || undefined, modalSignal);
+        if (destroyed || modalSignal.aborted) return;
+        succeeded = true;
+        closeModal();
+        clearPairing();
+        applyServeStatus(status);
+        onStatus(status);
+      } catch (cause) {
+        if (destroyed || modalSignal.aborted) return;
+        setText(modalError, formatRemoteError(cause, t));
+        if (cause instanceof RemoteRequestError && cause.code === "multiple_accounts_select" && cause.accounts?.length) {
+          reconcileKeyedChildren(modalAccounts, cause.accounts, (a) => a.id, (account) =>
+            button(doc, account.name || account.id, () => { run(() => runTeardown(account.id)); }, "rc-chip-btn"),
+          (btn, account) => setText(btn, account.name || account.id));
+        }
+      } finally {
+        teardownBusy = false;
+        confirmBtn.disabled = false; cancelBtn.disabled = false;
+        if (!destroyed) syncControls();
+      }
+      if (succeeded && !destroyed) await refresh();
+    }
+  }
+  syncControls();
   function countdownTick() {
     stopTick();
     if (!visible || destroyed || doc.hidden || !pair) return;
@@ -99,12 +290,23 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   doc.addEventListener("visibilitychange", countdownTick, { signal });
   function deploy(status: CFDeployStatus) {
     if (destroyed) return; deployRevision++;
+    deployState = status;
+    if (status.state === "succeeded") canVerifyOnly = false;
+    else if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;
     const steps = ["preflight", "oauth", "deploy", "secret", "verify", "connect"];
     setText(progress, `${steps.map((step) => step === status.step ? `[${step}]` : step).join(" → ")} · ${status.state}`);
-    start.disabled = status.state === "running" || !api; cancel.hidden = status.state !== "running"; retry.hidden = status.state !== "failed" && status.state !== "cancelled";
+    const detail = status.state === "succeeded" ? "" : (status.last_probe_detail?.trim() ?? "");
+    setText(probeDetail, detail); probeDetail.hidden = !detail;
+    const safeWorker = safeHTTPSURL(status.worker_url);
+    if (safeWorker) {
+      workerUrlLink.href = safeWorker.href; setText(workerUrlLink, safeWorker.label); workerUrlWrap.hidden = false;
+    } else {
+      workerUrlLink.href = ""; setText(workerUrlLink, ""); workerUrlWrap.hidden = true;
+    }
     oauth.hidden = true; copyOAuth.hidden = true;
     if (status.state === "running" && status.step === "oauth" && status.oauth_url) {
-      try { const target = new URL(status.oauth_url); if (target.protocol === "https:") { oauth.href = target.href; oauth.hidden = false; copyOAuth.hidden = false; } } catch { /* Invalid URLs stay inert. */ }
+      const target = safeHTTPSURL(status.oauth_url);
+      if (target) { oauth.href = target.href; oauth.hidden = false; copyOAuth.hidden = false; }
     }
     const guidance: Record<string, string> = {
       missing_node_toolchain: t("Node.js와 npx를 설치한 뒤 다시 시도하세요"),
@@ -117,7 +319,11 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     reconcileKeyedChildren(accounts, status.error?.accounts ?? [], (a) => a.id, (account) =>
       action(account.name, async () => { if (api) { await api.startCFDeploy(account.id, signal); await refreshDeploy(); } }),
     (btn, account) => setText(btn, account.name));
-    if (status.state === "succeeded" && api) run(async () => { const statusView = await api.serveStatus(signal); if (!destroyed) onStatus(statusView); });
+    syncControls();
+    if (status.state === "succeeded" && api) run(async () => {
+      const statusView = await api.serveStatus(signal);
+      if (!destroyed) { applyServeStatus(statusView); onStatus(statusView); }
+    });
   }
   async function refreshDeploy() {
     if (!api) return;
@@ -173,13 +379,14 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     if (!api || destroyed) return;
     const [status, paired, directory] = await Promise.all([api.serveStatus(signal), api.listDevices(signal), api.listSessions(signal), refreshDeploy()]);
     if (destroyed) return;
+    applyServeStatus(status);
     onStatus(status); if (!url.value) url.value = status.relay_url; if (!name.value) name.value = status.host_name;
     updateDevices(paired.devices);
     await broker.receive(adapter!.hostId, { v: 1, type: "directory_snapshot", entries: directory.entries, ts: new Date().toISOString() });
     updateSessions();
   }
   return { element, refresh, updateSessions,
-    setVisible(value: boolean) { visible = value; countdownTick(); if (!value) for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); },
-    destroy() { destroyed = true; stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
+    setVisible(value: boolean) { visible = value; countdownTick(); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
+    destroy() { destroyed = true; closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };
 }
