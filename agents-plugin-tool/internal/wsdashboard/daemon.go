@@ -384,7 +384,8 @@ type Daemon struct {
 	userAlertsOnce sync.Once
 	userAlerts     *UserAlertRouter
 	localAlertSink *LocalDashboardSink
-	alarmDisarmer  AlarmDisarmer
+	alarmDisarmer  atomic.Pointer[AlarmDisarmer]
+	userAlarms     atomic.Pointer[UserAlarmService]
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store

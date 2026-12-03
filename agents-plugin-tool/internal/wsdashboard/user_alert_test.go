@@ -236,13 +236,13 @@ func TestDaemonDispatchUserAlertTitleAndDisarmOrder(t *testing.T) {
 		}
 	}
 	calls := 0
-	d.alarmDisarmer = func(reply, alarm string) (bool, error) {
+	d.SetAlarmDisarmer(func(reply, alarm string) (bool, error) {
 		calls++
 		if reply != "lead" || alarm != "a1" || len(d.LocalAlertSink().Pending()) != 5 {
 			t.Fatal("disarm ran before accepted delivery")
 		}
 		return true, nil
-	}
+	})
 	got, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: "lead", AlarmID: "a1"})
 	if err != nil || got.Status != "queued" || !got.AlarmDisarmed || calls != 1 {
 		t.Fatalf("queued disarm = %+v, %v, calls=%d", got, err, calls)
@@ -252,7 +252,7 @@ func TestDaemonDispatchUserAlertTitleAndDisarmOrder(t *testing.T) {
 		t.Fatal("failed dispatch disarmed alarm")
 	}
 	d.UserAlertRouter().SetPolicy(nil)
-	d.alarmDisarmer = func(string, string) (bool, error) { return false, errors.New("store unavailable") }
+	d.SetAlarmDisarmer(func(string, string) (bool, error) { return false, errors.New("store unavailable") })
 	_, _, _, cancel := d.LocalAlertSink().subscribe()
 	defer cancel()
 	got, err = d.DispatchUserAlert(context.Background(), UserAlert{AlarmID: "a1"})

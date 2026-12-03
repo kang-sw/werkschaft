@@ -331,12 +331,23 @@ func (d *Daemon) DispatchUserAlert(ctx context.Context, alert UserAlert) (AlertD
 	if err != nil {
 		return result, err
 	}
-	if alert.AlarmID != "" && d.alarmDisarmer != nil && (result.Status == "delivered" || result.Status == "queued") {
-		result.AlarmDisarmed, err = d.alarmDisarmer(alert.ReplyID, alert.AlarmID)
+	if alert.AlarmID != "" && (result.Status == "delivered" || result.Status == "queued") {
+		if disarm := d.alarmDisarmer.Load(); disarm != nil {
+			result.AlarmDisarmed, err = (*disarm)(alert.ReplyID, alert.AlarmID)
+		}
 		if err != nil {
 			result.AlarmDisarmed = false
 			fmt.Fprintf(d.log, "dashboard: disarm user alarm %s: %v\n", alert.AlarmID, err)
 		}
 	}
 	return result, nil
+}
+
+// SetAlarmDisarmer binds the one-shot removal callback safely during dispatch.
+func (d *Daemon) SetAlarmDisarmer(fn AlarmDisarmer) {
+	if fn == nil {
+		d.alarmDisarmer.Store(nil)
+		return
+	}
+	d.alarmDisarmer.Store(&fn)
 }

@@ -602,6 +602,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// sentUserRev is the user commands' revision this stream last sent (see
 		// userCommandRev); only a page on this machine is sent one.
 		sentUserRev := ""
+		sentAlarmRev := int64(0)
 		// sentAccountRev tracks account/slot mutations; initialized to the
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
@@ -860,6 +861,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			if localStream && src.key.replyID != "" {
+				if rev := d.userAlarmRev(src.key.replyID); rev != sentAlarmRev {
+					if sink.event("user-alarms", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {
+						return false
+					}
+					sentAlarmRev = rev
+					sent = true
+				}
 				if rev := d.userCommandRev(src.key.replyID); rev != "" && rev != sentUserRev {
 					if sink.event("usercmd", fmt.Appendf(nil, `{"rev":%q}`, rev)) != nil {
 						return false
