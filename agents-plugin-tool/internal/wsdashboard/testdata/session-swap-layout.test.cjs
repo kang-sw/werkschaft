@@ -682,3 +682,14 @@ test('standalone viewport relay keeps its animation-frame fallback and pause can
   c.pauseDocFrames(false); w.scheduler.tick();
   assert.deepEqual(w.posts, [['fallback', 22]]);
 });
+
+test('synchronous FOLLOW restore during boot retains phased reads and writes', () => {
+  const { h, log } = scrollWorld();
+  const tok = h.cs.captureAnchor();
+  h.cs.restoreAnchor(tok, true);
+  assert.deepEqual(log, []);
+  h.context.swapBoot = false; h.context.wsLayoutFlush();
+  assert.equal(h.top, h.max);
+  assert.equal(log.filter(x => x === 'write').length, 1);
+  assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
+});

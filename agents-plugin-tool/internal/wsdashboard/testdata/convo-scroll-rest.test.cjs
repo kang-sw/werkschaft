@@ -147,3 +147,24 @@ test("scrolling up disengages and scrolling back to the bottom re-engages, for a
   assert.equal(h.gap, 0);
   assert.equal(h.btnShown, false);
 });
+
+test("synchronous FOLLOW restore repairs a swap clamp before any animation frame", () => {
+  const h = bottom();
+  h.stream(120); h.settleAll();
+  const tok = h.cs.captureAnchor();
+  h.clearStream(); // browser clamps while the live region is replaced
+  h.stream(120);
+  assert.equal(h.gap, 120);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.gap, 0, "no frame may paint the clamped position");
+  assert.equal(h.mode, "follow");
+});
+
+test("asynchronous FOLLOW restore still waits for its scheduled pin", () => {
+  const h = bottom(), tok = h.cs.captureAnchor();
+  h.stream(120);
+  h.cs.restoreAnchor(tok, false);
+  assert.equal(h.gap, 120);
+  h.frame();
+  assert.equal(h.gap, 0);
+});
