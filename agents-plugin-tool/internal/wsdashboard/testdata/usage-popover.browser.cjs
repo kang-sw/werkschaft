@@ -76,6 +76,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
     };
   }, { now: fx.now, koTable });
   for (const content of scripts) await page.addScriptTag({ content });
+  assert.deepEqual(errors, [], 'fixture initialization');
   await page.locator('.usage-toggle .usage-harness').first().waitFor({ state: 'attached' });
   return { page, errors };
 }
@@ -86,7 +87,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
   try {
     // 1. Visual side-by-side comparison + geometry across Dark & Light at 680 / 480 / 360 popover widths
     const widths = [
-      { label: '680', viewport: 1280, mockW: 'auto', minW: 660, maxW: 682 },
+      { label: '1080', viewport: 1280, mockW: 'auto', minW: 1079, maxW: 1081 },
       { label: '480', viewport: 496, mockW: 'compact', minW: 460, maxW: 482 },
       { label: '360', viewport: 376, mockW: 'narrow', minW: 340, maxW: 362 },
     ];
@@ -124,12 +125,13 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
           const barBox = await page.locator('#shell-bottom').boundingBox();
           assert.ok(popBox && barBox, `${tag}: boxes exist`);
           assert.ok(popBox.y >= 0 && popBox.y + popBox.height <= barBox.y + 2, `${tag}: popover (${popBox.y}+${popBox.height}) stays above bottom bar (${barBox.y})`);
+          assert.ok(Math.abs(popBox.height - 720) <= 1, `${tag}: unified frame height`);
           assert.ok(popBox.width >= w.minW && popBox.width <= w.maxW, `${tag}: width ${popBox.width} within [${w.minW}, ${w.maxW}]`);
         };
         await checkAboveBar(`${theme}/${w.label}/modeA`);
 
         // At 680px verify Claude and Codex slot pills stay on a single line (no wrap).
-        if (w.label === '680') {
+        if (w.label === '1080') {
           for (const k of ['claude', 'codex']) {
             const wrapped = await pop.locator(`.up-hr[data-k="${k}"] .up-sp`).evaluateAll(btns => {
               const tops = btns.map(b => Math.round(b.getBoundingClientRect().top));
@@ -203,7 +205,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(workCheck.previewCurves, 2);
         assert.ok(workCheck.pinTexts[0].includes('Cl·Work · 12분 전'), workCheck.pinTexts[0]);
         assert.equal(workCheck.rowPreviewVisible, true);
-        if (w.label === '680') {
+        if (w.label === '1080') {
           await pop.screenshot({ path: path.join(outDir, `preview-cached-${theme}-680.png`) });
         }
 
@@ -219,7 +221,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(personalCheck.noCacheCallouts.length, 2);
         assert.ok(personalCheck.noCacheCallouts[0].includes('캐시 없음 · 클릭해 전환 후 조회'));
         assert.equal(personalCheck.noCacheRowHidden, false);
-        if (w.label === '680') {
+        if (w.label === '1080') {
           await pop.screenshot({ path: path.join(outDir, `preview-nocache-${theme}-680.png`) });
         }
 
@@ -233,7 +235,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(restored.liveVisible, true);
 
         // Full interaction suite once per theme at 680px
-        if (w.label === '680') {
+        if (w.label === '1080') {
           // Hover focus dims other harnesses to 0.18 with zero SVG re-render; click locks; Esc unlocks; second Esc closes.
           await pop.locator('.up-hr[data-k="codex"] .up-hr-name').hover();
           await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.up-ser[data-k="claude"]')).opacity) <= 0.22);

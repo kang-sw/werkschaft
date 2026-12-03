@@ -9,7 +9,7 @@ const { makeEnv, flush, nodes, hasClass, richWerkPayload } = require('./testdata
 const RAIL_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/rail.js'), 'utf8');
 const POP_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/dashboard-rail-popovers.js'), 'utf8');
 
-test('responsive layout states: wide (>=1240px), tabbed (<1240px), resize crossover, single (CLI-only), werk-only, and empty', async () => {
+test('unified wide layout normalizes tabbed below 1240px without redraw; single and werk-only', async () => {
   const now = Date.UTC(2026, 10, 29, 12, 0);
   const env = makeEnv({ now, innerWidth: 1360 });
   env.set(richWerkPayload(now));
@@ -22,49 +22,31 @@ test('responsive layout states: wide (>=1240px), tabbed (<1240px), resize crosso
 
   // Wide (>= 1240px): side-by-side columns, no group tab bar, Group 1 controls visible.
   assert.equal(pop.el.attributes['data-layout'], 'wide');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
   assert.equal(pop.el.querySelector('.up-col1').hidden, false);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-axis-seg').hidden, false);
   assert.equal(pop.el.querySelector('.up-legend-btn').hidden, false);
 
-  // Resize below 1240px -> flips to tabbed layout with Group 1 active by default.
-  env.setWidth(1100);
-  env.window.emit('resize');
-  const rz1 = env.timers.filter(t => t.live && t.ms === 60).at(-1);
-  assert.ok(rz1);
-  rz1.fn();
-  assert.equal(pop.el.attributes['data-layout'], 'tabbed');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col1').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, true);
-  assert.equal(pop.el.querySelector('.up-axis-seg').hidden, false);
-
-  // Click Group 2 tab -> hides Group 1 & its header controls, shows Group 2, invokes place().
-  const placesBeforeTab = places;
-  const gtabs = nodes(pop.el, '.up-gtab');
-  assert.equal(gtabs.length, 2);
-  gtabs[1].emit('click', { stopPropagation() {} });
-  assert.equal(pop.el.querySelector('.up-col1').hidden, true);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, false);
-  assert.equal(pop.el.querySelector('.up-axis-seg').hidden, true);
-  assert.equal(pop.el.querySelector('.up-legend-btn').hidden, true);
-  assert.ok(places > placesBeforeTab);
-
-  // Resize back >= 1240px -> returns to wide 2-column layout.
-  env.setWidth(1280);
-  env.window.emit('resize');
-  env.timers.filter(t => t.live && t.ms === 60).at(-1).fn();
-  assert.equal(pop.el.attributes['data-layout'], 'wide');
-  assert.equal(pop.el.querySelector('.up-col1').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, false);
+  const group = pop.el.querySelector('.up-col2').children[0];
+  for (const width of [1100, 1280]) {
+    env.setWidth(width);
+    env.window.emit('resize');
+    env.timers.filter(t => t.live && t.ms === 60).at(-1).fn();
+    assert.equal(pop.el.attributes['data-layout'], 'wide');
+    assert.equal(pop.el.querySelector('.up-col1').hidden, false);
+    assert.equal(pop.el.querySelector('.up-col2').hidden, false);
+    assert.equal(pop.el.querySelector('.up-col2').children[0], group);
+  }
+  assert.ok(pop.el.querySelector('.up-bottom-split'));
+  assert.match(readAssetSource('wsdashboard', 'usage.css'), /\.up-bottom-split/);
 
   // Werk-only (!hasGroup1 && hasGroup2) -> direct Group 2 with no group tabs or Group 1 controls.
   env.set(richWerkPayload(now, { withGroup1: false }));
   pop.open();
   await flush();
   assert.equal(pop.el.attributes['data-layout'], 'werk-only');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
   assert.equal(pop.el.querySelector('.up-col1').hidden, true);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-axis-seg').hidden, true);
@@ -229,7 +211,7 @@ test('all 11 locales localize Group 2 Tab 1 & Tab 2 without raw js.usage.* keys'
   }
 });
 
-test('railPopPlace clamps 1200px wide usage popover within viewport margins from bottom bar and top header', () => {
+test('railPopPlace clamps 1080px wide usage popover within viewport margins from bottom bar and top header', () => {
   const railWin = {};
   vm.runInNewContext(RAIL_SOURCE, { window: railWin });
   const placeFn = POP_SOURCE.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
@@ -257,15 +239,15 @@ test('railPopPlace clamps 1200px wide usage popover within viewport margins from
     };
   }
 
-  // Bottom-right status bar anchor at 1280x760 with 1200px wide popover.
-  const bot = runPlace({ vw: 1280, vh: 760, popW: 1200, popH: 520, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1080, right: 1264 } });
-  assert.ok(bot.left >= 8 && bot.left + 1200 <= 1280 - 8, `bottom left=${bot.left}`);
-  assert.ok(bot.top >= 8 && bot.top + 520 <= 734, `bottom top=${bot.top}`);
+  // Bottom-right status bar anchor at 1280x760 with 1080px wide popover.
+  const bot = runPlace({ vw: 1280, vh: 760, popW: 1080, popH: 676, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1080, right: 1264 } });
+  assert.ok(bot.left >= 8 && bot.left + 1080 <= 1280 - 8, `bottom left=${bot.left}`);
+  assert.ok(bot.top >= 8 && bot.top + 676 <= 734, `bottom top=${bot.top}`);
   assert.ok(bot.maxHeight <= 734 - 14);
 
-  // Top header centered anchor at 1280x760 with 1200px wide popover.
-  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1200, popH: 900, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
-  assert.ok(hdr.left >= 8 && hdr.left + 1200 <= 1280 - 8, `header left=${hdr.left}`);
+  // Top header centered anchor at 1280x760 with 1080px wide popover.
+  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1080, popH: 676, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
+  assert.ok(hdr.left >= 8 && hdr.left + 1080 <= 1280 - 8, `header left=${hdr.left}`);
   assert.ok(hdr.top >= 8, `header top=${hdr.top}`);
   assert.ok(hdr.maxHeight <= 760 - 32 - 12, `header maxHeight=${hdr.maxHeight}`);
 });
@@ -295,7 +277,7 @@ test('Finding #2: live-daemon empty slot maps and uninstalled pi-rpc keep werk-o
   assert.equal(pop.el.attributes['data-layout'], 'werk-only');
   assert.equal(pop.el.querySelector('.up-col1').hidden, true);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
 
   // Without Group 2, same live-daemon implicit-only slot map activates empty layout.
   env.set({ entries: [], warnPercent: 80, critPercent: 95 });
@@ -671,13 +653,8 @@ test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes,
   assert.equal(woTip.hidden, true);
   pWo.close();
 
-  // CSS assertions: wide-mode bidirectional stretch & scoped flex isolation.
   const css = readAssetSource('wsdashboard', 'usage.css');
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*stretch;/);
-  assert.doesNotMatch(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*start;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-grp1\s*>\s*\.up-rows\s*\{[^}]*flex:\s*1 1 auto;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-sess\s*\{[^}]*margin-top:\s*auto;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-bgrid\s*\{[^}]*flex:\s*1 1 auto;[^}]*align-items:\s*stretch;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-foot\s*\{[^}]*margin-top:\s*auto;/);
+  assert.match(css, /\.up-bottom-split\s*\{[^}]*grid-template-columns: minmax\(0, 1.05fr\) minmax\(0, 0.95fr\)/);
+  assert.match(css, /\.up-col2 > \.up-sess\s*\{[^}]*margin-top: 0/);
   assert.match(css, /\.up-w-bstrip\s*\{[^}]*border-top:\s*1px solid/);
 });

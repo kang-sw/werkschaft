@@ -63,6 +63,7 @@ async function captureReference(browser, mode, width, out) {
 
     const pop = page.locator('.usage-pop');
     const host = pop.locator('.up-token-view');
+    const pinned = pop.locator('.up-pinned');
     const modes = ['progress', 'timeline', 'matrix', 'heatmap', 'telemetry'];
     const select = async mode => {
       await pop.locator('.up-as-opt[data-v="' + mode + '"]').click();
@@ -76,11 +77,12 @@ async function captureReference(browser, mode, width, out) {
     await select('matrix');
     assert.equal(await pop.locator('.up-col1').isVisible(), false);
     assert.equal(await pop.locator('.up-col2').isVisible(), false);
-    assert.equal(await host.locator('.up-tv-a-kpi').count(), 4);
+    assert.equal(await pinned.locator('.up-tv-a-kpi').count(), 4);
     assert.deepEqual(await host.locator('.up-tv-a-row').evaluateAll(els => els.map(el => el.dataset.harness)), roster);
     const expected = total(payload.tokenMatrix.harnesses.claude.rolling['7d'].totals).toLocaleString('ko');
     assert.equal(await host.locator('.up-tv-a-row').first().locator('.up-tv-a-week .up-tv-a-num').getAttribute('title'), expected);
     const expand = host.locator('.up-tv-a-row').first().locator('button');
+    assert.equal(await host.locator('.up-tv-a-row button[aria-expanded="true"]').count(), 2);
     await expand.click();
     await assertFitsViewport(pop);
     assert.equal(await host.locator('.up-tv-a-models tbody tr').count(), 2);
@@ -115,16 +117,37 @@ async function captureReference(browser, mode, width, out) {
     await pop.waitFor({ state: 'hidden', timeout: 2000 });
     await page.locator('.usage-toggle').click();
     await select('telemetry');
-    assert.equal(await host.locator('.up-tv-d-bar').count(), 7);
+    assert.equal(await pinned.locator('.up-tv-d-bar').count(), 7);
     assert.equal(await host.locator('.up-tv-d-row').count(), 5);
-    await host.locator('.up-tv-d-showZero').uncheck();
+    await pinned.locator('.up-tv-d-showZero').uncheck();
     assert.equal(await host.locator('.up-tv-d-row').count(), 4);
-    await host.locator('.up-tv-d-showZero').check();
+    await pinned.locator('.up-tv-d-showZero').check();
     await assertFitsViewport(pop);
-    const models = host.locator('.up-tv-d-models');
+    const models = pinned.locator('.up-tv-d-models');
     await models.uncheck();
     await models.check();
     await assertFitsViewport(pop);
+
+    // Frame geometry is invariant across every tab, including viewport clamps.
+    for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
+      await page.setViewportSize({ width, height });
+      let reference;
+      for (const mode of modes) {
+        await select(mode);
+        const box = await pop.boundingBox();
+        assert.ok(Math.abs(box.width - Math.min(1080, width - 16)) <= 1);
+        assert.ok(Math.abs(box.height - Math.min(720, height - 84)) <= 1);
+        if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
+        reference = box;
+        await assertFitsViewport(pop);
+        await assertNoHorizontalOverflow(page, mode, Math.min(1080, width - 16));
+        assert.equal(await pop.locator('.up-hd').evaluate(node => getComputedStyle(node).flexWrap), 'nowrap');
+        const centers = await pop.locator('.up-hd').evaluate(node => [...node.children].filter(el => el.getBoundingClientRect().height).map(el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; }));
+        assert.ok(Math.max(...centers) - Math.min(...centers) <= 1);
+        assert.equal(await pinned.isVisible(), modes.indexOf(mode) >= 2);
+        if (mode === 'telemetry' && width === 420) assert.ok(await host.locator('.up-tv-d-table-wrap').evaluate(node => node.scrollWidth > node.clientWidth));
+      }
+    }
 
     const out = process.env.WS_USAGE_CAPTURE_DIR;
     if (out) mkdirSync(out, { recursive: true });
@@ -163,9 +186,10 @@ async function captureReference(browser, mode, width, out) {
         const pricingPop = pricingPage.locator('.usage-pop');
         await pricingPop.locator('[data-v="telemetry"]').click();
         const view = pricingPop.locator('.up-token-view');
-        assert.equal(await view.locator('.d-price-note').count(), 1);
-        assert.match(await view.locator('.d-price-source').getAttribute('title'), /2026.*https:\/\/models.dev\/api.json/);
-        assert.equal(await view.locator('.up-tv-d-stat').count(), 6);
+        const controls = pricingPop.locator('.up-pinned');
+        assert.equal(await controls.locator('.d-price-note').count(), 1);
+        assert.match(await controls.locator('.d-price-source').getAttribute('title'), /2026.*https:\/\/models.dev\/api.json/);
+        assert.equal(await controls.locator('.up-tv-d-stat').count(), 6);
         const subtotal = pricingPayload.tokenMatrix.harnesses.claude.rolling['7d'].totals;
         const amount = new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(subtotal.pricedUSD);
         assert.equal(await view.locator('.up-tv-d-row[data-harness="claude"] .d-price-value').textContent(), amount);

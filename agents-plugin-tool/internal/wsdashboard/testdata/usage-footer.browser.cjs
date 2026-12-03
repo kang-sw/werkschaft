@@ -111,6 +111,8 @@ function entries(variant) {
         await dialog.waitFor({ state: 'visible' });
         const popBox = await dialog.boundingBox();
         const barBox = await page.locator('#shell-bottom').boundingBox();
+        assert.ok(Math.abs(popBox.width - Math.min(1080, width - 16)) <= 1);
+        assert.ok(Math.abs(popBox.height - 720) <= 1);
         assert.ok(popBox && barBox && popBox.y >= 0 && popBox.y + popBox.height <= barBox.y + 1, `${theme}/${width}/${variant}: usage popover opens upward above bottom bar`);
         assert.equal(await button.getAttribute('aria-expanded'), 'true');
         assert.ok((await dialog.textContent()).includes(variant === 'weekly' ? 'Codex' : 'Claude')); // harness names, never the source
