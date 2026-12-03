@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,12 +31,14 @@ import (
 )
 
 type cfTestStore struct {
-	mu          sync.Mutex
-	cfg         ServeConfig
-	pending     []string
-	promotions  int
-	failPending bool
-	failPromote bool
+	mu           sync.Mutex
+	cfg          ServeConfig
+	pending      []string
+	promotions   int
+	failPending  bool
+	failPromote  bool
+	meta         CFDeployMetadata
+	failMetadata bool
 }
 
 func (s *cfTestStore) HostIdentity() HostIdentity { return HostIdentity{HostID: "host_test"} }
@@ -61,8 +66,30 @@ func (s *cfTestStore) PromotePendingHostToken(kind TransportKind, relay string) 
 	s.cfg.TransportKind, s.cfg.RelayURL = kind, relay
 	s.cfg.HostID = "host_test"
 	s.cfg.HostToken, s.cfg.PendingHostToken = s.cfg.PendingHostToken, ""
+	if kind == TransportCFOAuth {
+		s.meta.PendingRelayURL = ""
+		s.meta.CFOwnedDevices = true
+	}
 	s.promotions++
 	return nil
+}
+
+func (s *cfTestStore) CFDeployMetadata() CFDeployMetadata {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.meta
+}
+func (s *cfTestStore) SetCFDeployMetadata(meta CFDeployMetadata) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failMetadata {
+		return errors.New("private metadata failure")
+	}
+	s.meta = meta
+	return nil
+}
+func (s *cfTestStore) ClearCFDeployMetadata() error {
+	return s.SetCFDeployMetadata(CFDeployMetadata{})
 }
 
 type cfTestCall struct {
@@ -117,6 +144,7 @@ func (c *cfTestCommands) Run(ctx context.Context, spec CommandSpec, output func(
 			return errors.New("incorrect secret stdin")
 		}
 		output(input) // Even a misbehaving command's secret echo stays private.
+	case "delete":
 	default:
 		return errors.New("unexpected command")
 	}
@@ -299,7 +327,7 @@ func TestCFDeployAuthFailureRetainsActiveConfig(t *testing.T) {
 	connected := false
 	r.opts.OnConnect = func(context.Context, ServeConfig) error { connected = true; return nil }
 	status := cfTestStart(t, r, "")
-	if status.State != DeployFailed || status.Error.Code != DeployErrorFailed || status.Step != DeployVerify || checked.Load() != 12 {
+	if status.State != DeployFailed || status.Error.Code != DeployErrorFailed || status.Step != DeployVerify || checked.Load() != 26 {
 		t.Fatalf("unexpected auth failure: %+v", status)
 	}
 	after := store.ServeConfig()
@@ -631,7 +659,14 @@ func TestCFDeployPropagation(t *testing.T) {
 					t.Fatalf("attempts=%d", attempts)
 				}
 			} else {
-				if attempts != 12 || fmt.Sprint(delays) != "[1s 2s 3s 4s 5s 5s 5s 5s 5s 5s 5s]" {
+				var elapsed time.Duration
+				for i, delay := range delays {
+					elapsed += delay
+					if delay != time.Duration(min(i+1, 5))*time.Second {
+						t.Fatalf("unexpected backoff %v", delays)
+					}
+				}
+				if attempts != 26 || elapsed != 120*time.Second {
 					t.Fatalf("attempts=%d delays=%v", attempts, delays)
 				}
 			}
@@ -664,5 +699,389 @@ func TestCFDeployOAuthURLLifecycle(t *testing.T) {
 				t.Fatalf("OAuth URL at %s/%s", state, step)
 			}
 		}
+	}
+}
+
+func TestCFVerifyBudgetAndProbeDeadlines(t *testing.T) {
+	for _, budget := range []time.Duration{120 * time.Second, 12 * time.Second} {
+		t.Run(budget.String(), func(t *testing.T) {
+			store := &cfTestStore{}
+			start := time.Unix(0, 0)
+			now := start
+			var probes int
+			var details []CFDeployStatus
+			r := NewCFDeployRunner(CFDeployOptions{Store: store, VerifyBudget: budget,
+				Now:        func() time.Time { return now },
+				Sleep:      func(ctx context.Context, d time.Duration) error { now = now.Add(d); return ctx.Err() },
+				OnProgress: func(s CFDeployStatus) { details = append(details, s) },
+				HTTPClient: &http.Client{Transport: cfTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+					deadline, ok := req.Context().Deadline()
+					cap := min(15*time.Second, budget-now.Sub(start))
+					remaining := time.Until(deadline)
+					if !ok || remaining <= 0 || remaining > cap || remaining < cap-time.Second {
+						t.Errorf("probe timeout=%v cap=%v deadline=%v", remaining, cap, ok)
+					}
+					if req.URL.Path == "/v1/health" {
+						probes++
+						if budget < 60*time.Second || now.Sub(start) < 60*time.Second {
+							return nil, &net.DNSError{Err: "private-token", Name: "secret-query"}
+						}
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+							`{"status":"ok","protocol":"ws-remote-relay/v1"}`)), Header: make(http.Header)}, nil
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"slots":[]}`)), Header: make(http.Header)}, nil
+				})},
+			})
+			defer r.Close()
+			message := r.verifyPropagation(context.Background(), "https://worker.example", "host", "private-token")
+			if budget == 120*time.Second {
+				if message != "" || now.Sub(start) != 60*time.Second || probes != 15 {
+					t.Fatalf("elapsed=%v probes=%d message=%s", now.Sub(start), probes, message)
+				}
+			} else if message == "" || now.Sub(start) != budget || !strings.Contains(message, "dns_lookup_failed") {
+				t.Fatalf("elapsed=%v message=%s", now.Sub(start), message)
+			}
+			if len(details) == 0 || details[0].LastProbeDetail == "" {
+				t.Fatal("failed probe did not emit live detail")
+			}
+			encoded, _ := json.Marshal(details)
+			for _, private := range []string{"private-token", "secret-query"} {
+				if strings.Contains(message+string(encoded), private) {
+					t.Fatal("verification reflected transport secrets")
+				}
+			}
+		})
+	}
+}
+
+func TestCFVerifyPendingAsyncCancelAndRetry(t *testing.T) {
+	store := &cfTestStore{cfg: ServeConfig{PendingHostToken: "pending-private"}, meta: CFDeployMetadata{
+		WorkerName: "persisted-worker", AccountID: "persisted-account", PendingRelayURL: "https://persisted.example.workers.dev"}}
+	entered := make(chan struct{})
+	var once sync.Once
+	var cancelProbe atomic.Bool
+	cancelProbe.Store(true)
+	var progressMu sync.Mutex
+	var progress []CFDeployStatus
+	r := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: t.TempDir(),
+		Commands: &cfTestCommands{store: store, missing: "node"},
+		OnProgress: func(s CFDeployStatus) {
+			progressMu.Lock()
+			progress = append(progress, s)
+			progressMu.Unlock()
+		},
+		HTTPClient: &http.Client{Transport: cfTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+			if cancelProbe.Load() {
+				once.Do(func() { close(entered) })
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			body := `{"status":"ok","protocol":"ws-remote-relay/v1"}`
+			if strings.HasSuffix(req.URL.Path, "/slots") {
+				if req.Header.Get("Authorization") != "Bearer pending-private" {
+					t.Error("verify did not use pending token")
+				}
+				body = `{"slots":[]}`
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		})},
+	})
+	defer r.Close()
+	initial, err := r.VerifyPending()
+	if err != nil || initial.State != DeployRunning || initial.Step != DeployVerify || !initial.CanVerifyOnly || initial.WorkerName != "persisted-worker" || initial.WorkerURL != store.CFDeployMetadata().PendingRelayURL {
+		t.Fatalf("initial=%+v err=%v", initial, err)
+	}
+	wstestutil.WaitSignal(t, "verify probe entered", entered)
+	if _, err := r.VerifyPending(); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("concurrent verify=%v", err)
+	}
+	if _, err := r.TryBeginOperation(); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("concurrent disconnect=%v", err)
+	}
+	if err := r.Teardown(context.Background(), "", nil); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("concurrent teardown=%v", err)
+	}
+	if !r.Cancel() || r.Status().State != DeployCancelled || !r.CanVerifyOnly() {
+		t.Fatal("cancellation lost pending retry or did not join")
+	}
+	if store.ServeConfig().PendingHostToken != "pending-private" || store.CFDeployMetadata().PendingRelayURL == "" {
+		t.Fatal("cancellation changed pending credentials")
+	}
+	cancelProbe.Store(false)
+	if _, err := r.VerifyPending(); err != nil {
+		t.Fatal(err)
+	}
+	final := cfTestFinished(t, r)
+	if final.State != DeploySucceeded || final.Step != DeployConnect || final.CanVerifyOnly || store.promotions != 1 || !store.CFDeployMetadata().CFOwnedDevices {
+		t.Fatalf("retry=%+v", final)
+	}
+	if _, err := r.VerifyPending(); !errors.Is(err, ErrNoPendingDeploy) {
+		t.Fatalf("verified pending=%v", err)
+	}
+	progressMu.Lock()
+	defer progressMu.Unlock()
+	for _, s := range progress {
+		if s.Step != DeployVerify && s.Step != DeployConnect {
+			t.Fatalf("verify invoked deployment step %s", s.Step)
+		}
+	}
+	encoded, _ := json.Marshal(progress)
+	if strings.Contains(string(encoded), "pending-private") {
+		t.Fatal("pending token leaked in progress")
+	}
+}
+
+func TestCFVerifyPendingGuards(t *testing.T) {
+	for _, missing := range []string{"token", "url", "invalid"} {
+		t.Run(missing, func(t *testing.T) {
+			store := &cfTestStore{cfg: ServeConfig{PendingHostToken: "private"}, meta: CFDeployMetadata{PendingRelayURL: "https://worker.example"}}
+			switch missing {
+			case "token":
+				store.cfg.PendingHostToken = ""
+			case "url":
+				store.meta.PendingRelayURL = ""
+			case "invalid":
+				store.meta.PendingRelayURL += "?token=private"
+			}
+			r := NewCFDeployRunner(CFDeployOptions{Store: store})
+			defer r.Close()
+			_, err := r.VerifyPending()
+			if missing == "invalid" {
+				var step *DeployStepError
+				if !errors.As(err, &step) || strings.Contains(r.Status().WorkerURL, "private") {
+					t.Fatalf("invalid URL guard=%v", err)
+				}
+			} else if !errors.Is(err, ErrNoPendingDeploy) {
+				t.Fatalf("missing pending guard=%v", err)
+			}
+			release, err := r.TryBeginOperation()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.VerifyPending(); !errors.Is(err, ErrDeployRunning) {
+				t.Fatalf("busy must precede missing guard: %v", err)
+			}
+			release()
+			release() // release is idempotent.
+		})
+	}
+}
+
+func TestCFTeardownOutcomesAndOrdering(t *testing.T) {
+	const account = "0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		name, output string
+		cmdErr       error
+		want         DeployErrorCode
+	}{
+		{name: "success"},
+		{name: "missing", output: "code: 10007 Worker not found", cmdErr: errors.New("exit 1")},
+		{name: "script-missing", output: "script_not_found", cmdErr: errors.New("exit 1")},
+		{name: "404", output: "HTTP 404", cmdErr: errors.New("exit 1")},
+		{name: "auth-precedes-missing", output: "not authenticated; Worker not found 10007", cmdErr: errors.New("private-token"), want: DeployErrorAuthRequired},
+		{name: "auth-code", output: `{"code":10000,"message":"404"}`, cmdErr: errors.New("exit 1"), want: DeployErrorAuthRequired},
+		{name: "auth-9109", output: "code: 9109 invalid access token 10007", cmdErr: errors.New("exit 1"), want: DeployErrorAuthRequired},
+		{name: "accounts-precede-missing", output: "Multiple accounts available; subdomain required; not found 404\n- Team (" + account + ")", cmdErr: errors.New("exit 1"), want: DeployMultipleAccountsSelect},
+		{name: "failed", output: "private-token Authorization HOST_TOKEN ?secret=credential", cmdErr: errors.New("private-token"), want: DeployErrorTeardownFailed},
+		{name: "timeout-precedes-missing", output: "10007", cmdErr: context.DeadlineExceeded, want: DeployErrorTeardownFailed},
+		{name: "cancel-precedes-missing", output: "10007", cmdErr: context.Canceled, want: DeployErrorCancelled},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			worker := "persisted-worker"
+			target := filepath.Join(workDir, worker)
+			if err := os.MkdirAll(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			neighbor := filepath.Join(workDir, "other")
+			if err := os.WriteFile(neighbor, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			store := &cfTestStore{cfg: ServeConfig{TransportKind: TransportCFOAuth, RelayURL: "https://worker.example", HostToken: "active", PendingHostToken: "pending"},
+				meta: CFDeployMetadata{WorkerName: worker, AccountID: account, PendingRelayURL: "https://pending.example", CFOwnedDevices: true}}
+			before, beforeMeta := store.ServeConfig(), store.CFDeployMetadata()
+			deleted := false
+			commands := &cfTestCommands{store: store}
+			commands.hook = func(ctx context.Context, spec CommandSpec, consume func(string)) error {
+				if !reflect.DeepEqual(spec.Args, []string{"--yes", "wrangler", "delete", "--force", "--name", worker}) || spec.Dir != target {
+					t.Errorf("unexpected delete invocation: %+v", spec)
+				}
+				if !reflect.DeepEqual(spec.Env, []string{"CI=1", "CLOUDFLARE_ACCOUNT_ID=" + account}) {
+					t.Errorf("unexpected delete env: %v", spec.Env)
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 60*time.Second || time.Until(deadline) < 59*time.Second {
+					t.Error("delete did not use bounded 60-second timeout")
+				}
+				if deleted || store.ServeConfig() != before || store.CFDeployMetadata() != beforeMeta {
+					t.Error("local cleanup preceded remote deletion")
+				}
+				if _, err := os.Stat(target); err != nil {
+					t.Error("staged directory removed before delete")
+				}
+				consume(tc.output)
+				return tc.cmdErr
+			}
+			r := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: workDir, Commands: commands})
+			defer r.Close()
+			if !r.HasStagedWorker() {
+				t.Fatal("startup missed staged worker")
+			}
+			r.status = CFDeployStatus{State: DeployFailed, WorkerURL: "https://stale.example", CanVerifyOnly: true, LastProbeDetail: "stale", Error: &DeployStepError{Code: DeployErrorFailed}}
+			err := r.Teardown(context.Background(), "", func(context.Context) error {
+				deleted = true
+				return store.ClearCFDeployMetadata()
+			})
+			if tc.want != "" {
+				var step *DeployStepError
+				if !errors.As(err, &step) || step.Code != tc.want {
+					t.Fatalf("error=%v want=%s", err, tc.want)
+				}
+				if tc.want == DeployMultipleAccountsSelect && (len(step.Accounts) != 1 || step.Accounts[0].ID != account) {
+					t.Fatalf("accounts=%v", step.Accounts)
+				}
+				if deleted || store.ServeConfig() != before || store.CFDeployMetadata() != beforeMeta || !r.HasStagedWorker() {
+					t.Fatal("failed delete mutated local state")
+				}
+				if _, err := os.Stat(target); err != nil {
+					t.Fatal("failed delete removed stage")
+				}
+				for _, secret := range []string{"private-token", "Authorization", "HOST_TOKEN", "?secret"} {
+					if strings.Contains(err.Error(), secret) {
+						t.Fatal("delete reflected secret output")
+					}
+				}
+			} else {
+				if err != nil || !deleted || r.HasStagedWorker() {
+					t.Fatalf("delete=%v callback=%v staged=%v", err, deleted, r.HasStagedWorker())
+				}
+				if _, err := os.Stat(target); !os.IsNotExist(err) {
+					t.Fatalf("stage remains: %v", err)
+				}
+				status := r.Status()
+				if status.State != DeployIdle || status.WorkerURL != "" || status.CanVerifyOnly || status.LastProbeDetail != "" || status.Error != nil {
+					t.Fatalf("stale status=%+v", status)
+				}
+				if _, err := os.Stat(neighbor); err != nil {
+					t.Fatal("deleted neighbor")
+				}
+			}
+		})
+	}
+}
+
+func TestCFTeardownSafetyAndSingleFlight(t *testing.T) {
+	for _, worker := range []string{"..", ".", "../sibling", "nested/worker", "nested\\worker", "-worker", strings.Repeat("x", 64)} {
+		t.Run(worker, func(t *testing.T) {
+			store := &cfTestStore{meta: CFDeployMetadata{WorkerName: worker}}
+			cmd := &cfTestCommands{store: store}
+			r := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: t.TempDir(), Commands: cmd})
+			defer r.Close()
+			if err := r.Teardown(context.Background(), "", nil); err == nil || len(cmd.snapshot()) != 0 || store.CFDeployMetadata().WorkerName != worker {
+				t.Fatal("unsafe worker reached CLI or mutated metadata")
+			}
+		})
+	}
+	store := &cfTestStore{}
+	dir := t.TempDir()
+	cmd := &cfTestCommands{store: store}
+	entered := make(chan struct{})
+	cmd.hook = func(ctx context.Context, spec CommandSpec, consume func(string)) error {
+		if spec.Dir != dir || !strings.Contains(strings.Join(spec.Env, " "), "CLOUDFLARE_ACCOUNT_ID=explicit-account") {
+			t.Error("missing stage did not fall back to WorkDir and explicit account")
+		}
+		close(entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	r := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: dir, Commands: cmd})
+	defer r.Close()
+	result := make(chan error, 1)
+	go func() { result <- r.Teardown(context.Background(), "explicit-account", nil) }()
+	wstestutil.WaitSignal(t, "delete command entered", entered)
+	if _, err := r.Start(""); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("start while deleting=%v", err)
+	}
+	if _, err := r.VerifyPending(); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("verify while deleting=%v", err)
+	}
+	if _, err := r.TryBeginOperation(); !errors.Is(err, ErrDeployRunning) {
+		t.Fatalf("disconnect while deleting=%v", err)
+	}
+	if !r.Cancel() {
+		t.Fatal("delete not cancellable")
+	}
+	var step *DeployStepError
+	if err := transportValue(t, result); !errors.As(err, &step) || step.Code != DeployErrorCancelled {
+		t.Fatalf("cancel=%v", err)
+	}
+}
+
+func TestCFPropagationDiagnosticVocabulary(t *testing.T) {
+	const secret = "private-token"
+	for _, tc := range []struct {
+		code string
+		err  error
+		body string
+	}{
+		{"dns_lookup_failed", &net.DNSError{Err: secret, Name: secret}, ""},
+		{"tls_handshake_failed", &tls.CertificateVerificationError{Err: errors.New(secret)}, ""},
+		{"tls_handshake_failed", x509.UnknownAuthorityError{Cert: &x509.Certificate{}}, ""},
+		{"connection_refused", fmt.Errorf("%s: %w", secret, syscall.ECONNREFUSED), ""},
+		{"timeout", &net.DNSError{Err: secret, Name: secret, IsTimeout: true}, ""},
+		{"decode_error", nil, `{"status":`},
+		{"decode_error", nil, `{"status":"ok","protocol":"private-token"}`},
+		{"network_or_protocol_error", errors.New("Authorization Bearer " + secret), ""},
+	} {
+		t.Run(tc.code+"/"+fmt.Sprintf("%T", tc.err), func(t *testing.T) {
+			now := time.Unix(0, 0)
+			var progress []CFDeployStatus
+			r := NewCFDeployRunner(CFDeployOptions{VerifyBudget: time.Second,
+				Now:        func() time.Time { return now },
+				Sleep:      func(ctx context.Context, d time.Duration) error { now = now.Add(d); return ctx.Err() },
+				OnProgress: func(s CFDeployStatus) { progress = append(progress, s) },
+				HTTPClient: &http.Client{Transport: cfTestRoundTripper(func(*http.Request) (*http.Response, error) {
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+				})},
+			})
+			defer r.Close()
+			message := r.verifyPropagation(context.Background(), "https://worker.example", "host", secret)
+			encoded, _ := json.Marshal(progress)
+			if !strings.Contains(message, tc.code) || len(progress) != 1 || progress[0].LastProbeDetail == "" {
+				t.Fatalf("message=%s progress=%v", message, progress)
+			}
+			for _, s := range []string{secret, "Authorization", "Bearer"} {
+				if strings.Contains(message+string(encoded), s) {
+					t.Fatal("probe diagnostic leaked credentials")
+				}
+			}
+		})
+	}
+}
+
+func TestCFStagedWorkerStatusIsCached(t *testing.T) {
+	store := &cfTestStore{meta: CFDeployMetadata{WorkerName: "cached-worker"}}
+	root := t.TempDir()
+	target := filepath.Join(root, "cached-worker")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := NewCFDeployRunner(CFDeployOptions{Store: store, WorkDir: root})
+	defer r.Close()
+	if !r.HasStagedWorker() {
+		t.Fatal("startup did not seed staged cache")
+	}
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if !r.HasStagedWorker() {
+			t.Fatal("status reread staged directory")
+		}
+		_ = r.Status()
 	}
 }

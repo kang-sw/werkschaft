@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1669,5 +1670,356 @@ func TestLocalReplayRejectsStaleAttachmentGeneration(t *testing.T) {
 	}
 	if got := string(transportValue(t, out)); got != "replay" {
 		t.Fatalf("replay=%q", got)
+	}
+}
+
+// The witness records the authorization and outbox boundaries while leaving the
+// real mailbox store responsible for durable client revocation and ACKs.
+type bridgeTeardownMailbox struct {
+	BridgeMailbox
+	deleted *atomic.Bool
+	mu      sync.Mutex
+	revoked []string
+	acked   []int64
+	t       *testing.T
+}
+
+func (m *bridgeTeardownMailbox) RevokeClient(id string) error {
+	if !m.deleted.Load() {
+		m.t.Error("client revoked before Worker deletion")
+	}
+	m.mu.Lock()
+	m.revoked = append(m.revoked, id)
+	m.mu.Unlock()
+	return m.BridgeMailbox.RevokeClient(id)
+}
+func (m *bridgeTeardownMailbox) AckOutbox(seq int64) error {
+	if !m.deleted.Load() {
+		m.t.Error("outbox ACK preceded Worker deletion")
+	}
+	m.mu.Lock()
+	m.acked = append(m.acked, seq)
+	m.mu.Unlock()
+	return m.BridgeMailbox.AckOutbox(seq)
+}
+
+func TestBridgeDisconnectVerifyReopen(t *testing.T) {
+	for _, upgraded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("upgraded=%v", upgraded), func(t *testing.T) {
+			f := newBridgeTestFixture(t, false)
+			device, _ := f.seed("cf-phone")
+			cfg := f.store.ServeConfig()
+			cfg.TransportKind = TransportCFOAuth
+			cfg.RelayURL = "https://cf-worker.example.workers.dev"
+			if err := f.store.SetServeConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if !upgraded {
+				if err := f.store.SetCFDeployMetadata(CFDeployMetadata{WorkerName: CFWorkerName(cfg.HostID), AccountID: "persisted-account"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Health is gated until the test observes running progress and guards.
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(func() { once.Do(func() { close(release) }) })
+			var healthEntered sync.Once
+			f.opts.CFDeploy.HTTPClient = &http.Client{Transport: cfTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/v1/health" {
+					healthEntered.Do(func() { close(entered) })
+					select {
+					case <-req.Context().Done():
+						return nil, req.Context().Err()
+					case <-release:
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":"ok","protocol":"ws-remote-relay/v1"}`)), Header: make(http.Header)}, nil
+				}
+				if req.Header.Get("Authorization") != "Bearer "+cfg.HostToken {
+					t.Error("reconnect changed token")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"slots":[]}`)), Header: make(http.Header)}, nil
+			})}
+			cmd := &cfTestCommands{missing: "node"}
+			f.opts.CFDeploy.Commands = cmd
+			f.opts.CFDeploy.WorkDir = filepath.Join(f.dir, "worker-cache")
+			f.start()
+			status, err := f.bridge.DisconnectRemote(context.Background())
+			if err != nil || status.TransportKind != TransportLocalOnly || status.HasHostToken || status.RelayURL != "" || !status.CanVerifyOnly {
+				t.Fatalf("disconnect=%+v %v", status, err)
+			}
+			if _, ok := f.store.Device(device.DeviceID); !ok {
+				t.Fatal("disconnect deleted device")
+			}
+			meta := f.store.CFDeployMetadata()
+			if !meta.CFOwnedDevices || meta.PendingRelayURL != cfg.RelayURL || f.store.ServeConfig().PendingHostToken != cfg.HostToken {
+				t.Fatal("disconnect failed to stash CF ownership and credentials")
+			}
+			if err := f.bridge.RevokeDevice(context.Background(), device.DeviceID); err == nil {
+				t.Fatal("disconnected revoke succeeded")
+			}
+			if err := f.bridge.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.store, err = OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.opts.Store = f.store
+			f.bridge, err = NewBridge(f.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = f.bridge.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.bridge.CFDeployStatus(); !got.CanVerifyOnly || got.WorkerURL != cfg.RelayURL || got.WorkerName != CFWorkerName(cfg.HostID) {
+				t.Fatalf("reopen recovery=%+v", got)
+			}
+			drawer, detach := f.bridge.LocalTransport().Attach("verify")
+			defer detach()
+			initial, err := f.bridge.VerifyPendingCFDeploy()
+			if err != nil || initial.State != DeployRunning || !initial.CanVerifyOnly {
+				t.Fatalf("verify=%+v %v", initial, err)
+			}
+			wstestutil.WaitSignal(t, "bridge verification entered", entered)
+			var progress struct {
+				Type string `json:"type"`
+				CFDeployStatus
+			}
+			if err := json.Unmarshal(transportValue(t, drawer), &progress); err != nil || progress.Type != "cf_deploy_progress" || progress.Step != DeployVerify || !progress.CanVerifyOnly {
+				t.Fatalf("progress=%+v %v", progress, err)
+			}
+			if _, err := f.bridge.VerifyPendingCFDeploy(); !errors.Is(err, ErrDeployRunning) {
+				t.Fatalf("second verify=%v", err)
+			}
+			if _, err := f.bridge.DisconnectRemote(context.Background()); !errors.Is(err, ErrDeployRunning) {
+				t.Fatalf("disconnect during verify=%v", err)
+			}
+			if _, err := f.bridge.TeardownCFWorker(context.Background(), ""); !errors.Is(err, ErrDeployRunning) {
+				t.Fatalf("teardown during verify=%v", err)
+			}
+			if !f.bridge.CancelCFDeploy() || !f.bridge.ServeStatus().CanVerifyOnly || f.bridge.CFDeployStatus().State != DeployCancelled {
+				t.Fatal("bridge cancellation lost pending reconnect")
+			}
+			if _, err := f.bridge.VerifyPendingCFDeploy(); err != nil {
+				t.Fatal(err)
+			}
+			once.Do(func() { close(release) })
+			final := cfTestFinished(t, f.bridge.deploy)
+			if final.State != DeploySucceeded || final.CanVerifyOnly || f.bridge.ServeStatus().ConnectionState != ConnConnected || f.store.ServeConfig().HostToken != cfg.HostToken {
+				t.Fatalf("verified reconnect=%+v", final)
+			}
+			if len(cmd.snapshot()) != 0 {
+				t.Fatal("verify invoked wrangler")
+			}
+			if _, err := f.bridge.VerifyPendingCFDeploy(); !errors.Is(err, ErrNoPendingDeploy) {
+				t.Fatalf("missing pending=%v", err)
+			}
+		})
+	}
+}
+
+func TestBridgeDisconnectDirectIsolationAndOwnershipReset(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	d, _ := f.seed("direct-phone")
+	if err := f.store.SetCFDeployMetadata(CFDeployMetadata{WorkerName: "previous-cf-worker", CFOwnedDevices: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	cfg := f.store.ServeConfig()
+	if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportDirectRelayWS, RelayURL: cfg.RelayURL}); err != nil {
+		t.Fatal(err)
+	}
+	if f.store.CFDeployMetadata().CFOwnedDevices {
+		t.Fatal("direct update retained CF ownership")
+	}
+	status, err := f.bridge.DisconnectRemote(context.Background())
+	if err != nil || status.CanVerifyOnly || status.RelayURL != "" || status.HasHostToken {
+		t.Fatalf("disconnect=%+v %v", status, err)
+	}
+	if cfg := f.store.ServeConfig(); cfg.PendingHostToken != "" {
+		t.Fatal("direct credential entered CF pending token")
+	}
+	if meta := f.store.CFDeployMetadata(); meta.CFOwnedDevices || meta.PendingRelayURL != "" {
+		t.Fatal("direct relay marked CF-owned")
+	}
+	if _, ok := f.store.Device(d.DeviceID); !ok {
+		t.Fatal("disconnect deleted direct device")
+	}
+	if err := f.bridge.RevokeDevice(context.Background(), d.DeviceID); err == nil {
+		t.Fatal("disconnected direct revoke succeeded")
+	}
+}
+
+func TestBridgeCFTeardownPurgesOnlyOwnedDevices(t *testing.T) {
+	cases := []struct {
+		name                 string
+		kind                 TransportKind
+		owned, absent, purge bool
+	}{
+		{"active-cf", TransportCFOAuth, false, false, true},
+		{"disconnected-cf", TransportLocalOnly, true, false, true},
+		{"absent-cf", TransportCFOAuth, true, true, true},
+		{"active-direct", TransportDirectRelayWS, true, false, false},
+		{"disconnected-direct", TransportLocalOnly, false, false, false},
+		{"unowned-absent", TransportLocalOnly, false, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBridgeTestFixture(t, false)
+			d, _ := f.seed("phone")
+			workDir := filepath.Join(f.dir, "cf-cache")
+			worker := "persisted-worker"
+			target := filepath.Join(workDir, worker)
+			if err := os.MkdirAll(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			neighbor := filepath.Join(workDir, "keep")
+			if err := os.WriteFile(neighbor, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := f.store.ServeConfig()
+			// Start the fixture connected; use the serialized config update below
+			// to put disconnected cases into their final state.
+			if tc.kind == TransportCFOAuth {
+				cfg.TransportKind = TransportCFOAuth
+			}
+			cfg.PendingHostToken = "pending-cf"
+			if err := f.store.SetServeConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SetCFDeployMetadata(CFDeployMetadata{WorkerName: worker, AccountID: "persisted-account", PendingRelayURL: "https://pending.example", CFOwnedDevices: tc.owned}); err != nil {
+				t.Fatal(err)
+			}
+			var remoteDeleted atomic.Bool
+			witness := &bridgeTeardownMailbox{BridgeMailbox: f.mailbox, deleted: &remoteDeleted, t: t}
+			f.opts.Mailbox = witness
+			cmd := &cfTestCommands{}
+			cmd.hook = func(ctx context.Context, spec CommandSpec, out func(string)) error {
+				if spec.Args[2] != "delete" || spec.Dir != target || !strings.Contains(strings.Join(spec.Env, " "), "CLOUDFLARE_ACCOUNT_ID=persisted-account") {
+					t.Errorf("delete invocation=%+v", spec)
+				}
+				if len(f.store.ListDevices()) != 1 || len(pending(t, f.mailbox, d.DeviceID)) != 1 {
+					t.Error("remote delete was not first")
+				}
+				remoteDeleted.Store(true)
+				if tc.absent {
+					out("10007 Worker not found")
+					return errors.New("exit 1")
+				}
+				return nil
+			}
+			f.opts.CFDeploy = CFDeployOptions{Commands: cmd, WorkDir: workDir}
+			bridgeQueueRows(t, f, OutboxRow{EventID: "remote-row", ClientID: d.DeviceID, Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"pending"}`)},
+				OutboxRow{EventID: "drawer-row", ClientID: LocalDrawerClientID, Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"local"}`)})
+			f.start()
+			if tc.kind == TransportLocalOnly {
+				if _, err := f.bridge.UpdateServeConfig(context.Background(), ServeConfigUpdate{TransportKind: TransportLocalOnly}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := f.store.ServeConfig()
+			f.command(func() {
+				rows := pending(t, f.mailbox, d.DeviceID)
+				f.bridge.retries[rows[0].Seq] = bridgeRetry{}
+				f.bridge.pushed[rows[0].Seq] = true
+				f.bridge.flights["test-flight"] = bridgeFlight{row: rows[0]}
+			})
+			status, err := f.bridge.TeardownCFWorker(context.Background(), "")
+			if err != nil || status.HasStagedCFWorker || status.CanVerifyOnly {
+				t.Fatalf("teardown=%+v %v", status, err)
+			}
+			if meta := f.store.CFDeployMetadata(); meta != (CFDeployMetadata{}) {
+				t.Fatalf("metadata=%+v", meta)
+			}
+			if tc.purge {
+				if len(f.store.ListDevices()) != 0 || len(pending(t, f.mailbox, d.DeviceID)) != 0 || status.TransportKind != TransportLocalOnly || status.HasHostToken || status.RelayURL != "" {
+					t.Fatalf("CF authorization not purged: %+v", status)
+				}
+				witness.mu.Lock()
+				if !reflect.DeepEqual(witness.revoked, []string{d.DeviceID}) || len(witness.acked) != 1 {
+					t.Errorf("revoke=%v ACK=%v", witness.revoked, witness.acked)
+				}
+				witness.mu.Unlock()
+				f.command(func() {
+					if len(f.bridge.flights) != 0 || len(f.bridge.retries) != 0 || len(f.bridge.pushed) != 0 {
+						t.Error("purged delivery bookkeeping remains")
+					}
+				})
+			} else {
+				want := before
+				want.PendingHostToken = ""
+				if f.store.ServeConfig() != want || len(f.store.ListDevices()) != 1 || len(pending(t, f.mailbox, d.DeviceID)) != 1 {
+					t.Fatal("CF teardown stripped unrelated relay state")
+				}
+				witness.mu.Lock()
+				if len(witness.revoked) != 0 || len(witness.acked) != 0 {
+					t.Error("unrelated devices revoked")
+				}
+				witness.mu.Unlock()
+			}
+			if len(pending(t, f.mailbox, LocalDrawerClientID)) != 1 || len(f.directory.ListSessions()) != 5 {
+				t.Fatal("teardown touched local session state")
+			}
+			if _, err := os.Stat(target); !os.IsNotExist(err) {
+				t.Fatal("stage remains")
+			}
+			if _, err := os.Stat(neighbor); err != nil {
+				t.Fatal("neighbor removed")
+			}
+		})
+	}
+}
+
+func TestBridgeCFTeardownCLIFailurePreservesEverything(t *testing.T) {
+	for _, tc := range []struct {
+		output string
+		want   DeployErrorCode
+	}{
+		{"not authenticated 10007", DeployErrorAuthRequired},
+		{"Multiple accounts available 404", DeployMultipleAccountsSelect},
+		{"private-token", DeployErrorTeardownFailed},
+	} {
+		t.Run(string(tc.want), func(t *testing.T) {
+			f := newBridgeTestFixture(t, false)
+			d, _ := f.seed("keep-phone")
+			cfg := f.store.ServeConfig()
+			cfg.TransportKind = TransportCFOAuth
+			cfg.PendingHostToken = "pending"
+			if err := f.store.SetServeConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+			meta := CFDeployMetadata{WorkerName: "keep-worker", AccountID: "account", PendingRelayURL: "https://worker.example", CFOwnedDevices: true}
+			if err := f.store.SetCFDeployMetadata(meta); err != nil {
+				t.Fatal(err)
+			}
+			workDir := filepath.Join(f.dir, "cf-cache")
+			target := filepath.Join(workDir, meta.WorkerName)
+			if err := os.MkdirAll(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := &cfTestCommands{hook: func(_ context.Context, _ CommandSpec, out func(string)) error {
+				out(tc.output)
+				return errors.New("private-token")
+			}}
+			f.opts.CFDeploy = CFDeployOptions{WorkDir: workDir, Commands: cmd}
+			bridgeQueueRows(t, f, OutboxRow{EventID: "keep", ClientID: d.DeviceID, Kind: "reply", PayloadJSON: json.RawMessage(`{"content":"keep"}`)})
+			f.start()
+			devices := f.store.ListDevices()
+			_, err := f.bridge.TeardownCFWorker(context.Background(), "")
+			var step *DeployStepError
+			if !errors.As(err, &step) || step.Code != tc.want {
+				t.Fatalf("delete=%v", err)
+			}
+			if f.store.ServeConfig() != cfg || f.store.CFDeployMetadata() != meta || !reflect.DeepEqual(f.store.ListDevices(), devices) || len(pending(t, f.mailbox, d.DeviceID)) != 1 || !f.bridge.ServeStatus().HasStagedCFWorker {
+				t.Fatal("CLI failure mutated local state")
+			}
+			if _, err := os.Stat(target); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -46,6 +46,9 @@ const (
 	DeployOAuthTimeout           DeployErrorCode = "oauth_timeout"
 	DeployErrorCancelled         DeployErrorCode = "cancelled"
 	DeployErrorFailed            DeployErrorCode = "deploy_failed"
+	DeployErrorNoPending         DeployErrorCode = "no_pending_deploy"
+	DeployErrorAuthRequired      DeployErrorCode = "auth_required"
+	DeployErrorTeardownFailed    DeployErrorCode = "teardown_failed"
 )
 
 type DeployAccount struct {
@@ -63,16 +66,19 @@ type DeployStepError struct {
 func (e *DeployStepError) Error() string { return string(e.Code) + ": " + e.Message }
 
 type CFDeployStatus struct {
-	JobID      string           `json:"job_id"`
-	State      DeployState      `json:"state"`
-	Step       DeployStep       `json:"step"`
-	WorkerName string           `json:"worker_name,omitempty"`
-	OAuthURL   string           `json:"oauth_url,omitempty"`
-	WorkerURL  string           `json:"worker_url,omitempty"`
-	Error      *DeployStepError `json:"error,omitempty"`
+	JobID           string           `json:"job_id"`
+	State           DeployState      `json:"state"`
+	Step            DeployStep       `json:"step"`
+	WorkerName      string           `json:"worker_name,omitempty"`
+	OAuthURL        string           `json:"oauth_url,omitempty"`
+	WorkerURL       string           `json:"worker_url,omitempty"`
+	Error           *DeployStepError `json:"error,omitempty"`
+	CanVerifyOnly   bool             `json:"can_verify_only"`
+	LastProbeDetail string           `json:"last_probe_detail,omitempty"`
 }
 
 var ErrDeployRunning = errors.New("Cloudflare deploy already running")
+var ErrNoPendingDeploy = errors.New("no pending Cloudflare deploy to verify")
 
 // CommandSpec.Env overlays the inherited environment. Stdin is private input;
 // runners must never log it or include it in errors.
@@ -98,12 +104,17 @@ type CFDeployOptions struct {
 		ServeConfig() ServeConfig
 		SetPendingHostToken(string) error
 		PromotePendingHostToken(TransportKind, string) error
+		CFDeployMetadata() CFDeployMetadata
+		SetCFDeployMetadata(CFDeployMetadata) error
+		ClearCFDeployMetadata() error
 	}
-	WorkDir        string
-	Commands       CommandRunner
-	HTTPClient     *http.Client
-	OAuthTimeout   time.Duration
-	CommandTimeout time.Duration
+	WorkDir         string
+	Commands        CommandRunner
+	HTTPClient      *http.Client
+	OAuthTimeout    time.Duration
+	CommandTimeout  time.Duration
+	VerifyBudget    time.Duration
+	TeardownTimeout time.Duration
 	// Verification timing hooks allow deterministic propagation tests.
 	Now   func() time.Time
 	Sleep func(context.Context, time.Duration) error
@@ -114,12 +125,13 @@ type CFDeployOptions struct {
 }
 
 type CFDeployRunner struct {
-	mu     sync.Mutex
-	opts   CFDeployOptions
-	status CFDeployStatus
-	cancel context.CancelFunc
-	done   chan struct{}
-	closed bool
+	mu                sync.Mutex
+	opts              CFDeployOptions
+	status            CFDeployStatus
+	cancel            context.CancelFunc
+	done              chan struct{}
+	closed            bool
+	hasStagedCFWorker bool
 }
 
 func CFWorkerName(hostID string) string {
@@ -140,6 +152,12 @@ func NewCFDeployRunner(opts CFDeployOptions) *CFDeployRunner {
 	if opts.CommandTimeout <= 0 {
 		opts.CommandTimeout = 5 * time.Minute
 	}
+	if opts.VerifyBudget <= 0 {
+		opts.VerifyBudget = 120 * time.Second
+	}
+	if opts.TeardownTimeout <= 0 {
+		opts.TeardownTimeout = 60 * time.Second
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -155,7 +173,18 @@ func NewCFDeployRunner(opts CFDeployOptions) *CFDeployRunner {
 			}
 		}
 	}
-	return &CFDeployRunner{opts: opts, status: CFDeployStatus{State: DeployIdle}}
+	r := &CFDeployRunner{opts: opts, status: CFDeployStatus{State: DeployIdle}}
+	if opts.Store != nil && opts.WorkDir != "" {
+		worker := opts.Store.CFDeployMetadata().WorkerName
+		if worker == "" {
+			worker = CFWorkerName(opts.Store.HostIdentity().HostID)
+		}
+		if cfWorkerNamePattern.MatchString(worker) {
+			info, err := os.Stat(filepath.Join(opts.WorkDir, worker))
+			r.hasStagedCFWorker = err == nil && info.IsDir()
+		}
+	}
+	return r
 }
 
 func cloneDeployStatus(s CFDeployStatus) CFDeployStatus {
@@ -170,27 +199,115 @@ func cloneDeployStatus(s CFDeployStatus) CFDeployStatus {
 func (r *CFDeployRunner) Status() CFDeployStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return cloneDeployStatus(r.status)
+	return r.statusLocked()
+}
+
+// statusLocked derives recovery fields from the store's RAM cache.
+func (r *CFDeployRunner) statusLocked() CFDeployStatus {
+	s := cloneDeployStatus(r.status)
+	if r.opts.Store != nil {
+		meta, cfg := r.opts.Store.CFDeployMetadata(), r.opts.Store.ServeConfig()
+		s.CanVerifyOnly = cfg.PendingHostToken != "" && meta.PendingRelayURL != ""
+		if meta.WorkerName != "" {
+			s.WorkerName = meta.WorkerName
+		} else if s.WorkerName == "" {
+			s.WorkerName = CFWorkerName(r.opts.Store.HostIdentity().HostID)
+		}
+		workerURL := s.WorkerURL
+		if s.CanVerifyOnly {
+			workerURL = meta.PendingRelayURL
+		}
+		if _, err := ValidateRelayURL(workerURL); err == nil {
+			s.WorkerURL = workerURL
+		}
+	}
+	return s
+}
+
+func (r *CFDeployRunner) HasStagedWorker() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hasStagedCFWorker
+}
+
+func (r *CFDeployRunner) CanVerifyOnly() bool { return r.Status().CanVerifyOnly }
+
+// TryBeginOperation shares the deployment gate with synchronous bridge actions.
+// The caller must release it after its last local mutation.
+func (r *CFDeployRunner) TryBeginOperation() (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, ErrClosed
+	}
+	if r.done != nil {
+		return nil, ErrDeployRunning
+	}
+	_, cancel := context.WithCancel(context.Background())
+	r.cancel, r.done = cancel, make(chan struct{})
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.cancel()
+			close(r.done)
+			r.cancel, r.done = nil, nil
+		})
+	}, nil
 }
 
 func (r *CFDeployRunner) Start(accountID string) (CFDeployStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return cloneDeployStatus(r.status), ErrClosed
+		return r.statusLocked(), ErrClosed
 	}
 	if r.done != nil {
-		return cloneDeployStatus(r.status), ErrDeployRunning
+		return r.statusLocked(), ErrDeployRunning
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		return cloneDeployStatus(r.status), errors.New("cannot generate deploy job ID")
+		return r.statusLocked(), errors.New("cannot generate deploy job ID")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel, r.done = cancel, make(chan struct{})
 	r.status = CFDeployStatus{JobID: hex.EncodeToString(id[:]), State: DeployRunning, Step: DeployPreflight}
-	initial := r.status
-	go r.run(ctx, accountID)
+	initial := r.statusLocked()
+	go r.run(ctx, func() *DeployStepError { return r.deploy(ctx, accountID) })
+	return initial, nil
+}
+
+func (r *CFDeployRunner) VerifyPending() (CFDeployStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return r.statusLocked(), ErrClosed
+	}
+	if r.done != nil {
+		return r.statusLocked(), ErrDeployRunning
+	}
+	if r.opts.Store == nil {
+		return r.statusLocked(), ErrNoPendingDeploy
+	}
+	cfg, meta := r.opts.Store.ServeConfig(), r.opts.Store.CFDeployMetadata()
+	if cfg.PendingHostToken == "" || meta.PendingRelayURL == "" {
+		return r.statusLocked(), ErrNoPendingDeploy
+	}
+	if _, err := ValidateRelayURL(meta.PendingRelayURL); err != nil {
+		return r.statusLocked(), &DeployStepError{Step: DeployVerify, Code: DeployErrorFailed, Message: "The pending relay URL is invalid."}
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return r.statusLocked(), errors.New("cannot generate deploy job ID")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel, r.done = cancel, make(chan struct{})
+	r.status = CFDeployStatus{JobID: hex.EncodeToString(id[:]), State: DeployRunning, Step: DeployVerify, WorkerURL: meta.PendingRelayURL}
+	initial := r.statusLocked()
+	go r.run(ctx, func() *DeployStepError {
+		return r.verifyAndConnect(ctx, meta.PendingRelayURL, r.opts.Store.HostIdentity().HostID, cfg.PendingHostToken)
+	})
 	return initial, nil
 }
 
@@ -229,15 +346,15 @@ func (r *CFDeployRunner) progress(change func(*CFDeployStatus)) {
 	if r.status.Step != DeployOAuth || r.status.State != DeployRunning {
 		r.status.OAuthURL = ""
 	}
-	s := cloneDeployStatus(r.status)
+	s := r.statusLocked()
 	r.mu.Unlock()
 	if r.opts.OnProgress != nil {
 		r.opts.OnProgress(s)
 	}
 }
 
-func (r *CFDeployRunner) run(ctx context.Context, accountID string) {
-	err := r.deploy(ctx, accountID)
+func (r *CFDeployRunner) run(ctx context.Context, operation func() *DeployStepError) {
+	err := operation()
 	r.mu.Lock()
 	if ctx.Err() != nil {
 		err = &DeployStepError{Step: r.status.Step, Code: DeployErrorCancelled, Message: "Deployment cancelled."}
@@ -254,14 +371,15 @@ func (r *CFDeployRunner) run(ctx context.Context, accountID string) {
 	r.status.OAuthURL = ""
 	r.cancel()
 	done := r.done
-	r.done, r.cancel = nil, nil
-	s := cloneDeployStatus(r.status)
-	// Publish completion only after every subprocess and store operation joins.
-	close(done)
+	s := r.statusLocked()
 	r.mu.Unlock()
 	if r.opts.OnProgress != nil {
 		r.opts.OnProgress(s)
 	}
+	r.mu.Lock()
+	r.done, r.cancel = nil, nil
+	close(done)
+	r.mu.Unlock()
 }
 
 func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeployStepError {
@@ -276,6 +394,10 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 	if r.opts.Store == nil || r.opts.WorkDir == "" {
 		return fail(DeployPreflight, "Deployment store and cache working directory are required.")
 	}
+	meta := r.opts.Store.CFDeployMetadata()
+	if accountID == "" {
+		accountID = meta.AccountID
+	}
 	hostID := r.opts.Store.HostIdentity().HostID
 	if hostID == "" {
 		return fail(DeployPreflight, "A persisted host identity is required.")
@@ -286,6 +408,9 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 	if err := stageCFTemplate(dir, worker); err != nil {
 		return fail(DeployPreflight, "Could not stage the bundled relay template.")
 	}
+	r.mu.Lock()
+	r.hasStagedCFWorker = true
+	r.mu.Unlock()
 	if ctx.Err() != nil {
 		return fail(DeployPreflight, "Deployment cancelled.")
 	}
@@ -306,6 +431,15 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 	if ctx.Err() != nil {
 		return fail(DeployWorker, "Deployment cancelled.")
 	}
+	// A full redeploy rotates the token. Retire the previous pending URL first
+	// so a failed deploy cannot verify an old Worker with the new credential.
+	if meta.PendingRelayURL != "" {
+		meta.PendingRelayURL = ""
+		meta.UpdatedAt = r.opts.Now()
+		if err := r.opts.Store.SetCFDeployMetadata(meta); err != nil {
+			return fail(DeployWorker, "Could not reset pending relay metadata.")
+		}
+	}
 	if err := r.opts.Store.SetPendingHostToken(token); err != nil {
 		return fail(DeployWorker, "Could not persist the pending relay credential.")
 	}
@@ -324,6 +458,17 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 	_, err = r.command(ctx, dir, accountID, []string{"secret", "put", "HOST_TOKEN"}, strings.NewReader(token+"\n"), false)
 	if err != nil {
 		return fail(DeploySecret, "Could not set the relay credential. Retry deployment.")
+	}
+	meta = CFDeployMetadata{WorkerName: worker, AccountID: accountID, PendingRelayURL: workerURL, CFOwnedDevices: meta.CFOwnedDevices, UpdatedAt: r.opts.Now()}
+	if err := r.opts.Store.SetCFDeployMetadata(meta); err != nil {
+		return fail(DeploySecret, "Could not persist the pending relay metadata.")
+	}
+	return r.verifyAndConnect(ctx, workerURL, hostID, token)
+}
+
+func (r *CFDeployRunner) verifyAndConnect(ctx context.Context, workerURL, hostID, token string) *DeployStepError {
+	fail := func(step DeployStep, message string) *DeployStepError {
+		return &DeployStepError{Step: step, Code: DeployErrorFailed, Message: message}
 	}
 	r.progress(func(s *CFDeployStatus) { s.Step = DeployVerify })
 	if message := r.verifyPropagation(ctx, workerURL, hostID, token); message != "" {
@@ -346,7 +491,7 @@ func (r *CFDeployRunner) deploy(ctx context.Context, accountID string) *DeploySt
 
 // Verification is read-only: retrying propagation adds no file or store writes.
 func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostID, token string) string {
-	const budget = 45 * time.Second
+	budget := r.opts.VerifyBudget
 	verifyCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	started := r.opts.Now()
@@ -354,15 +499,20 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 	var err error
 	attempts := 0
 	for {
-		if verifyCtx.Err() != nil {
+		remaining := budget - r.opts.Now().Sub(started)
+		if verifyCtx.Err() != nil || remaining <= 0 {
 			break
 		}
 		attempts++
-		health, err = CheckRelayHealth(verifyCtx, r.opts.HTTPClient, workerURL, hostID, token)
+		probeCtx, probeCancel := context.WithTimeout(verifyCtx, min(15*time.Second, remaining))
+		health, err = CheckRelayHealth(probeCtx, r.opts.HTTPClient, workerURL, hostID, token)
+		probeCancel()
 		if err == nil && health.HealthOK && health.AuthOK {
 			return ""
 		}
-		remaining := budget - r.opts.Now().Sub(started)
+		probe := relayProbeError(err)
+		r.progress(func(s *CFDeployStatus) { s.LastProbeDetail = probe.Message })
+		remaining = budget - r.opts.Now().Sub(started)
 		if remaining <= 0 || verifyCtx.Err() != nil {
 			break
 		}
@@ -381,7 +531,7 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 	if health.Error != nil {
 		status = health.Error.StatusCode
 		switch health.Error.Code {
-		case "unconfigured", "unauthorized", "forbidden", "not_found", "rate_limited", "invalid_relay_protocol":
+		case "unconfigured", "unauthorized", "forbidden", "not_found", "rate_limited", "dns_lookup_failed", "tls_handshake_failed", "connection_refused", "timeout", "decode_error", "network_or_protocol_error":
 			code = health.Error.Code
 		default:
 			if status == 0 && err != nil {
@@ -394,7 +544,120 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 		healthSummary = "200 ok"
 		authSummary = fmt.Sprintf("%d %s", status, code)
 	}
-	return fmt.Sprintf("Relay verification failed after %d attempts (health %s; auth %s). Check the Cloudflare Worker deployment and HOST_TOKEN secret configuration, then retry deployment.", attempts, healthSummary, authSummary)
+	return fmt.Sprintf("Relay verification failed after %d attempts (health %s; auth %s). Check the Cloudflare Worker deployment and relay credential configuration, then retry verification.", attempts, healthSummary, authSummary)
+}
+
+var cfWorkerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var cfAuthErrorCode = regexp.MustCompile(`(?:code["'\s:=\[]*|\[)(?:10000|9109)\b`)
+
+func cfWorkerDir(workDir, worker string) (string, error) {
+	if workDir == "" || !cfWorkerNamePattern.MatchString(worker) {
+		return "", errors.New("Invalid Cloudflare worker name or working directory.")
+	}
+	root := filepath.Clean(workDir)
+	target := filepath.Join(root, worker)
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel != worker || rel == "." || strings.ContainsAny(rel, "/\\") {
+		return "", errors.New("Invalid Cloudflare worker directory.")
+	}
+	return target, nil
+}
+
+// Teardown confirms remote destruction before invoking any local cleanup.
+// CLI diagnostics never escape this boundary; even failures may echo secrets.
+func (r *CFDeployRunner) Teardown(ctx context.Context, accountID string, onRemoteDeleted func(context.Context) error) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return ErrClosed
+	}
+	if r.done != nil {
+		r.mu.Unlock()
+		return ErrDeployRunning
+	}
+	if r.opts.Store == nil {
+		r.mu.Unlock()
+		return &DeployStepError{Code: DeployErrorTeardownFailed, Message: "A deployment store is required."}
+	}
+	meta := r.opts.Store.CFDeployMetadata()
+	worker := meta.WorkerName
+	if worker == "" {
+		worker = CFWorkerName(r.opts.Store.HostIdentity().HostID)
+	}
+	target, err := cfWorkerDir(r.opts.WorkDir, worker)
+	if err != nil {
+		r.mu.Unlock()
+		return &DeployStepError{Code: DeployErrorTeardownFailed, Message: "The Cloudflare worker name or directory is invalid."}
+	}
+	if accountID == "" {
+		accountID = meta.AccountID
+	}
+	opCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	r.cancel, r.done = cancel, done
+	r.mu.Unlock()
+	defer func() {
+		cancel()
+		r.mu.Lock()
+		r.cancel, r.done = nil, nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	fail := func(code DeployErrorCode, message string) error {
+		return &DeployStepError{Code: code, Message: message}
+	}
+	if opCtx.Err() != nil {
+		return fail(DeployErrorCancelled, "Worker deletion cancelled.")
+	}
+	dir := r.opts.WorkDir
+	if info, statErr := os.Lstat(target); statErr == nil && info.IsDir() {
+		dir = target
+	}
+	output, cmdErr := r.commandWithTimeout(opCtx, dir, accountID, []string{"delete", "--force", "--name", worker}, nil, false, r.opts.TeardownTimeout)
+	if opCtx.Err() != nil || errors.Is(cmdErr, context.Canceled) {
+		return fail(DeployErrorCancelled, "Worker deletion cancelled.")
+	}
+	if errors.Is(cmdErr, context.DeadlineExceeded) {
+		return fail(DeployErrorTeardownFailed, "Worker deletion timed out.")
+	}
+	if cmdErr != nil {
+		lower := strings.ToLower(output)
+		for _, phrase := range []string{"not authenticated", "not logged in", "wrangler login", "authentication error", "authentication failed", "authentication failure", "requires authentication", "failed to authenticate", "unable to authenticate", "invalid access token", "invalid api token", "unauthorized", "oauth", "code: 10000", "code:10000", "code: 9109", "code:9109", "[10000]", "[9109]"} {
+			if strings.Contains(lower, phrase) {
+				return fail(DeployErrorAuthRequired, "Sign in to Cloudflare before deleting the Worker.")
+			}
+		}
+		if cfAuthErrorCode.MatchString(lower) {
+			return fail(DeployErrorAuthRequired, "Sign in to Cloudflare before deleting the Worker.")
+		}
+		if accountErr := classifyCFAccounts("", output); accountErr != nil {
+			return accountErr
+		}
+		absent := false
+		for _, phrase := range []string{"10007", "script_not_found", "does not exist", "not found", "404"} {
+			absent = absent || strings.Contains(lower, phrase)
+		}
+		if !absent {
+			return fail(DeployErrorTeardownFailed, "Cloudflare Worker deletion failed. Retry deletion.")
+		}
+	}
+	if onRemoteDeleted != nil {
+		err = onRemoteDeleted(opCtx)
+	} else {
+		err = r.opts.Store.ClearCFDeployMetadata()
+	}
+	if err != nil {
+		return fail(DeployErrorTeardownFailed, "Worker deleted, but local cleanup failed. Retry deletion.")
+	}
+	if err = os.RemoveAll(target); err != nil {
+		return fail(DeployErrorTeardownFailed, "Worker deleted, but the staged directory could not be removed.")
+	}
+	r.mu.Lock()
+	r.hasStagedCFWorker = false
+	r.status = CFDeployStatus{State: DeployIdle}
+	r.mu.Unlock()
+	r.progress(func(*CFDeployStatus) {})
+	return nil
 }
 
 const cfOutputLimit = 128 * 1024
@@ -417,22 +680,29 @@ func deployedCFURL(output, worker string) string {
 }
 
 func classifyCFError(step DeployStep, output string) *DeployStepError {
-	e := &DeployStepError{Step: step, Code: DeployErrorFailed, Message: "Cloudflare deployment failed. Retry sign-in or use a direct relay URL."}
 	lower := strings.ToLower(output)
 	if strings.Contains(lower, "subdomain") && (strings.Contains(lower, "register") || strings.Contains(lower, "required") || strings.Contains(lower, "set up") || strings.Contains(lower, "workers.dev")) {
-		e.Code, e.Message = DeploySubdomainRequired, "Activate your workers.dev subdomain at https://dash.cloudflare.com/ then retry deployment."
+		return &DeployStepError{Step: step, Code: DeploySubdomainRequired, Message: "Activate your workers.dev subdomain at https://dash.cloudflare.com/ then retry deployment."}
+	}
+	if e := classifyCFAccounts(step, output); e != nil {
 		return e
 	}
-	if strings.Contains(lower, "multiple accounts") || strings.Contains(lower, "more than one account") || strings.Contains(lower, "account_id") && strings.Contains(lower, "account") {
-		e.Code, e.Message = DeployMultipleAccountsSelect, "Select a Cloudflare account and retry deployment with its account_id."
-		seen := map[string]bool{}
-		for _, re := range []*regexp.Regexp{cfAccountRow, cfAccountTable, cfAccountQuoted} {
-			for _, match := range re.FindAllStringSubmatch(output, -1) {
-				id := strings.ToLower(match[2])
-				if !seen[id] {
-					e.Accounts = append(e.Accounts, DeployAccount{ID: id, Name: strings.Trim(strings.TrimSpace(match[1]), "-• ")})
-					seen[id] = true
-				}
+	return &DeployStepError{Step: step, Code: DeployErrorFailed, Message: "Cloudflare deployment failed. Retry sign-in or use a direct relay URL."}
+}
+
+func classifyCFAccounts(step DeployStep, output string) *DeployStepError {
+	lower := strings.ToLower(output)
+	if !strings.Contains(lower, "multiple accounts") && !strings.Contains(lower, "more than one account") && !(strings.Contains(lower, "account_id") && strings.Contains(lower, "account")) {
+		return nil
+	}
+	e := &DeployStepError{Step: step, Code: DeployMultipleAccountsSelect, Message: "Select a Cloudflare account and retry with its account_id."}
+	seen := map[string]bool{}
+	for _, re := range []*regexp.Regexp{cfAccountRow, cfAccountTable, cfAccountQuoted} {
+		for _, match := range re.FindAllStringSubmatch(output, -1) {
+			id := strings.ToLower(match[2])
+			if !seen[id] {
+				e.Accounts = append(e.Accounts, DeployAccount{ID: id, Name: strings.Trim(strings.TrimSpace(match[1]), "-• ")})
+				seen[id] = true
 			}
 		}
 	}
@@ -444,6 +714,10 @@ func (r *CFDeployRunner) command(ctx context.Context, dir, accountID string, arg
 	if oauth {
 		timeout = r.opts.OAuthTimeout
 	}
+	return r.commandWithTimeout(ctx, dir, accountID, args, stdin, oauth, timeout)
+}
+
+func (r *CFDeployRunner) commandWithTimeout(ctx context.Context, dir, accountID string, args []string, stdin io.Reader, oauth bool, timeout time.Duration) (string, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	env := []string{"CI=1", "CLOUDFLARE_ACCOUNT_ID="}
