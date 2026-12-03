@@ -842,10 +842,10 @@ var wsSettingsChoiceLabels = {
       }
       rowGroup.append(node);
     }
-    var compactionWidgetMounted = false;
-    function buildCompactionWidget(compactionEntries) {
+    var cmpMounted = false;
+    function buildCompactionWidget(items) {
       if (!window.WsCompactionWidget) return null;
-      var bucket = rows.activeBucket("compaction", compactionEntries);
+      var bucket = rows.activeBucket("compaction", items);
       var slotMap = [
         ["lead_advisory", "compaction.lead_advisory"],
         ["lead_hard", "compaction.lead_hard"],
@@ -859,11 +859,11 @@ var wsSettingsChoiceLabels = {
         var slot = pair[0];
         var key = pair[1];
         var listRows = byKey.get(key) || [];
-        var selectedEntry = listRows.find(function (e) { return e.selectors.harness === bucket; });
+        var cur = listRows.find(function (e) { return e.selectors.harness === bucket; });
         var kSpec = specFor(key);
-        if (!selectedEntry || !kSpec) return;
-        found[slot] = { entry: selectedEntry, spec: kSpec };
-        if (matches(selectedEntry, kSpec)) {
+        if (!cur || !kSpec) return;
+        found[slot] = { entry: cur, spec: kSpec };
+        if (matches(cur, kSpec)) {
           if (slot.startsWith("lead_")) leadMatched = true;
           else workerMatched = true;
         }
@@ -926,6 +926,7 @@ var wsSettingsChoiceLabels = {
       });
       return window.WsCompactionWidget.render({
         mode: "settings",
+        queueKey: scope + ":" + (selection.target || "") + ":" + bucket,
         initialRole: initialRole,
         onRoleChange: function (nextRole) { compactionRole = nextRole; },
         values: widgetValues,
@@ -941,12 +942,12 @@ var wsSettingsChoiceLabels = {
         if (specFor(key) !== spec) continue;
         if (preferences && preferences.replaces(key, listRows)) continue;
         if (activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
-          if (!compactionWidgetMounted) {
-            compactionWidgetMounted = true;
-            var cmpWidget = buildCompactionWidget(compaction);
-            if (cmpWidget) {
+          if (!cmpMounted) {
+            cmpMounted = true;
+            var cmp = buildCompactionWidget(compaction);
+            if (cmp) {
               rowGroup = null;
-              list.append(cmpWidget);
+              list.append(cmp);
             }
           }
           continue;
