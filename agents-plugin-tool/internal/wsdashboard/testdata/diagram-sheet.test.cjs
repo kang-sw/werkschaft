@@ -45,7 +45,15 @@ test('diagram sheet sizing, threshold, toggle, refit and reopen reset', () => {
   assert.equal(m.sheet.className, 'wsv-fullscreen-sheet');
   assert.equal(m.sheet.style['--sheet-inset'], '160px');
   assert.equal(m.width.hidden, false); assert.equal(m.width.getAttribute('aria-pressed'), 'false');
-  assert.match(m.width.innerHTML, /l-maximize-2/);
+  // This fixture has no dashboard sprite: all icon geometry must ship in the button.
+  assert.doesNotMatch(m.width.innerHTML, /<use|#l-/);
+  for (const attribute of ['viewBox="0 0 24 24"', 'fill="none"', 'stroke="currentColor"',
+    'stroke-width="1.8"', 'stroke-linecap="round"', 'stroke-linejoin="round"', 'aria-hidden="true"']) {
+    assert(m.width.innerHTML.includes(attribute), attribute);
+  }
+  for (const geometry of ['M15 3h6v6', 'm21 3-7 7', 'm3 21 7-7', 'M9 21H3v-6']) {
+    assert(m.width.innerHTML.includes('<path d="' + geometry + '"/>'), geometry);
+  }
   for (const width of [1312, 1313, 900, 2000]) {
     f.win.innerWidth = width; f.listeners.resize();
     assert.equal(m.width.hidden, width <= 1312);

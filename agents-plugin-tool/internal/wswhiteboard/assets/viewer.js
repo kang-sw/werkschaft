@@ -79,7 +79,7 @@
     var exit = d.createElement("button"); exit.type = "button"; exit.className = "wsv-fullscreen-close";
     exit.textContent = "×"; exit.title = t("js.viewer.close", "Close"); exit.setAttribute("aria-label", exit.title);
     var widthBtn = d.createElement("button"); widthBtn.type = "button"; widthBtn.className = "wsv-fullscreen-width";
-    widthBtn.innerHTML = '<svg class="li" aria-hidden="true"><use href="#l-maximize-2"/></svg>';
+    widthBtn.innerHTML = '<svg class="li" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>';
     bar.appendChild(title); bar.appendChild(widthBtn); bar.appendChild(exit); sheet.appendChild(bar);
     var frame = d.createElement("iframe"); frame.className = "wsv-fullscreen-frame";
     frame.title = overlay.getAttribute("aria-label");
