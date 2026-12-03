@@ -400,6 +400,39 @@ test("reconcile adopts clips_v2.sentinels metadata and upgrades migrated legacy 
   assert.equal(wave.dirty, false);
 });
 
+test("reconcile preserves declared legacy sentinels and actions, including after converting another clip", async () => {
+  const f = await fixture();
+  f.state.items.set("idle", { key: "idle", kind: "clip", isSentinel: true, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("greet_v1", { key: "greet_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("wave_v1", { key: "wave_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("removed_v1", { key: "removed_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.manifest(async () => ({
+    sentinels: { idle: { file: "clips/idle.clip.json", loop: true } },
+    actions: [{ key: "greet_v1", file: "clips/greet_v1.clip.json" }, { key: "wave_v1", file: "clips/wave_v1.clip.json" }],
+    clips_v2: { actions: [{ key: "hips" }] },
+  }));
+  f.event().emit("open");
+  await tick();
+  await f.workspace.flush();
+  assert.equal(f.state.items.get("idle")?.kind, "clip", "legacy sentinel remains available after SSE open reconcile");
+  assert.equal(f.state.items.get("greet_v1")?.kind, "clip", "legacy action remains available after SSE open reconcile");
+  assert.equal(f.state.items.get("wave_v1")?.kind, "clip");
+  assert.equal(f.state.items.has("removed_v1"), false, "undeclared legacy clip is still pruned");
+  // Simulate converting wave_v1 to v2 while idle (sentinel) and greet_v1 (action) stay legacy.
+  f.manifest(async () => ({
+    sentinels: { idle: { file: "clips/idle.clip.json", loop: true } },
+    actions: [{ key: "greet_v1", file: "clips/greet_v1.clip.json" }],
+    clips_v2: { actions: [{ key: "hips" }, { key: "wave_v1", description: "Converted wave", expose: false }] },
+  }));
+  f.event().emit("clip-v2-updated", { pack_id: "one", path: "pack.json", etag: "r-converted", source: "user" });
+  await tick();
+  await f.workspace.flush();
+  assert.equal(f.state.items.get("wave_v1")?.kind, "clip-v2", "converted clip upgrades to v2");
+  assert.equal(f.state.items.get("idle")?.kind, "clip", "legacy sentinel survives converting a different clip");
+  assert.equal(f.state.items.get("idle")?.isSentinel, true);
+  assert.equal(f.state.items.get("greet_v1")?.kind, "clip", "other legacy action survives converting a different clip");
+});
+
 test("Phase 2A drawer modes, initial tab routing, Mode D pin, and Phase 3A hooks work without error", async () => {
   const f = await fixture();
   f.workspace.setDrawerMode?.("sm");

@@ -127,8 +127,14 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
   }
   const legacyDeclared = new Set<string>();
   const rawClips = manifest.clips as Record<string, unknown> | undefined;
-  if (rawClips && typeof rawClips === "object") {
+  if (rawClips && typeof rawClips === "object" && !Array.isArray(rawClips)) {
     for (const k of Object.keys(rawClips)) legacyDeclared.add(k);
+  }
+  const rawSentinels = manifest.sentinels as Record<string, unknown> | undefined;
+  if (rawSentinels && typeof rawSentinels === "object" && !Array.isArray(rawSentinels)) {
+    for (const [k, raw] of Object.entries(rawSentinels)) {
+      if (raw && (typeof raw === "object" || typeof raw === "string")) legacyDeclared.add(k);
+    }
   }
   const rawActions = manifest.actions as Array<{ key?: string }> | undefined;
   if (Array.isArray(rawActions)) {
