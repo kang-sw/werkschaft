@@ -283,6 +283,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts.EphemeralPool = h.ephemeralPool
 		opts.Cron = h.cron.Load
 		opts.UserCommands = h.userCommandsNow
+		opts.UserAlerts = h
 		opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 		opts.Conversation = hello.Conversation
 		opts.ExecCutover = hello.ExecCutover

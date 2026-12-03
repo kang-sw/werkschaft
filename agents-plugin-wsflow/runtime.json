@@ -17,6 +17,7 @@
     "ferrule": ">=0.54.1-dev <0.55.0",
     "session.children": ">=0.54.1-dev <0.55.0",
     "session.request_hire": ">=0.54.1-dev <0.55.0",
+    "session.call_user": ">=0.54.1-dev <0.55.0",
     "session.roster": ">=0.54.1-dev <0.55.0",
     "session.register_user_command": ">=0.54.1-dev <0.55.0",
     "session.unregister_user_command": ">=0.54.1-dev <0.55.0",

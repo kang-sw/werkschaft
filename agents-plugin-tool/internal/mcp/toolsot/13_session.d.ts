@@ -2,6 +2,32 @@
 declare namespace ws {
   namespace session {
     /**
+     * Summon the user through the dashboard daemon. Top-level leads only. Alerts are delivered to connected clients or queued for reconnect. Use alarm urgency for immediate attention; optional topic focuses the relevant discussion. A matching alarm_id disarms that alarm only after successful dispatch.
+     * @tier 2
+     * @brief Summon the user.
+     */
+    function call_user(args: {
+      /** Your ws session key. */
+      session_key: string;
+      /** Required message, at most 1000 runes after trimming. */
+      message: string;
+      /** Optional title, at most 200 runes. */
+      title?: string;
+      /** Attention level; defaults to normal. */
+      urgency?: "normal" | "alarm";
+      /** Optional discussion topic, at most 256 bytes. */
+      topic?: string;
+      /** Optional alarm to disarm after successful dispatch. */
+      alarm_id?: string;
+      /** Compact text by default; json for structured output. */
+      format?: "text" | "json";
+    }): { alert_id: string; status: string; delivered_to: number; urgency: string; alarm_disarmed?: boolean };
+  }
+}
+
+declare namespace ws {
+  namespace session {
+    /**
      * Request an owner-approved hosted peer without blocking; only owner-enabled top-level leads may hire. reason is owner-facing; recovery_context (max 16 KiB) aids compaction recovery. Optional harness, model, effort and label prefill owner controls. The peer uses your worktree. Outcomes (approved, rejected, expired after 30 minutes, withdrawn) arrive by mail with recovery_context. A hired peer cannot hire and grants no stop/close authority.
      * @tier 2
      * @brief Request an owner-approved hosted peer without blocking. Only enabled top-level leads may hire.

@@ -175,6 +175,9 @@ type ServerOptions struct {
 	// never does (those read UserCommands and refuse while it is nil). nil uses
 	// UserCommands.
 	UserCommandsDiscovery func() UserCommandHost
+	// UserAlerts dispatches user attention alerts through the daemon; nil uses
+	// the authenticated loopback endpoint for external CLI leads.
+	UserAlerts UserAlertHost
 	// Conversation is the hosted conversation a per-session token bound
 	// this connection to (wsdashboard.ProxyHello.Conversation); empty for a
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
@@ -327,6 +330,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
+	s.userAlerts = opts.UserAlerts
 	if s.conversation != "" {
 		s.execCutover = opts.ExecCutover
 		s.dashboardControlEffective = opts.DashboardControlAccess

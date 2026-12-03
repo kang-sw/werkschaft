@@ -31,6 +31,22 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+// CallUser uses the daemon's channel router for an authenticated MCP lead.
+func (h *proxyHost) CallUser(ctx context.Context, req mcp.UserAlertRequest) (mcp.UserAlertResult, error) {
+	d := h.live.Load()
+	if d == nil {
+		return mcp.UserAlertResult{}, fmt.Errorf("user alerts require the dashboard daemon; start Werkschaft or reconnect after daemon startup")
+	}
+	result, err := d.DispatchUserAlert(ctx, wsdashboard.UserAlert{
+		ReplyID: req.ReplyID, Title: req.Title, Message: req.Message,
+		Urgency: req.Urgency, Topic: req.Topic, AlarmID: req.AlarmID,
+	})
+	return mcp.UserAlertResult{
+		AlertID: result.AlertID, Status: result.Status, DeliveredTo: result.DeliveredTo,
+		AlarmDisarmed: result.AlarmDisarmed,
+	}, err
+}
+
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
 // The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
 // detached through wsdashboard.Ensure; running it by hand is for diagnosis
