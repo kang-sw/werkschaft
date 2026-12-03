@@ -487,15 +487,8 @@
     "261201-research-ws-harness-custom-skills-mcp-plugins": {
       "registered_at": "2026-12-01T08:42:42Z"
     },
-    "261202-refactor-ws-dashboard-board-viewport-controller": {
-      "registered_at": "2026-12-02T02:57:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-02T11:21:04Z"
-      }
+    "261203-feat-companion-weather-season-backdrop": {
+      "registered_at": "2026-12-03T03:04:19Z"
     },
     "261203-feat-idle-compaction-nudge": {
       "registered_at": "2026-12-02T22:48:22Z"
