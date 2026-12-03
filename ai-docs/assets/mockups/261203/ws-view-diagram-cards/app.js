@@ -359,12 +359,33 @@
       edgeLabelEls: [],
       worldW: 800,
       worldH: 500,
+      hasFallbackDimensions: false,
       cam: { x: 0, y: 0, scale: 1 }
     };
 
-    buildAndMeasureGraph(inst);
     wirePaneEvents(inst);
     return inst;
+  }
+
+  function getCardDimensionSpec(nodeSpec, variant) {
+    if (variant === "before") {
+      return { targetW: 238, minH: 68, fallbackH: 68 };
+    }
+    var targetW = 340;
+    if (variant === "option-b") targetW = 360;
+    else if (variant === "option-c") targetW = nodeSpec.compact ? 280 : 380;
+
+    // Deterministic content-based fallback height if DOM layout has not settled yet
+    var est = 84;
+    if (nodeSpec.title && nodeSpec.title.length > 24) est += 22;
+    if (nodeSpec.kvs && nodeSpec.kvs.length) est += 18 + nodeSpec.kvs.length * 26;
+    if (nodeSpec.bullets && nodeSpec.bullets.length) est += nodeSpec.bullets.length * 36;
+    if (nodeSpec.noteHtml) est += 48;
+    return {
+      targetW: targetW,
+      minH: Math.max(120, Math.round(est * 0.72)),
+      fallbackH: est
+    };
   }
 
   function buildAndMeasureGraph(inst) {
@@ -376,11 +397,14 @@
     inst.edgeEls = [];
     inst.edgeLabelEls = [];
 
-    // 1. Mount cards at unscaled identity to measure true DOM dimensions
+    // 1. Mount cards at unscaled identity inside an unconstrained temporary world to measure true DOM dimensions
     inst.world.classList.remove("wsv-cam-anim");
     inst.world.style.transform = "none";
+    inst.world.style.width = "2400px";
+    inst.world.style.height = "1600px";
 
     var measured = Object.create(null);
+    var anyFallback = false;
     NODES.forEach(function (n) {
       var item = el("div", "wsv-slot-item");
       item.style.left = "0px";
@@ -391,17 +415,24 @@
       inst.itemEls[n.id] = item;
       inst.tileEls[n.id] = card;
 
+      var specDim = getCardDimensionSpec(n, inst.variant);
+      var rect = card.getBoundingClientRect ? card.getBoundingClientRect() : { width: 0, height: 0 };
+      var rawW = Math.max(card.offsetWidth || 0, Math.ceil(rect.width || 0));
+      var rawH = Math.max(card.offsetHeight || 0, Math.ceil(rect.height || 0));
+      if (rawW < 40 || rawH < 40) anyFallback = true;
+
       measured[n.id] = {
-        w: Math.ceil(card.offsetWidth),
-        h: Math.ceil(card.offsetHeight)
+        w: Math.max(rawW, specDim.targetW),
+        h: rawH >= 40 ? Math.max(rawH, specDim.minH) : specDim.fallbackH
       };
     });
+    inst.hasFallbackDimensions = anyFallback;
 
     // 2. Deterministic 3-Column Layered Layout (Dagre LR equivalent)
     var padX = 48;
     var padY = 44;
     var colGap = inst.variant === "before" ? 72 : 84;
-    var rowGap = inst.variant === "before" ? 24 : 22;
+    var rowGap = 24;
 
     var col0Ids = ["trackA", "trackB", "titlebar"];
     var col0W = Math.max.apply(null, col0Ids.map(function (id) { return measured[id].w; }));
@@ -468,6 +499,7 @@
     // 3. Render SVG Edges & Arrowhead Markers
     renderSvgEdges(inst);
     buildMinimap(inst);
+    updateFocus(inst);
   }
 
   function renderSvgEdges(inst) {
@@ -750,13 +782,14 @@
   }
 
   function wirePaneEvents(inst) {
-    NODES.forEach(function (n) {
-      var card = inst.tileEls[n.id];
-      card.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        inst.activeNodeId = inst.activeNodeId === n.id ? "" : n.id;
-        updateFocus(inst);
-      });
+    inst.slotLayer.addEventListener("click", function (ev) {
+      var card = ev.target.closest(".dcard");
+      if (!card) return;
+      ev.stopPropagation();
+      var nodeId = card.getAttribute("data-node-id");
+      if (!nodeId) return;
+      inst.activeNodeId = inst.activeNodeId === nodeId ? "" : nodeId;
+      updateFocus(inst);
     });
 
     inst.clearBtn.addEventListener("click", function (ev) {
@@ -870,6 +903,13 @@
     });
   }
 
+  function relayoutAll(animate) {
+    instances.forEach(function (inst) {
+      buildAndMeasureGraph(inst);
+    });
+    syncAllZoomMode(!!animate);
+  }
+
   function renderStage() {
     stageEl.innerHTML = "";
     stageEl.setAttribute("data-compare", state.compare);
@@ -891,10 +931,15 @@
       instances.push(onlyAfter);
     }
 
-    // Apply initial camera after layout settles
-    requestAnimationFrame(function () {
-      syncAllZoomMode(false);
-    });
+    // Measure ONLY after panes are mounted inside the live DOM
+    relayoutAll(false);
+
+    // Re-apply initial camera after browser frame settles
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () {
+        relayoutAll(false);
+      });
+    }
   }
 
   function syncControlState() {
@@ -957,15 +1002,36 @@
     }
   });
 
+  var lastStageWidth = 0;
   if (typeof ResizeObserver === "function") {
     var ro = new ResizeObserver(function () {
-      if (state.camMode === "fit") {
+      var curW = stageEl.clientWidth || 0;
+      var needsRemeasure = curW > 0 && (
+        Math.abs(curW - lastStageWidth) > 2 ||
+        instances.some(function (inst) { return inst.hasFallbackDimensions; })
+      );
+      lastStageWidth = curW;
+      if (needsRemeasure) {
+        relayoutAll(false);
+      } else if (state.camMode === "fit") {
         instances.forEach(function (inst) { fitOverview(inst, false); });
       } else {
         instances.forEach(function (inst) { applyCamera(inst, false); });
       }
     });
     ro.observe(stageEl);
+  }
+
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("load", function () {
+      relayoutAll(false);
+    });
+  }
+
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(function () {
+      relayoutAll(false);
+    });
   }
 
   syncControlState();
