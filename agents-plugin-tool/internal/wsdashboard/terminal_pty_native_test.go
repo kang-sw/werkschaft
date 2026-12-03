@@ -301,6 +301,10 @@ func TestTerminalAndPiLoginMapOnlyDetachedAndCacheSuccessfulSizes(t *testing.T) 
 }
 
 func terminalCwdHash(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	path = filepath.Clean(path)
 	if runtime.GOOS == "windows" {
 		path = strings.ToLower(path)
 	}
