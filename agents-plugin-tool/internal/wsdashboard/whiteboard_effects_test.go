@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	xhtml "golang.org/x/net/html"
+	"html"
 	"os"
 	"strings"
 	"testing"
@@ -344,7 +346,7 @@ func TestWhiteboardPanelPreviewFragmentsAndSanitization(t *testing.T) {
 		t.Errorf("inline code or code fence tags were erroneously replaced: %s", out)
 	}
 
-	// Math comparison without closing '>' stays literal text rather than swallowing following lines.
+	// Math comparison without closing '>` stays literal text rather than swallowing following lines.
 	mathOut := string(whiteboardPanelPreview("if x<y\nnext line survives", "en"))
 	if !strings.Contains(mathOut, "x&lt;y") || !strings.Contains(mathOut, "next line survives") {
 		t.Errorf("unclosed comparison swallowed subsequent content: %s", mathOut)
@@ -421,6 +423,114 @@ func TestWhiteboardPanelPreviewCSSAndJSContract(t *testing.T) {
 	for _, forbidden := range []string{"wbupdate-panel-body", "wbupdate-panel-has-preview", "wbupdate-preview-"} {
 		if strings.Contains(jsText, forbidden) {
 			t.Errorf("zero-JS contract violated; found %q in dashboard.js", forbidden)
+		}
+	}
+}
+
+func previewVisibleText(t *testing.T, source string) string {
+	t.Helper()
+	var out strings.Builder
+	z := xhtml.NewTokenizer(strings.NewReader(source))
+	for {
+		switch z.Next() {
+		case xhtml.ErrorToken:
+			return out.String()
+		case xhtml.TextToken:
+			out.Write(z.Text())
+		}
+	}
+}
+
+func TestWhiteboardPanelPreviewViewMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		want, absent  []string
+	}{
+		{"article", "<ws:view>\n" + strings.Repeat("\n<v:row/>", 20) +
+			`<v:article eyebrow="Context" title="Bounded article" subtitle="Short subtitle"><v:lead>First <b>important</b> point &amp; conclusion.</v:lead><p>BODY-SECRET</p></v:article></ws:view>`,
+			[]string{"Context", "Bounded article", "Short subtitle", "First important point & conclusion."}, []string{"BODY-SECRET"}},
+		{"nested diagram", `<ws:view><v:row><v:card><v:mermaid title="Architecture &amp; flow">graph TD; BODY-SECRET-->B</v:mermaid></v:card></v:row></ws:view>`,
+			[]string{"Architecture & flow"}, []string{"graph TD", "BODY-SECRET"}},
+		{"entities", `<ws:view><v:article title="A &amp; B &lt; C &#x96EA; &quot;quote&quot; &amp;amp;"><v:lead>One &amp; two &amp;lt;b&amp;gt;</v:lead></v:article></ws:view>`,
+			[]string{`A & B < C 雪 "quote" &amp;`, "One & two &lt;b&gt;"}, nil},
+		{"mixed", "Before **prose**.\n\n" + `<ws:view><v:article title="Middle"><v:lead>Summary</v:lead>BODY-SECRET</v:article></ws:view>` + "\n\nAfter prose.",
+			[]string{"Before prose.", "Middle", "Summary", "After prose."}, []string{"BODY-SECRET"}},
+		{"missing metadata", `<ws:view><v:card>BODY-SECRET</v:card></ws:view>`, []string{"Inline HTML content"}, []string{"BODY-SECRET"}},
+		{"unclosed root", `<ws:view><v:article title="Recovered"><v:lead>Short lead</v:lead>BODY-SECRET`, []string{"Recovered", "Short lead"}, []string{"BODY-SECRET"}},
+		{"unclosed tag", `<ws:view title="broken><v:article title="BODY-SECRET">`, []string{"Inline HTML content"}, []string{"BODY-SECRET"}},
+		{"empty root", `<ws:view/>`, []string{"Inline HTML content"}, nil},
+		{"hostile", `<ws:view><script><v:article title="SCRIPT-SECRET"/></script><v:article title="&lt;img src=x onerror=attack()&gt; [click](https://example.com) &amp;amp;" onclick="attack()"><v:lead>Safe <script>BODY-SECRET</script> lead <img src=x onerror="attack()"/> text</v:lead></v:article></ws:view>`,
+			[]string{"<img src=x onerror=attack()> [click](https://example.com) &amp;", "Safe lead text"}, []string{"SCRIPT-SECRET", "BODY-SECRET"}},
+		{"sentinel entities", `<ws:view><v:article title="&#xE000;WSB:svg&#xE001;"/><v:lead>&#xE000;WSB:diagram&#xE001;</v:lead></ws:view>`, []string{"WSB:svg", "WSB:diagram"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := string(whiteboardPanelPreview(tc.payload, "en"))
+			text := previewVisibleText(t, out)
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in %q (%s)", want, text, out)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(out, absent) {
+					t.Errorf("body leaked %q in %s", absent, out)
+				}
+			}
+			for _, bad := range []string{"<ws:view", "<v:", "<script", "<style", "<img", "<svg", "<iframe", "<a ", "ws-view", "mermaid.js", "\uE000", "\uE001"} {
+				if strings.Contains(out, bad) {
+					t.Errorf("unsafe tag/asset/marker %q in %s", bad, out)
+				}
+			}
+		})
+	}
+}
+
+func TestWhiteboardPanelPreviewViewBounds(t *testing.T) {
+	field := strings.Repeat("雪", 10000)
+	payload := `<ws:view>\n` + strings.Repeat("<v:row>BODY-SECRET</v:row>\n", 10000) +
+		`<v:article eyebrow="` + field + `" title="` + field + `" subtitle="` + field + `"><v:lead>` + field + `</v:lead></v:article><v:mermaid title="` + field + `">BODY-SECRET</v:mermaid></ws:view>`
+	summary := previewViewSummary(payload)
+	if utf8.RuneCountInString(summary) > panelPreviewMaxRunes || len(summary) > 4*panelPreviewMaxRunes ||
+		len(strings.FieldsFunc(summary, func(r rune) bool { return r == '\n' })) > panelPreviewMaxNonEmptyLines {
+		t.Fatalf("summary exceeds source byte/rune/line cap: bytes=%d runes=%d", len(summary), utf8.RuneCountInString(summary))
+	}
+	out := string(whiteboardPanelPreview(payload, "en"))
+	text := previewVisibleText(t, out)
+	if strings.Contains(out, "BODY-SECRET") || !utf8.ValidString(out) || len(out) > 4*panelPreviewMaxRunes+512 ||
+		utf8.RuneCountInString(text) > panelPreviewMaxRunes {
+		t.Fatalf("unbounded or leaking output: bytes=%d text runes=%d", len(out), utf8.RuneCountInString(text))
+	}
+	// Each field keeps its own top snippet even when preceding fields are huge.
+	if strings.Count(text, "…") != 5 {
+		t.Fatalf("expected five independently truncated metadata fields: %q", text)
+	}
+	// Hundreds of views cannot expand a card past the shared preview budget.
+	out = string(whiteboardPanelPreview(strings.Repeat(`<ws:view><v:article title="Short title"/></ws:view>`+"\n", 1000), "en"))
+	if strings.Count(out, "Short title") > panelPreviewMaxNonEmptyLines ||
+		utf8.RuneCountInString(previewVisibleText(t, out)) > panelPreviewMaxRunes {
+		t.Fatalf("repeated views escaped aggregate cap: %s", out)
+	}
+	// ASCII punctuation expands during Markdown escaping and HTML encoding.
+	out = string(whiteboardPanelPreview(`<ws:view><v:article title="`+strings.Repeat("&amp;", 1000)+`"/></ws:view>`, "en"))
+	if strings.Count(out, "&amp;") > 120 || len(out) > 1024 {
+		t.Fatalf("entity encoding escaped the field byte cap: %d", len(out))
+	}
+}
+
+func TestWhiteboardPanelPreviewViewCodeExamples(t *testing.T) {
+	indented := "    <ws:view><v:article title=\"Example\"/></ws:view>"
+	if got := replacePreviewViews(indented); got != indented {
+		t.Fatalf("indented source must remain untouched: %s", got)
+	}
+	view := `<ws:view><v:article title="Example"/></ws:view>`
+	for _, payload := range []string{
+		"~~~xml\n" + view + "\n~~~",
+		"`" + view + "`",
+		"`example\n" + view + "\nend`",
+	} {
+		out := string(whiteboardPanelPreview(payload, "en"))
+		if strings.Contains(out, "wbupdate-preview-badge") || !strings.Contains(out, html.EscapeString("<ws:view>")) {
+			t.Errorf("literal example interpreted as a view: %s", out)
 		}
 	}
 }

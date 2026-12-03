@@ -156,7 +156,7 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		clean = trimLeadingBlankLines(rest)
 	}
 
-	sliced := preSlicePanelPayload(clean, panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+	sliced := preSlicePanelPayload(replacePreviewViews(clean), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
 	var lookup wswhiteboard.ReferenceLookup
 	if len(lookups) > 0 {
 		lookup = lookups[0]
@@ -174,6 +174,221 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		rendered = prefixHTML.String() + "\n" + rendered
 	}
 	return refs.HTML(string(sanitizePreviewHTML(rendered)))
+}
+
+// replacePreviewViews projects only physical-line ws:view blocks, matching the
+// board parser. Code fences and multiline code spans remain literal examples.
+func replacePreviewViews(s string) string {
+	var out strings.Builder
+	var fence byte
+	var fenceLen int
+	var backticks wswhiteboard.BacktickClosers
+	lineStart := true
+	for i := 0; i < len(s); {
+		if lineStart {
+			stop := strings.IndexByte(s[i:], '\n')
+			if stop < 0 {
+				stop = len(s) - i
+			}
+			line := s[i : i+stop]
+			if fenceLen > 0 {
+				if wswhiteboard.IsFenceClose(line, fence, fenceLen) {
+					fenceLen = 0
+				}
+				out.WriteString(line)
+				i += stop
+				if i < len(s) {
+					out.WriteByte('\n')
+					i++
+				}
+				continue
+			}
+			if ch, n, _, ok := wswhiteboard.ParseFenceOpen(line); ok {
+				fence, fenceLen = ch, n
+				out.WriteString(line)
+				i += stop
+				if i < len(s) {
+					out.WriteByte('\n')
+					i++
+				}
+				continue
+			}
+			const open = "<ws:view"
+			if len(s)-i >= len(open) && strings.EqualFold(s[i:i+len(open)], open) &&
+				(len(s)-i == len(open) || strings.ContainsRune(" \t\n/>", rune(s[i+len(open)]))) {
+				end := len(s)
+				_, _, tagEnd, selfClosing, ok := parseHTMLTagAt(s, i)
+				if ok {
+					if selfClosing {
+						end = tagEnd
+					} else if closeEnd, found := findBalancedTagEnd(s, tagEnd, "ws:view"); found {
+						end = closeEnd
+					}
+				}
+				out.WriteString(previewViewSummary(s[i:end]))
+				// Keep following prose outside the block in a separate paragraph.
+				out.WriteString("\n\n")
+				i = end
+				lineStart = i > 0 && s[i-1] == '\n'
+				continue
+			}
+		}
+		if s[i] == '\\' && i+1 < len(s) && wswhiteboard.IsASCIIPunct(s[i+1]) {
+			out.WriteString(s[i : i+2])
+			i += 2
+			lineStart = false
+			continue
+		}
+		if s[i] == '`' {
+			n := 1
+			for i+n < len(s) && s[i+n] == '`' {
+				n++
+			}
+			if end, ok := backticks.Find(s, i+n, n); ok {
+				out.WriteString(s[i:end])
+				i = end
+				lineStart = i > 0 && s[i-1] == '\n'
+				continue
+			}
+			out.WriteString(s[i : i+n])
+			i += n
+			lineStart = false
+			continue
+		}
+		lineStart = s[i] == '\n'
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
+}
+
+// previewViewSummary never renders a view or collects its body. The tokenizer
+// decodes each metadata value once; Markdown punctuation is then escaped so a
+// title cannot become a reference, link, image, HTML fragment or second entity.
+func previewViewSummary(source string) string {
+	const (
+		eyebrowLimit  = 48
+		titleLimit    = 120
+		subtitleLimit = 160
+		leadLimit     = 240
+	)
+	var eyebrow, title, subtitle, diagram string
+	var lead strings.Builder
+	articleSeen, leadSeen, inLead := false, false, false
+	skip := ""
+	z := xhtml.NewTokenizer(strings.NewReader(source))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			break
+		}
+		if tt == xhtml.TextToken {
+			if inLead && skip == "" && lead.Len() < 4*leadLimit {
+				lead.WriteString(previewSummaryText(string(z.Text()), leadLimit))
+				lead.WriteByte(' ')
+			}
+			continue
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken && tt != xhtml.EndTagToken {
+			continue
+		}
+		name, hasAttr := z.TagName()
+		tag := string(name)
+		if skip != "" {
+			if tt == xhtml.EndTagToken && tag == skip {
+				skip = ""
+			}
+			continue
+		}
+		if tt == xhtml.EndTagToken {
+			if tag == "v:lead" {
+				inLead = false
+			}
+			if inLead && lead.Len() < 4*leadLimit {
+				lead.WriteByte(' ')
+			}
+			continue
+		}
+		if previewDroppedHTMLTags[tag] || previewRawOpaqueTags[tag] {
+			if tt != xhtml.SelfClosingTagToken && !previewVoidTags[tag] {
+				skip = tag
+			}
+			continue
+		}
+		isArticle := tag == "v:article" && !articleSeen
+		isDiagram := tag == "v:mermaid" && diagram == ""
+		for hasAttr {
+			key, value, more := z.TagAttr()
+			hasAttr = more
+			if isArticle {
+				switch string(key) {
+				case "eyebrow":
+					eyebrow = previewSummaryText(string(value), eyebrowLimit)
+				case "title":
+					title = previewSummaryText(string(value), titleLimit)
+				case "subtitle":
+					subtitle = previewSummaryText(string(value), subtitleLimit)
+				}
+			}
+			if isDiagram && string(key) == "title" {
+				diagram = previewSummaryText(string(value), titleLimit)
+			}
+		}
+		if tag == "v:mermaid" && tt != xhtml.SelfClosingTagToken {
+			skip = tag
+		}
+		articleSeen = articleSeen || isArticle
+		if tag == "v:lead" && !leadSeen {
+			leadSeen = true
+			inLead = tt != xhtml.SelfClosingTagToken
+		} else if inLead && lead.Len() < 4*leadLimit {
+			lead.WriteByte(' ')
+		}
+	}
+	fields := []string{eyebrow, title, subtitle, previewSummaryText(lead.String(), leadLimit), diagram}
+	var out strings.Builder
+	out.WriteString(sentinelToken("html"))
+	for _, field := range fields {
+		if field == "" {
+			continue
+		}
+		out.WriteString("\n\n")
+		for _, r := range field {
+			if r < 128 && wswhiteboard.IsASCIIPunct(byte(r)) {
+				out.WriteByte('\\')
+			}
+			out.WriteRune(r)
+		}
+	}
+	// Escaping can expand the source. Bound the replacement itself as well as
+	// the full prose-plus-view preview sliced by the caller.
+	return preSlicePanelPayload(out.String(), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+}
+
+func previewSummaryText(s string, limit int) string {
+	var out strings.Builder
+	space := false
+	n := 0
+	for _, r := range s {
+		if r == '\uE000' || r == '\uE001' {
+			continue
+		}
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			space = out.Len() > 0
+			continue
+		}
+		if space {
+			out.WriteByte(' ')
+			n++
+			space = false
+		}
+		out.WriteRune(r)
+		n++
+		if n > limit {
+			return truncateRunes(out.String(), limit)
+		}
+	}
+	return out.String()
 }
 
 func trimLeadingBlankLines(s string) string {
