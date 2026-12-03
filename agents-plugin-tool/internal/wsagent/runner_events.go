@@ -108,6 +108,7 @@ func (c *conv) handle(ev Event) {
 		if !quiet && ev.Live.Kind == wslive.KindStatus {
 			c.checkUsageDropCompaction(*ev.Live)
 			if !ev.FinalUsage && !ev.LiveCoalescesTurnEnd {
+				c.escalateZeroToolOverflow()
 				c.steerCompaction(false)
 			}
 			// Pi can report usage after settlement. A released binding gets

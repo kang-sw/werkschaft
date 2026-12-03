@@ -89,6 +89,11 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		if id == "" {
 			id = d.Name
 		}
+		// Leave proven-dead records unseen so the complete-census retirement
+		// below also removes a previously failed generation and its entries.
+		if !d.Authenticated && d.Dead {
+			continue
+		}
 		if seen[id] {
 			continue
 		}

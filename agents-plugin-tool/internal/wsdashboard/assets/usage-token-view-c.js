@@ -13,7 +13,7 @@
       function tr(key, ...args) { return window.wsT(copy[key], ...args); }
       function amount(t) { return metric === "total" ? tmSumTotals(t) : t[metric]; }
 
-      return function drawHeatmap(host, payload, now) {
+      return function drawHeatmap(host, payload, now, pinnedSlot) {
         var roster = tmRoster(payload);
         var days = tmLocalGrid(payload, now, 35);
         var pinnedDay = days.findIndex(function (day) { return day.date.getTime() === pinned; });
@@ -28,8 +28,12 @@
           return harness ? cell.harnesses[harness] || emptyTokenTotals : cell.totals;
         }
 
-        var panel = host.appendChild(el("section", "up-tv-panel up-tv-c-panel"));
-        var head = panel.appendChild(el("div", "up-tv-panel-head"));
+        var pinTarget = pinnedSlot || host;
+        if (pinnedSlot) {
+          pinnedSlot.hidden = false;
+          if (pinnedSlot !== host) pinnedSlot.textContent = "";
+        }
+        var head = pinTarget.appendChild(el("div", "up-tv-c-toolbar"));
         var chips = head.appendChild(el("div", "up-tv-controls"));
         var harnessButtons = new Map();
         harnessButtons.set(null, chips.appendChild(tmButton("up-tv-control", tr("all"), function () { chooseHarness(null); })));
@@ -58,6 +62,8 @@
           setVar(scale.appendChild(el("i", "up-tv-c-swatch" + (step === 100 ? " is-peak" : ""))), "--up-tv-level", step + "%");
         });
         scale.appendChild(el("span", "", tr("high")));
+
+        var panel = host.appendChild(el("section", "up-tv-panel up-tv-c-panel"));
 
         var stage = panel.appendChild(el("div", "up-tv-c-stage"));
         var grid = stage.appendChild(el("div", "up-tv-c-grid"));

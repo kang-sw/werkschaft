@@ -253,7 +253,8 @@
       if (!popover) return;
       var g = popover.querySelector(".up-grp1");
       if (!g) return;
-      var prevSessBody = g.querySelector(".up-sess-body");
+      var prevSess = popover.querySelector(".up-sess");
+      var prevSessBody = prevSess ? prevSess.querySelector(".up-sess-body") : null;
       var savedSessScroll = prevSessBody ? prevSessBody.scrollTop : 0;
       g.textContent = "";
       rowCache = [];
@@ -357,8 +358,6 @@
         var bPi = buildRowBanner("pi-rpc");
         if (bPi) rows.appendChild(bPi);
       }
-      var sess = el("div", "up-sess");
-      rows.appendChild(sess);
       g.appendChild(rows);
       drawSessions(savedSessScroll);
     }

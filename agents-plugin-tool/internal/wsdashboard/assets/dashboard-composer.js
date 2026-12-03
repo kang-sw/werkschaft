@@ -165,10 +165,8 @@
       var one = target.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
       if (one) items = [one];
       else if (target.id === "ack-all") items = boardQ(".arow[data-id]");
-      else if (target.closest("[data-bulk]")) {
-        var bulkTopic = target.closest(".topic");
-        items = bulkTopic ? q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", bulkTopic) : [];
-      } else if (target.classList && target.classList.contains("tnote")) items = [];
+      else if (target.closest("[data-tbar-ask]")) items = [];
+      else if (target.classList && target.classList.contains("tnote")) items = [];
       else items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
     } else {
       items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");

@@ -126,13 +126,13 @@ var all = byId("ack-all");
 tick(all, true);
 check("the all-ok box ticks the ack alone", [reply(), box.checked], ["02=ok", false]);
 tick(all, false);
-document.querySelectorAll("button[data-bulk]").forEach(click);
-check("the bulk buttons answer the policy pick and the ack, never the check", [reply(), box.checked], ["01=a\n02=ok", false]);
+document.querySelectorAll("button[data-tbar-ask]").forEach(click);
+check("status buttons preserve answers", [reply(), box.checked], ["", false]);
 var as = byId("check-6");
 check("the assumed check has a pen and no box", [!!as.querySelector("button.note-toggle"), as.querySelector("label.ck > input")], [true, null]);
 click(as.querySelector("button.note-toggle"));
 type(as.querySelector("textarea.note"), "wait, no");
-check("the assumed check sends a note alone in board order", reply(), "01=a\n06=^wait, no\n02=ok");
+check("the assumed check sends a note alone in board order", reply(), "06=^wait, no");
 check("answered checks carry no answer control", [byId("item-4").getAttribute("data-id"), byId("item-5").getAttribute("data-id")], [null, null]);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()

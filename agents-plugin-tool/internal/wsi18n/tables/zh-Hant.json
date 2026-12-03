@@ -5616,6 +5616,8 @@
   "rail.kids.approval.other": "此工作階段下有 {0} 個工作階段等待核准",
   "rail.kids.busy.one": "此工作階段下有 {0} 個工作階段正在工作",
   "rail.kids.busy.other": "此工作階段下有 {0} 個工作階段正在工作",
+  "rail.kids.idle": "閒置的直接子工作階段：{0}",
+  "rail.kids.total": "後代工作階段和子代理總數：{0}",
   "rail.kids.one": "此工作階段下的 {0} 個工作階段：顯示或隱藏",
   "rail.kids.other": "此工作階段下的 {0} 個工作階段：顯示或隱藏",
   "rail.lastactive": "最後活躍",

@@ -699,6 +699,15 @@ func (c *conv) modelWaitSteered() {
 	}
 }
 
+// External steers renew only the short pre-content cutoff. Peer mail and
+// ambient updates are not evidence of model activity and cannot extend the
+// fallback silence deadline.
+func (c *conv) modelWaitExternalSteered() {
+	if c.modelWaitArmed {
+		c.resetShortModelWait()
+	}
+}
+
 func (c *conv) cancelModelWaitBackoffForInput() {
 	c.modelWaitBackoffFence.CompareAndSwap(modelWaitBackoffPending, modelWaitBackoffCancelled)
 }

@@ -586,6 +586,8 @@
 
 /* Interactive 2D Camera Viewport & Transform World */
 .wsv-cam-viewport {
+  user-select: none;
+  -webkit-user-select: none;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -1206,6 +1208,8 @@
 .wsv-mmd-err pre { margin: 0; padding: 8px; border-radius: 6px; background: var(--wsv-surface-recessed); font: 11.5px/1.45 var(--wb-mono); overflow-x: auto; }
 
 .wsv-zoom-overlay {
+  user-select: none;
+  -webkit-user-select: none;
   position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; padding: 16px;
   background: color-mix(in srgb, var(--wb-bg) 82%, transparent);
   backdrop-filter: blur(8px);
@@ -1552,6 +1556,14 @@
   font-weight: 700;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+.wsv-em code {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  color: inherit;
+  font-weight: inherit;
 }
 
 .wsv-em-red {

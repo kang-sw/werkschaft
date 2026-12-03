@@ -211,6 +211,11 @@ test('dark view emphasis follows semantic tokens without neon overrides', () => 
   }
 });
 
+test('nested code inside view emphasis resets the code chip styling', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  assert.ok(css.includes('.wsv-em code {\n  padding: 0;\n  background: transparent;\n  border-radius: 0;\n  color: inherit;\n  font-weight: inherit;\n}'));
+});
+
 test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
   const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
   const rules=cssRules(css);
@@ -402,4 +407,17 @@ test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles reje
   winListeners.message.forEach(h => h({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
   await new Promise(r => setImmediate(r));
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-focused', docKey: 'k1' }]);
+});
+
+test('canvas selection guards preserve focus and interactive click targets', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  for (const selector of ['wsv-cam-viewport', 'wsv-zoom-overlay']) {
+    const rule = css.match(new RegExp('\.' + selector + ' \{([^}]+)'))[1];
+    assert.match(rule, /user-select: none/);
+    assert.match(rule, /-webkit-user-select: none/);
+  }
+  for (const event of ['selectstart', 'dragstart']) {
+    assert(viewSource.includes('viewport.addEventListener("' + event + '", function (ev) { ev.preventDefault(); })'));
+  }
+  assert.match(viewSource, /viewport.addEventListener\("mousedown",[\s\S]*?focusShell\(\);\s*ev.preventDefault\(\)/);
 });

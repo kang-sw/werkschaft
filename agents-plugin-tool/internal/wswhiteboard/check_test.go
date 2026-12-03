@@ -105,7 +105,7 @@ func TestOpenChecksCountAsAsksNotAcks(t *testing.T) {
 		t.Fatalf("a board of open checks is answerable with no bulk ack box: %+v", view)
 	}
 	page := render(t, view)
-	if !strings.Contains(page, `<span class="chip policy" data-tbar-ask="open" title="to answer">`) || strings.Contains(page, `class="chip ok"`) || strings.Contains(page, `id="ack-all"`) {
+	if !strings.Contains(page, `data-tbar-ask="open"`) || strings.Contains(page, `data-tbar-ask="ack"`) || strings.Contains(page, `id="ack-all"`) {
 		t.Fatalf("open checks count in the amber chip only:\n%s", page)
 	}
 	mustApply(t, st, `<wb:answer id="1" value="ok">ok</wb:answer>`)
@@ -120,7 +120,7 @@ func TestOpenChecksCountAsAsksNotAcks(t *testing.T) {
 	}
 }
 
-func TestChecksOnlyTopicChipIsAPlainCount(t *testing.T) {
+func TestChecksOnlyTopicButtonNavigates(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, addXML(ClassCheck, "c", "only checks"))
 	mustApply(t, st, addXML(ClassPolicy, "p", "choose", "x", "y")+addXML(ClassCheck, "p", "and look"))
@@ -132,12 +132,8 @@ func TestChecksOnlyTopicChipIsAPlainCount(t *testing.T) {
 	topic := func(name string) string {
 		return regexp.MustCompile(`(?s)<section class="topic[^"]*" id="` + topicAnchor(name) + `" data-topic="` + name + `"[^>]*>.*?</section>`).FindString(board)
 	}
-	if c := topic("c"); strings.Contains(c, "data-bulk") || !strings.Contains(c, `<span class="chip policy"`) {
-		t.Fatalf("a checks-only topic's amber chip is a plain count:\n%s", c)
-	}
-	if p := topic("p"); !regexp.MustCompile(`data-bulk="policy"[^>]*>.*?</svg><span class="chip-lbl">open</span><span class="n">2</span></button>`).MatchString(p) {
-		t.Fatalf("a topic with a policy item keeps the bulk button, counting its check too:\n%s", p)
-	}
+	assertStatusButton(t, topic("c"), "open", "to answer", "?", 1, false)
+	assertStatusButton(t, topic("p"), "open", "to answer", "?", 2, false)
 	if regions.CountPolicy != 3 {
 		t.Fatalf("Regions.CountPolicy = %d, want 3", regions.CountPolicy)
 	}

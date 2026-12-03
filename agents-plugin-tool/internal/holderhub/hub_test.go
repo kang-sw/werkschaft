@@ -461,3 +461,40 @@ func TestLargeInitialInputStreamsBeforeEOF(t *testing.T) {
 	})
 	p.finish()
 }
+
+func TestDeadDiscoveryDoesNotPoisonCensus(t *testing.T) {
+	for _, mode := range []string{"dead", "malformed", "live unauthenticated"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "holders-go")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			r := core.Record{Schema: 1, ID: strings.Repeat("a", 32), BinaryHash: strings.Repeat("b", 64), Token: strings.Repeat("c", 64), Kind: "core", ProtocolVersion: 1, PID: 2147483647, Port: 1, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), StartTicks: 1}
+			if mode == "live unauthenticated" {
+				r = liveCoreRecord(t)
+				r.Token = strings.Repeat("f", 64)
+			}
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "malformed" {
+				raw = []byte("{broken")
+			}
+			if err := os.WriteFile(filepath.Join(dir, r.Generation()+".json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			manager, err := core.NewManager(core.EnsureOptions{CacheDir: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := New(Options{Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(root, "holders")}), Core: manager})
+			defer h.Close()
+			h.Scan()
+			if got := h.List().Incomplete; got != (mode != "dead") {
+				t.Fatalf("incomplete=%v want %v", got, mode != "dead")
+			}
+		})
+	}
+}

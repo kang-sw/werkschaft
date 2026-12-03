@@ -5616,6 +5616,8 @@
   "rail.kids.approval.other": "この下で承認待ちのセッション {0} 件",
   "rail.kids.busy.one": "この下で作業中のセッション {0} 件",
   "rail.kids.busy.other": "この下で作業中のセッション {0} 件",
+  "rail.kids.idle": "待機中の直接の子セッション: {0}",
+  "rail.kids.total": "子孫セッションとサブエージェントの合計: {0}",
   "rail.kids.one": "この下のセッション {0} 件: 表示または非表示",
   "rail.kids.other": "この下のセッション {0} 件: 表示または非表示",
   "rail.lastactive": "最終アクティブ",

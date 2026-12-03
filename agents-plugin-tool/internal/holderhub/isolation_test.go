@@ -717,19 +717,11 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 		port, _ := strconv.Atoi(portText)
 		dir := t.TempDir()
 		safe := false
-		record := core.Record{
-			Schema:          1,
-			ID:              strings.Repeat("9", 32),
-			PID:             os.Getpid(),
-			Port:            port,
-			Token:           strings.Repeat("8", 64),
-			Kind:            "core",
-			ProtocolVersion: 1,
-			BinaryHash:      strings.Repeat("7", 64),
-			StartedAt:       time.Now().UTC().Format(time.RFC3339Nano),
-			StartTicks:      1,
-			RestartSafe:     &safe,
-		}
+		record := liveCoreRecord(t)
+		record.Port = port
+		record.Token = strings.Repeat("8", 64)
+		record.RestartSafe = &safe
+
 		holderDir := filepath.Join(dir, "holders-go")
 		if err := os.MkdirAll(holderDir, 0700); err != nil {
 			t.Fatal(err)
@@ -809,4 +801,42 @@ func TestRunInitialScanCancelsOnHubCloseAndRespectsTimeout(t *testing.T) {
 			t.Fatal("timed-out initial scan did not mark snapshot incomplete")
 		}
 	})
+}
+
+// liveCoreRecord obtains the real OS creation identity through service
+// publication, keeping that service alive until the caller's cleanup.
+func liveCoreRecord(t *testing.T) core.Record {
+	t.Helper()
+	dir := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("7", 64)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var serviceErr error
+	go func() {
+		defer close(done)
+		serviceErr = core.ServeCoreHolder(ctx, core.ServeOptions{
+			CacheDir: dir, Executable: core.ExecutableIdentity{Path: executable, Hash: hash}, IdleGrace: time.Hour,
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		wstestutil.WaitSignal(t, "identity holder shutdown", done)
+		if serviceErr != nil {
+			t.Errorf("identity holder: %v", serviceErr)
+		}
+	})
+	var record core.Record
+	path := filepath.Join(dir, "holders-go", "core-v1-"+hash+".json")
+	wstestutil.Wait(t, "identity holder publication", func() (bool, string) {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(raw, &record)
+		}
+		return err == nil, fmt.Sprint(err)
+	})
+	return record
 }

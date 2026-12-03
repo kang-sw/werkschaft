@@ -93,6 +93,7 @@
     var emptyTokenWindow = { totals: emptyTokenTotals, models: [] };
     var tokenRenderCleanup = null;
     var pendingTokenMode = null;
+    var renderedTokenView = null;
 
     function tmRolling(harness, range) {
       return (harness && harness.rolling && harness.rolling[range]) || emptyTokenWindow;
@@ -188,8 +189,14 @@
 
     function clearTokenView() {
       pendingTokenMode = null;
+      renderedTokenView = null;
       if (tokenRenderCleanup) tokenRenderCleanup();
       tokenRenderCleanup = null;
+      var pinned = popover && popover.querySelector(".up-pinned");
+      if (pinned && (!pinned.hidden || (pinned.children && pinned.children.length))) {
+        pinned.hidden = true;
+        pinned.textContent = "";
+      }
       var host = popover && popover.querySelector(".up-token-view");
       if (!host || host.hidden) return;
       host.hidden = true;
@@ -197,22 +204,39 @@
     }
 
     function drawTokenView(view, now) {
-      var host = popover.querySelector(".up-token-view");
+      var host = popover && popover.querySelector(".up-token-view");
+      if (!host) return;
+      var pinned = popover ? popover.querySelector(".up-pinned") : null;
       if (popover.hidden) {
         pendingTokenMode = view;
         return;
       }
       pendingTokenMode = null;
       if (tokenRenderCleanup) tokenRenderCleanup();
+      tokenRenderCleanup = null;
+      if (pinned && (view !== renderedTokenView || !pinned.hidden || (pinned.children && pinned.children.length))) {
+        pinned.hidden = true;
+        pinned.textContent = "";
+      }
       host.hidden = false;
       host.textContent = "";
       var payload = data && data.tokenMatrix;
-      tokenRenderCleanup = null;
       if (!hasTokenMatrixData()) {
+        renderedTokenView = null;
+        if (pinned) {
+          pinned.hidden = true;
+          pinned.textContent = "";
+        }
         host.appendChild(el("p", "up-tv-empty dim", t("tmEmpty")));
         return;
       }
-      tokenRenderCleanup = tokenViews.get(view).draw(host, payload, now) || null;
+      var spec = tokenViews.get(view);
+      if (!spec) {
+        renderedTokenView = null;
+        return;
+      }
+      renderedTokenView = view;
+      tokenRenderCleanup = spec.draw(host, payload, now, pinned) || null;
     }
 
     function flushTokenView() {

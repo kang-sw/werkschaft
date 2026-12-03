@@ -221,7 +221,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 				return false
 			}
-			c.modelWaitSteered()
+			c.modelWaitExternalSteered()
 			return true
 		}
 		if err := ctl.steer.Steer(directed); err != nil {
@@ -231,7 +231,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		}
 		c.compactionAmbientSettled(true)
 		c.submittedRemoteMail(m.Text)
-		c.modelWaitSteered()
+		c.modelWaitExternalSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 		return true
 	}

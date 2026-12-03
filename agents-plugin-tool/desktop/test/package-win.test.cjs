@@ -65,6 +65,17 @@ test('assembleWinApp: werkschaft-desktop.exe with resources\\app and resources\\
   const { tree } = assemble(t);
   assert.ok(fs.existsSync(path.join(tree, 'werkschaft-desktop.exe')));
   assert.ok(!fs.existsSync(path.join(tree, 'electron.exe')));
+  const { resources } = require('../scripts/windows-version-info.cjs');
+  const entries = resources(fs.readFileSync(path.join(tree, win.EXE))).res.entries;
+  const ico = fs.readFileSync(path.join(desktop, 'icons', 'icon.ico'));
+  const groups = require('resedit').Resource.IconGroupEntry.fromEntries(entries);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].icons.length, ico.readUInt16LE(4));
+  groups[0].icons.forEach((frame, i) => {
+    const p = 6 + i * 16, offset = ico.readUInt32LE(p + 12), size = ico.readUInt32LE(p + 8);
+    const icon = entries.find(e => e.type === 3 && e.id === frame.iconID && e.lang === groups[0].lang);
+    assert.deepEqual(Buffer.from(icon.bin), ico.subarray(offset, offset + size));
+  });
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'default_app.asar')));
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'bundle-type')));
   assert.equal(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe'), 'utf8'), 'daemon');

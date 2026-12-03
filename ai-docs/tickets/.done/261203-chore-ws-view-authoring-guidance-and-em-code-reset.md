@@ -2,6 +2,7 @@
 title: "ws:view 작성 가이던스 안티패턴 보강 및 .wsv-em code 이중 칩 리셋"
 related:
   - 261203-feat-ws-view-schema-warnings-and-kv-block-layout
+completed: 2026-12-03
 ---
 
 # Strengthen `ws:view` Authoring Guidance and Reset Nested `.wsv-em` Code Chips
@@ -28,3 +29,8 @@ Dogfooding `p32` (`mcp-code-mode-ws-do`) exposed severe readability loss from au
 - Update `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md` with concise guidance: use `<v:beat num="01" title="...">` for article sections and `<v:lead>`/Markdown paragraphs for prose (never invent `<v:section>` or `<v:p>`); keep `<v:kv k="..." v="..."/>` for short scalar values such as numbers, flags, and paths; use `<v:grid>` + `<v:metric>` for headline stats, Markdown tables or `<v:card>` bullets for comparisons/explanations, and `<v:deep>` for detail; keep `<v:em>` to 1–3 punch words (a filled inline chip), avoiding multi-line clauses and inline `<code>`.
 - Add `.wsv-em code { padding: 0; background: transparent; border-radius: 0; color: inherit; font-weight: inherit; }` (or a minimal equivalent) to `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.css` without modifying existing tone rules.
 - Add/update the focused CSS assertion in `agents-plugin-tool/internal/wswhiteboard/testdata/ws-view.test.cjs`; run `node --test` and targeted `go test ./internal/wswhiteboard/... ./internal/wsdoc/...` on w5090.
+
+
+## Resolution (2026-12-03)
+
+Landed via Track B lightweight delegate in commit da3ab510051cc70ed5c7fab25f255a652eb9836b (merged to develop at 2a96a86b3a31389af4b05fe83fea96e9df1ef2f2). Added concise ws:view composition/anti-pattern guidance in ws-view.md, independent .wsv-em code double-chip reset in ws-view.css, and focused regression coverage in ws-view.test.cjs. Verified locally (node --test ws-view.test.cjs 15/15), remotely on w5090 (wsdoc & wswhiteboard), and passed code-review-lite (0920ed89-01-findings.md: clean).

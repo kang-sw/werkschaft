@@ -5616,6 +5616,8 @@
   "rail.kids.approval.other": "此会话下有 {0} 个会话等待批准",
   "rail.kids.busy.one": "此会话下有 {0} 个会话正在工作",
   "rail.kids.busy.other": "此会话下有 {0} 个会话正在工作",
+  "rail.kids.idle": "空闲的直接子会话：{0}",
+  "rail.kids.total": "后代会话和子代理总数：{0}",
   "rail.kids.one": "此会话下的 {0} 个会话：显示或隐藏",
   "rail.kids.other": "此会话下的 {0} 个会话：显示或隐藏",
   "rail.lastactive": "最后活跃",

@@ -77,10 +77,20 @@ func TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce(t *
 		if c.compactHardInterrupt {
 			t.Error("interrupted inside 120% on the first boundary")
 		}
-		// 120% ceiling reached: Stage 2.
+		for _, ev := range bt.addCall("b", "b", "tool", "", 0, 10) {
+			c.handle(ev)
+		}
+		// 120% usage waits for the actual running batch to complete.
 		c.handle(hardUsage(250_000, 320_000))
+		if c.compactHardInterrupt {
+			t.Error("queued compaction interrupted a running tool")
+		}
 	})
-	toolBoundary(c, &bt, "b", 10)
+	c.do(func() {
+		for _, ev := range bt.endCall("b", false, 0, 11) {
+			c.handle(ev)
+		}
+	})
 	c.do(func() {
 		if !c.compactHardInterrupt {
 			t.Error("Stage 2 did not interrupt past 120% with a queued request")
@@ -135,12 +145,15 @@ func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) 
 		if c.compactHardInterrupt {
 			t.Error("claude worker escalated below the 120% ceiling")
 		}
-		c.handle(hardUsage(250_000, 320_000))
-	})
-	c.do(func() {
 		for _, ev := range bt.addCall("b", "b", "tool", "", 0, 10) {
 			c.handle(ev)
 		}
+		c.handle(hardUsage(250_000, 320_000))
+		if c.compactHardInterrupt {
+			t.Error("queued no-steer worker interrupted a running tool")
+		}
+	})
+	c.do(func() {
 		var clock compactBoundaryClock
 		boundary := cutMappedBoundary(t, &clock, bt.endCall("b", false, 0, 11))
 		clock.observe([]Event{{ModelContent: true}}, false)
