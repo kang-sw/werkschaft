@@ -234,25 +234,24 @@ func TestStemmedTopicPageNamesItsKey(t *testing.T) {
 	}
 }
 
-// TestTopicCountChipsAreBulkButtonsOnTheDashboard pins where a topic bar's
+// TestTopicCountButtonsNavigateOnTheDashboard pins where a topic bar's
 // count chips answer everything they count on the daemon board.
-func TestTopicCountChipsAreBulkButtonsOnTheDashboard(t *testing.T) {
+func TestTopicCountButtonsNavigateOnTheDashboard(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, `<wb:topic name="t"><wb:add class="policy"><wb:title>p</wb:title><wb:option>x</wb:option><wb:option>y</wb:option><wb:recommend>b</wb:recommend></wb:add></wb:topic>`+addXML(ClassTechnical, "t", "a"))
 	regions, err := RenderRegions(BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAll(t, string(regions.Board),
-		`<button type="button" class="chip policy bulk" data-bulk="policy" data-tbar-ask="open" title="to answer · click: pick every recommendation"><svg class="i" aria-hidden="true"><use href="#i-ask"/></svg><span class="chip-lbl">open</span><span class="n">1</span></button>`,
-		`<span class="chip wb-chip-ans" data-tbar-ask="ans" title="answered" hidden><span class="chip-lbl">answered</span><span class="n">0</span></span>`,
-		`<span class="chip wb-chip-held" data-tbar-ask="held" title="held" hidden><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg><span class="chip-lbl">held</span><span class="n">0</span></span>`,
-		`<button type="button" class="chip ok bulk" data-bulk="ack" title="to acknowledge · click: mark all OK"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>1</button>`)
+	assertStatusButton(t, string(regions.Board), "open", "to answer", "?", 1, false)
+	assertStatusButton(t, string(regions.Board), "ans", "answered", "✓", 0, true)
+	assertStatusButton(t, string(regions.Board), "held", "held", "..", 0, true)
+	assertStatusButton(t, string(regions.Board), "ack", "to acknowledge", "!", 1, false)
 }
 
 // TestTopicHeaderSplitOpenAnsweredHeldChips verifies that .tophead .tbar splits
 // policy+check asks into distinct open, answered, and held chips (while leaving
-// .chip.ok ack bulk chips unchanged), hides zero-count chips on initial render,
+// acknowledgement navigation separate), hides zero-count chips on initial render,
 // and localizes chip labels.
 func TestTopicHeaderSplitOpenAnsweredHeldChips(t *testing.T) {
 	st := &State{}
@@ -261,7 +260,7 @@ func TestTopicHeaderSplitOpenAnsweredHeldChips(t *testing.T) {
 		`<wb:topic name="mix"><wb:add class="policy"><wb:title>p1</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>c1</wb:title></wb:add><wb:add class="technical"><wb:title>ack1</wb:title></wb:add></wb:topic>`+
 			// Topic "allheld": 1 held policy (#4) -> open chip hidden, held chip visible with 1.
 			`<wb:topic name="allheld"><wb:add class="policy"><wb:title>p2</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add></wb:topic>`+
-			// Topic "ackonly": 1 held ack (#5) -> no policy+check split chips, only .chip.ok.
+			// Topic "ackonly": one held acknowledgement, with no policy/check buttons.
 			addXML(ClassTechnical, "ackonly", "ack2"))
 	view := BuildView(st, ViewInput{
 		Layout:  LayoutFull,
@@ -290,91 +289,47 @@ func TestTopicHeaderSplitOpenAnsweredHeldChips(t *testing.T) {
 	}
 
 	mix := topicHTML("mix")
-	wantAll(t, mix,
-		`<button type="button" class="chip policy bulk" data-bulk="policy" data-tbar-ask="open" title="답변 필요 · 클릭: 추천안으로 모두 선택"><svg class="i" aria-hidden="true"><use href="#i-ask"/></svg><span class="chip-lbl">미결</span><span class="n">1</span></button>`,
-		`<span class="chip wb-chip-ans" data-tbar-ask="ans" title="응답함" hidden><span class="chip-lbl">응답함</span><span class="n">0</span></span>`,
-		`<span class="chip wb-chip-held" data-tbar-ask="held" title="보류"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg><span class="chip-lbl">보류</span><span class="n">1</span></span>`,
-		`<button type="button" class="chip ok bulk" data-bulk="ack"`)
-
+	assertStatusButton(t, mix, "open", "답변 필요", "?", 1, false)
+	assertStatusButton(t, mix, "ans", "응답함", "✓", 0, true)
+	assertStatusButton(t, mix, "held", "보류", "..", 1, false)
 	allheld := topicHTML("allheld")
-	wantAll(t, allheld,
-		`<button type="button" class="chip policy bulk" data-bulk="policy" data-tbar-ask="open" title="답변 필요 · 클릭: 추천안으로 모두 선택" hidden><svg class="i" aria-hidden="true"><use href="#i-ask"/></svg><span class="chip-lbl">미결</span><span class="n">0</span></button>`,
-		`<span class="chip wb-chip-held" data-tbar-ask="held" title="보류"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg><span class="chip-lbl">보류</span><span class="n">1</span></span>`)
-
+	assertStatusButton(t, allheld, "open", "답변 필요", "?", 0, true)
+	assertStatusButton(t, allheld, "held", "보류", "..", 1, false)
 	ackonly := topicHTML("ackonly")
-	wantAll(t, ackonly, `<button type="button" class="chip ok bulk" data-bulk="ack"`)
+	wantAll(t, ackonly, `data-tbar-ask="ack"`)
 	wantNone(t, ackonly, `data-tbar-ask="open"`, `data-tbar-ask="ans"`, `data-tbar-ask="held"`)
 }
 
-// bulkPrelude is a minimal board for form.js under node: elements answer
-// querySelectorAll and closest from fixed tables, the document hands out the
-// bulk chips alone, and the reply bar is absent, so build() returns early.
-const bulkPrelude = `
-var bad = [];
-function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
-function E(cls, attrs, sel, up) { var me = this; this.attrs = attrs || {}; this.cls = cls || []; this.sel = sel || {}; this.up = up || {}; this.on = {};
-  this.classList = { contains: function (c) { return me.cls.indexOf(c) >= 0; } }; }
-E.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
-E.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
-E.prototype.querySelectorAll = function (s) { return this.sel[s] || []; };
-E.prototype.closest = function (s) { return this.up[s] || null; };
-E.prototype.addEventListener = function (type, fn) { (this.on[type] = this.on[type] || []).push(fn); };
-function opt(letter, rec, pressed) { return new E(["opt"].concat(rec ? ["rec"] : []), { "data-opt": letter, "aria-pressed": pressed ? "true" : "false" }); }
-function card(opts, extraCls) { return new E(["card", "policy"].concat(extraCls || []), {}, { ".opt[data-opt]": opts }); }
-function pressed(c) { return c.sel[".opt[data-opt]"].filter(function (b) { return b.attrs["aria-pressed"] === "true"; }).map(function (b) { return b.attrs["data-opt"]; }); }
-function click(el) { (el.on.click || []).forEach(function (fn) { fn({ target: el }); }); }
-// Topic a: a card to pick by its recommendation, one the user already
-// picked otherwise, one with no recommendation, and one held card (which bulk
-// open-ask picking must skip); two acknowledgements, one checked. Topic b:
-// one of each, which a's chips must not touch.
-var a1 = card([opt("a"), opt("b", true)]), a2 = card([opt("a", true), opt("b"), opt("c", false, true)]), a3 = card([opt("a"), opt("b")]), a4 = card([opt("a"), opt("b", true)], ["wb-held"]);
-var ak1 = { checked: false }, ak2 = { checked: true };
-var ta = new E(["topic"], {}, { ".card.policy[data-id]": [a1, a2, a3, a4], ".arow[data-id] label.ack > input": [ak1, ak2] });
-var b1 = card([opt("a", true)]), bk1 = { checked: false };
-var tb = new E(["topic"], {}, { ".card.policy[data-id]": [b1], ".arow[data-id] label.ack > input": [bk1] });
-var pol = new E(["chip"], { "data-bulk": "policy" }, {}, { ".topic": ta }), ack = new E(["chip"], { "data-bulk": "ack" }, {}, { ".topic": ta });
-var document = { getElementById: function () { return null; },
-  querySelectorAll: function (s) { return s === "button[data-bulk]" ? [pol, ack] : []; },
-  addEventListener: function () {}, documentElement: new E() };
-var window = {};
-`
-
-// TestTopicCountChipsStageEveryAnswer runs form.js's bulk chips under node:
-// the policy chip picks each open card's recommended option, leaves a card
-// the user already picked and a card with no recommendation alone, the ack
-// chip checks every acknowledgement, both stay inside their topic, a second
-// click changes nothing, and a second run of the script (a dashboard board
-// swap) wires no chip twice.
-func TestTopicCountChipsStageEveryAnswer(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+func assertStatusButton(t *testing.T, out, kind, label, glyph string, count int, hidden bool) {
+	t.Helper()
+	button := regexp.MustCompile(`(?s)<button[^>]*data-tbar-ask="` + kind + `"[^>]*>.*?</button>`).FindString(out)
+	if button == "" {
+		t.Fatalf("missing %s status button", kind)
 	}
+	accessible := fmt.Sprintf("%s · %d", label, count)
+	wantAll(t, button, `type="button"`, `data-status-label="`+label+`"`, `title="`+accessible+`"`, `aria-label="`+accessible+`"`, fmt.Sprintf(`data-status-count="%d"`, count))
+	wantNone(t, button, `data-bulk`, `class="n"`, `chip-lbl`)
+	if strings.Contains(button, " hidden") != hidden {
+		t.Errorf("%s hidden mismatch: %s", kind, button)
+	}
+	body := button[strings.Index(button, ">")+1 : strings.LastIndex(button, "</button>")]
+	body = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(body, "")
+	if strings.TrimSpace(body) != glyph {
+		t.Errorf("%s glyph = %q, want %q", kind, body, glyph)
+	}
+}
 
-	data, err := assetFS.ReadFile("assets/form.js")
-	if err != nil {
-		t.Fatal(err)
+// Navigation and answer immutability are exercised by the shared Node fixture.
+func TestTopicStatusButtonsNavigateWithoutAnswers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Node fixture")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node not installed; bulk chip cases not executed")
+		t.Skip("node not installed")
 	}
-	form := "(function () {\n" + string(data) + "})();\n"
-	script := bulkPrelude + form + form + `
-check("one click handler per chip across runs", [(pol.on.click || []).length, (ack.on.click || []).length], [1, 1]);
-click(pol);
-check("policy picks", [pressed(a1), pressed(a2), pressed(a3), pressed(a4)], [["b"], ["c"], [], []]);
-check("acks untouched by the policy chip", [ak1.checked, ak2.checked], [false, true]);
-click(ack);
-check("ack checks", [ak1.checked, ak2.checked], [true, true]);
-check("other topic untouched", [pressed(b1), bk1.checked], [[], false]);
-click(pol);
-check("a second click", [pressed(a1), pressed(a2), pressed(a3), pressed(a4)], [["b"], ["c"], [], []]);
-process.stdout.write(bad.join("\n"));`
-	out, err := nodeScript(node, script).CombinedOutput()
+	out, err := exec.Command(node, "--test", "--test-name-pattern=topic status", "testdata/status-badges.test.cjs").CombinedOutput()
 	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
-	}
-	if s := strings.TrimSpace(string(out)); s != "" {
-		t.Errorf("bulk chip cases failed:\n%s", s)
+		t.Fatalf("topic status navigation: %v\n%s", err, out)
 	}
 }

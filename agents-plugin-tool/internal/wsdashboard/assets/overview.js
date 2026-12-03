@@ -162,14 +162,10 @@
       if (!!s !== !!p) { structural = true; break; }
       if (!s) continue;
       if (p.hidden !== s.hidden) p.hidden = s.hidden;
-      var sn = s.querySelector ? s.querySelector(".n") : null;
-      var pn = p.querySelector ? p.querySelector(".n") : null;
-      if (sn && pn) {
-        if (pn.textContent !== sn.textContent) pn.textContent = sn.textContent;
-      } else if (p.textContent !== s.textContent) {
-        structural = true;
-        break;
-      }
+      ["title", "aria-label", "data-status-count"].forEach(function (attr) {
+        var value = s.getAttribute(attr);
+        if (p.getAttribute(attr) !== value) p.setAttribute(attr, value);
+      });
     }
     if (structural) syncPlaceholder(src, true);
   }

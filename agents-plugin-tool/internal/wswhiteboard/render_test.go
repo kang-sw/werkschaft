@@ -258,7 +258,7 @@ func TestRenderRegionsTopicBlockOrder(t *testing.T) {
 	if !(list >= 0 && list < assumed && assumed < settled && settled < asks && asks < policy) {
 		t.Errorf("block order settled list %d, assumed %d, settled %d, asks %d, policy %d", list, assumed, settled, asks, policy)
 	}
-	if !strings.Contains(block, `<button type="button" class="chip policy bulk"`) || strings.Contains(block, "chip assumed") {
+	if !strings.Contains(block, `<button type="button" class="chip policy"`) || strings.Contains(block, "chip assumed") {
 		t.Errorf("title bar chips: want the policy count and no assumed count")
 	}
 

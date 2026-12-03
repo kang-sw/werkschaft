@@ -437,8 +437,7 @@ function renderedTopic(held, opts = {}) {
   const item = n => tree('div', { class: 'card policy' + (held.includes(n) ? ' wb-held' : ''), id: 'item-' + n, 'data-id': String(n) },
     tree('span', { class: 'title' }, opts.title && n === 1 ? opts.title : 'Ask ' + n),
     tree('button', { type: 'button', class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': String(held.includes(n)), title: held.includes(n) ? 'Release' : 'Hold', 'aria-label': held.includes(n) ? 'Release' : 'Hold' }));
-  const chip = (kind, count) => tree('span', Object.assign({ class: 'chip', 'data-tbar-ask': kind }, count ? {} : { hidden: '' }),
-    tree('span', { class: 'chip-lbl' }, kind), tree('span', { class: 'n' }, String(count)));
+  const chip = (kind, count) => tree('button', Object.assign({ type: 'button', class: 'chip', 'data-tbar-ask': kind, 'data-status-label': kind, 'data-status-count': String(count), title: kind + ' · ' + count, 'aria-label': kind + ' · ' + count }, count ? {} : { hidden: '' }), {open:'?', held:'..'}[kind]);
   return tree('section', { class: 'topic', id: 'topic-a', 'data-topic': 'a', 'data-th': 'th-' + held.join('-') },
     tree('div', { class: 'tophead' }, tree('div', { class: 'tbar' }, chip('open', 2 - held.length), chip('held', held.length),
       tree('span', { class: 'n' }, opts.count || '7'))),
@@ -706,25 +705,21 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     return { row, input, holdBtn };
   }
   function makeTopic(name, items, initial) {
-    const openChip = new NodeEl('button', {
-      type: 'button', class: 'chip policy bulk', 'data-bulk': 'policy', 'data-tbar-ask': 'open',
-      _hidden: initial.open === 0
-    }, [new NodeEl('span', { class: 'chip-lbl', _text: '미결' }), new NodeEl('span', { class: 'n', _text: String(initial.open) })]);
-    const ansChip = new NodeEl('span', {
-      class: 'chip wb-chip-ans', 'data-tbar-ask': 'ans', _hidden: true
-    }, [new NodeEl('span', { class: 'chip-lbl', _text: '응답함' }), new NodeEl('span', { class: 'n', _text: '0' })]);
-    const heldChip = new NodeEl('span', {
-      class: 'chip wb-chip-held', 'data-tbar-ask': 'held', _hidden: initial.held === 0
-    }, [new NodeEl('span', { class: 'chip-lbl', _text: '보류' }), new NodeEl('span', { class: 'n', _text: String(initial.held) })]);
-    const ackChip = new NodeEl('button', {
-      type: 'button', class: 'chip ok bulk', 'data-bulk': 'ack'
-    }, [new NodeEl('span', { _text: String(initial.ack || 0) })]);
+    const badge = (kind, cls, label, glyph, count) => new NodeEl('button', {
+      type: 'button', class: 'chip ' + cls, 'data-tbar-ask': kind, 'data-status-label': label,
+      'data-status-count': String(count), title: label + ' · ' + count, 'aria-label': label + ' · ' + count,
+      _hidden: count === 0, _text: glyph
+    });
+    const openChip = badge('open', 'policy', '미결', '?', initial.open);
+    const ansChip = badge('ans', 'wb-chip-ans', '응답함', '✓', 0);
+    const heldChip = badge('held', 'wb-chip-held', '보류', '..', initial.held);
+    const ackChip = badge('ack', 'ok', '확인 필요', '!', initial.ack || 0);
     const tbar = new NodeEl('div', { class: 'tbar' }, [
       new NodeEl('span', { class: 'tname', _text: name }),
       openChip, ansChip, heldChip, ackChip
     ]);
     const tophead = new NodeEl('div', { class: 'tophead' }, [tbar]);
-    const tbody = new NodeEl('div', { class: 'tbody' }, items);
+    const tbody = new NodeEl('div', { class: 'tbody wb-asks' }, items);
     const sec = new NodeEl('section', {
       class: 'topic', id: 'topic-' + name, 'data-topic': name, 'data-size': 'open',
       _rect: { top: 20, bottom: 112, width: 400, height: 92 }
@@ -821,8 +816,14 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     const chip = sel => {
       const el = bar.querySelector(sel);
       if (!el || el.hidden) return 0;
-      const n = el.querySelector('.n');
-      return Number((n ? n.textContent : el.textContent).trim());
+      assert.equal(el.tagName, 'BUTTON');
+      assert.equal(el.querySelector('.n'), null);
+      const count = el.getAttribute('data-status-count');
+      const label = el.getAttribute('data-status-label');
+      assert.equal(el.getAttribute('title'), label + ' · ' + count);
+      assert.equal(el.getAttribute('aria-label'), label + ' · ' + count);
+      assert.equal(el.textContent, {open:'?', ans:'✓', held:'..', ack:'!'}[el.getAttribute('data-tbar-ask')]);
+      return Number(count);
     };
     return {
       open: chip('.chip.policy'),
@@ -857,11 +858,11 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
   assert.deepEqual(readBar(topic.sec), { open: 2, ans: 0, held: 1, ack: 1 });
   assert.deepEqual(readBar(ph), { open: 2, ans: 0, held: 1, ack: 1 });
 
-  // 3. Bulk quick-pick on open-ask chip picks unheld policy #2 only (leaving held #1 alone) -> open 1 (check #3), ans 1 (#2), held 1 (#1).
-  topic.openChip.dispatch('click');
+  // Stage policy #2 explicitly; header navigation never stages answers.
+  p2.optB.dispatch('click');
   flush();
-  assert.equal(p2.optB.getAttribute('aria-pressed'), 'true', 'unheld policy picked by bulk button');
-  assert.equal(p1.optB.getAttribute('aria-pressed'), 'false', 'held policy skipped by bulk button');
+  assert.equal(p2.optB.getAttribute('aria-pressed'), 'true', 'explicit option stages the policy');
+  assert.equal(p1.optB.getAttribute('aria-pressed'), 'false', 'held policy remains untouched');
   assert.deepEqual(readBar(topic.sec), { open: 1, ans: 1, held: 1, ack: 1 });
   assert.deepEqual(readBar(ph), { open: 1, ans: 1, held: 1, ack: 1 });
 
