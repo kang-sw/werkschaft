@@ -494,20 +494,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-02T05:52:22Z",
+        "touched_at": "2026-12-03T01:37:28Z",
         "impl": {
           "branch": "impl/develop/siren-xerox-doily"
         }
-      }
-    },
-    "261202-feat-ws-dashboard-loaf-swap-stream-perf": {
-      "registered_at": "2026-12-02T02:38:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-02T11:21:13Z"
       }
     },
     "261202-refactor-ws-dashboard-board-viewport-controller": {
