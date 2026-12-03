@@ -189,6 +189,9 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		return errWhiteboardDraining
 	}
 	if slot.board == nil {
+		if err := s.ensureMigratedFromLegacy(dir, root); err != nil {
+			return err
+		}
 		fromLegacy := false
 		if legacy != nil {
 			read := legacy
@@ -240,8 +243,9 @@ func (s *WhiteboardStores) Revision(root, key string) uint64 {
 }
 
 var (
-	errWhiteboardOwner    = errors.New("whiteboard calls require the ws dashboard daemon, which owns the board")
-	errWhiteboardDraining = errors.New("whiteboard board owner is draining")
+	errWhiteboardOwner      = errors.New("whiteboard calls require the ws dashboard daemon, which owns the board")
+	errWhiteboardDraining   = errors.New("whiteboard board owner is draining")
+	errWhiteboardLegacyBusy = errors.New("whiteboard legacy board directory is busy with retirement cleanup; retry")
 )
 
 func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bool) {
@@ -334,4 +338,56 @@ func (s *WhiteboardStores) Close() error {
 		}
 	})
 	return s.err
+}
+
+func (s *WhiteboardStores) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// ensureMigratedFromLegacy runs only on cold admission. Existing cache
+// authority short-circuits all repository probes and can never be overwritten.
+func (s *WhiteboardStores) ensureMigratedFromLegacy(dir, root string) error {
+	if dir == "" {
+		return nil
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	boardsRoot := s.boardsRoot()
+	if boardsRoot == "" || filepath.Clean(filepath.Dir(dir)) != filepath.Clean(boardsRoot) {
+		return nil
+	}
+	replyID := filepath.Base(filepath.Clean(dir))
+	if live, known := liveReplyIDsInCache(s.cacheRoot()); known && !live[replyID] {
+		return nil
+	}
+	legacyDir := legacyWhiteboardBoardDir(root, replyID)
+	if s.options.Observe != nil {
+		s.options.Observe("migrate-legacy-stat")
+	}
+	if _, err := os.Lstat(legacyDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	// The cache slot is held, then the distinct legacy slot. Retirement takes
+	// only the legacy slot; Close never holds two slot mutexes at once.
+	ran, err := s.trySweepDir(legacyDir, func() error {
+		_, err := wswhiteboard.MigrateLegacyBoardDir(legacyDir, dir, s.options)
+		return err
+	})
+	if !ran {
+		if s.isClosed() {
+			return errWhiteboardDraining
+		}
+		return errWhiteboardLegacyBusy
+	}
+	return err
 }
