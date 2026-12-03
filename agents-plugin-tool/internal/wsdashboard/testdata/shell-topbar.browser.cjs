@@ -209,15 +209,15 @@ function checkStrip(label, g) {
             return {display: style.display, width: rect.width, height: rect.height, empty,
               pointer: style.pointerEvents, appRegion: style.getPropertyValue('-webkit-app-region')};
           };
-          const shown = ['desktop-home', 'desktop-menu'].map(id => {
-            const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
-            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
-          });
           top.classList.add('sh-own');
           root.removeAttribute('data-desktop-titlebar');
           const outside = stripState();
           root.setAttribute('data-desktop-titlebar', titlebar);
           const inside = stripState();
+          const shown = ['desktop-home', 'desktop-menu'].map(id => {
+            const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
+            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+          });
           top.classList.toggle('sh-own', own);
           if (titlebar === null) root.removeAttribute('data-desktop-titlebar');
           return {shown, outside, inside};
