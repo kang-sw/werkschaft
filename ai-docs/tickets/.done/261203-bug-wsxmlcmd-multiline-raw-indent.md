@@ -1,5 +1,6 @@
 ---
 title: "wsxmlcmd 멀티라인 <prefix:raw> 앞뒤 XML 들여쓰기 공백 보존 버그 수정"
+completed: 2026-12-03
 ---
 
 # wsxmlcmd: Strip Multiline XML Indentation Around `<prefix:raw>`
@@ -50,3 +51,8 @@ Because `internal/wswhiteboard/ws_view.go:21,48-54` sets `CanAcceptIndentedLine(
 
 **Verification:**
 - Targeted w5090 run: `go test -v ./internal/wsxmlcmd/... ./internal/wswhiteboard/...` passes.
+
+
+## Resolution (2026-12-03)
+
+Completed via Track B lightweight delegate fast-track: updated `wsxmlcmd.go` `joinBody` to strip only exact multiline XML indentation boundaries adjacent to edge `<*:raw>` segments while excluding explicit CDATA (`!cdata`) and preserving single-line whitespace (`10a6f0da`, `f14cc887`; merged to `develop` in `3ae5de1862c7`). Verified with remote `w5090` `go vet`, `wswhiteboard -race`, focused `wsxmlcmd -race` (1.020s), and clean `code-review-lite` (`4b7151b9-01-findings.md`).
