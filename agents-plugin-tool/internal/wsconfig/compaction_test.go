@@ -118,16 +118,16 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	}
 	// Lead legacy values are not consulted for worker keys.
 	got, _, err := r.Compaction("session", "compaction.worker_advisory", "pi", "")
-	if err != nil || got.Value != "50%|200k" {
+	if err != nil || got.Value != "70%|200k" {
 		t.Fatalf("worker inherited lead legacy: %+v %v", got, err)
 	}
 }
 
 func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
-	if CompactionDefaults["compaction.worker_advisory"] != "50%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
-		t.Fatalf("worker defaults = (%q, %q), want (50%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
+	if CompactionDefaults["compaction.worker_advisory"] != "70%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
+		t.Fatalf("worker defaults = (%q, %q), want (70%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
 	}
-	if CompactionDefaults["compaction.lead_advisory"] != "60%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|230k" {
+	if CompactionDefaults["compaction.lead_advisory"] != "70%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|250k" {
 		t.Fatalf("lead defaults drifted: (%q, %q)", CompactionDefaults["compaction.lead_advisory"], CompactionDefaults["compaction.lead_hard"])
 	}
 	adv, err := ParseThreshold(CompactionDefaults["compaction.worker_advisory"])
@@ -143,8 +143,8 @@ func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
 		soft   float64
 		hard   float64
 	}{
-		{window: 128_000, soft: 64_000, hard: 102_400},
-		{window: 200_000, soft: 100_000, hard: 160_000},
+		{window: 128_000, soft: 89_600, hard: 102_400},
+		{window: 200_000, soft: 140_000, hard: 160_000},
 		{window: 500_000, soft: 200_000, hard: 400_000},
 		{window: 1_000_000, soft: 200_000, hard: 500_000},
 	} {
@@ -255,6 +255,20 @@ func TestNativeFallbackPercent(t *testing.T) {
 		got, _, err := r.Compaction("", key, tc.harness, "")
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestCompactionLegacyThresholdPoints(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want float64
+	}{
+		{"60%", 120000}, {"150k", 150000}, {"60%|180k", 120000},
+	} {
+		th, err := ParseThreshold(tc.raw)
+		if err != nil || th.Point(200000) != tc.want {
+			t.Fatalf("%s: %+v %v", tc.raw, th, err)
 		}
 	}
 }

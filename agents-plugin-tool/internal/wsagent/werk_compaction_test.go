@@ -182,7 +182,8 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 		name   string
 		window int
 	}{
-		{name: "advisory", window: 320},
+		// 200 tokens must cross soft (196) while staying below hard (224).
+		{name: "advisory", window: 280},
 		{name: "hard", window: 240},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

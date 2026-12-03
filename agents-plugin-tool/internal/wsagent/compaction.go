@@ -2136,11 +2136,19 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	}
 	supported := c.compactUnsupported() == ""
 	standalone := supported && !c.r.durableProcess(c.rec.Backend)
-	usage := fmt.Sprintf("Context usage is %.0f tokens (%.0f%%); ", c.compactTokens, c.compactTokens/c.compactWindow*100)
+	denom := hard
+	if !(denom > 0) || math.IsInf(denom, 0) || math.IsNaN(denom) {
+		denom = c.compactWindow
+	}
+	if !(denom > 0) {
+		c.compactNudge = compactionNudge{}
+		return
+	}
+	usage := fmt.Sprintf("Context usage is %.0f tokens (%.0f%%); ", c.compactTokens, c.compactTokens/denom*100)
 	if c.compactAdvised {
 		usage += fmt.Sprintf("compaction reminder %d/3 (%.0f tokens, hard point %.0f tokens). ", level-1, point, hard)
 	} else {
-		usage += fmt.Sprintf("advisory point %.0f tokens (%.0f%%). ", soft, soft/c.compactWindow*100)
+		usage += fmt.Sprintf("advisory point %.0f tokens (%.0f%%). ", soft, soft/denom*100)
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
