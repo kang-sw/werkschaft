@@ -27,9 +27,9 @@
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] > .r-rail { gap: 0; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-session-panel { background: transparent; border-radius: 0; box-shadow: none; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-companion-slot { display: block !important; height: var(--companion-slot, 240px); }
-  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *,
-  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::before,
-  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::after { animation-play-state: running !important; }
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused),
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused)::before,
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused)::after { animation-play-state: running !important; }
 
   /* The framed Home lays out beside the rail's placeholder, as from 1600px:
      one window-tall row, so the landing stays its own scroll box. */

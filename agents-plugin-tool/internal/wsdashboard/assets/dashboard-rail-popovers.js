@@ -421,22 +421,23 @@
   function railPopPlace() {
     var b = railPopBtn();
     if (!b) return;
-    var el = rp.P.el;
+    var el = rp.P.el, popW = el.offsetWidth, popHeight = el.offsetHeight;
     if (rp.kind === "lead") {
       var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
-      el.style.left = Math.max(8, Math.round((vw - el.offsetWidth) / 2)) + "px";
-      el.style.top = Math.max(8, Math.round((vh - el.offsetHeight) / 2)) + "px";
+      el.style.left = Math.max(8, Math.round((vw - popW) / 2)) + "px";
+      el.style.top = Math.max(8, Math.round((vh - popHeight) / 2)) + "px";
       return;
     }
-    var a = b.getBoundingClientRect();
+    var a = rp.anchor || b.getBoundingClientRect();
+    rp.anchor = null;
     var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
     if (botBarEl && botBarEl.contains(b)) {
       if (rp.kind === "ephemeral") { epPlace(el, a, vw, vh); return; }
       if (rp.kind === "holders") { hdPlace(el, a, vw, vh); return; }
       var m = 8, gap = 6;
       var maxH = Math.max(120, Math.floor(a.top - gap - m));
+      var w = popW, h = Math.min(popHeight, maxH);
       el.style.maxHeight = maxH + "px";
-      var w = el.offsetWidth, h = Math.min(el.offsetHeight, maxH);
       var left = rp.kind === "settings" ? a.left : a.right - w;
       left = Math.max(m, Math.min(left, vw - w - m));
       var top = Math.max(m, a.top - gap - h);
@@ -444,18 +445,19 @@
       el.style.left = Math.round(left) + "px";
       return;
     }
+    var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
+    var rr = rp.kind === "row" ? b.closest(".rs").getBoundingClientRect() : null;
     el.style.maxHeight = "";
     if (rp.kind === "fold") {
       // the archived/deleted popup is as wide as the rail it hangs from
-      var rail = railEl.getBoundingClientRect();
       el.style.width = Math.max(0, Math.min(vw - 16, Math.round(rail.width - 12))) + "px";
       // Fit on one side of the header so its toggle remains clickable.
       el.style.maxHeight = Math.max(0, Math.floor(Math.max(vh - a.bottom - 12, a.top - 12))) + "px";
       el.style.overflowY = "auto";
       a = { top: a.top, bottom: a.bottom, left: rail.left + 6, right: rail.right - 6 };
     } else if (rp.kind === "row") {
-      var rr = b.closest(".rs").getBoundingClientRect(), o = rp.at;
-      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rp.more ? a : rr;
+      var o = rp.at;
+      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + popW } : rp.more ? a : rr;
     } else if (rp.kind === "usage") {
       // plan usage hangs centered under the header's center handle and clamps height to viewport space
       var uGap = 4, uMargin = 8;
@@ -464,10 +466,10 @@
       var maxUH = Math.max(120, Math.min(vh - 2 * uMargin, Math.floor(Math.max(availBelow, availAbove))));
       el.style.maxHeight = maxUH + "px";
       var c = (a.left + a.right) / 2;
-      a = { top: a.top, bottom: a.bottom, left: c - el.offsetWidth / 2, right: c + el.offsetWidth / 2 };
+      a = { top: a.top, bottom: a.bottom, left: c - popW / 2, right: c + popW / 2 };
     }
-    var popH = rp.kind === "usage" ? Math.min(el.offsetHeight, parseInt(el.style.maxHeight, 10) || el.offsetHeight) : el.offsetHeight;
-    var at = WsRail.popPlace(a, el.offsetWidth, popH, vw, vh);
+    var popH = rp.kind === "usage" ? Math.min(popHeight, parseInt(el.style.maxHeight, 10) || popHeight) : popHeight;
+    var at = WsRail.popPlace(a, popW, popH, vw, vh);
     el.style.top = at.top + "px";
     el.style.left = at.left + "px";
   }
@@ -502,6 +504,7 @@
     railPopRootState(false);
     P.close();
     P.el.hidden = true;
+    P.el.style.visibility = "";
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
       if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
@@ -509,7 +512,11 @@
     }
   }
   function railPopRootState(on) {
-    if (root && root.classList) root.classList.toggle("rpop-open", !!on);
+    // Pause only animation owners; changing an ancestor class invalidates
+    // every matching descendant in the document. Popover motion stays live.
+    q(on ? ".spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .dskel i, .tk .tk-qspin, .oq-pill.board-updated, .hud-ring, .rail .rs.attn, .rail .rs.attn .hb, .tt-cmp .d-now" : ".rpop-motion-paused").forEach(function (el) {
+      if (!on || !el.closest(".rpop")) el.classList.toggle("rpop-motion-paused", !!on);
+    });
   }
   // --- rail: the archived and deleted lists' popup -------------------------------
   // A group's header holds a button for its archived rows and one
@@ -728,10 +735,11 @@
   function railPopOpen(kind, btn) {
     var bar = btn.closest(".rws"), ws = rpKey(kind, btn);
     if (rp.P && rp.kind === kind && rp.ws === ws) { railPopClose(true); return; }
+    var anchor = btn.getBoundingClientRect();
     railPopClose(false);
     var P = kind === "settings" ? {
       el: gmenu,
-      open: function () { root.setAttribute("data-settings-open", ""); setLayout(layoutMode); setInput(inputMode); markTheme(); markLang(); },
+      open: function () { root.setAttribute("data-settings-open", ""); q(".gmenu [data-layout]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-layout") === layoutMode)); }); setInput(inputMode); markTheme(); markLang(); },
       close: function () { root.removeAttribute("data-settings-open"); },
       focus: function () { gmenu.focus(); }
     } : kind === "ephemeral" ? epPop() : kind === "holders" ? hdPop() : kind === "fold" ? rpFold || (rpFold = rpFoldMake()) : kind === "usage" ? rpUsage || (rpUsage = usageGutter.makePopover(railPopPlace, function () { railPopClose(true); })) : kind === "wt" ? rpWt || (rpWt = rpWtMake()) : kind === "lead" ? rpLead || (rpLead = rpLeadMake()) : kind === "sess" ? rpSess || (rpSess = rpSessMake()) : rpWs || (rpWs = rpWsMake());
@@ -745,9 +753,15 @@
     var nm = bar && bar.querySelector(".nm");
     P.open(ws, nm ? nm.textContent : ws, btn);
     P.el.hidden = false;
-    railPopPlace();
-    rp.placeClean = true;
-    P.focus();
+    P.el.style.visibility = "hidden";
+    wsReadPhase(function () {
+      if (rp.P !== P) return;
+      rp.anchor = anchor;
+      railPopPlace();
+      P.el.style.visibility = "";
+      rp.placeClean = true;
+      P.focus();
+    });
   }
   // railRevive brings an ended row's session back by its entry's move (take
   // over a session a terminal ran, reopen a closed hosted one) and opens its
