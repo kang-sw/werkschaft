@@ -1,0 +1,469 @@
+package wsdo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func executeTest(code string, invoke InvokeFunc, limits Limits) Result {
+	return Run(context.Background(), RunOptions{Code: code,
+		ToolPaths: []string{"compact", "git.status", "ext.chat.search", "memo.delete", "fail", "fail2", "worktree.release", "tick"}, Invoke: invoke, Limits: limits})
+}
+
+func TestRunESFeaturesAndSynchronousPromises(t *testing.T) {
+	var paths []string
+	r := executeTest(`const {a, b = 3} = {a: 2};
+let nums = [a,b,4].map(x=>x*2).filter(x=>x>4);
+const found = nums.find(x=>x===6);
+const obj = null;
+const map = new Map([['a',found]]), set = new Set(nums);
+const [x,y] = await Promise.all([ws.compact(),ws.git.status()]);
+const z = await ws.ext.chat.search({query: `+"`value ${map.get('a')}`"+`});
+ws.memo.delete({key: 'x'});
+try { throw new Error('caught'); } catch(e) { nums.push(10); } finally { nums.push(12); }
+return {nums,found,n:obj?.a ?? 9, size:set.size,x,y,z};`, func(_ context.Context, req CallRequest) CallResult {
+		paths = append(paths, req.Path)
+		if req.Args == nil || req.Step != len(paths) {
+			t.Fatalf("bad request: %+v", req)
+		}
+		return CallResult{Value: req.Path, Summary: "done\nnext"}
+	}, Limits{})
+	if r.Err != nil {
+		t.Fatal(r.Formatted)
+	}
+	if !reflect.DeepEqual(paths, []string{"compact", "git.status", "ext.chat.search", "memo.delete"}) {
+		t.Fatal(paths)
+	}
+	want := `{"found":6,"n":9,"nums":[6,8,10,12],"size":2,"x":"compact","y":"git.status","z":"ext.chat.search"}`
+	if !strings.HasPrefix(r.Formatted, want) {
+		t.Fatal(r.Formatted)
+	}
+	for i, line := range []int{6, 6, 7, 8} {
+		if r.Trace[i].Line != line {
+			t.Fatalf("trace %d: %+v", i, r.Trace)
+		}
+	}
+}
+
+func TestRunFreshVMAndNoValue(t *testing.T) {
+	for _, code := range []string{"", "return;", "return undefined;"} {
+		r := executeTest(code, nil, Limits{})
+		if r.Err != nil || r.HasValue || !strings.HasPrefix(r.Formatted, "(ok)\n\n--- trace (0 calls,") {
+			t.Fatal(r)
+		}
+	}
+	r := executeTest("Object.transient = 123; return Object.transient;", nil, Limits{})
+	if r.Err != nil || r.Value != float64(123) {
+		t.Fatal(r)
+	}
+	r = executeTest("return Object.transient;", nil, Limits{})
+	if r.Err != nil || r.HasValue {
+		t.Fatal(r)
+	}
+}
+
+func TestRunExactLinesAndZeroSideEffects(t *testing.T) {
+	for _, tail := range []string{"const x = ;", "eval('1');", "ws.unknown();", "ws.git.status({denied:true});", "const x=1; const x=2;"} {
+		calls := 0
+		r := Run(context.Background(), RunOptions{Code: "ws.compact();\n\n" + tail, ToolPaths: []string{"compact", "git.status"},
+			Invoke: func(context.Context, CallRequest) CallResult { calls++; return CallResult{} },
+			StaticCheck: func(site ToolCallSite) []string {
+				if _, ok := site.LiteralProps["denied"]; ok {
+					return []string{"policy refused"}
+				}
+				return nil
+			}})
+		if r.Err == nil || !r.StaticRefused || calls != 0 || !strings.Contains(r.Formatted, "L3") {
+			t.Fatalf("tail %q: calls=%d %+v", tail, calls, r)
+		}
+	}
+	r := executeTest("let x = 1;\nthrow new Error('broken');", nil, Limits{})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "L2") {
+		t.Fatal(r)
+	}
+	r = executeTest("let x=1;\nws.fail();\nws.compact();", func(context.Context, CallRequest) CallResult { return CallResult{Err: errors.New("broken")} }, Limits{})
+	if r.Err == nil || len(r.Trace) != 1 || r.Trace[0].Line != 2 || !strings.Contains(r.Err.Error(), "L2") {
+		t.Fatal(r)
+	}
+}
+
+func TestRunCatchRecoveryAndNestedFinally(t *testing.T) {
+	invoke := func(_ context.Context, req CallRequest) CallResult {
+		if strings.HasPrefix(req.Path, "fail") {
+			return CallResult{Err: errors.New(req.Path)}
+		}
+		return CallResult{Value: true}
+	}
+	r := executeTest("try { ws.fail(); } catch(e) { if (!(e instanceof Error)) throw e; } return 42;", invoke, Limits{})
+	if r.Err != nil || r.Value != float64(42) {
+		t.Fatal(r)
+	}
+	r = executeTest(`try {
+ try {
+  ws.fail();
+  ws.compact();
+ } finally { ws.git.status(); }
+} finally { ws.worktree.release(); }`, invoke, Limits{})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "fail") || len(r.Trace) != 3 {
+		t.Fatal(r)
+	}
+	for i, path := range []string{"fail", "git.status", "worktree.release"} {
+		if r.Trace[i].Tool != path {
+			t.Fatal(r.Trace)
+		}
+	}
+	if r.Trace[0].Line != 3 || r.Trace[1].Line != 5 || r.Trace[2].Line != 6 {
+		t.Fatal(r.Trace)
+	}
+}
+
+func TestRunPrimaryErrorPreservation(t *testing.T) {
+	invoke := func(_ context.Context, req CallRequest) CallResult { return CallResult{Err: errors.New(req.Path)} }
+	for _, code := range []string{
+		"try {\n ws.fail();\n} finally {\n ws.fail2();\n}",
+		"try { ws.fail(); } finally { ws.fail2(); }",
+		"function helper(){ws.fail();} try{helper();}finally{ws.fail2();}",
+		"try{try{ws.fail();}catch(e){throw e;}}finally{ws.fail2();}",
+		"try{throw new Error('fail');}finally{ws.fail2();}",
+		"try{ws.fail();}finally{throw new Error('fail2');}",
+	} {
+		r := executeTest(code, invoke, Limits{})
+		if r.PrimaryErr == nil || !strings.Contains(r.PrimaryErr.Error(), "fail") || strings.Contains(r.PrimaryErr.Error(), "fail2") || r.SecondaryFinallyErr == nil || !strings.Contains(r.SecondaryFinallyErr.Error(), "fail2") {
+			t.Fatal(r)
+		}
+	}
+	r := executeTest("try { ws.fail(); } catch(e) {} finally { ws.fail2(); }", invoke, Limits{})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "fail2") || r.SecondaryFinallyErr != nil {
+		t.Fatal(r)
+	}
+	for _, code := range []string{
+		"try{try{ws.fail();}catch(e){}}finally{ws.fail2();}",
+		"try{ws.fail();}catch(e){};try{}finally{ws.fail2();}",
+	} {
+		r := executeTest(code, invoke, Limits{})
+		if r.Err == nil || !strings.Contains(r.Err.Error(), "fail2") || r.SecondaryFinallyErr != nil {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestRunDefaultLimitsAndMetrics(t *testing.T) {
+	l := DefaultLimits()
+	if l.MaxScriptBytes != 32768 || l.MaxCallStack != 256 || l.MaxMainCalls != 32 || l.MaxCleanupCalls != 8 || l.SoftDeadline != 110*time.Second || l.HardDeadline != 120*time.Second || l.CleanupGrace != 10*time.Second || l.CPUSliceLimit != 2*time.Second || l.HeapSamplePeriod != 50*time.Millisecond || l.HeapGrowthLimit != 128<<20 || l.MaxInnerArgBytes != 262144 || l.MaxReturnBytes != 49152 || l.MaxTotalBytes != 65536 || l.MaxStringBytes != 1048576 || l.MaxArrayLen != 100000 || l.Now == nil || l.ReadHeapObjects == nil {
+		t.Fatal(l)
+	}
+	if l.ReadHeapObjects() == 0 {
+		t.Fatal("default runtime/metrics sampler read no heap objects")
+	}
+}
+
+func TestRunBudgetRecheckAfterToJSON(t *testing.T) {
+	count := 0
+	r := executeTest(`const arg={toJSON(){ws.tick();return {};}};try{ws.tick(arg);}finally{ws.worktree.release();}`, func(_ context.Context, req CallRequest) CallResult { count++; return CallResult{} }, Limits{MaxMainCalls: 1})
+	if r.Err == nil || count != 2 || len(r.Trace) != 2 || !r.Trace[1].Finally {
+		t.Fatal(r, count)
+	}
+	r = runBounded(t, RunOptions{Code: `ws.tick({toJSON(){while(true){} }});`, ToolPaths: []string{"tick"}, Limits: Limits{CPUSliceLimit: 20 * time.Millisecond}})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "CPU slice") {
+		t.Fatal(r)
+	}
+}
+
+type virtualClock struct{ nanos atomic.Int64 }
+
+func (c *virtualClock) now() time.Time      { return time.Unix(0, c.nanos.Load()) }
+func (c *virtualClock) add(d time.Duration) { c.nanos.Add(int64(d)) }
+
+func TestRunMainCapAndCleanupGrace(t *testing.T) {
+	for _, failAtBoundary := range []bool{false, true} {
+		t.Run(fmt.Sprint(failAtBoundary), func(t *testing.T) {
+			var requests []CallRequest
+			r := executeTest(`try { for(let i=0;i<33;i++) ws.tick(); } finally { ws.worktree.release(); }`, func(ctx context.Context, req CallRequest) CallResult {
+				requests = append(requests, req)
+				if req.Finally {
+					if ctx.Err() != nil || req.Path != "worktree.release" {
+						t.Fatalf("cleanup context/request: %v %+v", ctx.Err(), req)
+					}
+					if _, ok := ctx.Deadline(); !ok {
+						t.Fatal("cleanup lacks bounded context")
+					}
+				}
+				if failAtBoundary && req.Step == 32 {
+					return CallResult{Err: errors.New("boundary tool failed")}
+				}
+				return CallResult{}
+			}, Limits{})
+			if r.Err == nil || len(r.Trace) != 33 || len(requests) != 33 || !r.Trace[32].Finally || !strings.Contains(r.Formatted, "worktree.release [cleanup] ok") {
+				t.Fatal(r)
+			}
+			if failAtBoundary && !strings.Contains(r.Err.Error(), "boundary tool failed") {
+				t.Fatal(r.Err)
+			}
+		})
+	}
+	count := 0
+	r := executeTest(`try { for(let i=0;i<33;i++)ws.tick(); } finally { for(let i=0;i<20;i++)ws.worktree.release(); }`, func(_ context.Context, req CallRequest) CallResult {
+		if req.Finally {
+			count++
+		}
+		return CallResult{}
+	}, Limits{})
+	if r.Err == nil || count != 8 || len(r.Trace) != 40 {
+		t.Fatal(r, count)
+	}
+	r = executeTest(`try { for(let i=0;i<33;i++)ws.tick(); } catch(e) {return 'suppressed';}`, func(context.Context, CallRequest) CallResult { return CallResult{} }, Limits{})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "call limit") {
+		t.Fatal(r)
+	}
+}
+
+func TestRunSoftDeadlineAndCancellationDuringCall(t *testing.T) {
+	for _, mode := range []string{"soft", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			clock := &virtualClock{}
+			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), "fixture", "retained"))
+			defer cancel()
+			var requests []CallRequest
+			r := Run(ctx, RunOptions{Code: `try { ws.tick(); } finally { ws.worktree.release(); }`, ToolPaths: []string{"tick", "worktree.release"}, Limits: Limits{Now: clock.now}, Invoke: func(callCtx context.Context, req CallRequest) CallResult {
+				requests = append(requests, req)
+				if len(requests) == 1 {
+					if mode == "soft" {
+						clock.add(111 * time.Second)
+					} else {
+						cancel()
+					}
+					return CallResult{}
+				}
+				if !req.Finally || callCtx.Err() != nil || callCtx.Value("fixture") != "retained" {
+					t.Fatalf("bad cleanup %+v ctx=%v", req, callCtx.Err())
+				}
+				return CallResult{}
+			}})
+			if r.Err == nil || len(requests) != 2 || !requests[1].Finally {
+				t.Fatal(r, requests)
+			}
+		})
+	}
+}
+
+func TestRunCancellationBeforeCallAndFalseSuccess(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var requests []CallRequest
+	r := Run(ctx, RunOptions{Code: `try { ws.tick(); } catch(e) { return 1; } finally { ws.worktree.release(); }`, ToolPaths: []string{"tick", "worktree.release"}, Invoke: func(callCtx context.Context, req CallRequest) CallResult {
+		requests = append(requests, req)
+		if callCtx.Err() != nil {
+			t.Fatal(callCtx.Err())
+		}
+		return CallResult{}
+	}})
+	if r.Err == nil || len(requests) != 1 || !requests[0].Finally || requests[0].Path != "worktree.release" {
+		t.Fatal(r, requests)
+	}
+}
+
+func TestRunSoftDeadlineCancelsBlockedHost(t *testing.T) {
+	clock := &virtualClock{}
+	var requests []CallRequest
+	r := runBounded(t, RunOptions{Code: `try{ws.tick();}finally{ws.worktree.release();}`, ToolPaths: []string{"tick", "worktree.release"}, Limits: Limits{Now: clock.now}, Invoke: func(ctx context.Context, req CallRequest) CallResult {
+		requests = append(requests, req)
+		if req.Path == "tick" {
+			clock.add(111 * time.Second)
+			<-ctx.Done()
+		} else if !req.Finally || ctx.Err() != nil {
+			t.Errorf("invalid cleanup request %+v: %v", req, ctx.Err())
+		}
+		return CallResult{}
+	}})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "soft deadline") || len(requests) != 2 || !requests[1].Finally {
+		t.Fatal(r, requests)
+	}
+}
+
+func TestRunApprovalPauseExcludesWallBudgets(t *testing.T) {
+	clock := &virtualClock{}
+	r := executeTest("ws.tick(); ws.tick(); return 1;", func(_ context.Context, req CallRequest) CallResult {
+		req.PauseTimer()
+		req.PauseTimer()
+		clock.add(1000 * time.Second)
+		req.ResumeTimer()
+		req.ResumeTimer()
+		return CallResult{}
+	}, Limits{Now: clock.now})
+	if r.Err != nil || len(r.Trace) != 2 || r.Trace[1].Finally {
+		t.Fatal(r)
+	}
+}
+
+func TestRunWatchdogObservesPausedApproval(t *testing.T) {
+	clock := &virtualClock{}
+	var waiting atomic.Bool
+	observed := make(chan struct{}, 1)
+	now := func() time.Time {
+		if waiting.Load() {
+			select {
+			case observed <- struct{}{}:
+			default:
+			}
+		}
+		return clock.now()
+	}
+	r := runBounded(t, RunOptions{Code: `ws.tick();return 1;`, ToolPaths: []string{"tick"}, Limits: Limits{Now: now}, Invoke: func(_ context.Context, req CallRequest) CallResult {
+		req.PauseTimer()
+		clock.add(1000 * time.Second)
+		waiting.Store(true)
+		<-observed // The watchdog samples elapsed time while approval is paused.
+		waiting.Store(false)
+		req.ResumeTimer()
+		return CallResult{}
+	}})
+	if r.Err != nil || r.Value != float64(1) {
+		t.Fatal(r)
+	}
+}
+
+// runBounded checks termination, not scheduler speed; wstestutil provides the
+// CI-scaled failure budget independently of the sandbox's short test limits.
+func runBounded(t *testing.T, opts RunOptions) Result {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := make(chan Result, 1)
+	go func() { ch <- Run(ctx, opts) }()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r
+	case <-timer.C:
+		cancel()
+		t.Fatal("sandbox did not terminate")
+		return Result{}
+	}
+}
+
+func TestRunCPUWatchdogAndRecursion(t *testing.T) {
+	r := runBounded(t, RunOptions{Code: "while(true){}", Limits: Limits{CPUSliceLimit: 20 * time.Millisecond}})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "pure-JS CPU slice limit") {
+		t.Fatal(r)
+	}
+	r = executeTest("function recurse(){return recurse();} return recurse();", nil, Limits{})
+	if r.Err == nil || !strings.Contains(strings.ToLower(r.Err.Error()), "stack") {
+		t.Fatal(r)
+	}
+}
+
+func TestRunWatchdogPausesDuringHost(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan Result, 1)
+	joined := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHost := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() { releaseHost(); wstestutil.WaitSignal(t, "slow host fixture joined", joined) })
+	go func() {
+		defer close(joined)
+		done <- executeTest("ws.tick(); return 7;", func(context.Context, CallRequest) CallResult { close(entered); <-release; return CallResult{} }, Limits{CPUSliceLimit: 40 * time.Millisecond})
+	}()
+	wstestutil.WaitSignal(t, "Go host call entered", entered)
+	// The callback is known to be running. Hold it past the CPU slice to prove
+	// host time cannot trigger a bytecode interrupt; release and join below.
+	timer := time.NewTimer(120 * time.Millisecond)
+	<-timer.C
+	releaseHost()
+	budget := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer budget.Stop()
+	select {
+	case r := <-done:
+		if r.Err != nil || r.Value != float64(7) {
+			t.Fatal(r)
+		}
+	case <-budget.C:
+		t.Fatal("host call did not finish")
+	}
+}
+
+func TestRunHardCeilingAndRunawayFinally(t *testing.T) {
+	outer := runBounded(t, RunOptions{Code: `while(true){}`, Limits: Limits{HardDeadline: 20 * time.Millisecond, CleanupGrace: 20 * time.Millisecond, CPUSliceLimit: 10 * time.Second}})
+	if outer.Err == nil || !strings.Contains(outer.Err.Error(), "hard deadline") {
+		t.Fatal(outer)
+	}
+	clock := &virtualClock{}
+	r := runBounded(t, RunOptions{Code: `try { ws.tick(); } finally { while(true){} }`, ToolPaths: []string{"tick"}, Limits: Limits{Now: clock.now, CPUSliceLimit: 10 * time.Second, CleanupGrace: time.Second}, Invoke: func(context.Context, CallRequest) CallResult { clock.add(111 * time.Second); return CallResult{} }})
+	if r.Err == nil || (!strings.Contains(r.Err.Error(), "grace") && !strings.Contains(r.Err.Error(), "hard")) {
+		t.Fatal(r)
+	}
+}
+
+func TestRunHeapSamplerInjectedAndReal(t *testing.T) {
+	for _, injected := range []bool{true, false} {
+		t.Run(fmt.Sprint(injected), func(t *testing.T) {
+			limits := Limits{HeapSamplePeriod: time.Millisecond, HeapGrowthLimit: 1, CPUSliceLimit: 2 * time.Second}
+			if injected {
+				var samples atomic.Uint64
+				limits.ReadHeapObjects = func() uint64 { return samples.Add(2) }
+			}
+			r := runBounded(t, RunOptions{Code: `let s='a';while(true){s+=s;if(s.length>32768)s='a';}`, Limits: limits})
+			if r.Err == nil || !strings.Contains(r.Err.Error(), "memory growth") {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestRunRuntimeArgsAndPayloadCap(t *testing.T) {
+	for _, expr := range []string{`'x'`, `3`, `true`, `null`, `[]`, `()=>1`} {
+		r := executeTest(`const arg=`+expr+`;try {ws.tick(arg);} catch(e) {return e instanceof TypeError;}`, func(context.Context, CallRequest) CallResult { t.Fatal("invalid arg dispatched"); return CallResult{} }, Limits{})
+		if r.Err != nil || r.Value != true {
+			t.Fatal(expr, r)
+		}
+	}
+	for _, code := range []string{`ws.tick();`, `ws.tick(undefined);`, `let arg={x:1};ws.tick(arg);`} {
+		r := executeTest(code, func(_ context.Context, req CallRequest) CallResult {
+			if req.Args == nil {
+				t.Fatal("nil args")
+			}
+			return CallResult{}
+		}, Limits{})
+		if r.Err != nil || len(r.Trace) != 1 {
+			t.Fatal(r)
+		}
+	}
+	r := executeTest(`const arg={s:'x'.repeat(262144)};try{ws.tick(arg);}catch(e){return e instanceof RangeError;}`, func(context.Context, CallRequest) CallResult {
+		t.Fatal("oversized args dispatched")
+		return CallResult{}
+	}, Limits{})
+	if r.Err != nil || r.Value != true {
+		t.Fatal(r)
+	}
+}
+
+func TestRunUnsettledPromiseAndReturnJSON(t *testing.T) {
+	r := executeTest("await new Promise(()=>{});", nil, Limits{})
+	if r.Err == nil || r.Err.Error() != "unsettled promise: ws/do has no async event loop or timers" {
+		t.Fatal(r)
+	}
+	r = executeTest(`return {text:'<&>',v:[1,null,true]};`, nil, Limits{})
+	if r.Err != nil || !strings.HasPrefix(r.Formatted, `{"text":"<&>","v":[1,null,true]}`) {
+		t.Fatal(r)
+	}
+	r = executeTest(`const x={};x.self=x;return x;`, nil, Limits{})
+	if r.Err == nil {
+		t.Fatal("cyclic result accepted", r)
+	}
+}
+
+func TestRunSourceMapDirectivesNeverLoadOrRewrite(t *testing.T) {
+	r := executeTest("ws.tick();\nthrow new Error('mapped');\n//# sourceMappingURL=file:///not-readable.map", func(context.Context, CallRequest) CallResult { return CallResult{} }, Limits{})
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "L2") || len(r.Trace) != 1 || r.Trace[0].Line != 1 {
+		t.Fatal(r)
+	}
+}

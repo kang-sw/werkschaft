@@ -1,0 +1,714 @@
+package wsdo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dop251/goja"
+)
+
+const scriptName = "ws-do.js"
+
+// Run validates the whole script before creating any host side effects, then
+// executes it in a fresh VM. It joins its watchdog before returning. Invoke
+// must honor its context: an interrupt cannot preempt arbitrary Go callbacks.
+func Run(ctx context.Context, opts RunOptions) (result Result) {
+	l := normalizeLimits(opts.Limits)
+	start := l.Now()
+	defer func() {
+		result.TotalMS = max(0, l.Now().Sub(start).Milliseconds())
+		if result.Err != nil {
+			if result.PrimaryErr == nil {
+				result.PrimaryErr = result.Err
+			}
+			result.Formatted = FormatError(result.Err, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+		} else {
+			result.Formatted = FormatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l)
+		}
+	}()
+	paths := make(map[string]bool, len(opts.ToolPaths))
+	for _, path := range opts.ToolPaths {
+		paths[path] = true
+	}
+	check := func(site ToolCallSite) []string {
+		var messages []string
+		if !paths[site.Path] {
+			messages = append(messages, "unknown tool: "+site.Path)
+		}
+		if site.Path == "do" || site.Path == "call" {
+			messages = append(messages, "recursive ws.do/ws.call is forbidden")
+		}
+		if opts.StaticCheck != nil {
+			messages = append(messages, opts.StaticCheck(site)...)
+		}
+		return messages
+	}
+	script, diagnostics, err := Validate(opts.Code, check, l)
+	if err != nil || len(diagnostics) != 0 {
+		result.StaticRefused, result.StaticDiagnostics = true, diagnostics
+		if err == nil {
+			err = errors.New("script refused by static validation")
+		}
+		result.Err = err
+		return
+	}
+	vm := goja.New()
+	vm.SetMaxCallStackSize(l.MaxCallStack)
+	if err := harden(vm, l); err != nil {
+		result.Err = fmt.Errorf("sandbox initialization: %w", err)
+		return
+	}
+	s := newRunState(ctx, vm, l)
+	defer s.close()
+	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result}
+	if err := bridge.bind(opts.ToolPaths); err != nil {
+		result.Err = err
+		return
+	}
+	// Compile the validated AST, rather than parsing again through RunScript:
+	// Goja's default parser can read source-map URLs from the filesystem.
+	executable, _, err := executionProgram(script)
+	if err != nil {
+		result.Err = mapRuntimeError(err)
+		return
+	}
+	program, err := goja.CompileAST(executable, true)
+	if err != nil {
+		result.Err = mapRuntimeError(err)
+		return
+	}
+	entry, err := vm.RunProgram(program)
+	var value goja.Value
+	if err == nil {
+		fn, ok := goja.AssertFunction(entry)
+		if !ok {
+			result.Err = errors.New("sandbox wrapper is not callable")
+			return
+		}
+		hook := vm.ToValue(bridge.completion)
+		s.start()
+		value, err = fn(goja.Undefined(), hook)
+	}
+	if err != nil {
+		result.Err = mapRuntimeError(err)
+	} else if p, ok := value.Export().(*goja.Promise); !ok {
+		result.Err = errors.New("sandbox wrapper did not return a promise")
+	} else {
+		switch p.State() {
+		case goja.PromiseStatePending:
+			result.Err = errors.New("unsettled promise: ws/do has no async event loop or timers")
+		case goja.PromiseStateRejected:
+			result.Err = bridge.errorFor(p.Result())
+			bridge.preservePrimary(p.Result())
+		case goja.PromiseStateFulfilled:
+			if !goja.IsUndefined(p.Result()) {
+				result.HasValue = true
+				result.Value, result.Err = exportJSON(vm, p.Result())
+			}
+		}
+	}
+	s.mu.Lock()
+	if !s.cleanup {
+		if budget := s.mainBudgetLocked(false); budget != nil {
+			s.beginCleanupLocked(budget)
+		}
+	}
+	unmaskable := s.unmaskable
+	s.mu.Unlock()
+	if unmaskable != nil {
+		if result.Err == nil {
+			result.Err = unmaskable
+		} else if !strings.Contains(result.Err.Error(), unmaskable.Error()) {
+			result.Err = errors.Join(result.Err, unmaskable)
+		}
+	}
+	return
+}
+
+// runState is shared only with the watchdog and optional approval callbacks.
+// Goja itself is exclusively accessed on the execution goroutine except for
+// Interrupt, which Goja explicitly makes safe for concurrent use.
+type runState struct {
+	mu                                       sync.Mutex
+	vm                                       *goja.Runtime
+	l                                        Limits
+	ctx, mainCtx, cleanupCtx                 context.Context
+	mainCancel, cleanupCancel                context.CancelFunc
+	origin, pausedAt, cpuStart, heapSampleAt time.Time
+	paused                                   time.Duration
+	pauseDepth                               int
+	jsActive, cleanup                        bool
+	mainCalls, cleanupCalls                  int
+	cleanupStart, hardCeiling                time.Duration
+	heapBaseline                             uint64
+	unmaskable                               error
+	boundaryErr                              error
+	stop, joined                             chan struct{}
+}
+
+func newRunState(ctx context.Context, vm *goja.Runtime, l Limits) *runState {
+	mainCtx, cancel := context.WithCancel(ctx)
+	return &runState{vm: vm, l: l, ctx: ctx, mainCtx: mainCtx, mainCancel: cancel,
+		origin: l.Now(), hardCeiling: l.HardDeadline + l.CleanupGrace}
+}
+
+func (s *runState) elapsedLocked() time.Duration {
+	now := s.l.Now()
+	if s.pauseDepth > 0 {
+		now = s.pausedAt
+	}
+	return max(0, now.Sub(s.origin)-s.paused)
+}
+
+func (s *runState) pause() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pauseDepth == 0 {
+		s.pausedAt = s.l.Now()
+	}
+	s.pauseDepth++
+}
+
+func (s *runState) resume() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pauseDepth > 0 {
+		s.pauseDepth--
+		if s.pauseDepth == 0 {
+			s.paused += s.l.Now().Sub(s.pausedAt)
+		}
+	}
+}
+
+func (s *runState) beginCleanupLocked(err error) {
+	if s.unmaskable == nil {
+		s.unmaskable = err
+	}
+	if s.cleanup {
+		return
+	}
+	s.cleanup = true
+	s.cleanupStart = s.elapsedLocked()
+	s.hardCeiling = min(s.hardCeiling, s.cleanupStart+s.l.CleanupGrace)
+	s.cleanupCtx, s.cleanupCancel = context.WithTimeout(context.WithoutCancel(s.ctx), s.l.CleanupGrace)
+}
+
+func (s *runState) mainBudgetLocked(includeCap bool) error {
+	if err := s.ctx.Err(); err != nil {
+		return fmt.Errorf("script cancelled: %w", err)
+	}
+	if s.elapsedLocked() >= s.l.SoftDeadline {
+		return errors.New("script soft deadline exceeded")
+	}
+	if includeCap && s.mainCalls >= s.l.MaxMainCalls {
+		return fmt.Errorf("main tool call limit exceeded (%d)", s.l.MaxMainCalls)
+	}
+	return nil
+}
+
+func (s *runState) enterHost() { s.mu.Lock(); s.jsActive = false; s.mu.Unlock() }
+
+func (s *runState) leaveHost() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cpuStart, s.heapSampleAt = time.Now(), time.Now()
+	s.heapBaseline = s.l.ReadHeapObjects()
+	s.jsActive = true
+}
+
+func (s *runState) start() {
+	s.stop, s.joined = make(chan struct{}), make(chan struct{})
+	s.origin = s.l.Now()
+	s.leaveHost()
+	go s.watch()
+}
+
+func (s *runState) close() {
+	if s.stop != nil {
+		close(s.stop)
+		<-s.joined
+	}
+	s.mainCancel()
+	if s.cleanupCancel != nil {
+		s.cleanupCancel()
+	}
+}
+
+func (s *runState) watch() {
+	defer close(s.joined)
+	interval := max(time.Microsecond, min(s.l.HeapSamplePeriod, s.l.CPUSliceLimit/4, 25*time.Millisecond))
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	cancelled := s.ctx.Done()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-cancelled:
+			s.mu.Lock()
+			if !s.cleanup {
+				s.boundaryErr = fmt.Errorf("script cancelled: %w", s.ctx.Err())
+				s.beginCleanupLocked(s.boundaryErr)
+			}
+			s.mu.Unlock()
+			cancelled = nil
+		case <-ticker.C:
+			s.mu.Lock()
+			if !s.cleanup && s.elapsedLocked() >= s.l.SoftDeadline {
+				s.boundaryErr = errors.New("script soft deadline exceeded")
+				s.beginCleanupLocked(s.boundaryErr)
+				// Cooperating host calls stop at the soft boundary. The bridge
+				// throws on return, leaving JS finally available for cleanup.
+				s.mainCancel()
+			}
+			var reason string
+			if s.elapsedLocked() >= s.hardCeiling {
+				reason = "script hard deadline exceeded"
+			}
+			if s.cleanup && s.cleanupCtx.Err() != nil {
+				reason = "script cleanup grace deadline exceeded"
+			}
+			if s.jsActive {
+				now := time.Now()
+				if now.Sub(s.cpuStart) >= s.l.CPUSliceLimit {
+					reason = fmt.Sprintf("pure-JS CPU slice limit exceeded (%s)", s.l.CPUSliceLimit)
+				}
+				if now.Sub(s.heapSampleAt) >= s.l.HeapSamplePeriod {
+					heap := s.l.ReadHeapObjects()
+					if heap > s.heapBaseline && heap-s.heapBaseline > s.l.HeapGrowthLimit {
+						reason = "script memory growth limit exceeded"
+					}
+					s.heapSampleAt = now
+				}
+			}
+			if reason != "" {
+				s.vm.Interrupt(reason)
+				s.mainCancel()
+				if s.cleanupCancel != nil {
+					s.cleanupCancel()
+				}
+				s.mu.Unlock()
+				return
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+type hostFailure struct {
+	err   error
+	value goja.Value
+}
+
+type hostBridge struct {
+	vm       *goja.Runtime
+	state    *runState
+	invoke   InvokeFunc
+	result   *Result
+	failures []hostFailure
+	pending  map[*goja.Object]completionError
+	masked   []completionError
+}
+
+type completionError struct {
+	value              goja.Value
+	primary, secondary error
+}
+
+func (b *hostBridge) bind(paths []string) error {
+	root := b.vm.NewObject()
+	namespaces := map[string]*goja.Object{"": root}
+	for _, path := range paths {
+		parts := strings.Split(path, ".")
+		parent := root
+		for i, part := range parts {
+			if part == "" || part == "__proto__" || part == "constructor" || part == "prototype" {
+				return fmt.Errorf("invalid tool path: %s", path)
+			}
+			prefix := strings.Join(parts[:i+1], ".")
+			if i == len(parts)-1 {
+				if old := parent.Get(part); old != nil && !goja.IsUndefined(old) {
+					return fmt.Errorf("conflicting tool path: %s", path)
+				}
+				fn := b.vm.ToValue(func(call goja.FunctionCall) goja.Value { return b.call(path, call) })
+				if err := parent.DefineDataProperty(part, fn, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+					return err
+				}
+			} else {
+				next := namespaces[prefix]
+				if next == nil {
+					if old := parent.Get(part); old != nil && !goja.IsUndefined(old) {
+						return fmt.Errorf("conflicting tool path: %s", path)
+					}
+					next = b.vm.NewObject()
+					namespaces[prefix] = next
+					if err := parent.DefineDataProperty(part, next, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+						return err
+					}
+				}
+				parent = next
+			}
+		}
+	}
+	freeze, _ := goja.AssertFunction(b.vm.Get("Object").ToObject(b.vm).Get("freeze"))
+	for _, obj := range namespaces {
+		if _, err := freeze(goja.Undefined(), obj); err != nil {
+			return err
+		}
+	}
+	return b.vm.GlobalObject().DefineDataProperty("ws", root, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+func userFrame(stack []goja.StackFrame) (int, int) {
+	for _, frame := range stack {
+		if frame.SrcName() == scriptName {
+			pos := frame.Position()
+			return max(1, pos.Line-1), pos.Column
+		}
+	}
+	return 1, 1
+}
+
+func (b *hostBridge) throw(err error, line int) {
+	v := jsError(b.vm, "Error", err.Error())
+	b.failures = append(b.failures, hostFailure{err: fmt.Errorf("L%d: %w", line, err), value: v})
+	panic(v)
+}
+
+func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
+	s := b.state
+	s.enterHost()
+	defer s.leaveHost()
+	stack := b.vm.CaptureCallStack(0, nil)
+	line, _ := userFrame(stack)
+	s.mu.Lock()
+	if s.boundaryErr != nil {
+		err := s.boundaryErr
+		s.boundaryErr = nil
+		s.mu.Unlock()
+		b.throw(err, line)
+	}
+	if !s.cleanup {
+		if err := s.mainBudgetLocked(true); err != nil {
+			s.beginCleanupLocked(err)
+			s.mu.Unlock()
+			b.throw(err, line)
+		}
+	}
+	if s.cleanup {
+		var err error
+		if s.cleanupCalls >= s.l.MaxCleanupCalls {
+			err = fmt.Errorf("cleanup tool call limit exceeded (%d)", s.l.MaxCleanupCalls)
+		}
+		if s.cleanupCtx.Err() != nil || s.elapsedLocked()-s.cleanupStart >= s.l.CleanupGrace {
+			err = errors.New("cleanup grace deadline exceeded")
+		}
+		if err != nil {
+			s.mu.Unlock()
+			b.throw(err, line)
+		}
+	}
+	cleanup := s.cleanup
+	invokeCtx := s.mainCtx
+	if cleanup {
+		invokeCtx = s.cleanupCtx
+	}
+	s.mu.Unlock()
+	args := map[string]any{}
+	if len(call.Arguments) > 1 {
+		panic(b.vm.NewTypeError("ws tools accept zero arguments or one object"))
+	}
+	if len(call.Arguments) == 1 && !goja.IsUndefined(call.Argument(0)) {
+		obj, ok := call.Argument(0).(*goja.Object)
+		if !ok || obj.ClassName() == "Array" || obj.ClassName() == "Function" {
+			panic(b.vm.NewTypeError("ws tool argument must be an object"))
+		}
+		// Getters and toJSON run user bytecode inside serialization, so their
+		// execution must remain subject to CPU and heap-growth limits.
+		s.leaveHost()
+		value, err := stringify(b.vm, obj)
+		s.enterHost()
+		if err != nil {
+			panic(err)
+		}
+		if goja.IsUndefined(value) {
+			panic(b.vm.NewTypeError("ws tool argument must serialize to an object"))
+		}
+		data := value.String()
+		if len(data) > s.l.MaxInnerArgBytes {
+			panic(jsError(b.vm, "RangeError", "inner tool argument exceeds byte limit"))
+		}
+		if err := json.Unmarshal([]byte(data), &args); err != nil || args == nil {
+			panic(b.vm.NewTypeError("ws tool argument must serialize to an object"))
+		}
+	}
+	s.mu.Lock()
+	// A toJSON/getter may itself have called another tool or crossed a wall
+	// boundary. Recheck immediately before dispatch, without donating a main
+	// call already in progress to the cleanup budget.
+	if !cleanup {
+		budget := s.mainBudgetLocked(true)
+		if s.cleanup && budget == nil {
+			budget = s.unmaskable
+		}
+		if budget != nil {
+			s.beginCleanupLocked(budget)
+			s.boundaryErr = nil
+			s.mu.Unlock()
+			b.throw(budget, line)
+		}
+	}
+	if cleanup {
+		if s.cleanupCalls >= s.l.MaxCleanupCalls || s.cleanupCtx.Err() != nil || s.elapsedLocked()-s.cleanupStart >= s.l.CleanupGrace {
+			s.mu.Unlock()
+			b.throw(errors.New("cleanup budget exhausted"), line)
+		}
+		s.cleanupCalls++
+	} else {
+		s.mainCalls++
+	}
+	s.mu.Unlock()
+	step := len(b.result.Trace) + 1
+	start := s.l.Now()
+	var res CallResult
+	if b.invoke == nil {
+		res.Err = errors.New("tool dispatcher unavailable")
+	} else {
+		res = b.invoke(invokeCtx, CallRequest{Path: path, Args: args, Line: line, Step: step, Finally: cleanup, PauseTimer: s.pause, ResumeTimer: s.resume})
+	}
+	duration := max(0, s.l.Now().Sub(start).Milliseconds())
+	entry := TraceEntry{Step: step, Line: line, Tool: path, OK: res.Err == nil, Finally: cleanup, DurationMS: duration, Summary: res.Summary}
+	if res.Err != nil && entry.Summary == "" {
+		entry.Summary = res.Err.Error()
+	}
+	b.result.Trace = append(b.result.Trace, entry)
+	s.mu.Lock()
+	var budget error
+	if !cleanup {
+		budget = s.mainBudgetLocked(res.Err != nil)
+		if budget != nil {
+			s.beginCleanupLocked(budget)
+			s.boundaryErr = nil
+		}
+	}
+	s.mu.Unlock()
+	if res.Err != nil {
+		b.throw(res.Err, line)
+	}
+	if budget != nil {
+		b.throw(budget, line)
+	}
+	return b.vm.ToValue(res.Value)
+}
+
+// completion is a private lexical callback inserted only after validation.
+// Tokens identify dynamic try activations, so recursion and repeated iterations
+// cannot confuse an old recovered error with a currently unwinding completion.
+func (b *hostBridge) completion(call goja.FunctionCall) goja.Value {
+	token, ok := call.Argument(0).(*goja.Object)
+	if !ok {
+		panic(b.vm.NewTypeError("invalid completion token"))
+	}
+	if b.pending == nil {
+		b.pending = make(map[*goja.Object]completionError)
+	}
+	switch call.Argument(1).ToInteger() {
+	case 0:
+		value := call.Argument(2)
+		b.pending[token] = completionError{value: value, primary: b.errorFor(value)}
+	case 1, 3:
+		delete(b.pending, token)
+	case 2:
+		value := call.Argument(2)
+		if pending, ok := b.pending[token]; ok && !pending.value.SameAs(value) {
+			b.masked = append(b.masked, completionError{value: value, primary: pending.primary, secondary: b.errorFor(value)})
+		}
+	}
+	return goja.Undefined()
+}
+
+func (b *hostBridge) errorFor(value goja.Value) error {
+	for i := len(b.masked) - 1; i >= 0; i-- {
+		if b.masked[i].value.SameAs(value) {
+			return b.masked[i].primary
+		}
+	}
+	for i := len(b.failures) - 1; i >= 0; i-- {
+		if b.failures[i].value.SameAs(value) {
+			return b.failures[i].err
+		}
+	}
+	err := rejectedError(b.vm, value)
+	if _, object := value.(*goja.Object); !object {
+		line, _ := userFrame(b.vm.CaptureCallStack(0, nil))
+		err = fmt.Errorf("L%d: %w", line, err)
+	}
+	return err
+}
+
+func (b *hostBridge) preservePrimary(rejected goja.Value) {
+	for i := len(b.masked) - 1; i >= 0; i-- {
+		if b.masked[i].value.SameAs(rejected) {
+			failure := b.masked[i]
+			b.result.PrimaryErr, b.result.SecondaryFinallyErr, b.result.Err = failure.primary, failure.secondary, failure.primary
+			return
+		}
+	}
+}
+
+func jsError(vm *goja.Runtime, name, message string) *goja.Object {
+	v, err := vm.New(vm.Get(name), vm.ToValue(message))
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func stringify(vm *goja.Runtime, value goja.Value) (goja.Value, error) {
+	fn, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
+	return fn(goja.Undefined(), value)
+}
+
+func exportJSON(vm *goja.Runtime, value goja.Value) (any, error) {
+	encoded, err := stringify(vm, value)
+	if err != nil {
+		return nil, mapRuntimeError(err)
+	}
+	if goja.IsUndefined(encoded) {
+		return nil, errors.New("return value is not JSON-compatible")
+	}
+	var result any
+	err = json.Unmarshal([]byte(encoded.String()), &result)
+	return result, err
+}
+
+var runtimePosition = regexp.MustCompile(`ws-do\.js:(\d+)(?::\d+)?`)
+
+func mappedStack(text string) string {
+	return runtimePosition.ReplaceAllStringFunc(text, func(pos string) string {
+		m := runtimePosition.FindStringSubmatch(pos)
+		n, _ := strconv.Atoi(m[1])
+		return fmt.Sprintf("L%d", max(1, n-1))
+	})
+}
+
+func mapRuntimeError(err error) error {
+	var overflow *goja.StackOverflowError
+	if errors.As(err, &overflow) {
+		return fmt.Errorf("maximum JavaScript call stack size exceeded: %s", mappedStack(err.Error()))
+	}
+	return errors.New(mappedStack(err.Error()))
+}
+
+func rejectedError(vm *goja.Runtime, value goja.Value) error {
+	message := value.String()
+	if obj, ok := value.(*goja.Object); ok {
+		if exception := vm.Try(func() {
+			if stack := obj.Get("stack"); stack != nil && !goja.IsUndefined(stack) {
+				message = stack.String()
+			}
+		}); exception != nil {
+			message = "script rejected with an unreadable error"
+		}
+	}
+	return errors.New(mappedStack(message))
+}
+
+// harden installs guards before freezing intrinsics. The closure keeps native
+// constructors private; no user-accessible property retains an unguarded Array.
+func harden(vm *goja.Runtime, l Limits) error {
+	l = normalizeLimits(l)
+	_, err := vm.RunScript("ws-hardening.js", fmt.Sprintf(hardeningScript, max(0, l.MaxArrayLen), max(0, l.MaxStringBytes)))
+	return err
+}
+
+const hardeningScript = `(function(Amax,Smax){
+'use strict';
+const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype;
+const define=O.defineProperty, freeze=O.freeze, getProto=O.getPrototypeOf;
+function deny(){throw new TypeError('dynamic code construction is forbidden');}
+function range(){throw new RangeError('sandbox allocation limit exceeded');}
+function integer(v){let n=Number(v);return Number.isNaN(n)||n===0?0:Math.trunc(n);}
+function length(v){return Math.min(Math.max(integer(v),0),9007199254740991);}
+function arrayLength(v){let n=length(v);if(n>Amax)range();return n;}
+function bytes(s){let n=0;for(let i=0;i<s.length;i++){let c=s.charCodeAt(i);if(c<128)n++;else if(c<2048)n+=2;else if(c>=0xd800&&c<=0xdbff&&i+1<s.length&&s.charCodeAt(i+1)>=0xdc00&&s.charCodeAt(i+1)<=0xdfff){n+=4;i++;}else n+=3;if(n>Smax)range();}return n;}
+function str(v){if(v===null||v===undefined)throw new TypeError('null string receiver');return String(v);}
+function install(obj,key,fn){define(obj,key,{value:fn,writable:false,configurable:false});}
+// Goja currently has no generator syntax. Probe trusted literals so engines
+// that add those intrinsics also lose their constructor escape hatches.
+const fps=[F.prototype,getProto(async function(){})];
+for(const source of ['(function*(){})','(async function*(){})']){
+ try{const fn=(0,eval)(source);fps.push(getProto(fn));if(fn.prototype)fps.push(getProto(fn.prototype));}catch(e){}
+}
+for(const p of fps){if(p&&O.prototype.hasOwnProperty.call(p,'constructor'))install(p,'constructor',deny);}
+function GuardedArray(...args){
+ if(args.length===1&&typeof args[0]==='number') {if(args[0]>Amax)range();}
+ else if(args.length>Amax)range();
+ return A(...args);
+}
+GuardedArray.prototype=AP;
+install(AP,'constructor',GuardedArray);
+install(GuardedArray,'isArray',A.isArray);
+install(GuardedArray,'of',function(...items){if(items.length>Amax)range();return GuardedArray(...items);});
+install(GuardedArray,'from',function(source,map,thisArg){
+ if(source===null||source===undefined)throw new TypeError('null array source');
+ if(map!==undefined&&typeof map!=='function')throw new TypeError('invalid mapper');
+ const obj=O(source), method=obj[Symbol.iterator], out=[];
+ if(method!==undefined&&method!==null){
+  if(typeof method!=='function')throw new TypeError('invalid iterator');
+  const it=method.call(obj);let i=0;
+  try{while(true){const step=it.next();if(O(step)!==step)throw new TypeError('invalid iterator result');if(step.done)break;if(i>=Amax)range();out[i]=map===undefined?step.value:map.call(thisArg,step.value,i);i++;}}
+  catch(e){try{if(it.return)it.return();}catch(ignore){}throw e;}
+ }else{const n=arrayLength(obj.length);for(let i=0;i<n;i++)out[i]=map===undefined?obj[i]:map.call(thisArg,obj[i],i);}
+ return out;
+});
+install(AP,'fill',function(value,start,end){
+ if(this===null||this===undefined)throw new TypeError('null array receiver');
+ const obj=O(this), n=arrayLength(obj.length);
+ function pos(v){let p=integer(v);return p<0?Math.max(n+p,0):Math.min(p,n);}
+ let i=start===undefined?0:pos(start), stop=end===undefined?n:pos(end);
+ for(;i<stop;i++)obj[i]=value;return obj;
+});
+install(AP,'concat',function(...args){
+ if(this===null||this===undefined)throw new TypeError('null array receiver');
+ const out=[];let n=0;
+ for(const v of [O(this),...args]){
+  const object=v!==null&&(typeof v==='object'||typeof v==='function');
+  const spread=object?v[Symbol.isConcatSpreadable]:false;
+  if(spread===undefined?A.isArray(v):Boolean(spread)){
+   const size=arrayLength(v.length);if(size>Amax-n)range();
+   for(let i=0;i<size;i++){if(i in v)out[n+i]=v[i];}n+=size;
+  }else{if(n>=Amax)range();out[n++]=v;}
+ }
+ out.length=n;return out;
+});
+install(AP,'join',function(separator){
+ if(this===null||this===undefined)throw new TypeError('null array receiver');
+ const obj=O(this), n=arrayLength(obj.length), sep=separator===undefined?',':String(separator);
+ let used=bytes(sep)*Math.max(0,n-1);if(used>Smax)range();
+ const parts=[];for(let i=0;i<n;i++){const v=obj[i],s=v===null||v===undefined?'':String(v);used+=bytes(s);if(used>Smax)range();parts[i]=s;}
+ let out='';for(let i=0;i<n;i++){if(i)out+=sep;out+=parts[i];}return out;
+});
+install(SP,'repeat',function(count){const s=str(this),n=integer(count);if(n<0||!Number.isFinite(n))range();if(!s.length||!n)return '';if(bytes(s)*n>Smax)range();let out='',part=s,k=n;while(k>0){if(k-2*Math.floor(k/2))out+=part;k=Math.floor(k/2);if(k)part+=part;}return out;});
+function pad(left){return function(target,padding){
+ const s=str(this),n=length(target),p=padding===undefined?' ':String(padding),own=bytes(s);
+ if(n<=s.length||p==='')return s;if(n>Smax)range();
+ const need=n-s.length,copies=Math.floor(need/p.length),tail=p.slice(0,need-copies*p.length);
+ if(own+(copies?bytes(p)*copies:0)+bytes(tail)>Smax)range();
+ const fill=p.repeat(copies)+tail;return left?fill+s:s+fill;
+};}
+install(SP,'padStart',pad(true));install(SP,'padEnd',pad(false));
+define(G,'Array',{value:GuardedArray,writable:false,configurable:false});
+for(const p of [O.prototype,AP,SP,Number.prototype,Boolean.prototype,F.prototype,Promise.prototype,RegExp.prototype,Date.prototype,Map.prototype,Set.prototype,Error.prototype,TypeError.prototype,RangeError.prototype,SyntaxError.prototype,...fps])if(p)freeze(p);
+freeze(Math);freeze(JSON);freeze(GuardedArray);
+// Retain stable host-facing intrinsics while allowing ordinary local bindings.
+for(const key of ['Object','String','Number','Boolean','Promise','RegExp','Date','Map','Set','Error','TypeError','RangeError','SyntaxError','Math','JSON','Symbol'])define(G,key,{value:G[key],writable:false,configurable:false});
+for(const key of ['eval','Function','Proxy','Reflect','globalThis','window','self','global','process','require','module','exports'])delete G[key];
+}).call(this,%d,%d);`
