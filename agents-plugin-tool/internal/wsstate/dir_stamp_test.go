@@ -3,6 +3,7 @@ package wsstate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -25,7 +26,17 @@ func TestDirStampMetadataParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if MatchDirStamp(stamp, other) || MatchDirStamp(DirStamp{}, a) || MatchDirStamp(stamp, nil) {
+	if MatchDirStamp(stamp, other) != SameDirMetadata(a, other) {
+		t.Fatal("other directory stamp diverged from SameDirMetadata")
+	}
+	// On Windows, two directories created within the same system clock tick
+	// share identical Win32FileAttributeData (CreationTime and LastWriteTime);
+	// Windows CreationTime discrimination is tested deterministically in
+	// dir_stamp_windows_test.go. Non-Windows always distinguishes by dev/ino.
+	if runtime.GOOS != "windows" && MatchDirStamp(stamp, other) {
+		t.Fatal("distinct directory matched")
+	}
+	if MatchDirStamp(DirStamp{}, a) || MatchDirStamp(stamp, nil) {
 		t.Fatal("invalid identity matched")
 	}
 	old := time.Now().Add(-time.Hour)

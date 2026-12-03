@@ -197,7 +197,13 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 func (f *werkDaemonFixture) cleanupHolders() {
 	t := f.t
 	t.Helper()
-	holders := newDashboardHoldersWithCore(f.state, io.Discard, &hostedExecLink{}, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
+	// Teardown never binds a hosted exec store; mark it unavailable so
+	// StopAllFenced can acknowledge any still-running or unacknowledged exited
+	// Core exec child (e.g. if Daemon.Close detached before holderhub's async
+	// durable Ack reached Core).
+	link := &hostedExecLink{}
+	link.unavailable.Store(true)
+	holders := newDashboardHoldersWithCore(f.state, io.Discard, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
 	result, release := holders.StopAllFenced()
 	release()
 	holders.Close()
