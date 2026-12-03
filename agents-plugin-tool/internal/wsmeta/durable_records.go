@@ -29,7 +29,7 @@ func (s *Store) PutDurableAgentRecord(ctx context.Context, rec DurableAgentRecor
 		return fmt.Errorf("wsmeta: durable agent record for %s: %w", rec.ReplyID, err)
 	}
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO durable_agent_records(reply_id, backend, record_json)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO durable_agent_records(reply_id, backend, record_json)
 			VALUES (?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET
 			backend = excluded.backend, record_json = excluded.record_json
 			WHERE backend != excluded.backend OR record_json != excluded.record_json`,
@@ -42,7 +42,7 @@ func (s *Store) PutDurableAgentRecord(ctx context.Context, rec DurableAgentRecor
 func (s *Store) DurableAgentRecords(ctx context.Context) ([]DurableAgentRecord, error) {
 	var records []DurableAgentRecord
 	err := s.read(ctx, func(q querier) error {
-		rows, err := q.QueryContext(ctx, `SELECT reply_id, backend, record_json FROM durable_agent_records ORDER BY reply_id`)
+		rows, err := q.QueryContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records ORDER BY reply_id`)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func (s *Store) DeleteDurableAgentRecord(ctx context.Context, replyID string) er
 		return err
 	}
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM durable_agent_records WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM durable_agent_records WHERE reply_id = ?`, replyID)
 		return err
 	})
 }

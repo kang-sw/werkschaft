@@ -251,7 +251,7 @@ func (s *Store) planFence(ctx context.Context, rel, kind, digest, witness string
 		}
 		plan = fencePlan{state: m.state, digest: digest, mtime: m.fenceMtime, proven: proven}
 		if kind == fenceRemove && m.state == CapturePresent {
-			if err := tx.QueryRowContext(ctx, `SELECT bytes FROM legacy_captures WHERE path = ?`, rel).Scan(&plan.bytes); err != nil {
+			if err := tx.QueryRowContext(driverCtx(ctx), `SELECT bytes FROM legacy_captures WHERE path = ?`, rel).Scan(&plan.bytes); err != nil {
 				return err
 			}
 		}
@@ -270,7 +270,7 @@ func (s *Store) planFence(ctx context.Context, rel, kind, digest, witness string
 			if err := markCutoverStarted(ctx, tx); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE legacy_captures SET fence_state = 'intent', fence_kind = ?, fence_digest = ?, fence_mtime = ?, fence_witness = '', fence_required = 1 WHERE path = ?`,
+			_, err = tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET fence_state = 'intent', fence_kind = ?, fence_digest = ?, fence_mtime = ?, fence_witness = '', fence_required = 1 WHERE path = ?`,
 				kind, digest, plan.mtime, rel)
 			return err
 		}
@@ -297,7 +297,7 @@ func (s *Store) planFence(ctx context.Context, rel, kind, digest, witness string
 		if m.state == CapturePresent {
 			wdigest = digest
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE legacy_captures SET fence_state = 'intent', fence_kind = ?, fence_digest = ?, fence_mtime = ?, fence_witness = ?, fence_required = 1, witness_digest = ?, witness_mtime = ? WHERE path = ?`,
+		_, err = tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET fence_state = 'intent', fence_kind = ?, fence_digest = ?, fence_mtime = ?, fence_witness = ?, fence_required = 1, witness_digest = ?, witness_mtime = ? WHERE path = ?`,
 			kind, digest, plan.mtime, witness, wdigest, plan.mtime, rel)
 		return err
 	})
@@ -312,7 +312,7 @@ func (s *Store) planFence(ctx context.Context, rel, kind, digest, witness string
 func (s *Store) checkStagedSession(ctx context.Context, tx *sql.Tx, rel string) error {
 	var id, gen string
 	var missing bool
-	if err := tx.QueryRowContext(ctx, `SELECT c.reply_id, c.session_gen, COALESCE(ls.missing, 1)
+	if err := tx.QueryRowContext(driverCtx(ctx), `SELECT c.reply_id, c.session_gen, COALESCE(ls.missing, 1)
 		FROM legacy_captures c LEFT JOIN legacy_sessions ls ON ls.reply_id = c.reply_id WHERE c.path = ?`, rel).Scan(&id, &gen, &missing); err != nil {
 		return err
 	}

@@ -9,7 +9,7 @@ import (
 func (s *Store) RetiredPiPurges(ctx context.Context) (map[string]string, error) {
 	var pending map[string]string
 	err := s.read(ctx, func(q querier) error {
-		rows, err := q.QueryContext(ctx, `SELECT reply_id, worktree FROM retired_pi_purges`)
+		rows, err := q.QueryContext(driverCtx(ctx), `SELECT reply_id, worktree FROM retired_pi_purges`)
 		if err != nil {
 			return err
 		}
@@ -33,7 +33,7 @@ func (s *Store) BeginRetiredPiPurge(ctx context.Context, id, worktree string) er
 		return err
 	}
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO retired_pi_purges(reply_id, worktree) VALUES (?, ?) ON CONFLICT(reply_id) DO NOTHING`, id, worktree)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO retired_pi_purges(reply_id, worktree) VALUES (?, ?) ON CONFLICT(reply_id) DO NOTHING`, id, worktree)
 		return err
 	})
 }
@@ -41,10 +41,10 @@ func (s *Store) BeginRetiredPiPurge(ctx context.Context, id, worktree string) er
 // FinishRetiredPiPurge drops the state once the session and archive are gone.
 func (s *Store) FinishRetiredPiPurge(ctx context.Context, id string) error {
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM retired_pi_archives WHERE reply_id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM retired_pi_archives WHERE reply_id = ?`, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM retired_pi_purges WHERE reply_id = ?`, id)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM retired_pi_purges WHERE reply_id = ?`, id)
 		return err
 	})
 }
@@ -104,7 +104,7 @@ func (s *Store) PutRetiredPiArchive(ctx context.Context, stamp RetiredPiArchiveS
 		return err
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO retired_pi_archives (`+retiredPiArchiveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET record_sha256 = excluded.record_sha256, verified_at = excluded.verified_at, registration_present = excluded.registration_present, registration_size = excluded.registration_size, registration_mtime = excluded.registration_mtime, snapshot_present = excluded.snapshot_present, snapshot_size = excluded.snapshot_size, snapshot_mtime = excluded.snapshot_mtime, pi_present = excluded.pi_present, pi_size = excluded.pi_size, pi_mtime = excluded.pi_mtime, pi_hardlinked = excluded.pi_hardlinked, pi_identity = excluded.pi_identity, ring_segment_count = excluded.ring_segment_count, ring_latest_name = excluded.ring_latest_name, ring_latest_size = excluded.ring_latest_size, ring_latest_mtime = excluded.ring_latest_mtime`, stamp.ReplyID, stamp.RecordSHA256, stamp.VerifiedAt, stamp.RegistrationPresent, stamp.RegistrationSize, stamp.RegistrationMtime, stamp.SnapshotPresent, stamp.SnapshotSize, stamp.SnapshotMtime, stamp.PiPresent, stamp.PiSize, stamp.PiMtime, stamp.PiHardlinked, stamp.PiIdentity, stamp.RingSegmentCount, stamp.RingLatestName, stamp.RingLatestSize, stamp.RingLatestMtime)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO retired_pi_archives (`+retiredPiArchiveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET record_sha256 = excluded.record_sha256, verified_at = excluded.verified_at, registration_present = excluded.registration_present, registration_size = excluded.registration_size, registration_mtime = excluded.registration_mtime, snapshot_present = excluded.snapshot_present, snapshot_size = excluded.snapshot_size, snapshot_mtime = excluded.snapshot_mtime, pi_present = excluded.pi_present, pi_size = excluded.pi_size, pi_mtime = excluded.pi_mtime, pi_hardlinked = excluded.pi_hardlinked, pi_identity = excluded.pi_identity, ring_segment_count = excluded.ring_segment_count, ring_latest_name = excluded.ring_latest_name, ring_latest_size = excluded.ring_latest_size, ring_latest_mtime = excluded.ring_latest_mtime`, stamp.ReplyID, stamp.RecordSHA256, stamp.VerifiedAt, stamp.RegistrationPresent, stamp.RegistrationSize, stamp.RegistrationMtime, stamp.SnapshotPresent, stamp.SnapshotSize, stamp.SnapshotMtime, stamp.PiPresent, stamp.PiSize, stamp.PiMtime, stamp.PiHardlinked, stamp.PiIdentity, stamp.RingSegmentCount, stamp.RingLatestName, stamp.RingLatestSize, stamp.RingLatestMtime)
 		return err
 	})
 }

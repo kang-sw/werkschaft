@@ -206,7 +206,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 
 // each runs query and calls scan per row.
 func each(ctx context.Context, q querier, query string, scan func(row interface{ Scan(...any) error }) error) error {
-	rows, err := q.QueryContext(ctx, query)
+	rows, err := q.QueryContext(driverCtx(ctx), query)
 	if err != nil {
 		return err
 	}

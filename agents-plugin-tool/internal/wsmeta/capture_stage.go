@@ -56,7 +56,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 	res := StageResult{Attempt: attempt}
 	now := s.opts.Now().UTC().Format(time.RFC3339Nano)
 	existing := map[string]captureMeta{}
-	rows, err := tx.QueryContext(ctx, `SELECT path, state, digest, fence_state, fence_digest, fence_witness, fence_kind, fence_required, fence_mtime, witness_digest, witness_mtime FROM legacy_captures`)
+	rows, err := tx.QueryContext(driverCtx(ctx), `SELECT path, state, digest, fence_state, fence_digest, fence_witness, fence_kind, fence_required, fence_mtime, witness_digest, witness_mtime FROM legacy_captures`)
 	if err != nil {
 		return res, err
 	}
@@ -73,7 +73,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 		return res, err
 	}
 	knownSessions := map[string]string{}
-	rows, err = tx.QueryContext(ctx, `SELECT reply_id, session_gen FROM legacy_sessions`)
+	rows, err = tx.QueryContext(driverCtx(ctx), `SELECT reply_id, session_gen FROM legacy_sessions`)
 	if err != nil {
 		return res, err
 	}
@@ -90,7 +90,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 	}
 
 	unread := map[string]bool{}
-	rows, err = tx.QueryContext(ctx, `SELECT path FROM legacy_unread`)
+	rows, err = tx.QueryContext(driverCtx(ctx), `SELECT path FROM legacy_unread`)
 	if err != nil {
 		return res, err
 	}
@@ -129,7 +129,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 		if !got.confirmable || !got.transient {
 			if unread[rel] {
 				delete(unread, rel)
-				if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_unread WHERE path = ?`, rel); err != nil {
+				if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_unread WHERE path = ?`, rel); err != nil {
 					return err
 				}
 			}
@@ -142,7 +142,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 			// refuses while any input is unread.
 			res.Unread = append(res.Unread, rel)
 			if had {
-				_, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
+				_, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
 				return err
 			}
 			return nil
@@ -151,7 +151,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 			proven, unread := s.fenceProven(prev, got)
 			if unread {
 				res.Unread = append(res.Unread, rel)
-				_, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
+				_, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
 				return err
 			}
 			if proven {
@@ -162,7 +162,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 				if prev.fenceRequired && prev.fenceState != FenceLanded {
 					res.Pending = append(res.Pending, rel)
 				}
-				_, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
+				_, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET attempt = ?, session_gen = ? WHERE path = ?`, attempt, gen, rel)
 				return err
 			}
 			// Nothing the migration published is live: the live state is the
@@ -176,11 +176,11 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 			}
 		}
 		if had && got.state != CaptureUnreadable && prev.state == got.state && prev.digest == got.digest {
-			_, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET attempt = ?, session_gen = ?, fence_state = 'none', fence_digest = '', fence_mtime = 0 WHERE path = ?`, attempt, gen, rel)
+			_, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET attempt = ?, session_gen = ?, fence_state = 'none', fence_digest = '', fence_mtime = 0 WHERE path = ?`, attempt, gen, rel)
 			return err
 		}
 		res.Restaged++
-		_, err := tx.ExecContext(ctx, `INSERT INTO legacy_captures(path, store, reply_id, session_gen, state, bytes, digest, read_error, attempt, captured_at)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO legacy_captures(path, store, reply_id, session_gen, state, bytes, digest, read_error, attempt, captured_at)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(path) DO UPDATE SET store = excluded.store, reply_id = excluded.reply_id, session_gen = excluded.session_gen,
 				state = excluded.state, bytes = excluded.bytes, digest = excluded.digest, read_error = excluded.read_error,
@@ -212,13 +212,13 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 	keepMissing := func(id string) error {
 		missing[id] = true
 		res.Missing = append(res.Missing, id)
-		_, err := tx.ExecContext(ctx, `UPDATE legacy_sessions SET missing = 1 WHERE reply_id = ?`, id)
+		_, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_sessions SET missing = 1 WHERE reply_id = ?`, id)
 		return err
 	}
 	discard := func(id string) error {
 		res.Discarded++
 		delete(knownSessions, id)
-		if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_captures WHERE reply_id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_captures WHERE reply_id = ?`, id); err != nil {
 			return err
 		}
 		for p := range existing {
@@ -226,7 +226,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 				delete(existing, p)
 			}
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM legacy_sessions WHERE reply_id = ?`, id)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_sessions WHERE reply_id = ?`, id)
 		return err
 	}
 	for id, gen := range knownSessions {
@@ -252,7 +252,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 		// What a session's reads change is undone, journal and counts
 		// alike, if its directory goes or is recreated while it is read.
 		before := res
-		if _, err := tx.ExecContext(ctx, `SAVEPOINT stage_session`); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `SAVEPOINT stage_session`); err != nil {
 			return res, err
 		}
 		for _, f := range sessionFiles {
@@ -269,7 +269,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 		if !ok || !sameGeneration(again, gen) {
 			res = before
 			for _, stmt := range []string{`ROLLBACK TO stage_session`, `RELEASE stage_session`} {
-				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				if _, err := tx.ExecContext(driverCtx(ctx), stmt); err != nil {
 					return res, err
 				}
 			}
@@ -286,11 +286,11 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `RELEASE stage_session`); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `RELEASE stage_session`); err != nil {
 			return res, err
 		}
 		res.Sessions++
-		if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_sessions(reply_id, session_gen, attempt) VALUES(?, ?, ?)
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO legacy_sessions(reply_id, session_gen, attempt) VALUES(?, ?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET session_gen = excluded.session_gen, attempt = excluded.attempt, missing = 0`, id, gen, attempt); err != nil {
 			return res, err
 		}
@@ -326,7 +326,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 
 	// Failure counts of paths no longer discovered are dropped.
 	for p := range unread {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_unread WHERE path = ?`, p); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_unread WHERE path = ?`, p); err != nil {
 			return res, err
 		}
 	}
@@ -337,7 +337,7 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 			continue
 		}
 		if !seen[p] {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_captures WHERE path = ?`, p); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_captures WHERE path = ?`, p); err != nil {
 				return res, err
 			}
 		}
@@ -354,13 +354,13 @@ func (s *Store) stagePass(ctx context.Context, tx *sql.Tx, attempt int) (StageRe
 // committed Stage keeps the count; a refused Commit rolls its pass back.
 func (s *Store) confirmUnread(ctx context.Context, tx *sql.Tx, rel, readErr string) (bool, error) {
 	now := s.opts.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_unread(path, first_at, passes, error) VALUES(?, ?, 1, ?)
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO legacy_unread(path, first_at, passes, error) VALUES(?, ?, 1, ?)
 		ON CONFLICT(path) DO UPDATE SET passes = passes + 1, error = excluded.error`, rel, now.Format(time.RFC3339Nano), readErr); err != nil {
 		return false, err
 	}
 	var firstAt string
 	var passes int
-	if err := tx.QueryRowContext(ctx, `SELECT first_at, passes FROM legacy_unread WHERE path = ?`, rel).Scan(&firstAt, &passes); err != nil {
+	if err := tx.QueryRowContext(driverCtx(ctx), `SELECT first_at, passes FROM legacy_unread WHERE path = ?`, rel).Scan(&firstAt, &passes); err != nil {
 		return false, err
 	}
 	first, err := time.Parse(time.RFC3339Nano, firstAt)
@@ -370,6 +370,6 @@ func (s *Store) confirmUnread(ctx context.Context, tx *sql.Tx, rel, readErr stri
 	if passes < UnreadConfirmPasses || now.Sub(first) < UnreadConfirmAfter {
 		return false, nil
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM legacy_unread WHERE path = ?`, rel)
+	_, err = tx.ExecContext(driverCtx(ctx), `DELETE FROM legacy_unread WHERE path = ?`, rel)
 	return err == nil, err
 }
