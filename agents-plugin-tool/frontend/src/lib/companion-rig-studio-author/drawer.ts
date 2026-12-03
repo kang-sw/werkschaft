@@ -17,7 +17,7 @@ export interface StudioDrawerHandle {
   sync(): void;
   closePopovers(): void;
   resetDeleteArm(): void;
-  setConvertWarnings(warnings: string[]): void;
+  setConvertWarnings(warnings: string[], key?: string): void;
   timelineModeFor(item: StudioItem | null): DrawerMode;
 }
 
@@ -39,7 +39,9 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
   const v1FormatBadge = byId("v1FormatBadge");
   const v1NoticeText = byId("v1NoticeText");
   const btnConvertV1 = byId<HTMLButtonElement>("btnConvertV1");
+  const v1ConvertWarnBox = byId("v1ConvertWarnBox");
   const v1ConvertWarnings = byId("v1ConvertWarnings");
+  const v1ConvertWarnDismiss = byId<HTMLButtonElement>("v1ConvertWarnDismiss");
 
   const v2ExposeBtn = byId<HTMLButtonElement>("v2ExposeBtn");
   const v2MetaBtn = byId<HTMLButtonElement>("v2MetaBtn");
@@ -56,6 +58,7 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
 
   let deleteConfirmArmed = false;
   let deleteConfirmTimer = 0;
+  let convertWarningsKey = "";
 
   function timelineModeFor(item: StudioItem | null): DrawerMode {
     return item?.kind === "clip-v2" ? "timeline-v2" : "timeline-v1";
@@ -73,10 +76,13 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
     clearTimeout(deleteConfirmTimer);
   }
 
-  function setConvertWarnings(warnings: string[]) {
+  function setConvertWarnings(warnings: string[], key?: string) {
+    const list = warnings.filter(Boolean);
+    convertWarningsKey = list.length ? (key ?? state.selectedKey) : "";
+    if (v1ConvertWarnBox) v1ConvertWarnBox.hidden = list.length === 0;
     if (!v1ConvertWarnings) return;
-    v1ConvertWarnings.hidden = warnings.length === 0;
-    v1ConvertWarnings.replaceChildren(...warnings.map(w => studioNode("li", "", w)));
+    v1ConvertWarnings.hidden = list.length === 0;
+    v1ConvertWarnings.replaceChildren(...list.map(w => studioNode("li", "", w)));
   }
 
   function positionPopover(anchor: HTMLElement | null, pop: HTMLElement | null) {
@@ -90,6 +96,9 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
 
   function sync() {
     const item = cb.current();
+    if (convertWarningsKey && state.selectedKey !== convertWarningsKey) {
+      setConvertWarnings([]);
+    }
     const mode: DrawerMode = state.drawerMode || timelineModeFor(item);
     state.drawerMode = mode;
     if (drawer) drawer.dataset.drawerMode = mode;
@@ -181,6 +190,10 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
   btnConvertV1?.addEventListener("click", () => {
     const item = cb.current();
     if (item?.kind === "clip") void cb.convertV1(item.key).catch(cb.onError);
+  });
+
+  v1ConvertWarnDismiss?.addEventListener("click", () => {
+    setConvertWarnings([]);
   });
 
   v2ExposeBtn?.addEventListener("click", () => {

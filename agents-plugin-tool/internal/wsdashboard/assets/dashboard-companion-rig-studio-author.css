@@ -81,7 +81,7 @@
   background: var(--rs-accent-bg); color: var(--rs-accent);
   font: 600 10px/1.2 var(--rs-mono); cursor: pointer; white-space: nowrap;
 }
-.rsa-cue-title:hover { background: var(--rs-accent); color: #0e1118; }
+.rsa-cue-title:hover { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
 .rsa-chip-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; }
 .rsa-rows .rsa-chip-wrap { flex-direction: column; align-items: stretch; gap: 3px; }
 .rsa-expression {

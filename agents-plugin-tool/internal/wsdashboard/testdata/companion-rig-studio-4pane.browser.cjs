@@ -160,7 +160,92 @@ async function checklist(page) {
         await layout(page);
       }
       await page.locator('[data-cal-target="laptop"]').click();
-      if(width===1440) await capture(page,'live-1440-calibration');
+      await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='laptop');
+      if(width===1440) {
+        // Drive Mode C prop calibration sliders (pos/rot/scale) for laptop & smartphone,
+        // verifying live state, target isolation, undo/redo, and save/reload persistence.
+        const driveRange = async (idx, val) => {
+          await page.locator('#calibrationStrip input[type=range]').nth(idx).evaluate((el, v) => {
+            el.value = String(v);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }, val);
+        };
+        await driveRange(0, 0.125); // laptop pos X
+        await driveRange(4, 15);    // laptop rot Y
+        await driveRange(6, 1.25);  // laptop scale
+        const laptopCal = await page.evaluate(() => ({
+          laptop: window.WsCompanion._rigStudio.state.calibration.props.laptop,
+          smartphone: window.WsCompanion._rigStudio.state.calibration.props.smartphone || null,
+          dirtyCount: window.WsRigStudio.getState().dirtyCount,
+          readouts: [...document.querySelectorAll('#calibrationStrip .rsa-cal-val')].map(n => n.textContent)
+        }));
+        assert.equal(laptopCal.laptop.offset[0], 0.125);
+        assert.equal(laptopCal.laptop.rotation_deg[1], 15);
+        assert.equal(laptopCal.laptop.scale, 1.25);
+        assert.equal(laptopCal.smartphone, null, 'editing laptop must not mutate smartphone');
+        assert.ok(laptopCal.dirtyCount >= 1);
+        assert.equal(laptopCal.readouts[0], '0.125');
+        assert.equal(laptopCal.readouts[4], '15°');
+        assert.equal(laptopCal.readouts[6], '1.25×');
+
+        await page.locator('[data-cal-target="smartphone"]').click();
+        await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='smartphone');
+        await driveRange(1, -0.05); // smartphone pos Y
+        await driveRange(5, -20);   // smartphone rot Z
+        await driveRange(6, 0.9);   // smartphone scale
+        const phoneCal = await page.evaluate(() => ({
+          laptop: window.WsCompanion._rigStudio.state.calibration.props.laptop,
+          smartphone: window.WsCompanion._rigStudio.state.calibration.props.smartphone,
+          readouts: [...document.querySelectorAll('#calibrationStrip .rsa-cal-val')].map(n => n.textContent)
+        }));
+        assert.equal(phoneCal.smartphone.offset[1], -0.05);
+        assert.equal(phoneCal.smartphone.rotation_deg[2], -20);
+        assert.equal(phoneCal.smartphone.scale, 0.9);
+        assert.equal(phoneCal.laptop.offset[0], 0.125, 'editing smartphone must preserve laptop');
+        assert.equal(phoneCal.laptop.rotation_deg[1], 15);
+        assert.equal(phoneCal.laptop.scale, 1.25);
+        assert.equal(phoneCal.readouts[1], '-0.050');
+        assert.equal(phoneCal.readouts[5], '-20°');
+        assert.equal(phoneCal.readouts[6], '0.90×');
+
+        // Undo & Redo on prop calibration
+        await page.locator('#btnUndo').click();
+        assert.equal(await page.evaluate(() => window.WsCompanion._rigStudio.state.calibration.props.smartphone.scale), 1);
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(6).textContent(), '1.00×');
+        await page.locator('#btnRedo').click();
+        assert.equal(await page.evaluate(() => window.WsCompanion._rigStudio.state.calibration.props.smartphone.scale), 0.9);
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(6).textContent(), '0.90×');
+
+        // Save to disk and verify persistence across full page reload
+        const calSave = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/calibration'));
+        await page.locator('#btnSave').click();
+        assert.equal((await calSave).status(), 200);
+        await page.waitForFunction(() => window.WsRigStudio.getState().dirtyCount === 0);
+        const savedManifest = JSON.parse(fs.readFileSync(path.join(packs, vrm1, 'pack.json'), 'utf8'));
+        assert.equal(savedManifest.calibration.props.laptop.offset[0], 0.125);
+        assert.equal(savedManifest.calibration.props.laptop.rotation_deg[1], 15);
+        assert.equal(savedManifest.calibration.props.laptop.scale, 1.25);
+        assert.equal(savedManifest.calibration.props.smartphone.offset[1], -0.05);
+        assert.equal(savedManifest.calibration.props.smartphone.rotation_deg[2], -20);
+        assert.equal(savedManifest.calibration.props.smartphone.scale, 0.9);
+
+        await page.reload();
+        await ready(page, vrm1);
+        await tab(page, 'calibration');
+        await page.locator('[data-cal-target="laptop"]').click();
+        await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='laptop');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(0).textContent(), '0.125');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(4).textContent(), '15°');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(6).textContent(), '1.25×');
+        await page.locator('[data-cal-target="smartphone"]').click();
+        await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='smartphone');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(1).textContent(), '-0.050');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(5).textContent(), '-20°');
+        assert.equal(await page.locator('#calibrationStrip .rsa-cal-val').nth(6).textContent(), '0.90×');
+        await page.locator('[data-cal-target="laptop"]').click();
+        await capture(page,'live-1440-calibration');
+      }
       await tab(page,'sm'); await layout(page);
       if(width===1440) await capture(page,'live-1440-sm');
     }

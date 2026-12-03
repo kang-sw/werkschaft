@@ -153,10 +153,11 @@ export interface ClipMutationContext {
   S: StudioBridge;
   editable: () => boolean;
   packURL: () => string;
+  getGeneration: () => number;
   flush: (scope?: StudioSaveScope) => Promise<void>;
   reconcile: () => Promise<void>;
   setDrawerMode: (mode: DrawerMode) => void;
-  setConvertWarnings: (warnings: string[]) => void;
+  setConvertWarnings: (warnings: string[], key?: string) => void;
   flashItem: (key: string) => void;
 }
 
@@ -164,19 +165,42 @@ export async function convertV1Clip(ctx: ClipMutationContext, key: string): Prom
   const { S } = ctx;
   const { state } = S;
   if (!state.packInfo || !ctx.editable()) return;
+  const packId = state.packInfo.id;
+  const url = ctx.packURL();
+  const gen = ctx.getGeneration();
+  const initialRev = state.rev || "";
+  const stale = () => gen !== ctx.getGeneration() || state.packInfo?.id !== packId;
+
   await ctx.flush("v2");
-  const data = await jsonRequest(
-    ctx.packURL() + "/clips-v2/" + encodeURIComponent(key) + "/convert-v1",
-    {},
-    { "If-Match": '"' + (state.rev || "") + '"' },
-  );
+  if (stale() || !ctx.editable()) return;
+
+  const rev = state.rev || initialRev;
+  const epoch = state.revEpoch ?? 0;
+  let data: Record<string, unknown>;
+  try {
+    data = await jsonRequest(
+      url + "/clips-v2/" + encodeURIComponent(key) + "/convert-v1",
+      {},
+      { "If-Match": '"' + rev + '"' },
+    );
+  } catch (err) {
+    if (stale()) return;
+    throw err;
+  }
+  if (stale()) return;
+
   const nextRev = (data.pack as { rev?: string } | undefined)?.rev;
-  if (nextRev) { state.rev = nextRev; state.revEpoch = (state.revEpoch ?? 0) + 1; }
+  if (nextRev && (state.revEpoch ?? 0) === epoch) {
+    state.rev = nextRev;
+    state.revEpoch = epoch + 1;
+  }
   const warnings = Array.isArray(data.warnings) ? data.warnings.map(String) : [];
   await ctx.reconcile();
+  if (stale()) return;
   await S.selectClip(key, { focusTimeline: true });
+  if (stale()) return;
   ctx.setDrawerMode("timeline-v2");
-  ctx.setConvertWarnings(warnings);
+  ctx.setConvertWarnings(warnings, key);
   ctx.flashItem(key);
   S.notifyBroadcast?.();
   S.showToast(warnings.length
@@ -188,6 +212,17 @@ export async function createNewV2Clip(ctx: ClipMutationContext, key: string): Pr
   const { S } = ctx;
   const { state } = S;
   if (!state.packInfo || !ctx.editable()) return;
+  const packId = state.packInfo.id;
+  const url = ctx.packURL();
+  const gen = ctx.getGeneration();
+  const initialRev = state.rev || "";
+  const stale = () => gen !== ctx.getGeneration() || state.packInfo?.id !== packId;
+
+  await ctx.flush("v2");
+  if (stale() || !ctx.editable()) return;
+
+  const rev = state.rev || initialRev;
+  const epoch = state.revEpoch ?? 0;
   const starter: ClipV2Document = {
     schema: "ws-companion-clip/v2",
     key,
@@ -195,18 +230,30 @@ export async function createNewV2Clip(ctx: ClipMutationContext, key: string): Pr
     loop: [0, 2],
     steps: [["at", 0], ["mark", "start"], ["expr", "neutral", 0]],
   };
-  const resp = await fetch(ctx.packURL() + "/clips-v2/" + encodeURIComponent(key), {
-    method: "PUT",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", "If-Match": '"' + (state.rev || "") + '"' },
-    body: JSON.stringify({ clip: starter, entry: { key, description: "", expose: false, loop: true, duration_s: 2 } }),
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(url + "/clips-v2/" + encodeURIComponent(key), {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "If-Match": '"' + rev + '"' },
+      body: JSON.stringify({ clip: starter, entry: { key, description: "", expose: false, loop: true, duration_s: 2 } }),
+    });
+  } catch (err) {
+    if (stale()) return;
+    throw err;
+  }
   const data = await resp.json().catch(() => ({})) as Record<string, unknown>;
+  if (stale()) return;
   if (!resp.ok) throw new Error(String(data.error || "Create failed (" + resp.status + ")"));
   const nextRev = (data.pack as { rev?: string } | undefined)?.rev;
-  if (nextRev) { state.rev = nextRev; state.revEpoch = (state.revEpoch ?? 0) + 1; }
+  if (nextRev && (state.revEpoch ?? 0) === epoch) {
+    state.rev = nextRev;
+    state.revEpoch = epoch + 1;
+  }
   await ctx.reconcile();
+  if (stale()) return;
   await S.selectClip(key, { focusTimeline: true });
+  if (stale()) return;
   ctx.setDrawerMode("timeline-v2");
   ctx.flashItem(key);
   S.notifyBroadcast?.();
