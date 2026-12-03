@@ -435,19 +435,6 @@
     "261127-bug-ws-dashboard-session-reentry-freeze": {
       "registered_at": "2026-11-27T04:40:52Z"
     },
-    "261127-feat-ws-pluggable-chat-mail-client": {
-      "registered_at": "2026-11-27T04:44:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "track/ws-ext",
-        "phase": "closed",
-        "touched_at": "2026-12-02T09:46:32Z",
-        "impl": {
-          "branch": "impl/track/ws-ext/shun-rover-atom"
-        }
-      }
-    },
     "261127-feat-ws-whiteboard-selected-topics-html-export": {
       "registered_at": "2026-11-27T02:19:52Z"
     },
@@ -486,6 +473,9 @@
     },
     "261203-bug-compaction-zero-tool-runaway-guard": {
       "registered_at": "2026-12-03T03:16:30Z"
+    },
+    "261203-bug-wsxmlcmd-multiline-raw-indent": {
+      "registered_at": "2026-12-03T05:01:43Z"
     },
     "261203-chore-align-todo-trivial-delegate-convention": {
       "registered_at": "2026-12-03T04:24:34Z"
