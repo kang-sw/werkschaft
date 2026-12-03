@@ -110,17 +110,15 @@
         var roster = tmRoster(payload);
         if (!autoExpanded) {
           var active = roster.map(function (row, idx) {
-            return { id: row.def.id, total: tmSumTotals(tmRolling(row.usage, "35d").totals), idx: idx };
+            return { id: row.def.id, total35d: tmSumTotals(tmRolling(row.usage, "35d").totals), total7d: tmSumTotals(tmRolling(row.usage, "7d").totals), idx: idx };
           }).filter(function (item) {
-            return item.total > 0;
+            return item.total35d > 0;
           });
           if (active.length) {
             active.sort(function (a, b) {
-              return (b.total - a.total) || (a.idx - b.idx);
+              return (b.total7d - a.total7d) || (a.idx - b.idx);
             });
-            for (var i = 0; i < Math.min(2, active.length); i++) {
-              expanded.add(active[i].id);
-            }
+            expanded.add(active[0].id);
             autoExpanded = true;
           }
         }

@@ -124,6 +124,54 @@
       hoverRaf = null;
       pendingHoverTarget = null;
     }
+    function buildWerkSlimBar() {
+      var bar = el("div", "up-w-slim");
+      var title = bar.appendChild(el("span", "up-w-slim-title"));
+      title.appendChild(el("span", "up-grp-n", "\u2461"));
+      title.appendChild(el("span", "", t("werkSlimTitle")));
+      bar.appendChild(el("span", "up-w-slim-desc", t("werkSlimDesc")));
+      bar.appendChild(el("span", "up-rsp"));
+      var cta = bar.appendChild(el("a", "up-w-ghost", t("werkSlimCta")));
+      cta.href = "/settings?section=account";
+      if (openSettings) cta.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openAccountSettings(cta);
+      });
+      return bar;
+    }
+    function syncWerkSlimLayout(g1Visible, g2Visible) {
+      var isWerkSlim = !!(g1Visible && g2Visible && !hasGroup2Data());
+      var bodyGrid = popover.querySelector(".up-body-grid");
+      var bottomSplit = popover.querySelector(".up-bottom-split");
+      var col1 = popover.querySelector(".up-col1");
+      var col2 = popover.querySelector(".up-col2");
+      var grp2 = popover.querySelector(".up-grp2");
+      var sessEl = popover.querySelector(".up-sess");
+      if (isWerkSlim) {
+        if (sessEl && col2 && sessEl.parentNode !== col2) col2.appendChild(sessEl);
+        if (grp2 && bodyGrid && (grp2.parentNode !== bodyGrid || bodyGrid.lastChild !== grp2)) bodyGrid.appendChild(grp2);
+        toggleCls(grp2, "is-werk-slim", true);
+        if (grp2 && !grp2.querySelector(".up-w-slim")) grp2.appendChild(buildWerkSlimBar());
+        if (bottomSplit) bottomSplit.setAttribute("data-after-werk", "empty");
+        if (col2) col2.hidden = !sessEl || !!sessEl.hidden;
+      } else {
+        if (grp2) {
+          toggleCls(grp2, "is-werk-slim", false);
+          var slim = grp2.querySelector(".up-w-slim");
+          if (slim && slim.parentNode) slim.parentNode.removeChild(slim);
+          if (col2 && grp2.parentNode !== col2) col2.insertBefore(grp2, col2.firstChild || (col2.children && col2.children[0]) || null);
+        }
+        if (sessEl && col1 && sessEl.parentNode !== col1) col1.appendChild(sessEl);
+        if (bottomSplit && typeof bottomSplit.removeAttribute === "function") bottomSplit.removeAttribute("data-after-werk");
+        if (col2) col2.hidden = !g2Visible;
+      }
+      if (bottomSplit) {
+        var splitCols = (col1 && !col1.hidden ? 1 : 0) + (col2 && !col2.hidden ? 1 : 0);
+        bottomSplit.setAttribute("data-split", String(splitCols <= 1 ? 1 : 2));
+      }
+    }
     function drawPopover() {
       if (!popover || !shown) return;
       cancelHoverRaf();
@@ -133,10 +181,8 @@
       var scroll = popover.querySelector(".up-scroll");
       var bodyGrid = popover.querySelector(".up-body-grid");
       var chartsBox = popover.querySelector(".up-charts");
-      var bottomSplit = popover.querySelector(".up-bottom-split");
       var emptyBox = popover.querySelector(".up-empty-state");
       var col1 = popover.querySelector(".up-col1");
-      var col2 = popover.querySelector(".up-col2");
       var grp2 = popover.querySelector(".up-grp2");
       var sessEl = popover.querySelector(".up-sess");
       var pinnedBox = popover.querySelector(".up-pinned");
@@ -151,6 +197,7 @@
       var layout = rawLayout === "tabbed" ? "wide" : rawLayout;
       werkLastLayout = layout;
       if (layout === "empty") {
+        syncWerkSlimLayout(false, false);
         chartCache = null;
         rowCache = null;
         lastAppliedVisSig = null;
@@ -200,24 +247,20 @@
       // pill will never fire and the previewed slot may have become active or gone.
       previewState = null;
       var deferCharts = !view && hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
+      var isWerkSlim = g1Visible && g2Visible && !hasGroup2Data();
+      if (g1Visible && !sessUserTouched) sessOpen = isWerkSlim;
       if (g1Visible) {
         if (!deferCharts) drawCharts(now);
         drawGroup1(now);
       } else {
         chartCache = null;
         rowCache = null;
-        if (sessEl) sessEl.hidden = true;
+        if (sessEl) { sessEl.hidden = true; toggleCls(sessEl, "open", false); }
       }
       if (g2Visible) {
         drawGroup2(now, deferCharts);
       }
-      if (col2) {
-        col2.hidden = !g2Visible && (!sessEl || sessEl.hidden);
-      }
-      if (bottomSplit) {
-        var splitCols = (col1 && !col1.hidden ? 1 : 0) + (col2 && !col2.hidden ? 1 : 0);
-        bottomSplit.setAttribute("data-split", String(splitCols <= 1 ? 1 : 2));
-      }
+      syncWerkSlimLayout(g1Visible, g2Visible);
       if (view) {
         drawTokenView(view, now);
       } else {
@@ -640,7 +683,7 @@
           if (rzTimer !== null) { window.clearTimeout(rzTimer); rzTimer = null; }
           if (firstPaint) {
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
-            if (grp2 && !grp2.hidden) flushWerkCharts();
+            if (grp2 && !grp2.hidden && !hasCls(grp2, "is-werk-slim")) flushWerkCharts();
             flushTokenView();
             place();
             return;
@@ -649,7 +692,7 @@
             rzTimer = null;
             if (!shown) return;
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
-            if (grp2 && !grp2.hidden) drawGroup2(Date.now(), false);
+            if (grp2 && !grp2.hidden && !hasCls(grp2, "is-werk-slim")) drawGroup2(Date.now(), false);
             flushTokenView();
             place();
           }, 60);
