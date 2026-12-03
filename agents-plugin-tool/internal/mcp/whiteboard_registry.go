@@ -365,7 +365,7 @@ func (s *WhiteboardStores) ensureMigratedFromLegacy(dir, root string) error {
 		return nil
 	}
 	replyID := filepath.Base(filepath.Clean(dir))
-	if live, known := liveReplyIDsInCache(s.cacheRoot()); known && !live[replyID] {
+	if live, listed := listLiveReplyIDsInCache(s.cacheRoot()); listed && !live[replyID] {
 		return nil
 	}
 	legacyDir := legacyWhiteboardBoardDir(root, replyID)

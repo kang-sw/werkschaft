@@ -531,7 +531,12 @@ func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
 	return liveReplyIDsInCache(cacheRoot)
 }
 
-func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
+// listLiveReplyIDsInCache enumerates the session key store in cacheRoot without
+// creating it. ok is true whenever at least one key-store directory exists and
+// listing succeeds, including when the store is legitimately empty. Callers
+// that delete retired boards use liveReplyIDsInCache, which additionally
+// requires at least one key so an empty registry never authorizes deletion.
+func listLiveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
 	if cacheRoot == "" {
 		return nil, false
 	}
@@ -547,12 +552,20 @@ func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
 	// listKeys reads directory names only, including in-progress claims.
 	// The background sweep must not hold up a session response on s.mu.
 	keys, err := (&sessionStore{}).listKeys(d)
-	if err != nil || len(keys) == 0 {
+	if err != nil {
 		return nil, false
 	}
-	live := map[string]bool{}
+	live := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		live[wsmailbox.ReplyID(key)] = true
+	}
+	return live, true
+}
+
+func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
+	live, ok := listLiveReplyIDsInCache(cacheRoot)
+	if !ok || len(live) == 0 {
+		return nil, false
 	}
 	return live, true
 }

@@ -701,3 +701,52 @@ func TestWhiteboardCacheMigrationRetiredLegacyCannotResurrect(t *testing.T) {
 	cacheMigrationMissing(t, stores.boardDirForReplyID(retiredID))
 	cacheMigrationUnchanged(t, retired, before)
 }
+
+func TestWhiteboardCacheMigrationRetiredLegacyEmptyCensusCannotResurrect(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	legacy, _ := cacheMigrationLegacy(t, f)
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	retiredID := f.replyID()
+	legacyDir := legacyWhiteboardBoardDir(f.root, retiredID)
+	before := cacheMigrationTree(t, legacyDir)
+	stores := f.s.sessions.boards
+	// Retire the last remaining session key while keeping the empty sessions/
+	// store directory intact: GC still treats empty liveness as unknown, while
+	// legacy migration must refuse to resurrect the retired board.
+	sessionsDir := filepath.Join(stores.cacheRoot(), sessionsDirName)
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(sessionsDir, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if live, known := liveReplyIDsInCache(stores.cacheRoot()); known || live != nil {
+		t.Fatalf("empty census must stay unknown for GC: %v known=%v", live, known)
+	}
+	if live, listed := listLiveReplyIDsInCache(stores.cacheRoot()); !listed || len(live) != 0 {
+		t.Fatalf("empty census enumeration = %v listed=%v, want empty+true", live, listed)
+	}
+	var stats atomic.Int32
+	stores.options.Observe = func(stage string) {
+		if stage == "migrate-legacy-stat" {
+			stats.Add(1)
+		}
+	}
+	reg := wsdashboard.Registration{Project: f.root, ReplyID: retiredID}
+	if _, found, err := NewDashboardSessionSource(stores).BoardArchive(reg); err != nil || found {
+		t.Fatalf("empty-census archive resurrected: found=%v err=%v", found, err)
+	}
+	if state := cacheMigrationRead(t, stores, f.root, retiredID); state != nil {
+		t.Fatalf("empty-census direct open resurrected retired legacy: %+v", state)
+	}
+	if stats.Load() != 0 {
+		t.Fatal("empty-census retired admission reached legacy stat")
+	}
+	cacheMigrationMissing(t, stores.boardDirForReplyID(retiredID))
+	cacheMigrationUnchanged(t, legacyDir, before)
+}
