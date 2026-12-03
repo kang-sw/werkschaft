@@ -145,7 +145,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	if opts.Executable != "" {
 		phase := wsstate.BeginStartupPhase()
-		runningErr := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime)
+		runningErr := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime, opts.ExecutableInfo)
 		phase.Log(logw, "dashboard", "recordRunningExecutable")
 		if err := runningErr; err != nil {
 			_ = listener.Close()
@@ -165,6 +165,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	migrateCredentials(credentials, logw)
 	stats := &streamStats{}
 	d := &Daemon{
+		initialRefreshDone: make(chan struct{}),
+
 		dir:             opts.Dir,
 		home:            opts.Home,
 		lock:            lock,

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // RunningExecutableFile is private restart evidence, not a runtime selection
@@ -28,41 +30,51 @@ type runningExecutable struct {
 // prefers the matching content-addressed copy under <dir>/bin directly and
 // refuses to record a mismatched executable if the launch path on disk (such as
 // macOS's mutable bin/ws-mcp-dashboard) was concurrently overwritten.
-func recordRunningExecutable(dir, exe, contentHash, version string, buildTime int64) error {
+func recordRunningExecutable(dir, exe, contentHash, version string, buildTime int64, exeInfo ...os.FileInfo) error {
 	if contentHash != "" && len(contentHash) >= 16 {
 		expectedStaged := filepath.Join(dir, stagedBinDir, stagedExecutableName(exe, contentHash))
 		if abs, err := filepath.Abs(expectedStaged); err == nil {
 			expectedStaged = abs
 		}
-		if info, err := os.Lstat(expectedStaged); err == nil && info.Mode().IsRegular() {
+		if info, err := wsstate.Lstat(expectedStaged); err == nil && info.Mode().IsRegular() {
+			// The caller supplies only an identity stable across its startup hash.
+			// A separate copy must still be verified even when size and time agree.
+			same := len(exeInfo) > 0 && exeInfo[0] != nil && exeInfo[0].Mode().IsRegular() &&
+				os.SameFile(exeInfo[0], info) && exeInfo[0].Size() == info.Size() &&
+				exeInfo[0].ModTime().Equal(info.ModTime())
+			if same {
+				return writeRunningExecutableRecord(dir, expectedStaged, version, contentHash, buildTime)
+			}
 			if sum, err := fileSHA256(expectedStaged); err == nil && sum == contentHash {
 				return writeRunningExecutableRecord(dir, expectedStaged, version, contentHash, buildTime)
 			}
 		}
+		if err := os.MkdirAll(filepath.Dir(expectedStaged), 0o755); err != nil {
+			return err
+		}
+		if err := copyExecutableVerified(exe, expectedStaged, contentHash); err != nil {
+			return fmt.Errorf("retain running executable: %w", err)
+		}
+		return writeRunningExecutableRecord(dir, expectedStaged, version, contentHash, buildTime)
 	}
 	if contentHash != "" {
-		exeHash, err := fileSHA256(exe)
+		// Preserve validation for malformed short identities without slicing them
+		// into a staged filename.
+		sum, err := fileSHA256(exe)
 		if err != nil {
 			return fmt.Errorf("retain running executable: %w", err)
 		}
-		if exeHash != contentHash {
-			return fmt.Errorf("running executable %s changed on disk (got sha256 %s, want %s)", exe, exeHash, contentHash)
+		if sum != contentHash {
+			return fmt.Errorf("running executable %s changed on disk (got sha256 %s, want %s)", exe, sum, contentHash)
 		}
 	}
-	staged, err := DaemonExecutable(exe, dir)
+	staged, digest, err := stageExecutable(exe, filepath.Join(dir, stagedBinDir))
 	if err != nil {
 		return fmt.Errorf("retain running executable: %w", err)
 	}
 	staged, err = filepath.Abs(staged)
 	if err != nil {
 		return err
-	}
-	digest, err := fileSHA256(staged)
-	if err != nil {
-		return err
-	}
-	if contentHash != "" && digest != contentHash {
-		return fmt.Errorf("staged running executable %s hash mismatch (got sha256 %s, want %s)", staged, digest, contentHash)
 	}
 	return writeRunningExecutableRecord(dir, staged, version, digest, buildTime)
 }

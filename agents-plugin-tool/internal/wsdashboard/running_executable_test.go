@@ -2,9 +2,13 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"time"
 )
 
@@ -223,5 +227,148 @@ func TestRecordRunningExecutableRefusesMismatchedDiskExecutableWhenStagedMissing
 	}
 	if _, err := os.Stat(filepath.Join(dir, endpointFileName)); !os.IsNotExist(err) {
 		t.Fatalf("published %s after recordRunningExecutable mismatch: %v", endpointFileName, err)
+	}
+}
+
+// executableReadOpens excludes unrelated record publication and daemon activity.
+func executableReadOpens() int64 {
+	var n int64
+	for site, count := range wsstate.FileIOCounters() {
+		if strings.Contains(site, "/spawn.go:") && strings.HasSuffix(site, ":open") {
+			n += count
+		}
+	}
+	return n
+}
+
+func TestRecordRunningExecutableReadCounts(t *testing.T) {
+	for _, mode := range []string{"same", "separate", "unstable", "mtime", "missing", "tampered"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(t.TempDir(), "ws-mcp")
+			if err := os.WriteFile(src, []byte("running build"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			sum := ExecutableContentHash(src)
+			target, err := DaemonExecutable(src, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exe := src
+			info, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := int64(1)
+			switch mode {
+			case "same":
+				exe = target
+				info, err = os.Stat(target)
+				want = 0
+			case "mtime":
+				exe = target
+				info, err = os.Stat(target)
+				if err == nil {
+					err = os.Chtimes(target, info.ModTime().Add(time.Hour), info.ModTime().Add(time.Hour))
+				}
+			case "separate":
+				err = os.Chtimes(target, info.ModTime(), info.ModTime())
+			case "unstable":
+				exe = target
+				info = nil
+			case "missing":
+				err = os.Remove(target)
+			case "tampered":
+				err = os.WriteFile(target, []byte("tampered copy"), 0o755)
+				want = 2
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := executableReadOpens()
+			if err := recordRunningExecutable(dir, exe, sum, "test", 1, info); err != nil {
+				t.Fatal(err)
+			}
+			if got := executableReadOpens() - before; got != want {
+				t.Fatalf("read opens = %d, want %d", got, want)
+			}
+			if got := ExecutableContentHash(target); got != sum {
+				t.Fatalf("retained hash = %s, want %s", got, sum)
+			}
+		})
+	}
+}
+
+func TestCopyExecutableMismatchCleansTempAndPreservesDestination(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprint(existing), func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(t.TempDir(), "source")
+			dst := filepath.Join(dir, "retained")
+			if err := os.WriteFile(src, []byte("expected"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			expected := ExecutableContentHash(src)
+			if err := os.WriteFile(src, []byte("changed"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if existing {
+				if err := os.WriteFile(dst, []byte("prior"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := copyExecutableVerified(src, dst, expected); err == nil {
+				t.Fatal("accepted changed source")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !existing {
+				if len(entries) != 0 {
+					t.Fatalf("failed copy left artifacts: %v", entries)
+				}
+			} else {
+				raw, err := os.ReadFile(dst)
+				if err != nil || string(raw) != "prior" || len(entries) != 1 {
+					t.Fatalf("destination/artifacts changed: %q %v %v", raw, err, entries)
+				}
+			}
+		})
+	}
+}
+
+func TestStageExecutableSinglePassAndRepairsTamper(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(t.TempDir(), "ws-mcp")
+	if err := os.WriteFile(src, []byte("source build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := executableReadOpens()
+	target, err := StageExecutable(src, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One source stream plus the attempted verification of the absent target.
+	if got := executableReadOpens() - before; got != 2 {
+		t.Fatalf("first staging opens = %d, want 2", got)
+	}
+	if err := os.WriteFile(target, []byte("tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before = executableReadOpens()
+	again, err := StageExecutable(src, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := executableReadOpens() - before; got != 2 {
+		t.Fatalf("repair opens = %d, want 2", got)
+	}
+	if again != target || ExecutableContentHash(again) != ExecutableContentHash(src) {
+		t.Fatal("tampered target not repaired")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("staging left artifacts: %v %v", entries, err)
 	}
 }
