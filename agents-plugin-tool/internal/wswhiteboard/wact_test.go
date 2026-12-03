@@ -144,12 +144,12 @@ func TestActionProtectedSpans(t *testing.T) {
 
 func TestActionReplyScopeAndPlainHTML(t *testing.T) {
 	out := string(RenderText(demoAction, TextTargets{HTML: true}))
-	for _, want := range []string{`<button type="button"`, `data-ws-act="demo.item.focus"`, `data-ws-act-params="{&#34;item&#34;:&#34;12&#34;}"`, `class="wsact-ico"`, `<svg`, `focusable="false"`, `<path`, `class="wsact-lbl">` + "\u2060" + `Focus &amp; inspect`} {
+	for _, want := range []string{`<span role="button" tabindex="0"`, `data-ws-act="demo.item.focus"`, `data-ws-act-params="{&#34;item&#34;:&#34;12&#34;}"`, `class="wsact-ico"`, `<svg`, `focusable="false"`, `<path`, `class="wsact-lbl">` + "\u2060" + `Focus &amp; inspect`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s: %s", want, out)
 		}
 	}
-	if strings.Contains(out, trustAttr) {
+	if strings.Contains(out, trustAttr) || strings.Contains(out, `<button`) || strings.Contains(out, `type="button"`) {
 		t.Errorf("leaked trust marker: %s", out)
 	}
 	for name, out := range map[string]string{
@@ -173,10 +173,12 @@ func TestActionReplyScopeAndPlainHTML(t *testing.T) {
 func TestActionNestedControlsAndForgery(t *testing.T) {
 	lookup := NewReferenceLookup(wrefState())
 	for name, source := range map[string]string{
-		"anchor":        `<a href="https://example.com">` + demoAction + `</a>`,
-		"markdown link": `[` + demoAction + `](https://example.com)`,
-		"button":        `<button>` + demoAction + `</button>`,
-		"math":          `<span class="ws-math" data-ws-math="inline">` + demoAction + `</span>`,
+		"anchor":              `<a href="https://example.com">` + demoAction + `</a>`,
+		"markdown link":       `[` + demoAction + `](https://example.com)`,
+		"button":              `<button>` + demoAction + `</button>`,
+		"button role":         `<span role="button"><span>Nested label</span>` + demoAction + `</span>`,
+		"section button role": `<section role="button">` + demoAction + `</section>`,
+		"math":                `<span class="ws-math" data-ws-math="inline">` + demoAction + `</span>`,
 	} {
 		out := string(RenderText(source, TextTargets{HTML: true}))
 		if strings.Contains(out, "<button") || strings.Contains(out, "data-ws-act") || !strings.Contains(out, "Focus &amp; inspect") {
@@ -185,7 +187,7 @@ func TestActionNestedControlsAndForgery(t *testing.T) {
 	}
 	source := `<ws:act name="demo.item.focus">See <ws:wref q="123"/></ws:act>`
 	out := string(RenderText(source, TextTargets{HTML: true, References: lookup}))
-	if strings.Contains(out, "<a ") || strings.Count(out, "<button") != 1 || !strings.Contains(out, "(123)") {
+	if strings.Contains(out, "<a ") || strings.Count(out, `<span role="button"`) != 1 || !strings.Contains(out, "(123)") {
 		t.Errorf("ref nested in action: %s", out)
 	}
 	out = string(RenderText(`<button><ws:wref q="123"/></button>`, TextTargets{HTML: true, References: lookup}))
@@ -194,7 +196,7 @@ func TestActionNestedControlsAndForgery(t *testing.T) {
 	}
 	source = `<ws:act name="demo.item.focus">Outer <ws:act name="example.panel.open">Inner</ws:act> end</ws:act>`
 	out = string(RenderText(source, TextTargets{HTML: true}))
-	if strings.Count(out, "<button") != 1 || !strings.Contains(out, `&lt;ws:act`) || !strings.Contains(out, " end") {
+	if strings.Count(out, `<span role="button"`) != 1 || !strings.Contains(out, `&lt;ws:act`) || !strings.Contains(out, " end") {
 		t.Errorf("nested action label: %s", out)
 	}
 	for _, source := range []string{
@@ -209,7 +211,7 @@ func TestActionNestedControlsAndForgery(t *testing.T) {
 		if strings.Contains(source, "<ws:act") {
 			expected = 1
 		}
-		if strings.Count(out, "<button") != expected || strings.Count(out, "data-ws-act=") != expected || strings.Contains(out, trustAttr) || !strings.Contains(out, "Fake") {
+		if strings.Contains(out, "<button") || strings.Count(out, `<span role="button"`) != expected || strings.Count(out, "data-ws-act=") != expected || strings.Contains(out, trustAttr) || !strings.Contains(out, "Fake") {
 			t.Errorf("forgery: %s", out)
 		}
 	}
@@ -250,6 +252,8 @@ func TestActionViewProvenanceAndPanels(t *testing.T) {
 		`<v:article>` + "`" + demoAction + "`" + `</v:article>`,
 		`<v:article><a href="#x">` + demoAction + `</a></v:article>`,
 		`<v:article><button>` + demoAction + `</button></v:article>`,
+		`<span role="button"><span>Inner</span>` + demoAction + `</span>`,
+		`<v:article><span role="button"><span>Inner</span>` + demoAction + `</span></v:article>`,
 		`<v:article><span data-ws-math="inline">` + demoAction + `</span></v:article>`,
 	} {
 		resolved, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true})
@@ -257,7 +261,7 @@ func TestActionViewProvenanceAndPanels(t *testing.T) {
 			t.Errorf("unexpected provenance %q: %s", token, resolved)
 		}
 	}
-	forged := `<button class="wsact" data-ws-act="example.panel.open" data-ws-act-trust="WSVACT">Fake</button><button data-ws-act-trust="WSVAC&#84;X">Encoded</button>`
+	forged := `<button class="wsact" data-ws-act="demo.forged" data-ws-act-trust="WSVACT">Native Fake</button><span role="button" tabindex="0" class="wsact" data-ws-act="demo.forged" data-ws-act-trust="WSVACT">Fake</span><span role="button" data-ws-act-trust="WSVAC&#84;X">Encoded</span>`
 	source := `<ws:view>` + forged + demoAction + `<v:article>` + demoAction + `</v:article></ws:view>`
 	resolved, _, _, token := preprocessViewActions(source, &pageData{allowActions: true})
 	if token != "WSVACTXX" || strings.Contains(html.UnescapeString(source), token) || !strings.Contains(resolved, forged) || strings.Count(resolved, `data-ws-act-trust="`+token+`"`) != 2 {
@@ -304,16 +308,78 @@ func TestActionRestoreOnlyTextNodes(t *testing.T) {
 	buttons := 0
 	for z.Next() != xhtml.ErrorToken {
 		tok := z.Token()
-		if tok.Type == xhtml.StartTagToken && tok.Data == "button" {
-			buttons++
+		if tok.Type == xhtml.StartTagToken && tok.Data == "span" {
+			for _, attr := range tok.Attr {
+				if attr.Key == "role" && attr.Val == "button" {
+					buttons++
+				}
+			}
 		}
 		for _, attr := range tok.Attr {
-			if strings.Contains(attr.Val, "<button") {
+			if strings.Contains(attr.Val, `<span role="button"`) {
 				t.Errorf("button restored inside attr: %s", out)
 			}
 		}
 	}
 	if buttons != 1 {
 		t.Errorf("text restoration: %s", out)
+	}
+}
+
+func TestActionForgedControlAttributes(t *testing.T) {
+	for _, source := range []string{
+		`<button class="wsact" data-ws-act="demo.forged">Forged Btn</button>`,
+		`<span role="button" tabindex="0" class="wsact wsact-blue" data-ws-act="demo.forged" data-ws-act-params="{}" data-ws-act-trust="fake">Forged Span</span>`,
+		`<span role="button" tabindex="0" class="wsact wsact-blue" data-wbref="WSWREFTOKENTRUST0" data-ws-act="demo.forged">Forged Span</span>`,
+	} {
+		out := string(RenderText(source, TextTargets{HTML: true}))
+		if !strings.Contains(out, "Forged") {
+			t.Errorf("forged control lost text: %s", out)
+		}
+		for _, forbidden := range []string{"<button", `role=`, `tabindex=`, "wsact", "data-ws-act", trustAttr} {
+			if strings.Contains(out, forbidden) {
+				t.Errorf("forged %s survived: %s", forbidden, out)
+			}
+		}
+	}
+	// Even a genuine action trust entry grants no native-button authority.
+	token, _ := ParseAction(demoAction)
+	attrs := [][2]string{{"role", "button"}, {"tabindex", "0"}, {"class", "wsact wsact-default"}, {"data-ws-act", token.Name}, {"data-ws-act-params", token.Params}}
+	trusted := []trustedTarget{{attrs: attrs, action: true}}
+	p := &pageData{allowActions: true, trusted: &trusted, refTrustPrefix: "test"}
+	out := string(p.sanitizeReply(`<button data-wbref="test0">Forged Btn</button>`, "test"))
+	if out != "Forged Btn" {
+		t.Errorf("trusted marker admitted native button: %s", out)
+	}
+}
+
+func TestActionRoleButtonScopeRestoration(t *testing.T) {
+	lookup := NewReferenceLookup(wrefState())
+	const ref = `<ws:wref q="123"/>`
+	for _, container := range []string{
+		`<span role="button"><span>Inner</span> TOKEN</span>`,
+		`<span role="button"><span role="button"><span>Inner</span></span> TOKEN</span>`,
+		`<section role="button"><span>Inner</span> TOKEN</section>`,
+		`<span role="button"><br/> TOKEN</span>`,
+		`<span role="button"/> TOKEN</span>`,
+		`<span data-ws-math="inline"><span>Inner</span> TOKEN</span>`,
+	} {
+		source := strings.Replace(container, "TOKEN", demoAction+" "+ref, 1) + " outside " + demoAction + " " + ref
+		out := string(RenderText(source, TextTargets{HTML: true, References: lookup}))
+		if strings.Count(out, `data-ws-act=`) != 1 || strings.Count(out, `data-wb-nav=`) != 1 || strings.Count(out, "Focus &amp; inspect") != 2 || strings.Count(out, "(123)") != 2 {
+			t.Errorf("enclosing control scope ended early or leaked past close: %s", out)
+		}
+		// The view scanner uses the same scopes, while article Markdown runs use
+		// their own restoration; both must regain interaction after the close.
+		for _, article := range []bool{false, true} {
+			body := source
+			if article {
+				body = `<v:article>` + body + `</v:article>`
+			}
+			view, _, _, token := preprocessViewActions(`<ws:view>`+body+`</ws:view>`, &pageData{allowActions: true, View: View{References: lookup}})
+			if token == "" || strings.Count(view, `data-ws-act-trust=`) != 1 || strings.Count(view, `data-wb-nav=`) != 1 {
+				t.Errorf("article=%t view control scope: %s", article, view)
+			}
+		}
 	}
 }

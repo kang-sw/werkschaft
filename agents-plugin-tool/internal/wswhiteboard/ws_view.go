@@ -248,8 +248,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 		}
 	}
 	usedAction := false
-	mathDepth := 0
-	mathTag := ""
+	var controls inlineRestoreContext
 	lookup := p.References
 	var b strings.Builder
 	var stack []string
@@ -295,7 +294,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 		if !literal && !inDiagramSource {
 			if token, n := ParseAction(source[i:]); n > 0 {
 				b.WriteString(source[last:i])
-				blocked := !p.allowActions || viewStackBlocksActions(stack) || mathDepth > 0
+				blocked := !p.allowActions || controls.blocked > 0
 				b.WriteString(actionHTML(token, blocked, nil, "", actToken))
 				usedAction = usedAction || !blocked && token.Valid
 				i += n
@@ -304,7 +303,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 			}
 			if token, n := ParseReference(source[i:]); n > 0 {
 				b.WriteString(source[last:i])
-				b.WriteString(referenceHTML(lookup.Resolve(token), viewStackBlocksActions(stack) || mathDepth > 0, nil, ""))
+				b.WriteString(referenceHTML(lookup.Resolve(token), controls.blocked > 0, nil, ""))
 				i += n
 				last = i
 				continue
@@ -331,19 +330,9 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 		}
 		rawLen := len(z.Raw())
 		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.EndTagToken {
-			name, hasAttr := z.TagName()
-			tag := string(name)
-			if mathDepth == 0 {
-				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
-					mathTag, mathDepth = tag, 1
-				}
-			} else if tag == mathTag {
-				if tt == xhtml.StartTagToken {
-					mathDepth++
-				} else if tt == xhtml.EndTagToken {
-					mathDepth--
-				}
-			}
+			token := z.Token()
+			tag := token.Data
+			controls.observe(token)
 			if tt == xhtml.EndTagToken {
 				for j := len(stack) - 1; j >= 0; j-- {
 					if stack[j] == tag {
@@ -355,8 +344,12 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 				if tag == "v:mermaid" && !literal {
 					mermaid = true
 				}
-				if tag == "v:term" && !literal && !inDiagramSource && tokenizerHasNonEmptyAttr(z, hasAttr, "formula") {
-					math = true
+				if tag == "v:term" && !literal && !inDiagramSource {
+					for _, a := range token.Attr {
+						if a.Key == "formula" && strings.TrimSpace(a.Val) != "" {
+							math = true
+						}
+					}
 				}
 				if tag == "v:article" && tt == xhtml.StartTagToken && !literal && !inDiagramSource {
 					b.WriteString(source[last : i+rawLen])
@@ -1308,14 +1301,4 @@ func scanInlineViewElement(s string, i, end int, tag string, openLen int) (inner
 		j += rawLen
 	}
 	return 0, 0, 0, false
-}
-
-// Authored anchors and buttons cannot contain another interactive control.
-func viewStackBlocksActions(stack []string) bool {
-	for _, tag := range stack {
-		if tag == "a" || tag == "button" {
-			return true
-		}
-	}
-	return false
 }

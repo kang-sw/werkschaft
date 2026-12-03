@@ -207,19 +207,10 @@ func (p *pageData) sanitizeElement(n *xhtml.Node) {
 			parent.RemoveChild(n)
 			return
 		}
-		if name == "button" && p != nil && p.allowActions && p.trusted != nil {
-			for _, a := range n.Attr {
-				if a.Namespace != "" || a.Key != trustAttr || p.refTrustPrefix == "" {
-					continue
-				}
-				value, ok := strings.CutPrefix(a.Val, p.refTrustPrefix)
-				i, err := strconv.Atoi(value)
-				if ok && err == nil && i >= 0 && i < len(*p.trusted) && (*p.trusted)[i].action {
-					p.sanitizeChildren(n)
-					n.Attr = nodeAttrs((*p.trusted)[i].attrs)
-					return
-				}
-			}
+		if attrs, ok := p.trustedActionAttrs(n); ok {
+			p.sanitizeChildren(n)
+			n.Attr = nodeAttrs(attrs)
+			return
 		}
 		if attrs, ok := replyElements[name]; ok {
 			p.sanitizeChildren(n)
@@ -245,6 +236,25 @@ func (p *pageData) sanitizeElement(n *xhtml.Node) {
 		c = next
 	}
 	parent.RemoveChild(n)
+}
+
+// trustedActionAttrs admits only generated action spans from this render.
+// In particular, even a matching marker never admits a raw native button.
+func (p *pageData) trustedActionAttrs(n *xhtml.Node) ([][2]string, bool) {
+	if p == nil || !p.allowActions || p.trusted == nil || p.refTrustPrefix == "" || n.Namespace != "" || n.Data != "span" {
+		return nil, false
+	}
+	for _, a := range n.Attr {
+		if a.Namespace != "" || a.Key != trustAttr {
+			continue
+		}
+		value, ok := strings.CutPrefix(a.Val, p.refTrustPrefix)
+		i, err := strconv.Atoi(value)
+		if ok && err == nil && i >= 0 && i < len(*p.trusted) && (*p.trusted)[i].action {
+			return (*p.trusted)[i].attrs, true
+		}
+	}
+	return nil, false
 }
 
 // keepHTMLAttrs keeps n's global and allowed attributes, filters its style,
@@ -283,6 +293,30 @@ func (p *pageData) keepHTMLAttrs(n *xhtml.Node, name string, allowed map[string]
 				ref = i
 			}
 			continue
+		case key == "role" && strings.EqualFold(strings.TrimSpace(a.Val), "button"):
+			continue
+		case key == "class" && strings.Contains(a.Val, "wsact"):
+			// The generated root still has its trust mark while children sanitize.
+			actionChild := false
+			for ancestor := n.Parent; ancestor != nil; ancestor = ancestor.Parent {
+				if _, ok := p.trustedActionAttrs(ancestor); ok {
+					actionChild = true
+					break
+				}
+			}
+			if actionChild {
+				break
+			}
+			var classes []string
+			for _, class := range strings.Fields(a.Val) {
+				if !strings.HasPrefix(class, "wsact") {
+					classes = append(classes, class)
+				}
+			}
+			a.Val = strings.Join(classes, " ")
+			if a.Val == "" {
+				continue
+			}
 		case key == "id":
 			if (name != "sup" && name != "li") || !footnoteID.MatchString(a.Val) || !strings.HasPrefix(a.Val, p.footnotePrefix) {
 				continue

@@ -384,9 +384,7 @@ func (r ActionText) restoreHTML(fragment string, render func(ActionToken, bool) 
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
-	anchors, buttons := 0, 0
-	var mathTag string
-	mathDepth := 0
+	var context inlineRestoreContext
 	for {
 		tt := z.Next()
 		raw := string(z.Raw())
@@ -396,41 +394,11 @@ func (r ActionText) restoreHTML(fragment string, render func(ActionToken, bool) 
 			}
 			break
 		}
-		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
-			name, hasAttr := z.TagName()
-			tag := string(name)
-			if tag == "a" {
-				if tt == xhtml.StartTagToken {
-					anchors++
-				} else if anchors > 0 {
-					anchors--
-				}
-			}
-			if tag == "button" {
-				if tt == xhtml.StartTagToken {
-					buttons++
-				} else if buttons > 0 {
-					buttons--
-				}
-			}
-			if mathDepth == 0 {
-				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
-					mathTag, mathDepth = tag, 1
-				}
-			} else if tag == mathTag {
-				if tt == xhtml.StartTagToken {
-					mathDepth++
-				} else {
-					mathDepth--
-				}
-			}
+		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.EndTagToken {
+			context.observe(z.Token())
 		}
 		if tt == xhtml.TextToken {
-			if mathDepth > 0 {
-				raw = r.replaceMarkers(raw, func(ref ActionToken) string { return html.EscapeString(ref.Label) })
-			} else {
-				raw = r.replaceMarkers(raw, func(ref ActionToken) string { return render(ref, anchors > 0 || buttons > 0) })
-			}
+			raw = r.replaceMarkers(raw, func(ref ActionToken) string { return render(ref, context.blocked > 0) })
 		} else {
 			raw = r.replaceMarkers(raw, func(ref ActionToken) string { return html.EscapeString(ref.Label) })
 		}
@@ -443,9 +411,9 @@ func actionHTML(t ActionToken, blocked bool, trusted *[]trustedTarget, prefix, v
 	if blocked || !t.Valid || t.literal {
 		return html.EscapeString(t.Label)
 	}
-	attrs := [][2]string{{"type", "button"}, {"class", "wsact wsact-" + t.Tone}, {"data-ws-act", t.Name}, {"data-ws-act-params", t.Params}}
+	attrs := [][2]string{{"role", "button"}, {"tabindex", "0"}, {"class", "wsact wsact-" + t.Tone}, {"data-ws-act", t.Name}, {"data-ws-act-params", t.Params}}
 	var b strings.Builder
-	b.WriteString("<button")
+	b.WriteString("<span")
 	for _, a := range attrs {
 		b.WriteString(` ` + a[0] + `="` + html.EscapeString(a[1]) + `"`)
 	}
@@ -455,7 +423,7 @@ func actionHTML(t ActionToken, blocked bool, trusted *[]trustedTarget, prefix, v
 		*trusted = append(*trusted, trustedTarget{attrs: attrs, action: true})
 		b.WriteString(` ` + trustAttr + `="` + prefix + strconv.Itoa(len(*trusted)-1) + `"`)
 	}
-	b.WriteString(`><span class="wsact-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" focusable="false"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span><span class="wsact-lbl">` + "\u2060" + html.EscapeString(t.Label) + `</span></button>`)
+	b.WriteString(`><span class="wsact-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" focusable="false"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span><span class="wsact-lbl">` + "\u2060" + html.EscapeString(t.Label) + `</span></span>`)
 	return b.String()
 }
 

@@ -532,9 +532,7 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
-	anchors, buttons := 0, 0
-	var mathTag string
-	mathDepth := 0
+	var context inlineRestoreContext
 	for {
 		tt := z.Next()
 		raw := string(z.Raw())
@@ -544,41 +542,11 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 			}
 			break
 		}
-		if tt == xhtml.StartTagToken || tt == xhtml.EndTagToken {
-			name, hasAttr := z.TagName()
-			tag := string(name)
-			if tag == "a" {
-				if tt == xhtml.StartTagToken {
-					anchors++
-				} else if anchors > 0 {
-					anchors--
-				}
-			}
-			if tag == "button" {
-				if tt == xhtml.StartTagToken {
-					buttons++
-				} else if buttons > 0 {
-					buttons--
-				}
-			}
-			if mathDepth == 0 {
-				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
-					mathTag, mathDepth = tag, 1
-				}
-			} else if tag == mathTag {
-				if tt == xhtml.StartTagToken {
-					mathDepth++
-				} else {
-					mathDepth--
-				}
-			}
+		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.EndTagToken {
+			context.observe(z.Token())
 		}
 		if tt == xhtml.TextToken {
-			if mathDepth > 0 {
-				raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
-			} else {
-				raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0 || buttons > 0) })
-			}
+			raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, context.blocked > 0) })
 		} else {
 			raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
 		}
@@ -587,15 +555,54 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 	return b.String()
 }
 
-func tokenizerHasMathAttr(z *xhtml.Tokenizer, hasAttr bool) bool {
-	for hasAttr {
-		var k, v []byte
-		k, v, hasAttr = z.TagAttr()
-		if string(k) == "data-ws-math" && (string(v) == "inline" || string(v) == "block") {
-			return true
+// inlineRestoreContext tracks enclosing controls and math without confusing a
+// nested same-tag span with the end of its outer role=button scope.
+type inlineRestoreContext struct {
+	stack   []inlineRestoreElement
+	blocked int
+}
+
+type inlineRestoreElement struct {
+	tag     string
+	blocked bool
+}
+
+func (c *inlineRestoreContext) observe(token xhtml.Token) {
+	tag := token.Data
+	if token.Type == xhtml.EndTagToken {
+		for i := len(c.stack) - 1; i >= 0; i-- {
+			if c.stack[i].tag != tag {
+				continue
+			}
+			for _, frame := range c.stack[i:] {
+				if frame.blocked {
+					c.blocked--
+				}
+			}
+			c.stack = c.stack[:i]
+			break
+		}
+		return
+	}
+	if voidTags[tag] {
+		return
+	}
+	blocked := tag == "a" || tag == "button"
+	for _, attr := range token.Attr {
+		if attr.Namespace != "" {
+			continue
+		}
+		if attr.Key == "role" && strings.EqualFold(strings.TrimSpace(attr.Val), "button") {
+			blocked = true
+		}
+		if attr.Key == "data-ws-math" && (tag == "span" || tag == "div") && (attr.Val == "inline" || attr.Val == "block") {
+			blocked = true
 		}
 	}
-	return false
+	c.stack = append(c.stack, inlineRestoreElement{tag: tag, blocked: blocked})
+	if blocked {
+		c.blocked++
+	}
 }
 
 // RenderReference renders a resolver result outside the Markdown pipeline.
