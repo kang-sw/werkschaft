@@ -852,6 +852,8 @@
     flushVoice: flushVoice,
     DEFAULTS: DEFAULTS,
     indentLines: indentLines,
+    canonicalListEdit: canonicalListEdit,
+    listIndentEdit: listIndentEdit,
     listContinuation: listContinuation,
     formatCommandRows: formatCommandRows,
     renderCommandRow: renderCommandRow,
