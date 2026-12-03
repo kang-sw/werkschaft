@@ -227,6 +227,10 @@ type conv struct {
 	compactAwaitTurn                                                                                               bool
 	compactHardSteered, compactHardHandled, compactHardAtStart                                                     bool
 	compactHardSteerID                                                                                             string
+	// Bounded zero-tool hard-steer resends; loop-owned RAM only.
+	compactHardSteerAt         time.Time
+	compactZeroToolStepPending bool
+	compactZeroToolSteers      int
 	// Pre-hard worker milestone steer state (loop-owned, in-memory only):
 	// compactWorkerBand tracks the 1-based index of the highest granular
 	// milestone band already steered in this rotation segment; reset on
