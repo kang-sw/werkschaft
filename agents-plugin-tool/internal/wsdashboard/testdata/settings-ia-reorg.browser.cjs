@@ -73,6 +73,20 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     assert.equal(await frame().locator('[data-config-key^="dashboard.voice_"],[data-config-key="dashboard.extension_sources"]').count(), 0);
     await jump('dashboard.extension_sources');
     await nav('extensions').and(frame().locator('[aria-current=true]')).waitFor();
+    for (const [key, sec, sel] of [
+      ['dashboard.companion_soul', 'companion_soul', '[data-config-key="dashboard.companion_soul"].krow-jump'],
+      ['dashboard.companion_soul_dir', 'companion_soul', '[data-config-key="dashboard.companion_soul_dir"].krow-jump'],
+      ['dashboard.companion_sources', 'companion_avatars', '[data-companion-group="sources"].krow-jump'],
+      ['dashboard.companion_pack', 'companion_avatars', '[data-companion-avatar-hero="1"].krow-jump']
+    ]) {
+      await query(key);
+      assert.equal(await frame().locator('[data-search-hit-key="' + key + '"]').getAttribute('data-search-hit-section'), sec);
+      await frame().locator('[data-search-hit-key="' + key + '"]').click();
+      await nav(sec).and(frame().locator('[aria-current=true]')).waitFor();
+      await frame().locator('[data-companion-settings-panel][data-subpage="' + sec + '"]').waitFor();
+      if (key === 'dashboard.companion_soul_dir') await frame().locator('[data-companion-memory-tab="sync"][aria-selected="true"]').waitFor();
+      await frame().locator(sel).waitFor();
+    }
     for (const term of ['voice', 'dashboard.voice_mode']) {
       await query(term);
       const hits = frame().locator('[data-search-hit-section=voice]');

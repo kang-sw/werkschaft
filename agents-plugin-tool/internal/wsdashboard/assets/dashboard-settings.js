@@ -821,6 +821,7 @@ var wsSettingsChoiceLabels = {
       });
       if (companionPanel) list.append(companionPanel);
       content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
+      searchUI.reapplyJump();
       return;
     }
     if (activeSection === "prompts" && preferences) {

@@ -38,6 +38,13 @@
     "compaction.worker_hard": "worker"
   };
 
+  var companionSectionByKey = {
+    "dashboard.companion_pack": "companion_avatars",
+    "dashboard.companion_sources": "companion_avatars",
+    "dashboard.companion_soul": "companion_soul",
+    "dashboard.companion_soul_dir": "companion_soul"
+  };
+
   function subgroupLabelKey(id) {
     return (id && subgroupLabels[id]) || "";
   }
@@ -80,6 +87,7 @@
     var wasSearching = false;
     var jumpTimer = null;
     var jumpedNode = null;
+    var activeJumpItem = null;
     var clearBtn = null;
 
     if (search && search.parentElement) {
@@ -194,6 +202,8 @@
           if (ctx.adapters.includes(spec.section)) {
             visibleSection = "adapters";
             adapterTab = spec.section;
+          } else if (spec.section === "companion" && companionSectionByKey[spec.key]) {
+            visibleSection = companionSectionByKey[spec.key];
           } else {
             visibleSection = spec.section;
           }
@@ -314,6 +324,9 @@
     function syncNav(hits) {
       syncClearButton();
       var q = query();
+      if (q) {
+        activeJumpItem = null;
+      }
       if (!q) {
         if (wasSearching) {
           wasSearching = false;
@@ -355,12 +368,13 @@
       jumpTimer = setTimeout(function () {
         target.classList.remove("krow-jump");
         if (jumpedNode === target) jumpedNode = null;
+        activeJumpItem = null;
         jumpTimer = null;
       }, 1600);
     }
 
-    function findTarget(item) {
-      if (item.section === "prompts" && item.key) {
+    function findTarget(item, allowSwitch) {
+      if (allowSwitch && item.section === "prompts" && item.key) {
         var pointKey = item.key.startsWith("preference.") ? "preference.*" : item.key;
         var pointBtn = Array.from(content.querySelectorAll("[data-settings-prompt-point]")).find(function (node) {
           return node.dataset.settingsPromptPoint === pointKey;
@@ -371,11 +385,23 @@
           if (prefCard) return prefCard;
         }
       }
+      if (allowSwitch && item.key === "dashboard.companion_soul_dir") {
+        var syncTab = content.querySelector("[data-companion-memory-tab='sync']");
+        if (syncTab && syncTab.getAttribute("aria-selected") !== "true") syncTab.click();
+      }
       if (item.key) {
         var byAttr = Array.from(content.querySelectorAll("[data-config-key]")).find(function (node) {
           return node.dataset.configKey === item.key;
         });
         if (byAttr) return byAttr;
+        if (item.key === "dashboard.companion_sources") {
+          var srcGroup = content.querySelector("[data-companion-group='sources']") || content.querySelector("[data-companion-settings-panel]");
+          if (srcGroup) return srcGroup;
+        }
+        if (item.key === "dashboard.companion_pack") {
+          var heroCard = content.querySelector("[data-companion-avatar-hero='1']") || content.querySelector("[data-companion-settings-panel]");
+          if (heroCard) return heroCard;
+        }
         if (item.key === "agents.tier.*") {
           var tierCard = content.querySelector("[data-bucket-key='agents.tier']") || content.querySelector(".tier-group");
           if (tierCard) return tierCard.closest(".sgroup") || tierCard;
@@ -384,7 +410,22 @@
       return content.querySelector(".sec-head") || content.firstElementChild;
     }
 
+    function reapplyJump() {
+      if (!activeJumpItem) return;
+      if (ctx.getActiveSection() !== activeJumpItem.section) {
+        activeJumpItem = null;
+        return;
+      }
+      var target = findTarget(activeJumpItem, false);
+      if (target && !target.classList.contains("krow-jump")) {
+        if (jumpedNode && jumpedNode !== target) jumpedNode.classList.remove("krow-jump");
+        target.classList.add("krow-jump");
+        jumpedNode = target;
+      }
+    }
+
     function jumpTo(item) {
+      activeJumpItem = null;
       if (item.adapterTab) ctx.setAdapter(item.adapterTab);
       var cmpRole = item.key && compactionRoleByKey[item.key];
       if (cmpRole) ctx.setCompactionRole(cmpRole);
@@ -394,7 +435,9 @@
         var widget = content.querySelector("[data-cmp-widget]");
         if (widget && widget.setRole) widget.setRole(cmpRole);
       }
-      applyJumpHighlight(findTarget(item));
+      var target = findTarget(item, true);
+      activeJumpItem = item;
+      applyJumpHighlight(target);
     }
 
     function openSection(sectionId, adapterTab) {
@@ -585,6 +628,7 @@
       query: query,
       clear: clear,
       syncNav: syncNav,
+      reapplyJump: reapplyJump,
       matches: matches,
       renderResults: renderResults,
       createGrouper: createGrouper,

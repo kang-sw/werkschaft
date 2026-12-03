@@ -288,6 +288,7 @@ async function mountSettings(opts = {}) {
     withAccount = true,
     withVoice = true,
     withExtensions = true,
+    withCompanion = false,
     withCompactionWidget = true,
     withExtras = true,
     locale = enTable
@@ -389,6 +390,45 @@ async function mountSettings(opts = {}) {
     eEl.className = "extensions-inner";
     win.WsSettingsExtensions = {
       create: () => ({element: eEl, refresh() {}, teardownPanels() {}})
+    };
+  }
+  if (withCompanion) {
+    let memTab = "soul";
+    let lastCompanionRerender = null;
+    win.WsSettingsCompanion = {
+      triggerRerender() { if (lastCompanionRerender) lastCompanionRerender(); },
+      render(cfg) {
+        lastCompanionRerender = cfg.rerender;
+        const panel = doc.createElement("div");
+        panel.className = "cs-panel";
+        panel.dataset.companionSettingsPanel = "1";
+        panel.dataset.subpage = cfg.section;
+        if (cfg.section === "companion_avatars") {
+          const hero = doc.createElement("section");
+          hero.dataset.companionAvatarHero = "1";
+          const srcGroup = doc.createElement("section");
+          srcGroup.dataset.companionGroup = "sources";
+          panel.append(hero, srcGroup);
+        } else if (cfg.section === "companion_soul") {
+          const soulEntry = cfg.entries.find(e => e.key === "dashboard.companion_soul");
+          const soulSpec = cfg.specFor("dashboard.companion_soul");
+          if (soulEntry && soulSpec) panel.append(cfg.renderRow(soulEntry, soulSpec));
+          const syncBtn = doc.createElement("button");
+          syncBtn.dataset.companionMemoryTab = "sync";
+          syncBtn.setAttribute("aria-selected", String(memTab === "sync"));
+          syncBtn.addEventListener("click", () => {
+            memTab = "sync";
+            cfg.rerender();
+          });
+          panel.append(syncBtn);
+          if (memTab === "sync") {
+            const dirEntry = cfg.entries.find(e => e.key === "dashboard.companion_soul_dir");
+            const dirSpec = cfg.specFor("dashboard.companion_soul_dir");
+            if (dirEntry && dirSpec) panel.append(cfg.renderRow(dirEntry, dirSpec));
+          }
+        }
+        return panel;
+      }
     };
   }
   if (withCompactionWidget) {
@@ -719,6 +759,33 @@ test("clear button, left-rail click, and capture-phase Escape clear search witho
   h.clickSection("review");
   assert.equal(h.search.value, "");
   assert.ok(h.content.querySelector("[data-subgroup='review-policy']"), "navigated to clicked section cleanly");
+});
+
+test("companion subpage keys route to companion_soul and companion_avatars instead of General", async () => {
+  const h = await mountSettings({withCompanion: true});
+  const cases = [
+    ["dashboard.companion_soul", "companion_soul", "[data-config-key='dashboard.companion_soul']"],
+    ["dashboard.companion_soul_dir", "companion_soul", "[data-config-key='dashboard.companion_soul_dir']"],
+    ["dashboard.companion_sources", "companion_avatars", "[data-companion-group='sources']"],
+    ["dashboard.companion_pack", "companion_avatars", "[data-companion-avatar-hero='1']"]
+  ];
+  for (const [key, expectedSection, targetSelector] of cases) {
+    h.typeSearch(key);
+    const hit = h.content.querySelector(`[data-search-hit-key='${key}']`);
+    assert.ok(hit, `${key} appears in search results`);
+    assert.equal(hit.dataset.searchHitSection, expectedSection, `${key} routes to ${expectedSection}`);
+    hit.click();
+    assert.equal(h.search.value, "");
+    const active = h.sectionsNav.querySelector("[aria-current='true']");
+    assert.equal(active && active.dataset.settingsSection, expectedSection, `${key} activates ${expectedSection}`);
+    const panel = h.content.querySelector(`[data-companion-settings-panel][data-subpage='${expectedSection}']`);
+    assert.ok(panel, `${expectedSection} companion panel renders`);
+    const target = h.content.querySelector(targetSelector);
+    assert.ok(target && target.classList.contains("krow-jump"), `${key} highlights ${targetSelector}`);
+    h.win.WsSettingsCompanion.triggerRerender();
+    const afterRerender = h.content.querySelector(targetSelector);
+    assert.ok(afterRerender && afterRerender.classList.contains("krow-jump"), `${key} preserves highlight across async companion rerender`);
+  }
 });
 
 test("all 11 locales provide every Phase 2 subgroup and search i18n key", () => {
