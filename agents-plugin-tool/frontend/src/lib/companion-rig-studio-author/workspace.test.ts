@@ -374,3 +374,52 @@ test("studio-preview commands apply for the own pack only, fresh only, and ack t
   await preview({ id: "stale", action: "play", issued_ms: Date.now() - 20_000 });
   assert.equal(f.contexts.length, count, "foreign and stale commands are ignored");
 });
+
+test("reconcile adopts clips_v2.sentinels metadata and upgrades migrated legacy v1 entries (1994)", async () => {
+  const f = await fixture();
+  f.state.items.set("idle", { key: "idle", kind: "builtin", isSentinel: true, saved: false, clip: null, v2Asset: null });
+  f.state.items.set("wave_v1", { key: "wave_v1", kind: "clip", saved: true, clip: null, v2Asset: null, dirty: false });
+  f.manifest(async () => ({
+    clips_v2: {
+      actions: [{ key: "hips" }, { key: "wave_v1", description: "Converted wave", expose: true }],
+      sentinels: { idle: { file: "clips-v2/idle.clip2.json", description: "Relaxed idle", expose: false } },
+    },
+  }));
+  f.event().emit("open");
+  await tick();
+  await f.workspace.flush();
+  const idle = f.state.items.get("idle")!;
+  assert.equal(idle.kind, "clip-v2");
+  assert.equal(idle.isSentinel, true);
+  assert.equal(idle.description, "Relaxed idle");
+  assert.equal(idle.dirty, false);
+  const wave = f.state.items.get("wave_v1")!;
+  assert.equal(wave.kind, "clip-v2", "migrated legacy v1 entry upgrades to clip-v2");
+  assert.equal(wave.description, "Converted wave");
+  assert.equal(wave.expose_to_agent, true);
+  assert.equal(wave.dirty, false);
+});
+
+test("Phase 2A drawer modes, initial tab routing, Mode D pin, and Phase 3A hooks work without error", async () => {
+  const f = await fixture();
+  f.workspace.setDrawerMode?.("sm");
+  assert.equal(f.state.drawerMode, "sm");
+  assert.equal(f.nodes.get("studioDrawer")!.hidden, false);
+  assert.equal(f.nodes.get("drawerSmBody")!.hidden, false);
+  assert.equal(f.nodes.get("drawerV2Body")!.hidden, true);
+  // Mode D stays pinned when selection runs while drawerMode === "sm".
+  f.workspace.selection();
+  assert.equal(f.state.drawerMode, "sm");
+  // selectGizmoTarget switches to Mode C calibration for props & ci_badge.
+  f.workspace.selectGizmoTarget?.("ci_badge");
+  assert.equal(f.state.drawerMode, "calibration");
+  assert.equal(f.state.calibrationTarget, "ci_badge");
+  assert.equal(f.nodes.get("drawerCalBody")!.hidden, false);
+  // focusSmEvent switches to Mode D.
+  f.workspace.focusSmEvent?.("approval");
+  assert.equal(f.state.drawerMode, "sm");
+  assert.equal(f.nodes.get("drawerSmBody")!.hidden, false);
+  // focusClip returns to timeline & flashes deck item.
+  await f.workspace.focusClip?.("hips");
+  assert.equal(f.state.selectedKey, "hips");
+});

@@ -624,7 +624,6 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
     "dashboard-companion-rig-studio-model.js",
     "dashboard-companion-rig-studio-history.js",
     "dashboard-companion-rig-studio-timeline.js",
-    "dashboard-companion-rig-studio-inspector.js",
     "dashboard-companion-rig-studio.js"
   ]) {
     vm.runInContext(
@@ -643,28 +642,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   assert.ok(S.stage, "coordinator booted stage handle");
   byId.get("studioError").hidden = true;
 
-  // I1: Builtin sentinel -> Create override -> Discard -> dirty === false & full baseline restored.
-  await S.selectClip("idle");
-  const idleItem = S.state.items.get("idle");
-  assert.equal(idleItem.kind, "builtin");
-  assert.equal(idleItem.dirty, false);
-  const createOverrideBtn = byId.get("inspBody").querySelector("button");
-  assert.equal(createOverrideBtn.id, "btnCreateOverride");
-  createOverrideBtn.click();
-  assert.equal(idleItem.kind, "clip");
-  assert.equal(idleItem.dirty, true);
-  assert.equal(idleItem.file, "clips/idle.clip.json");
-
-  const discardBtn = byId.get("inspHead").querySelector("button");
-  assert.ok(discardBtn, "discard button rendered for unsaved sentinel override");
-  discardBtn.click();
-  assert.equal(idleItem.kind, "builtin", "I1: discard restores kind=builtin");
-  assert.equal(idleItem.file, "", "I1: discard restores file=''");
-  assert.equal(idleItem.clip, null, "I1: discard clears clip");
-  assert.equal(idleItem.dirty, false, "I1: discard clears dirty flag completely");
-  assert.equal(S.dirtyItems().length, 0, "I1: dirtyItems count drops to 0");
-
-  // P0-2 & P1-2: translateX playhead & in-place inspector sync.
+  // P0-2: translateX playhead & zero-replace tlTime update.
   const clip = rs.makeDefaultClip("wave_hi", { duration_s: 2.0 });
   S.state.items.set("wave_hi", {
     key: "wave_hi", isSentinel: false, saved: true, kind: "clip",
@@ -690,38 +668,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   assert.equal(byId.get("tlTime")._replaceCalls, replaceBefore);
   assert.equal(byId.get("lane")._rectCalls + byId.get("track")._rectCalls, rectBefore);
 
-  S.renderInspector();
-  const inspReplaceBefore = byId.get("inspBody")._replaceCalls;
-  const findSliders = (n, out = []) => {
-    if (n.tagName === "INPUT" && n.type === "range") out.push(n);
-    for (const c of n.children || []) findSliders(c, out);
-    return out;
-  };
-  const slidersBefore = findSliders(byId.get("inspBody"));
   clip.keyframes[0].head.yaw_deg = 22;
-  S.syncInspectorValues();
-  const slidersAfter = findSliders(byId.get("inspBody"));
-  assert.equal(byId.get("inspBody")._replaceCalls, inspReplaceBefore);
-  assert.equal(slidersAfter[0], slidersBefore[0]);
-  assert.equal(slidersAfter[0].value, "22");
-
-  // Expression chip: click adds the expression at full 1.0 (slider mirrors it), click again removes it.
-  const findChips = (n, out = []) => {
-    if (String(n.className || "").split(" ").includes("rs-chip")) out.push(n);
-    for (const c of n.children || []) findChips(c, out);
-    return out;
-  };
-  const chipKf = clip.keyframes[0];
-  const chipBefore = findChips(byId.get("inspBody")).find(c => c.textContent === "happy");
-  assert.ok(chipBefore, "happy expression chip rendered");
-  const sliderCountBefore = findSliders(byId.get("inspBody")).length;
-  chipBefore.click();
-  assert.equal(chipKf.expression.happy, 1.0, "chip click sets expression weight to 1.0");
-  const slidersOn = findSliders(byId.get("inspBody"));
-  assert.equal(slidersOn.length, sliderCountBefore + 1, "expression slider added");
-  assert.equal(Number(slidersOn[slidersOn.length - 1].value), 1.0, "expression slider shows 1.0");
-  findChips(byId.get("inspBody")).find(c => c.textContent === "happy").click();
-  assert.equal(chipKf.expression.happy, undefined, "second click removes the expression");
 
   // M3: Undoing calibration slice must NOT switch selected clip or stop playback!
   S.state.selectedKey = "wave_hi";

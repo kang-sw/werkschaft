@@ -1,897 +1,924 @@
 (function (C) {
   "use strict";
 
-  // Control-Rig & Pack Clip Studio coordinator: persistence (save/delete/VRMA
-  // import), pack lifecycle boot, DOM event wiring, and window.WsRigStudio handle.
-  const S = C?._rigStudio;
-  if (typeof document === "undefined" || !S?.ui) return;
+  // Control-Rig Studio 4-pane workbench bootstrap, persistence, and bridge.
+  // Coordinates 3D stage, history, timeline, BroadcastChannel sync, and mounts
+  // the TypeScript author workspace (deck, Mode A/B/C/D drawer, modals, chat).
 
+  const rs = C.rigStudio || {};
   const {
-    SENTINEL_KEYS,
-    EASING_OPTIONS,
+    SENTINEL_KEYS = [],
+    SENTINEL_DEFAULTS = {},
     validateActionKey,
     validateDescription,
     isPackAuthorable,
-    addKeyframeSnapshot,
-    rescaleClipDuration,
-    mergeManifestIntoItems,
     buildPutPayload,
-    isReadOnlyClip,
-    CLIP_V2_NOTICE,
-    sanitizeKeyFromFilename
-  } = C.rigStudio;
+    mergeManifestIntoItems
+  } = rs;
 
-  const {
-    SPEED_OPTIONS,
-    DURATION_PRESETS,
-    tr,
-    ui,
-    state,
-    history,
-    measureTimelineMetrics,
-    showToast,
-    showBanner,
-    hideBanner,
-    showErrorState,
-    getSelectedItem,
-    dirtyItems,
-    customActionsList,
-    currentSpeed,
-    syncTopBar,
-    applyTheme,
-    applySlot,
-    applyPipCollapsed,
-    applyProp,
-    applyMode,
-    evaluateCurrentPose,
-    clipDuration,
-    canPlay,
-    syncStageMode,
-    renderPackMenu,
-    renderRail,
-    createSentinelOverride,
-    selectClip,
-    setPlaying,
-    renderTimeline,
-    updateTimelineTimeReadout,
-    ensureKf,
-    resetSentinelToBuiltin,
-    renderInspector,
-    syncInspectorValues,
-    renderExpoStrip
-  } = S;
+  const BROADCAST_CHANNEL = "ws-companion-packs";
+  const boot = window.WsRigStudioBoot || {};
+
+  function tr(key, ...args) {
+    if (typeof window.wsT === "function") return window.wsT(key, ...args);
+    let out = key;
+    for (let i = 0; i < args.length; i++) out = out.replace("{" + i + "}", String(args[i]));
+    return out;
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  const byId = id => document.getElementById(id);
+
+  const ui = {
+    app: byId("studioApp"),
+    packPill: byId("packPill"),
+    packDot: byId("packDot"),
+    packName: byId("packName"),
+    packBadge: byId("packBadge"),
+    topLiveBadge: byId("topLiveBadge"),
+    topLiveLabel: byId("topLiveLabel"),
+    btnUndo: byId("btnUndo"),
+    btnRedo: byId("btnRedo"),
+    segTheme: byId("segTheme"),
+    btnSave: byId("btnSave"),
+    savePulse: byId("savePulse"),
+    saveCnt: byId("saveCnt"),
+    banner: byId("studioBanner"),
+    bannerText: byId("studioBannerText") || byId("studioBannerMsg"),
+    bannerReload: byId("studioBannerReload"),
+    bannerDismiss: byId("studioBannerDismiss"),
+    errBox: byId("studioError"),
+    errTitle: byId("errTitle"),
+    errDesc: byId("errDesc"),
+    errPackList: byId("errPackList"),
+    work: byId("studioWork"),
+    railScroll: byId("railScroll"),
+    vp: byId("vp"),
+    canvas: byId("studioCanvas"),
+    overlay: byId("studioOverlay"),
+    vpFocusName: byId("vpFocusName"),
+    vpFocusBadge: byId("vpFocusBadge"),
+    segModes: byId("segModes"),
+    segProp: byId("segProp"),
+    segSlot: byId("segSlot"),
+    btnCamReset: byId("btnCamReset"),
+    pipCard: byId("pipCard"),
+    pipToggle: byId("btnPipToggle"),
+    pipView: byId("pipView"),
+    pipCaption: byId("pipCaption"),
+    vpSentinelBanner: byId("vpSentinelBanner"),
+    vpSentinelBannerText: byId("vpSentinelBannerText"),
+    btnVpCreateOverride: byId("btnVpCreateOverride"),
+    vpHint: byId("vpHint"),
+    vpLoading: byId("vpLoading"),
+    vpLoadingText: byId("vpLoadingText"),
+    toast: byId("toast"),
+    drawer: byId("studioDrawer"),
+    btnPlay: byId("btnPlay"),
+    btnLoop: byId("btnLoop"),
+    tlTime: byId("tlTime"),
+    pSpeed: byId("pSpeed"),
+    vSpeed: byId("vSpeed"),
+    track: byId("track"),
+    ruler: byId("ruler"),
+    lane: byId("lane"),
+    playhead: byId("playhead"),
+    inspBody: byId("inspBody"),
+    inspHead: byId("drawerTabs")
+  };
+
+  const state = {
+    boot,
+    packs: [],
+    packInfo: null,
+    activePackId: String(boot.activePackId || ""),
+    manifest: {},
+    rev: "",
+    revEpoch: 0,
+    items: new Map(),
+    selectedKey: "",
+    selectedKfIdx: 0,
+    drawerMode: "timeline-v2",
+    calibrationTarget: "laptop",
+    calibration: { props: {} },
+    calibrationDirty: false,
+    mode: "ik",
+    side: "right",
+    propId: "laptop",
+    slotPx: 280,
+    theme: boot.theme === "light" ? "light" : "dark",
+    playTime: 0,
+    v2Total: 0,
+    playing: false,
+    speed: 1.0,
+    saving: false,
+    pipCollapsed: false,
+    vrmMeta: null
+  };
 
   let stage = null;
-  let broadcast = null;
-  let inspectorSyncRaf = 0;
-  try { if (typeof BroadcastChannel === "function") broadcast = new BroadcastChannel("ws-companion-packs"); } catch (_) {}
+  let toastTimer = 0;
+  let pulseTimer = 0;
+  let bootGen = 0;
+  let scrubbing = false;
+  let scrubPointerId = null;
 
-  function scheduleInspectorSync() {
-    if (inspectorSyncRaf || state.inspectorTab !== "rig") return;
-    inspectorSyncRaf = requestAnimationFrame(() => {
-      inspectorSyncRaf = 0;
-      syncInspectorValues?.();
-    });
-  }
+  const history = C.rigStudioHistory.createHistoryManager({
+    getItems: () => state.items,
+    getCalibration: () => state.calibration,
+    setCalibration: cal => { state.calibration = cal || { props: {} }; },
+    setCalibrationDirty: flag => { state.calibrationDirty = !!flag; },
+    getSelection: () => ({
+      selectedKey: state.selectedKey,
+      selectedKfIdx: state.selectedKfIdx,
+      drawerMode: state.drawerMode
+    }),
+    onChange: () => syncTopBar()
+  });
 
-  function isTextEditingTarget(target) {
-    if (!target || typeof target !== "object") return false;
-    if (target.isContentEditable) return true;
-    const tag = String(target.tagName || "").toUpperCase();
-    if (tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (tag === "INPUT") {
-      const type = String(target.type || "text").toLowerCase();
-      return type !== "range" && type !== "checkbox" && type !== "radio" && type !== "button" && type !== "submit";
+  function dirtyItems() {
+    const out = [];
+    for (const it of state.items.values()) {
+      if (it.dirty && !it.readOnly && (it.kind === "clip-v2" || it.kind === "clip")) out.push(it);
     }
-    return false;
+    return out;
   }
 
-  function inferItemPropId(item, kfIdx) {
-    if (item?.prop === "laptop" || item?.prop === "smartphone") return item.prop;
-    if (item?.clip?.prop?.id === "laptop" || item?.clip?.prop?.id === "smartphone") return item.clip.prop.id;
-    const kf = item?.clip?.keyframes?.[kfIdx] || item?.clip?.keyframes?.[0];
-    const ta = kf?.target_attach;
-    if (ta && typeof ta === "object") {
-      for (const spec of Object.values(ta)) {
-        const sp = String(spec?.space || "");
-        if (sp.startsWith("prop:smartphone")) return "smartphone";
-        if (sp.startsWith("prop:laptop")) return "laptop";
+  function showToast(msg) {
+    if (!ui.toast) return;
+    ui.toast.textContent = msg;
+    ui.toast.classList.add("rs-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ui.toast?.classList.remove("rs-show"), 2200);
+  }
+
+  function showBanner(msg, opts) {
+    if (!ui.banner) return;
+    ui.banner.hidden = false;
+    ui.banner.classList.toggle("rs-err", !!opts?.error);
+    if (ui.bannerText) ui.bannerText.textContent = msg;
+    if (ui.bannerReload) ui.bannerReload.hidden = !opts?.reload;
+  }
+
+  function hideBanner() {
+    if (ui.banner) ui.banner.hidden = true;
+  }
+
+  function showErrorScreen(title, desc, packs) {
+    if (ui.work) ui.work.hidden = true;
+    if (!ui.errBox) return;
+    ui.errBox.hidden = false;
+    if (ui.errTitle) ui.errTitle.textContent = title;
+    if (ui.errDesc) ui.errDesc.textContent = desc;
+    if (ui.errPackList) {
+      const frag = document.createDocumentFragment();
+      for (const p of packs || []) {
+        if (p.renderer !== "vrm" || p.builtin) continue;
+        const b = el("button", "rs-tbtn", (p.name || p.id) + " (" + p.id + ")");
+        b.type = "button";
+        b.addEventListener("click", () => { void loadPackAndBoot(p.id); });
+        frag.appendChild(b);
+      }
+      ui.errPackList.replaceChildren(frag);
+    }
+  }
+
+  function hideErrorScreen() {
+    if (ui.errBox) ui.errBox.hidden = true;
+    if (ui.work) ui.work.hidden = false;
+  }
+
+  function notifyBroadcast() {
+    if (ui.savePulse) {
+      ui.savePulse.hidden = false;
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(() => { if (ui.savePulse) ui.savePulse.hidden = true; }, 1400);
+    }
+    try {
+      const bc = new BroadcastChannel(BROADCAST_CHANNEL);
+      bc.postMessage({ type: "companion-packs-changed", pack: state.packInfo?.id || "", rev: state.rev || "" });
+      bc.close();
+    } catch (_) {}
+  }
+
+  function syncTopBar() {
+    const authorable = !!isPackAuthorable(state.packInfo).ok;
+    const dirtyCount = dirtyItems().length + (state.calibrationDirty ? 1 : 0);
+    if (ui.packName) ui.packName.textContent = state.packInfo ? (state.packInfo.name || state.packInfo.id) : "—";
+    if (ui.packBadge) {
+      ui.packBadge.textContent = state.packInfo ? (authorable ? "local" : (state.packInfo.origin?.kind || "readonly")) : "vrm";
+    }
+    const isLive = !!state.packInfo && state.activePackId === state.packInfo.id;
+    if (ui.packDot) ui.packDot.classList.toggle("rs-live-on", isLive);
+    if (ui.topLiveBadge) {
+      ui.topLiveBadge.hidden = !state.packInfo;
+      ui.topLiveBadge.classList.toggle("rs-live-on", isLive);
+    }
+    if (ui.topLiveLabel) {
+      ui.topLiveLabel.textContent = tr(isLive ? "js.companion.rig_studio.live_active" : "js.companion.rig_studio.live_activate");
+    }
+    if (ui.btnSave) ui.btnSave.disabled = !authorable || state.saving || dirtyCount === 0;
+    if (ui.saveCnt) {
+      ui.saveCnt.hidden = dirtyCount === 0;
+      ui.saveCnt.textContent = String(dirtyCount);
+    }
+    if (ui.btnUndo) ui.btnUndo.disabled = !history.canUndo();
+    if (ui.btnRedo) ui.btnRedo.disabled = !history.canRedo();
+    S.author?.syncChrome?.();
+  }
+
+  const S = C._rigStudio = C._rigStudio || {};
+  Object.assign(S, {
+    state,
+    ui,
+    tr,
+    el,
+    history,
+    isPackAuthorable,
+    showBanner,
+    hideBanner,
+    showToast,
+    syncTopBar,
+    notifyBroadcast,
+    dirtyItems,
+    renderInspector() { S.author?.inspector?.(); },
+    loadPackAndBoot: (...args) => loadPackAndBoot(...args),
+    reloadPackCatalogOnly: (...args) => reloadPackCatalogOnly(...args),
+    saveDirtyBatch: (...args) => saveDirtyBatch(...args),
+    saveAllDirty: () => saveAllDirty(),
+    deleteClipFromPack: (...args) => deleteClipFromPack(...args),
+    setPropMode,
+    setGizmoMode,
+    setActivePackId(id) { state.activePackId = String(id || ""); syncTopBar(); },
+    getPackList: () => state.packs
+  });
+
+  const tl = C._rigStudio.mountTimeline(S);
+  const { getSelectedItem, isReadOnlyClip, getItemDuration, renderRail, renderExpoStrip, renderTimeline,
+    updateTimelineTimeReadout, selectClip, syncStageMode, evaluateCurrentPose, setPlaying, updateHint } = tl;
+
+  Object.assign(S, tl);
+
+  function setGizmoMode(mode) {
+    state.mode = mode;
+    syncStageMode();
+  }
+
+  function setPropMode(propId) {
+    state.propId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
+    if (ui.segProp) {
+      for (const b of ui.segProp.querySelectorAll("button[data-prop]")) {
+        b.classList.toggle("rs-on", b.dataset.prop === state.propId);
       }
     }
-    return "";
+    stage?.setProp?.(state.propId);
+    updateHint();
   }
 
-  function syncStageProp(propId) {
-    state.propId = propId === "laptop" || propId === "smartphone" ? propId : "none";
-    for (const b of ui.segProp.querySelectorAll("button")) b.classList.toggle("on", b.dataset.prop === state.propId);
-    stage?.setProp(state.propId);
-  }
-
-  function applyHistoryStep(dir) {
-    if (!state.packInfo || !ui.errorSec.hidden) return false;
-    const prevKey = state.selectedKey;
-    const res = dir === "redo" ? history.redo() : history.undo();
-    if (!res) return false;
-    if (res.kind === "calibration") {
-      stage?.setCalibration(state.calibration);
-      if (state.inspectorTab === "rig") renderInspector();
-      syncTopBar();
-      evaluateCurrentPose();
-      return true;
+  function setTheme(theme) {
+    state.theme = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = state.theme;
+    if (ui.app) ui.app.dataset.theme = state.theme;
+    if (ui.segTheme) {
+      for (const b of ui.segTheme.querySelectorAll("button[data-theme]")) {
+        b.classList.toggle("rs-on", b.dataset.theme === state.theme);
+      }
     }
-    const wantKey = res.selection?.selectedKey || res.key || state.selectedKey || "idle";
-    if (wantKey && state.items.has(wantKey)) state.selectedKey = wantKey;
-    else if (!state.items.has(state.selectedKey)) state.selectedKey = "idle";
+    stage?.setTheme?.(state.theme);
+  }
 
-    const item = getSelectedItem();
-    if (prevKey !== state.selectedKey) {
-      setPlaying(false);
-      if (item?.kind !== "vrma") stage?.stopVrma();
-      else if (item.vrmaBuffer && stage) {
-        Promise.resolve(stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop)).catch(err => {
-          showBanner(err?.message || tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
+  function setSlot(px) {
+    state.slotPx = Number(px) || 280;
+    if (ui.segSlot) {
+      for (const b of ui.segSlot.querySelectorAll("button[data-slot]")) {
+        b.classList.toggle("rs-on", Number(b.dataset.slot) === state.slotPx);
+      }
+    }
+    if (ui.pipCaption) ui.pipCaption.textContent = state.slotPx + "×240";
+    stage?.setSlot?.(state.slotPx);
+  }
+
+  function applyHistoryResult(res) {
+    if (!res) return;
+    if (res.kind === "calibration") {
+      stage?.setCalibration?.(state.calibration);
+      S.author?.syncCalibration?.();
+      syncTopBar();
+      return;
+    }
+    if (res.key && state.items.has(res.key)) {
+      state.selectedKey = res.key;
+      const it = state.items.get(res.key);
+      if (it?.prop) setPropMode(it.prop);
+      if (it?.kind === "vrma" && it.vrmaBuffer && stage?.loadVrmaBuffer) {
+        Promise.resolve(stage.loadVrmaBuffer(it.vrmaBuffer, !!it.loop)).catch(err => {
+          showBanner(err?.message || tr("js.companion.rig_studio.err.load_clip", it.key), { error: true });
         });
       }
     }
-    if (item?.kind === "clip" && item.clip?.keyframes?.length) {
-      const wantKf = Number.isInteger(res.selection?.selectedKfIdx) ? res.selection.selectedKfIdx : state.selectedKfIdx;
-      state.selectedKfIdx = Math.max(0, Math.min(wantKf, item.clip.keyframes.length - 1));
-      const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
-      state.playTime = Math.max(0, Math.min(dur, state.playTime));
-    } else {
-      state.selectedKfIdx = 0;
-    }
-    const wantProp = inferItemPropId(item, state.selectedKfIdx);
-    syncStageProp(wantProp || state.propId);
-    if (item?.kind === "vrma") stage?.setVrmaLoop?.(!!item.loop);
-    syncStageMode();
+    if (res.selection?.selectedKfIdx !== undefined) state.selectedKfIdx = res.selection.selectedKfIdx;
+    S.author?.restore?.();
     renderRail();
     renderTimeline();
-    renderInspector();
-    renderExpoStrip();
-    syncTopBar();
-    S.author?.restore();
     evaluateCurrentPose();
-    return true;
+    syncTopBar();
   }
 
-  function snapDragPlayheadToKf(item) {
-    if (!item || item.kind !== "clip" || !item.clip?.keyframes?.length) return null;
-    const wasPlaying = state.playing;
-    if (wasPlaying) setPlaying(false);
-    const kf = item.clip.keyframes[state.selectedKfIdx] || item.clip.keyframes[0];
-    if (!kf) return null;
-    const snapped = Number.isFinite(kf.t) && Math.abs(state.playTime - kf.t) > 1e-4;
-    if (snapped) {
-      const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
-      state.playTime = Math.max(0, Math.min(dur, kf.t));
-      updateTimelineTimeReadout(dur);
-    }
-    if (wasPlaying || snapped) evaluateCurrentPose();
-    return kf;
+  function doUndo() {
+    applyHistoryResult(history.undo());
   }
 
-  function notifyBroadcast(packId, rev) {
-    try { broadcast?.postMessage({ type: "companion-packs-changed", pack: packId, rev }); } catch (_) {}
-  }
-
-  function isReadOnlyKey(key) {
-    return isReadOnlyClip(state.items.get(key));
+  function doRedo() {
+    applyHistoryResult(history.redo());
   }
 
   let explicitSave;
   function saveAllDirty() {
-    if (!explicitSave) explicitSave = (S.author ? S.author.flush() : saveDirtyBatch())
-      .then(() => showToast(tr("js.companion.rig_studio.toast.saved")))
-      .finally(() => { explicitSave = null; });
+    if (explicitSave) return explicitSave;
+    const run = (S.author ? S.author.flush("all") : saveDirtyBatch("all")).then(() => {
+      showToast(tr("js.companion.rig_studio.toast.saved"));
+    });
+    explicitSave = run.finally(() => { explicitSave = undefined; });
     return explicitSave;
   }
 
   async function saveDirtyBatch(scope = "all") {
     if (!state.packInfo) return;
-    history.flushPendingTx();
-    const dirty = dirtyItems().filter(item => !isReadOnlyClip(item) && (scope === "all" || item.kind === "clip-v2"));
-    if (!dirty.length && !(scope === "all" && state.calibrationDirty)) return;
     const packId = state.packInfo.id;
+    const list = dirtyItems().filter(item => scope === "all" || item.kind === "clip-v2");
+    const saveCal = scope === "all" && state.calibrationDirty;
+    if (list.length === 0 && !saveCal) return;
+
+    for (const item of list) {
+      if (!item.isSentinel && !validateActionKey(item.key).ok) {
+        const err = new Error(tr("js.companion.rig_studio.err.bad_key"));
+        showBanner(err.message, { error: true });
+        throw err;
+      }
+      if (item.description && !validateDescription(item.description).ok) {
+        const err = new Error(tr("js.companion.rig_studio.err.bad_desc"));
+        showBanner(err.message, { error: true });
+        throw err;
+      }
+    }
+
     state.saving = true;
     syncTopBar();
     try {
-      // Validate the complete batch before any clip or calibration is written.
-      for (const item of dirty) {
-        if (item.isSentinel) continue;
-        if (!validateActionKey(item.key).ok) throw new Error(tr("js.companion.rig_studio.err.bad_key"));
-        if (!validateDescription(item.description || "").ok) throw new Error(tr("js.companion.rig_studio.err.bad_desc"));
-      }
-      for (const item of dirty) {
-        S.author?.assertIdle();
-        if (isReadOnlyClip(item)) continue;
+      for (const item of list) {
+        S.author?.assertIdle?.();
+        if (state.packInfo?.id !== packId) return;
         const submitted = C.rigStudioHistory.cloneItemSlice(item);
-        submitted.diskInvalid = false;
-        submitted.saved = true;
-        const v2 = item.kind === "clip-v2";
-        const body = v2 ? S.author.buildPayload(submitted) : buildPutPayload(submitted);
         const epoch = state.revEpoch || 0;
-        let response;
-        try { response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + (v2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
-          method: "PUT", credentials: "same-origin",
-          headers: { "Content-Type": "application/json", "If-Match": '"' + state.rev + '"' },
+        const isV2 = item.kind === "clip-v2";
+        const body = isV2 ? S.author.buildPayload(submitted) : buildPutPayload(submitted);
+        const url = "/api/companion/packs/" + encodeURIComponent(packId) +
+          (isV2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key);
+        const resp = await fetch(url, {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "If-Match": '"' + (state.rev || "") + '"' },
           body: JSON.stringify(body)
-        }); } catch (error) { if (v2) S.author?.saveSettled(submitted); throw error; }
-        const data = await response.json().catch(() => null);
-        if (v2) S.author?.saveSettled(submitted, response.ok ? data?.pack?.rev : undefined);
-        if (!response.ok) {
-          if (response.status === 409 || response.status === 412) throw Object.assign(new Error(data?.error || tr("js.companion.rig_studio.err.conflict")), { reload: true });
-          throw new Error(data?.error || ("Save failed (" + response.status + ")"));
-        }
-        if (state.packInfo?.id !== packId) return;
-        // An SSE revision received during this PUT is newer than its submitted base.
-        if ((state.revEpoch || 0) === epoch) {
-          if (data?.pack?.rev) state.rev = data.pack.rev;
-          if (data?.pack) state.packInfo = data.pack;
-        }
-        const live = state.items.get(item.key);
-        if (live && (live.remoteEpoch || 0) === (submitted.remoteEpoch || 0)) {
-          live.saved = true;
-          live.rawEntry = body.entry;
-          if (JSON.stringify(live.clip) === JSON.stringify(submitted.clip)) live.diskInvalid = false;
-          history.recordSavedItem(live, submitted);
-          if (v2) S.author?.saved(item.key);
-        }
-      }
-      if (scope === "all" && state.calibrationDirty) {
-        S.author?.assertIdle();
-        const submitted = JSON.parse(JSON.stringify(state.calibration));
-        const epoch = state.revEpoch || 0;
-        const response = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + "/calibration", {
-          method: "PUT", credentials: "same-origin",
-          headers: { "Content-Type": "application/json", "If-Match": '"' + state.rev + '"' },
-          body: JSON.stringify(submitted)
         });
-        const data = await response.json().catch(() => null);
-        if (!response.ok) {
-          if (response.status === 409 || response.status === 412) throw Object.assign(new Error(data?.error || tr("js.companion.rig_studio.err.conflict")), { reload: true });
-          throw new Error(data?.error || ("Calibration save failed (" + response.status + ")"));
-        }
         if (state.packInfo?.id !== packId) return;
-        if ((state.revEpoch || 0) === epoch) {
-          if (data?.pack?.rev) state.rev = data.pack.rev;
-          if (data?.pack) state.packInfo = data.pack;
+        if (resp.status === 409 || resp.status === 412) {
+          const err = Object.assign(new Error(tr("js.companion.rig_studio.err.conflict")), { reload: true });
+          showBanner(err.message, { error: true, reload: true });
+          throw err;
         }
-        history.recordSavedCalibration(submitted);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const err = new Error(data.error || tr("js.companion.rig_studio.err.save_failed", resp.status));
+          showBanner(err.message, { error: true });
+          throw err;
+        }
+        const ackRev = data.pack?.rev;
+        if (ackRev && (state.revEpoch || 0) === epoch) {
+          state.rev = ackRev;
+          state.revEpoch = epoch + 1;
+        }
+        item.saved = true;
+        history.recordSavedItem(item, submitted);
+        if (isV2) {
+          S.author?.saveSettled?.(submitted, ackRev || state.rev);
+          S.author?.saved?.(item.key);
+        }
       }
-      notifyBroadcast(packId, state.rev);
-      renderRail(); renderExpoStrip();
-      S.author?.time();
-    } catch (error) {
-      showBanner(error?.message || "Save failed", { error: true, reload: !!error?.reload });
-      throw error;
-    } finally { state.saving = false; syncTopBar(); }
+
+      if (saveCal) {
+        S.author?.assertIdle?.();
+        if (state.packInfo?.id !== packId) return;
+        const submittedCal = JSON.parse(JSON.stringify(state.calibration || { props: {} }));
+        const epoch = state.revEpoch || 0;
+        const resp = await fetch("/api/companion/packs/" + encodeURIComponent(packId) + "/calibration", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "If-Match": '"' + (state.rev || "") + '"' },
+          body: JSON.stringify(submittedCal)
+        });
+        if (state.packInfo?.id !== packId) return;
+        if (resp.status === 409 || resp.status === 412) {
+          const err = Object.assign(new Error(tr("js.companion.rig_studio.err.conflict")), { reload: true });
+          showBanner(err.message, { error: true, reload: true });
+          throw err;
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const err = new Error(data.error || tr("js.companion.rig_studio.err.save_failed", resp.status));
+          showBanner(err.message, { error: true });
+          throw err;
+        }
+        if (data.pack?.rev && (state.revEpoch || 0) === epoch) {
+          state.rev = data.pack.rev;
+          state.revEpoch = epoch + 1;
+        }
+        history.recordSavedCalibration(submittedCal);
+        state.calibrationDirty = history.isCalibrationDirty(state.calibration);
+      }
+
+      notifyBroadcast();
+      renderRail();
+      renderExpoStrip();
+      S.author?.time?.();
+    } finally {
+      state.saving = false;
+      syncTopBar();
+    }
   }
 
   async function deleteClipFromPack(item) {
-    if (!state.packInfo || !item?.saved || isReadOnlyClip(item) || isReadOnlyKey(item.key)) return;
-    hideBanner();
-    try {
-      const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + (item.kind === "clip-v2" ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key), {
-        method: "DELETE",
-        credentials: "same-origin",
-        headers: { "If-Match": '"' + state.rev + '"' }
-      });
-      const data = await resp.json().catch(() => null);
-      if (resp.status === 412 || resp.status === 409) {
-        showBanner(data?.error || tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
-        return;
-      }
-      if (!resp.ok) {
-        showBanner(data?.error || ("Delete failed (" + resp.status + ")"), { error: true });
-        return;
-      }
-      if (data?.pack?.rev) state.rev = data.pack.rev;
-      if (data?.pack) state.packInfo = data.pack;
+    if (!item || !state.packInfo) return;
+    if (item.readOnly) return;
+    if (item.kind !== "clip-v2" && state.items.get(item.key)?.kind === "clip-v2") return;
+    if (!item.saved) {
+      state.items.delete(item.key);
       history.pruneKey(item.key);
-      if (item.isSentinel) {
-        resetSentinelToBuiltin(item);
-        item.dirty = false;
-        history.recordSavedItem(item);
-      } else {
-        state.items.delete(item.key);
-        history.removeSavedItem(item.key);
-        state.selectedKey = "idle";
-      }
-      notifyBroadcast(state.packInfo.id, state.rev);
-      showToast(tr("js.companion.rig_studio.toast.deleted", item.key));
-      await selectClip(state.selectedKey);
-    } catch (err) {
-      showBanner(err?.message || "Delete failed", { error: true });
-    }
-  }
-
-  function syncImportModalState() {
-    const key = ui.impKeyInp.value.trim();
-    const isSent = SENTINEL_KEYS.includes(key);
-    const existing = state.items.get(key);
-    const existsSaved = !!(existing && existing.saved);
-    ui.impSentinelRow.hidden = !isSent;
-    ui.impSentinelSwt.classList.toggle("on", ui.impSentinelChk.checked);
-    ui.impReplaceRow.hidden = !existsSaved;
-    ui.impReplaceSwt.classList.toggle("on", ui.impReplaceChk.checked);
-    const keyOk = validateActionKey(key).ok;
-    const readOnly = isReadOnlyKey(key) || state.items.get(key)?.kind === "clip-v2";
-    if (readOnly) {
-      ui.impErr.textContent = CLIP_V2_NOTICE;
-      ui.impErr.hidden = false;
-    } else if (ui.impErr.textContent === CLIP_V2_NOTICE) {
-      ui.impErr.hidden = true;
-    }
-    const ok = !!state.pendingVrmaFile && keyOk && !readOnly && (!isSent || ui.impSentinelChk.checked) && (!existsSaved || ui.impReplaceChk.checked);
-    ui.impSubmit.disabled = !ok;
-  }
-
-  async function submitVrmaImport() {
-    if (!state.packInfo || !state.pendingVrmaFile) return;
-    const key = ui.impKeyInp.value.trim();
-    if (isReadOnlyKey(key) || state.items.get(key)?.kind === "clip-v2") {
-      syncImportModalState();
+      const next = [...state.items.keys()][0] || "";
+      if (next) await selectClip(next);
+      else { state.selectedKey = ""; renderRail(); renderTimeline(); syncTopBar(); }
       return;
     }
-    const qs = new URLSearchParams({ key });
-    if (ui.impReplaceChk.checked) qs.set("replace", "1");
-    if (SENTINEL_KEYS.includes(key) && ui.impSentinelChk.checked) qs.set("sentinel", "1");
-    ui.impErr.hidden = true;
-    ui.impSubmit.disabled = true;
-    try {
-      const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/clips/import-vrma?" + qs.toString(), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "model/gltf-binary", "If-Match": '"' + state.rev + '"' },
-        body: state.pendingVrmaFile
+    const isV2 = item.kind === "clip-v2";
+    const url = "/api/companion/packs/" + encodeURIComponent(state.packInfo.id) +
+      (isV2 ? "/clips-v2/" : "/clips/") + encodeURIComponent(item.key);
+    const resp = await fetch(url, {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { "If-Match": '"' + (state.rev || "") + '"' }
+    });
+    if (resp.status === 409 || resp.status === 412) {
+      showBanner(tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
+      return;
+    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showBanner(data.error || tr("js.companion.rig_studio.err.delete_failed", resp.status), { error: true });
+      return;
+    }
+    if (data.pack?.rev) { state.rev = data.pack.rev; state.revEpoch = (state.revEpoch || 0) + 1; }
+    history.pruneKey(item.key);
+    await reloadPackCatalogOnly("", { preserveDirty: true, replaceKey: item.key });
+    notifyBroadcast();
+    showToast(tr("js.companion.rig_studio.toast.deleted", item.key));
+  }
+
+  function ensureBuiltinSentinels() {
+    for (const key of SENTINEL_KEYS) {
+      if (state.items.has(key)) continue;
+      const def = SENTINEL_DEFAULTS[key] || {};
+      state.items.set(key, {
+        key,
+        isSentinel: true,
+        saved: false,
+        kind: "builtin",
+        file: "",
+        loop: !!def.loop,
+        prop: def.prop || "",
+        clip: null,
+        v2Asset: null,
+        dirty: false
       });
-      const data = await resp.json().catch(() => null);
-      if (resp.status === 412 || resp.status === 409) {
-        ui.impErr.textContent = data?.error || tr("js.companion.rig_studio.err.conflict");
-        ui.impErr.hidden = false;
-        if (resp.status === 412) showBanner(data?.error || tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
-        return;
-      }
-      if (!resp.ok) {
-        ui.impErr.textContent = data?.error || ("Import failed (" + resp.status + ")");
-        ui.impErr.hidden = false;
-        return;
-      }
-      if (data?.pack?.rev) state.rev = data.pack.rev;
-      if (data?.pack) state.packInfo = data.pack;
-      ui.importScrim.hidden = true;
-      state.pendingVrmaFile = null;
-      notifyBroadcast(state.packInfo.id, state.rev);
-      await reloadPackCatalogOnly(key, { preserveDirty: true, replaceKey: key });
-      showToast(tr("js.companion.rig_studio.toast.imported", key));
-    } catch (err) {
-      ui.impErr.textContent = err?.message || "Import failed";
-      ui.impErr.hidden = false;
-    } finally {
-      syncImportModalState();
     }
   }
 
-  function populateItemsFromManifest(manifest, opts) {
-    const res = mergeManifestIntoItems(state.items, manifest, {
+  async function reloadPackCatalogOnly(preferKey, opts) {
+    if (!state.packInfo) return;
+    const catResp = await fetch("/api/companion/packs", { credentials: "same-origin", cache: "no-store" });
+    if (catResp.ok) {
+      const cat = await catResp.json();
+      state.packs = Array.isArray(cat.packs) ? cat.packs : [];
+      const found = state.packs.find(p => p.id === state.packInfo.id);
+      if (found) {
+        state.packInfo = found;
+        if (found.rev) { state.rev = found.rev; state.revEpoch = (state.revEpoch || 0) + 1; }
+      }
+    }
+    const mfResp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/pack.json?rev=" + encodeURIComponent(state.rev || ""), {
+      credentials: "same-origin", cache: "no-store"
+    });
+    if (!mfResp.ok) throw new Error("Failed to load pack manifest (" + mfResp.status + ")");
+    state.manifest = await mfResp.json();
+    const calRes = mergeManifestIntoItems(state.items, state.manifest, {
       preserveDirty: !!opts?.preserveDirty,
       replaceKey: opts?.replaceKey || "",
       calibration: state.calibration,
       calibrationDirty: state.calibrationDirty
     });
-    state.calibration = res.calibration;
-    state.calibrationDirty = res.calibrationDirty;
-    if (!opts?.preserveDirty) {
-      history.reset();
-      history.syncSavedBaselinesFromCurrent();
-    } else {
-      if (opts?.replaceKey) history.pruneKey(opts.replaceKey);
-      for (const it of state.items.values()) {
-        if (isReadOnlyClip(it)) history.pruneKey(it.key);
-        if (!it.dirty) history.recordSavedItem(it);
-      }
-      if (!state.calibrationDirty) history.recordSavedCalibration(state.calibration);
+    state.calibration = calRes.calibration || { props: {} };
+    state.calibrationDirty = !!calRes.calibrationDirty;
+    ensureBuiltinSentinels();
+    const authorable = !!isPackAuthorable(state.packInfo).ok;
+    for (const it of state.items.values()) {
+      it.readOnly = !authorable;
+      if (!it.dirty) history.recordSavedItem(it);
     }
+    if (!state.calibrationDirty) history.recordSavedCalibration(state.calibration);
+    stage?.setCalibration?.(state.calibration);
+    const nextKey = (preferKey && state.items.has(preferKey)) ? preferKey
+      : (state.selectedKey && state.items.has(state.selectedKey)) ? state.selectedKey
+      : ([...state.items.values()].find(it => it.kind === "clip-v2")?.key || [...state.items.keys()][0] || "");
+    if (nextKey) await selectClip(nextKey);
+    else { state.selectedKey = ""; renderRail(); renderTimeline(); syncTopBar(); }
   }
 
-  async function reloadPackCatalogOnly(focusKey, opts) {
-    const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/pack.json?rev=" + encodeURIComponent(state.rev), { credentials: "same-origin" });
-    if (!resp.ok) throw new Error("Failed to load pack.json");
-    state.manifest = await resp.json();
-    populateItemsFromManifest(state.manifest, opts);
-    stage?.setCalibration(state.calibration);
-    await selectClip(focusKey || state.selectedKey || "idle");
+  function ensureStage() {
+    if (stage || !C.rigStudioStage?.createStage) return stage;
+    stage = C.rigStudioStage.createStage({
+      canvas: ui.canvas,
+      overlaySvg: ui.overlay,
+      viewportEl: ui.vp,
+      pipViewEl: ui.pipView,
+      getSpeed: () => state.speed,
+      onPlayStep(dtOrTime, finished, kind) {
+        const item = getSelectedItem();
+        if (!item) return;
+        const dur = getItemDuration(item);
+        if (kind === "vrma") {
+          state.playTime = clamp(Number(dtOrTime) || 0, 0, dur);
+          updateTimelineTimeReadout(dur);
+          if (finished) setPlaying(false);
+          return;
+        }
+        const dt = Number(dtOrTime) || 0;
+        if (item.kind === "clip-v2") {
+          state.v2Total = (state.v2Total || 0) + dt;
+          const loop = item.v2Asset?.loop;
+          if (Array.isArray(loop) && loop.length === 2 && loop[1] > loop[0]) {
+            const a = loop[0] / 1000, b = loop[1] / 1000;
+            state.playTime = state.v2Total < a ? state.v2Total : a + ((state.v2Total - a) % (b - a));
+          } else if (loop === true) {
+            state.playTime = state.v2Total % dur;
+          } else if (state.v2Total >= dur) {
+            state.v2Total = dur;
+            state.playTime = dur;
+            setPlaying(false);
+          } else {
+            state.playTime = state.v2Total;
+          }
+          stage?.applyClipV2?.(item.v2Asset, state.v2Total, dt);
+          updateTimelineTimeReadout(dur);
+          S.author?.time?.();
+          return;
+        }
+        state.playTime = (state.playTime || 0) + dt;
+        if (state.playTime >= dur) {
+          if (item.loop) state.playTime = state.playTime % dur;
+          else { state.playTime = dur; setPlaying(false); }
+        }
+        evaluateCurrentPose();
+        updateTimelineTimeReadout(dur);
+      },
+      onGizmoSelect(info) {
+        if (info?.mode) state.mode = info.mode;
+        if (info?.side) state.side = info.side;
+        syncStageMode();
+      },
+      onGizmoDragState(dragging) {
+        // (1994) Mode C calibration bypasses author gizmo routing so prop calibration works regardless of selected clip.
+        if (state.drawerMode === "calibration") {
+          if (!isPackAuthorable(state.packInfo).ok) return;
+          if (dragging) history.beginTx({ kind: "calibration" });
+          else {
+            history.commitTx();
+            syncTopBar();
+            S.author?.syncCalibration?.();
+          }
+          return;
+        }
+        if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState?.(dragging); return; }
+        if (dragging) {
+          if (state.mode === "prop" && isPackAuthorable(state.packInfo).ok) {
+            history.beginTx({ kind: "calibration" });
+          }
+        } else {
+          history.commitTx();
+          syncTopBar();
+        }
+      },
+      onGizmoDrag(ev) {
+        if (state.drawerMode === "calibration") {
+          if (!isPackAuthorable(state.packInfo).ok) return;
+          if (ev.kind === "prop" && ev.propId) {
+            state.calibration.props = state.calibration.props || {};
+            state.calibration.props[ev.propId] = state.calibration.props[ev.propId] || { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
+            state.calibration.props[ev.propId].offset = ev.offset;
+            history.syncCalibrationDirty();
+            stage?.setCalibration?.(state.calibration);
+            syncTopBar();
+            S.author?.syncCalibration?.();
+          }
+          return;
+        }
+        if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoMove?.(); return; }
+        if (ev.kind === "prop" && ev.propId) {
+          if (!isPackAuthorable(state.packInfo).ok) return;
+          const item = getSelectedItem();
+          if (item?.readOnly) return;
+          state.calibration.props = state.calibration.props || {};
+          state.calibration.props[ev.propId] = state.calibration.props[ev.propId] || { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
+          state.calibration.props[ev.propId].offset = ev.offset;
+          history.syncCalibrationDirty();
+          stage?.setCalibration?.(state.calibration);
+          syncTopBar();
+          S.author?.syncCalibration?.();
+        }
+      }
+    });
+    return stage;
+  }
+
+  async function mountAuthorIfAvailable() {
+    if (S.author || !boot.authorURL) return;
+    try {
+      const mod = await import(boot.authorURL);
+      if (mod?.createStudioStageAuthoring) {
+        C.createStudioStageAuthoring = mod.createStudioStageAuthoring;
+      }
+      if (mod?.mountStudioWorkspace) {
+        S.author = mod.mountStudioWorkspace(S, C.clipV2);
+      }
+    } catch (err) {
+      showBanner("Author workspace failed to load: " + (err?.message || err), { error: true });
+    }
   }
 
   async function loadPackAndBoot(requestedId) {
+    const gen = ++bootGen;
     hideBanner();
-    ui.vpLoading.hidden = false;
-    const catResp = await fetch("/api/companion/packs", { credentials: "same-origin", cache: "no-store" });
-    if (!catResp.ok) {
-      showErrorState(tr("js.companion.rig_studio.error_title"), tr("js.companion.rig_studio.err.load_packs"), []);
-      return;
-    }
-    const cat = await catResp.json();
-    state.packs = Array.isArray(cat?.packs) ? cat.packs : [];
-    const authorable = state.packs.filter(p => p.renderer === "vrm");
-
-    let target = null;
-    if (requestedId) {
-      target = state.packs.find(p => p.id === requestedId) || null;
-      const check = isPackAuthorable(target);
-      if (!check.ok && target?.renderer !== "vrm") {
-        ui.packName.textContent = requestedId;
-        ui.packDot.classList.add("warn");
-        const PACK_REASON_KEYS = {
-          not_found: "js.companion.rig_studio.err.pack_not_found",
-          builtin: "js.companion.rig_studio.err.pack_builtin",
-          not_vrm: "js.companion.rig_studio.err.pack_not_vrm",
-          remote: "js.companion.rig_studio.err.pack_remote"
-        };
-        const reasonKey = PACK_REASON_KEYS[check.reason] || "js.companion.rig_studio.err.pack_not_found";
-        showErrorState(tr("js.companion.rig_studio.error_title"), tr(reasonKey, requestedId), authorable);
-        return;
-      }
-    } else {
-      target = authorable[0] || null;
-      if (!target) {
-        ui.packName.textContent = "—";
-        ui.packDot.classList.add("warn");
-        showErrorState(tr("js.companion.rig_studio.error_title"), tr("js.companion.rig_studio.err.no_vrm_pack"), []);
-        return;
-      }
-    }
-
-    ui.errorSec.hidden = true;
-    ui.work.hidden = false;
-    state.packInfo = target;
-    state.rev = target.rev || "";
-    ui.packName.textContent = target.name || target.id;
-    ui.packDot.classList.remove("warn");
-    renderPackMenu(authorable);
-
-    const mResp = await fetch("/api/companion/packs/" + encodeURIComponent(target.id) + "/pack.json?rev=" + encodeURIComponent(state.rev), { credentials: "same-origin" });
-    if (!mResp.ok) {
-      showErrorState(tr("js.companion.rig_studio.error_title"), tr("js.companion.rig_studio.err.load_packs"), authorable);
-      return;
-    }
-    state.manifest = await mResp.json();
-    populateItemsFromManifest(state.manifest);
-    for (const item of state.items.values()) item.readOnly = !isPackAuthorable(target).ok;
-    void S.author?.pack();
-
-    if (!stage) {
-      stage = C.rigStudioStage.createStage({
-        canvas: ui.canvas,
-        overlaySvg: ui.overlay,
-        viewportEl: ui.vp,
-        pipViewEl: ui.pipView,
-        getSpeed: () => currentSpeed(),
-        onGizmoSelect: ({ mode, side }) => {
-          if (getSelectedItem()?.kind === "clip-v2") return;
-          if (isReadOnlyClip(getSelectedItem())) return;
-          state.mode = mode;
-          if (side) state.handSide = side;
-          applyMode(mode);
-          if (state.inspectorTab === "rig") renderInspector();
-        },
-        onGizmoDragState: dragging => {
-          if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState(dragging); return; }
-          if (dragging) {
-            if (isReadOnlyClip(getSelectedItem())) return;
-            if (state.mode === "prop") {
-              history.beginTx({ kind: "calibration" });
-            } else {
-              const item = getSelectedItem();
-              if (item && item.kind === "clip" && item.clip) {
-                snapDragPlayheadToKf(item);
-                history.beginTx({ kind: "item", key: item.key });
-              }
-            }
-          } else {
-            history.commitTx();
-            syncTopBar();
-            if (state.inspectorTab === "rig") syncInspectorValues?.();
-          }
-        },
-        onGizmoDrag: ev => {
-          const item = getSelectedItem();
-          if (item?.kind === "clip-v2") { S.author?.gizmoMove(); return; }
-          if (isReadOnlyClip(item)) return;
-          if (ev.kind === "prop") {
-            if (!state.calibration.props) state.calibration.props = {};
-            if (!state.calibration.props[ev.propId]) state.calibration.props[ev.propId] = { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
-            state.calibration.props[ev.propId].offset = ev.offset;
-            const wasDirty = state.calibrationDirty;
-            history.syncCalibrationDirty();
-            stage.setCalibration(state.calibration);
-            if (state.calibrationDirty !== wasDirty) syncTopBar();
-            evaluateCurrentPose();
-            scheduleInspectorSync();
-            return;
-          }
-          if (!snapDragPlayheadToKf(item)) return;
-          const kf = ensureKf(item);
-          if (!kf) return;
-          if (ev.kind === "ik") kf.hands[ev.side].ik = ev.value;
-          else if (ev.kind === "pole") kf.hands[ev.side].pole = ev.value;
-          else if (ev.kind === "look") { kf.head.yaw_deg = ev.value.yaw_deg; kf.head.pitch_deg = ev.value.pitch_deg; }
-          const wasDirty = item.dirty;
-          history.syncItemDirty(item);
-          if (item.dirty !== wasDirty) syncTopBar();
-          evaluateCurrentPose();
-          scheduleInspectorSync();
-        },
-        onPlayStep: (dtOrTime, vrmaFinished, kind) => {
-          const item = getSelectedItem();
-          if (kind === "vrma" || item?.kind === "vrma") {
-            if (!item || item.kind !== "vrma") { setPlaying(false); return; }
-            const dur = Math.max(0.1, Number(item.duration_s) || 1.4);
-            state.playTime = Math.max(0, Math.min(dur, Number(dtOrTime) || 0));
-            if (vrmaFinished) setPlaying(false);
-            updateTimelineTimeReadout(dur);
-            return;
-          }
-          if (item?.kind === "clip-v2") {
-            const asset = item.v2Asset;
-            if (!asset) { setPlaying(false); return; }
-            const { duration, loop } = asset;
-            state.v2Total += dtOrTime * currentSpeed();
-            if (loop === null && state.v2Total >= duration) {
-              state.v2Total = duration;
-              setPlaying(false);
-            }
-            const totalMs = state.v2Total * 1000;
-            state.playTime = loop && totalMs >= loop[1]
-              ? (loop[0] + (totalMs - loop[0]) % (loop[1] - loop[0])) / 1000
-              : state.v2Total;
-            updateTimelineTimeReadout(duration);
-            evaluateCurrentPose(dtOrTime);
-            return;
-          }
-          if (!item || item.kind !== "clip" || !item.clip) { setPlaying(false); return; }
-          const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
-          state.playTime += dtOrTime * currentSpeed();
-          if (state.playTime >= dur) {
-            if (item.loop) state.playTime = state.playTime % dur;
-            else { state.playTime = dur; setPlaying(false); }
-          }
-          updateTimelineTimeReadout(dur);
-          evaluateCurrentPose();
-        }
-      });
-      S.stage = stage;
-      stage.setTheme(state.theme);
-      stage.setSlot(state.slotPx);
-      stage.setPipCollapsed?.(state.pipCollapsed);
-    }
-
-    const modelUrl = "/api/companion/packs/" + encodeURIComponent(target.id) + "/assets/" + encodeURIComponent(state.manifest.model) + "?rev=" + encodeURIComponent(state.rev);
+    if (ui.vpLoading) ui.vpLoading.hidden = false;
+    if (ui.vpLoadingText) ui.vpLoadingText.textContent = tr("js.companion.rig_studio.loading_vrm");
     try {
-      state.vrmMeta = await stage.loadVrm(modelUrl, state.manifest.expressionMap, state.calibration);
-      ui.vpLoading.hidden = true;
-      if (state.vrmMeta) {
-        const verLabel = state.vrmMeta.isVrm0 ? "VRM 0.x" : "VRM 1.0";
-        const armCm = Math.round(((state.vrmMeta.chains?.right?.chainLen || 0.48)) * 100);
-        ui.kitChip.textContent = verLabel + " · arm " + armCm + "cm";
-        ui.kitChip.hidden = false;
+      const catResp = await fetch("/api/companion/packs", { credentials: "same-origin", cache: "no-store" });
+      if (!catResp.ok) throw new Error("Pack catalog HTTP " + catResp.status);
+      const cat = await catResp.json();
+      if (gen !== bootGen) return;
+      state.packs = Array.isArray(cat.packs) ? cat.packs : [];
+      const vrmPacks = state.packs.filter(p => p.renderer === "vrm" && !p.builtin);
+      const searchStr = typeof location !== "undefined" && typeof location.search === "string" ? location.search : "";
+      const urlPack = requestedId || boot.packId || new URLSearchParams(searchStr).get("pack") || "";
+      let chosen = urlPack ? state.packs.find(p => p.id === urlPack) : null;
+      if (!chosen && !urlPack) chosen = vrmPacks.find(p => p.id === state.activePackId) || vrmPacks[0] || null;
+      if (!chosen) {
+        if (ui.vpLoading) ui.vpLoading.hidden = true;
+        showErrorScreen(tr("js.companion.rig_studio.error_title"),
+          urlPack ? tr("js.companion.rig_studio.err.pack_not_found", urlPack) : tr("js.companion.rig_studio.err.no_vrm_pack"),
+          state.packs);
+        return;
       }
+      if (chosen.builtin || chosen.renderer !== "vrm") {
+        if (ui.vpLoading) ui.vpLoading.hidden = true;
+        showErrorScreen(tr("js.companion.rig_studio.error_title"),
+          chosen.builtin ? tr("js.companion.rig_studio.err.pack_builtin", chosen.id) : tr("js.companion.rig_studio.err.pack_not_vrm", chosen.id),
+          state.packs);
+        return;
+      }
+
+      hideErrorScreen();
+      state.packInfo = chosen;
+      state.rev = chosen.rev || "";
+      state.revEpoch = (state.revEpoch || 0) + 1;
+      state.items.clear();
+      history.reset();
+      if (typeof location !== "undefined" && typeof window !== "undefined" && window.history?.replaceState) {
+        const u = new URL(location.href);
+        u.searchParams.set("pack", chosen.id);
+        window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+      }
+
+      const mfResp = await fetch("/api/companion/packs/" + encodeURIComponent(chosen.id) + "/pack.json?rev=" + encodeURIComponent(state.rev), {
+        credentials: "same-origin", cache: "no-store"
+      });
+      if (!mfResp.ok) throw new Error("pack.json HTTP " + mfResp.status);
+      state.manifest = await mfResp.json();
+      if (gen !== bootGen) return;
+
+      const calRes = mergeManifestIntoItems(state.items, state.manifest, { preserveDirty: false });
+      state.calibration = calRes.calibration || { props: {} };
+      state.calibrationDirty = false;
+      ensureBuiltinSentinels();
+      const authorable = !!isPackAuthorable(chosen).ok;
+      for (const it of state.items.values()) {
+        it.readOnly = !authorable;
+        history.recordSavedItem(it);
+      }
+      history.recordSavedCalibration(state.calibration);
+
+      ensureStage();
+      if (boot.authorURL && !S.author) {
+        await mountAuthorIfAvailable();
+        if (gen !== bootGen) return;
+      }
+
+      setTheme(state.theme);
+      setSlot(state.slotPx);
+      setPropMode(state.propId);
+
+      if (stage?.loadVrm && state.manifest?.model) {
+        const modelUrl = "/api/companion/packs/" + encodeURIComponent(chosen.id) + "/" +
+          encodeURIComponent(state.manifest.model) + "?rev=" + encodeURIComponent(state.rev);
+        const vrm = await stage.loadVrm(modelUrl, state.manifest.expressionMap || {}, state.calibration);
+        if (gen !== bootGen) return;
+        if (vrm) {
+          state.vrmMeta = {
+            name: vrm.meta?.name || chosen.name || chosen.id,
+            metaVersion: String(vrm.meta?.metaVersion ?? "1"),
+            bones: Object.keys(vrm.humanoid?.humanBones || {}),
+            expressions: (vrm.expressionManager?.expressions || []).map(e => e.expressionName || e.name).filter(Boolean)
+          };
+        }
+      }
+      if (ui.vpLoading) ui.vpLoading.hidden = true;
+
+      const firstKey = [...state.items.values()].find(it => it.kind === "clip-v2" && !it.isSentinel)?.key ||
+        [...state.items.values()].find(it => it.kind === "clip-v2")?.key ||
+        [...state.items.values()].find(it => it.kind === "clip" || it.kind === "vrma")?.key ||
+        [...state.items.keys()][0] || "";
+      if (S.author?.pack) {
+        await S.author.pack();
+        if (gen !== bootGen) return;
+      }
+      S.stage = stage;
+      if (firstKey) await selectClip(firstKey);
+      else { renderRail(); renderTimeline(); syncTopBar(); }
     } catch (err) {
-      ui.vpLoading.textContent = tr("js.companion.rig_studio.err.load_vrm");
-      showBanner(err?.message || tr("js.companion.rig_studio.err.load_vrm"), { error: true });
+      if (gen !== bootGen) return;
+      if (ui.vpLoading) ui.vpLoading.hidden = true;
+      showBanner(err?.message || tr("js.companion.rig_studio.err.load_vrm"), { error: true, reload: true });
     }
-
-    const firstAction = customActionsList()[0];
-    await selectClip(firstAction ? firstAction.key : "idle");
   }
 
-  function wireEvents() {
-    ui.packPill.addEventListener("click", () => {
-      const open = !ui.packMenu.hidden;
-      ui.packMenu.hidden = open;
-      ui.packPill.setAttribute("aria-expanded", String(!open));
-    });
-    document.addEventListener("click", ev => {
-      if (!ui.packMenu.hidden && !ui.packPill.contains(ev.target) && !ui.packMenu.contains(ev.target)) {
-        ui.packMenu.hidden = true;
-        ui.packPill.setAttribute("aria-expanded", "false");
-      }
-    });
-    ui.bannerDismiss.addEventListener("click", hideBanner);
-    ui.bannerReload.addEventListener("click", () => loadPackAndBoot(state.packInfo?.id || state.boot.packId));
+  // ── UI Event Bindings ──
+  ui.btnUndo?.addEventListener("click", doUndo);
+  ui.btnRedo?.addEventListener("click", doRedo);
+  ui.btnSave?.addEventListener("click", () => { void saveAllDirty().catch(() => {}); });
+  ui.bannerReload?.addEventListener("click", () => { if (state.packInfo) void loadPackAndBoot(state.packInfo.id); });
+  ui.bannerDismiss?.addEventListener("click", hideBanner);
+  ui.btnCamReset?.addEventListener("click", () => stage?.resetCamera?.());
+  ui.btnVpCreateOverride?.addEventListener("click", () => {
+    const item = getSelectedItem();
+    if (item && S.seedSentinelFromStd) void S.seedSentinelFromStd(item);
+  });
 
-    ui.segModes.addEventListener("click", ev => {
-      const btn = ev.target.closest("button[data-mode]");
-      if (btn) applyMode(btn.dataset.mode);
-    });
-    ui.segSlot.addEventListener("click", ev => {
-      const btn = ev.target.closest("button[data-slot]");
-      if (btn) applySlot(Number(btn.dataset.slot));
-    });
-    ui.segProp.addEventListener("click", ev => {
-      const btn = ev.target.closest("button[data-prop]");
-      if (btn) applyProp(btn.dataset.prop);
-    });
-    ui.segTheme.addEventListener("click", ev => {
-      const btn = ev.target.closest("button[data-theme]");
-      if (btn) applyTheme(btn.dataset.theme);
-    });
-    ui.btnCamReset.addEventListener("click", () => stage?.resetCamera());
-    ui.btnVpCreateOverride?.addEventListener("pointerdown", ev => ev.stopPropagation());
-    ui.btnVpCreateOverride?.addEventListener("click", () => createSentinelOverride?.());
-    ui.pipCard?.addEventListener("pointerdown", ev => ev.stopPropagation());
-    ui.btnPipToggle?.addEventListener("click", () => applyPipCollapsed?.(!state.pipCollapsed));
+  ui.segTheme?.addEventListener("click", ev => {
+    const btn = ev.target.closest?.("button[data-theme]");
+    if (btn) setTheme(btn.dataset.theme);
+  });
+  ui.segModes?.addEventListener("click", ev => {
+    const btn = ev.target.closest?.("button[data-mode]");
+    if (btn && !btn.disabled) setGizmoMode(btn.dataset.mode);
+  });
+  ui.segProp?.addEventListener("click", ev => {
+    const btn = ev.target.closest?.("button[data-prop]");
+    if (btn) setPropMode(btn.dataset.prop);
+  });
+  ui.segSlot?.addEventListener("click", ev => {
+    const btn = ev.target.closest?.("button[data-slot]");
+    if (btn) setSlot(Number(btn.dataset.slot));
+  });
 
-    ui.btnPlay.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!canPlay(item)) return;
-      const dur = clipDuration(item);
-      if (!state.playing && !item.v2Asset?.loop && state.playTime >= dur - 0.01) {
-        state.playTime = 0;
-        state.v2Total = 0;
-        if (item.kind === "vrma") stage?.seekVrma(0);
-      }
-      setPlaying(!state.playing);
-    });
-    ui.btnLoop.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind === "builtin" || item.kind === "clip-v2") return;
-      history.runTx({ kind: "item", key: item.key }, () => {
-        item.loop = !item.loop;
-        if (item.clip) item.clip.loop = item.loop;
-        if (item.kind === "vrma") stage?.setVrmaLoop?.(item.loop);
-        history.syncItemDirty(item);
-      });
-      renderTimeline(); syncTopBar();
-    });
-    ui.pSpeed.addEventListener("click", () => {
-      state.speedIdx = (state.speedIdx + 1) % SPEED_OPTIONS.length;
-      ui.vSpeed.textContent = currentSpeed().toFixed(1) + "x";
-    });
-    ui.pDur.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
-      history.runTx({ kind: "item", key: item.key }, () => {
-        const cur = Number(item.clip.duration_s) || 1.4;
-        const idx = DURATION_PRESETS.findIndex(d => Math.abs(d - cur) < 0.05);
-        const next = DURATION_PRESETS[(idx + 1) % DURATION_PRESETS.length];
-        rescaleClipDuration(item.clip, next);
-        item.duration_s = next;
-        state.playTime = Math.min(state.playTime, next);
-        history.syncItemDirty(item);
-      });
-      renderTimeline(); syncTopBar(); evaluateCurrentPose();
-    });
-    ui.pEase.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
-      history.runTx({ kind: "item", key: item.key }, () => {
-        const idx = EASING_OPTIONS.indexOf(item.clip.easing || "ease_in_out");
-        item.clip.easing = EASING_OPTIONS[(idx + 1) % EASING_OPTIONS.length];
-        history.syncItemDirty(item);
-      });
-      renderTimeline(); syncTopBar(); evaluateCurrentPose();
-    });
-    ui.btnSnap.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
-      const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
-      let res = null;
-      history.beginTx({ kind: "item", key: item.key });
-      try {
-        res = addKeyframeSnapshot(item.clip, state.playTime, sample);
-        if (!res.ok) {
-          history.cancelTx();
-          showToast(tr("js.companion.rig_studio.err.max_kf"));
-          return;
-        }
-        state.selectedKfIdx = res.index;
-        history.syncItemDirty(item);
-        history.commitTx({ nextKey: item.key, selectedKey: item.key, selectedKfIdx: res.index });
-      } catch (err) {
-        history.cancelTx();
-        throw err;
-      }
-      renderTimeline(); renderInspector(); syncTopBar(); evaluateCurrentPose();
-    });
+  ui.pipToggle?.addEventListener("click", () => {
+    state.pipCollapsed = !state.pipCollapsed;
+    ui.pipCard?.classList.toggle("rs-collapsed", state.pipCollapsed);
+    if (ui.pipView) ui.pipView.hidden = state.pipCollapsed;
+    ui.pipToggle?.setAttribute("aria-expanded", String(!state.pipCollapsed));
+    if (ui.pipToggle) ui.pipToggle.textContent = state.pipCollapsed ? "▸" : "▾";
+    stage?.setPipCollapsed?.(state.pipCollapsed);
+  });
 
-    // Scrubber pointer drag on track (cache lane rect on pointerdown to avoid per-move reflows)
-    let scrubbing = false;
-    let scrubLaneLeft = 0;
-    let scrubLaneWidth = 0;
-    const scrubAt = clientX => {
-      const item = getSelectedItem();
-      if (!canPlay(item) || !scrubLaneWidth) return;
-      const dur = clipDuration(item);
-      const u = Math.max(0, Math.min(1, (clientX - scrubLaneLeft) / scrubLaneWidth));
-      state.playTime = item.kind === "clip-v2" ? u * dur : Number((u * dur).toFixed(2));
-      state.v2Total = state.playTime;
-      updateTimelineTimeReadout(dur);
-      if (item.kind === "vrma") stage?.seekVrma(state.playTime);
-      else evaluateCurrentPose();
-    };
-    ui.track.addEventListener("pointerdown", ev => {
-      if (ev.target.closest(".rs-kfc")) return;
-      measureTimelineMetrics?.();
-      const rect = ui.lane.getBoundingClientRect();
-      scrubLaneLeft = rect.left;
-      scrubLaneWidth = rect.width;
-      scrubbing = true;
-      setPlaying(false);
-      scrubAt(ev.clientX);
-    });
-    window.addEventListener("pointermove", ev => { if (scrubbing) scrubAt(ev.clientX); });
-    const stopScrub = () => { scrubbing = false; };
-    window.addEventListener("pointerup", stopScrub);
-    window.addEventListener("pointercancel", stopScrub);
+  ui.btnPlay?.addEventListener("click", () => {
+    const item = getSelectedItem();
+    const dur = getItemDuration(item);
+    if (!state.playing && state.playTime >= dur - 1e-4) {
+      state.playTime = 0;
+      state.v2Total = 0;
+    }
+    setPlaying(!state.playing);
+  });
 
-    ui.btnUndo?.addEventListener("click", () => applyHistoryStep("undo"));
-    ui.btnRedo?.addEventListener("click", () => applyHistoryStep("redo"));
-    document.addEventListener("keydown", ev => {
-      if (state.saving || !state.packInfo || !ui.errorSec.hidden) return;
-      if (!ui.exportScrim.hidden || !ui.importScrim.hidden) return;
+  ui.btnLoop?.addEventListener("click", () => {
+    const item = getSelectedItem();
+    if (!item) return;
+    if (item.kind === "vrma") {
+      item.loop = !item.loop;
+      stage?.setVrmaLoop?.(item.loop);
+      renderTimeline();
+      return;
+    }
+    if (item.kind === "clip-v2" && !item.readOnly && item.clip) {
+      S.author?.toggleLoop?.();
+    }
+  });
+
+  ui.pSpeed?.addEventListener("input", () => {
+    state.speed = clamp(Number(ui.pSpeed.value) || 1, 0.25, 2.0);
+    if (ui.vSpeed) ui.vSpeed.textContent = state.speed.toFixed(2).replace(/0$/, "") + "×";
+  });
+
+  function scrubToClientX(clientX) {
+    if (!ui.track) return;
+    const rect = ui.track.getBoundingClientRect();
+    const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const dur = getItemDuration(getSelectedItem());
+    state.playTime = ratio * dur;
+    state.v2Total = state.playTime;
+    setPlaying(false);
+    evaluateCurrentPose();
+    updateTimelineTimeReadout(dur);
+    S.author?.time?.();
+  }
+
+  function stopScrub(ev) {
+    if (!scrubbing) return;
+    if (scrubPointerId !== null && ev?.pointerId !== undefined && ev.pointerId !== scrubPointerId) return;
+    scrubbing = false;
+    scrubPointerId = null;
+  }
+
+  ui.track?.addEventListener("pointerdown", ev => {
+    if (ev.button && ev.button !== 0) return;
+    scrubbing = true;
+    scrubPointerId = ev.pointerId ?? null;
+    ui.track.setPointerCapture?.(ev.pointerId);
+    scrubToClientX(ev.clientX);
+  });
+  ui.track?.addEventListener("pointermove", ev => { if (scrubbing) scrubToClientX(ev.clientX); });
+  ui.track?.addEventListener("pointerup", stopScrub);
+  ui.track?.addEventListener("pointercancel", stopScrub);
+
+  document.addEventListener?.("keydown", ev => {
+    const active = document.activeElement || ev.target;
+    const tag = (active?.tagName || ev.target?.tagName || "").toLowerCase();
+    const editing = tag === "input" || tag === "textarea" || tag === "select" || active?.isContentEditable || ev.target?.isContentEditable;
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && ev.key.toLowerCase() === "s") {
+      ev.preventDefault();
+      if (ui.btnSave && !ui.btnSave.disabled) void saveAllDirty().catch(() => {});
+    } else if (mod && ev.key.toLowerCase() === "z" && !editing) {
       if (history.isGestureTxActive?.()) return;
-      if (ev.altKey) return;
-      const mod = ev.metaKey || ev.ctrlKey;
-      if (!mod) return;
-      if (isTextEditingTarget(ev.target) || isTextEditingTarget(document.activeElement)) return;
-      const k = String(ev.key || "").toLowerCase();
-      if (k === "z" && !ev.shiftKey) {
-        if (history.canUndo()) {
-          ev.preventDefault();
-          applyHistoryStep("undo");
-        }
-      } else if ((k === "z" && ev.shiftKey) || (k === "y" && ev.ctrlKey && !ev.metaKey && !ev.shiftKey)) {
-        if (history.canRedo()) {
-          ev.preventDefault();
-          applyHistoryStep("redo");
-        }
-      }
-    });
-
-    for (const tabBtn of document.querySelectorAll(".rs-tab")) {
-      tabBtn.addEventListener("click", () => {
-        state.inspectorTab = tabBtn.dataset.tab === "agent" ? "agent" : "rig";
-        for (const b of document.querySelectorAll(".rs-tab")) {
-          const on = b.dataset.tab === state.inspectorTab;
-          b.classList.toggle("on", on);
-          b.setAttribute("aria-selected", String(on));
-        }
-        renderInspector();
-      });
+      ev.preventDefault();
+      if (ev.shiftKey) doRedo();
+      else doUndo();
+    } else if (ev.key === " " && !editing && (state.drawerMode === "timeline-v2" || state.drawerMode === "timeline-v1")) {
+      ev.preventDefault();
+      ui.btnPlay?.click();
     }
-    ui.expoStrip.addEventListener("click", () => {
-      const agentTab = document.querySelector('.rs-tab[data-tab="agent"]');
-      agentTab?.click();
-    });
+  });
 
-    ui.btnSave.addEventListener("click", () => { void saveAllDirty().catch(() => {}); });
-
-    // Export modal
-    ui.btnExport.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item || isReadOnlyClip(item) || item.kind !== "clip" || !item.clip) return;
-      ui.mdTitle.textContent = item.key + ".clip.json";
-      ui.mdPre.textContent = JSON.stringify(item.clip, null, 2);
-      ui.exportScrim.hidden = false;
-    });
-    ui.mdClose.addEventListener("click", () => { ui.exportScrim.hidden = true; });
-    ui.mdCopy.addEventListener("click", () => {
-      navigator.clipboard?.writeText(ui.mdPre.textContent || "").then(() => showToast(tr("js.companion.rig_studio.toast.copied"))).catch(() => {});
-    });
-    ui.mdDownload.addEventListener("click", () => {
-      const item = getSelectedItem();
-      if (!item?.clip || isReadOnlyClip(item)) return;
-      const blob = new Blob([JSON.stringify(item.clip, null, 2) + "\n"], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = item.key + ".clip.json";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    });
-
-    // Import .vrma modal
-    ui.btnImport.addEventListener("click", () => {
-      state.pendingVrmaFile = null;
-      ui.impFileName.textContent = "";
-      ui.impKeyInp.value = "";
-      ui.impSentinelChk.checked = false;
-      ui.impReplaceChk.checked = false;
-      ui.impErr.hidden = true;
-      syncImportModalState();
-      ui.importScrim.hidden = false;
-    });
-    ui.impPickBtn.addEventListener("click", () => ui.vrmaFileInput.click());
-    ui.vrmaFileInput.addEventListener("change", () => {
-      const f = ui.vrmaFileInput.files?.[0];
-      ui.vrmaFileInput.value = "";
-      if (!f) return;
-      state.pendingVrmaFile = f;
-      ui.impFileName.textContent = f.name;
-      if (!ui.impKeyInp.value.trim()) ui.impKeyInp.value = sanitizeKeyFromFilename(f.name);
-      syncImportModalState();
-    });
-    ui.impKeyInp.addEventListener("input", syncImportModalState);
-    ui.impSentinelChk.addEventListener("change", syncImportModalState);
-    ui.impReplaceChk.addEventListener("change", syncImportModalState);
-    ui.impCancel.addEventListener("click", () => { ui.importScrim.hidden = true; });
-    ui.impSubmit.addEventListener("click", submitVrmaImport);
-  }
-
-  Object.assign(S, { deleteClipFromPack, saveDirtyBatch, loadPackAndBoot, isPackAuthorable });
-
-  // Automation / QA handle
   window.WsRigStudio = {
-    getState() {
-      return {
-        packId: state.packInfo?.id || "",
-        rev: state.rev,
-        selectedKey: state.selectedKey,
-        dirtyCount: dirtyItems().length + (state.calibrationDirty ? 1 : 0),
-        itemKeys: Array.from(state.items.keys()),
-        theme: state.theme,
-        slotPx: state.slotPx,
-        propId: state.propId,
-        mode: state.mode,
-        pipCollapsed: state.pipCollapsed,
-        stage: stage?.getDebugState?.() || null,
-        history: history.getDebugState(),
-        errorVisible: !ui.errorSec.hidden
-      };
-    },
-    selectClip,
-    applyTheme,
-    applySlot,
-    applyPipCollapsed,
-    applyProp,
-    applyMode,
-    undo: () => applyHistoryStep("undo"),
-    redo: () => applyHistoryStep("redo"),
-    saveAllDirty
+    getState: () => ({
+      packId: state.packInfo?.id || "",
+      activePackId: state.activePackId,
+      rev: state.rev,
+      selectedKey: state.selectedKey,
+      drawerMode: state.drawerMode,
+      calibrationTarget: state.calibrationTarget,
+      mode: state.mode,
+      propId: state.propId,
+      playTime: state.playTime,
+      playing: state.playing,
+      dirtyCount: dirtyItems().length + (state.calibrationDirty ? 1 : 0)
+    }),
+    getStageDebug: () => stage?.getDebugState?.() || null,
+    selectClip: (key, opts) => selectClip(key, opts),
+    saveAllDirty: () => saveAllDirty(),
+    undo: doUndo,
+    redo: doRedo,
+    loadPack: id => loadPackAndBoot(id),
+    setDrawerMode: mode => S.author?.setDrawerMode?.(mode),
+    focusClip: (key, atS) => S.author?.focusClip?.(key, atS),
+    selectGizmoTarget: (mode, side) => S.author?.selectGizmoTarget?.(mode, side),
+    focusSmEvent: (eventId, stateLabel) => S.author?.focusSmEvent?.(eventId, stateLabel),
+    openExportModal: () => S.author?.openExportModal?.(),
+    flashDeckItem: key => S.author?.flashDeckItem?.(key)
   };
 
-  wireEvents();
-  applyTheme(state.theme);
-  applySlot(state.slotPx);
-  applyMode("ik");
-  (async () => {
-    if (state.boot.authorURL) {
-      try {
-        const author = await import(state.boot.authorURL);
-        C.createStudioStageAuthoring = author.createStudioStageAuthoring;
-        S.author = author.mountStudioWorkspace(S, C.clipV2);
-      } catch (error) { showBanner(error?.message || "Studio authoring failed to load", { error: true }); }
-    }
-    await loadPackAndBoot(state.boot.packId || "");
-  })();
+  void loadPackAndBoot(boot.packId || "");
 })(window.WsCompanion);
-
-
-(function () {
-  var root = document.documentElement, menu = document.getElementById("desktop-menu"), caps = document.getElementById("desktop-caps");
-  var maxBtn = caps ? caps.querySelector(".desktop-cap.max") : null, lastMaximized = null;
-  var commands = { minimize: "minimize", "toggle-maximize": "toggleMaximize", close: "close" };
-  if (menu) menu.addEventListener("click", function () {
-    if (!root.hasAttribute("data-desktop-titlebar") || !window.__wsDesktopTitlebar) return;
-    var r = menu.getBoundingClientRect();
-    window.__wsDesktopTitlebar.popup({ x: r.left, y: r.bottom });
-  });
-  if (caps) caps.addEventListener("click", function (e) {
-    if (root.getAttribute("data-desktop-titlebar") !== "linux" || !window.__wsDesktopTitlebar) return;
-    var btn = e.target && e.target.closest ? e.target.closest(".desktop-cap[data-cap]") : null;
-    var fn = btn ? commands[btn.getAttribute("data-cap")] : null;
-    if (fn && typeof window.__wsDesktopTitlebar[fn] === "function") window.__wsDesktopTitlebar[fn]();
-  });
-  window.addEventListener("ws-titlebar-change", function (e) {
-    if (!root.hasAttribute("data-desktop-titlebar")) return;
-    var detail = e.detail || {};
-    window.WsDesktopTitlebarInset.set(root, detail.inset);
-    if (typeof detail.maximized === "boolean" && detail.maximized !== lastMaximized) {
-      lastMaximized = detail.maximized;
-      if (detail.maximized) root.setAttribute("data-desktop-maximized", "1");
-      else root.removeAttribute("data-desktop-maximized");
-      if (maxBtn) maxBtn.setAttribute("aria-label", detail.maximized ? "Restore" : "Maximize");
-    }
-  });
-})();

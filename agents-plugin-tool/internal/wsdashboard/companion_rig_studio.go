@@ -54,7 +54,6 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-rig-studio-history.js",
 	"dashboard-companion-rig-studio-timeline.js",
 	"dashboard-companion-rig-studio-sentinel.js",
-	"dashboard-companion-rig-studio-inspector.js",
 	"dashboard-companion-rig-studio.js",
 }
 

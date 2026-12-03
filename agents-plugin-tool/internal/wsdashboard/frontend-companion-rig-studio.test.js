@@ -257,7 +257,7 @@ test("rigStudio.mergeManifestIntoItems preserves dirty drafts, dirty edits, and 
   assert.equal(items.get("wave_hi").dirty, false);
 
   const studioSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio.js"), "utf8");
-  assert.match(studioSrc, /reloadPackCatalogOnly\(key,\s*\{\s*preserveDirty:\s*true,\s*replaceKey:\s*key\s*\}\)/);
+  assert.match(studioSrc, /reloadPackCatalogOnly\("",\s*\{\s*preserveDirty:\s*true,\s*replaceKey:\s*item\.key\s*\}\)/);
   assert.match(studioSrc, /addEventListener\("pointercancel",\s*stopScrub\)/);
   assert.match(studioSrc, /stage\?\.setVrmaLoop\?\.\(item\.loop\)/);
 });
