@@ -31,8 +31,11 @@ async function readTbar(frame, selector) {
       const cs = getComputedStyle(el);
       return {
         hidden: el.hidden || cs.display === 'none',
-        n: (el.querySelector('.n')?.textContent || '').trim(),
-        lbl: (el.querySelector('.chip-lbl')?.textContent || '').trim(),
+        n: el.getAttribute('data-status-count'),
+        glyph: el.textContent.trim(),
+        title: el.title, aria: el.getAttribute('aria-label'), tag: el.tagName,
+        radius: cs.borderRadius,
+        lbl: el.getAttribute('data-status-label'),
         w: r.width,
         h: r.height,
         bg: cs.backgroundColor,
@@ -45,7 +48,7 @@ async function readTbar(frame, selector) {
       open: chip('open'),
       ans: chip('ans'),
       held: chip('held'),
-      ok: ok ? { hidden: ok.hidden, text: ok.textContent.trim(), bulk: ok.getAttribute('data-bulk') || '' } : null
+      ok: chip('ack')
     };
   }, selector);
 }
@@ -106,16 +109,16 @@ async function runTheme(browser, theme) {
   let tbar = await readTbar(frame, designTbarSel);
   assert.equal(tbar.open.hidden, false, `${theme}: initial open chip visible`);
   assert.equal(tbar.open.n, '4', `${theme}: initial open count = 4`);
-  assert.equal(tbar.open.bulk, 'policy', `${theme}: bulk action stays on open chip`);
+  assert.equal(tbar.open.bulk, '', `${theme}: no bulk mutation action`);
   assert.equal(tbar.ans.hidden, true, `${theme}: initial answered chip hidden`);
   assert.equal(tbar.held.hidden, true, `${theme}: initial held chip hidden`);
-  assert.equal(tbar.ok.bulk, 'ack', `${theme}: ack bulk chip unchanged`);
+  assert.equal(tbar.ok.glyph, '!', `${theme}: acknowledgement glyph`);
 
   // 2) Hold item-1 (policy) -> open=3, held=1; rail header drops from 6 to 5 via SSE.
   await frame.locator('#bcol #item-1 .wb-hold-toggle').click();
   await frame.waitForFunction(sel => {
     const h = document.querySelector(`${sel} [data-tbar-ask="held"]`);
-    return h && !h.hidden && h.querySelector('.n')?.textContent.trim() === '1';
+    return h && !h.hidden && h.getAttribute('data-status-count') === '1';
   }, designTbarSel);
   await tab.waitForFunction(() => /5$/.test((document.querySelector('.rhd .chip.policy')?.textContent || '').trim()));
 
@@ -123,7 +126,7 @@ async function runTheme(browser, theme) {
   await frame.locator('#bcol #item-2 .opt[data-opt="a"]').click();
   await frame.waitForFunction(sel => {
     const a = document.querySelector(`${sel} [data-tbar-ask="ans"]`);
-    return a && !a.hidden && a.querySelector('.n')?.textContent.trim() === '1';
+    return a && !a.hidden && a.getAttribute('data-status-count') === '1';
   }, designTbarSel);
   await settle(frame, 120);
 
@@ -134,9 +137,9 @@ async function runTheme(browser, theme) {
   assert.equal(tbar.ans.n, '1', `${theme}: ans=1 in 3-way split`);
   assert.equal(tbar.held.hidden, false, `${theme}: held chip visible in 3-way split`);
   assert.equal(tbar.held.n, '1', `${theme}: held=1 in 3-way split`);
-  assert.ok(tbar.open.w > 20 && tbar.open.h > 12, `${theme}: open chip rendered (${tbar.open.w}x${tbar.open.h})`);
-  assert.ok(tbar.ans.w > 20 && tbar.ans.h > 12, `${theme}: ans chip rendered (${tbar.ans.w}x${tbar.ans.h})`);
-  assert.ok(tbar.held.w > 20 && tbar.held.h > 12, `${theme}: held chip rendered (${tbar.held.w}x${tbar.held.h})`);
+  assert.ok(tbar.open.w >= 18 && tbar.open.h >= 18, `${theme}: open chip rendered (${tbar.open.w}x${tbar.open.h})`);
+  assert.ok(tbar.ans.w >= 18 && tbar.ans.h >= 18, `${theme}: ans chip rendered (${tbar.ans.w}x${tbar.ans.h})`);
+  assert.ok(tbar.held.w >= 18 && tbar.held.h >= 18, `${theme}: held chip rendered (${tbar.held.w}x${tbar.held.h})`);
   assert.notEqual(tbar.open.bg, tbar.ans.bg, `${theme}: open and answered chips have distinct backgrounds`);
   assert.notEqual(tbar.open.bg, tbar.held.bg, `${theme}: open and held chips have distinct backgrounds`);
   assert.notEqual(tbar.ans.bg, tbar.held.bg, `${theme}: answered and held chips have distinct backgrounds`);
@@ -146,17 +149,44 @@ async function runTheme(browser, theme) {
     await tab.screenshot({ path: path.join(shots, `board-tbar-split-${theme}.png`) });
   }
 
-  // 4) Bulk quick-pick on open-ask chip stages item-3 (open policy) and skips item-1 (held policy).
-  // Remaining open ask is item-4 (check), so open=1, ans=2, held=1.
-  await frame.locator(`${designTbarSel} [data-tbar-ask="open"]`).click();
-  await frame.waitForFunction(sel => {
-    const o = document.querySelector(`${sel} [data-tbar-ask="open"] .n`);
-    const a = document.querySelector(`${sel} [data-tbar-ask="ans"] .n`);
-    const h = document.querySelector(`${sel} [data-tbar-ask="held"] .n`);
-    return o?.textContent.trim() === '1' && a?.textContent.trim() === '2' && h?.textContent.trim() === '1';
-  }, designTbarSel);
-  const item1StillHeld = await frame.evaluate(() => document.getElementById('item-1').classList.contains('wb-held'));
-  assert.equal(item1StillHeld, true, `${theme}: bulk quick-pick skips held policy card`);
+  // Each status navigates to its first matching question without staging answers.
+  await frame.evaluate(() => {
+    const h = window.wbHistory, navigate = h.navigate;
+    window.__statusVisits = [];
+    h.navigate = function(target, opts) {
+      window.__statusVisits.push(target.id);
+      return navigate.call(this, target, opts);
+    };
+  });
+  const answerState = () => frame.evaluate(() => Array.from(document.querySelectorAll('#bcol .topic[data-topic="design"] input, #bcol .topic[data-topic="design"] textarea, #bcol .topic[data-topic="design"] .opt')).map(el => [el.checked, el.value, el.getAttribute('aria-pressed')]));
+  const before = await answerState();
+  for (const [kind, target, glyph] of [['open','item-3','?'], ['ans','item-2','✓'], ['held','item-1','..'], ['ack','item-5','!']]) {
+    const badge = frame.locator(designTbarSel + ' [data-tbar-ask="' + kind + '"]');
+    const metadata = await badge.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return {tag:el.tagName, glyph:el.textContent.trim(), label:el.dataset.statusLabel, count:el.dataset.statusCount,
+        title:el.title, aria:el.getAttribute('aria-label'), countChild:!!el.querySelector('.n'),
+        width:r.width, height:r.height, radius:getComputedStyle(el).borderRadius};
+    });
+    assert.equal(metadata.tag, 'BUTTON');
+    assert.equal(metadata.glyph, glyph);
+    assert.equal(metadata.title, metadata.label + ' · ' + metadata.count);
+    assert.equal(metadata.aria, metadata.title);
+    assert.equal(metadata.countChild, false);
+    assert.ok(metadata.width >= 18 && metadata.width <= 20);
+    assert.ok(Math.abs(metadata.width - metadata.height) <= 1);
+    assert.ok(parseFloat(metadata.radius) >= metadata.height / 2);
+    await frame.locator('#bcol .topic[data-topic="design"] .t-fold').click();
+    await frame.waitForFunction(() => document.querySelector('#bcol .topic[data-topic="design"]').dataset.size === 'fold');
+    await badge.click();
+    await frame.waitForFunction(() => document.querySelector('#bcol .topic[data-topic="design"]').dataset.size !== 'fold');
+    assert.equal(await frame.evaluate(() => window.__statusVisits.at(-1)), target);
+    assert.equal(await frame.evaluate(() => document.activeElement.id), target);
+    assert.deepEqual(await answerState(), before);
+  }
+  // Stage the policy explicitly for the following Overview count-sync assertions.
+  await frame.locator('#item-3 .opt[data-opt="b"]').click();
+  await frame.waitForFunction(sel => document.querySelector(sel + ' [data-tbar-ask="ans"]')?.dataset.statusCount === '2', designTbarSel);
 
   // 5) Open Overview -> verify Overview tile / Quick Look placeholder mirrors open=1, ans=2, held=1, ack=1,
   // and updates live when unholding inside the Quick Look preview!
@@ -172,7 +202,7 @@ async function runTheme(browser, theme) {
     assert.equal(ovTile.open.n, '1', `${theme}: Overview tile open=1`);
     assert.equal(ovTile.ans.n, '2', `${theme}: Overview tile ans=2`);
     assert.equal(ovTile.held.n, '1', `${theme}: Overview tile held=1`);
-    assert.equal(ovTile.ok.bulk, 'ack', `${theme}: Overview tile preserves ack chip`);
+    assert.equal(ovTile.ok.glyph, '!', `${theme}: Overview tile preserves ack chip`);
     await frame.locator('#bcol .topic[data-topic="design"]').hover();
   }
   await frame.waitForSelector(phTbarSel, { state: 'visible' });
@@ -187,7 +217,7 @@ async function runTheme(browser, theme) {
   assert.equal(phTbar.ans.n, '2', `${theme}: Overview placeholder ans=2`);
   assert.equal(phTbar.held.hidden, false, `${theme}: Overview placeholder held visible`);
   assert.equal(phTbar.held.n, '1', `${theme}: Overview placeholder held=1`);
-  assert.equal(phTbar.ok.bulk, 'ack', `${theme}: Overview placeholder preserves ack chip`);
+  assert.equal(phTbar.ok.glyph, '!', `${theme}: Overview placeholder preserves ack chip`);
 
   if (shots) {
     await tab.screenshot({ path: path.join(shots, `overview-placeholder-${theme}.png`) });
@@ -196,9 +226,9 @@ async function runTheme(browser, theme) {
   // Unhold item-1 inside Quick Look preview -> both preview and Overview placeholder update live!
   await frame.locator('#bgal .overview-preview #item-1 .wb-hold-toggle').click();
   await frame.waitForFunction(sel => {
-    const o = document.querySelector(`${sel} [data-tbar-ask="open"] .n`);
+    const o = document.querySelector(`${sel} [data-tbar-ask="open"]`);
     const h = document.querySelector(`${sel} [data-tbar-ask="held"]`);
-    return o?.textContent.trim() === '2' && h && h.hidden;
+    return o?.getAttribute('data-status-count') === '2' && h && h.hidden;
   }, phTbarSel);
   await settle(frame, 120);
 
@@ -217,7 +247,7 @@ async function runTheme(browser, theme) {
     const tbar = document.querySelector('#bcol .topic[data-topic="triage"] > .tophead > .tbar');
     const o = tbar?.querySelector('[data-tbar-ask="open"]');
     const h = tbar?.querySelector('[data-tbar-ask="held"]');
-    return o?.hidden && h && !h.hidden && h.querySelector('.n')?.textContent.trim() === '1';
+    return o?.hidden && h && !h.hidden && h.getAttribute('data-status-count') === '1';
   });
   await tab.waitForFunction(() => {
     const row = document.querySelector('.rs[data-rid="sesstwo"]');
@@ -250,7 +280,7 @@ async function runTheme(browser, theme) {
   assert.deepEqual(frameCalls, [], `${theme}: session frame made no ws.wb.holds.* localStorage calls`);
   assert.deepEqual(errors, [], `${theme}: expected zero page/console errors`);
 
-  console.log(`${theme}: board header 3-way split, bulk skip-held, Overview placeholder live sync, rail .qdot across session switches, and zero localStorage hold access passed.`);
+  console.log(`${theme}: board header 3-way split, status navigation without mutations, Overview placeholder live sync, rail .qdot across session switches, and zero localStorage hold access passed.`);
   await context.close();
 }
 

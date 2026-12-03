@@ -84,8 +84,8 @@
         n.hidden = !n.hidden; if (!n.hidden) { grow(n); n.focus(); }
       });
     });
-    q("button[data-bulk]", root).forEach(function (chip) {
-      if (once(chip)) chip.addEventListener("click", function () { bulkAnswer(chip); });
+    q("button[data-tbar-ask]", root).forEach(function (chip) {
+      if (once(chip)) chip.addEventListener("click", function () { jumpToAsks(chip); });
     });
     q("textarea.note, label.ack > input", root).forEach(function (el) {
       if (!once(el)) return;
@@ -95,27 +95,30 @@
     });
     inPageLinks(root);
   }
-  // A topic bar's count chip, where it is a button (the dashboard board),
-  // answers every open item of its topic that it counts, as if each control
-  // were pressed: the ack chip checks each acknowledgement, the policy chip
-  // picks each card's recommended option. It only stages, like any pick; a
-  // card already picked keeps its pick, and a card with no recommendation
-  // is left for a real choice.
-  function bulkAnswer(chip) {
+  // Status badges are navigation only; draft controls stay untouched.
+  function jumpToAsks(chip) {
     var topic = chip.closest(".topic");
     if (!topic) return;
-    if (chip.getAttribute("data-bulk") === "ack") {
-      q(".arow[data-id] label.ack > input", topic).forEach(function (c) { c.checked = true; });
-    } else {
-      q(".card.policy[data-id]", topic).forEach(function (card) {
-        if (card.classList.contains("wb-held")) return;
-        var opts = q(".opt[data-opt]", card);
-        if (opts.some(function (b) { return b.getAttribute("aria-pressed") === "true"; })) return;
-        var rec = opts.filter(function (b) { return b.classList.contains("rec"); })[0];
-        if (rec) rec.setAttribute("aria-pressed", "true");
-      });
-    }
-    build();
+    if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
+    var asks = topic.querySelector("div.tbody.wb-asks");
+    if (!asks) return;
+    var state = chip.getAttribute("data-tbar-ask");
+    var target = q(".card.policy[data-id], .ckrow[data-id]:not([data-assumed]), .arow[data-id]", asks).find(function (el) {
+      var ack = el.classList.contains("arow");
+      var box = el.querySelector("label.ack > input, label.ck > input");
+      var note = el.querySelector("textarea.note");
+      var answered = !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) ||
+        el.hasAttribute("data-no") || (note && note.value.trim()) ||
+        el.classList.contains("sent-sent") || el.classList.contains("sent-held"));
+      var held = window.wbPill && window.wbPill.isHeld ? window.wbPill.isHeld(el) : el.classList.contains("wb-held");
+      if (state === "ack") return ack && !answered;
+      if (ack) return false;
+      return state === "ans" ? answered : state === "held" ? held && !answered : !answered && !held;
+    }) || asks;
+    for (var p = target; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
+    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "smooth" });
+    target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
   }
   // setNo presses or releases a check row's x; the row carries data-no while
   // it stages "no".

@@ -121,7 +121,7 @@
   // markers; the re-run of this script then redraws the chips.
   function holdAttrSkip(el, name) {
     if (name === "data-th") return el.matches("section.topic");
-    if (name === "hidden") return el.hasAttribute("data-tbar-ask");
+    if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
   }
   function holdClass(el) {
@@ -251,28 +251,27 @@
     var changed = false;
     var hide = count <= 0;
     if (chip.hidden !== hide) { chip.hidden = hide; changed = true; }
-    var num = chip.querySelector ? chip.querySelector(".n") : null;
-    var text = String(count);
-    if (num) {
-      if (num.textContent !== text) { num.textContent = text; changed = true; }
-    } else if (chip.textContent !== text) {
-      chip.textContent = text;
-      changed = true;
-    }
+    if (chip.getAttribute("data-status-count") !== String(count)) { chip.setAttribute("data-status-count", String(count)); changed = true; }
+    var label = chip.getAttribute("data-status-label") + " · " + count;
+    ["title", "aria-label"].forEach(function (attr) {
+      if (chip.getAttribute(attr) !== label) { chip.setAttribute(attr, label); changed = true; }
+    });
     return changed;
   }
   // Sync each topic's .tophead .tbar policy+check open/answered/held chips
-  // (excluding acks, which keep .chip.ok) and mirror updates to any active
+  // and acknowledgement chips, mirroring updates to any active
   // Overview placeholder. Performs zero layout reads.
   function syncTopicBars() {
     var byTopic = new Map();
     items.forEach(function (el) {
-      if (!isTopicAsk(el)) return;
+      var ack = el.classList.contains("arow");
+      if (!ack && !isTopicAsk(el)) return;
       var topic = el.closest ? el.closest("section.topic") : null;
       if (!topic) return;
       var c = byTopic.get(topic);
-      if (!c) { c = { open: 0, ans: 0, held: 0 }; byTopic.set(topic, c); }
-      if (answered(el)) c.ans++;
+      if (!c) { c = { open: 0, ans: 0, held: 0, ack: 0 }; byTopic.set(topic, c); }
+      if (ack) { if (!answered(el)) c.ack++; }
+      else if (answered(el)) c.ans++;
       else if (held(el)) c.held++;
       else c.open++;
     });
@@ -283,8 +282,9 @@
       var polChanged = patchAskChip(bar, ".chip.policy", c.open);
       var ansChanged = patchAskChip(bar, ".chip.wb-chip-ans", c.ans);
       var heldChanged = patchAskChip(bar, ".chip.wb-chip-held", c.held);
+      var ackChanged = patchAskChip(bar, ".chip.ok", c.ack);
       if (polChanged) openChanged = true;
-      if ((polChanged || ansChanged || heldChanged) && window.WsOverview && window.WsOverview.syncPlaceholder) {
+      if ((polChanged || ansChanged || heldChanged || ackChanged) && window.WsOverview && window.WsOverview.syncPlaceholder) {
         window.WsOverview.syncPlaceholder(topic);
       }
     });
