@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1428,4 +1429,211 @@ func TestExtensionLocalDevOnDemandLaunchRevalidates(t *testing.T) {
 	localDevHTTP(t, base, cookie, "/"+id+"/restart", map[string]any{}, http.StatusBadRequest)
 	localDevAssertEditError(t, d, id)
 	localDevHTTP(t, base, cookie, "/local/unregister", map[string]any{"id": id}, http.StatusOK)
+}
+
+func TestExtensionLocalDevUnregisterReplacementSerialization(t *testing.T) {
+	runCase := func(t *testing.T, id string, replacementOp string, setupReplacement func(t *testing.T, d *Daemon, base, cookie string, postJSON func(string, any) (int, []byte, error)) func() error) {
+		t.Helper()
+		d, base, cookie := startExtensionTestDaemon(t, false, "")
+		dir, raw := localRegistryFixture(t, id)
+		raw = bytes.Replace(raw, []byte(`"version":"1.0.0"`), []byte(`"version":"1.0.0","config_schema":{"fields":[{"key":"workspace","type":"string","label":"Workspace"},{"key":"api_key","type":"secret","label":"API Key"}]}`), 1)
+		localRegistryWrite(t, filepath.Join(dir, extensionManifestName), raw)
+		localDevRegisterHTTP(t, base, cookie, dir)
+		localDevHTTP(t, base, cookie, "/"+id+"/config", map[string]any{
+			"config":  map[string]any{"workspace": "before-unregister"},
+			"secrets": map[string]string{"api_key": "old-secret-val"},
+		}, http.StatusOK)
+
+		postJSON := func(route string, payload any) (int, []byte, error) {
+			b, err := json.Marshal(payload)
+			if err != nil {
+				return 0, nil, err
+			}
+			req, err := http.NewRequest(http.MethodPost, base+extensionsRoutePrefix+route, bytes.NewReader(b))
+			if err != nil {
+				return 0, nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", base)
+			req.AddCookie(&http.Cookie{Name: "ws_dashboard_localhost", Value: cookie})
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return 0, nil, err
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			return resp.StatusCode, body, err
+		}
+
+		runReplacement := setupReplacement(t, d, base, cookie, postJSON)
+
+		afterMetaRemoved := make(chan struct{})
+		releaseUnregister := make(chan struct{})
+		replacementWaiting := make(chan struct{})
+		var waitingOnce bool
+		var waitingMu sync.Mutex
+
+		d.extTestAfterLocalUnregister = func(unregID string) {
+			if unregID == id {
+				close(afterMetaRemoved)
+				<-releaseUnregister
+			}
+		}
+		d.extTestBeforeLifecycleLock = func(op string) {
+			if op == replacementOp {
+				waitingMu.Lock()
+				if !waitingOnce {
+					waitingOnce = true
+					close(replacementWaiting)
+				}
+				waitingMu.Unlock()
+			}
+		}
+
+		unregErr := make(chan error, 1)
+		go func() {
+			code, body, err := postJSON("/local/unregister", map[string]any{"id": id})
+			if err != nil {
+				unregErr <- err
+				return
+			}
+			if code != http.StatusOK {
+				unregErr <- fmt.Errorf("unregister status=%d body=%s", code, body)
+				return
+			}
+			unregErr <- nil
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		select {
+		case <-afterMetaRemoved:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for unregister to remove local registry entry")
+		}
+
+		replaceErr := make(chan error, 1)
+		go func() {
+			replaceErr <- runReplacement()
+		}()
+
+		select {
+		case <-replacementWaiting:
+		case <-ctx.Done():
+			close(releaseUnregister)
+			t.Fatalf("timed out waiting for replacement %s to reach lifecycle lock", replacementOp)
+		}
+
+		// Replacement must not complete while unregister is still mid-teardown.
+		select {
+		case err := <-replaceErr:
+			close(releaseUnregister)
+			t.Fatalf("replacement %s completed before unregister teardown finished (err=%v)", replacementOp, err)
+		default:
+		}
+
+		close(releaseUnregister)
+
+		select {
+		case err := <-unregErr:
+			if err != nil {
+				t.Fatalf("unregister failed: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for unregister completion")
+		}
+		select {
+		case err := <-replaceErr:
+			if err != nil {
+				t.Fatalf("replacement %s failed: %v", replacementOp, err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for replacement %s completion", replacementOp)
+		}
+
+		d.extTestAfterLocalUnregister = nil
+		d.extTestBeforeLifecycleLock = nil
+
+		// Replacement must retain supervisor registration, state, and credentials.
+		if _, exists := d.extSupervisor.Snapshot(id); !exists {
+			t.Fatalf("replacement %s lost supervisor registration after unregister completed", replacementOp)
+		}
+		localDevHTTP(t, base, cookie, "/"+id+"/config", map[string]any{
+			"config":  map[string]any{"workspace": "after-replacement"},
+			"secrets": map[string]string{"api_key": "new-secret-val"},
+		}, http.StatusOK)
+		st, found, err := d.extState.Get(id)
+		if err != nil || !found || st.Config["workspace"] != "after-replacement" {
+			t.Fatalf("replacement state lost: found=%v err=%v st=%+v", found, err, st)
+		}
+		secrets, err := d.extensionCredStore().ExtensionPluginConfigSecrets(id)
+		if err != nil || secrets["api_key"].Reveal() != "new-secret-val" {
+			t.Fatalf("replacement credentials lost: err=%v secrets=%v", err, secrets)
+		}
+	}
+
+	t.Run("local_register_replacement", func(t *testing.T) {
+		const id = "race-local-ext"
+		runCase(t, id, "local_register", func(t *testing.T, _ *Daemon, base, cookie string, postJSON func(string, any) (int, []byte, error)) func() error {
+			newDir, raw := localRegistryFixture(t, id)
+			raw = bytes.Replace(raw, []byte(`"version":"1.0.0"`), []byte(`"version":"2.0.0","config_schema":{"fields":[{"key":"workspace","type":"string","label":"Workspace"},{"key":"api_key","type":"secret","label":"API Key"}]}`), 1)
+			localRegistryWrite(t, filepath.Join(newDir, extensionManifestName), raw)
+			inspected := localDevInspectHTTP(t, base, cookie, newDir)
+			return func() error {
+				code, body, err := postJSON("/local/register", map[string]any{
+					"path":                     inspected.Path,
+					"trust_consent":            true,
+					"expected_manifest_sha256": inspected.ManifestSHA256,
+				})
+				if err != nil {
+					return err
+				}
+				if code != http.StatusOK {
+					return fmt.Errorf("local/register status=%d body=%s", code, body)
+				}
+				return nil
+			}
+		})
+	})
+
+	t.Run("marketplace_install_replacement", func(t *testing.T) {
+		const id = "hook-ext"
+		runCase(t, id, "source_install", func(t *testing.T, d *Daemon, base, cookie string, postJSON func(string, any) (int, []byte, error)) func() error {
+			zipBytes := makePhase3MarketplaceZip(t)
+			tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/zip")
+				_, _ = w.Write(zipBytes)
+			}))
+			t.Cleanup(tlsSrv.Close)
+			d.extFetch.http = &companionFetcher{
+				refuse: func(netip.Addr) bool { return false },
+				tls:    tlsSrv.Client().Transport.(*http.Transport).TLSClientConfig,
+			}
+			sourceURL := tlsSrv.URL + "/market.zip"
+			writeGlobalExtensionSources(t, d.companionOptions(), sourceURL)
+			return func() error {
+				code, body, err := postJSON("/sources/install", map[string]any{
+					"source":        sourceURL,
+					"ids":           []string{id},
+					"trust_consent": true,
+				})
+				if err != nil {
+					return err
+				}
+				if code != http.StatusOK {
+					return fmt.Errorf("sources/install status=%d body=%s", code, body)
+				}
+				var res ExtensionInstallResult
+				if err := json.Unmarshal(body, &res); err != nil {
+					return err
+				}
+				for _, item := range res.Listing.Extensions {
+					if item.ID == id && item.Installed {
+						return nil
+					}
+				}
+				return fmt.Errorf("marketplace replacement not installed: %s", body)
+			}
+		})
+	})
 }

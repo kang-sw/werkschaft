@@ -317,8 +317,11 @@ type Daemon struct {
 	companionSources companionSourceCache
 
 	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
-	extensions     ExtensionStore
-	extFetch       extensionFetcher
+	extensions                  ExtensionStore
+	extLifecycleMu              sync.Mutex
+	extTestBeforeLifecycleLock  func(op string)
+	extTestAfterLocalUnregister func(id string)
+	extFetch                    extensionFetcher
 	extSources     extensionSourceCache
 	extPanels      extensionPanelStore
 	extCache       *wsext.CacheStore

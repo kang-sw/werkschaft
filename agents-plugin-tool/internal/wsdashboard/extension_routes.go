@@ -254,6 +254,14 @@ func (d *Daemon) handleExtensionLocalInspect(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (d *Daemon) lockExtLifecycle(op string) func() {
+	if fn := d.extTestBeforeLifecycleLock; fn != nil {
+		fn(op)
+	}
+	d.extLifecycleMu.Lock()
+	return d.extLifecycleMu.Unlock
+}
+
 func (d *Daemon) handleExtensionLocalRegister(w http.ResponseWriter, r *http.Request) {
 	if !companionTrustedPost(w, r) {
 		return
@@ -268,6 +276,8 @@ func (d *Daemon) handleExtensionLocalRegister(w http.ResponseWriter, r *http.Req
 		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
 		return
 	}
+	unlock := d.lockExtLifecycle("local_register")
+	defer unlock()
 	ext, alreadyRegistered, err := d.extensions.RegisterLocal(d.companionOptions(), req.Path, req.TrustConsent, req.ExpectedManifestSHA256)
 	if err != nil {
 		companionOperationError(w, err)
@@ -301,11 +311,16 @@ func (d *Daemon) handleExtensionLocalUnregister(w http.ResponseWriter, r *http.R
 		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
 		return
 	}
+	unlock := d.lockExtLifecycle("local_unregister")
+	defer unlock()
 	opts := d.companionOptions()
 	shadowed, err := d.extensions.UnregisterLocal(opts, req.ID)
 	if err != nil {
 		companionOperationError(w, err)
 		return
+	}
+	if fn := d.extTestAfterLocalUnregister; fn != nil {
+		fn(req.ID)
 	}
 	if shadowed {
 		writeJSON(w, http.StatusOK, map[string]any{"unregistered": true, "id": req.ID})
@@ -443,6 +458,8 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 		writeJSON(w, status, ExtensionInstallResult{Listing: *failure})
 		return
 	}
+	unlock := d.lockExtLifecycle("source_install")
+	defer unlock()
 	result, err := d.extensions.Install(d.companionOptions(), plan, ExtensionInstallOptions{
 		IDs:          ids,
 		DryRun:       false,
@@ -703,6 +720,8 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	unlock := d.lockExtLifecycle("uninstall")
+	defer unlock()
 	// Stop any running adapter process first so locked files on Windows can be
 	// removed cleanly, without destroying persisted credentials/cache until the
 	// directory removal itself succeeds.
