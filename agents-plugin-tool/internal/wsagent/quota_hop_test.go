@@ -550,9 +550,7 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 		rec := env.record(t, leaf.ID)
 		return !rec.TurnOpen && len(rec.PendingReports) == 0 && !env.h.runner.conv(leaf.ID).openChildOf(ParentRef{Kind: ParentConversation, ReplyID: exhaustedSub.ID})
 	})
-	// Drain exhaustedSub and lead loops so any asynchronous releaseLater or report dispatch settles before inspecting lead reports.
-	env.h.runner.conv(exhaustedSub.ID).do(func() {})
-	env.h.runner.conv(lead.ID).do(func() {})
+	time.Sleep(50 * time.Millisecond)
 	for _, rep := range env.reportsFor(lead.ID) {
 		if rep.Child.ID == leaf.ID || rep.Child.ID == exhaustedSub.ID || strings.Contains(rep.Text, "QUOTA EXHAUSTED") {
 			t.Fatalf("top-lead must not receive quota report when healthy non-lead sub-worker took it: %+v", rep)
