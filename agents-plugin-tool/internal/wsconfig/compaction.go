@@ -9,6 +9,10 @@ import (
 )
 
 const (
+	ItemCompactionIdleNudgeTokens          = "compaction.idle_nudge_tokens"
+	DefaultCompactionIdleNudgeTokens       = 100000
+	ItemCompactionIdleNudgeSeconds         = "compaction.idle_nudge_seconds"
+	DefaultCompactionIdleNudgeSeconds      = 1500
 	ItemCompactionNativeFallbackPercent    = "compaction.native_fallback_percent"
 	DefaultCompactionNativeFallbackPercent = 120
 	// ItemCompactionLeadMode selects whether hosted leads use native or ws-managed compaction.
@@ -26,6 +30,8 @@ const (
 
 // CompactionDefaults are shared by every hosted harness and both readers.
 var CompactionDefaults = map[string]string{
+	ItemCompactionIdleNudgeTokens:       "100000",
+	ItemCompactionIdleNudgeSeconds:      "1500",
 	ItemCompactionNativeFallbackPercent: strconv.Itoa(DefaultCompactionNativeFallbackPercent),
 	ItemCompactionSummaryMode:           CompactionSummarySelf,
 	ItemCompactionLeadMode:              CompactionModeWS,
@@ -146,4 +152,22 @@ func (r *Resolver) Compaction(sessionKey, key, harness, legacy string) (Resolved
 		}
 	}
 	return ResolvedValue{Value: def, Scope: ScopeBuiltin}, key, nil
+}
+
+// ParseIdleNudgeTokens parses the context threshold; zero disables idle nudges.
+func ParseIdleNudgeTokens(value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("idle nudge tokens must be a base-10 integer >= 0; got %q", value)
+	}
+	return n, nil
+}
+
+// ParseIdleNudgeSeconds parses the positive idle duration in seconds.
+func ParseIdleNudgeSeconds(value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("idle nudge seconds must be a base-10 integer >= 1; got %q", value)
+	}
+	return n, nil
 }

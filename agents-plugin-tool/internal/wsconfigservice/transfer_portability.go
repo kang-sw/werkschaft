@@ -52,6 +52,8 @@ var transferPortableKeys = map[string]string{
 	"compaction.lead_hard":                       "compaction",
 	"compaction.worker_advisory":                 "compaction",
 	"compaction.native_fallback_percent":         "compaction",
+	"compaction.idle_nudge_tokens":               "compaction",
+	"compaction.idle_nudge_seconds":              "compaction",
 	"compaction.worker_hard":                     "compaction",
 	"worktree.nudge_stale_days":                  "compaction",
 	"worktree.nudge_preserved_gb":                "compaction",
@@ -173,7 +175,7 @@ func transferExcludedKey(key string) bool {
 		}
 	}
 	// The existing context-token budget is a count, not an authentication token.
-	if key != "claude.display_summary_context_tokens" && strings.Contains(normalized, "token") {
+	if key != "claude.display_summary_context_tokens" && key != "compaction.idle_nudge_tokens" && strings.Contains(normalized, "token") {
 		return true
 	}
 	for _, part := range strings.FieldsFunc(strings.ToLower(key), func(r rune) bool { return r == '.' || r == '_' || r == '-' }) {
