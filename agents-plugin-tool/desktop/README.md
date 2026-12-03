@@ -209,3 +209,12 @@ Use `--fault missing-sha`, `--fault bad-signature`, `--fault bad-bytes`,
 or `--fault interrupted` for refusal and retry tests. For stable to canary
 and lower-stable return in one run, use a canary from an evaluation branch
 with the next patch core in the same minor.
+
+Electron dashboard DevTools are enabled in packaged production and evaluation
+builds alike. F12 and Ctrl+Shift+I (Cmd+Option+I on macOS) use the application
+menu accelerator, including with the Windows hidden titlebar. There is no
+second DevTools `before-input-event` handler. The focused secondary window is
+inspected when present; main-window child-view or iframe focus targets the main
+dashboard. The internal title strip and untrusted browser-card views retain
+`devTools: false`; they are utility surfaces rather than dashboard inspectors.
+Evaluation metadata still controls updater and release behavior.

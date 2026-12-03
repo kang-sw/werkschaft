@@ -74,7 +74,7 @@ let speech = null;
 let caps = null;
 let showDaemonNotice = null;
 let localPages = null;
-// Developer tools: development runs and evaluation builds only (set in start()).
+// Dashboard developer tools are enabled for every build (set in start()).
 let devTools = false;
 
 if (!app.requestSingleInstanceLock()) {
@@ -440,6 +440,8 @@ function menuAction(id, focused) {
     case MENU.RETRY: connect('connect', { reload: true }); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
+    // The application menu is the sole DevTools accelerator handler, including
+    // Windows hidden titlebars. Child-view focus still targets the dashboard.
     case MENU.DEVTOOLS:
     case MENU.DEVTOOLS_F12: {
       if (!devTools) break; // the items are not even built then
@@ -541,7 +543,7 @@ function installPermissions(ses) {
 async function start() {
   const ses = session.defaultSession;
   const updaterSettings = packageUpdater();
-  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: updaterSettings.evaluation });
+  devTools = policy.devToolsAllowed();
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
   speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });

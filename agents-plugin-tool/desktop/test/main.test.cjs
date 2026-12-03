@@ -24,13 +24,13 @@ test('web preferences isolate every shell page', () => {
   assert.equal(policy.webPreferences({ devTools: 'yes' }).devTools, false);
 });
 
-test('developer tools: development runs and evaluation builds only', () => {
+test('developer tools: all builds, independent of evaluation metadata', () => {
   assert.equal(policy.devToolsAllowed({ isPackaged: false, evaluation: false }), true, 'unpackaged development run');
   assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: true }), true, 'packaged evaluation build');
-  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: false }), false, 'packaged production build');
-  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: 'true' }), false);
-  assert.equal(policy.devToolsAllowed({}), false, 'unknown counts as production');
-  assert.equal(policy.devToolsAllowed(), false);
+  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: false }), true, 'packaged production build');
+  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: 'true' }), true);
+  assert.equal(policy.devToolsAllowed({}), true, 'metadata is irrelevant');
+  assert.equal(policy.devToolsAllowed(), true);
   for (const devTools of [true, false]) {
     for (const main of [true, false]) {
       assert.equal(policy.windowOptions({ main, platform: 'win32', devTools }).webPreferences.devTools, devTools);
@@ -39,9 +39,9 @@ test('developer tools: development runs and evaluation builds only', () => {
   assert.equal(policy.windowOptions({ main: true, platform: 'darwin' }).webPreferences.devTools, false);
 });
 
-test('main.cjs gates every devtools path on devToolsAllowed(app.isPackaged, evaluation)', () => {
+test('main.cjs passes the unconditional DevTools policy to windows and menus', () => {
   const source = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
-  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: updaterSettings\.evaluation \}\)/);
+  assert.match(source, /devTools = policy\.devToolsAllowed\(\)/);
   const windows = source.match(/policy\.windowOptions\(\{[^}]*\}\)/g);
   assert.equal(windows.length, 2);
   for (const call of windows) assert.match(call, /\bdevTools\b/);
@@ -275,7 +275,7 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
   const source = require('node:fs').readFileSync(file, 'utf8');
   for (const platform of ['linux', 'win32', 'darwin']) for (const trayPresent of [false, true]) {
     const windows = [], exits = [], logs = [];
-    let started, exitOptions, cardOptions;
+    let started, exitOptions, cardOptions, appMenu;
     const hooks = {};
     const app = new EventEmitter();
     Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
@@ -289,8 +289,9 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
         contents.setZoomFactor = value => { this.zoom = value; };
         contents.getZoomFactor = () => this.zoom || 1;
         contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
-        contents.setWindowOpenHandler = () => {};
+        contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
       }
+      loadURL(url) { return this.webContents.loadURL(url); }
       isFullScreen() { return false; }
       hide() { this.calls.push(['hide']); }
     }
@@ -315,7 +316,7 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
       setBounds(bounds) { this.bounds = bounds; }
     }
     const electron = { app, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
-      Menu: { buildFromTemplate: template => template, setApplicationMenu() {} },
+      Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
       nativeImage: { createEmpty: () => ({}) },
       session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
     const identity = requireFromMain('./identity.cjs');
@@ -356,6 +357,31 @@ hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection 
     assert.equal(cardOptions.dashboard, window.webContents);
     assert.equal(cardOptions.contentOffset, undefined, 'BrowserCards use the native content origin');
     assert.ok(window.options.webPreferences.preload.endsWith('preload.cjs'));
+    assert.equal(window.options.webPreferences.devTools, true, 'packaged non-evaluation main');
+    const { MENU } = require('../electron/tray-menu.cjs');
+    const devItems = appMenu.find(m => m.label === 'View').submenu.filter(i => [MENU.DEVTOOLS, MENU.DEVTOOLS_F12].includes(i.id));
+    assert.equal(devItems.length, 2);
+    assert.deepEqual(devItems.map(i => i.accelerator), [platform === 'darwin' ? 'Cmd+Alt+I' : 'Ctrl+Shift+I', 'F12']);
+    window.openHandler({ url: PIN + '/s/secondary' });
+    const secondary = windows[1];
+    assert.ok(secondary, 'dashboard popup creates secondary');
+    assert.equal(secondary.options.webPreferences.devTools, true);
+    for (const target of [window, secondary]) {
+      let opened = 0, toggled = 0;
+      target.webContents.openDevTools = () => { opened++; };
+      target.webContents.toggleDevTools = () => { toggled++; };
+      for (const item of devItems) {
+        const before = opened + toggled;
+        // Model Electron dispatch: input listeners, then the menu accelerator.
+        let prevented = false;
+        target.webContents.emit('before-input-event', { preventDefault() { prevented = true; } },
+          { type: 'keyDown', key: item.accelerator === 'F12' ? 'F12' : 'I', control: platform !== 'darwin', shift: platform !== 'darwin', meta: platform === 'darwin', alt: platform === 'darwin' });
+        assert.equal(prevented, false);
+        item.click({}, target);
+        assert.equal(opened + toggled, before + 1, 'one action per shortcut');
+      }
+      assert.equal(platform === 'darwin' ? toggled : opened, 2);
+    }
     assert.equal(window.loaded.length, 2, 'both local and dashboard pages load in the native window');
     assert.ok(window.loaded[0].endsWith('index.html'));
     assert.equal(window.loaded[1], PIN + '/');

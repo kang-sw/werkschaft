@@ -228,6 +228,10 @@ test('Alt, F10 and Alt+letter in either view ask the page to open a menu', () =>
   assert.equal(press(a.strip, { type: 'keyDown', key: 'F10' }), true);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'h', alt: true, code: 'KeyH' }), false);
   assert.equal(press(a.strip, { type: 'keyDown', key: 'x' }), false);
+  for (const contents of [a.strip, a.window.webContents]) {
+    assert.equal(press(contents, { type: 'keyDown', key: 'F12' }), false);
+    assert.equal(press(contents, { type: 'keyDown', key: 'I', control: true, shift: true }), false);
+  }
   assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.OPEN), ['File', 'File']);
   assert.equal(a.chrome.openMenu('Tools'), false);
 });

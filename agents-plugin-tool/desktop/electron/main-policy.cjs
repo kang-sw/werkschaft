@@ -14,12 +14,10 @@ const BASE_FEATURES = Object.freeze([
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
 ]);
 
-// Developer tools only in development runs (`app.isPackaged === false`) and
-// evaluation builds (`werkschaft.evaluation: true` in the packaged
-// package.json); a packaged production build gets none: no webPreferences
-// devTools, no View menu items, no F12. Anything unclear is production.
-function devToolsAllowed({ isPackaged, evaluation } = {}) {
-  return isPackaged === false || evaluation === true;
+// Dashboard inspection is available in every build, including packaged releases.
+// Evaluation metadata remains an updater/packaging concern.
+function devToolsAllowed() {
+  return true;
 }
 
 // Every shell window renders remote dashboard pages: isolated, sandboxed, no

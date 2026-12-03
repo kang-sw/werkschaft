@@ -132,6 +132,7 @@ function attachTitleStrip({
   const view = new WebContentsView({
     webPreferences: {
       preload, contextIsolation: true, sandbox: true, nodeIntegration: false,
+      // Internal title strip only: app-menu inspection targets the dashboard.
       devTools: false, spellcheck: false, webviewTag: false, navigateOnDragDrop: false,
     },
   });
