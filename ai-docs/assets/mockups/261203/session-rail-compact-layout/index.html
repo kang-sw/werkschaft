@@ -253,6 +253,147 @@
     color: var(--wb-primary);
   }
 
+  /* ===== 6-Style Subagent ×N Comparison Strip ===== */
+  .mk-sbn-strip {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mk-sbn-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .mk-sbn-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 750;
+    color: var(--wb-fg);
+  }
+
+  .mk-sbn-active-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+    color: var(--wb-primary);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .mk-sbn-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 980px) {
+    .mk-sbn-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 560px) {
+    .mk-sbn-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .mk-sbn-card {
+    border: 0;
+    border-radius: 9px;
+    background: var(--wb-well);
+    padding: 9px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    text-align: left;
+    cursor: pointer;
+    transition: background .12s ease, box-shadow .12s ease;
+  }
+
+  .mk-sbn-card:hover {
+    background: var(--wb-chip-hover);
+  }
+
+  .mk-sbn-card[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-well));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 58%, transparent);
+  }
+
+  .mk-sbn-card:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  .mk-sbn-card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .mk-sbn-code {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--wb-primary);
+    flex: none;
+  }
+
+  .mk-sbn-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+  }
+
+  .mk-sbn-preview {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--wb-card);
+    min-width: 0;
+    --rs-ground: var(--wb-card);
+  }
+
+  .mk-sbn-preview .hb {
+    flex: none;
+  }
+
+  .mk-sbn-preview .mk-pv-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--wb-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mk-sbn-desc {
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--wb-muted-fg);
+  }
+
   /* ===== Stage Layout ===== */
   .mk-stage {
     display: flex;
@@ -998,7 +1139,7 @@
   }
 
   /* ================================================================
-     AFTER RAIL (1-Line Compact Layout Redesign)
+     AFTER RAIL (1-Line Compact Layout Redesign — v2)
      ================================================================ */
   .rail-after .s1 {
     position: relative;
@@ -1008,10 +1149,11 @@
     min-height: 28px;
     min-width: 0;
     max-width: 100%;
-    padding: 2px 5px 2px 0;
+    padding: 0 5px 0 0;
   }
 
-  /* 1st priority group inside .rl: Ag badge (flex:none) + Name (flex:0 1 auto) + remote glyph + ×N (flex:none) */
+  /* 1st priority group inside .rl: Ag badge (flex:none) + Name (flex:0 1 auto) + ×N (flex:none)
+     Matches cb43ac046: padding-left 5px + margin-left -5px keeps .qdot/.hstar/.remote-dot 100% unclipped! */
   .rail-after .rl {
     display: flex;
     align-items: center;
@@ -1019,18 +1161,18 @@
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
-    padding: 2px 0;
+    padding: 5px 0 5px 5px;
+    margin-left: -5px;
     color: inherit;
     text-decoration: none;
     border-radius: 6px;
   }
 
-  /* Remote Option 1: green dot on Ag badge bottom-right (no sbn on top-right!) */
-  .rail-after[data-remote-style="dot"] .rs[data-remote-binding="remote_bound"] .hiw::after {
-    content: "";
+  /* Locked-in (1944)=a: compact green dot at bottom-right of Ag badge for remote_bound only */
+  .rail-after .remote-dot {
     position: absolute;
-    right: -2px;
-    bottom: -2px;
+    right: -2.5px;
+    bottom: -2.5px;
     z-index: 3;
     width: 7px;
     height: 7px;
@@ -1039,58 +1181,103 @@
     box-shadow: 0 0 0 1.5px var(--rs-ground);
   }
 
-  /* Remote Option 2: compact green link glyph next to session name */
-  .rail-after .rremote-glyph {
-    display: none;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    color: var(--rc-remote-green);
-  }
-  .rail-after .rremote-glyph .i {
-    width: 11px;
-    height: 11px;
-    stroke-width: 2.1;
-  }
-  .rail-after[data-remote-style="glyph"] .rs[data-remote-binding="remote_bound"] .rremote-glyph {
-    display: inline-flex;
-  }
-
   /* Subagent indicator moved right of session name: robot + ×N (flex: none) */
-  .rail-after .sbn-inline {
+  .sbn-inline {
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 2.5px;
+    font-family: var(--wb-mono);
     font-size: 10.5px;
-    font-weight: 700;
+    font-weight: 650;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .rail-after .sbn-inline .i {
+  .sbn-inline .i {
     width: 10.5px;
     height: 10.5px;
     stroke-width: 1.85;
+    flex: none;
   }
 
-  /* Option A: subtle tinted pill */
-  .rail-after[data-sbn-style="pill"] .sbn-inline {
+  /* S1 · 오목 웰 (Recessed Well) */
+  [data-sbn-style="s1"] .sbn-inline {
     height: 16px;
     padding: 0 5px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted));
-    color: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg));
+    border-radius: 4.5px;
+    background: #141518;
+    color: #b8becb;
+  }
+  [data-sbn-style="s1"] .sbn-inline .i {
+    color: #8d94a3;
   }
 
-  /* Option B: bare muted icon + ×N */
-  .rail-after[data-sbn-style="bare"] .sbn-inline {
-    padding: 0 1px;
-    background: transparent;
-    color: var(--wb-muted-fg);
+  /* S2 · 무채색 토널 칩 (Neutral Tonal) */
+  [data-sbn-style="s2"] .sbn-inline {
+    padding: 3px 5px;
+    border-radius: 4px;
+    background: #26282d;
+    color: #c9ced8;
   }
-  .rail-after[data-sbn-style="bare"] .sbn-inline .i {
-    color: color-mix(in srgb, var(--wb-primary) 78%, var(--wb-muted-fg));
+  [data-sbn-style="s2"] .sbn-inline .i {
+    color: #949ba8;
+  }
+
+  /* S3 · 쿨 시안 글리프 (Teal Glyph, No Box) */
+  [data-sbn-style="s3"] .sbn-inline {
+    margin-left: 1px;
+    padding: 0;
+    background: transparent;
+    color: #8b93a3;
+  }
+  [data-sbn-style="s3"] .sbn-inline .i {
+    width: 11px;
+    height: 11px;
+    color: #67b7c6;
+  }
+
+  /* S4 · 미세 점 구분 + 모노 (Dot Divider + Mono) */
+  [data-sbn-style="s4"] .sbn-inline {
+    padding: 0;
+    background: transparent;
+    color: #9aa2b2;
+    gap: 3px;
+  }
+  [data-sbn-style="s4"] .sbn-inline::before {
+    content: "·";
+    color: rgba(255, 255, 255, 0.22);
+    font-family: var(--wb-sans);
+    font-weight: 700;
+    margin-right: 1px;
+  }
+  [data-sbn-style="s4"] .sbn-inline .i {
+    color: #7e8696;
+  }
+
+  /* S5 · 8% 헤어라인 캡슐 (Whisper Hairline) */
+  [data-sbn-style="s5"] .sbn-inline {
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #bcc3d0;
+  }
+  [data-sbn-style="s5"] .sbn-inline .i {
+    color: #8d94a3;
+  }
+
+  /* S6 · 소프트 라벤더 글리프 (Soft Violet Glyph) */
+  [data-sbn-style="s6"] .sbn-inline {
+    margin-left: 1px;
+    padding: 0;
+    background: transparent;
+    color: #a9a6d6;
+  }
+  [data-sbn-style="s6"] .sbn-inline .i {
+    width: 11px;
+    height: 11px;
+    color: #9d99e8;
   }
 
   /* Lowest priority middle live activity: shrinks to 0 before .rid truncates */
@@ -1271,7 +1458,6 @@
   <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
   <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.4"/></symbol>
-  <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7.2 4.8l1.1-1.1a2.6 2.6 0 0 1 3.7 3.7l-1.1 1.1M8.8 11.2l-1.1 1.1a2.6 2.6 0 0 1-3.7-3.7l1.1-1.1"/></symbol>
   <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
   <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.3" r="2.6"/><path d="M3.2 13.6c.5-2.6 2.4-4.1 4.8-4.1s4.3 1.5 4.8 4.1"/></symbol>
   <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
@@ -1321,22 +1507,80 @@
       </div>
 
       <div class="mk-ctrl">
-        <span class="mk-ctrl-lbl">×N 스타일</span>
-        <div class="mk-seg" role="group" aria-label="서브에이전트 배지 스타일">
-          <button type="button" data-sbn="pill" aria-pressed="true">Option A: 틴트 필</button>
-          <button type="button" data-sbn="bare" aria-pressed="false">Option B: 뮤트 인라인</button>
-        </div>
-      </div>
-
-      <div class="mk-ctrl">
-        <span class="mk-ctrl-lbl">원격 표시</span>
-        <div class="mk-seg" role="group" aria-label="원격 바인딩 표시 스타일">
-          <button type="button" data-remote="dot" aria-pressed="true">Option 1: Ag 초록 점</button>
-          <button type="button" data-remote="glyph" aria-pressed="false">Option 2: 이름 옆 링크</button>
-        </div>
+        <span class="mk-ctrl-lbl">원격 표시 (확정)</span>
+        <span class="mk-subpill">Ag 우하단 초록 점 · 일반 .hosted 제거</span>
       </div>
     </div>
   </header>
+
+  <!-- 6-Style Subagent ×N Comparison Strip -->
+  <section class="mk-sbn-strip" aria-label="서브에이전트 ×N 배지 6종 비교">
+    <div class="mk-sbn-hd">
+      <span class="mk-sbn-title">서브에이전트 ×N 배지 6종 비교 (카드 클릭 시 아래 After 레일 실시간 전환)</span>
+      <span class="mk-sbn-active-pill" id="mk-sbn-active-label">적용 중: S1 · 오목 웰</span>
+    </div>
+    <div class="mk-sbn-grid" id="mk-sbn-grid">
+      <button type="button" class="mk-sbn-card" data-sbn="s1" aria-pressed="true">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S1</span><span class="mk-sbn-name">오목 웰</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s1">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">#141518 오목 깊이감 · 무테·무틴트</div>
+      </button>
+
+      <button type="button" class="mk-sbn-card" data-sbn="s2" aria-pressed="false">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S2</span><span class="mk-sbn-name">무채색 토널 칩</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s2">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">#26282d 무채 칩 · 4px 라운드</div>
+      </button>
+
+      <button type="button" class="mk-sbn-card" data-sbn="s3" aria-pressed="false">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S3</span><span class="mk-sbn-name">쿨 시안 글리프</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s3">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">박스 없음 · #67b7c6 시안 + 6px 간격</div>
+      </button>
+
+      <button type="button" class="mk-sbn-card" data-sbn="s4" aria-pressed="false">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S4</span><span class="mk-sbn-name">점 구분 + 모노</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s4">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">박스 없음 · 미세 · 구분 + 모노 숫자</div>
+      </button>
+
+      <button type="button" class="mk-sbn-card" data-sbn="s5" aria-pressed="false">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S5</span><span class="mk-sbn-name">8% 헤어라인 캡슐</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s5">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">투명 채움 · 10% 헤어라인 4px 칩</div>
+      </button>
+
+      <button type="button" class="mk-sbn-card" data-sbn="s6" aria-pressed="false">
+        <div class="mk-sbn-card-hd"><span class="mk-sbn-code">S6</span><span class="mk-sbn-name">라벤더 글리프</span></div>
+        <div class="mk-sbn-preview" data-sbn-style="s6">
+          <span class="hb" data-h="agy"></span>
+          <span class="mk-pv-name">메인</span>
+          <span class="sbn-inline"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>×3</span></span>
+        </div>
+        <div class="mk-sbn-desc">박스 없음 · #9d99e8 블루·화이트 분리</div>
+      </button>
+    </div>
+  </section>
 
   <!-- Rail Comparison Stage -->
   <main class="mk-stage">
@@ -1365,7 +1609,7 @@
         <span class="mk-col-title"><span class="mk-badge-tag after">After</span> 1줄 컴팩트 개선안</span>
         <span class="mk-col-note">0px 호버 예약 · 이름 우측 ×N</span>
       </div>
-      <aside class="rail rail-after" id="rail-after" data-sbn-style="pill" data-remote-style="dot">
+      <aside class="rail rail-after" id="rail-after" data-sbn-style="s1">
         <div class="rhd">
           <b class="rtitle">세션</b>
           <button type="button" class="radd" aria-label="워크스페이스 추가" title="워크스페이스 추가"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -1391,11 +1635,12 @@
     </section>
 
     <section class="mk-leg-sec">
-      <div class="mk-leg-hd">Resting ↔ Hover 엄격 분리</div>
+      <div class="mk-leg-hd">Resting ↔ Hover 엄격 분리 · 배지 · 구현 스코프</div>
       <ul class="mk-leg-list">
-        <li><span><strong>비호버 (Resting):</strong> 기본값인 <span class="mk-leg-code">.hosted</span> 아이콘과 <span class="mk-leg-code">66–88px</span> 우측 빈 여백을 제거해 타임스탬프가 우측 끝(<span class="mk-leg-code">5px</span>)에 밀착, 활동 공간 극대화</span></li>
-        <li><span><strong>Ag 배지 정리:</strong> <span class="mk-leg-code">×N</span>을 이름 바로 우측으로 이동해 <span class="mk-leg-code">.qdot</span>(좌상), <span class="mk-leg-code">.hstar</span>(좌하), <span class="mk-leg-code">.hbr</span> 스피너, 원격 점(우하) 간섭 제거</span></li>
+        <li><span><strong>비호버 (Resting):</strong> 기본 <span class="mk-leg-code">.hosted</span> 제거(<span class="mk-leg-code">remote_bound</span>만 <span class="mk-leg-code">Ag</span> 우하단 초록 점 표시) 및 우측 <span class="mk-leg-code">66–88px</span> 예약 제거로 타임스탬프 끝 밀착</span></li>
+        <li><span><strong>원형 배지 클리핑 방지 (<span class="mk-leg-code">cb43ac046</span>):</strong> <span class="mk-leg-code">.rl</span>에 <span class="mk-leg-code">padding: 5px 0 5px 5px; margin-left: -5px</span>를 유지해 <span class="mk-leg-code">.qdot</span>(좌상), <span class="mk-leg-code">.hstar</span>(좌하), 초록 원격 점(우하)이 잘리지 않음</span></li>
         <li><span><strong>호버 / 포커스:</strong> 타임스탬프·활동 텍스트를 숨기고 좌측 그립 + 우측 액션 5종(<span class="mk-leg-code">⚙ ⋯ ✎ ⧉ ⏹</span>)을 우측 끝 정렬로 노출 (극소폭 시 <span class="mk-leg-code">×N</span> 자동 생략)</span></li>
+        <li><span><strong>프로덕션 구현 범위 (스코프 고정):</strong> 실제 반영은 <strong>내부 행 <span class="mk-leg-code">.s1</span> 슬롯 배치 및 Resting/Hover 전환</strong>으로만 한정하며, 외곽 레일 컨테이너 패딩·클리핑이나 기존 1줄 컴팩트 프레임 구조는 변경하지 않음</span></li>
       </ul>
     </section>
   </footer>
@@ -1644,8 +1889,8 @@
     var qdotHtml = row.qdot ? '<span class="qdot" title="답변 대기 질문"></span>' : "";
     var starHtml = row.starred ? '<span class="hstar" title="고정됨">' + svgIcon("i-pin") + '</span>' : "";
 
-    var remoteGlyphHtml = row.remote
-      ? '<span class="rremote-glyph" title="원격 호스트 바인딩 (remote_bound)">' + svgIcon("i-link") + '</span>'
+    var remoteDotHtml = row.remote
+      ? '<span class="remote-dot" title="원격 호스트 바인딩 (remote_bound)"></span>'
       : "";
 
     var sbnInlineHtml = row.subagents > 0
@@ -1664,10 +1909,9 @@
             '<a class="rl" href="#' + row.id + '">' +
               '<span class="hiw">' +
                 '<span class="hb" data-h="agy">' + hbInner + '</span>' +
-                qdotHtml + starHtml +
+                qdotHtml + starHtml + remoteDotHtml +
               '</span>' +
               '<span class="rid lbl">' + esc(row.name) + '</span>' +
-              remoteGlyphHtml +
               sbnInlineHtml +
             '</a>' +
             '<span class="' + actCls + '" title="' + actText + '">' + actText + '</span>' +
@@ -1739,14 +1983,18 @@
       }
       if (btn.hasAttribute("data-sbn")) {
         var sbn = btn.getAttribute("data-sbn");
+        var SBN_LABELS = {
+          s1: "S1 · 오목 웰",
+          s2: "S2 · 무채색 토널 칩",
+          s3: "S3 · 쿨 시안 글리프",
+          s4: "S4 · 점 구분 + 모노",
+          s5: "S5 · 8% 헤어라인 캡슐",
+          s6: "S6 · 라벤더 글리프"
+        };
         setActivePressed("[data-sbn]", "data-sbn", sbn);
         document.getElementById("rail-after").setAttribute("data-sbn-style", sbn);
-        return;
-      }
-      if (btn.hasAttribute("data-remote")) {
-        var rem = btn.getAttribute("data-remote");
-        setActivePressed("[data-remote]", "data-remote", rem);
-        document.getElementById("rail-after").setAttribute("data-remote-style", rem);
+        document.getElementById("mk-sbn-active-label").textContent = "적용 중: " + (SBN_LABELS[sbn] || sbn);
+        showToast("×N 배지: " + (SBN_LABELS[sbn] || sbn));
         return;
       }
       if (btn.hasAttribute("data-w")) {
