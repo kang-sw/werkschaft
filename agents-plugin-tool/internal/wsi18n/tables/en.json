@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "Merge size soft limit (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Warn if a merge pushes a source file above this line count. Zero disables the limit.",
   "js.settings.key.git.merge_size_soft_lines.label": "Merge size soft limit",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "Seconds of true idle before a hosted lead parks automatically. Default: 900 (15 minutes). 0 disables parking. Active children and hosted jobs keep it awake. Explicit profile timeouts take precedence.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Lead idle parking timeout",
   "js.settings.key.hosted.plugin_package.description": "Select the plugin package used by daemon-hosted processes.",
   "js.settings.key.hosted.plugin_package.label": "Hosted plugin package",
   "js.settings.key.preference.*.description": "Named guidance included in the workflow's preference section.",

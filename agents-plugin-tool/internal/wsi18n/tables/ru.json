@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "Мягкое ограничение размера при слиянии (байты)",
   "js.settings.key.git.merge_size_soft_lines.description": "Предупреждает, если слияние увеличивает файл свыше этого числа строк. Ноль отключает ограничение.",
   "js.settings.key.git.merge_size_soft_lines.label": "Мягкое ограничение размера при слиянии",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "Секунды полного простоя до автоматической приостановки размещённого ведущего агента. По умолчанию: 900 (15 минут). 0 отключает приостановку. Активные дочерние агенты и размещённые задания не дают ему уснуть. Явные тайм-ауты профиля имеют приоритет.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Тайм-аут простоя ведущего агента",
   "js.settings.key.hosted.plugin_package.description": "Выбор пакета для процессов, запускаемых службой.",
   "js.settings.key.hosted.plugin_package.label": "Пакет плагина для размещённых процессов",
   "js.settings.key.preference.*.description": "Именованная инструкция для раздела предпочтений.",

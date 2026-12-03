@@ -20,6 +20,7 @@ var transferPortableKeys = map[string]string{
 	"workflow.whiteboard_log_emoji":              "workflow",
 	"workflow.tracker_enabled":                   "workflow",
 	"hosted.plugin_package":                      "workflow",
+	"hosted.lead_idle_timeout_seconds":           "workflow",
 	"bootstrap_alarm":                            "workflow",
 	"sage_review":                                "workflow",
 	"sage_review_design":                         "workflow",

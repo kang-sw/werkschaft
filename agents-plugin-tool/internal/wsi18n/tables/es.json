@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "Límite flexible de tamaño de fusión (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avisa si una fusión supera este número de líneas. Cero desactiva el límite.",
   "js.settings.key.git.merge_size_soft_lines.label": "Límite flexible de tamaño de fusión",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "Segundos de inactividad total antes de aparcar automáticamente un líder alojado. Predeterminado: 900 (15 minutos). 0 lo desactiva. Los agentes secundarios y trabajos alojados activos lo mantienen despierto. Los tiempos explícitos del perfil tienen prioridad.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Tiempo de inactividad del líder",
   "js.settings.key.hosted.plugin_package.description": "Selecciona el paquete de los procesos iniciados por el daemon.",
   "js.settings.key.hosted.plugin_package.label": "Paquete de complemento alojado",
   "js.settings.key.preference.*.description": "Instrucción con nombre que se incluye en la sección de preferencias.",

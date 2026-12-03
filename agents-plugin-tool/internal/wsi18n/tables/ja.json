@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "マージサイズのソフト制限 (バイト)",
   "js.settings.key.git.merge_size_soft_lines.description": "マージでファイルがこの行数を超えると警告します。0 で無効です。",
   "js.settings.key.git.merge_size_soft_lines.label": "マージサイズのソフト制限",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "ホストされたリードが完全にアイドルになってから自動休止するまでの秒数。既定値は900（15分）。0で無効。実行中の子エージェントやホストされたジョブがある間は休止しません。プロファイルの明示的な設定が優先されます。",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "リードのアイドル休止時間",
   "js.settings.key.hosted.plugin_package.description": "デーモンが起動するプロセスのプラグインを選びます。",
   "js.settings.key.hosted.plugin_package.label": "ホスト用プラグインパッケージ",
   "js.settings.key.preference.*.description": "優先設定セクションに含める名前付きの指示です。",

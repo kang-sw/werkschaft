@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "Limite flexível de tamanho de mesclagem (bytes)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avisa se a mesclagem ultrapassar este total de linhas. Zero desativa o limite.",
   "js.settings.key.git.merge_size_soft_lines.label": "Limite flexível de tamanho de mesclagem",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "Segundos de inatividade total antes de suspender automaticamente um líder hospedado. Padrão: 900 (15 minutos). 0 desativa a suspensão. Agentes filhos e tarefas hospedadas ativos o mantêm acordado. Tempos explícitos do perfil têm prioridade.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Tempo de inatividade do líder",
   "js.settings.key.hosted.plugin_package.description": "Seleciona o pacote usado pelos processos iniciados pelo daemon.",
   "js.settings.key.hosted.plugin_package.label": "Pacote de plug-in hospedado",
   "js.settings.key.preference.*.description": "Instrução nomeada incluída na seção de preferências.",

@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "Limite flessibile per l’unione (byte)",
   "js.settings.key.git.merge_size_soft_lines.description": "Avverte quando l’unione porta un file oltre questo numero di righe. Zero disattiva il limite.",
   "js.settings.key.git.merge_size_soft_lines.label": "Limite flessibile per l’unione",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "Secondi di completa inattività prima della sospensione automatica del leader ospitato. Predefinito: 900 (15 minuti). 0 disattiva la sospensione. Agenti figli e attività ospitate in esecuzione lo mantengono attivo. I timeout espliciti del profilo hanno precedenza.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Timeout di inattività del leader",
   "js.settings.key.hosted.plugin_package.description": "Seleziona il pacchetto per i processi avviati dal demone.",
   "js.settings.key.hosted.plugin_package.label": "Pacchetto del plugin ospitato",
   "js.settings.key.preference.*.description": "Istruzione con nome inclusa nella sezione delle preferenze.",

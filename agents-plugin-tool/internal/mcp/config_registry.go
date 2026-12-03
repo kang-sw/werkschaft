@@ -274,7 +274,18 @@ const tierRoutingDynamicHelp = "Enable opt-in dynamic tier selection on agent.sp
 // configRegistry holds the static per-key entries. The dynamic prompt.*
 // family is not represented here — it is generated per discovered override
 // point by promptKnobEntry at catalog-build time (see buildTuningCatalog).
+var leadIdleTimeoutKey = declaredConfigKey{
+	Key:          wsconfig.ItemHostedLeadIdleTimeoutSeconds,
+	Type:         declaredTypeInteger,
+	Minimum:      int64Ptr(0),
+	Description:  "Seconds of true idle before a hosted lead automatically parks. Default 900 (15 minutes); 0 disables automatic parking. Active children and hosted exec jobs keep the lead awake. Explicit profile timeouts take precedence. Applied when resolving the lead profile.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "900",
+	DefaultValue: int64(900),
+}
+
 var configRegistry = []configKeyEntry{
+	leadIdleTimeoutKey.entry(),
 	compactionLeadModeEntry(),
 	compactionSummaryModeEntry(),
 	compactionWorkerModeEntry(),

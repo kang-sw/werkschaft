@@ -26,6 +26,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"workflow.whiteboard_enabled":                "workflow/portable",
 		"workflow.tracker_enabled":                   "workflow/portable",
 		"hosted.plugin_package":                      "workflow/portable",
+		"hosted.lead_idle_timeout_seconds":           "workflow/portable",
 		"bootstrap_alarm":                            "workflow/portable",
 		"sage_review":                                "workflow/portable",
 		"sage_review_design":                         "workflow/portable",

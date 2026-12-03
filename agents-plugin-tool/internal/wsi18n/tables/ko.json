@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "병합 파일 크기 경고 (소프트, 바이트)",
   "js.settings.key.git.merge_size_soft_lines.description": "git.merge가 소스 파일을 이 줄 수 이하에서 초과로 밀어 올릴 때 경고를 출력합니다 (0은 끔).",
   "js.settings.key.git.merge_size_soft_lines.label": "병합 파일 크기 경고 (소프트)",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "호스팅 리드가 완전히 유휴 상태일 때 자동 파킹까지의 초 단위 시간입니다. 기본값은 900초(15분)이며 0은 비활성화합니다. 실행 중인 자식과 호스팅 작업은 절전을 막습니다. 프로필에 지정한 시간이 우선합니다.",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "리드 유휴 파킹 시간",
   "js.settings.key.hosted.plugin_package.description": "데몬이 실행하는 프로세스가 사용할 플러그인 패키지를 선택합니다 (ws 또는 wsflow).",
   "js.settings.key.hosted.plugin_package.label": "호스팅 플러그인 패키지",
   "js.settings.key.preference.*.description": "워크플로의 선호사항 섹션에 포함되는 이름 있는 지침입니다.",

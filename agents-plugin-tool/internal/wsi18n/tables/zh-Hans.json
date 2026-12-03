@@ -3080,6 +3080,8 @@
   "js.settings.key.git.merge_size_soft_bytes.label": "合并大小软限制（字节）",
   "js.settings.key.git.merge_size_soft_lines.description": "合并使源码文件超过此行数时提醒。0 表示禁用。",
   "js.settings.key.git.merge_size_soft_lines.label": "合并大小软限制",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.description": "托管主代理完全空闲后自动休眠前的秒数。默认900（15分钟），0表示禁用。活动的子代理和托管任务会使其保持唤醒。显式配置的配置文件超时优先。",
+  "js.settings.key.hosted.lead_idle_timeout_seconds.label": "主代理空闲休眠超时",
   "js.settings.key.hosted.plugin_package.description": "选择守护进程启动时使用的插件包。",
   "js.settings.key.hosted.plugin_package.label": "托管插件包",
   "js.settings.key.preference.*.description": "纳入工作流偏好部分的具名指令。",
