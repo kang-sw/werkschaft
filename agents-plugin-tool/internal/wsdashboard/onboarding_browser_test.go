@@ -2,6 +2,7 @@ package wsdashboard_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestOnboardingWizardBrowser drives the permanent Home setup card on a fresh
@@ -81,5 +84,90 @@ func TestOnboardingWizardBrowser(t *testing.T) {
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium onboarding wizard: %v", err)
+	}
+}
+
+// TestOnboardingSettingsCompactionBrowser exercises /settings?section=compaction
+// via buildCompactionWidget against a live git repository: per-harness bucket
+// isolation, real provenance drawer, per-key reset-to-inherit, writable project
+// scope with sibling preservation, and repo-proposal draft/discard.
+func TestOnboardingSettingsCompactionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the compaction settings browser test in cached Chromium")
+	}
+	cache, config := t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	t.Setenv("WS_CONFIG_HOME", config)
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+
+	root := wstestutil.CanonicalTempDir(t)
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "user.name", "Test User"},
+		{"commit", "--allow-empty", "-q", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	source := mcp.NewDashboardSessionSource()
+	backend, err := mcp.DashboardConfigBackend("ws", wsconfig.Options{CacheHome: cache, ConfigHome: config}, source, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cache, "dashboard")
+	keys := mcp.NewAgentKeyStore()
+	key, err := keys.MintLead(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyID := wsmailbox.ReplyID(key)
+	now := time.Now().UTC().Format(time.RFC3339)
+	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
+		ReplyID: replyID, Project: root, Harness: "claude", GitCommonDir: filepath.Join(root, ".git"),
+		RegisteredAt: now, HeartbeatAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Sessions: source, Worktrees: source, Config: backend,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	wstestutil.Wait(t, "compaction settings daemon index", func() (bool, string) {
+		if !d.Index().Loaded() {
+			return false, "index not loaded"
+		}
+		if len(d.Index().Sessions()) != 1 {
+			return false, fmt.Sprintf("sessions=%d", len(d.Index().Sessions()))
+		}
+		return true, ""
+	})
+
+	wsID := wsdashboard.RailWorkspace{Path: root}.SettingsID()
+	wtID := wsdashboard.RailWorktree{Path: root}.SettingsID()
+	login, err := d.LoginLink("/settings?section=compaction")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/settings-compaction.browser.cjs", login, wsID, wtID, replyID).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium settings compaction widget: %v", err)
+	}
+	repoPath, _ := wsconfig.RepoPath(wsconfig.Options{RepoRoot: root})
+	if _, err := os.Stat(repoPath); !os.IsNotExist(err) {
+		t.Fatalf("discarded repo proposal touched repo config %s: %v", repoPath, err)
 	}
 }

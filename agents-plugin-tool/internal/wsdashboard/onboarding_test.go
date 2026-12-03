@@ -13,6 +13,8 @@ func TestHomeOnboardingContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "testdata/onboarding.test.cjs")
+	runNodeTestSuite(t, "testdata/onboarding-companion.test.cjs")
+	runNodeTestSuite(t, "frontend-compaction-widget.test.js")
 }
 
 // TestHomeOnboardingTourContracts runs the live tour suite: the visible-target
@@ -24,4 +26,16 @@ func TestHomeOnboardingTourContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "testdata/onboarding-tour.test.cjs")
+}
+
+// TestOnboardingReleaseNotesClient runs the Home Tutorial Hub Release Notes
+// unit suite: always-collapsed initial load, badge popover open/close/Escape/Pin,
+// wide docked card, version switching, read-version persistence, narrow
+// viewport adaptation, reactive data-lang reload, and empty/error fallback.
+func TestOnboardingReleaseNotesClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/onboarding-release-notes.test.cjs")
 }

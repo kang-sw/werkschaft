@@ -55,3 +55,47 @@ func (c *conv) renderPendingNote(note string) string {
 	}
 	return new(wscompact.MailProjection).Project(bundle)
 }
+
+const heldMailRestoreByteBudget = 4 * 1024
+
+func formatHeldMailRestore(mails []string) string {
+	if len(mails) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<held-mail>\n## Held Undelivered Mail\n")
+	remaining := heldMailRestoreByteBudget - len("</held-mail>\n") - b.Len()
+	for i, raw := range mails {
+		if remaining <= 40 {
+			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
+			break
+		}
+		escaped := wscompact.EscapeFramingCloseTags(strings.TrimSpace(raw))
+		if escaped == "" {
+			escaped = "(empty)"
+		}
+		if len(escaped) > remaining-16 {
+			escaped = wscompact.EscapeFramingCloseTags(wscompact.BoundedText(escaped, max(32, remaining-16)))
+		}
+		line := fmt.Sprintf("- [%d] %s\n", i+1, escaped)
+		if len(line) > remaining && i > 0 {
+			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
+			break
+		}
+		b.WriteString(line)
+		remaining -= len(line)
+	}
+	b.WriteString("</held-mail>")
+	return b.String()
+}
+
+func insertBeforeRestoreClose(bundle, section string) string {
+	if section == "" {
+		return bundle
+	}
+	if idx := strings.LastIndex(bundle, "</ws-restore>"); idx >= 0 {
+		head := strings.TrimRight(bundle[:idx], "\n")
+		return head + "\n\n" + section + "\n" + bundle[idx:]
+	}
+	return strings.TrimSpace(bundle) + "\n\n" + section
+}

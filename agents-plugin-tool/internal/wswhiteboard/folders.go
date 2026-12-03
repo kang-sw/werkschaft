@@ -398,6 +398,16 @@ func (f FolderStore) guard() error {
 }
 
 func (f FolderStore) load(legacy *State) (*State, *folderSession, error) {
+	return f.loadRemembering(legacy, true)
+}
+
+// loadWithoutIncarnation recovers a staging copy without publishing it as a
+// live board. Replay and folder-format upgrades affect only that staging tree.
+func (f FolderStore) loadWithoutIncarnation(legacy *State) (*State, *folderSession, error) {
+	return f.loadRemembering(legacy, false)
+}
+
+func (f FolderStore) loadRemembering(legacy *State, remember bool) (*State, *folderSession, error) {
 	var pending folderIntent
 	if exists, err := folderDecode(filepath.Join(f.Dir, "pending.json"), &pending); err != nil {
 		return nil, nil, err
@@ -431,7 +441,9 @@ func (f FolderStore) load(legacy *State) (*State, *folderSession, error) {
 		if revision.StaleNudgeRevision != "" {
 			state.StaleNudgeRevision = revision.StaleNudgeRevision
 		}
-		f.rememberIncarnation(state.LoadedAt)
+		if remember {
+			f.rememberIncarnation(state.LoadedAt)
+		}
 		work := state.clone()
 		contentChanged := work.migrateLegacyContent()
 		closeChanged := work.migrateCloseResults()
@@ -485,7 +497,9 @@ func (f FolderStore) load(legacy *State) (*State, *folderSession, error) {
 	if err := f.commit(intent); err != nil {
 		return nil, nil, err
 	}
-	f.rememberIncarnation(work.LoadedAt)
+	if remember {
+		f.rememberIncarnation(work.LoadedAt)
+	}
 	return work, &intent.Session, nil
 }
 

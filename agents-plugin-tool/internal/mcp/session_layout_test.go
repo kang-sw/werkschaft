@@ -181,7 +181,7 @@ func TestSplitLayoutMintLookupChildrenAndMtime(t *testing.T) {
 func newBoardSessionStoreForTest(t *testing.T) *sessionStore {
 	t.Helper()
 	s := newSessionStore()
-	s.boards = NewWhiteboardStores(nil)
+	s.boards = NewWhiteboardStores("", nil)
 	t.Cleanup(func() {
 		if err := s.boards.Close(); err != nil {
 			t.Error(err)

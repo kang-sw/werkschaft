@@ -36,6 +36,7 @@ func (c *conv) setHidden(hidden bool) error {
 	}
 	if hidden {
 		c.cancelQuotaContinuation(false)
+		c.stopIdleCompactionNudgeTimer()
 		// Persist the no-start gate first: process-end/replay callbacks cannot
 		// consume held input while the process is being stopped.
 		c.stopProcess("")

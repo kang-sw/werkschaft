@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5205c1bb2601955e
 sage-review-completeness-reviewed: 5205c1bb2601955e
+completed: 2026-12-03
 ---
 
 # Move Whiteboard Storage from Repo `ai-docs/whiteboards/` to Daemon Cache (`<cache>/dashboard/whiteboards/`)
@@ -91,6 +92,12 @@ Code inspection confirmed that mockups are already snapshotted inside `.board.sq
 **Verification:**
 - Targeted `go test ./internal/mcp/... ./internal/wswhiteboard/...` on w5090 confirming all board CRUD, mockup bundle serving, zip export/load, and GC operate under `<cache>/dashboard/whiteboards/<reply-id>/` with zero repo `ai-docs/whiteboards/` creation and zero `<git-common-dir>/info/exclude` writes.
 
+### Result (050f897) - 2026-12-03
+
+- **Landed:** Updated `NewWhiteboardStores(dashboardDir, log)` across `cmd/ws-mcp/dashboard.go`, `internal/mcp/whiteboard_nudges.go`, and all test callers; centralized I/O-free pure-join cache path helpers (`whiteboardBoardsRoot`, `whiteboardBoardDir`, `boardDirForReplyID`, `boardDirForKey`, `boardsRoot`, `cacheRoot`) under `<cache>/dashboard/whiteboards/<reply-id>/`; replaced all 8 duplicated `ai-docs/whiteboards` joins (`dashboard_page.go`, `dashboard_board_close.go`, `dashboard_answer_revision.go`, `whiteboard_audit.go`, `whiteboard_retirement.go`) and `whiteboard_agent_lifecycle.go`; retired `registerWhiteboardExclude`, `whiteboardCommonDirs`, and `whiteboardLegacyImport`; wired dual-root background GC in `whiteboard_retirement.go` (once-per-daemon cache sweep using daemon-cache-root liveness `liveReplyIDsInCache` plus once-per-root legacy sweep on existing `<root>/ai-docs/whiteboards/`).
+- **Decisions:** Landed directly on `impl/develop/grub-dawn-fling` targeting `develop` per owner directive `branch.develop-is-v055` (`track/0.55` already merged into `develop`). Guarded `LockBoardIncarnation` against nil `src.store`/`src.store.boards` and resolved `wsdashboard.Dir("")` once when `dashboardDir` is blank so opens never write into cwd.
+- **Verification:** Isolated `WS_CACHE_HOME` `-race` tests PASS across affected `internal/mcp` (144.8s), `cmd/ws-mcp` (26.5s), and `internal/wswhiteboard` (264.6s, excluding 3 HEAD-reproduced unrelated baseline failures); `internal/wstestutil` short ratchet PASS; `GOOS=windows go vet ./...` PASS; all 27 modified files LF-only and within byte-size guardrails (`dashboard_page_test.go` `-4 B`, `whiteboard_tools_test.go` `-43 B`).
+
 ### Phase 2: Non-Destructive Copy-Once Lazy Migration & Legacy-Path Retirement GC
 
 **Goal:** Preserve every existing repo whiteboard seamlessly on upgrade (no T4 data loss) via non-destructive copy-once migration into `<cache>/dashboard/whiteboards/<reply-id>/`, with zero re-migration once present in cache and zero legacy writes or sentinels.
@@ -111,6 +118,11 @@ Code inspection confirmed that mockups are already snapshotted inside `.board.sq
 **Verification:**
 - Targeted `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./cmd/ws-mcp/...` on w5090.
 
+### Result (a35fa79) - 2026-12-03
+
+- **Landed:** Added `internal/wswhiteboard/board_db_migrate.go` (`MigrateLegacyBoardDir`: strictly read-only WAL-safe copy of `.board.sqlite`+sidecars or unmigrated legacy folders into dot-prefixed `.<reply-id>.migrate-<nonce>` staging directories, staged verification/checkpoint without polluting global `boardIncarnations` via `loadWithoutIncarnation` in `folders.go`, Windows-safe `O_RDWR` staged fsync, atomic rename, stale staging retry cleanup, zero legacy modification/deletion/sentinel); extended `internal/wswhiteboard/artifact_gc.go` (`migrateStagingBoardID`, `MigrateStagingMaxAge = 1h`, `StaleStaging` cleanup guarded by `!held`); wired copy-once migration, `trySweepDir(legacyDir)` serialization (`errWhiteboardLegacyBusy` / `errWhiteboardDraining`, never falling through to Case 3), and non-resurrection guard into `internal/mcp/whiteboard_registry.go` (`ab6c9d1`). Following independent `code-review-lite`, split `listLiveReplyIDsInCache` from `liveReplyIDsInCache` in `whiteboard_tools.go` so an enumerated empty session store also blocks retired legacy resurrection while preserving conservative unknown-liveness GC behavior (`a35fa79`). Added full test suites in `board_db_migrate_test.go`, `artifact_gc_test.go`, and `whiteboard_cache_migration_test.go`.
+- **Verification:** Isolated `WS_CACHE_HOME` `-race` tests PASS across `internal/wswhiteboard` (`TestBoardDB|TestArtifactGC|...`, 26.4s), `internal/mcp` (`TestWhiteboard|TestDashboardPage|TestBoard|TestMockup`, 73.2s), `cmd/ws-mcp` (`TestWhiteboard|TestHostedCLINotification|TestProxy`, 7.4s), and `internal/wsdashboard` (`TestPage|TestBoard|TestMockup|TestMinorFloor`, 61.8s); `internal/wstestutil` short ratchet PASS (4.1s, zero raw `time.Sleep`); `GOOS=windows go vet ./...` PASS.
+
 ### Phase 3: Update Manuals, Compatibility Sheet, Literal-Path Tests & Rollout Acceptance
 
 **Goal:** Bring all documentation, T3 compatibility records, and the 6 test files containing literal whiteboards paths (search: `rg -l whiteboards agents-plugin-tool --glob '*_test.go'`) into alignment with the new daemon cache location, and verify synchronized `0.55` rollout safety.
@@ -125,3 +137,13 @@ Code inspection confirmed that mockups are already snapshotted inside `.board.sq
 - Automated gate: targeted `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./cmd/ws-mcp/...` on w5090 passing with zero stale repo-path assumptions.
 - Pre-rollout dogfood gate (`track/0.55`): run local verification strictly under an isolated `WS_CACHE_HOME` (`agents-plugin-tool/desktop/RELEASE.md#L377`) so the host's `dashboard/daemon-minor-floor` is not raised prematurely.
 - Synchronized `0.55` rollout & reboot-safety acceptance gate (when promoting `0.55`): build/stamp/bundle `0.55` `ws-mcp.exe` into Electron (`windows-version-info.cjs` → `verify-windows-version.cjs` → `write-runtime-metadata.py` → `assemble-daemon-input.cjs` → `package.cjs` / validated `resources\daemon` mirror) and update installed plugins (`install-claude-plugin.ps1`, Codex/AGY) atomically; verify `%LOCALAPPDATA%\Werkschaft\resources\daemon\ws-mcp.exe.metadata.json` (`version: 0.55.x`, `binary_sha256`, `verify-windows-version.cjs` PASS), `/health` + `ws/runtime.read` parity, a cold-boot simulation (stop non-holder daemon with Electron closed → relaunch installed `%LOCALAPPDATA%\Werkschaft\Werkschaft.exe` cleanly against `daemon-minor-floor` without LKG recovery or stale `<userData>\runtime-updates\` shadowing), and clean plugin reconnection.
+
+### Result (e96ed02) - 2026-12-03
+
+- **Landed:** Updated `ai-docs/manuals/ws-mcp.md` with `<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite`, copy-once lazy migration (`(57)`), and dual-root GC documentation; verified `ai-docs/manuals/performance.md` required no change; added T3 Scenario Sheet Row 35 to `ai-docs/manuals/release-compatibility.md` citing verified source lines (`wsdashboard/daemon_start.go:468`, `minor_floor.go:148-202`, `cmd/ws-mcp/dashboard.go:95`, `server_dispatch.go:92-93`, `whiteboard_store.go`, `dashboard_page.go`, `dashboard_board_close.go`, `dashboard_answer_revision.go`, `daemon-connect.cjs`, `lkg.cjs`, `ws-mcp-launcher.py`, `board_db_migrate.go`, `whiteboard_registry.go`) and the explicit-downgrade consequence under `(57)` (`2843a4c`, table separator fix `e96ed02`); updated literal repo-path fixtures in `internal/wswhiteboard/render_test.go` (`40,061 B`, `-9 B`) and confirmed `internal/wsdashboard/pages_test.go:23` is a prose comment only with zero remaining stale repo-path assumptions across `*_test.go`.
+- **Verification:** `go test -race -count=1` under isolated `WS_CACHE_HOME` PASS across `internal/wswhiteboard`, `internal/mcp`, `cmd/ws-mcp`, and `internal/wsdashboard`; `GOOS=windows go vet ./...` PASS; `internal/wstestutil` short ratchet PASS; `git diff --check` clean; all modified files LF-only and within byte-size guardrails. Note: Windows-host-only `%LOCALAPPDATA%\Werkschaft` Electron bundle + reboot-safety rollout check is deferred to the ThinkPad Windows host after merge per lead instruction.
+
+
+## Resolution (2026-12-03)
+
+All three phases completed on impl/develop/grub-dawn-fling (050f897, ab6c9d1, 2843a4c, a35fa79, e96ed02), verified with isolated WS_CACHE_HOME race tests across wswhiteboard/mcp/cmd/ws-mcp/wsdashboard, wstestutil AST ratchet, GOOS=windows go vet ./..., byte-size/LF checks, and independent code-review-lite (1 Important empty-census non-resurrection finding fixed in a35fa79). Windows-host %LOCALAPPDATA% rollout smoke is deferred to the ThinkPad host after merge per lead instruction.

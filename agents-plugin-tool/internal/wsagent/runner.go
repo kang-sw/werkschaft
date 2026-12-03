@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"container/list"
 	"context"
 	"io"
 	"net/http"
@@ -388,6 +389,8 @@ type Options struct {
 	detachFinishedAtShutdown bool
 	// closedSnapshotRead observes closed/handed-off snapshot reads in tests.
 	closedSnapshotRead func(string)
+	closedWarmWindow   time.Duration
+	closedColdCap      int
 	// sendAdmitting observes the revival admission fence in tests.
 	sendAdmitting func(string)
 	// OnHired, when not nil, notifies the daemon's in-memory hiring and label
@@ -463,11 +466,16 @@ type Runner struct {
 	supervisor        SupervisorWiring
 	supervisorDiff    func(ctx context.Context, dir string) string
 
-	mu            sync.Mutex
-	convs         map[string]*conv
-	closed        map[string]Record
-	childrenIndex map[ParentRef]map[string]bool // mu; parent identity is immutable
-	pendingSpawns map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+	mu              sync.Mutex
+	convs           map[string]*conv
+	closed          map[string]Record
+	closedIndex     map[string]closedSummary
+	closedRev       uint64
+	closedCold      list.List
+	closedLRU       map[string]*list.Element
+	closedBasePrune map[string]bool
+	childrenIndex   map[ParentRef]map[string]bool // mu; parent identity is immutable
+	pendingSpawns   map[ParentRef]int             // mu; in-flight width-checked spawns until registered
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection

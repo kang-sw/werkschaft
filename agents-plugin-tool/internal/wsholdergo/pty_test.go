@@ -365,14 +365,17 @@ func TestPTYSlowViewerCannotBlockSibling(t *testing.T) {
 	log := collect(t, fast)
 	one := ptySpawn(t, slow, "terminal", "interactive")
 	two := ptySpawn(t, fast, "terminal", "interactive")
-	// Each synchronous pipe write is accepted by the permanent reader. Wait for
-	// the bounded client queue to overflow before checking sibling delivery.
-	for i := 0; i < 100; i++ {
-		if _, err := p.outWriter.Write(bytes.Repeat([]byte("x"), 4096)); err != nil {
+	// Each synchronous pipe write is accepted by the permanent reader. Keep
+	// retained records well above the 32-frame client Events buffer even if all
+	// early records are evicted into a single gap before the writer wakes.
+	chunk := bytes.Repeat([]byte("x"), 1024)
+	for i := 0; i < 200; i++ {
+		if _, err := p.outWriter.Write(chunk); err != nil {
 			t.Fatal(err)
 		}
 	}
 	wstestutil.WaitSignal(t, "slow PTY client detached", slow.Done())
+	code(t, slow.Err(), "slow_consumer")
 	if _, err := q.outWriter.Write([]byte("sibling-prompt>")); err != nil {
 		t.Fatal(err)
 	}
@@ -381,14 +384,37 @@ func TestPTYSlowViewerCannotBlockSibling(t *testing.T) {
 	q.finish()
 	waitState(t, s, one.ChildID, "exited")
 	log.waitExit(t, two.ChildID)
-	replay := testClient(t, s)
-	rl := collect(t, replay)
+	var replayMu sync.Mutex
+	var replayEvents []Event
+	replay, err := Dial(testContext(t), s.Endpoint(), ClientOptions{OnEvent: func(e Event) {
+		if e.ChildID != one.ChildID {
+			return
+		}
+		replayMu.Lock()
+		replayEvents = append(replayEvents, e)
+		replayMu.Unlock()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replay.Close() })
 	if _, err := replay.Attach(testContext(t), one.ChildID, 1); err != nil {
 		t.Fatal(err)
 	}
-	events := rl.waitExit(t, one.ChildID)
+	var events []Event
+	wstestutil.Wait(t, "ordered replay exit event", func() (bool, string) {
+		replayMu.Lock()
+		defer replayMu.Unlock()
+		for _, e := range replayEvents {
+			if e.Op == "exit" {
+				events = append([]Event(nil), replayEvents...)
+				return true, ""
+			}
+		}
+		return false, fmt.Sprintf("events=%d err=%v", len(replayEvents), replay.Err())
+	})
 	if len(events) == 0 || events[0].Op != "gap" {
-		t.Fatalf("missing bounded replay gap: %+v", events)
+		t.Fatalf("missing bounded replay gap: len=%d events=%+v", len(events), events)
 	}
 }
 

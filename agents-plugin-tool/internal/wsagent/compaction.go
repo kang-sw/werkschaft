@@ -668,6 +668,7 @@ func (c *conv) loadCompactionThresholds() {
 			*slot.to = wsconfig.Threshold{}
 		}
 	}
+	c.loadIdleCompactionNudgeConfig(&r)
 	c.loadNativeFallbackPercent(&r)
 	c.loadCompactionSummary(gen)
 	c.compactGen = gen
@@ -767,6 +768,7 @@ func (c *conv) usageCompaction(window int64) *wslive.UsageCompaction {
 }
 
 func (c *conv) disarmCompactionLatches() {
+	c.maybeResetIdleCompactionLatch(c.compactTokens)
 	if c.compactTokens < c.compactAdvisory.Point(c.compactWindow) {
 		c.compactAdvised = false
 	}
@@ -813,6 +815,7 @@ func (c *conv) refreshCompaction() {
 
 func (c *conv) observeCompaction(ev wslive.Event) {
 	if ev.Kind == wslive.KindReset {
+		c.resetIdleCompactionNudge()
 		c.compactNativeFallback = nil
 	}
 	if ev.Kind == wslive.KindTurnStart {
@@ -840,6 +843,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	c.compactTokens, c.compactWindow = float64(*ctx.Tokens), float64(ctx.Window)
 	c.compactUsageFresh = true
 	c.refreshCompaction()
+	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if c.compactHardSteered {
 		// A fresh context-usage sample while steered indicates a new model
 		// step ran after the Stage 1 steer, allowing the next tool boundary to
@@ -911,6 +915,7 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 	c.compactPrevTokens = used
 	c.compactAwaitTurn = false
 	c.compactTokens, c.compactWindow, c.compactUsageFresh = float64(used), float64(window), true
+	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
 		c.compactNativeFallback = nil
 		if fb.hardAtStart && c.aboveCompactHard() && !c.replaying && !c.quitting && !c.closed &&
@@ -1346,6 +1351,7 @@ postCompact:
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
+		c.markIdleCompactionContinuationTurn()
 		c.beginTurn(false)
 		return true
 	}
@@ -2200,6 +2206,7 @@ func (c *conv) sendCompactionNudge() bool {
 		c.stopProcess("")
 		return false
 	}
+	c.noteRegularSoftAdvisoryDelivered()
 	c.consumeCompactionNudge()
 	c.compactInternalTurn = true
 	c.beginTurn(false)
@@ -2262,6 +2269,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if !c.turn || c.compactCommand || c.compactInternalTurn {
 			c.turnDaemonInternal = true
 		}
+		c.onIdleCompactionStart()
 		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {
@@ -2297,6 +2305,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		if !c.compacting {
 			return
 		}
+		c.onIdleCompactionEnd()
 		c.compacting = false
 		if !c.compactRotated && c.compactNativeFallback != nil {
 			c.compactNativeFallback.awaitingUsage = true
@@ -2480,48 +2489,4 @@ func (c *conv) queueRestore(cause RestoreCause) {
 		return
 	}
 	c.compactNote = marker
-}
-
-const heldMailRestoreByteBudget = 4 * 1024
-
-func formatHeldMailRestore(mails []string) string {
-	if len(mails) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<held-mail>\n## Held Undelivered Mail\n")
-	remaining := heldMailRestoreByteBudget - len("</held-mail>\n") - b.Len()
-	for i, raw := range mails {
-		if remaining <= 40 {
-			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
-			break
-		}
-		escaped := wscompact.EscapeFramingCloseTags(strings.TrimSpace(raw))
-		if escaped == "" {
-			escaped = "(empty)"
-		}
-		if len(escaped) > remaining-16 {
-			escaped = wscompact.EscapeFramingCloseTags(wscompact.BoundedText(escaped, max(32, remaining-16)))
-		}
-		line := fmt.Sprintf("- [%d] %s\n", i+1, escaped)
-		if len(line) > remaining && i > 0 {
-			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
-			break
-		}
-		b.WriteString(line)
-		remaining -= len(line)
-	}
-	b.WriteString("</held-mail>")
-	return b.String()
-}
-
-func insertBeforeRestoreClose(bundle, section string) string {
-	if section == "" {
-		return bundle
-	}
-	if idx := strings.LastIndex(bundle, "</ws-restore>"); idx >= 0 {
-		head := strings.TrimRight(bundle[:idx], "\n")
-		return head + "\n\n" + section + "\n" + bundle[idx:]
-	}
-	return strings.TrimSpace(bundle) + "\n\n" + section
 }

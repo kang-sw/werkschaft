@@ -9,6 +9,7 @@ func (c *conv) finishClose() {
 		c.r.opts.OnLeadClosed(c.rec.ReplyID)
 	}
 	c.stopQuotaTimer()
+	c.stopIdleCompactionNudgeTimer()
 	c.syncHost(false)
 	c.stopProcess("")
 	if len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {

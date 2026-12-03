@@ -164,6 +164,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-tour.js",
 	"dashboard-onboarding-routing.js",
 	"dashboard-onboarding-advanced.js",
+	"dashboard-onboarding-release-notes.js",
 	"dashboard-onboarding.js",
 }
 
@@ -287,6 +288,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compaction-widget.css",
 	"dashboard-onboarding.css",
 	"dashboard-onboarding-hub.css",
+	"dashboard-onboarding-release-notes.css",
 	"dashboard-home-rail.css",
 }
 
@@ -447,7 +449,7 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 				lineNum++
 			}
 		}
-		if part.file != "" {
+		if part.file != "" && charPos > startChar {
 			endLine := lineNum
 			if len(part.content) > 0 && part.content[len(part.content)-1] == '\n' && endLine > startLine {
 				endLine--
@@ -477,14 +479,17 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 func readNamedScriptParts(read func(string) ([]byte, error), names []string, sep string) ([]scriptPart, string, error) {
 	parts := make([]scriptPart, 0, len(names)*2)
 	var buf strings.Builder
-	for i, name := range names {
-		if i > 0 && sep != "" {
-			parts = append(parts, scriptPart{content: sep})
-			buf.WriteString(sep)
-		}
+	for _, name := range names {
 		raw, err := read(name)
 		if err != nil {
 			return nil, "", err
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		if buf.Len() > 0 && sep != "" {
+			parts = append(parts, scriptPart{content: sep})
+			buf.WriteString(sep)
 		}
 		s := string(raw)
 		parts = append(parts, scriptPart{file: name, content: s})
@@ -989,8 +994,8 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			ExtChatFile:        extChatName,
-			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:    template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:     template.JS(get("overview.js")),
 			CardsScript:        template.JS(cardsJoined),

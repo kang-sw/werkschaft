@@ -1,0 +1,2661 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-breathe="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft · 세션 레일 1줄 컴팩트 레이아웃 (v3)</title>
+<style>
+  :root {
+    --wb-bg: #141518;
+    --wb-fg: #e7e7e4;
+    --wb-card: #1e2024;
+    --wb-muted: #2b2d32;
+    --wb-muted-fg: #a2a6ad;
+    --wb-well: #16181c;
+    --wb-chip-hover: #25272c;
+    --wb-topic: #2a2d33;
+    --wb-on-topic: #e4e5e8;
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-warn-ink: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-accent-policy: #e0a36c;
+    --wb-ph-reply: #1b4a4f;
+    --wb-on-ph-reply: #c5ecef;
+    --wb-ph-tool: #26385e;
+    --wb-on-ph-tool: #d2dcf6;
+    --wb-ph-perm: #55400f;
+    --wb-on-ph-perm: #f6dfae;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --wb-radius: 12px;
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --star: #f2b632;
+    --rc-remote-green: #56d364;
+    --reply-ink: color-mix(in srgb, var(--wb-on-ph-reply) 68%, var(--wb-muted-fg));
+    --sbn-accent: #67c7d6;
+    --sbn-accent-dim: #4ea5b5;
+    --sbn-glow: rgb(103 199 214 / .42);
+    --sbn-num: #e7e7e4;
+    --sbn-on-dot: #0b181c;
+    --sbn-ring-track: rgb(103 199 214 / .20);
+    --sbn-visor-bg: #0f252b;
+    --sbn-visor-ink: #b9f1fa;
+    --sbn-chassis: #2c353f;
+    --sbn-chassis-stroke: #7ad0de;
+    --rail-w: 272px;
+    color-scheme: dark;
+  }
+
+  :root[data-theme="light"] {
+    --wb-bg: #f3f3f0;
+    --wb-fg: #1b1d21;
+    --wb-card: #ffffff;
+    --wb-muted: #e9e8e3;
+    --wb-muted-fg: #5f646b;
+    --wb-well: #efefea;
+    --wb-chip-hover: #e2e1db;
+    --wb-topic: #e3e4e8;
+    --wb-on-topic: #1b1d21;
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-warn-ink: #a35f00;
+    --wb-fail: #c0262d;
+    --wb-accent-policy: #b25000;
+    --wb-ph-reply: #0e7a83;
+    --wb-on-ph-reply: #ffffff;
+    --wb-ph-tool: #2457c5;
+    --wb-on-ph-tool: #ffffff;
+    --wb-ph-perm: #a35f00;
+    --wb-on-ph-perm: #ffffff;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+    --star: #d48d00;
+    --rc-remote-green: #56d364;
+    --reply-ink: var(--wb-ph-reply);
+    --sbn-accent: #0b7a83;
+    --sbn-accent-dim: #1c8892;
+    --sbn-glow: rgb(11 122 131 / .28);
+    --sbn-num: #1b1d21;
+    --sbn-on-dot: #ffffff;
+    --sbn-ring-track: rgb(11 122 131 / .18);
+    --sbn-visor-bg: #0f3f45;
+    --sbn-visor-ink: #d9f8fc;
+    --sbn-chassis: #dce6ea;
+    --sbn-chassis-stroke: #0b7a83;
+    color-scheme: light;
+  }
+
+  * {
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 42%, transparent) transparent;
+  }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font: 13px/1.5 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+  }
+
+  .i {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* ===== Page Shell ===== */
+  .mk-wrap {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 18px 18px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* ===== Top Interactive Toolbar ===== */
+  .mk-toolbar {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .mk-tb-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mk-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: -.01em;
+    color: var(--wb-fg);
+  }
+
+  .mk-subpill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .mk-subpill.accent {
+    background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+
+  .mk-tb-toast {
+    margin-left: auto;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wb-ok);
+    opacity: 0;
+    transition: opacity .18s ease;
+  }
+  .mk-tb-toast.show {
+    opacity: 1;
+  }
+
+  .mk-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+
+  .mk-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .mk-ctrl-lbl {
+    font-size: 11px;
+    font-weight: 750;
+    color: var(--wb-muted-fg);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    white-space: nowrap;
+  }
+
+  .mk-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--wb-well);
+  }
+
+  .mk-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 650;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .12s ease, color .12s ease;
+  }
+
+  .mk-seg button:hover {
+    color: var(--wb-fg);
+    background: var(--wb-chip-hover);
+  }
+
+  .mk-seg button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-muted));
+    color: var(--wb-fg);
+  }
+
+  .mk-seg button:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  .mk-slider-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 10px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--wb-well);
+  }
+
+  .mk-slider {
+    width: 118px;
+    accent-color: var(--wb-primary);
+    cursor: pointer;
+    margin: 0;
+  }
+
+  .mk-width-val {
+    min-width: 40px;
+    text-align: right;
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-primary);
+  }
+
+  .mk-presets {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .mk-presets button {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    border-radius: 5px;
+    padding: 2px 5px;
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .mk-presets button:hover {
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+  .mk-presets button.active {
+    background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+    color: var(--wb-primary);
+  }
+
+  /* ===== 8-Concept Compact Breathing Badge Gallery (C1-C8) ===== */
+  .mk-sbn-strip {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .mk-sbn-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .mk-sbn-hd-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .mk-sbn-title {
+    font-size: 12.5px;
+    font-weight: 750;
+    color: var(--wb-fg);
+  }
+
+  .mk-sbn-active-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+    color: var(--wb-primary);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .mk-sbn-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .mk-sbn-tool-grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mk-breathe-btn {
+    border: 0;
+    border-radius: 8px;
+    background: var(--wb-well);
+    color: var(--wb-muted-fg);
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 650;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background .12s ease, color .12s ease;
+  }
+  .mk-breathe-btn:hover {
+    background: var(--wb-chip-hover);
+    color: var(--wb-fg);
+  }
+  .mk-breathe-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--sbn-accent) 16%, var(--wb-well));
+    color: var(--wb-fg);
+  }
+  .mk-breathe-btn:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+  .mk-breathe-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--sbn-accent);
+    opacity: .45;
+  }
+  .mk-breathe-btn[aria-pressed="true"] .mk-breathe-dot {
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  }
+
+  .mk-sbn-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @media (max-width: 900px) {
+    .mk-sbn-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 480px) {
+    .mk-sbn-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .mk-sbn-card {
+    border: 0;
+    border-radius: 9px;
+    background: var(--wb-well);
+    padding: 9px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    text-align: left;
+    cursor: pointer;
+    transition: background .12s ease, box-shadow .12s ease;
+  }
+
+  .mk-sbn-card:hover {
+    background: var(--wb-chip-hover);
+  }
+
+  .mk-sbn-card[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-well));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 58%, transparent);
+  }
+
+  .mk-sbn-card:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+    outline-offset: 1px;
+  }
+
+  .mk-sbn-card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mk-sbn-code {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--wb-primary);
+    flex: none;
+  }
+
+  .mk-sbn-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+  }
+
+  .mk-sbn-wtag {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    flex: none;
+  }
+
+  .mk-sbn-preview {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--wb-card);
+    min-width: 0;
+    --rs-ground: var(--wb-card);
+  }
+
+  .mk-sbn-preview .hb {
+    flex: none;
+  }
+
+  .mk-sbn-preview .mk-pv-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--wb-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 1 auto;
+  }
+
+  .mk-sbn-preview .mk-pv-act {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    color: color-mix(in srgb, var(--wb-muted-fg) 75%, transparent);
+  }
+
+  .mk-sbn-preview .mk-pv-when {
+    flex: none;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+  }
+
+  .mk-sbn-desc {
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--wb-muted-fg);
+  }
+
+  /* ===== Stage Layout ===== */
+  .mk-stage {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  .mk-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  .mk-col[hidden] {
+    display: none;
+  }
+
+  .mk-col-hd {
+    width: var(--rail-w);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 4px;
+  }
+
+  .mk-col-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 750;
+    color: var(--wb-fg);
+    white-space: nowrap;
+  }
+
+  .mk-badge-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+  .mk-badge-tag.before {
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+  }
+  .mk-badge-tag.after {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+
+  .mk-col-note {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ===== Shared Werkschaft Rail Card (.rail) ===== */
+  .rail {
+    width: var(--rail-w);
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .rail.rail-after {
+    container-type: inline-size;
+    container-name: after-rail;
+  }
+
+  .rail .rhd {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px 8px 12px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+  }
+  .rail .rtitle {
+    color: var(--wb-fg);
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+  .rail .rsp { flex: 1; }
+
+  .rail .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 18px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rail .radd, .rail .rnew, .rail .rpwt, .rail .rref, .rail .rfh, .rail .r-config-gear {
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    cursor: pointer;
+  }
+
+  .rail .rref {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .rail .rref:hover {
+    color: var(--wb-primary);
+    background: var(--wb-muted);
+  }
+
+  .rail .radd, .rail .rnew, .rail .rpwt {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    flex: none;
+    opacity: .65;
+  }
+  .rail .radd .i, .rail .rnew .i, .rail .rpwt .i {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.8;
+  }
+
+  .rail .rlist {
+    padding-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rail .wsbar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 10px 3px 12px;
+    min-height: 28px;
+    min-width: 0;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+  }
+  .rail .wstog {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+  }
+  .rail .wsbar .wsi {
+    display: inline-flex;
+    flex: none;
+    opacity: .8;
+  }
+  .rail .wsbar .nm {
+    font-size: 13px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 0 1 auto;
+  }
+  .rail .wsbar .pp {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    opacity: .6;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .rail .wsbar .ct {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: rgb(127 127 127 / .28);
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rail .wsbody {
+    padding-top: 2px;
+  }
+  .rail .rwt {
+    padding: 4px 0 2px;
+  }
+  .rail .wthd {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px 2px 28px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+    min-width: 0;
+  }
+  .rail .wthd > .i {
+    width: 12px;
+    height: 12px;
+    flex: none;
+  }
+  .rail .wthd .wt-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .rail .wthd .br {
+    flex: 0 0 auto;
+    font-family: var(--wb-mono);
+    font-weight: 700;
+    color: var(--wb-fg);
+    white-space: nowrap;
+  }
+  .rail .wthd .wtroot {
+    display: inline-flex;
+    flex: none;
+  }
+  .rail .wthd .wtroot .i {
+    width: 10px;
+    height: 10px;
+  }
+  .rail .wthd .wf {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1 1 0;
+  }
+  .rail .wthd .rficons {
+    display: inline-flex;
+    flex: none;
+    gap: 2px;
+    margin-left: auto;
+  }
+  .rail .rfh {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+  }
+  .rail .rfh .i {
+    width: 12px;
+    height: 12px;
+    stroke-width: 1.8;
+  }
+  .rail .wthd .gs {
+    font-weight: 600;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    margin-left: 2px;
+  }
+
+  .rail .wsbody > .rsessions {
+    margin-top: 4px;
+  }
+  .rail .rsessions {
+    margin: 0 8px 0 33px;
+    padding-left: 0;
+    border-left: 2px solid var(--wb-muted);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  /* ===== Harness Badge (.hb & .hiw) ===== */
+  .rail .hiw {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .hb {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 24px;
+    height: 15px;
+    border-radius: 4.5px;
+    font: 800 10px/1 ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif;
+    background: #3b7be8;
+    color: #fff;
+  }
+  .hb[data-h="agy"]::before {
+    content: "Ag";
+  }
+
+  .hb .hbr {
+    position: absolute;
+    inset: -2px;
+    box-sizing: border-box;
+    padding: 2px;
+    border-radius: 6.5px;
+    z-index: 2;
+    pointer-events: none;
+    contain: paint;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  .hb .hbr::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 64px;
+    height: 64px;
+    margin: -32px 0 0 -32px;
+    background: conic-gradient(#d6dde8 0 100deg, transparent 100deg 360deg);
+    animation: hbspin 1.1s linear infinite;
+    animation-delay: inherit;
+  }
+  @keyframes hbspin {
+    to { transform: rotate(360deg); }
+  }
+
+  .rail .qdot {
+    position: absolute;
+    z-index: 3;
+    top: -3px;
+    left: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--wb-accent-policy);
+    box-shadow: 0 0 0 1.5px var(--rs-ground);
+  }
+
+  .rail .hstar {
+    position: absolute;
+    z-index: 2;
+    left: -4px;
+    bottom: -4px;
+    width: 10px;
+    height: 10px;
+    color: var(--star);
+  }
+  .rail .hstar .i {
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+    stroke: var(--rs-ground);
+    stroke-width: 4.5;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+
+  /* ===== Shared Row Base (.rs) ===== */
+  .rail .rs {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+    padding-left: 14px;
+    border-radius: 6px;
+    min-width: 0;
+    cursor: pointer;
+    --rs-ground: var(--wb-card);
+  }
+
+  .rail .rs.cur {
+    background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  }
+  .rail .rs.cur::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--wb-primary);
+    pointer-events: none;
+  }
+
+  .rail:not(.state-resting) .rs:hover,
+  .rail.state-hover .rs {
+    background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card));
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card));
+  }
+  .rail:not(.state-resting) .rs.cur:hover,
+  .rail.state-hover .rs.cur {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  }
+
+  .rail .drgrip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    display: flex;
+    justify-content: center;
+    padding-top: 6px;
+    color: var(--wb-muted-fg);
+    opacity: 0;
+    transition: opacity .12s;
+    pointer-events: none;
+  }
+  .rail .drgrip .i {
+    width: 10px;
+    height: 14px;
+    stroke-width: 2.4;
+  }
+
+  .rail:not(.state-resting) .rs:hover .drgrip,
+  .rail:not(.state-resting) .rs:focus-within .drgrip,
+  .rail.state-hover .rs .drgrip {
+    opacity: .72;
+  }
+
+  .rail .drbody {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rail .rid {
+    font-family: var(--wb-mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .rail .rid.lbl {
+    font-family: var(--wb-sans);
+    font-weight: 600;
+  }
+  .rail .rs.cur .rid {
+    color: var(--wb-fg);
+  }
+
+  .rail .when {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex: none;
+  }
+
+  /* Collapsed parent 2nd line (.drmeta & .b-tokens) */
+  .rail .drmeta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    margin-top: -2px;
+    padding: 0 6px 5px 0;
+  }
+  .rail .kidtog {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    height: 16px;
+    margin-left: -3px;
+    padding: 0 3px 0 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .rail .kidtog .i {
+    width: 12px;
+    height: 12px;
+    stroke-width: 1.8;
+  }
+  .rail .kidtog .i:first-child {
+    transform: rotate(-90deg);
+  }
+  .rail .kidtog .i + .i {
+    width: 11px;
+    height: 11px;
+    stroke-width: 1.7;
+    margin: 0 1px;
+  }
+  .rail .b-tokens {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+  }
+  .rail .b-tok {
+    display: inline-flex;
+    align-items: center;
+    gap: 3.5px;
+    line-height: 1;
+  }
+  .rail .b-dot {
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .rail .b-dot.run { background: var(--wb-primary); }
+  .rail .b-dot.idle { box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--wb-muted-fg) 75%, transparent); }
+  .rail .b-tok.run {
+    color: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg));
+    font-weight: 600;
+  }
+  .rail .b-tok.sub {
+    color: color-mix(in srgb, var(--wb-muted-fg) 78%, transparent);
+    gap: 2.5px;
+    margin-left: 1px;
+  }
+  .rail .b-tok.sub .i {
+    width: 10.5px;
+    height: 10.5px;
+    opacity: .85;
+  }
+
+  /* Hover action buttons shared geometry */
+  .rail .r-config-gear,
+  .rail .dracts button {
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    cursor: pointer;
+  }
+  .rail .r-config-gear .i,
+  .rail .dracts .i {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.65;
+  }
+  .rail .r-config-gear:hover,
+  .rail .dracts button:hover {
+    color: var(--wb-primary);
+    background: var(--wb-muted);
+  }
+  .rail .drstop.d-stop-unsafe {
+    color: var(--wb-fail);
+  }
+  .rail .drstop.d-stop-unsafe:hover {
+    color: var(--wb-fail);
+    background: color-mix(in srgb, var(--wb-fail) 14%, transparent);
+  }
+  .rail .drstop.d-stop-safe:hover {
+    color: var(--wb-fg);
+    background: var(--wb-muted);
+  }
+  .rail .rc-rail-more {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  /* ================================================================
+     BEFORE RAIL (Current production CSS fidelity)
+     ================================================================ */
+  .rail-before .s1 {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .rail-before .rl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 5px 0 5px 5px;
+    margin-left: -5px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 6px;
+  }
+  .rail-before .hosted {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    color: var(--wb-muted-fg);
+  }
+  .rail-before .hosted .i {
+    width: 12px;
+    height: 12px;
+    stroke-width: 1.5;
+  }
+  .rail-before .rs[data-remote-binding="remote_bound"] .hosted {
+    --hosted-fill: var(--rc-remote-green);
+    color: var(--rc-remote-green);
+  }
+  .rail-before .sbn {
+    position: absolute;
+    z-index: 3;
+    top: -4px;
+    right: -4px;
+    width: 10px;
+    height: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    background: var(--rs-ground);
+    box-shadow: 0 0 0 1px var(--rs-ground);
+    color: var(--wb-primary);
+    animation: rail-blink 1.4s steps(4) infinite;
+  }
+  .rail-before .sbn .i {
+    width: 100%;
+    height: 100%;
+    stroke-width: 1.9;
+  }
+  @keyframes rail-blink { 50% { opacity: .25; } }
+
+  .rail-before .drtail {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 5px 8px 5px 0;
+    color: inherit;
+    text-decoration: none;
+  }
+  /* Legacy bloat: reserves 88px even when resting! */
+  .rail-before .rs.hosted-row .drslot {
+    flex: none;
+    min-width: 88px;
+    text-align: right;
+  }
+  .rail-before .r-config-gear {
+    flex: 0 0 21px;
+    width: 21px;
+    height: 21px;
+    margin-right: 5px;
+    opacity: 0;
+    transition: opacity .14s;
+  }
+  .rail-before .dracts {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 32px;
+    display: none;
+    align-items: center;
+    gap: 2px;
+  }
+  .rail-before .dracts button {
+    width: 20px;
+    height: 18px;
+  }
+  .rail-before:not(.state-resting) .rs:hover .dracts,
+  .rail-before:not(.state-resting) .rs:focus-within .dracts,
+  .rail-before.state-hover .rs .dracts {
+    display: flex;
+  }
+  .rail-before:not(.state-resting) .rs:hover .drslot,
+  .rail-before:not(.state-resting) .rs:focus-within .drslot,
+  .rail-before.state-hover .rs .drslot {
+    visibility: hidden;
+  }
+  .rail-before:not(.state-resting) .rs:hover .r-config-gear,
+  .rail-before:not(.state-resting) .rs:focus-within .r-config-gear,
+  .rail-before.state-hover .rs .r-config-gear {
+    opacity: .85;
+  }
+  .rail-before .drmsg {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    margin-top: -4px;
+    padding: 0 8px 5px 0;
+    color: inherit;
+    text-decoration: none;
+  }
+  .rail-before .s2 {
+    display: block;
+    margin-top: 1px;
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  /* ================================================================
+     AFTER RAIL (1-Line Compact Layout Redesign — v3)
+     ================================================================ */
+  .rail-after .s1 {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-height: 28px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 5px 0 0;
+  }
+
+  /* 1st priority group inside .rl: Ag badge (flex:none) + Name (flex:0 1 auto) + Compact Sbn (flex:none)
+     Matches cb43ac046: padding-left 5px + margin-left -5px keeps .qdot/.hstar/.remote-dot 100% unclipped! */
+  .rail-after .rl {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 5px 0 5px 5px;
+    margin-left: -5px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 6px;
+  }
+
+  /* Locked-in (1944)=a: compact green dot at bottom-right of Ag badge for remote_bound only */
+  .rail-after .remote-dot {
+    position: absolute;
+    right: -2.5px;
+    bottom: -2.5px;
+    z-index: 3;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--rc-remote-green);
+    box-shadow: 0 0 0 1.5px var(--rs-ground);
+  }
+
+  /* ================================================================
+     SHARED C1-C8 COMPACT BREATHING SUBAGENT BADGE STYLES
+     Identical markup + CSS in gallery preview cards and #rail-after
+     ================================================================ */
+  @keyframes sbn-breathe-soft {
+    0%, 100% {
+      opacity: .72;
+      filter: drop-shadow(0 0 0 transparent);
+    }
+    50% {
+      opacity: 1;
+      filter: drop-shadow(0 0 3px var(--sbn-glow));
+    }
+  }
+
+  @keyframes sbn-breathe-glow {
+    0%, 100% {
+      opacity: .68;
+      transform: scale(.96);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.03);
+    }
+  }
+
+  @keyframes sbn-orbit {
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes sbn-ring-sweep {
+    0%, 100% {
+      opacity: .74;
+      transform: rotate(0deg);
+    }
+    50% {
+      opacity: 1;
+      transform: rotate(180deg);
+    }
+  }
+
+  @keyframes sbn-spark-tip {
+    0%, 100% { opacity: .48; }
+    50% { opacity: 1; }
+  }
+
+  .sbn-badge {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    user-select: none;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .sbn-badge svg {
+    display: block;
+    flex: none;
+    overflow: visible;
+  }
+
+  /* C1: 아래첨자 로봇 (Subscript ×N) */
+  .sbn-badge.c1 {
+    height: 18px;
+    padding: 1px 6px 0 0;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c1[data-digits="2"] {
+    padding-right: 10px;
+  }
+  .sbn-badge.c1 .c1-bot {
+    width: 13px;
+    height: 13px;
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  }
+  .sbn-badge.c1 .c1-sub {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 750;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* C2: 오빗 스웜 코어 (Orbit Swarm) */
+  .sbn-badge.c2 {
+    width: 18px;
+    height: 18px;
+  }
+  .sbn-badge.c2 .c2-svg {
+    width: 18px;
+    height: 18px;
+  }
+  .sbn-badge.c2 .c2-core {
+    fill: color-mix(in srgb, var(--sbn-accent) 18%, transparent);
+    stroke: var(--sbn-accent);
+    stroke-width: 1;
+    transform-origin: 9px 9px;
+    animation: sbn-breathe-glow 3.0s ease-in-out infinite;
+  }
+  .sbn-badge.c2 .c2-orbit {
+    transform-origin: 9px 9px;
+    animation: sbn-orbit 7.5s linear infinite;
+  }
+  .sbn-badge.c2 .c2-dot {
+    fill: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.6s ease-in-out infinite;
+  }
+  .sbn-badge.c2 .c2-num {
+    position: relative;
+    z-index: 1;
+    font-family: var(--wb-sans);
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1;
+    color: var(--sbn-num);
+  }
+  .sbn-badge.c2[data-digits="2"] .c2-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C3: 스택 덱 로봇 (Stacked Deck) */
+  .sbn-badge.c3 {
+    width: 20px;
+    height: 18px;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c3[data-digits="2"] {
+    width: 22px;
+  }
+  .sbn-badge.c3 .c3-svg {
+    width: 16px;
+    height: 16px;
+  }
+  .sbn-badge.c3 .c3-back {
+    color: color-mix(in srgb, var(--sbn-accent) 44%, transparent);
+  }
+  .sbn-badge.c3 .c3-front-bg {
+    fill: var(--rs-ground);
+  }
+  .sbn-badge.c3 .c3-front {
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 3.0s ease-in-out infinite;
+  }
+  .sbn-badge.c3 .c3-num {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* C4: 노크아웃 카운터 닷 (Rail Dot Match) */
+  .sbn-badge.c4 {
+    width: 20px;
+    height: 18px;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c4[data-digits="2"] {
+    width: 22px;
+  }
+  .sbn-badge.c4 .c4-bot {
+    width: 14px;
+    height: 14px;
+    color: var(--sbn-accent-dim);
+    animation: sbn-breathe-soft 2.9s ease-in-out infinite;
+  }
+  .sbn-badge.c4 .c4-dot {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    min-width: 11px;
+    height: 11px;
+    padding: 0 2px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--sbn-accent);
+    color: var(--sbn-on-dot);
+    box-shadow: 0 0 0 1.5px var(--rs-ground);
+    font-family: var(--wb-sans);
+    font-size: 7.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+  }
+
+  /* C5: 세로 마이크로 스택 (Vertical Stack) */
+  .sbn-badge.c5 {
+    width: 15px;
+    height: 18px;
+    flex-direction: column;
+    justify-content: center;
+    gap: .5px;
+  }
+  .sbn-badge.c5[data-digits="2"] {
+    width: 16px;
+  }
+  .sbn-badge.c5 .c5-bot {
+    width: 10px;
+    height: 10px;
+    color: var(--sbn-accent);
+    animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  }
+  .sbn-badge.c5 .c5-num {
+    font-family: var(--wb-sans);
+    font-size: 7.5px;
+    font-weight: 750;
+    line-height: .95;
+    letter-spacing: -.04em;
+    color: var(--sbn-num);
+  }
+
+  /* C6: 브리딩 링 게이지 (Breathing Ring) */
+  .sbn-badge.c6 {
+    width: 17px;
+    height: 17px;
+  }
+  .sbn-badge.c6 .c6-svg {
+    width: 17px;
+    height: 17px;
+  }
+  .sbn-badge.c6 .c6-track {
+    fill: none;
+    stroke: var(--sbn-ring-track);
+    stroke-width: 1.65;
+  }
+  .sbn-badge.c6 .c6-arc {
+    fill: none;
+    stroke: var(--sbn-accent);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-dasharray: 26 17;
+    transform-origin: 8.5px 8.5px;
+    animation: sbn-ring-sweep 3.1s ease-in-out infinite;
+  }
+  .sbn-badge.c6 .c6-num {
+    position: relative;
+    z-index: 1;
+    font-family: var(--wb-sans);
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1;
+    color: var(--sbn-num);
+  }
+  .sbn-badge.c6[data-digits="2"] .c6-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C7: 로봇 바이저 OLED (Visor Face) */
+  .sbn-badge.c7 {
+    width: 19px;
+    height: 16px;
+  }
+  .sbn-badge.c7[data-digits="2"] {
+    width: 21px;
+  }
+  .sbn-badge.c7 .c7-svg {
+    width: 100%;
+    height: 16px;
+  }
+  .sbn-badge.c7 .c7-chassis {
+    fill: var(--sbn-chassis);
+    stroke: var(--sbn-chassis-stroke);
+    stroke-width: 1.1;
+  }
+  .sbn-badge.c7 .c7-visor {
+    fill: var(--sbn-visor-bg);
+    stroke: var(--sbn-accent);
+    stroke-width: .75;
+    animation: sbn-breathe-soft 2.7s ease-in-out infinite;
+  }
+  .sbn-badge.c7 .c7-num {
+    position: relative;
+    z-index: 1;
+    margin-top: 2.5px;
+    font-family: var(--wb-mono);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--sbn-visor-ink);
+  }
+  .sbn-badge.c7[data-digits="2"] .c7-num {
+    font-size: 7.5px;
+    letter-spacing: -.05em;
+  }
+
+  /* C8: 포크 브랜치 노드 (Fork Spark) */
+  .sbn-badge.c8 {
+    height: 18px;
+    padding: 1px 6px 0 0;
+    justify-content: flex-start;
+  }
+  .sbn-badge.c8[data-digits="2"] {
+    padding-right: 9px;
+  }
+  .sbn-badge.c8 .c8-svg {
+    width: 14px;
+    height: 14px;
+    color: var(--sbn-accent);
+  }
+  .sbn-badge.c8 .c8-stem {
+    stroke: color-mix(in srgb, var(--sbn-accent) 70%, var(--wb-muted-fg));
+    stroke-width: 1.35;
+    fill: none;
+  }
+  .sbn-badge.c8 .c8-root {
+    fill: color-mix(in srgb, var(--sbn-accent) 85%, var(--wb-fg));
+  }
+  .sbn-badge.c8 .c8-tip {
+    fill: var(--sbn-accent);
+    animation: sbn-spark-tip 2.8s ease-in-out infinite;
+  }
+  .sbn-badge.c8 .c8-tip.t2 { animation-delay: .55s; }
+  .sbn-badge.c8 .c8-tip.t3 { animation-delay: 1.1s; }
+  .sbn-badge.c8 .c8-num {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: var(--wb-sans);
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -.03em;
+    color: var(--sbn-num);
+    text-shadow:
+      0 0 2px var(--rs-ground),
+      1px 0 0 var(--rs-ground),
+      -1px 0 0 var(--rs-ground),
+      0 1px 0 var(--rs-ground),
+      0 -1px 0 var(--rs-ground);
+  }
+
+  /* SVG inside preview/rail absolute layers */
+  .sbn-badge.c2 .c2-svg,
+  .sbn-badge.c6 .c6-svg,
+  .sbn-badge.c7 .c7-svg {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+
+  /* Breathe OFF toggle */
+  html[data-breathe="off"] .sbn-badge *,
+  html[data-breathe="off"] .sbn-badge .c2-orbit,
+  html[data-breathe="off"] .mk-breathe-dot {
+    animation: none !important;
+  }
+
+  /* Lowest priority middle live activity: shrinks to 0 before .rid truncates */
+  .rail-after .ract {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 1.3;
+    color: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+    text-decoration: none;
+  }
+  .rail-after .ract.is-reply {
+    color: var(--reply-ink);
+  }
+  .rail-after .ract.is-idle {
+    /* Idle rows keep middle cleanly empty while acting as right-push spacer */
+    pointer-events: none;
+  }
+
+  /* Tight right-hugging timestamp: ZERO hover-button width reservation at rest */
+  .rail-after .drslot {
+    flex: none;
+    margin-left: 6px;
+    text-align: right;
+  }
+
+  /* Hover / Focus-within action cluster: hidden at rest (zero layout reservation) */
+  .rail-after .drhover-acts {
+    display: none;
+    flex: none;
+    align-items: center;
+    gap: 1px;
+    margin-left: auto;
+    padding-left: 6px;
+  }
+  .rail-after .drhover-acts .r-config-gear,
+  .rail-after .drhover-acts .dracts button {
+    width: 19px;
+    height: 19px;
+    border-radius: 4.5px;
+    opacity: 1;
+    margin: 0;
+  }
+  .rail-after .drhover-acts .dracts {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+  }
+
+  /* Strict Resting vs Hover mode switch */
+  .rail-after:not(.state-resting) .rs:hover .ract,
+  .rail-after:not(.state-resting) .rs:focus-within .ract,
+  .rail-after.state-hover .rs .ract {
+    display: none;
+  }
+  .rail-after:not(.state-resting) .rs:hover .drslot,
+  .rail-after:not(.state-resting) .rs:focus-within .drslot,
+  .rail-after.state-hover .rs .drslot {
+    display: none;
+  }
+  .rail-after:not(.state-resting) .rs:hover .drhover-acts,
+  .rail-after:not(.state-resting) .rs:focus-within .drhover-acts,
+  .rail-after.state-hover .rs .drhover-acts {
+    display: inline-flex;
+  }
+
+  /* At ultra-narrow rail widths in hover mode, drop badge if room is needed for Ag + name + 5 actions */
+  @container after-rail (max-width: 248px) {
+    .rail-after:not(.state-resting) .rs:hover .sbn-badge,
+    .rail-after:not(.state-resting) .rs:focus-within .sbn-badge,
+    .rail-after.state-hover .rs .sbn-badge {
+      display: none;
+    }
+  }
+
+  .rail-after .drmeta {
+    margin-top: -1px;
+  }
+
+  /* ===== Concise Korean Legend ===== */
+  .mk-legend {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px 20px;
+  }
+
+  .mk-leg-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mk-leg-hd {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--wb-primary);
+  }
+
+  .mk-leg-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+
+  .mk-leg-list li {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    line-height: 1.45;
+  }
+
+  .mk-leg-list strong {
+    color: var(--wb-fg);
+    font-weight: 650;
+  }
+
+  .mk-prio-num {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .mk-leg-code {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--wb-well);
+    color: var(--wb-fg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hb .hbr::before,
+    .rail-before .sbn,
+    .sbn-badge *,
+    .sbn-badge .c2-orbit,
+    .mk-breathe-dot {
+      animation: none;
+    }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M8 2a4 4 0 0 0 6 6 6 6 0 1 1-6-6z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v1.9M8 12.6v1.9M1.5 8h1.9M12.6 8h1.9M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></symbol>
+  <symbol id="i-robot" viewBox="0 0 16 16"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></symbol>
+  <symbol id="i-hosted" viewBox="0 0 16 16"><rect x="2.5" y="2.8" width="11" height="4.4" rx="1.2" fill="var(--hosted-fill, none)"/><rect x="2.5" y="8.8" width="11" height="4.4" rx="1.2" fill="var(--hosted-fill, none)"/><path d="M5 5h.01M5 11h.01"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="5.8" cy="3.6" r=".5"/><circle cx="10.2" cy="3.6" r=".5"/><circle cx="5.8" cy="8" r=".5"/><circle cx="10.2" cy="8" r=".5"/><circle cx="5.8" cy="12.4" r=".5"/><circle cx="10.2" cy="12.4" r=".5"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5.3" r="2.6"/><path d="M3.2 13.6c.5-2.6 2.4-4.1 4.8-4.1s4.3 1.5 4.8 4.1"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.3h10.4M6.3 4.3V2.8h3.4v1.5"/><path d="M4.2 4.3l.6 8.4a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9l.6-8.4"/><path d="M6.7 7v4M9.3 7v4"/></symbol>
+  <symbol id="i-parallel" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M8 11V8.5c0-1.2-3.5-1.2-3.5-2.5V5M8 8.5c0-1.2 3.5-1.2 3.5-2.5V5"/></symbol>
+</svg>
+
+<div class="mk-wrap">
+  <!-- Interactive Toolbar -->
+  <header class="mk-toolbar">
+    <div class="mk-tb-head">
+      <h1 class="mk-title">세션 레일 1줄 컴팩트 레이아웃</h1>
+      <span class="mk-subpill accent">v3 · C1–C8 컴팩트 브리딩 배지</span>
+      <span class="mk-subpill">Before vs After</span>
+      <span class="mk-tb-toast" id="mk-toast" role="status" aria-live="polite"></span>
+    </div>
+
+    <div class="mk-controls">
+      <div class="mk-ctrl">
+        <span class="mk-ctrl-lbl">보기</span>
+        <div class="mk-seg" role="group" aria-label="보기 전환">
+          <button type="button" data-view="both" aria-pressed="true">나란히 비교</button>
+          <button type="button" data-view="after" aria-pressed="false">개선안만</button>
+        </div>
+      </div>
+
+      <div class="mk-ctrl">
+        <span class="mk-ctrl-lbl">행 상태</span>
+        <div class="mk-seg" role="group" aria-label="호버 상태 전환">
+          <button type="button" data-state="live" aria-pressed="true">Live Hover</button>
+          <button type="button" data-state="resting" aria-pressed="false">Force Resting</button>
+          <button type="button" data-state="hover" aria-pressed="false">Force Hover</button>
+        </div>
+      </div>
+
+      <div class="mk-ctrl">
+        <span class="mk-ctrl-lbl">레일 너비</span>
+        <div class="mk-slider-wrap">
+          <input class="mk-slider" id="mk-width-range" type="range" min="196" max="280" step="2" value="272" aria-label="레일 너비">
+          <span class="mk-width-val" id="mk-width-val">272px</span>
+          <span class="mk-presets">
+            <button type="button" data-w="196" title="최소 폭 196px">196</button>
+            <button type="button" data-w="236" title="좁은 폭 236px">236</button>
+            <button type="button" data-w="272" class="active" title="기본 폭 272px">272</button>
+            <button type="button" data-w="280" title="최대 폭 280px">280</button>
+          </span>
+        </div>
+      </div>
+
+      <div class="mk-ctrl">
+        <span class="mk-ctrl-lbl">테마</span>
+        <div class="mk-seg" role="group" aria-label="테마 전환">
+          <button type="button" data-theme-pick="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-pick="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 8-Concept Compact Breathing Subagent Badge Gallery (C1-C8) -->
+  <section class="mk-sbn-strip" aria-label="컴팩트 브리딩 서브에이전트 배지 8종 비교">
+    <div class="mk-sbn-hd">
+      <div class="mk-sbn-hd-left">
+        <span class="mk-sbn-title">컴팩트 브리딩 배지 8종 (C1–C8 · 클릭 시 아래 After 레일 실시간 적용)</span>
+        <span class="mk-sbn-active-pill" id="mk-sbn-active-label">적용 중: C1 · 아래첨자 로봇</span>
+      </div>
+      <div class="mk-sbn-tools">
+        <button type="button" class="mk-breathe-btn" id="mk-breathe-toggle" aria-pressed="true" title="부드러운 브리딩 애니메이션 켜기/끄기">
+          <span class="mk-breathe-dot" aria-hidden="true"></span>
+          <span id="mk-breathe-label">Breathe 애니메이션 ON</span>
+        </button>
+        <div class="mk-sbn-tool-grp">
+          <span class="mk-ctrl-lbl">카운트 시뮬레이션</span>
+          <div class="mk-seg" role="group" aria-label="서브에이전트 카운트 시뮬레이션">
+            <button type="button" data-sim-count="1" aria-pressed="false">1</button>
+            <button type="button" data-sim-count="3" aria-pressed="true">3</button>
+            <button type="button" data-sim-count="12" aria-pressed="false">12</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="mk-sbn-grid" id="mk-sbn-grid"></div>
+  </section>
+
+  <!-- Rail Comparison Stage -->
+  <main class="mk-stage">
+    <!-- BEFORE COLUMN -->
+    <section class="mk-col" id="col-before" aria-label="Before 현재 레이아웃">
+      <div class="mk-col-hd">
+        <span class="mk-col-title"><span class="mk-badge-tag before">Before</span> 현재 구조</span>
+        <span class="mk-col-note">.hosted + .drslot(88px) + 2줄 .drmsg</span>
+      </div>
+      <aside class="rail rail-before" id="rail-before">
+        <div class="rhd">
+          <b class="rtitle">세션</b>
+          <button type="button" class="radd" aria-label="워크스페이스 추가" title="워크스페이스 추가"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <span class="rsp"></span>
+          <span class="chip">라이브 7</span>
+          <button type="button" class="rref" aria-label="유휴 세션 잠재우기" title="유휴 세션 잠재우기"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+          <button type="button" class="rref" aria-label="새로고침" title="새로고침"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="rlist" id="rlist-before"></div>
+      </aside>
+    </section>
+
+    <!-- AFTER COLUMN -->
+    <section class="mk-col" id="col-after" aria-label="After 1줄 컴팩트 레이아웃">
+      <div class="mk-col-hd">
+        <span class="mk-col-title"><span class="mk-badge-tag after">After</span> 1줄 컴팩트 개선안</span>
+        <span class="mk-col-note">0px 호버 예약 · 15–22px 브리딩 배지</span>
+      </div>
+      <aside class="rail rail-after" id="rail-after" data-sbn-style="c1">
+        <div class="rhd">
+          <b class="rtitle">세션</b>
+          <button type="button" class="radd" aria-label="워크스페이스 추가" title="워크스페이스 추가"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <span class="rsp"></span>
+          <span class="chip">라이브 7</span>
+          <button type="button" class="rref" aria-label="유휴 세션 잠재우기" title="유휴 세션 잠재우기"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+          <button type="button" class="rref" aria-label="새로고침" title="새로고침"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="rlist" id="rlist-after"></div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Concise Korean Legend -->
+  <footer class="mk-legend" aria-label="레이아웃 설계 규칙 요약">
+    <section class="mk-leg-sec">
+      <div class="mk-leg-hd">Flex 축소 우선순위 (Resting) &amp; 배지 점유폭</div>
+      <ul class="mk-leg-list">
+        <li><span class="mk-prio-num">1</span><span><strong>Badge · 서브에이전트 · Time 고정</strong> (<span class="mk-leg-code">flex: none</span>) — <span class="mk-leg-code">Ag</span>, 15–22px 초소형 배지, 타임스탬프는 어떤 폭(<span class="mk-leg-code">196px–280px</span>)에서도 잘리지 않음</span></li>
+        <li><span class="mk-prio-num">2</span><span><strong>세션 이름 2차 축소</strong> (<span class="mk-leg-code">flex: 0 1 auto</span>) — 가운데 활동 텍스트가 <span class="mk-leg-code">0px</span>로 접힌 뒤에만 말줄임(<span class="mk-leg-code">…</span>)</span></li>
+        <li><span class="mk-prio-num">3</span><span><strong>가운데 실시간 활동 최우선 양보</strong> (<span class="mk-leg-code">flex: 1 1 0</span>) — 작업 중일 때만 1줄 표시(유휴 시 깨끗한 공백), 좁아지면 가장 먼저 축소</span></li>
+      </ul>
+    </section>
+
+    <section class="mk-leg-sec">
+      <div class="mk-leg-hd">v2 확정 규칙 유지 · 배지 클리핑 · 구현 스코프</div>
+      <ul class="mk-leg-list">
+        <li><span><strong>원격 표시 확정 (<span class="mk-leg-code">(1944)=a</span>):</strong> 일반 <span class="mk-leg-code">.hosted</span> 제거, <span class="mk-leg-code">remote_bound</span>만 <span class="mk-leg-code">Ag</span> 우하단 <span class="mk-leg-code">7px #56d364</span>(<span class="mk-leg-code">1.5px --rs-ground</span> 헤일로) 점 표시</span></li>
+        <li><span><strong>원형 배지 클리핑 방지:</strong> <span class="mk-leg-code">.rail-after .rl</span>의 <span class="mk-leg-code">padding: 5px 0 5px 5px; margin-left: -5px</span> 및 <span class="mk-leg-code">.s1</span> <span class="mk-leg-code">padding: 0 5px 0 0</span> 유지 — <span class="mk-leg-code">.qdot</span>·<span class="mk-leg-code">.hstar</span>·<span class="mk-leg-code">.remote-dot</span> 및 C1–C8 아래첨자 무클리핑</span></li>
+        <li><span><strong>호버 / 포커스:</strong> 타임스탬프·활동 텍스트를 숨기고 좌측 그립 + 우측 액션 5종(<span class="mk-leg-code">⚙ ⋯ ✎ ⧉ ⏹</span>)을 우측 끝 정렬로 노출 (<span class="mk-leg-code">≤248px</span> 호버 시 배지 자동 생략)</span></li>
+        <li><span><strong>프로덕션 구현 범위 (스코프 고정):</strong> 실제 반영은 <strong>내부 행 <span class="mk-leg-code">.s1</span> 슬롯 배치 및 Resting/Hover 전환</strong>으로만 한정하며, 외곽 레일 컨테이너 패딩·클리핑이나 기존 1줄 컴팩트 프레임 구조는 변경하지 않음</span></li>
+      </ul>
+    </section>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CONCEPTS = [
+    {
+      id: "c1",
+      code: "C1",
+      name: "아래첨자 로봇",
+      widthTag: "~19px",
+      desc: "13px 시안 브리딩 로봇 우하단에 8.5px ×N 아래첨자 밀착 (--rs-ground 노크아웃)"
+    },
+    {
+      id: "c2",
+      code: "C2",
+      name: "오빗 스웜 코어",
+      widthTag: "18px",
+      desc: "코어 숫자 주위를 3개의 2.2px 발광 위성점이 부드럽게 공전·브리딩"
+    },
+    {
+      id: "c3",
+      code: "C3",
+      name: "스택 덱 로봇",
+      widthTag: "20px",
+      desc: "겹쳐진 후면 봇 실루엣 + 전면 브리딩 봇으로 복수 워커 깊이감 표현"
+    },
+    {
+      id: "c4",
+      code: "C4",
+      name: "노크아웃 카운터 닷",
+      widthTag: "20px",
+      desc: ".qdot/.remote-dot과 동일 언어로 11px 원형 카운터 닷 + 1.5px 헤일로"
+    },
+    {
+      id: "c5",
+      code: "C5",
+      name: "세로 마이크로 스택",
+      widthTag: "15px",
+      desc: "28px 행 높이를 활용해 10px 봇 아래 ×N을 세로 배치 (가로 점유 최소)"
+    },
+    {
+      id: "c6",
+      code: "C6",
+      name: "브리딩 링 게이지",
+      widthTag: "17px",
+      desc: "17×17px 단일 원형 텔레메트리 링 아크가 중앙 숫자 주위를 순환·브리딩"
+    },
+    {
+      id: "c7",
+      code: "C7",
+      name: "로봇 바이저 OLED",
+      widthTag: "19px",
+      desc: "미니 로봇 헤드의 시안 OLED 바이저 화면 안에 카운트 숫자를 직접 표시"
+    },
+    {
+      id: "c8",
+      code: "C8",
+      name: "포크 브랜치 노드",
+      widthTag: "~19px",
+      desc: "부모 노드에서 갈라진 서브 스레드 끝점이 순차 브리딩 + 우하단 숫자"
+    }
+  ];
+
+  var ROWS = [
+    {
+      id: "main",
+      name: "메인",
+      working: true,
+      subagents: 3,
+      qdot: true,
+      starred: false,
+      remote: false,
+      cur: false,
+      activity: "ws/git.merge_plan · 2개 브랜치",
+      actType: "tool",
+      beforeMsg: "ws/git.merge_plan · 2개 브랜치 병합 순서 검토 중",
+      when: "지금",
+      safeStop: false,
+      kids: null
+    },
+    {
+      id: "sub",
+      name: "서브",
+      working: true,
+      subagents: 0,
+      qdot: true,
+      starred: false,
+      remote: false,
+      cur: false,
+      activity: "응답 작성 중…",
+      actType: "reply",
+      beforeMsg: "응답 작성 중…",
+      when: "24초",
+      safeStop: false,
+      kids: null
+    },
+    {
+      id: "art",
+      name: "아트",
+      working: false,
+      subagents: 0,
+      qdot: true,
+      starred: false,
+      remote: false,
+      cur: true,
+      activity: "",
+      actType: "idle",
+      beforeMsg: "VRM 리깅 에셋 경로 정리 완료했습니다.",
+      when: "16분",
+      safeStop: true,
+      kids: null
+    },
+    {
+      id: "remote",
+      name: "원격",
+      working: true,
+      subagents: 1,
+      qdot: true,
+      starred: false,
+      remote: true,
+      cur: false,
+      activity: "exec_shell · win-tunnel-smoke.py",
+      actType: "tool",
+      beforeMsg: "exec_shell · win-tunnel-smoke.py 실행 중",
+      when: "23초",
+      safeStop: false,
+      kids: null
+    },
+    {
+      id: "codeviewer",
+      name: "코드뷰어",
+      working: false,
+      subagents: 0,
+      qdot: false,
+      starred: true,
+      remote: false,
+      cur: false,
+      activity: "",
+      actType: "idle",
+      beforeMsg: "dashboard-rail.css diff 확인 완료",
+      when: "5분",
+      safeStop: true,
+      kids: null
+    },
+    {
+      id: "rigging",
+      name: "리깅-스튜디오-워크플로우-설계",
+      working: true,
+      subagents: 2,
+      qdot: false,
+      starred: false,
+      remote: false,
+      cur: false,
+      activity: "Read dashboard-rail.css",
+      actType: "tool",
+      beforeMsg: "Read dashboard-rail.css (line 240–330)",
+      when: "1분",
+      safeStop: false,
+      kids: null
+    },
+    {
+      id: "parent",
+      name: "부모-세션",
+      working: true,
+      subagents: 0,
+      qdot: false,
+      starred: false,
+      remote: false,
+      cur: false,
+      activity: "서브에이전트 2개 조율 중",
+      actType: "tool",
+      beforeMsg: "",
+      when: "42초",
+      safeStop: false,
+      kids: { count: 3, run: 2, idle: 1, subTotal: 4 }
+    }
+  ];
+
+  var selectedId = "art";
+  var activeConcept = "c1";
+  var simCount = 3;
+
+  function svgIcon(id, cls) {
+    return '<svg class="i' + (cls ? " " + cls : "") + '" aria-hidden="true"><use href="#' + id + '"/></svg>';
+  }
+
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function robotSvgMarkup(cls) {
+    return (
+      '<svg class="i ' + cls + '" viewBox="0 0 16 16" aria-hidden="true">' +
+        '<path d="M8 2.1v2.1"/>' +
+        '<circle cx="8" cy="1.7" r=".95" fill="currentColor" stroke="none"/>' +
+        '<rect x="2.6" y="4.5" width="10.8" height="8.6" rx="2.5"/>' +
+        '<circle cx="6" cy="8.7" r="1.1" fill="currentColor" stroke="none"/>' +
+        '<circle cx="10" cy="8.7" r="1.1" fill="currentColor" stroke="none"/>' +
+        '<path d="M1.1 7.9v2.2M14.9 7.9v2.2"/>' +
+      '</svg>'
+    );
+  }
+
+  /* Shared C1-C8 markup renderer used identically by gallery cards AND #rail-after */
+  function renderSbnBadge(style, count) {
+    var n = Number(count) || 0;
+    if (n <= 0) return "";
+    var digits = n >= 10 ? "2" : "1";
+    var title = "실행 중인 서브에이전트 " + n + "개";
+
+    switch (style) {
+      case "c1":
+        return (
+          '<span class="sbn-badge c1" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c1-bot") +
+            '<span class="c1-sub">×' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c2":
+        return (
+          '<span class="sbn-badge c2" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c2-svg" viewBox="0 0 18 18" aria-hidden="true">' +
+              '<circle class="c2-core" cx="9" cy="9" r="5.3"/>' +
+              '<g class="c2-orbit">' +
+                '<circle class="c2-dot" cx="9" cy="1.7" r="1.15"/>' +
+                '<circle class="c2-dot" cx="15.3" cy="12.6" r="1.15"/>' +
+                '<circle class="c2-dot" cx="2.7" cy="12.6" r="1.15"/>' +
+              '</g>' +
+            '</svg>' +
+            '<span class="c2-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c3":
+        return (
+          '<span class="sbn-badge c3" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c3-svg" viewBox="0 0 16 16" aria-hidden="true">' +
+              '<rect class="c3-back" x="5.4" y="1.6" width="9" height="7.4" rx="2.1" fill="none" stroke="currentColor" stroke-width="1.45"/>' +
+              '<rect class="c3-front-bg" x="1.5" y="4.8" width="9.6" height="8" rx="2.2"/>' +
+              '<g class="c3-front" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M6.3 2.9v1.8"/>' +
+                '<circle cx="6.3" cy="2.4" r=".85" fill="currentColor" stroke="none"/>' +
+                '<rect x="1.5" y="4.8" width="9.6" height="8" rx="2.2"/>' +
+                '<circle cx="4.5" cy="8.6" r=".95" fill="currentColor" stroke="none"/>' +
+                '<circle cx="8.1" cy="8.6" r=".95" fill="currentColor" stroke="none"/>' +
+              '</g>' +
+            '</svg>' +
+            '<span class="c3-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c4":
+        return (
+          '<span class="sbn-badge c4" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c4-bot") +
+            '<span class="c4-dot">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c5":
+        return (
+          '<span class="sbn-badge c5" data-digits="' + digits + '" title="' + title + '">' +
+            robotSvgMarkup("c5-bot") +
+            '<span class="c5-num">×' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c6":
+        return (
+          '<span class="sbn-badge c6" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c6-svg" viewBox="0 0 17 17" aria-hidden="true">' +
+              '<circle class="c6-track" cx="8.5" cy="8.5" r="6.75"/>' +
+              '<circle class="c6-arc" cx="8.5" cy="8.5" r="6.75"/>' +
+            '</svg>' +
+            '<span class="c6-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c7":
+        var w = n >= 10 ? 21 : 19;
+        var bodyW = n >= 10 ? 18 : 16;
+        var visorW = n >= 10 ? 14.4 : 12.4;
+        var cx = w / 2;
+        return (
+          '<span class="sbn-badge c7" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c7-svg" viewBox="0 0 ' + w + ' 16" aria-hidden="true">' +
+              '<line x1="' + cx + '" y1="1.1" x2="' + cx + '" y2="3.2" stroke="var(--sbn-chassis-stroke)" stroke-width="1.2" stroke-linecap="round"/>' +
+              '<circle cx="' + cx + '" cy="1.1" r="1" fill="var(--sbn-accent)"/>' +
+              '<rect class="c7-chassis" x="1.5" y="3.2" width="' + bodyW + '" height="11.6" rx="3.2"/>' +
+              '<rect class="c7-visor" x="3.3" y="5" width="' + visorW + '" height="8" rx="1.9"/>' +
+            '</svg>' +
+            '<span class="c7-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      case "c8":
+        return (
+          '<span class="sbn-badge c8" data-digits="' + digits + '" title="' + title + '">' +
+            '<svg class="c8-svg" viewBox="0 0 14 14" aria-hidden="true">' +
+              '<path class="c8-stem" d="M3.2 11.2V4.1M3.2 9.2c0-2.1 5-2.1 5-4.7V3.6M3.2 10c1.9 0 5-.2 7.5-2.4" stroke-linecap="round"/>' +
+              '<circle class="c8-root" cx="3.2" cy="11.4" r="1.4"/>' +
+              '<circle class="c8-tip t1" cx="3.2" cy="3.1" r="1.45"/>' +
+              '<circle class="c8-tip t2" cx="8.2" cy="3.1" r="1.45"/>' +
+              '<circle class="c8-tip t3" cx="11.1" cy="7.2" r="1.35"/>' +
+            '</svg>' +
+            '<span class="c8-num">' + n + '</span>' +
+          '</span>'
+        );
+
+      default:
+        return "";
+    }
+  }
+
+  function renderGallery() {
+    var grid = document.getElementById("mk-sbn-grid");
+    grid.innerHTML = CONCEPTS.map(function (c) {
+      var pressed = c.id === activeConcept ? "true" : "false";
+      return (
+        '<button type="button" class="mk-sbn-card" data-sbn="' + c.id + '" aria-pressed="' + pressed + '">' +
+          '<div class="mk-sbn-card-hd">' +
+            '<span class="mk-sbn-code">' + c.code + '</span>' +
+            '<span class="mk-sbn-name">' + esc(c.name) + '</span>' +
+            '<span class="mk-sbn-wtag">' + esc(c.widthTag) + '</span>' +
+          '</div>' +
+          '<div class="mk-sbn-preview" data-sbn-style="' + c.id + '">' +
+            '<span class="hb" data-h="agy"></span>' +
+            '<span class="mk-pv-name">메인</span>' +
+            renderSbnBadge(c.id, simCount) +
+            '<span class="mk-pv-act">merge_plan</span>' +
+            '<span class="mk-pv-when">지금</span>' +
+          '</div>' +
+          '<div class="mk-sbn-desc">' + esc(c.desc) + '</div>' +
+        '</button>'
+      );
+    }).join("");
+  }
+
+  function renderWorkspaceShell(innerHtml) {
+    return (
+      '<section class="rws">' +
+        '<div class="wsbar">' +
+          '<button type="button" class="wstog" aria-expanded="true" title="/Users/kang-sw/ws/devenv">' +
+            '<span class="wsi">' + svgIcon("i-repo") + '</span>' +
+            '<span class="nm">devenv</span>' +
+            '<span class="pp">~/ws/devenv</span>' +
+          '</button>' +
+          '<button type="button" class="radd" aria-label="워크트리 추가" title="워크트리 추가">' + svgIcon("i-plus") + '</button>' +
+          '<button type="button" class="r-config-gear" aria-label="프로젝트 설정" title="프로젝트 설정">' + svgIcon("i-gear") + '</button>' +
+          '<span class="ct">7</span>' +
+        '</div>' +
+        '<div class="wsbody">' +
+          '<div class="rwt">' +
+            '<div class="wthd" title="/Users/kang-sw/ws/devenv">' +
+              svgIcon("i-branch") +
+              '<span class="wt-label">' +
+                '<span class="br">develop</span>' +
+                '<span class="wtroot" title="루트 저장소">' + svgIcon("i-repo") + '</span>' +
+                '<span class="wf">· 루트</span>' +
+              '</span>' +
+              '<button type="button" class="rnew" aria-label="새 세션" title="새 세션">' + svgIcon("i-plus") + '</button>' +
+              '<span class="rficons">' +
+                '<button type="button" class="rfh" aria-label="보관함" title="보관된 세션 2">' + svgIcon("i-archive") + '</button>' +
+                '<button type="button" class="rfh" aria-label="종료됨" title="종료된 세션 4">' + svgIcon("i-trash") + '</button>' +
+              '</span>' +
+              '<button type="button" class="rpwt" aria-label="병렬 워크트리" title="병렬 워크트리 모드">' + svgIcon("i-parallel") + '</button>' +
+              '<span class="gs">±4</span>' +
+            '</div>' +
+            '<div class="rsessions">' + innerHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>'
+    );
+  }
+
+  function renderHoverButtons(row) {
+    var stopIcon = row.safeStop ? svgIcon("i-moon") : svgIcon("i-stop");
+    var stopCls = row.safeStop ? "d-stop-safe" : "d-stop-unsafe";
+    var stopTitle = row.safeStop ? "유휴 세션 재우기" : "작업 중인 세션 강제 중지 (1.5초 길게 누르기)";
+    return (
+      '<button type="button" class="rc-rail-more" title="원격·추가 작업" aria-label="추가 작업">⋯</button>' +
+      '<button type="button" class="drren" title="이름 변경" aria-label="이름 변경">' + svgIcon("i-pencil") + '</button>' +
+      '<button type="button" class="drcopy" title="메일박스 주소 복사" aria-label="메일박스 주소 복사">' + svgIcon("i-copy") + '</button>' +
+      '<button type="button" class="drstop ' + stopCls + '" title="' + stopTitle + '" aria-label="' + stopTitle + '">' + stopIcon + '</button>'
+    );
+  }
+
+  function renderKidsMeta(kids) {
+    if (!kids) return "";
+    return (
+      '<div class="drmeta">' +
+        '<button type="button" class="kidtog" aria-expanded="false" title="하위 세션 ' + kids.count + '개">' +
+          svgIcon("i-chev") + svgIcon("i-person") + '<span class="kn">' + kids.count + '</span>' +
+        '</button>' +
+        '<span class="b-tokens">' +
+          '<span class="b-tok run" title="실행 중 ' + kids.run + '"><i class="b-dot run" aria-hidden="true"></i><span>' + kids.run + '</span></span>' +
+          '<span class="b-tok idle" title="대기 중 ' + kids.idle + '"><i class="b-dot idle" aria-hidden="true"></i><span>' + kids.idle + '</span></span>' +
+          '<span class="b-tok sub" title="하위 서브에이전트 총 ' + kids.subTotal + '"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span>' + kids.subTotal + '</span></span>' +
+        '</span>' +
+      '</div>'
+    );
+  }
+
+  function renderBeforeRow(row) {
+    var isCur = row.id === selectedId;
+    var cls = "rs hosted-row" + (isCur ? " cur" : "") + (row.kids ? " kcol" : "");
+    var remoteAttr = row.remote ? ' data-remote-binding="remote_bound"' : "";
+    var hbInner = row.working ? '<span class="hbr"></span>' : "";
+    var qdotHtml = row.qdot ? '<span class="qdot" title="답변 대기 질문"></span>' : "";
+    var starHtml = row.starred ? '<span class="hstar" title="고정됨">' + svgIcon("i-pin") + '</span>' : "";
+    var sbnHtml = row.subagents > 0 ? '<span class="sbn" title="서브에이전트 ' + row.subagents + '개 실행 중">' + svgIcon("i-robot") + '</span>' : "";
+    var msgHtml = row.beforeMsg ? '<a class="drmsg" href="#' + row.id + '" tabindex="-1"><span class="s2">' + esc(row.beforeMsg) + '</span></a>' : "";
+    var metaHtml = renderKidsMeta(row.kids);
+
+    return (
+      '<div class="' + cls + '" data-rid="' + row.id + '"' + remoteAttr + '>' +
+        '<span class="drgrip" aria-hidden="true">' + svgIcon("i-grip") + '</span>' +
+        '<div class="drbody">' +
+          '<div class="s1">' +
+            '<a class="rl" href="#' + row.id + '">' +
+              '<span class="hiw">' +
+                '<span class="hb" data-h="agy">' + hbInner + '</span>' +
+                qdotHtml + starHtml + sbnHtml +
+              '</span>' +
+              '<span class="rid lbl">' + esc(row.name) + '</span>' +
+              '<span class="hosted" title="' + (row.remote ? "원격 호스팅 연결됨" : "호스팅 세션") + '">' + svgIcon("i-hosted") + '</span>' +
+            '</a>' +
+            '<a class="drtail" href="#' + row.id + '" tabindex="-1">' +
+              '<span class="drslot"><time class="when">' + esc(row.when) + '</time></span>' +
+            '</a>' +
+            '<button type="button" class="r-config-gear" title="세션 설정" aria-label="세션 설정">' + svgIcon("i-gear") + '</button>' +
+            '<span class="dracts">' + renderHoverButtons(row) + '</span>' +
+          '</div>' +
+          metaHtml +
+          msgHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderAfterRow(row) {
+    var isCur = row.id === selectedId;
+    var cls = "rs" + (isCur ? " cur" : "") + (row.kids ? " kcol" : "");
+    var remoteAttr = row.remote ? ' data-remote-binding="remote_bound"' : "";
+    var hbInner = row.working ? '<span class="hbr"></span>' : "";
+    var qdotHtml = row.qdot ? '<span class="qdot" title="답변 대기 질문"></span>' : "";
+    var starHtml = row.starred ? '<span class="hstar" title="고정됨">' + svgIcon("i-pin") + '</span>' : "";
+
+    var remoteDotHtml = row.remote
+      ? '<span class="remote-dot" title="원격 호스트 바인딩 (remote_bound)"></span>'
+      : "";
+
+    var effectiveCount = row.subagents > 0 ? simCount : 0;
+    var sbnBadgeHtml = renderSbnBadge(activeConcept, effectiveCount);
+
+    var actCls = "ract" + (row.actType === "reply" ? " is-reply" : (!row.working ? " is-idle" : ""));
+    var actText = row.working ? esc(row.activity) : "";
+    var metaHtml = renderKidsMeta(row.kids);
+
+    return (
+      '<div class="' + cls + '" data-rid="' + row.id + '"' + remoteAttr + '>' +
+        '<span class="drgrip" aria-hidden="true">' + svgIcon("i-grip") + '</span>' +
+        '<div class="drbody">' +
+          '<div class="s1">' +
+            '<a class="rl" href="#' + row.id + '">' +
+              '<span class="hiw">' +
+                '<span class="hb" data-h="agy">' + hbInner + '</span>' +
+                qdotHtml + starHtml + remoteDotHtml +
+              '</span>' +
+              '<span class="rid lbl">' + esc(row.name) + '</span>' +
+              sbnBadgeHtml +
+            '</a>' +
+            '<span class="' + actCls + '" title="' + actText + '">' + actText + '</span>' +
+            '<span class="drslot"><time class="when">' + esc(row.when) + '</time></span>' +
+            '<span class="drhover-acts">' +
+              '<button type="button" class="r-config-gear" title="세션 설정" aria-label="세션 설정">' + svgIcon("i-gear") + '</button>' +
+              '<span class="dracts">' + renderHoverButtons(row) + '</span>' +
+            '</span>' +
+          '</div>' +
+          metaHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderRails() {
+    document.getElementById("rlist-before").innerHTML = renderWorkspaceShell(ROWS.map(renderBeforeRow).join(""));
+    document.getElementById("rlist-after").innerHTML = renderWorkspaceShell(ROWS.map(renderAfterRow).join(""));
+  }
+
+  function renderAll() {
+    renderGallery();
+    renderRails();
+  }
+
+  function getConceptMeta(id) {
+    for (var i = 0; i < CONCEPTS.length; i++) {
+      if (CONCEPTS[i].id === id) return CONCEPTS[i];
+    }
+    return CONCEPTS[0];
+  }
+
+  var toastTimer = null;
+  function showToast(msg) {
+    var el = document.getElementById("mk-toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove("show");
+    }, 1800);
+  }
+
+  function setActivePressed(selector, attr, val) {
+    var btns = document.querySelectorAll(selector);
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute("aria-pressed", btns[i].getAttribute(attr) === val ? "true" : "false");
+    }
+  }
+
+  function setWidth(px) {
+    var clamped = Math.max(196, Math.min(280, Number(px) || 272));
+    document.documentElement.style.setProperty("--rail-w", clamped + "px");
+    document.getElementById("mk-width-range").value = String(clamped);
+    document.getElementById("mk-width-val").textContent = clamped + "px";
+    var presets = document.querySelectorAll(".mk-presets button");
+    for (var i = 0; i < presets.length; i++) {
+      presets[i].classList.toggle("active", Number(presets[i].getAttribute("data-w")) === clamped);
+    }
+  }
+
+  function setBreathe(on) {
+    document.documentElement.setAttribute("data-breathe", on ? "on" : "off");
+    var btn = document.getElementById("mk-breathe-toggle");
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    document.getElementById("mk-breathe-label").textContent = on ? "Breathe 애니메이션 ON" : "Breathe 애니메이션 OFF";
+  }
+
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (btn) {
+      if (btn.hasAttribute("data-view")) {
+        var v = btn.getAttribute("data-view");
+        setActivePressed("[data-view]", "data-view", v);
+        document.getElementById("col-before").hidden = (v === "after");
+        return;
+      }
+      if (btn.hasAttribute("data-state")) {
+        var s = btn.getAttribute("data-state");
+        setActivePressed("[data-state]", "data-state", s);
+        var rails = document.querySelectorAll(".rail");
+        for (var i = 0; i < rails.length; i++) {
+          rails[i].classList.toggle("state-resting", s === "resting");
+          rails[i].classList.toggle("state-hover", s === "hover");
+        }
+        return;
+      }
+      if (btn.hasAttribute("data-theme-pick")) {
+        var t = btn.getAttribute("data-theme-pick");
+        document.documentElement.setAttribute("data-theme", t);
+        setActivePressed("[data-theme-pick]", "data-theme-pick", t);
+        showToast("테마: " + (t === "light" ? "Light" : "Dark"));
+        return;
+      }
+      if (btn.id === "mk-breathe-toggle") {
+        var curOn = document.documentElement.getAttribute("data-breathe") !== "off";
+        setBreathe(!curOn);
+        showToast("Breathe 애니메이션 " + (!curOn ? "ON" : "OFF"));
+        return;
+      }
+      if (btn.hasAttribute("data-sim-count")) {
+        var nextCount = Number(btn.getAttribute("data-sim-count")) || 3;
+        simCount = nextCount;
+        setActivePressed("[data-sim-count]", "data-sim-count", String(nextCount));
+        renderAll();
+        showToast("카운트 시뮬레이션: " + nextCount);
+        return;
+      }
+      if (btn.hasAttribute("data-sbn")) {
+        var sbn = btn.getAttribute("data-sbn");
+        activeConcept = sbn;
+        var meta = getConceptMeta(sbn);
+        document.getElementById("rail-after").setAttribute("data-sbn-style", sbn);
+        document.getElementById("mk-sbn-active-label").textContent = "적용 중: " + meta.code + " · " + meta.name;
+        renderAll();
+        showToast("배지 적용: " + meta.code + " · " + meta.name);
+        return;
+      }
+      if (btn.hasAttribute("data-w")) {
+        setWidth(btn.getAttribute("data-w"));
+        return;
+      }
+      if (btn.closest(".rs")) {
+        e.preventDefault();
+        var rowEl = btn.closest(".rs");
+        var rName = rowEl.querySelector(".rid") ? rowEl.querySelector(".rid").textContent : "";
+        var label = btn.getAttribute("aria-label") || btn.getAttribute("title") || "동작";
+        showToast(rName + " · " + label);
+        return;
+      }
+    }
+
+    var linkOrRow = e.target.closest(".rs");
+    if (linkOrRow) {
+      e.preventDefault();
+      var rid = linkOrRow.getAttribute("data-rid");
+      if (rid && rid !== selectedId) {
+        selectedId = rid;
+        renderRails();
+      }
+    }
+  });
+
+  document.getElementById("mk-width-range").addEventListener("input", function (e) {
+    setWidth(e.target.value);
+  });
+
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setBreathe(false);
+  }
+
+  renderAll();
+  setWidth(272);
+})();
+</script>
+</body>
+</html>

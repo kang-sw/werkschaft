@@ -5,13 +5,13 @@
   "use strict";
   // item: [section id, optional nav-label key]; no label key means the section's own title.
   var groups = [
-    {id: "workflow", label: "js.settings.nav.workflow", items: [["workflow"], ["prompts"]]},
-    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["agents"], ["tier_routing"], ["profiles"]]},
+    {id: "workflow", label: "js.settings.nav.workflow", items: [["workflow"], ["execution"], ["compaction"], ["review"], ["prompts"]]},
+    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["agents"], ["tier_routing"]]},
     {id: "account-auth", label: "js.settings.nav.account_auth", items: [["account"], ["voice"]]},
     {id: "companion", label: "js.settings.nav.companion", items: [
       ["companion", "js.settings.nav.companion_general"], ["companion_avatars"], ["companion_soul"]
     ]},
-    {id: "system-adapters", label: "js.settings.nav.system_adapters", items: [["compaction"], ["adapters"], ["extensions"]]}
+    {id: "system-adapters", label: "js.settings.nav.system_adapters", items: [["hosted"], ["adapters"], ["extensions"]]}
   ];
   var order = [];
   groups.forEach(function (group) { group.items.forEach(function (item) { order.push(item[0]); }); });

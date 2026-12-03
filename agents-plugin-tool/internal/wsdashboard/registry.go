@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -279,8 +281,9 @@ type registrationCacheEntry struct {
 	reg  Registration
 	// dirInfo and dirAt are the session directory's listing stamp and when it
 	// last backed a full stat check; see readRegistrationListed.
-	dirInfo os.FileInfo
-	dirAt   time.Time
+	dirInfo  os.FileInfo
+	dirStamp wsstate.DirStamp
+	dirAt    time.Time
 }
 
 // forgetRegistration drops path's parsed row after this process replaced or
@@ -289,6 +292,23 @@ func forgetRegistration(path string) {
 	registrationCache.mu.Lock()
 	delete(registrationCache.entries, path)
 	registrationCache.mu.Unlock()
+}
+
+// equal compares exit evidence by value because cache clones own fresh pointers.
+func (r Registration) equal(other Registration) bool {
+	if !equalIntPtr(r.HostExitCode, other.HostExitCode) || !equalIntPtr(r.HostExitSignal, other.HostExitSignal) {
+		return false
+	}
+	r.HostExitCode, other.HostExitCode = nil, nil
+	r.HostExitSignal, other.HostExitSignal = nil, nil
+	return r == other
+}
+
+func equalIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // clone gives the caller its own copies of the row's pointer fields, so a
@@ -372,19 +392,50 @@ func ReadRegistrations(dir string) ([]Registration, error) {
 // failed reports uncertainty without changing the public best-effort listing.
 // Consumers needing admission authority must not treat unreadable as absent.
 func readRegistrations(dir string, failed func(string, error)) ([]Registration, error) {
-	entries, err := wsstate.ReadDir(filepath.Join(dir, sessionsDirName))
+	return readRegistrationsDetailed(dir, failed, nil)
+}
+
+func readRegistrationsDetailed(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
+	sessionsPath := filepath.Join(dir, sessionsDirName)
+	entries, err := wsstate.ReadDir(sessionsPath)
 	if errors.Is(err, os.ErrNotExist) {
+		// On Windows (Go 1.23), os.ReadDir on a non-directory path can fail
+		// with ERROR_PATH_NOT_FOUND/ERROR_FILE_NOT_FOUND, which satisfies
+		// os.ErrNotExist. Disambiguate only on the error path so steady-state
+		// listings pay zero extra I/O.
+		if runtime.GOOS == "windows" {
+			if info, statErr := wsstate.Stat(sessionsPath); statErr == nil && !info.IsDir() {
+				return nil, &os.PathError{Op: "readdir", Path: sessionsPath, Err: syscall.ENOTDIR}
+			}
+		}
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if len(entries) == 0 && runtime.GOOS == "windows" {
+		// On Windows with Go 1.23 (before O_DIRECTORY in openDirNolog),
+		// GetFileInformationByHandleEx(FileIdBothDirectoryRestartInfo) on a
+		// regular file can hit ERROR_FILE_NOT_FOUND and return an empty slice
+		// with nil error. Verify only on an empty listing on Windows so
+		// non-empty steady-state listings pay zero extra I/O.
+		if info, statErr := wsstate.Stat(sessionsPath); statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				return nil, statErr
+			}
+		} else if !info.IsDir() {
+			return nil, &os.PathError{Op: "readdir", Path: sessionsPath, Err: syscall.ENOTDIR}
+		}
 	}
 	var out []Registration
 	for _, entry := range entries {
 		if !entry.IsDir() || !ValidReplyID(entry.Name()) {
 			continue
 		}
-		if reg, err := readRegistrationListed(dir, entry); err == nil {
+		if reg, stamp, changed, revalidated, err := readRegistrationListedDetail(dir, entry); err == nil {
+			if listed != nil {
+				listed(reg, stamp, changed, revalidated)
+			}
 			out = append(out, reg)
 		} else if failed != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {
 			failed(entry.Name(), err)

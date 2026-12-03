@@ -1,0 +1,290 @@
+/* Extracted canonical root tokens + .rpop + .hb from page.css, dashboard.css, dashboard-rail-popovers.css */
+:root {
+  --scrim: rgb(0 0 0 / .28);
+  --wb-bg: #f3f3f0;
+  --wb-fg: #1b1d21;
+  --wb-card: #ffffff;
+  --wb-muted: #e9e8e3;
+  --wb-muted-fg: #5f646b;
+  --wb-well: #eaeae5;
+  --wb-primary: #2b62d9;
+  --wb-primary-fg: #ffffff;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-ok: #1d7348;
+  --wb-fail: #c0262d;
+  --wb-warn: #c27a00;
+  --wb-warn-ink: #a35f00;
+  --wb-hot: #d95d16;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+  --wb-radius: 12px;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --z-popovers: 60;
+  color-scheme: light dark;
+}
+
+:root:not([data-theme="light"]),
+:root[data-theme="dark"] {
+  --wb-bg: #141518;
+  --wb-fg: #e7e7e4;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-muted-fg: #a2a6ad;
+  --wb-well: #16181c;
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-ok: #6cc39a;
+  --wb-fail: #f0797e;
+  --wb-warn: #e0a36c;
+  --wb-warn-ink: #e0a36c;
+  --wb-hot: #fb923c;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent; }
+*:hover { scrollbar-color: color-mix(in srgb, var(--wb-fg) 42%, transparent) transparent; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--wb-bg);
+  color: var(--wb-fg);
+  font: 13px/1.45 var(--wb-sans);
+}
+
+button { font: inherit; color: inherit; }
+
+/* Production .rpop base (from dashboard-rail-popovers.css) */
+.rpop {
+  position: fixed;
+  z-index: var(--z-popovers);
+  width: 330px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  border-radius: 10px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+.rpop[hidden] { display: none; }
+.rpop [hidden] { display: none !important; }
+
+/* Harness badge .hb for the bottom-bar trigger (from dashboard.css) */
+.hb { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 24px; height: 15px; border-radius: 4.5px; font: 800 10px/1 "WsHarnessBadge", ui-rounded, "Arial Rounded MT Bold", sans-serif; background: #3a3b3f; color: #9a9a9a; }
+.hb.sm { width: 19px; height: 12px; border-radius: 3.5px; font-size: 8px; }
+.hb::before { content: "??"; }
+.hb[data-h="claude"] { background: #d97757; color: #fff; }
+.hb[data-h="claude"]::before { content: "Cl"; }
+.hb[data-h="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
+.hb[data-h="pi-rpc"]::before { content: "Pi"; }
+.hb[data-h="codex"] { background: #f2f2f2; color: #1e1f22; }
+.hb[data-h="codex"]::before { content: "Co"; }
+.hb[data-h="agy"] { background: #3b7be8; color: #fff; }
+.hb[data-h="agy"]::before { content: "Ag"; }
+.hb[data-h="werk"] { background: #2f6f5e; color: #fff; }
+.hb[data-h="werk"]::before { content: "Wk"; }
+.hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
+.hb[data-h="openrouter"]::before { content: "OR"; }
+
+/* Mockup comparison host chrome (outside the popover) */
+.m-app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #111216;
+}
+
+.m-bar {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 14px;
+  background: color-mix(in srgb, var(--wb-card) 92%, #111216);
+  box-shadow: 0 1px 0 var(--wb-line), var(--wb-shadow);
+  user-select: none;
+}
+
+.m-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+  font: 800 10px/1 var(--wb-mono);
+  letter-spacing: .05em;
+}
+
+.m-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.m-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+
+.m-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--wb-well);
+}
+
+.m-opt {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: 700 11.5px/1 var(--wb-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.m-opt:hover {
+  color: var(--wb-fg);
+  background: var(--wb-wash);
+}
+
+.m-opt.is-on {
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.m-opt[data-mode="after"].is-on {
+  background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card));
+  color: var(--wb-ok);
+}
+
+.m-opt[data-werk="connected"].is-on {
+  background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card));
+  color: var(--wb-ok);
+}
+
+.m-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+
+.m-dim {
+  font-family: var(--wb-mono);
+  font-weight: 700;
+  color: var(--wb-fg);
+}
+
+.m-dim-note {
+  color: var(--wb-ok);
+  font-weight: 600;
+}
+
+.m-dim-note.is-before {
+  color: var(--wb-muted-fg);
+}
+
+.m-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 14px 16px 18px;
+  overflow: auto;
+  gap: 12px;
+}
+
+.m-vp {
+  flex: none;
+  width: min(1000px, calc(100vw - 16px));
+  height: min(620px, calc(100dvh - 84px));
+  max-width: calc(100vw - 16px);
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  border-radius: 10px;
+}
+
+/* Override fixed positioning inside mockup viewport frame while preserving exact production .rpop/.usage-pop internals */
+.m-vp > .rpop.usage-pop {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+}
+
+/* Simulated bottom bar trigger (for completeness & toggle testing) */
+.m-footer {
+  width: min(1080px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #16181d;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent);
+}
+
+.m-footer .shell-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Ensure footer trigger styles match dashboard-rail-popovers.css */
+.m-footer .usage-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-fg) 4%, transparent);
+  color: var(--wb-fg);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.m-footer .usage-toggle:hover,
+.m-footer .usage-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+}
+.m-footer .usage-column { flex-direction: row; align-items: baseline; gap: 3px; }
+.m-footer .usage-harness { gap: 4px; }
+.m-footer .usage-harness + .usage-harness::before { height: 11px; margin: 0 2px; }
+.m-footer .usage-mark { height: 14px; margin-right: 2px; }

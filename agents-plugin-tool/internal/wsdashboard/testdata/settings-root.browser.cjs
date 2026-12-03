@@ -42,7 +42,7 @@ const [base, emptyBase] = process.argv.slice(2);
     }
     async function rootIsEmpty() {
       await page.waitForFunction(() => document.documentElement.getAttribute('data-rid') === '', null, {timeout: 5000}).catch(() => {});
-      await current().locator('#grid').waitFor();
+      await current().locator('#grid .dlanding').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-rid'), '');
       assert.equal(await page.locator('.rs.cur').count(), 0);
       // The empty main panel holds only the landing lockup (d2921cf02 puts
@@ -50,13 +50,13 @@ const [base, emptyBase] = process.argv.slice(2);
       assert.deepEqual(await current().locator('#grid').evaluate(e => [...e.children].map(c => c.className)), ['dlanding']);
       assert.equal(await current().locator('[data-region="sessions"], #finding, #composer').count(), 0);
     }
-    // Bottom-left footer: Home / Werkschaft settings / UI settings all show a
-    // label (#gear included under data-can-control) without wrapping, clipping
-    // or horizontal overflow.
+    // Bottom-left footer: Home / Memo / Werkschaft settings / UI settings all
+    // show a label (#gear included under data-can-control) without wrapping,
+    // clipping or horizontal overflow.
     async function assertFooterLabels(labels) {
       assert.equal(await page.locator('html').evaluate(e => e.hasAttribute('data-can-control')), true, 'fixture grants data-can-control');
       const buttons = page.locator('#slot-bot-left > .bot-btn');
-      assert.equal(await buttons.count(), 3);
+      assert.equal(await buttons.count(), 4);
       assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), labels);
       assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), labels);
       assert.equal(await page.locator('#gear .bot-lbl').isVisible(), true, '#gear label is visible under data-can-control');
@@ -81,7 +81,7 @@ const [base, emptyBase] = process.argv.slice(2);
     await page.goto(base + '/');
     await rootIsEmpty();
     await page.locator('.usage-number').first().waitFor();
-    await assertFooterLabels(['Home', 'Werkschaft settings', 'UI settings']);
+    await assertFooterLabels(['Home', 'Memo', 'Werkschaft settings', 'UI settings']);
     assert.equal(await gear.count(), 1);
     assert.equal(await current().locator('#gear, #gmenu, #p-settings').count(), 0);
     await gear.focus(); await page.keyboard.press('Enter');
@@ -118,23 +118,23 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     await page.keyboard.press('Escape');
     await current().locator(editor).fill('Preserve this stored draft');
-    await page.goBack();
-    await page.waitForURL(base + '/');
-    await rootIsEmpty();
+    // Changing language while the active session frame holds a draft waits
+    // (0bc7fcf24): the shell toasts instead of reloading, keeps the page
+    // language and the draft, and applies ko on the user's own reload.
     await openSettings();
     await page.locator('#glang').selectOption('ko');
     assert.equal((await context.cookies()).find(c => c.name === 'ws_dashboard_lang').value, 'ko');
-    // A cached hidden session frame (cd1c99614) still holds the stored draft,
-    // so the language reload waits (0bc7fcf24): the shell toasts instead of
-    // reloading, keeps the page language and the draft, and applies ko on the
-    // user's own reload.
     await page.locator('#wstoasts .wstoast', { hasText: 'The language changed. Reload to apply it.' }).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-lang'), 'en', 'the held reload leaves the page language unchanged');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await current().locator('#ctext').inputValue(), 'Preserve this stored draft', 'the draft survives the held language change');
+    await page.goBack();
+    await page.waitForURL(base + '/');
+    await rootIsEmpty();
     await page.locator('.rl[href="/s/livesession"]').click();
     await current().locator(editor).waitFor();
-    assert.equal(await current().locator('#ctext').inputValue(), 'Preserve this stored draft', 'the draft survives the held language change');
+    await page.waitForFunction(() => document.querySelector('.sframe.on')?.contentDocument?.getElementById('ctext')?.value === 'Preserve this stored draft');
     await page.reload();
     await current().locator('#grid[data-layout="auto"]').waitFor();
     await current().locator('html[data-extra-motion="off"]').waitFor();
@@ -148,7 +148,7 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await page.locator('#gmenu .settings-page-link').count(), 1);
     assert.equal((await page.locator('#gmenu .settings-page-link').textContent()).trim(), 'Werkschaft 설정');
     await page.keyboard.press('Escape');
-    await assertFooterLabels(['홈', 'Werkschaft 설정', 'UI 설정']);
+    await assertFooterLabels(['홈', '메모', 'Werkschaft 설정', 'UI 설정']);
     await openSettings();
     assert.equal(await page.locator('#glang').inputValue(), 'ko');
     assert.equal(await page.locator('#gmenu [data-input="mod"]').getAttribute('aria-pressed'), 'true');
@@ -183,10 +183,10 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await page.locator('.lanbox').count(), 0);
     assert.equal(await page.locator('.usage-column').count(), 0);
     await page.keyboard.press('Escape');
-    // Footer matrix: three labels never clip at any width in any locale, and the
+    // Footer matrix: footer labels never clip at any width in any locale, and the
     // in-page .rfoot (unframed pages) wraps instead of truncating at 220-360px.
-    const L = { en: ['Home', 'Werkschaft settings', 'UI settings'], ko: ['홈', 'Werkschaft 설정', 'UI 설정'], de: ['Startseite', 'Werkschaft-Einstellungen', 'UI-Einstellungen'] };
-    L.fr = ['Accueil', 'Paramètres de Werkschaft', "Paramètres de l'UI"];
+    const L = { en: ['Home', 'Memo', 'Werkschaft settings', 'UI settings'], ko: ['홈', '메모', 'Werkschaft 설정', 'UI 설정'], de: ['Startseite', 'Notizen', 'Werkschaft-Einstellungen', 'UI-Einstellungen'] };
+    L.fr = ['Accueil', 'Mémo', 'Paramètres de Werkschaft', "Paramètres de l'UI"];
     for (const lang of ['en', 'ko', 'de', 'fr']) {
       await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       const mp = await context.newPage();
@@ -197,7 +197,7 @@ const [base, emptyBase] = process.argv.slice(2);
       await mp.locator('.usage-number').first().waitFor({ state: 'attached' });
       assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
       const labels = await mp.locator('#slot-bot-left .bot-btn').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
-      assert.equal(labels.length, 3);
+      assert.equal(labels.length, 4);
       assert.deepEqual(labels, L[lang]);
       for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
         await mp.setViewportSize({ width: w, height: 800 });
@@ -239,7 +239,7 @@ const [base, emptyBase] = process.argv.slice(2);
           aside.style.cssText = `position:fixed;left:0;top:80px;width:${w}px;height:auto;display:flex;flex-direction:column;transform:none;z-index:99`;
           const mk = (cls, label, icon) => `<button type="button" class="btn gear ${cls}" aria-label="${label}">${icon}</button>`;
           const gear = document.querySelector('#gear svg').outerHTML, house = '<svg class="i li" aria-hidden="true"><use href="#l-house"/></svg>';
-          aside.innerHTML = `<div class="rfoot">${mk('settings-toggle', labels[2], gear)}${mk('r-config-global', labels[1], gear)}${mk('rail-home', labels[0], house)}</div>`;
+          aside.innerHTML = `<div class="rfoot">${mk('settings-toggle', labels[3], gear)}${mk('r-config-global', labels[2], gear)}${mk('rail-home', labels[0], house)}</div>`;
           document.body.appendChild(aside);
           const foot = aside.querySelector('.rfoot'), probe = document.createElement('span');
           probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:700 12px system-ui,sans-serif';
@@ -277,6 +277,7 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.deepEqual(context.serviceWorkers(), []);
     assert.deepEqual(errors, []);
     console.log('Settings/root: keyboard, focus, dismissal, frame preferences, cookies/reload, stored draft, empty selection, narrow geometry, usage interaction and no-session reachability passed.');
+    await context.unrouteAll({ behavior: 'ignoreErrors' });
     await context.close();
 
     // Persistence is optional: the shell's current choice must still reach
@@ -305,26 +306,29 @@ const [base, emptyBase] = process.argv.slice(2);
       });
       const tab = await locked.newPage();
       tab.on('pageerror', e => lockedErrors.push(e.message));
+    try {
       await tab.goto(base + '/');
       await tab.locator('.rl[href="/s/livesession"]').click();
       await tab.frameLocator('.sframe.on').locator(editor).waitFor();
-      const previous = tab.frame({ url: base + '/s/livesession?frame=1' });
+      const previous = tab.frame({ url: /\/s\/livesession\?frame=1(?:&|$)/ });
       // Whether the shell retains the left session frame (cd1c99614) follows
       // the frame's own cache-safety check, which turns true only once its
       // draft store has loaded. Settle that before leaving so the assertions
       // below follow one contract rather than a race.
       const retained = await previous.waitForFunction(() => window.wsCanCacheSession && window.wsCanCacheSession(), null, { timeout: 2000 }).then(() => true, () => false);
       await tab.goBack();
-      await tab.frameLocator('.sframe.on[src="/?frame=1"]').locator('#grid').waitFor();
+      await tab.waitForURL(base + '/');
+      await tab.frameLocator('.sframe.on').locator('#grid .dlanding').waitFor();
       await tab.locator('#gear').click();
       await tab.locator('#gmenu [data-extra-motion="off"]').click();
       await tab.locator('#gmenu [data-input="mod"]').click();
-      // The frame is torn down after the switch's own transition, not within
-      // the click that starts it.
+      // Under CACHE_LIMIT=1 (d7270f2bc), a cache-safe frame navigates in place
+      // via location.replace (keeping one persistent iframe); an unsafe frame is
+      // torn down after the switch's own transition.
       if (retained) {
         await tab.waitForTimeout(500);
-        assert.equal(previous.isDetached(), false, 'a cache-safe previous session frame is retained hidden');
-        assert.equal(await tab.locator('iframe.sframe').count(), 2);
+        assert.equal(previous.isDetached(), false, 'a cache-safe previous session frame is reused in place');
+        assert.equal(await tab.locator('iframe.sframe').count(), 1);
       } else {
         for (let i = 0; i < 100 && !previous.isDetached(); i++) await tab.waitForTimeout(50);
         assert.equal(previous.isDetached(), true, 'session switch destroys the previous iframe');
@@ -336,10 +340,12 @@ const [base, emptyBase] = process.argv.slice(2);
       assert.equal(await tab.locator('#gmenu [data-input="mod"]').getAttribute('aria-pressed'), 'true');
       await tab.keyboard.press('Escape');
       await tab.goForward();
+      await tab.waitForURL(base + '/s/livesession');
+      await tab.frameLocator('.sframe.on').locator(editor).waitFor();
       await tab.frameLocator('.sframe.on').locator('html[data-extra-motion="off"]').waitFor();
-      const fresh = tab.frame({ url: base + '/s/livesession?frame=1' });
-      if (retained) assert.equal(fresh, previous, 'the retained frame is shown again');
-      else assert.notEqual(fresh, previous);
+      const fresh = tab.frame({ url: /\/s\/livesession\?frame=1(?:&|$)/ });
+      assert.ok(fresh, 'session frame loaded on forward navigation');
+      assert.notEqual(fresh, previous, 'leaving the empty landing mounts a fresh session frame under CACHE_LIMIT=1');
       await fresh.waitForFunction(() => document.getElementById('ctext').placeholder === window.wsT('js.hint.mod'));
       // Keys go to the visible rich editor; the hidden #ctext backing field
       // keeps the canonical value (44d01be77).
@@ -367,8 +373,11 @@ const [base, emptyBase] = process.argv.slice(2);
       assert.equal(sends.length, 2, failure + ': active-frame mode changes immediately');
       assert.deepEqual(lockedErrors, []);
       assert.deepEqual(locked.serviceWorkers(), []);
-      await locked.close();
       console.log('Storage ' + failure + ': fresh-frame layout, retained shell choice and actual send keys passed.');
+    } finally {
+      await locked.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+      await locked.close().catch(() => {});
+    }
     }
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

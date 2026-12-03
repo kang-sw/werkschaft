@@ -106,11 +106,7 @@ func (p *unixProcess) SignalTree(name string) error {
 	if err := validateSignal(name); err != nil {
 		return err
 	}
-	err := syscall.Kill(-p.PID(), unixSignal(name))
-	if err == syscall.ESRCH {
-		return nil
-	}
-	return err
+	return signalGroup(p.PID(), unixSignal(name))
 }
 func (p *unixProcess) Close() error {
 	p.closeMu.Lock()

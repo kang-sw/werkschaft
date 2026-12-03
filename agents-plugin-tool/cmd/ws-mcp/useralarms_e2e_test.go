@@ -137,7 +137,7 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	cache, config, dir, root := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", config)
-	f := &alarmE2EFixture{t: t, root: root, backend: &companionTestBackend{}, boards: mcp.NewWhiteboardStores(io.Discard), host: &userAlarmsHost{}, pool: &alarmE2EPool{reply: `{"suspected":[]}`}, clock: &alarmE2EClock{now: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)}, idle: make(chan wsagent.LeadIdleSnapshot, 32), settled: make(chan wsagent.LeadTurnSnapshot, 32), busy: make(chan struct{}, 32), sends: make(chan string, 32)}
+	f := &alarmE2EFixture{t: t, root: root, backend: &companionTestBackend{}, boards: mcp.NewWhiteboardStores(dir, io.Discard), host: &userAlarmsHost{}, pool: &alarmE2EPool{reply: `{"suspected":[]}`}, clock: &alarmE2EClock{now: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)}, idle: make(chan wsagent.LeadIdleSnapshot, 32), settled: make(chan wsagent.LeadTurnSnapshot, 32), busy: make(chan struct{}, 32), sends: make(chan string, 32)}
 	f.keys = mcp.NewAgentKeyStore(f.boards)
 	cfg := wsconfig.Options{ConfigHome: config, CacheHome: cache}
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(cfg, "small", "", "test-small", wsagent.BackendClaude, "low"); err != nil {

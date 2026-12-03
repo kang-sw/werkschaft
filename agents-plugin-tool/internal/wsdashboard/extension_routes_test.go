@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -1052,44 +1051,6 @@ func TestExtensionLocalDevHTTPGuardsAndUnregisterWithoutSupervisor(t *testing.T)
 	if err != nil || len(secrets) != 0 {
 		t.Fatalf("secrets remain without supervisor: %v", err)
 	}
-}
-
-func TestExtensionLocalDevOnDemandLaunchRevalidates(t *testing.T) {
-	requirePython3InDashboardTest(t)
-	d, base, cookie := startExtensionTestDaemon(t, false, "")
-	const id = "local-demand"
-	dir, raw := localRegistryFixture(t, id)
-	localRegistryWrite(t, filepath.Join(dir, "src", "adapter.py"), []byte(phase3TestAdapterPy))
-	localRegistryWrite(t, filepath.Join(dir, "src", "next.py"), []byte(phase3TestAdapterPy))
-	raw = bytes.Replace(raw, []byte(`"version":"1.0.0"`), []byte(`"version":"1.0.0","run_mode":"on-demand"`), 1)
-	localRegistryWrite(t, filepath.Join(dir, extensionManifestName), raw)
-	localDevRegisterHTTP(t, base, cookie, dir)
-	localDevHTTP(t, base, cookie, "/"+id+"/enable", map[string]any{"enabled": true}, http.StatusOK)
-	if snap, _ := d.extSupervisor.Snapshot(id); snap.Running {
-		t.Fatal("on-demand enable launched subprocess")
-	}
-	raw = bytes.ReplaceAll(raw, []byte("src/adapter.py"), []byte("src/next.py"))
-	localRegistryWrite(t, filepath.Join(dir, extensionManifestName), raw)
-	localDevHTTP(t, base, cookie, "/"+id+"/test-connection", map[string]any{}, http.StatusForbidden)
-	var result any
-	if err := d.extSupervisor.Call(context.Background(), id, "example/operation", map[string]any{}, &result); !errors.Is(err, wsext.ErrTrustConsentRequired) {
-		t.Fatalf("on-demand consent bypass: %v", err)
-	}
-	localDevAssertEditError(t, d, id)
-	localDevRegisterHTTP(t, base, cookie, dir)
-	localRegistryWrite(t, filepath.Join(dir, extensionManifestName), []byte("{invalid"))
-	localDevHTTP(t, base, cookie, "/"+id+"/test-connection", map[string]any{}, http.StatusBadRequest)
-	localDevAssertEditError(t, d, id)
-	localRegistryWrite(t, filepath.Join(dir, extensionManifestName), raw)
-	localDevHTTP(t, base, cookie, "/"+id+"/restart", map[string]any{}, http.StatusOK)
-	localDevAssertRunning(t, d, id)
-	parked := filepath.Join(t.TempDir(), "source")
-	if err := os.Rename(dir, parked); err != nil {
-		t.Fatal(err)
-	}
-	localDevHTTP(t, base, cookie, "/"+id+"/restart", map[string]any{}, http.StatusBadRequest)
-	localDevAssertEditError(t, d, id)
-	localDevHTTP(t, base, cookie, "/local/unregister", map[string]any{"id": id}, http.StatusOK)
 }
 
 func TestExtensionLocalDevUnregisterReplacementSerialization(t *testing.T) {

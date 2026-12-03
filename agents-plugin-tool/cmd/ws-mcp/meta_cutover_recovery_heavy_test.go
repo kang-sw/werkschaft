@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	_ "modernc.org/sqlite"
 )
@@ -691,6 +692,13 @@ func TestMetaCutoverZeroLegacyWritesAndReupgradeFromSQLite(t *testing.T) {
 	for _, p := range legacyPaths {
 		before[p] = snapPath(p)
 	}
+
+	// Wait for the daemon's async initial index refresh to load leadID before
+	// calling session-indexed routes (/s/<id>/label).
+	wstestutil.WaitFor(t, 15*time.Second, "lead session indexed after cutover", func() (bool, string) {
+		code, body := daemonJSON(t, d1.ep, cookie, http.MethodGet, "/s/"+leadID+"/manuals", nil)
+		return code == http.StatusOK, fmt.Sprintf("%d %s", code, strings.TrimSpace(string(body)))
+	})
 
 	// Exercise post-cutover mutations across bundled stores!
 	if code, body := daemonJSON(t, d1.ep, cookie, http.MethodPost, "/s/"+leadID+"/label", map[string]any{"label": "SQLite Label"}); code != http.StatusOK {

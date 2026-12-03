@@ -265,7 +265,16 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.attachedNext = f.NextSeq
 	e.needsReattach = false
 	if e.replay != nil {
-		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+		if e.generation.record.Kind == "pty" {
+			// PTY delivery filters strictly by e.status.AttachmentEpoch, so keep
+			// e.replay.epoch bound to f.AttachmentEpoch even if this attach
+			// already overflowed e.queue. That lets deliverOne clear
+			// e.replay.reset on the first delivered record of this epoch so the
+			// follow-up resync resumes from e.seq+1 without duplicating records.
+			e.replay.epoch = f.AttachmentEpoch
+			e.replay.fence = f.NextSeq
+			e.replay.order = f.ReplyOrder
+		} else if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 			e.replay.epoch = 0
 			e.replay.fence = 0
 			e.replay.order = 0
@@ -343,6 +352,12 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 			case <-h.done:
 				return
 			case <-delay.C:
+			}
+			h.mu.Lock()
+			retired := h.closed || h.generations[g.record.ID] != g
+			h.mu.Unlock()
+			if retired {
+				return
 			}
 			h.Scan()
 			h.mu.Lock()

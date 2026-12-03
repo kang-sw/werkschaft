@@ -554,3 +554,352 @@ test("WsCompactionWidget preserves strict soft < hard and untouched legacy sibli
   ]);
   assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "65%|950k · 80%|951k");
 });
+
+test("WsCompactionWidget serializes per-role saves and never clamps dependent sibling against unconfirmed optimistic state", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  const calls = [];
+  const deferreds = [];
+
+  const widget = WsCompactionWidget.render({
+    mode: "hub",
+    initialRole: "lead",
+    values: {
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
+      lead_hard: { raw: "80%|250k", defaultRaw: "80%|250k", editable: true },
+      worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true },
+      worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true }
+    },
+    onSaveKey: (key, formatted) => {
+      calls.push({ key, formatted });
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      deferreds.push({ key, formatted, resolve, reject });
+      return promise;
+    }
+  });
+
+  const softInput = widget.querySelector('[data-cmp-input="soft"]');
+  const hardInput = widget.querySelector('[data-cmp-input="hard"]');
+  const hardSlider = widget.querySelector('[data-cmp-slider="hard"]');
+
+  // 1) Commit soft=100 (pending). While pending, commit hard=110 via slider.
+  // Hard must NOT dispatch concurrently, and must NOT clamp against unconfirmed soft=100.
+  softInput.value = "100";
+  softInput.dispatchEvent("blur");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { key: "compaction.lead_advisory", formatted: "70%|100k" });
+
+  hardSlider.value = "110";
+  hardSlider.dispatchEvent("change");
+  assert.equal(calls.length, 1, "dependent hard save is serialized behind pending soft save");
+
+  // Reject soft=100 -> soft rolls back to 180k, then queued hard re-clamps against confirmed 180k -> 190k.
+  deferreds[0].reject(new Error("soft failed"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(softInput.value, "180");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { key: "compaction.lead_hard", formatted: "80%|190k" });
+  deferreds[1].resolve({ ok: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(hardInput.value, "190");
+  assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "70%|180k · 80%|190k");
+
+  // 2) Commit soft=100 (pending), then commit hard=210 (queued behind pending soft).
+  // Both succeed sequentially with soft < hard.
+  softInput.value = "100";
+  softInput.dispatchEvent("blur");
+  assert.equal(calls.length, 3);
+  hardInput.value = "210";
+  hardInput.dispatchEvent("blur");
+  assert.equal(calls.length, 3, "second save waits until first settles");
+  deferreds[2].resolve({ ok: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[3], { key: "compaction.lead_hard", formatted: "80%|210k" });
+  deferreds[3].resolve({ ok: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "70%|100k · 80%|210k");
+
+  // 3) Commit soft=200 (pending), then commit hard=150 (allowed by confirmed soft=100, queued).
+  // When soft=200 succeeds, queued hard=150 re-clamps against confirmed soft=200 -> 210 (no-op) and reverts input.
+  softInput.value = "200";
+  softInput.dispatchEvent("blur");
+  assert.equal(calls.length, 5);
+  hardInput.value = "150";
+  hardInput.dispatchEvent("blur");
+  assert.equal(calls.length, 5);
+  deferreds[4].resolve({ ok: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 5, "queued hard re-clamped to existing 210k and skipped inverted write");
+  assert.equal(hardInput.value, "210");
+  assert.equal(widget.querySelector("[data-cmp-stored-chip]").textContent, "70%|200k · 80%|210k");
+});
+
+test("WsCompactionWidget guards legacy hard thresholds <= 1k so soft never clamps to 70%|1k", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 50, 1), null);
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 50, 0.5), null);
+  assert.equal(WsCompactionWidget.clampRoleK("soft", 50, 1.5), 1);
+
+  const saved = [];
+  const widget = WsCompactionWidget.render({
+    mode: "hub",
+    initialRole: "lead",
+    values: {
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
+      lead_hard: { raw: "1k", defaultRaw: "80%|250k", editable: true },
+      worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true },
+      worker_hard: { raw: "0.5k", defaultRaw: "80%|500k", editable: true }
+    },
+    onSaveKey: async (key, formatted) => {
+      saved.push({ key, formatted });
+    }
+  });
+
+  const softInput = widget.querySelector('[data-cmp-input="soft"]');
+  softInput.value = "50";
+  softInput.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(saved.length, 0, "soft edit against 1k hard never persists 70%|1k");
+  assert.equal(softInput.value, "180");
+  assert.equal(widget.querySelector(".cmp-status-pill").hidden, false);
+  assert.equal(widget.querySelector(".cmp-status-pill").classList.contains("is-err"), true);
+
+  widget.setRole("worker");
+  const wSoftSlider = widget.querySelector('[data-cmp-slider="soft"]');
+  wSoftSlider.value = "40";
+  wSoftSlider.dispatchEvent("change");
+  assert.equal(saved.length, 0, "soft slider against 0.5k hard never persists 70%|1k");
+});
+
+test("WsCompactionWidget serializes saves across Settings rerenders that replace the widget instance", async () => {
+  const { WsCompactionWidget } = loadWidgets();
+  const state = {
+    lead_advisory: "70%|180k",
+    lead_hard: "80%|250k",
+    worker_advisory: "70%|200k",
+    worker_hard: "80%|500k"
+  };
+  const calls = [];
+  const deferreds = [];
+  let currentWidget = null;
+
+  function mountWidget() {
+    currentWidget = WsCompactionWidget.render({
+      mode: "settings",
+      queueKey: "global::*",
+      initialRole: "lead",
+      values: {
+        lead_advisory: { raw: state.lead_advisory, defaultRaw: "70%|180k", editable: true, entry: { key: "compaction.lead_advisory", selectors: { harness: "*" } } },
+        lead_hard: { raw: state.lead_hard, defaultRaw: "80%|250k", editable: true, entry: { key: "compaction.lead_hard", selectors: { harness: "*" } } },
+        worker_advisory: { raw: state.worker_advisory, defaultRaw: "70%|200k", editable: true, entry: { key: "compaction.worker_advisory", selectors: { harness: "*" } } },
+        worker_hard: { raw: state.worker_hard, defaultRaw: "80%|500k", editable: true, entry: { key: "compaction.worker_hard", selectors: { harness: "*" } } }
+      },
+      onSaveKey: (key, formatted) => {
+        const slot = key.replace("compaction.", "");
+        let resolve, reject;
+        const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+        calls.push({ key, formatted, slot });
+        deferreds.push({
+          key,
+          formatted,
+          slot,
+          succeed: () => {
+            state[slot] = formatted;
+            mountWidget(); // Simulate Settings rows.submitConfig -> renderContent() before promise resolves.
+            resolve({ entry: { key, value: formatted } });
+          },
+          fail: () => reject(new Error("save failed"))
+        });
+        return promise;
+      }
+    });
+    return currentWidget;
+  }
+
+  mountWidget();
+  const w1Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
+  const w1Hard = currentWidget.querySelector('[data-cmp-input="hard"]');
+
+  // 1) Commit soft=100 on W1; while pending, queue hard=190 on W1.
+  w1Soft.value = "100";
+  w1Soft.dispatchEvent("blur");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { key: "compaction.lead_advisory", formatted: "70%|100k", slot: "lead_advisory" });
+
+  w1Hard.value = "190";
+  w1Hard.dispatchEvent("blur");
+  assert.equal(calls.length, 1, "hard=190 queues behind soft=100");
+
+  // 2) soft=100 succeeds -> Settings rerenders replacement W2 (100/250); W2 drains queued hard=190.
+  deferreds[0].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 2, "queued hard=190 starts after soft=100 settles");
+  assert.deepEqual(calls[1], { key: "compaction.lead_hard", formatted: "80%|190k", slot: "lead_hard" });
+
+  // 3) While hard=190 is pending, edit soft=220 on replacement W2 -> must NOT dispatch concurrently!
+  const w2Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
+  w2Soft.value = "220";
+  w2Soft.dispatchEvent("blur");
+  assert.equal(calls.length, 2, "W2 soft=220 serializes behind pending hard=190 from prior widget");
+
+  // 4) hard=190 succeeds -> Settings rerenders W3 (100/190); W3 clamps queued soft=220 against confirmed 190 -> 180.
+  deferreds[1].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2], { key: "compaction.lead_advisory", formatted: "70%|180k", slot: "lead_advisory" });
+
+  deferreds[2].succeed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(state.lead_advisory, "70%|180k");
+  assert.equal(state.lead_hard, "80%|190k");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="soft"]').value, "180");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="hard"]').value, "190");
+});
+
+test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-proposal path when queued compaction saves drain after switching to Companion", async () => {
+  const { document } = createFakeDOM();
+  const wsT = (key) => enTable[key] || key;
+  const win = {
+    document,
+    wsT,
+    location: { search: "" },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console
+  };
+  win.window = win;
+  win.globalThis = win;
+  const ctx = vm.createContext(win);
+  for (const name of ["dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows.js"]) {
+    const src = fs.readFileSync(path.join(assets, name), "utf8");
+    vm.runInContext(src + "\n;\n", ctx, { filename: name });
+  }
+  const { WsCompactionWidget, WsSettingsRows } = ctx.window;
+
+  function makeScenario(initialSelection, useRepoProposal) {
+    let activeSection = "compaction";
+    let selection = initialSelection;
+    const requests = [];
+    const proposalCalls = [];
+    const deferred = [];
+    const snapshot = {
+      scope: initialSelection.scope,
+      target: initialSelection.target,
+      entries: [
+        { key: "compaction.lead_advisory", value: "70%|180k", default: "70%|180k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.lead_hard", value: "80%|250k", default: "80%|250k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.worker_advisory", value: "70%|200k", default: "70%|200k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.worker_hard", value: "80%|500k", default: "80%|500k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] }
+      ]
+    };
+    const content = document.createElement("div");
+    const rows = WsSettingsRows.create({
+      el: (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined) n.textContent = text;
+        return n;
+      },
+      button: (cls, text) => document.createElement("button"),
+      append: (p, ...c) => { p.append(...c); return p; },
+      svgIcon: () => document.createElement("span"),
+      catalog: [],
+      content,
+      buckets: new Map(),
+      warnings: new Map(),
+      openLayers: new Set(),
+      extension: useRepoProposal ? {
+        submit: (op, sel) => {
+          proposalCalls.push({ op, sel });
+          let resolve;
+          const p = new Promise((r) => { resolve = r; });
+          deferred.push(() => resolve({}));
+          return p;
+        }
+      } : {},
+      scopes: ["builtin", "synced", "global", "repo", "project", "session"],
+      isCompanionSection: (s) => s === "companion" || s === "companion_avatars" || s === "companion_soul",
+      getScope: () => selection.scope,
+      getSelection: () => selection,
+      getSnapshot: () => snapshot,
+      getActiveSection: () => activeSection,
+      renderCounts: () => {},
+      renderContent: () => {},
+      sectionEntries: () => snapshot.entries,
+      editable: () => true,
+      scopeName: (s) => s,
+      scopeHref: () => "#",
+      navigate: () => {},
+      request: (url, body) => {
+        requests.push({ url, body });
+        let resolve;
+        const p = new Promise((r) => { resolve = r; });
+        deferred.push(() => resolve({ entry: { key: body.key, value: body.value, default: body.value, editable: true, selectors: body.selectors, layers: [{ scope: body.scope, present: true, selected: body.value }] } }));
+        return p;
+      }
+    });
+
+    const widget = WsCompactionWidget.render({
+      mode: "settings",
+      queueKey: initialSelection.scope + ":" + initialSelection.target + ":*",
+      initialRole: "lead",
+      values: {
+        lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true, entry: snapshot.entries[0] },
+        lead_hard: { raw: "80%|250k", defaultRaw: "80%|250k", editable: true, entry: snapshot.entries[1] },
+        worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true, entry: snapshot.entries[2] },
+        worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true, entry: snapshot.entries[3] }
+      },
+      onSaveKey: rows.boundSubmit(),
+      t: wsT
+    });
+    return {
+      widget,
+      requests,
+      proposalCalls,
+      deferred,
+      switchToCompanionAndGlobal: () => {
+        activeSection = "companion";
+        selection = { scope: "global", target: "", context: {} };
+      }
+    };
+  }
+
+  // 1. Project scope: switching to Companion mid-flight keeps queued sibling in project scope.
+  const proj = makeScenario({ scope: "project", target: "ws-proj-1", context: { worktree: "wt-1", session: "s-1" } }, false);
+  const pSoft = proj.widget.querySelector('[data-cmp-input="soft"]');
+  const pHard = proj.widget.querySelector('[data-cmp-input="hard"]');
+  pSoft.value = "100";
+  pSoft.dispatchEvent("blur");
+  pHard.value = "190";
+  pHard.dispatchEvent("blur");
+  assert.equal(proj.requests.length, 1);
+
+  proj.switchToCompanionAndGlobal();
+  proj.deferred[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(proj.requests.length, 2);
+  assert.deepEqual(
+    { scope: proj.requests[1].body.scope, target: proj.requests[1].body.target, key: proj.requests[1].body.key, value: proj.requests[1].body.value },
+    { scope: "project", target: "ws-proj-1", key: "compaction.lead_hard", value: "80%|190k" }
+  );
+
+  // 2. Repo scope: switching to Companion mid-flight keeps queued sibling in extension.submit (zero HTTP writes).
+  const repo = makeScenario({ scope: "repo", target: "wt-repo-1", context: { worktree: "wt-repo-1", session: "s-1" } }, true);
+  const rSoft = repo.widget.querySelector('[data-cmp-input="soft"]');
+  const rHard = repo.widget.querySelector('[data-cmp-input="hard"]');
+  rSoft.value = "155";
+  rSoft.dispatchEvent("blur");
+  rHard.value = "220";
+  rHard.dispatchEvent("blur");
+  assert.equal(repo.proposalCalls.length, 1);
+
+  repo.switchToCompanionAndGlobal();
+  repo.deferred[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(repo.requests.length, 0, "repo scope never posts directly to /api/config/set");
+  assert.equal(repo.proposalCalls.length, 2);
+  assert.deepEqual(
+    { scope: repo.proposalCalls[1].sel.scope, target: repo.proposalCalls[1].sel.target, key: repo.proposalCalls[1].op.key, value: repo.proposalCalls[1].op.value },
+    { scope: "repo", target: "wt-repo-1", key: "compaction.lead_hard", value: "80%|220k" }
+  );
+});

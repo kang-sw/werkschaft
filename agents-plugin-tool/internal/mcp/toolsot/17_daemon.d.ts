@@ -92,7 +92,7 @@ declare namespace ws {
     /**
      * Drive strictly allowlisted semantic UI actions in the targeted local dashboard tab (zero arbitrary JS eval). Non-destructive actions (navigate, focus_session, open_settings, select_panel) run immediately; mutating actions (click_ref, fill_ref) validate snapshot generation/ref and block up to 120s behind the top-level shell 1-click user confirmation banner.
      * @tier 2
-     * @brief Drive strictly allowlisted semantic UI actions in the targeted local dashboard tab (zero arbitrary JS eval).
+     * @brief Drive allowlisted UI actions in a local dashboard tab.
      */
     function ui(args: {
       /**
@@ -130,7 +130,7 @@ declare namespace ws {
       /**
        * For open_settings: optional settings section.
        */
-      section?: "workflow" | "prompts" | "agents" | "tier_routing" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters";
+      section?: "workflow" | "prompts" | "agents" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters";
       /**
        * For open_settings: optional session reply ID context.
        */

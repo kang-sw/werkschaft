@@ -306,6 +306,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 		})
 	}
+	r.retainStartupClosed(all)
 	// All records are loaded now, including children sorted after their lead.
 	for _, c := range startup {
 		c.do(func() {
@@ -401,7 +402,7 @@ func (r *Runner) kickAfterServing() {
 }
 
 // expireBeforeServing applies the purge guard before any open record starts
-// a loop. A descendant that could not be deleted still protects its ancestors.
+// a loop. A descendant that could not be retired still protects its ancestors.
 func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRefusal) []Record {
 	expired := r.expiredAtStart(open, dead)
 	if len(expired) == 0 {
@@ -419,13 +420,10 @@ func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRe
 		r.mu.Lock()
 		retain := r.hasLiveDescendantsLocked(safeStopParent(id, rec.Lead), startupOpen)
 		r.mu.Unlock()
-		if retain || !r.deleteSessionRecord(rec) {
+		if retain || !r.retireExpiredAtStart(rec) {
 			continue
 		}
 		delete(startupOpen, id)
-		r.mu.Lock()
-		r.unindexChildLocked(rec)
-		r.mu.Unlock()
 	}
 	return slices.DeleteFunc(open, func(rec Record) bool {
 		_, keep := startupOpen[rec.ReplyID]
@@ -444,9 +442,15 @@ func (r *Runner) loadClosed(rec Record) {
 		// inventory ends it through finalizeDeadHolders.
 		r.holders.reject(rec.HolderID)
 	}
+	defer r.pruneClosedBase()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.closed[rec.ReplyID] = rec
+	r.indexClosedLocked(rec, r.closedRecordState(rec))
+	if r.closedPinnedLocked(rec.ReplyID, r.closedIndex[rec.ReplyID]) {
+		r.closed[rec.ReplyID] = rec
+	} else {
+		r.queueClosedBasePruneLocked(rec.ReplyID)
+	}
 	r.indexChildLocked(rec)
 	if dead {
 		r.rememberDeadRefusalLocked(rec.ReplyID, &admissionRefusal{reason: closure.Reason, checkout: closure.Checkout})
@@ -456,33 +460,42 @@ func (r *Runner) loadClosed(rec Record) {
 // Hydration reads retained evidence outside the runner lock. A concurrent
 // reopen, close, or forget owns any newer presentation for the same ID.
 func (r *Runner) hydrateClosedRows() {
+	type hydrateItem struct {
+		rec Record
+		rev uint64
+	}
 	r.mu.Lock()
-	records := make([]Record, 0, len(r.closed))
+	items := make([]hydrateItem, 0, len(r.closed))
 	for id, rec := range r.closed {
 		if _, hydrated := r.closedRows[id]; !hydrated {
-			records = append(records, rec)
+			items = append(items, hydrateItem{rec: rec, rev: r.closedIndex[id].rev})
 		}
 	}
 	r.mu.Unlock()
-	for _, rec := range records {
+	for _, item := range items {
 		select {
 		case <-r.quit:
 			return
 		default:
 		}
-		st := r.closedState(rec)
+		rec := item.rec
+		st, commands := r.closedStateWithCommands(rec)
 		r.mu.Lock()
 		current, stillClosed := r.closed[rec.ReplyID]
+		summary, indexed := r.closedIndex[rec.ReplyID]
 		_, hydrated := r.closedRows[rec.ReplyID]
-		publish := stillClosed && !hydrated && current.OpenGen == rec.OpenGen &&
+		publish := stillClosed && indexed && !hydrated && current.OpenGen == rec.OpenGen &&
 			current.ClosedAt == rec.ClosedAt && current.HandedOffAt == rec.HandedOffAt
 		if publish {
-			if r.closedRows == nil {
-				r.closedRows = make(map[string]State, len(records))
+			if summary.rev == item.rev {
+				r.storeHydratedClosedLocked(rec, st)
+			} else {
+				st = r.mergeHydratedClosedLocked(rec.ReplyID, summary, st)
 			}
-			r.closedRows[rec.ReplyID] = st
+			r.rememberClosedCommandsLocked(rec.ReplyID, commands)
 		}
 		r.mu.Unlock()
+		r.pruneClosedBase()
 		if publish {
 			r.wakeSpawnParents(st)
 		}

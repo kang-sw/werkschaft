@@ -284,16 +284,8 @@ var leadIdleTimeoutKey = declaredConfigKey{
 	DefaultValue: int64(900),
 }
 
-var configRegistry = []configKeyEntry{
+var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 	leadIdleTimeoutKey.entry(),
-	compactionLeadModeEntry(),
-	compactionSummaryModeEntry(),
-	compactionWorkerModeEntry(),
-	compactionKeyEntry("compaction.lead_advisory"),
-	compactionKeyEntry("compaction.lead_hard"),
-	compactionKeyEntry("compaction.worker_advisory"),
-	compactionKeyEntry("compaction.worker_hard"),
-	compactionNativeFallbackPercentEntry(),
 	{
 		Key:        wsconfig.HostedPluginPackageKey,
 		WriterTool: "config.tune",
@@ -881,7 +873,7 @@ var configRegistry = []configKeyEntry{
 		RequiresLeadAuthority: false,
 		ResolverBacked:        false,
 	},
-}
+}...)
 
 // promptKnobEntry returns the configKeyEntry template applied per discovered
 // prompt override-point (see buildPromptOverrideListing/scanOverridePoints in

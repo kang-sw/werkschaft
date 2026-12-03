@@ -29,6 +29,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 		t.Run(endpoint, func(t *testing.T) {
 			var c gitReadCache
 			var calls atomic.Int32
+			key := gitKey("/repo") + "\x00" + endpoint
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
@@ -42,9 +43,10 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			first := make(chan struct{})
+			defer func() { cancel(); unblock(); <-first }()
 			go func() {
 				defer close(first)
-				_, err := c.get(ctx, "/repo\x00"+endpoint, read)
+				_, err := c.get(ctx, key, read)
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("cancelled waiter: %v", err)
 				}
@@ -54,13 +56,14 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			wstestutil.WaitSignal(t, "cancelled waiter returned", first)
 			// Join through the same entry while the detached reader remains blocked.
 			c.mu.Lock()
-			e := c.entries["/repo\x00"+endpoint]
+			e := c.entries[key]
 			c.mu.Unlock()
 			if e == nil {
 				t.Fatal("cancel removed active read")
 			}
 			const waiters = 12
 			var wg sync.WaitGroup
+			defer func() { unblock(); wg.Wait() }()
 			joined := make([]chan struct{}, waiters)
 			for i := 0; i < waiters; i++ {
 				wg.Add(1)
@@ -68,7 +71,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 				ctx := gitJoinedContext{context.Background(), joined[i]}
 				go func() {
 					defer wg.Done()
-					v, err := c.get(ctx, "/repo\x00"+endpoint, read)
+					v, err := c.get(ctx, key, read)
 					if err != nil || v != endpoint {
 						t.Errorf("sibling: %v %v", v, err)
 					}
@@ -80,7 +83,7 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			unblock()
 			wg.Wait()
 			for i := 0; i < 3; i++ {
-				if _, err := c.get(context.Background(), "/repo\x00"+endpoint, read); err != nil {
+				if _, err := c.get(context.Background(), key, read); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -89,14 +92,14 @@ func TestGitReadCacheCoalescesAndCancelsWaiter(t *testing.T) {
 			}
 			c.invalidate("/repo")
 			n := func() (any, error) { calls.Add(1); return endpoint, nil }
-			c.get(context.Background(), "/repo\x00"+endpoint, n)
+			c.get(context.Background(), key, n)
 			if calls.Load() != 2 {
 				t.Fatal("refresh did not invalidate")
 			}
 			c.mu.Lock()
-			c.entries["/repo\x00"+endpoint].expires = time.Now().Add(-time.Second)
+			c.entries[key].expires = time.Now().Add(-time.Second)
 			c.mu.Unlock()
-			c.get(context.Background(), "/repo\x00"+endpoint, n)
+			c.get(context.Background(), key, n)
 			if calls.Load() != 3 {
 				t.Fatal("expired result reused")
 			}
@@ -135,13 +138,14 @@ func TestGitHTTPReadsShareCache(t *testing.T) {
 			entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
-			defer unblock()
+			defer func() { unblock(); <-finished }()
 			go func() {
 				defer close(finished)
 				f.d.gitReads.get(context.Background(), key, func() (any, error) { close(entered); <-release; return value, nil })
 			}()
 			wstestutil.WaitSignal(t, "shared execution entered", entered)
 			var wg sync.WaitGroup
+			defer func() { unblock(); wg.Wait() }()
 			joins := make([]chan struct{}, 8)
 			for i := range joins {
 				joins[i] = make(chan struct{})
@@ -177,11 +181,16 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 		for _, oldFails := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/oldFails=%v", endpoint, oldFails), func(t *testing.T) {
 				var c gitReadCache
-				key := "/repo\x00" + endpoint
+				key := gitKey("/repo") + "\x00" + endpoint
 				entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var once sync.Once
 				unblock := func() { once.Do(func() { close(release) }) }
-				defer func() { unblock(); wstestutil.WaitSignal(t, "obsolete waiter finished", finished) }()
+				type readOutcome struct {
+					v   any
+					err error
+				}
+				oldOutcome := make(chan readOutcome, 1)
+				defer func() { unblock(); <-finished }()
 				go func() {
 					defer close(finished)
 					v, err := c.get(context.Background(), key, func() (any, error) {
@@ -192,27 +201,31 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 						}
 						return "old", nil
 					})
-					if oldFails {
-						if err == nil {
-							t.Error("old failure lost")
-						}
-					} else if err != nil || v != "old" {
-						t.Errorf("old waiter = %v %v", v, err)
-					}
+					oldOutcome <- readOutcome{v: v, err: err}
 				}()
 				wstestutil.WaitSignal(t, "obsolete read entered", entered)
 				c.invalidate("/repo")
 				freshDone := make(chan struct{})
+				freshOutcome := make(chan readOutcome, 1)
+				defer func() { unblock(); <-freshDone }()
 				go func() {
 					defer close(freshDone)
 					v, err := c.get(context.Background(), key, func() (any, error) { return "fresh", nil })
-					if err != nil || v != "fresh" {
-						t.Errorf("post-invalidation waiter = %v %v", v, err)
-					}
+					freshOutcome <- readOutcome{v: v, err: err}
 				}()
 				wstestutil.WaitSignal(t, "fresh read finished while obsolete read blocked", freshDone)
+				if res := <-freshOutcome; res.err != nil || res.v != "fresh" {
+					t.Errorf("post-invalidation waiter = %v %v", res.v, res.err)
+				}
 				unblock()
 				wstestutil.WaitSignal(t, "obsolete read finished", finished)
+				if res := <-oldOutcome; oldFails {
+					if res.err == nil {
+						t.Error("old failure lost")
+					}
+				} else if res.err != nil || res.v != "old" {
+					t.Errorf("old waiter = %v %v", res.v, res.err)
+				}
 				v, err := c.get(context.Background(), key, func() (any, error) { t.Error("fresh entry overwritten or removed"); return nil, nil })
 				if err != nil || v != "fresh" {
 					t.Fatalf("cached fresh result = %v %v", v, err)
@@ -224,7 +237,7 @@ func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
 
 func TestGitReadCacheBoundsDetachedGenerations(t *testing.T) {
 	var c gitReadCache
-	const key = "/repo\x00status"
+	key := gitKey("/repo") + "\x00status"
 	release := make(chan struct{})
 	var wg sync.WaitGroup
 	defer func() { close(release); wg.Wait() }()

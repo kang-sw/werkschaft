@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -339,7 +340,7 @@ func pruneRegistrationsWith(dir string, now time.Time, retention time.Duration, 
 			continue
 		}
 		last := time.Time{}
-		if reg, err := ReadRegistration(dir, entry.Name()); err == nil {
+		if reg, err := readRegistrationListed(dir, entry); err == nil {
 			if reg.Agent && !hosted {
 				continue
 			}
@@ -363,6 +364,19 @@ func pruneRegistrationsWith(dir string, now time.Time, retention time.Duration, 
 			last = info.ModTime()
 		}
 		if now.Sub(last) <= retention {
+			continue
+		}
+		// Only expired candidates pay for an authoritative point read. A resumed
+		// row must not be removed using the listing's older age or ownership.
+		fresh, readErr := ReadRegistration(dir, entry.Name())
+		if readErr == nil {
+			if fresh.Agent && !hosted {
+				continue
+			}
+			if last := fresh.LastSeen(); !last.IsZero() && now.Sub(last) <= retention {
+				continue
+			}
+		} else if hosted || !errors.Is(readErr, os.ErrNotExist) {
 			continue
 		}
 		if beforeRemove != nil && !beforeRemove(entry.Name(), hosted) {

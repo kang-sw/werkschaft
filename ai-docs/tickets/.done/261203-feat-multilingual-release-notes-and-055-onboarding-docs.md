@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 627019062c948274
 sage-review-completeness-reviewed: 627019062c948274
+completed: 2026-12-03
 ---
 
 # Multilingual Embedded Release Notes UI, Ship Authoring Flow, and v0.55 Onboarding Docs Sync
@@ -129,3 +130,40 @@ Deliver the embedded release-notes subsystem, dashboard UI, release-process doc,
   - Changing dashboard UI language updates displayed Release Notes to the matching locale across supported languages.
   - Side-by-side visual capture comparison (wide expanded, wide collapsed, and narrow popup) against `ai-docs/assets/mockups/261203/home-guide-release-notes/index.html` (commit `8dfbe2e5`).
 - Shipped-surface check: confirm `git diff` includes zero changes to `agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md`.
+
+### Result (b1c20600) - 2026-12-03
+
+- **Landed (commits `4846f342..b1c20600` on `impl/develop/chimp-tilt-ruse`):**
+  1. **Embedded 11-language release notes store & read-only endpoint (`4846f342`, `b1c20600`):**
+     - Added tracked per-version 11-locale release-notes JSON files under `agents-plugin-tool/internal/wsdashboard/release_notes/` (`v0.55.0.json`, `v0.54.1.json`, all 11 `wsi18n` locales, LF-only, <40,960 B, user-facing copy hygiene verified).
+     - Added `agents-plugin-tool/internal/wsdashboard/release_notes.go` (`go:embed`, `sync.Once` in-memory store, SemVer descending sort via `CompareVersions`, exact match or newest-SemVer fallback per `(49)`, `en` locale fallback per `(03)=a`, read-only `GET`/`HEAD` `/api/release-notes` registered in `daemon_http.go` with `Cache-Control: no-store`, zero disk writes, zero network calls, T0 compatibility).
+     - Added version-invariant Go parity, copy-hygiene, fallback, synthetic version-selection (new release + tag-collision re-key), and HTTP handler tests in `agents-plugin-tool/internal/wsdashboard/release_notes_test.go`.
+  2. **Home Tutorial Hub Release Notes UI, styling, 11-locale chrome i18n, and tests (`20bddad3`, `b1c20600`):**
+     - Added `dashboard-onboarding-release-notes.js` and `dashboard-onboarding-release-notes.css` (`wob-rn-*` prefix, borderless Material tonal surfaces, zero `:has(`, zero defensive `typeof`), registered in `pages.go` (40,741 B) and mounted/disposed from `dashboard-onboarding.js`, with `--wob-rn-w` default set to `272px` in `dashboard-onboarding.css`.
+     - Mounted the collapsible right-hand Release Notes side card on wide viewports (unhiding `[data-wob-slot="release-notes"]`), persisting wide collapse state and unread state in `localStorage` (`ws.onboarding.releaseNotes.collapsed`, `ws.onboarding.releaseNotes.readVersion`), rendering the compact TOC badge and unclipped floating popover drawer on narrow or collapsed-wide viewports (with Pin-to-side on wide, click-outside & Escape focus return), version switching, and reactive `html[data-lang]` updates independent of Ch. 2 `workflow.lang` per `(46)=a`.
+     - Added 10 `js.onboarding.rn.*` UI chrome keys across all 11 `agents-plugin-tool/internal/wsi18n/tables/*.json` tables.
+     - Updated oversized `testdata/onboarding.test.cjs` (-41 B) and `testdata/onboarding.browser.cjs` (-959 B) with `<=0 B` net growth, and added dedicated `testdata/onboarding-release-notes.test.cjs` (`TestOnboardingReleaseNotesClient`) and `testdata/onboarding-release-notes.browser.cjs` (`TestOnboardingReleaseNotesBrowser`).
+  3. **Pre-flight multilingual release-notes procedure & v0.55 onboarding docs sync (`14d2c693`):**
+     - Updated `ai-docs/ship/ws.md` (Frozen branch + Pre-flight) with the bounded 11-locale release-notes authoring, parity verification, commit, and tag-collision patch re-key procedure before `generate-package-assets.py`, `ci-test-shard.sh all`, and `<release-head>` freeze. Verified zero diff on `agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md`.
+     - Added minimal GUI-first v0.55 pointers to the in-app 7-chapter Home Tutorial Hub and 11-language Release Notes in `README.md`, `site/docs.html`, and `site/docs-i18n.js` (EN & KO).
+- **Verification (local macOS):**
+  - `go test -v -count=1 -run "TestReleaseNotes|TestOnboarding|TestHomeOnboarding" ./internal/wsdashboard`: PASS (`TestHomeOnboardingContracts` 31/31, `TestHomeOnboardingTourContracts` 14/14, `TestOnboardingReleaseNotesClient` 5/5, `TestReleaseNotes*` 4/4).
+  - `go vet ./internal/wsdashboard ./internal/wsi18n`: PASS.
+  - `go test -count=1 -run "TestOtherTablesHoldOnlyEnglishKeysAndNames|TestOtherTablesHoldEveryEnglishKey|TestPlaceholdersMatchEnglish|TestPluralKeysComeInPairs" ./internal/wsi18n`: PASS (0 failures on any `js.onboarding.rn.*` key; `TestCSSClassesDoNotCollideAcrossModules` 0 collisions for `wob-rn-*`).
+  - `WS_PLAYWRIGHT_MODULE=... go test -v -count=1 -run "TestOnboardingWizardBrowser|TestOnboardingReleaseNotesBrowser" ./internal/wsdashboard`: PASS (`TestOnboardingWizardBrowser` 14.47s, `TestOnboardingReleaseNotesBrowser` 3.16s).
+  - `node --check site/docs-i18n.js`: PASS; `git diff --check 393f3255..HEAD`: clean; `git diff 393f3255..HEAD -- agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md`: empty.
+  - Visual comparison vs approved v5.1 mockup (`ai-docs/assets/mockups/261203/home-guide-release-notes/index.html`, commit `8dfbe2e5`):
+    - compared `/tmp/ws-rn-shots/rn-wide-expanded-dark.png` vs `/tmp/ws-rn-shots/mockup-wide-expanded.png`: match
+    - compared `/tmp/ws-rn-shots/rn-wide-collapsed-dark.png` vs `/tmp/ws-rn-shots/mockup-wide-collapsed.png`: match
+    - compared `/tmp/ws-rn-shots/rn-narrow-popup-dark.png` vs `/tmp/ws-rn-shots/mockup-narrow-popup.png`: match
+- **Review (`code-review-lite`, one pass):**
+  - Resolved the single Important finding (`9929c07c-01-findings.md`) in `b1c20600` by replacing hardcoded `v0.55.0`/`v0.54.1` assertions in `release_notes_test.go` and `testdata/onboarding-release-notes.browser.cjs` with version-invariant checks, filename-to-version parity, and synthetic fixtures for newer-release additions and tag-collision re-keys.
+- **Decisions:**
+  - Used `NARROW_PX = 960` against `.wob-stage` width (`window.innerWidth` fallback) because Home renders inside a framed iframe beside the ~260px docked session rail (`1440px` outer viewport -> `~1180px` wide card; `1024px` outer viewport -> `~764px` narrow badge/popup).
+  - Mounted the floating popover drawer onto `.wob-stage` with viewport-clamped `position: fixed` coordinates so `.wob` (`overflow: hidden`) and `.wob-toc` (`236px`) never clip the drawer.
+  - Placed new unit and Playwright tests in dedicated `onboarding-release-notes.*.cjs` files so existing oversized `onboarding.test.cjs` and `onboarding.browser.cjs` maintain `<= 0 B` net growth.
+
+
+## Resolution (2026-12-03)
+
+Completed Phase 1 on impl/develop/chimp-tilt-ruse (commits 4846f342..b1c20600): shipped embedded 11-locale release notes store and GET /api/release-notes endpoint, mounted collapsible/responsive Home Tutorial Hub Release Notes UI with 11-locale chrome i18n and localStorage persistence, documented the Pre-flight multilingual release-notes procedure in ai-docs/ship/ws.md (leaving agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md untouched), synced README.md and site/docs* for v0.55, verified locally with Go/Node/Playwright suites and side-by-side visual comparisons against the approved v5.1 mockup, and resolved the single code-review-lite Important finding.

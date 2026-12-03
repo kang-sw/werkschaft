@@ -3,7 +3,9 @@
 package wsext
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -17,9 +19,10 @@ type managedProc struct {
 	pid  int
 	done chan struct{}
 
-	mu      sync.Mutex
-	job     windows.Handle
-	waitErr error
+	mu         sync.Mutex
+	job        windows.Handle
+	waitErr    error
+	terminated bool
 }
 
 // startManagedProcess launches cmd inside a kill-on-close Windows Job Object
@@ -79,6 +82,7 @@ func startManagedProcess(cmd *exec.Cmd) (*managedProc, error) {
 		err := cmd.Wait()
 		mp.mu.Lock()
 		mp.waitErr = err
+		mp.terminated = true
 		if mp.job != 0 {
 			_ = windows.CloseHandle(mp.job)
 			mp.job = 0
@@ -101,21 +105,60 @@ func (p *managedProc) WaitErr() error {
 
 func (p *managedProc) Kill() error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.terminated {
+		return nil
+	}
 	job := p.job
 	p.job = 0
-	p.mu.Unlock()
 
 	var firstErr error
 	if job != 0 {
-		if err := windows.TerminateJobObject(job, 1); err != nil {
-			firstErr = err
-		}
+		err := windows.TerminateJobObject(job, 1)
 		_ = windows.CloseHandle(job)
+		if err == nil {
+			p.terminated = true
+			return nil
+		}
+		firstErr = err
 	}
 	if p.cmd != nil && p.cmd.Process != nil {
-		if err := p.cmd.Process.Kill(); err != nil && firstErr == nil {
+		err := p.cmd.Process.Kill()
+		if err == nil || isAlreadyExitedKillErr(p.pid, p.done, err) {
+			p.terminated = true
+			return nil
+		}
+		if firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+// isAlreadyExitedKillErr reports whether a TerminateProcess error merely
+// indicates the process is already gone or terminating. On Windows, calling
+// TerminateProcess on an already-exited or terminating process returns
+// ERROR_ACCESS_DENIED instead of os.ErrProcessDone.
+func isAlreadyExitedKillErr(pid int, done <-chan struct{}, err error) bool {
+	if errors.Is(err, os.ErrProcessDone) {
+		return true
+	}
+	if done != nil {
+		select {
+		case <-done:
+			return true
+		default:
+		}
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || pid <= 0 {
+		return false
+	}
+	h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if openErr != nil {
+		return errors.Is(openErr, windows.ERROR_INVALID_PARAMETER)
+	}
+	defer windows.CloseHandle(h)
+	state, waitErr := windows.WaitForSingleObject(h, 0)
+	return waitErr == nil && state == uint32(windows.WAIT_OBJECT_0)
 }

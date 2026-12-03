@@ -128,16 +128,20 @@
       ? opts.browserLangs
       : (nav && Array.isArray(nav.languages) && nav.languages.length ? nav.languages : (nav && nav.language ? [nav.language] : []));
     var match = matchBrowserLang(prefs, opts.catalog);
-    var step = match
-      ? Promise.resolve(setConfig(LANG_KEY, match.name)).then(function (r) {
-        if (r && r.ok) remember(LANG_KEY, match.name);
-        return r && r.ok;
-      })
-      : Promise.resolve(false);
-    return step.then(function (wroteLang) {
+    if (!match) {
       return Promise.resolve(setConfig(SEEDED_KEY, true)).then(function (r) {
         if (r && r.ok) remember(SEEDED_KEY, true);
-        return { ran: true, seeded: !!wroteLang, value: wroteLang && match ? match.name : "" };
+        return { ran: true, seeded: false, value: "" };
+      });
+    }
+    return Promise.resolve(setConfig(LANG_KEY, match.name)).then(function (r) {
+      if (!r || !r.ok) {
+        return { ran: true, seeded: false, reason: "lang_write_failed", value: "" };
+      }
+      remember(LANG_KEY, match.name);
+      return Promise.resolve(setConfig(SEEDED_KEY, true)).then(function (sr) {
+        if (sr && sr.ok) remember(SEEDED_KEY, true);
+        return { ran: true, seeded: true, value: match.name };
       });
     });
   }

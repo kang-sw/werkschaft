@@ -434,14 +434,11 @@
     if (botBarEl && botBarEl.contains(b)) {
       if (rp.kind === "ephemeral") { epPlace(el, a, vw, vh); return; }
       if (rp.kind === "holders") { hdPlace(el, a, vw, vh); return; }
-      var m = 8, gap = 6;
-      var maxH = Math.max(120, Math.floor(a.top - gap - m));
-      var w = popW, h = Math.min(popHeight, maxH);
+      var m = 8, gap = 6, maxH = Math.max(120, Math.floor(a.top - gap - m));
       el.style.maxHeight = maxH + "px";
-      var left = rp.kind === "settings" ? a.left : a.right - w;
-      left = Math.max(m, Math.min(left, vw - w - m));
-      var top = Math.max(m, a.top - gap - h);
-      el.style.top = Math.round(top) + "px";
+      var w = el.offsetWidth, h = Math.min(el.offsetHeight, maxH);
+      var left = Math.max(m, Math.min(rp.kind === "settings" ? a.left : a.right - w, vw - w - m));
+      el.style.top = Math.round(Math.max(m, a.top - gap - h)) + "px";
       el.style.left = Math.round(left) + "px";
       return;
     }

@@ -20,14 +20,16 @@ func (r *Runner) compactionState(owner string) func(since time.Time) compactionS
 		var out compactionState
 		children := r.Children(ParentRef{Kind: ParentConversation, ReplyID: owner})
 		for _, child := range slices.Backward(children) {
-			rec, ok := r.recordOf(child.ID)
+			rec, ok := r.memoryRecordOf(child.ID)
 			if !ok {
 				continue
 			}
 			state := AgentStatus(child)
 			line := fmt.Sprintf("%s · %s · %s", AgentAddress(child.ID), rec.Label, state)
 			running := state == AgentRunning || state == AgentBackground || state == AgentStarting
-			if running || child.Holding || rec.TurnOpen || len(rec.PendingReports) > 0 {
+			summary, closed := r.closedActivity(child.ID)
+			pending := len(rec.PendingReports) > 0 || closed && summary.hasPendingReports
+			if running || child.Holding || rec.TurnOpen || pending {
 				out.ChildrenInFlight = append(out.ChildrenInFlight, line)
 			} else if rec.LastTurn != nil || rec.ClosedAt != "" {
 				when := lastActive(rec)
@@ -39,6 +41,8 @@ func (r *Runner) compactionState(owner string) func(since time.Time) compactionS
 				}
 				if rec.LastTurn != nil {
 					line += " · " + reportSummary(rec.LastTurn.Result)
+				} else if closed && summary.lastReport != "" {
+					line += " · " + summary.lastReport
 				}
 				out.ChildrenFinished = append(out.ChildrenFinished, line)
 			}

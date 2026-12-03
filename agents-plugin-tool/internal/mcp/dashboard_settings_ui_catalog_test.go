@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -19,14 +20,33 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ui []struct {
-		Key, Section, Control, Label, Description, Surface string
-		Selectors                                          []string
+		Key, Section, Control, Label, Description, Surface, Subgroup string
+		Selectors                                                    []string
 	}
 	if err := json.Unmarshal(raw, &ui); err != nil {
 		t.Fatal(err)
 	}
 	keys := make([]string, 0, len(ui))
 	for _, row := range ui {
+		if row.Section == "profiles" {
+			t.Errorf("%s: retired profiles section", row.Key)
+		}
+		if row.Subgroup != "" && !regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`).MatchString(row.Subgroup) {
+			t.Errorf("%s: malformed subgroup %q", row.Key, row.Subgroup)
+		}
+		if strings.HasPrefix(row.Key, "dashboard.voice_") && row.Surface != "voice" {
+			t.Errorf("%s: expected voice surface", row.Key)
+		}
+		if row.Key == "dashboard.extension_sources" && row.Surface != "extensions" {
+			t.Error("extension_sources must use extensions surface")
+		}
+		if row.Key == "dashboard.lang_seeded" && (row.Section != "dashboard" || row.Subgroup != "dash-notify" || row.Surface != "") {
+			t.Error("lang_seeded must remain visible in dash-notify")
+		}
+		if row.Key == "compaction.native_fallback_percent" && row.Section != "compaction" {
+			t.Error("native fallback must remain in compaction")
+		}
+
 		keys = append(keys, row.Key)
 		if row.Surface != "" && !validCatalogSurface(row.Surface) {
 			t.Errorf("%s: surface %q is not one of %v", row.Key, row.Surface, catalogSurfaces)
@@ -60,7 +80,7 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 				entry, ok := entries[row.Key]
 				if !ok {
 					if !slices.Contains([]string{"agent.profile.*", "worktree.profile.*"}, row.Key) || row.Control != "profile" ||
-						row.Section != "profiles" || len(row.Selectors) != 0 {
+						row.Section != map[string]string{"worktree.profile.*": "execution", "agent.profile.*": "agents"}[row.Key] || len(row.Selectors) != 0 {
 						t.Errorf("unexpected unprojected row: %+v", row)
 					}
 					continue
@@ -155,7 +175,7 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 
 // catalogSurfaces lists the values a catalog row's optional surface field may
 // take. An absent surface means the settings panel.
-var catalogSurfaces = []string{"deprecated"}
+var catalogSurfaces = []string{"deprecated", "voice", "extensions"}
 
 func validCatalogSurface(surface string) bool { return slices.Contains(catalogSurfaces, surface) }
 
@@ -167,11 +187,12 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ui []struct{ Key, Section, Surface string }
+	var ui []struct{ Key, Section, Surface, Subgroup string }
 	if err := json.Unmarshal(raw, &ui); err != nil {
 		t.Fatal(err)
 	}
 	deprecatedKeys := []string{
+		"workflow.profile",
 		wsconfig.ItemAgentTierAliases,
 		"dashboard.companion_mode",
 		// The three-state companion_level replaced the binary toggle.

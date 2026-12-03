@@ -24,6 +24,18 @@ func expiryHarness(t *testing.T) (*harness, *testClock) {
 	return h, clk
 }
 
+// retainedExpired checks retirement while keeping the record and session directory.
+func retainedExpired(h *harness, id string) bool {
+	st, err := h.runner.Get(id)
+	if err != nil || st.Status != StatusClosed || h.runner.residentConv(id) {
+		return false
+	}
+	dir := wsdashboard.SessionDir(h.dir, id)
+	rec, err := readRecord(dir)
+	info, statErr := os.Stat(dir)
+	return err == nil && rec.ClosedAt != "" && statErr == nil && info.IsDir()
+}
+
 // card is a conversation opened as a whiteboard agent card is: no spawn
 // parent (ParentRef), settled and asleep.
 func (h *harness) card() string {
@@ -66,19 +78,26 @@ func TestChildWaitingPastItsExpiryIsDeletedDeepestFirst(t *testing.T) {
 
 	clk.advance(day + 12*time.Hour)
 	time.Sleep(200 * time.Millisecond)
-	if gone(h, a) || gone(h, b) {
+	if gone(h, a) || gone(h, b) || h.state(a).Status == StatusClosed || h.state(b).Status == StatusClosed {
 		t.Fatal("a child was deleted before its expiry")
 	}
 	clk.advance(day)
-	eventually(t, "the expired subtree deleted", func() bool { return gone(h, a) && gone(h, b) })
+	eventually(t, "the expired subtree retired", func() bool { return retainedExpired(h, a) && retainedExpired(h, b) })
+	eventually(t, "both close callbacks", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(order) == 2
+	})
 	mu.Lock()
 	closed := slices.Clone(order)
 	mu.Unlock()
 	if !slices.Equal(closed, []string{b, a}) {
 		t.Fatalf("close order = %v, want the child first", closed)
 	}
-	if len(h.runner.AgentList(h.leadCaller())) != 0 {
-		t.Fatal("the lead still lists a deleted child")
+	for _, child := range h.runner.AgentList(h.leadCaller()) {
+		if child.State != AgentClosed {
+			t.Fatalf("expired child still active: %+v", child)
+		}
 	}
 	// A card is never expired or cascaded.
 	clk.advance(30 * day)
@@ -114,11 +133,11 @@ func TestChildWaitingExpiryRestartsOnActivity(t *testing.T) {
 	// Two and a half days after the spawn, one after the last activity.
 	clk.advance(day)
 	time.Sleep(200 * time.Millisecond)
-	if gone(h, a) {
+	if gone(h, a) || h.state(a).Status == StatusClosed {
 		t.Fatal("a child active a day ago expired")
 	}
 	clk.advance(day + time.Hour)
-	eventually(t, "the child expired", func() bool { return gone(h, a) })
+	eventually(t, "the child expired", func() bool { return retainedExpired(h, a) })
 }
 
 // An expiring child with an awake descendant is kept.
@@ -135,9 +154,9 @@ func TestChildWaitingWithAnAwakeDescendantIsKept(t *testing.T) {
 	eventually(t, "the sibling's turn settled", func() bool { return h.state(s).Status == StatusIdle })
 	h.asleep(s)
 	clk.advance(3 * day)
-	eventually(t, "the sibling expired", func() bool { return gone(h, s) })
+	eventually(t, "the sibling expired", func() bool { return retainedExpired(h, s) })
 	time.Sleep(200 * time.Millisecond)
-	if gone(h, a) || gone(h, b) {
+	if gone(h, a) || gone(h, b) || h.state(a).Status == StatusClosed || h.state(b).Status == StatusClosed {
 		t.Fatal("a waiting child with an awake descendant was deleted")
 	}
 	if st := h.state(a); st.Status == StatusClosed || st.Lifecycle != wsdashboard.SessionChildWaiting {
@@ -163,8 +182,8 @@ func TestDaemonStartDeletesAnExpiredSubtreeWithoutALoop(t *testing.T) {
 	clk.advance(3 * day)
 	h.start()
 	for _, id := range []string{a, b} {
-		if h.runner.conv(id) != nil || !gone(h, id) {
-			t.Fatalf("%s survived the start", id)
+		if h.runner.residentConv(id) || !retainedExpired(h, id) {
+			t.Fatalf("%s was not retired with its record retained", id)
 		}
 	}
 	for _, id := range []string{card, young} {
@@ -255,8 +274,8 @@ func TestHeartbeatExpiryWaitsForStartupRegistration(t *testing.T) {
 		ancestor.mu.Unlock()
 	})
 	if scheduled {
-		eventually(t, "the premature expiry to delete the ancestor", func() bool { return gone(h, "ancestor") })
-		t.Fatal("heartbeat deleted the ancestor before startup registered the leaf")
+		eventually(t, "the premature expiry to retire the ancestor", func() bool { return retainedExpired(h, "ancestor") })
+		t.Fatal("heartbeat retired the ancestor before startup registered the leaf")
 	}
 	t.Cleanup(func() {
 		for _, id := range []string{"ancestor", "bridge", "leaf"} {
@@ -292,8 +311,8 @@ func TestExpiredAtStartKeepsAncestorAcrossClosedBridge(t *testing.T) {
 			h.config.heartbeat = time.Hour
 			h.start()
 			if tc.leafAge == 0 {
-				if !gone(h, "ancestor") || h.runner.conv("ancestor") != nil {
-					t.Fatal("expired ancestor without an open grandchild survived startup")
+				if !retainedExpired(h, "ancestor") || h.runner.residentConv("ancestor") {
+					t.Fatal("expired ancestor without an open grandchild was not retained closed")
 				}
 				if _, err := readRecord(wsdashboard.SessionDir(h.dir, "bridge")); err != nil {
 					t.Fatalf("startup removed already closed bridge: %v", err)
@@ -349,7 +368,7 @@ func TestHeartbeatExpiryKeepsAncestorAcrossClosedBridge(t *testing.T) {
 			clk.advance(day + time.Hour)
 			if !tc.hasLeaf {
 				ancestor.do(ancestor.heartbeat)
-				eventually(t, "ancestor expiry with no open leaf", func() bool { return gone(h, "ancestor") })
+				eventually(t, "ancestor expiry with no open leaf", func() bool { return retainedExpired(h, "ancestor") })
 				return
 			}
 			for range 2 {
@@ -376,9 +395,9 @@ func TestHeartbeatExpiryKeepsAncestorAcrossClosedBridge(t *testing.T) {
 				clk.advance(day)
 				leaf := h.runner.conv("leaf")
 				leaf.do(leaf.heartbeat)
-				eventually(t, "the leaf to expire on its own heartbeat", func() bool { return gone(h, "leaf") })
+				eventually(t, "the leaf to expire on its own heartbeat", func() bool { return retainedExpired(h, "leaf") })
 				ancestor.do(ancestor.heartbeat)
-				eventually(t, "ancestor expiry after the leaf expired", func() bool { return gone(h, "ancestor") })
+				eventually(t, "ancestor expiry after the leaf expired", func() bool { return retainedExpired(h, "ancestor") })
 			}
 		})
 	}
@@ -488,7 +507,7 @@ func TestChildWaitingExpiryReadsItsConfig(t *testing.T) {
 
 // TestChildWaitingExpiryRetriesAfterFailedClose: when expire's CloseConversation
 // fails with a non-errClosed error, expire resets c.expiring so a later
-// heartbeat retries and deletes the expired child.
+// heartbeat retries and retires the expired child.
 func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 	clk := newTestClock()
 	var logBuf logBuffer
@@ -549,19 +568,21 @@ func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 		}
 		return !expiring
 	})
-	if gone(h, a) {
-		t.Fatal("child directory deleted despite failed close")
+	if gone(h, a) || c.record().ClosedAt != "" {
+		t.Fatal("child retired despite failed close")
 	}
 
 	// Restore a into r.convs and let the next heartbeat retry expiry.
 	h.runner.mu.Lock()
 	h.runner.convs[a] = c
 	h.runner.mu.Unlock()
-	eventually(t, "heartbeat retried expiry and deleted child", func() bool {
-		return gone(h, a)
+	eventually(t, "heartbeat retried expiry and retired child", func() bool {
+		return retainedExpired(h, a)
 	})
-	if len(h.runner.AgentList(h.leadCaller())) != 0 {
-		t.Fatal("the lead still lists the retried expired child")
+	for _, child := range h.runner.AgentList(h.leadCaller()) {
+		if child.State != AgentClosed {
+			t.Fatalf("retried expired child still active: %+v", child)
+		}
 	}
 }
 

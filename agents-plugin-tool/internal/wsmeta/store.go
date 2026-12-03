@@ -259,6 +259,7 @@ func (s *Store) migrate(ctx context.Context) error {
 // decision names; *_json and body columns hold raw JSON with every member the
 // legacy document carried, known or not.
 var schema = []string{
+	sessionIndexSchema,
 	// The capture journal: the durable original bytes of every bundled
 	// legacy file, keyed by its slash path relative to the dashboard
 	// directory. Rows of a session carry the session generation they were

@@ -118,7 +118,7 @@ func (r *Runner) mailRelation(rec Record, sender string) string {
 	case rec.Parent != nil && rec.Parent.ReplyID == sender:
 		return "parent"
 	}
-	if s, ok := r.recordOf(sender); ok && s.Parent != nil && s.Parent.ReplyID == rec.ReplyID {
+	if s, ok := r.memoryRecordOf(sender); ok && s.Parent != nil && s.Parent.ReplyID == rec.ReplyID {
 		return "child"
 	}
 	return "peer"
@@ -129,7 +129,7 @@ func (r *Runner) mailRelation(rec Record, sender string) string {
 // for a conversation the runner does not know or one nobody spawned. Mail
 // delivery reads it for the sender legend; it reads memory only.
 func (r *Runner) SpawnLabel(replyID string) string {
-	rec, ok := r.recordOf(replyID)
+	rec, ok := r.memoryRecordOf(replyID)
 	if !ok || rec.Parent == nil {
 		return ""
 	}
@@ -216,7 +216,7 @@ func (r *Runner) expireLater(id string) {
 	}()
 }
 
-// expire is expireLater's body; it reports whether id was deleted.
+// expire is expireLater's body; it reports whether id was retired.
 func (r *Runner) expire(id string) bool {
 	return r.expireChecked(id, false)
 }
@@ -251,7 +251,10 @@ func (r *Runner) expireChecked(id string, checkAge bool) bool {
 		return false
 	}
 	for _, d := range order {
-		r.forget(d)
+		wslive.DropRing(wslive.RingDir(wsdashboard.SessionDir(r.opts.Dir, d)))
+		if rec, ok := r.memoryRecordOf(d); ok {
+			r.notify(d, rec.Root)
+		}
 	}
 	return true
 }
@@ -387,7 +390,7 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 				// Enqueue both parent kinds so snapshot traversal never reads
 				// child.rec.Lead under r.mu.
 				queue = append(queue, ParentRef{Kind: ParentConversation, ReplyID: cid}, ParentRef{Kind: ParentLead, ReplyID: cid})
-			} else if rec, ok := r.closed[cid]; ok {
+			} else if rec, ok := r.closedRecordLocked(cid); ok {
 				nodes[cid] = snapNode{closed: rec, hasRec: true, parked: r.parked[cid], gen: r.convGen[cid]}
 				queue = append(queue, safeStopParent(cid, rec.Lead))
 			}
@@ -519,7 +522,7 @@ func (r *Runner) admitsExpiryTreeOnce(plan expiryPlan, remaining []string, insta
 	}()
 
 	if r.convs[plan.root] == nil && !r.parked[plan.root] {
-		if _, closed := r.closed[plan.root]; !closed {
+		if _, closed := r.closedRecordLocked(plan.root); !closed {
 			return nil, nil, false, false, true
 		}
 		return nil, nil, false, false, false
@@ -685,7 +688,7 @@ func (r *Runner) forgetClosed(id string) (Record, bool) {
 }
 
 func (r *Runner) canDropClosedLocked(id string) (Record, bool, bool) {
-	rec, ok := r.closed[id]
+	rec, ok := r.closedRecordLocked(id)
 	if ok && r.hasLiveDescendantsLocked(safeStopParent(id, rec.Lead), nil) {
 		return Record{}, ok, false
 	}
@@ -702,13 +705,13 @@ func (r *Runner) canDropClosedLocked(id string) (Record, bool, bool) {
 
 func (r *Runner) dropClosed(id string) (Record, bool) {
 	r.mu.Lock()
+	defer r.pruneClosedBase()
 	defer r.mu.Unlock()
 	rec, ok, canDrop := r.canDropClosedLocked(id)
 	if !canDrop {
 		return Record{}, false
 	}
-	delete(r.closed, id)
-	delete(r.closedRows, id)
+	r.removeClosedLocked(id)
 	delete(r.deadRefusals, id)
 	r.dropParkedLocked(id)
 	if ok {
@@ -744,7 +747,7 @@ func (r *Runner) hasLiveDescendantsLocked(root ParentRef, startupOpen map[string
 			if _, pending := startupOpen[id]; pending || r.convs[id] != nil || r.parked[id] {
 				return true
 			}
-			if child, ok := r.closed[id]; ok {
+			if child, ok := r.closedRecordLocked(id); ok {
 				queue = append(queue, safeStopParent(id, child.Lead))
 			}
 		}
@@ -776,12 +779,12 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 	return true
 }
 
-// expiredAtStart picks the open spawned children a daemon start deletes
+// expiredAtStart picks the open spawned children a daemon start retires
 // instead of serving, deepest first: each quiet (no turn open or held, no
 // input) past its expiry whose descendants are all quiet, with those
 // descendants. An open descendant beyond a closed bridge blocks the cascade
 // and is evaluated separately against its own expiry. A child whose input
-// waits on a refused wake is not quiet here; its loop's heartbeat deletes it
+// waits on a refused wake is not quiet here; its loop's heartbeat retires it
 // once its start is refused again.
 func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal) []string {
 	now := r.opts.Now()
@@ -800,7 +803,8 @@ func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal
 		add(rec)
 	}
 	r.mu.Lock()
-	for id, rec := range r.closed {
+	for id, summary := range r.closedIndex {
+		rec := summary.record()
 		closedIDs[id] = true
 		closed = append(closed, rec)
 		add(rec)

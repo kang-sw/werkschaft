@@ -369,6 +369,7 @@ func (c *conv) handle(ev Event) {
 			c.changed(quiet)
 			if !quiet {
 				if n > 0 {
+					c.stopIdleCompactionNudgeTimer()
 					c.stopBgGrace()
 				} else if n == 0 && !c.turn {
 					if prev > 0 && c.heldRes != nil {
@@ -378,6 +379,7 @@ func (c *conv) handle(ev Event) {
 						c.armIdle()
 						c.restartIfDue()
 						c.kickCompactionNudge()
+						c.maybeArmIdleCompactionNudge()
 					}
 				}
 				c.refreshShellHold()
@@ -460,6 +462,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	c.acpRecoveryRetried = false
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
 	c.setStatus(func() {
@@ -639,6 +642,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	wasInternal := c.compactInternalTurn
 	wasAlarmCheckOnly := c.turnAlarmCheckOnly
 	wasDaemonInternal := !wasAlarmCheckOnly && (c.compactInternalTurn || compactCommand || wasCompacting || c.turnDaemonInternal)
 	c.turnAlarmCheckOnly, c.turnDaemonInternal = false, false
@@ -696,6 +700,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	// goes as the next one (children.go).
 	c.unsteer(false)
 	c.applySettings()
+	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
@@ -710,6 +715,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
 		c.notifyLeadIdle(alarmSnap)
+		c.maybeArmIdleCompactionNudge()
 	}
 }
 
@@ -896,6 +902,9 @@ func (c *conv) closeIf(done func() bool) bool {
 		c.wmu.Unlock()
 		return false
 	}
+	if done != nil {
+		clearTransientQueues(&c.rec)
+	}
 	c.rec.ClosedAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 	// The completion fence (AdmitCompletion): a notice admitted under an
 	// earlier generation never reaches the conversation again, revived or not.
@@ -925,7 +934,7 @@ func (c *conv) notifyCompanionActivity() {
 	}
 	parent := c.rec.Parent
 	for depth := 0; parent != nil && depth < 8; depth++ {
-		prec, ok := c.r.recordOf(parent.ReplyID)
+		prec, ok := c.r.memoryRecordOf(parent.ReplyID)
 		if !ok {
 			break
 		}

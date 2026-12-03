@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -84,10 +86,17 @@ func chatMockFixture(t *testing.T, scenario string) (*Daemon, *http.ServeMux, co
 		t.Fatal(err)
 	}
 	// RuntimeExec resolves slash-containing commands inside the plugin directory.
-	// Prefer a hard link to avoid repeatedly copying the large dashboard binary.
+	// Prefer a hard link on Unix to avoid repeatedly copying the large dashboard
+	// binary. On Windows, hard-linking the currently running test executable
+	// causes TempDir cleanup to fail with ERROR_ACCESS_DENIED because the test
+	// process still maps the shared image section, so copy an independent image.
 	adapterName := "mock-adapter" + filepath.Ext(exe)
 	adapterPath := filepath.Join(cache.Dir(), adapterName)
-	if err := os.Link(exe, adapterPath); err != nil {
+	linkErr := errors.New("skip hard link on windows")
+	if runtime.GOOS != "windows" {
+		linkErr = os.Link(exe, adapterPath)
+	}
+	if linkErr != nil {
 		source, err := os.Open(exe)
 		if err != nil {
 			t.Fatal(err)

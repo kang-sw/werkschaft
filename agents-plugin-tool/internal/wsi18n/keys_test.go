@@ -122,6 +122,13 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 			}
 			for _, re := range res {
 				for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+					// pre_effects/dashboard.tmpl is a SHA256-pinned historical fixture that
+					// still references the retired OS-theme keys; ignore them only there so
+					// any live reintroduction still fails the sweep.
+					if filepath.ToSlash(path) == "../wsdashboard/testdata/pre_effects/dashboard.tmpl" &&
+						(m[1] == "gear.theme.auto" || m[1] == "gear.theme.auto.sub") {
+						continue
+					}
 					keys[m[1]] = path
 				}
 			}

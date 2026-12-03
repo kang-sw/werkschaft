@@ -78,8 +78,8 @@ var win = { innerHeight: 1000 }, ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(funcs(dash, ['drHeaderBottom', 'drMax', 'drApply']), ctx);
-var tkdrawer = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, ui: { store: 'A', page: null },
-  $: function () { return tkdrawer; } };
+var tkdrawer = el(), tkhandles = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, ui: { store: 'A', page: null },
+  $: function (id) { return id === 'tkhandles' ? tkhandles : tkdrawer; } };
 vm.createContext(tk);
 vm.runInContext(funcs(render, ['fitDrawer']), tk);
 function allHeights(label, want) {
@@ -121,7 +121,7 @@ tk.requestAnimationFrame = function (fn) { frames.push(fn); return frames.length
 tk.measure = function () { measures++; };
 tk.wkFramePlace = function () { placements++; };
 vm.runInContext(mount.slice(start, end), tk);
-check('header and composer observed', [watched[0] === header, watched[1] === composer], [true, true]);
+check('header, handles, and composer observed', [watched[0] === header, watched[1] === tkhandles, watched[2] === composer], [true, true, true]);
 headerBottom = 40; composerTop = 650;
 delivery(); delivery(); check('observer coalesces callbacks outside delivery', [frames.length, measures], [1, 0]);
 frames[0](); check('observer refits after header change', [tkdrawer.style.props['--tkh'], measures, placements], ['570px', 1, 1]);
@@ -229,12 +229,29 @@ tkApi = null;
 // The tracker's store handles: each in a slot with its fold button.
 (function () {
   var nodes = {}, ui = { store: 'A', open: null, page: null }, calls = [];
-  var document = { activeElement: null, dispatchEvent: function (e) { calls.push(e.type); } };
+  var document = {
+    activeElement: null,
+    dispatchEvent: function (e) { calls.push(e.type); },
+    createElement: function () {
+      var box = { html: '', children: [] };
+      Object.defineProperty(box, 'innerHTML', {
+        get: function () { return this.html; },
+        set: function (v) {
+          this.html = String(v);
+          this.children = this.html ? [{ id: '', html: this.html, remove: function () {} }] : [];
+        }
+      });
+      return box;
+    }
+  };
   function CustomEvent(type) { this.type = type; }
   function node(id) {
     if (!nodes[id]) nodes[id] = { id: id, hidden: false, innerHTML: '', attrs: {}, className: '', title: '', textContent: '',
       setAttribute: function (k, v) { this.attrs[k] = v; }, focus: function () { document.activeElement = this; },
-      querySelector: function (s) { return node(id + ' ' + s); } };
+      querySelectorAll: function () { return []; },
+      insertBefore: function (n) { this.innerHTML += n.html || ''; return n; },
+      appendChild: function (n) { this.innerHTML += n.html || ''; return n; },
+      querySelector: function (s) { return s === '.ec-handles' || s === '#tkadd' ? null : node(id + ' ' + s); } };
     return nodes[id];
   }
   function $(id) { return id === 'tkhandles' || /^tk[hfb]/.test(id) ? node(id) : null; }
@@ -252,7 +269,7 @@ tkApi = null;
 `+handles+toggle+`
   syncHandles();
   var row = $('tkhandles').innerHTML;
-  if (!/<span class="tk-slot"><button type="button" class="tk-fold" id="tkf-A" data-fold="A" [^>]*hidden>.*?<\/button><button class="tk-handle" id="tkh-A"/.test(row)) bad.push('store A has no fold button in its slot: ' + row);
+  if (!/<span class="tk-slot" data-tk-owned><button type="button" class="tk-fold" id="tkf-A" data-fold="A" [^>]*hidden>.*?<\/button><button class="tk-handle" id="tkh-A"/.test(row)) bad.push('store A has no fold button in its slot: ' + row);
   if (row.indexOf('aria-label="js.tk.handle.fold"') < 0) bad.push('the fold button has no label: ' + row);
   renderHandles();
   check('closed stores: no fold button', [$('tkf-A').hidden, $('tkf-B').hidden], [true, true]);

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -17,6 +20,7 @@ const whiteboardBoardIdle = 30 * time.Minute
 // WhiteboardStores shares held boards across the daemon's MCP connections,
 // dashboard and nudge scheduler. Each board has its own admission lock.
 type WhiteboardStores struct {
+	dashboardDir   string
 	mu             sync.Mutex
 	slots          map[string]*whiteboardSlot
 	agentRelations map[string]map[string]bool
@@ -45,8 +49,13 @@ type whiteboardSlot struct {
 	timer *time.Timer
 }
 
-func NewWhiteboardStores(log io.Writer) *WhiteboardStores {
-	s := &WhiteboardStores{slots: make(map[string]*whiteboardSlot), idle: whiteboardBoardIdle}
+func NewWhiteboardStores(dashboardDir string, log io.Writer) *WhiteboardStores {
+	if strings.TrimSpace(dashboardDir) == "" {
+		dashboardDir, _ = wsdashboard.Dir("")
+	} else {
+		dashboardDir = filepath.Clean(dashboardDir)
+	}
+	s := &WhiteboardStores{dashboardDir: dashboardDir, slots: make(map[string]*whiteboardSlot), idle: whiteboardBoardIdle}
 	if log != nil {
 		s.options.Logf = func(format string, args ...any) {
 			fmt.Fprintf(log, format+"\n", args...)
@@ -112,7 +121,7 @@ func (s *WhiteboardStores) SetOnLoadArchive(fn func(dir string)) {
 // lease as an active use does, and never opens, imports, or creates one:
 // false when no board is held.
 func (s *WhiteboardStores) peekHeld(root, key string, fn func(*wswhiteboard.BoardDB)) bool {
-	dir := whiteboardBoardDir(root, key)
+	dir := s.boardDirForKey(key)
 	s.mu.Lock()
 	slot := s.slots[dir]
 	if s.closed || slot == nil {
@@ -136,7 +145,7 @@ func (s *WhiteboardStores) use(root, key string, legacy *wswhiteboard.State, act
 }
 
 func (s *WhiteboardStores) useLegacy(root, key string, legacy func() (*wswhiteboard.State, error), activity bool, fn func(*whiteboardSlot) error) error {
-	return s.useDirectory(whiteboardBoardDir(root, key), root, key, legacy, activity, fn)
+	return s.useDirectory(s.boardDirForKey(key), root, key, legacy, activity, fn)
 }
 
 func (s *WhiteboardStores) useDirectory(dir, root, key string, legacy legacyBoardReader, activity bool, fn func(*whiteboardSlot) error) error {
@@ -180,6 +189,9 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		return errWhiteboardDraining
 	}
 	if slot.board == nil {
+		if err := s.ensureMigratedFromLegacy(dir, root); err != nil {
+			return err
+		}
 		fromLegacy := false
 		if legacy != nil {
 			read := legacy
@@ -220,7 +232,7 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 // admitted use. A caller compares two reads to learn whether the board changed
 // in between; a board opened in between also reads as changed.
 func (s *WhiteboardStores) Revision(root, key string) uint64 {
-	dir := whiteboardBoardDir(root, key)
+	dir := s.boardDirForKey(key)
 	s.mu.Lock()
 	slot := s.slots[dir]
 	s.mu.Unlock()
@@ -231,8 +243,9 @@ func (s *WhiteboardStores) Revision(root, key string) uint64 {
 }
 
 var (
-	errWhiteboardOwner    = errors.New("whiteboard calls require the ws dashboard daemon, which owns the board")
-	errWhiteboardDraining = errors.New("whiteboard board owner is draining")
+	errWhiteboardOwner      = errors.New("whiteboard calls require the ws dashboard daemon, which owns the board")
+	errWhiteboardDraining   = errors.New("whiteboard board owner is draining")
+	errWhiteboardLegacyBusy = errors.New("whiteboard legacy board directory is busy with retirement cleanup; retry")
 )
 
 func (s *WhiteboardStores) release(dir string, slot *whiteboardSlot, activity bool) {
@@ -325,4 +338,56 @@ func (s *WhiteboardStores) Close() error {
 		}
 	})
 	return s.err
+}
+
+func (s *WhiteboardStores) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// ensureMigratedFromLegacy runs only on cold admission. Existing cache
+// authority short-circuits all repository probes and can never be overwritten.
+func (s *WhiteboardStores) ensureMigratedFromLegacy(dir, root string) error {
+	if dir == "" {
+		return nil
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if strings.TrimSpace(root) == "" {
+		return nil
+	}
+	boardsRoot := s.boardsRoot()
+	if boardsRoot == "" || filepath.Clean(filepath.Dir(dir)) != filepath.Clean(boardsRoot) {
+		return nil
+	}
+	replyID := filepath.Base(filepath.Clean(dir))
+	if live, listed := listLiveReplyIDsInCache(s.cacheRoot()); listed && !live[replyID] {
+		return nil
+	}
+	legacyDir := legacyWhiteboardBoardDir(root, replyID)
+	if s.options.Observe != nil {
+		s.options.Observe("migrate-legacy-stat")
+	}
+	if _, err := os.Lstat(legacyDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	// The cache slot is held, then the distinct legacy slot. Retirement takes
+	// only the legacy slot; Close never holds two slot mutexes at once.
+	ran, err := s.trySweepDir(legacyDir, func() error {
+		_, err := wswhiteboard.MigrateLegacyBoardDir(legacyDir, dir, s.options)
+		return err
+	})
+	if !ran {
+		if s.isClosed() {
+			return errWhiteboardDraining
+		}
+		return errWhiteboardLegacyBusy
+	}
+	return err
 }

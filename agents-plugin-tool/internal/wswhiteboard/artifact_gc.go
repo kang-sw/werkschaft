@@ -44,6 +44,8 @@ const (
 	// RetiredBoardMaxAge is how long a retired session's board folder must sit
 	// untouched before it is removed.
 	RetiredBoardMaxAge = 30 * 24 * time.Hour
+	// MigrateStagingMaxAge bounds abandoned copy-once staging directories.
+	MigrateStagingMaxAge = time.Hour
 )
 
 var retiredBoardID = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
@@ -72,6 +74,7 @@ type ArtifactGCResult struct {
 	LegacyBoards  int // boards whose migrated legacy files were removed
 	Backups       int
 	RetiredBoards int
+	StaleStaging  int
 }
 
 // unsafeMode is a symlink, NTFS junction/mount point or other irregular entry:
@@ -124,6 +127,20 @@ func SweepArtifacts(dir string, opts ArtifactGCOptions) ArtifactGCResult {
 			continue
 		}
 		name := entry.Name()
+		if id, ok := migrateStagingBoardID(name); ok {
+			info, err := entry.Info()
+			path := filepath.Join(dir, name)
+			if err != nil || unsafeMode(info.Mode()) || now.Sub(info.ModTime()) < MigrateStagingMaxAge ||
+				held(filepath.Join(dir, id)) || !plainTree(path) {
+				continue
+			}
+			if err := os.RemoveAll(path); err != nil {
+				logf("whiteboard artifact gc: remove migration staging of %s: %v", id, err)
+			} else {
+				res.StaleStaging++
+			}
+			continue
+		}
 		if id, ok := backupBoardID(name); ok {
 			info, err := entry.Info()
 			if err != nil || unsafeMode(info.Mode()) {
@@ -310,4 +327,17 @@ func sweepLegacyFiles(board string, now time.Time) (bool, error) {
 		return removed, fmt.Errorf("could not remove %s", strings.Join(failed, ", "))
 	}
 	return removed, nil
+}
+
+// migrateStagingBoardID recognizes only dot-prefixed migration staging names,
+// which cannot be retired board IDs or backup names.
+func migrateStagingBoardID(name string) (string, bool) {
+	if !strings.HasPrefix(name, ".") {
+		return "", false
+	}
+	id, nonce, ok := strings.Cut(name[1:], ".migrate-")
+	if !ok || nonce == "" || !retiredBoardID.MatchString(id) {
+		return "", false
+	}
+	return id, true
 }

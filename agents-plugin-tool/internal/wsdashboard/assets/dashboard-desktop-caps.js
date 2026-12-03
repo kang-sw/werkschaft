@@ -72,6 +72,91 @@
 })();
 
 ;(function () {
+  var CAP_COMMANDS = { minimize: "minimize", "toggle-maximize": "toggleMaximize", close: "close" };
+  function isLinuxTitlebar(root) {
+    return !!(root && root.getAttribute && root.getAttribute("data-desktop-titlebar") === "linux");
+  }
+  function bindModalCaps(root, doc, desktopCaps) {
+    var modalDialogs = [];
+    function sync() {
+      if (!desktopCaps) return;
+      modalDialogs = modalDialogs.filter(function (d) { return d && d.isConnected && d.open; });
+      var body = doc && doc.body ? doc.body : null;
+      if (!isLinuxTitlebar(root)) {
+        if (desktopCaps.hidePopover) try { desktopCaps.hidePopover(); } catch (x) {}
+        if (desktopCaps.hasAttribute && desktopCaps.hasAttribute("popover")) desktopCaps.removeAttribute("popover");
+        if (body && desktopCaps.parentNode !== body) body.appendChild(desktopCaps);
+        return;
+      }
+      var topDialog = modalDialogs.length ? modalDialogs[modalDialogs.length - 1] : null;
+      if (topDialog) {
+        if (desktopCaps.parentNode !== topDialog) topDialog.appendChild(desktopCaps);
+        if (desktopCaps.showPopover) {
+          if (desktopCaps.getAttribute("popover") !== "manual") desktopCaps.setAttribute("popover", "manual");
+          if (desktopCaps.hidePopover) try { desktopCaps.hidePopover(); } catch (x) {}
+          try { desktopCaps.showPopover(); } catch (x) {}
+        }
+      } else {
+        if (desktopCaps.hidePopover) try { desktopCaps.hidePopover(); } catch (x) {}
+        if (desktopCaps.hasAttribute && desktopCaps.hasAttribute("popover")) desktopCaps.removeAttribute("popover");
+        if (body && desktopCaps.parentNode !== body) body.appendChild(desktopCaps);
+      }
+    }
+    if (desktopCaps && desktopCaps.addEventListener) {
+      desktopCaps.addEventListener("click", function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (!isLinuxTitlebar(root) || !window.__wsDesktopTitlebar) return;
+        var btn = e && e.target && e.target.closest ? e.target.closest(".desktop-cap[data-cap]") : null;
+        var fn = btn ? CAP_COMMANDS[btn.getAttribute("data-cap")] : null;
+        if (fn && window.__wsDesktopTitlebar[fn]) window.__wsDesktopTitlebar[fn]();
+      });
+      var Dialog = globalThis.HTMLDialogElement;
+      if (Dialog && Dialog.prototype) {
+        var origShowModal = Dialog.prototype.showModal;
+        var origClose = Dialog.prototype.close;
+        if (origShowModal && !origShowModal.__wsDesktopCapsWrapped) {
+          var wrappedShowModal = function () {
+            var res = origShowModal.apply(this, arguments);
+            if (this && this.open) {
+              var idx = modalDialogs.indexOf(this);
+              if (idx >= 0) modalDialogs.splice(idx, 1);
+              modalDialogs.push(this);
+              sync();
+            }
+            return res;
+          };
+          wrappedShowModal.__wsDesktopCapsWrapped = true;
+          Dialog.prototype.showModal = wrappedShowModal;
+        }
+        if (origClose && !origClose.__wsDesktopCapsWrapped) {
+          var wrappedClose = function () {
+            var idx = modalDialogs.indexOf(this);
+            if (idx >= 0) modalDialogs.splice(idx, 1);
+            if (desktopCaps.parentNode === this) sync();
+            var res = origClose.apply(this, arguments);
+            sync();
+            return res;
+          };
+          wrappedClose.__wsDesktopCapsWrapped = true;
+          Dialog.prototype.close = wrappedClose;
+        }
+        if (doc && doc.addEventListener) {
+          doc.addEventListener("close", function (e) {
+            var target = e && e.target;
+            var idx = modalDialogs.indexOf(target);
+            if (idx >= 0) modalDialogs.splice(idx, 1);
+            sync();
+          }, true);
+        }
+      }
+    }
+    return {
+      isLinux: function () { return isLinuxTitlebar(root); },
+      syncIfNeeded: function () {
+        if (desktopCaps && modalDialogs.length && isLinuxTitlebar(root) && desktopCaps.parentNode !== modalDialogs[modalDialogs.length - 1]) sync();
+      }
+    };
+  }
   window.WsDesktopTitlebarInset = {
     set: function (root, inset) {
       inset = Number(inset);
@@ -80,6 +165,7 @@
       if (root.style.getPropertyValue("--desktop-caption-inset") === value) return false;
       root.style.setProperty("--desktop-caption-inset", value);
       return true;
-    }
+    },
+    bindModalCaps: bindModalCaps
   };
 })();

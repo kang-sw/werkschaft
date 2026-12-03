@@ -44,7 +44,7 @@ func TestHelperExtProcesses(t *testing.T) {
 		if pidFile != "" {
 			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
 		}
-		select {} // Remain alive until the parent/OS kills this fixture.
+		<-time.After(60 * time.Second) // Block until killed.
 	case "eof_probe":
 		// Conforming adapter: blocks reading stdin and exits immediately on EOF
 		// (works on all platforms including macOS when the host dies).
@@ -92,7 +92,7 @@ func runTestKillHostHelper(t *testing.T) {
 	})
 	fmt.Printf("READY %d\n", mp.PID())
 	_ = os.Stdout.Sync()
-	select {} // Remain alive until the parent/OS kills this fixture.
+	<-time.After(60 * time.Second) // Block until killed.
 }
 
 func runTestExecAdapter() {
@@ -145,7 +145,7 @@ func runTestExecAdapter() {
 		if err != nil && len(line) == 0 {
 			close(eof)
 			if behavior == "ignore_eof" {
-				select {} // Host must forcibly kill an adapter that refuses EOF.
+				<-time.After(30 * time.Second) // Block until force-killed.
 			}
 			return
 		}

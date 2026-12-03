@@ -1,0 +1,474 @@
+package wsagent
+
+import (
+	"container/list"
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+const defaultClosedWarmWindow = 24 * time.Hour
+const defaultClosedColdCap = 256
+
+// closedSummary retains routing and presentation, never a prompt, definition,
+// native session payload, or delivery queue. All access is under r.mu.
+type closedSummary struct {
+	rootLeadHarness                       string
+	lastReport                            string
+	awaitingReport, settledInterruptError bool
+	state                                 State
+	wsKey, companionRole, holderID        string
+	openGen                               uint64
+	lastActiveAt                          string
+	retiredAt                             time.Time
+	queuedCount                           int
+	hasPendingReports, deadBinding        bool
+	hostPID                               int
+	commands                              []wslive.SlashCommand
+	commandsLoaded                        bool
+	hydrated                              bool
+	rev                                   uint64
+}
+
+func (s closedSummary) record() Record {
+	st := s.state
+	return Record{ReplyID: st.ID, Profile: st.Profile, Backend: st.Backend, Root: st.Root,
+		Cwd: st.Cwd, Parent: st.Parent, Lead: st.Lead, CreatedAt: st.CreatedAt,
+		ClosedAt: st.ClosedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier,
+		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
+		CompanionRole: s.companionRole, HolderID: s.holderID, HostPID: s.hostPID,
+		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly,
+		ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
+		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
+		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
+		AccountSlotID: st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness}
+}
+
+func (r *Runner) closedRecordLocked(id string) (Record, bool) {
+	if rec, ok := r.closed[id]; ok {
+		return rec, true
+	}
+	s, ok := r.closedIndex[id]
+	return s.record(), ok
+}
+
+// memoryRecordOf serves routing and enumeration without restoring cold records.
+func (r *Runner) memoryRecordOf(id string) (Record, bool) {
+	r.mu.Lock()
+	c := r.convs[id]
+	rec, ok := r.closedRecordLocked(id)
+	r.mu.Unlock()
+	if c != nil {
+		return c.record(), true
+	}
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	return rec, ok
+}
+
+func (r *Runner) recordOf(id string) (Record, bool) {
+	r.mu.Lock()
+	c := r.convs[id]
+	r.mu.Unlock()
+	if c != nil {
+		return c.record(), true
+	}
+	return r.loadClosedRecord(id)
+}
+
+func cloneClosedState(st State) State {
+	st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
+	st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
+	st.Observations = slices.Clone(st.Observations)
+	st.ContextCompaction = cloneUsageCompaction(st.ContextCompaction)
+	return st
+}
+
+func (r *Runner) indexClosedLocked(rec Record, st State) {
+	if r.closedIndex == nil {
+		r.closedIndex = map[string]closedSummary{}
+	}
+	at, _ := time.Parse(time.RFC3339, rec.ClosedAt)
+	if at.IsZero() {
+		at, _ = time.Parse(time.RFC3339, rec.HandedOffAt)
+	}
+	prev, hadPrev := r.closedIndex[rec.ReplyID]
+	rev := prev.rev
+	if !hadPrev {
+		rev = r.nextClosedRevLocked()
+	}
+	s := closedSummary{state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
+		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
+		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
+		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
+		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
+	s.rootLeadHarness = rec.RootLeadHarness
+	s.awaitingReport = rec.TurnOpen || len(rec.PendingReports) > 0
+	if last := rec.LastTurn; last != nil {
+		s.lastReport = reportSummary(last.Result)
+		s.awaitingReport = s.awaitingReport || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
+		s.settledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
+	}
+	r.closedIndex[rec.ReplyID] = s
+}
+
+func (r *Runner) closedPinnedLocked(id string, s closedSummary) bool {
+	window := r.opts.closedWarmWindow
+	if window <= 0 {
+		window = defaultClosedWarmWindow
+	}
+	return r.parked[id] || (s.state.ClosedAt == "" && s.state.HandedOffAt == "") ||
+		s.deadBinding || r.deadRefusals[id] != nil && s.holderID != "" || s.retiredAt.IsZero() ||
+		r.opts.Now().Sub(s.retiredAt) < window ||
+		r.hasLiveDescendantsLocked(safeStopParent(id, s.state.Lead), nil)
+}
+
+func (r *Runner) removeClosedLRULocked(id string) {
+	if e := r.closedLRU[id]; e != nil {
+		r.closedCold.Remove(e)
+		delete(r.closedLRU, id)
+	}
+}
+
+// Closed writes and detail accesses touch one LRU entry. Only the periodic
+// sweep walks warm residents to age them into the cold budget.
+func (r *Runner) touchClosedLocked(id string) {
+	if r.closedLRU == nil {
+		r.closedLRU = map[string]*list.Element{}
+	}
+	if r.closedPinnedLocked(id, r.closedIndex[id]) {
+		r.removeClosedLRULocked(id)
+		return
+	}
+	if e := r.closedLRU[id]; e != nil {
+		r.closedCold.MoveToBack(e)
+	} else {
+		r.closedLRU[id] = r.closedCold.PushBack(id)
+	}
+}
+
+func (r *Runner) pruneClosedLocked() {
+	for id := range r.closed {
+		if r.closedPinnedLocked(id, r.closedIndex[id]) {
+			r.removeClosedLRULocked(id)
+			continue
+		}
+		if r.closedLRU[id] == nil {
+			if r.closedLRU == nil {
+				r.closedLRU = map[string]*list.Element{}
+			}
+			// Aged-out warm residents enter at the eviction frontier so they do
+			// not displace more recently accessed cold entries at the back.
+			r.closedLRU[id] = r.closedCold.PushFront(id)
+		}
+	}
+	r.evictClosedColdLocked()
+}
+
+func (r *Runner) evictClosedColdLocked() {
+	cap := r.opts.closedColdCap
+	if cap <= 0 {
+		cap = defaultClosedColdCap
+	}
+	for r.closedCold.Len() > cap {
+		id := r.closedCold.Front().Value.(string)
+		r.removeClosedLRULocked(id)
+		// A new descendant or holder fence may have pinned this row since it
+		// entered the LRU. Promotion never removes its heavy payload.
+		if r.closedPinnedLocked(id, r.closedIndex[id]) {
+			continue
+		}
+		delete(r.closed, id)
+		delete(r.closedRows, id)
+		r.queueClosedBasePruneLocked(id)
+	}
+}
+
+func (r *Runner) queueClosedBasePruneLocked(id string) {
+	if r.closedBasePrune == nil {
+		r.closedBasePrune = map[string]bool{}
+	}
+	r.closedBasePrune[id] = true
+}
+
+// Never acquire recordBaseMu under r.mu: persistence owns its own lock order.
+func (r *Runner) pruneClosedBase() {
+	r.mu.Lock()
+	ids := r.closedBasePrune
+	r.closedBasePrune = nil
+	r.mu.Unlock()
+	r.recordBaseMu.Lock()
+	for id := range ids {
+		delete(r.recordBase, id)
+	}
+	r.recordBaseMu.Unlock()
+}
+
+func (r *Runner) storeClosedLocked(rec Record, st State) {
+	if r.closed == nil {
+		r.closed = map[string]Record{}
+	}
+	r.closed[rec.ReplyID] = rec
+	r.indexClosedLocked(rec, st)
+	if r.closedIndex[rec.ReplyID].hydrated {
+		if r.closedRows == nil {
+			r.closedRows = map[string]State{}
+		}
+		r.closedRows[rec.ReplyID] = cloneClosedState(st)
+	}
+	r.touchClosedLocked(rec.ReplyID)
+	r.evictClosedColdLocked()
+}
+
+func (r *Runner) nextClosedRevLocked() uint64 {
+	r.closedRev++
+	return r.closedRev
+}
+
+// bumpClosedRevLocked marks an in-place closed-record mutation so concurrent
+// snapshot hydrations merge instead of overwriting live policy or holder fields.
+func (r *Runner) bumpClosedRevLocked(id string) {
+	if s, ok := r.closedIndex[id]; ok {
+		s.rev = r.nextClosedRevLocked()
+		r.closedIndex[id] = s
+	}
+}
+
+func (r *Runner) storeHydratedClosedLocked(rec Record, st State) {
+	r.indexClosedLocked(rec, st)
+	s := r.closedIndex[rec.ReplyID]
+	s.hydrated = true
+	r.closedIndex[rec.ReplyID] = s
+	r.storeClosedLocked(rec, st)
+}
+
+// mergeHydratedClosedLocked publishes snapshot-derived hydration fields onto the
+// current closed summary without overwriting concurrent closed-record mutations
+// in r.closed or r.closedIndex. Caller holds r.mu.
+func (r *Runner) mergeHydratedClosedLocked(id string, current closedSummary, hydrated State) State {
+	merged := cloneClosedState(current.state)
+	if hydrated.Observed != nil {
+		observed := *hydrated.Observed
+		merged.Observed = &observed
+	} else {
+		merged.Observed = nil
+	}
+	merged.Observations = slices.Clone(hydrated.Observations)
+	if hydrated.ContextTokens != nil {
+		tokens := *hydrated.ContextTokens
+		merged.ContextTokens = &tokens
+	} else {
+		merged.ContextTokens = nil
+	}
+	merged.ContextWindow = hydrated.ContextWindow
+	merged.ContextCompaction = cloneUsageCompaction(hydrated.ContextCompaction)
+	if hydrated.ResumeCommand != "" {
+		merged.ResumeCommand = hydrated.ResumeCommand
+	}
+	if hydrated.PermissionLevel != "" {
+		merged.PermissionLevel = hydrated.PermissionLevel
+		merged.PermissionSource = hydrated.PermissionSource
+		merged.PermissionEnforcement = hydrated.PermissionEnforcement
+	}
+	if hydrated.Error != "" && merged.Error == "" {
+		merged.Error = hydrated.Error
+	}
+	current.state = cloneClosedState(merged)
+	current.hydrated = true
+	r.closedIndex[id] = current
+	if r.closedRows == nil {
+		r.closedRows = map[string]State{}
+	}
+	r.closedRows[id] = cloneClosedState(merged)
+	return merged
+}
+
+// removeClosedLocked is a lifecycle removal; cache eviction keeps both indexes.
+func (r *Runner) removeClosedLocked(id string) {
+	if rec, ok := r.closedRecordLocked(id); ok {
+		r.unindexChildLocked(rec)
+	}
+	delete(r.closed, id)
+	delete(r.closedRows, id)
+	delete(r.closedIndex, id)
+	r.removeClosedLRULocked(id)
+	r.queueClosedBasePruneLocked(id)
+}
+
+// loadClosedRecord performs recovery only for an explicit single-record read.
+// Recheck the summary after I/O so forget/reopen cannot resurrect a stale row.
+func (r *Runner) loadClosedRecord(id string) (Record, bool) {
+	rec, _, ok := r.loadClosedRecordWithRev(id)
+	return rec, ok
+}
+
+func (r *Runner) readClosedRecordFromStore(id string, s closedSummary) (Record, bool) {
+	var rec Record
+	var err error
+	if r.durableProcess(s.state.Backend) && r.durableRecords != nil {
+		rows, readErr := r.durableRecords.DurableAgentRecords(context.Background())
+		err = readErr
+		if err == nil {
+			for _, row := range rows {
+				if row.ReplyID == id {
+					rec, err = decodeRecord("durable agent record", id, row.JSON)
+					break
+				}
+			}
+		}
+	}
+	if rec.ReplyID == "" && err == nil {
+		if r.meta != nil {
+			row, found, readErr := r.meta.Record(context.Background(), id)
+			err = readErr
+			if found && err == nil {
+				rec, err = decodeRecord("sqlite agent record", id, row.JSON)
+			}
+		} else {
+			rec, err = readRecord(wsdashboard.SessionDir(r.opts.Dir, id))
+		}
+	}
+	if err != nil || rec.ReplyID == "" {
+		return Record{}, false
+	}
+	return rec, true
+}
+
+func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
+	for {
+		r.mu.Lock()
+		if rec, ok := r.closed[id]; ok {
+			rev := r.closedIndex[id].rev
+			r.touchClosedLocked(id)
+			r.evictClosedColdLocked()
+			r.mu.Unlock()
+			r.pruneClosedBase()
+			rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+			rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+			return rec, rev, true
+		}
+		s, ok := r.closedIndex[id]
+		r.mu.Unlock()
+		if !ok {
+			return Record{}, 0, false
+		}
+		rec, ok := r.readClosedRecordFromStore(id, s)
+		if !ok {
+			return Record{}, 0, false
+		}
+		r.mu.Lock()
+		current, still := r.closedIndex[id]
+		if !still || current.openGen != s.openGen || current.state.ClosedAt != s.state.ClosedAt || current.state.HandedOffAt != s.state.HandedOffAt {
+			r.mu.Unlock()
+			return Record{}, 0, false
+		}
+		if resident, exists := r.closed[id]; exists {
+			rev := current.rev
+			r.touchClosedLocked(id)
+			r.evictClosedColdLocked()
+			r.mu.Unlock()
+			r.pruneClosedBase()
+			resident.ExtChatAccess = slices.Clone(resident.ExtChatAccess)
+			resident.MCPExtChatAccess = slices.Clone(resident.MCPExtChatAccess)
+			return resident, rev, true
+		}
+		if current.rev != s.rev {
+			// A concurrent closed-record mutation (such as SetExtChatAccess)
+			// updated and evicted the entry before r.mu was reacquired; re-read
+			// so the caller never observes or caches the pre-mutation snapshot.
+			r.mu.Unlock()
+			continue
+		}
+		r.storeClosedLocked(rec, current.state)
+		rev := r.closedIndex[id].rev
+		r.mu.Unlock()
+		r.pruneClosedBase()
+		rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+		rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+		return rec, rev, true
+	}
+}
+
+func clearTransientQueues(rec *Record) {
+	rec.Mail, rec.Queued, rec.Reports, rec.Steered, rec.PendingReports = nil, nil, nil, nil, nil
+	rec.QuotaContinuation, rec.PendingCompaction = nil, nil
+}
+
+func (r *Runner) retireExpiredAtStart(rec Record) bool {
+	now := r.opts.Now()
+	stampClosed(&rec, now)
+	clearTransientQueues(&rec)
+	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	if err := r.persistAgentRecord(dir, rec); err != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: expiry record write: %v\n", rec.ReplyID, err)
+		return false
+	}
+	_, _, _ = wsinbox.Interrupt(wsinbox.Dir(dir), now)
+	_ = wsinbox.DiscardClaims(wsinbox.Dir(dir))
+	wslive.DropRing(wslive.RingDir(dir))
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, now)); err != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: expiry registration write: %v\n", rec.ReplyID, err)
+	}
+	r.loadClosed(rec)
+	r.notify(rec.ReplyID, rec.Root)
+	return true
+}
+
+// Startup has the full inventory already: promote old ancestry bridges only
+// after open and parked descendants are known, without extra recovery reads.
+func (r *Runner) retainStartupClosed(all []Record) {
+	r.mu.Lock()
+	for _, rec := range all {
+		if summary, ok := r.closedIndex[rec.ReplyID]; ok && rec.ClosedAt == summary.state.ClosedAt && rec.HandedOffAt == summary.state.HandedOffAt && rec.OpenGen == summary.openGen && r.closedPinnedLocked(rec.ReplyID, summary) {
+			r.closed[rec.ReplyID] = rec
+		}
+	}
+	r.pruneClosedLocked()
+	r.mu.Unlock()
+	r.pruneClosedBase()
+}
+
+func (r *Runner) rememberClosedCommands(id string, commands []wslive.SlashCommand) {
+	r.mu.Lock()
+	r.rememberClosedCommandsLocked(id, commands)
+	r.mu.Unlock()
+}
+
+func (r *Runner) pruneClosedCache() {
+	r.mu.Lock()
+	r.pruneClosedLocked()
+	r.mu.Unlock()
+	r.pruneClosedBase()
+}
+
+func (r *Runner) closedActivity(id string) (closedSummary, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.closedIndex[id]
+	return s, ok
+}
+
+func (r *Runner) rememberClosedCommandsLocked(id string, commands []wslive.SlashCommand) {
+	r.setClosedCommandsLocked(id, commands, true)
+}
+
+func (r *Runner) setClosedCommandsLocked(id string, commands []wslive.SlashCommand, loaded bool) {
+	if s, ok := r.closedIndex[id]; ok {
+		s.commands = slices.Clone(commands)
+		if loaded {
+			s.commandsLoaded = true
+		}
+		r.closedIndex[id] = s
+	}
+}
+
+func (c *conv) cachedCommands() []wslive.SlashCommand {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.offeredCommands)
+}

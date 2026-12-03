@@ -459,12 +459,10 @@ func (c *conv) release() {
 		delete(c.r.convs, rec.ReplyID)
 		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	}
-	c.r.closed[rec.ReplyID] = rec
-	if c.r.closedRows == nil {
-		c.r.closedRows = map[string]State{}
-	}
-	c.r.closedRows[rec.ReplyID] = st
+	c.r.storeHydratedClosedLocked(rec, st)
+	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
 	c.r.mu.Unlock()
+	c.r.pruneClosedBase()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: handed to a terminal session\n", rec.ReplyID)
 	c.r.notify(rec.ReplyID, rec.Root)
 }
@@ -507,6 +505,9 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 }
 
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
+	if ev.Kind == wslive.KindCommands {
+		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
+	}
 	if !quiet && ev.Kind == wslive.KindTurnStart {
 		c.summaryTurnEpoch++
 	}

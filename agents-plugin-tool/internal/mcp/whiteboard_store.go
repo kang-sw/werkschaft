@@ -6,28 +6,43 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// Board paths use the session's canonical root and readable reply ID.
-func whiteboardBoardDir(root, key string) string {
-	return filepath.Join(root, filepath.FromSlash(whiteboardDirRel), wsmailbox.ReplyID(key))
+// Board paths are pure joins under the daemon's dashboard directory.
+func whiteboardBoardsRoot(dashboardDir string) string {
+	if dashboardDir == "" {
+		return ""
+	}
+	return filepath.Join(dashboardDir, "whiteboards")
+}
+
+func whiteboardBoardDir(dashboardDir, replyID string) string {
+	if dashboardDir == "" || replyID == "" {
+		return ""
+	}
+	return filepath.Join(dashboardDir, "whiteboards", replyID)
+}
+
+func (s *WhiteboardStores) boardsRoot() string { return whiteboardBoardsRoot(s.dashboardDir) }
+func (s *WhiteboardStores) cacheRoot() string {
+	if s.dashboardDir == "" {
+		return ""
+	}
+	return filepath.Dir(s.dashboardDir)
+}
+func (s *WhiteboardStores) boardDirForReplyID(replyID string) string {
+	return whiteboardBoardDir(s.dashboardDir, replyID)
+}
+func (s *WhiteboardStores) boardDirForKey(key string) string {
+	return s.boardDirForReplyID(wsmailbox.ReplyID(key))
+}
+func legacyWhiteboardBoardDir(root, replyID string) string {
+	return filepath.Join(root, filepath.FromSlash(legacyWhiteboardDirRel), replyID)
 }
 
 type legacyBoardReader func() (*wswhiteboard.State, error)
-
-func whiteboardLegacyImport(root, key string, read legacyBoardReader) legacyBoardReader {
-	return func() (*wswhiteboard.State, error) {
-		legacy, err := read()
-		if err != nil || legacy == nil {
-			return legacy, err
-		}
-		dir := whiteboardBoardDir(root, key)
-		return legacy, registerWhiteboardExclude(wsgit.ExecRunner{}, root, filepath.Dir(dir))
-	}
-}
 
 func (s *sessionStore) readWhiteboard(key string) (sessionRecord, error) {
 	d, err := s.dirs()
@@ -54,7 +69,7 @@ func (s *sessionStore) snapshotWhiteboard(record *sessionRecord, key string, raw
 		record.boardUnavailable = true
 		return nil
 	}
-	err := s.boards.useLegacy(record.Root, key, whiteboardLegacyImport(record.Root, key, legacy), activity, func(slot *whiteboardSlot) error {
+	err := s.boards.useLegacy(record.Root, key, legacy, activity, func(slot *whiteboardSlot) error {
 		record.Whiteboard = nil
 		record.boardHeld = nil
 		record.boardMockups = nil
@@ -86,7 +101,7 @@ func (s *sessionStore) mutateWhiteboard(record *sessionRecord, key string, legac
 		return errWhiteboardOwner
 	}
 	root := record.Root
-	return s.boards.useLegacy(root, key, whiteboardLegacyImport(root, key, legacy), true, func(slot *whiteboardSlot) error {
+	return s.boards.useLegacy(root, key, legacy, true, func(slot *whiteboardSlot) error {
 		s.retireWhiteboardPages(root)
 		mutate := func(board *wswhiteboard.State) ([]wswhiteboard.MockupBundle, error) {
 			record.Whiteboard = board
@@ -110,10 +125,7 @@ func (s *sessionStore) mutateWhiteboard(record *sessionRecord, key string, legac
 		if err != nil {
 			return err
 		}
-		dir := whiteboardBoardDir(root, key)
-		if err := registerWhiteboardExclude(wsgit.ExecRunner{}, root, filepath.Dir(dir)); err != nil {
-			return err
-		}
+		dir := s.boards.boardDirForKey(key)
 		board, err := wswhiteboard.CreateBoardDBWithBundles(dir, initial, bundles, s.boards.options)
 		if err == nil {
 			slot.board = board

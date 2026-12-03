@@ -827,3 +827,51 @@ func TestRailRowsOfferDeleteOnLinkedWorktrees(t *testing.T) {
 		t.Error("a daemon without stored workspaces offers a delete")
 	}
 }
+
+func TestWorktreeDeleteMatchesSymlinkedPath(t *testing.T) {
+	f := newDeleteFixture(t)
+	wt := filepath.Join(f.tmp, "linked")
+	gitRun(t, f.root, "worktree", "add", "-q", "-b", "sym", wt)
+	alias := filepath.Join(f.tmp, "alias")
+	if err := os.Symlink(f.tmp, alias); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	aliasedWt := filepath.Join(alias, "linked")
+	c := f.check(t, aliasedWt)
+	if c.Refusal != "" || !samePath(c.Path, wt) {
+		t.Fatalf("preview of symlinked worktree = %+v, want allowed with canonical path %s", c, wt)
+	}
+}
+
+func TestWorktreeDeleteRefusesSymlinkedPoolAndKeepsWorktreePooledLexical(t *testing.T) {
+	f := newDeleteFixture(t, filepath.Join("alias", "pool"))
+	realPool := mkDir(t, filepath.Join(f.tmp, "realpool"))
+	alias := filepath.Join(f.tmp, "alias")
+	mkDir(t, alias)
+	aliasPool := filepath.Join(alias, "pool")
+	if err := os.Symlink(realPool, aliasPool); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	wt := filepath.Join(realPool, "wt")
+	gitRun(t, f.root, "worktree", "add", "-q", "--detach", wt)
+
+	// worktreePooled must remain purely lexical (no EvalSymlinks / disk I/O),
+	// so symlink aliases do not match through it.
+	if worktreePooled([]string{aliasPool}, wt) {
+		t.Fatalf("worktreePooled(%q, %q) = true, want false (must stay purely lexical without symlink I/O)", aliasPool, wt)
+	}
+	if !worktreePooled([]string{realPool}, wt) {
+		t.Fatalf("worktreePooled(%q, %q) = false, want true", realPool, wt)
+	}
+	if !worktreePooledCanonical([]string{aliasPool}, wt) {
+		t.Fatalf("worktreePooledCanonical(%q, %q) = false, want true", aliasPool, wt)
+	}
+
+	// At the checkWorktreeDelete I/O boundary, canonicalized pool matching refuses it.
+	if c := f.check(t, wt); c.Refusal != deletePooled {
+		t.Fatalf("preview of symlinked pooled worktree = %+v, want refused as %q", c, deletePooled)
+	}
+	if c := f.check(t, filepath.Join(aliasPool, "wt")); c.Refusal != deletePooled {
+		t.Fatalf("preview via symlinked pool path = %+v, want refused as %q", c, deletePooled)
+	}
+}

@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 02b16a859f5c0a53
 sage-review-completeness-reviewed: 02b16a859f5c0a53
+completed: 2026-12-03
 ---
 
 # `/settings` Left-Rail IA Reorganization, Cross-Section Search & Unified Compaction Widget Hosting
@@ -96,6 +97,12 @@ In parallel, `e65d9ab18175` merged `ws-ext` into `develop`, adding the `extensio
 **Verification:**
 - Targeted `go test ./internal/mcp/... ./internal/wsdashboard/...` on w5090 verifying catalog completeness (zero orphaned/missing keys, including `dashboard.lang_seeded` and `compaction.native_fallback_percent`), `surface` validation (`deprecated`/`voice`/`extensions`), `profiles` retirement & `open_settings` alias compatibility, and 11-locale i18n parity.
 
+### Result (c352e5006) - 2026-12-03
+
+- Reallocated every catalog key in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-catalog.json` into the 5-group / 15-section taxonomy with `subgroup` and `surface` metadata: retired standalone `profiles` (`worktree.profile.*` -> `execution`/`worktree`, `agent.profile.*` -> `agents`/`delegation`), marked `workflow.profile` as `surface: "deprecated"` (UI-only, backend T0 intact), annotated `dashboard.voice_*` (`surface: "voice"`) and `dashboard.extension_sources` (`surface: "extensions"`) while preserving `section: "dashboard"` and keeping `dashboard.lang_seeded` visible under `dashboard`/`dash-notify` per `(56)` (11 visible Dashboard adapter keys), and retained `compaction.native_fallback_percent` in `compaction`.
+- Updated `dashboard-settings-nav.js` (5 groups / 15 sections), `dashboard-settings.js` (`?section=profiles` -> `execution`, adapter tab badge count excludes `spec.surface`), `daemon_tools.go`, `daemon_dom_ui.go` (`open_settings` adds `execution`, `review`, `hosted`, `extensions`; keeps `profiles` T0 alias), `dashboard_settings_ui_catalog_test.go`, `frontend-settings-nav.test.js`, `frontend-settings-section.test.js`, `frontend-settings.test.js`, `settings_bundle_client_test.go`, all 11 locale tables under `internal/wsi18n/tables/`, and `ai-docs/manuals/config-settings-ui.md`.
+- Verified locally on macOS (per lead task override): `go -C agents-plugin-tool test -race -count=1 ./internal/mcp/... -run 'Settings|Catalog|OpenSettings|DaemonTool'` PASS; `go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run 'Settings|Onboarding|DaemonUI|ConfigSummary|Nav|I18n'` PASS; `go -C agents-plugin-tool test ./internal/wsi18n` reported zero new missing/unused settings keys (only pre-existing `gear.theme.auto`/`.sub` and `chip.bulk.ack`/`policy`/`open`).
+
 ### Phase 2: Left-Rail `.snav-group-lbl` Grouping, In-Section `.sgroup-head` Headers & Cross-Section Live Search UI
 
 **Goal:** Implement the approved 5-group / 15-section rail layout, in-section subgroup headers, migrated profile editors, and instant cross-section search matching `ai-docs/assets/mockups/261203/settings-workflow-ia-reorg/index.html` (`fdcee97a`) and `dashboard-style.md`.
@@ -110,6 +117,13 @@ In parallel, `e65d9ab18175` merged `ws-ext` into `develop`, adding the `extensio
 - Targeted Go/Node/Playwright settings UI tests on w5090 (including `frontend-settings-nav.test.js`, `frontend-settings.test.js`, `settings_bundle_client_test.go`, and `config_settings_browser_test.go`, plus TypeScript build/asset parity check if `frontend/` is touched).
 - Side-by-side visual capture comparison (wide 1280px and narrow 960px viewports) against `ai-docs/assets/mockups/261203/settings-workflow-ia-reorg/index.html` (commit `fdcee97a`).
 
+### Result (2d3ffd183) - 2026-12-03
+
+- Added `dashboard-settings-search.js` and `dashboard-settings-search.css` (registered in `pages.go`), rendering lightweight `.sgroup-head` subgroup headers, instant cross-section search across all 15 sections (excluding `surface: "deprecated"`, gating `voice`/`extensions` and custom panels by `ctx.visible(section)`, highlighting `<mark class="qhit">`, dimming/highlighting `.snav-btn`, jumping with `.krow-jump` + adapter tab / compaction role-tab / companion subpage activation, and capture-phase `Escape` clearing), and shrunk `dashboard-settings.js` to 53,566 B (-354 B vs baseline 53,920 B).
+- Updated `dashboard-settings-extras.js` to mount `worktree.profile.*` in `execution`/`worktree` and `agent.profile.*` in `agents`/`delegation`, removing the retired `section === "profiles"` branch. Added all 28 subgroup/search i18n keys across all 11 locale tables and unit tests in `frontend-settings-search.test.js` (wired into `settings_bundle_client_test.go`).
+- Follow-up polish (`39cd07ffd`) hid the native WebKit search cancel button beside `.search-clear` and tuned `.sbody` to 184px (176px at <=960px) with `.snav-btn` ellipsis. Post-review fix (`a3d17f0fe`) routed companion subpage keys (`dashboard.companion_soul`, `dashboard.companion_soul_dir`, `dashboard.companion_sources`, `dashboard.companion_pack`) to `companion_soul` / `companion_avatars` with Sync tab activation and `reapplyJump()` across async companion rerenders.
+- Verified: Node unit tests (5 files: nav, section, search, onboarding, multiline-row) 61/61 PASS; all guardrails pass (33 touched files, zero new `:has(`, zero new `typeof` in asset JS, LF-only, `git diff --check` clean). Visual side-by-side comparison vs `ai-docs/assets/mockups/261203/settings-workflow-ia-reorg/index.html`: match at wide and 960px viewports.
+
 ### Phase 3: Relocate & Integrate Shared Single-Source Compaction Widget in Workflow / Compaction Section
 
 **Goal:** Host the shared single-source compaction widget introduced and wired into `/settings` by `261203-feat-home-tutorial-hub-and-compaction-ux` cleanly inside the reorganized Workflow / Compaction section and verify end-to-end IA + search + compaction integration.
@@ -123,3 +137,15 @@ In parallel, `e65d9ab18175` merged `ws-ext` into `develop`, adding the `extensio
 **Verification:**
 - Targeted `go test -race ./internal/mcp/... ./internal/wsdashboard/...` + Playwright settings verification on w5090.
 - Final side-by-side visual capture comparison (wide 1280px and narrow 960px viewports) against `ai-docs/assets/mockups/261203/settings-workflow-ia-reorg/index.html` (commit `fdcee97a`), confirming the reorganized rail, search bar, and hosted compaction section match the approved reference.
+
+### Result (a3d17f0fe) - 2026-12-03
+
+- Confirmed the shared single-source `WsCompactionWidget` mounts cleanly inside the reorganized Workflow / Compaction section alongside `compaction.lead_mode`, `compaction.worker_mode`, `compaction.summary_mode`, and `compaction.native_fallback_percent`, preserving per-key scope, per-harness selectors, provenance drawers, reset-to-inherit, repo-proposal drafts, and untouched legacy custom-% values (`77%|250k`).
+- Updated Home Tutorial Hub deep links in `dashboard-onboarding.js` (Ch. 6 `worktree` -> `/settings?section=execution`, Ch. 7 `review-gates` -> `/settings?section=review`; Ch. 5 `compaction` already `/settings?section=compaction`) and aligned `testdata/onboarding.browser.cjs` (-1 B) and `testdata/settings.browser.cjs` (including repo-scope compaction proposal check and deterministic `#gmenu` visibility wait in `0d151b030`).
+- Added `settings_ia_reorg_browser_test.go` and `testdata/settings-ia-reorg.browser.cjs` (`7b4ddc947`, `d3415d806`, `39cd07ffd`, `af80792f9`, `a3d17f0fe`) verifying 5-group / 15-section rail with account/voice enabled and absent, subgroup headers, profile editors, `workflow.profile` hidden, `extensions` + `dashboard.lang_seeded` (11 Dashboard keys), cross-section search + jump highlights (adapters, voice gating, all 4 companion subpage keys against the real companion renderer, all 4 compaction widget roles), `?section=profiles` alias, hosted compaction persistence/reset/provenance/Claude harness/legacy 77% preservation, Ch. 5–7 tutorial deep links, and 960x800 responsive layout.
+- Verified locally on macOS (`-count=1`): `go -C agents-plugin-tool test -race -count=1 ./internal/mcp/... -run 'Settings|Catalog|OpenSettings|DaemonTool'` PASS (6.721s); `go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run 'Settings|Onboarding|DaemonUI|ConfigSummary|Nav|I18n'` PASS (22.071s); Chromium Playwright suite (`TestExtensionSettingsBrowser`, `TestAccountSettingsBrowser`, `TestSettingsInteractionBrowser`, `TestOnboardingWizardBrowser`, `TestSettingsIAReorgBrowser/false`, `TestSettingsIAReorgBrowser/true`) all PASS (56.195s); visual captures at 1440px and 960px match `ai-docs/assets/mockups/261203/settings-workflow-ia-reorg/index.html`.
+
+
+## Resolution (2026-12-03)
+
+Completed Phases 1-3 on impl/develop/salad-press-crown (c352e5006..a3d17f0fe): reorganized /settings catalog and left-rail navigation into 5 groups / 15 sections with T0 aliases and UI-only deprecation of workflow.profile, implemented in-section subgroup headers and instant cross-section live search (including companion subpage routing and async-rerender jump highlight preservation from code-review-lite), verified the hosted single-source compaction widget and Home Tutorial Hub Ch. 5-7 deep links in Chromium across all affected suites, and confirmed visual match against the approved mockup.

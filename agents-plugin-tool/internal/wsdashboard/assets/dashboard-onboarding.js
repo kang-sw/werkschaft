@@ -32,8 +32,8 @@
     { id: "vrm", group: "basic", kind: "setup", label: "js.onboarding.step.companion", deepLink: "/settings?section=companion" },
     { id: "tier-routing", group: "advanced", kind: "advanced", label: "js.onboarding.step.tier_routing", deepLink: "/settings?section=tier_routing" },
     { id: "compaction", group: "advanced", kind: "advanced", label: "js.onboarding.step.compaction", deepLink: "/settings?section=compaction" },
-    { id: "worktree", group: "advanced", kind: "advanced", label: "js.onboarding.step.worktree", deepLink: "/settings?section=profiles" },
-    { id: "review-gates", group: "advanced", kind: "advanced", label: "js.onboarding.step.review_gates", deepLink: "/settings?section=workflow" }
+    { id: "worktree", group: "advanced", kind: "advanced", label: "js.onboarding.step.worktree", deepLink: "/settings?section=execution" },
+    { id: "review-gates", group: "advanced", kind: "advanced", label: "js.onboarding.step.review_gates", deepLink: "/settings?section=review" }
   ];
   var BASIC = CHAPTERS.filter(function (c) { return c.group === "basic"; });
   var controller = null;
@@ -195,6 +195,7 @@
     this.list = chapters();
     this.index = -1;
     this.stepApi = null;
+    this.rnApi = null;
     this.token = 0;
     this.state = {};
     this.facts = {};
@@ -394,6 +395,7 @@
 
   P.clear = function () {
     this.disposeStep();
+    if (this.rnApi) { try { this.rnApi.dispose(); } catch (_) {} this.rnApi = null; }
     if (this.stage) this.stage.remove();
     else if (this.node) this.node.remove();
     this.stage = null;
@@ -500,6 +502,13 @@
     this.landing.setAttribute("data-onboarding", "card");
     this.place(stage);
     this.marks();
+    if (NS.releaseNotes) {
+      this.rnApi = NS.releaseNotes.mount(this.ctx(), {
+        stage: stage,
+        sideSlot: rnSlot,
+        badgeSlot: rnBadgeSlot
+      });
+    }
   };
   P.marks = function () {
     var parts = this.parts;

@@ -10,6 +10,8 @@ import (
 // startup: owners serve their reads from memory afterwards (performance.md
 // Rule 1). Raw JSON fields keep every member the documents carried.
 type Snapshot struct {
+	SessionIndex             map[string]SessionIndexEntry
+	SessionIndexSeeded       bool
 	RetiredPiArchives        map[string]RetiredPiArchiveStamp
 	RetiredPiPurges          map[string]string
 	Records                  map[string]AgentRecord
@@ -222,6 +224,9 @@ func each(ctx context.Context, q querier, query string, scan func(row interface{
 type scanner = interface{ Scan(...any) error }
 
 func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+	if err := loadSessionIndex(ctx, q, snap); err != nil {
+		return err
+	}
 	type recordParts struct {
 		gen      string
 		snapshot []byte

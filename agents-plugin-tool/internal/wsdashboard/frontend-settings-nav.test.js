@@ -39,22 +39,22 @@ const groupsOf = nodes => {
 test("the sidebar renders exactly five semantic groups in the approved order", () => {
   const groups = groupsOf(render().nodes);
   assert.deepEqual(groups.map(g => [g.id, g.label, g.items.map(b => b.dataset.settingsSection)]), [
-    ["workflow", "js.settings.nav.workflow", ["workflow", "prompts"]],
-    ["agents-models", "js.settings.nav.agents_models", ["agents", "tier_routing", "profiles"]],
+    ["workflow", "js.settings.nav.workflow", ["workflow", "execution", "compaction", "review", "prompts"]],
+    ["agents-models", "js.settings.nav.agents_models", ["agents", "tier_routing"]],
     ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
     ["companion", "js.settings.nav.companion", ["companion", "companion_avatars", "companion_soul"]],
-    ["system-adapters", "js.settings.nav.system_adapters", ["compaction", "adapters", "extensions"]]
+    ["system-adapters", "js.settings.nav.system_adapters", ["hosted", "adapters", "extensions"]]
   ]);
 });
 
-test("no section is ungrouped: the first node is a header and all 13 sections are covered once", () => {
+test("no section is ungrouped: the first node is a header and all 15 sections are covered once", () => {
   const {nodes} = render();
   assert.equal(nodes[0].cls, "snav-group-lbl");
   assert.ok(nodes.every(n => n.cls === "snav-group-lbl" || n.cls === "snav-btn"), "no separator or loose node kinds");
   const sections = nodes.filter(n => n.cls === "snav-btn").map(b => b.dataset.settingsSection);
-  assert.equal(sections.length, 13);
+  assert.equal(sections.length, 15);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
-  assert.equal(new Set(sections).size, 13);
+  assert.equal(new Set(sections).size, 15);
   const src = read("dashboard-settings.js");
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
@@ -114,4 +114,12 @@ test("group headers wrap instead of overflowing, and narrow layouts show the ful
   const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
   assert.match(narrow, /\.snav-lbl-sub \{ display: none; \}\s*\.snav-lbl-full \{ display: inline; \}/);
   assert.ok(!css.includes(".snav-group-lbl, .snav-group-lbl:not"), "no redundant narrow-hide selector");
+});
+
+test("legacy profiles routes resolve to execution and dashboard counts only panel rows", () => {
+  const src = read("dashboard-settings.js");
+  assert.match(src, /if \(requestedSection === "profiles"\) requestedSection = "execution";/);
+  assert.match(src, /if \(name === "profiles"\) name = "execution";/);
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 11);
 });

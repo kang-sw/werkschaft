@@ -23,11 +23,11 @@ func TestWhiteboardAuditVersion(t *testing.T) {
 			t.Fatalf("unheld version = %q", got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(f.root, filepath.FromSlash(whiteboardDirRel), "unheld")); !os.IsNotExist(err) {
+	if _, err := os.Stat(boards.boardDirForReplyID("unheld")); !os.IsNotExist(err) {
 		t.Fatalf("peek created an unheld board: %v", err)
 	}
 	f.update(t, `<wb:topic name="alpha" label="Alpha"><wb:log>One</wb:log></wb:topic>`)
-	dir := whiteboardBoardDir(f.root, f.key)
+	dir := boards.boardDirForKey(f.key)
 	boards.mu.Lock()
 	slot := boards.slots[dir]
 	due := slot.due
@@ -138,7 +138,7 @@ func TestAlarmBoardSnapshotNoActivityIO(t *testing.T) {
 	})
 	t.Cleanup(watcher.Close)
 
-	dirBoard := whiteboardBoardDir(f.root, f.key)
+	dirBoard := boards.boardDirForKey(f.key)
 	readDue := func() time.Time {
 		boards.mu.Lock()
 		defer boards.mu.Unlock()
