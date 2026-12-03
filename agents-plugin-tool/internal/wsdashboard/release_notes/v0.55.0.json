@@ -32,8 +32,8 @@
         },
         {
           "category": "improved",
-          "title": "Faster cold starts, 180-day retention, and cached whiteboards",
-          "body": "Start up faster with a SQLite-backed session metadata index, retain closed sessions for 180 days with automatic staged binary cleanup, and store whiteboards in the daemon cache (v0.55 uses an updated storage format not read by v0.54)."
+          "title": "Faster cold starts, up-to-180-day retention, and cached whiteboards",
+          "body": "Start up faster with a SQLite-backed session metadata index, configure closed-session retention up to 180 days (30 days by default) with automatic staged binary cleanup, and store whiteboards in the daemon cache (v0.55 uses an updated storage format not read by v0.54)."
         },
         {
           "category": "improved",
@@ -77,8 +77,8 @@
         },
         {
           "category": "improved",
-          "title": "Schnellerer Kaltstart, 180-Tage-Aufbewahrung und Whiteboard-Cache",
-          "body": "Starte schneller dank SQLite-Metadatenindex für Sitzungen, bewahre geschlossene Sitzungen 180 Tage lang mit automatischer Bereinigung bereitgestellter Binärdateien auf und speichere Whiteboards im Daemon-Cache (v0.55 nutzt ein neues Speicherformat, das v0.54 nicht liest)."
+          "title": "Schnellerer Kaltstart, bis zu 180 Tage Aufbewahrung und Whiteboard-Cache",
+          "body": "Starte schneller dank SQLite-Metadatenindex für Sitzungen, konfiguriere die Aufbewahrung geschlossener Sitzungen bis zu 180 Tage (Standard: 30 Tage) mit automatischer Bereinigung bereitgestellter Binärdateien und speichere Whiteboards im Daemon-Cache (v0.55 nutzt ein neues Speicherformat, das v0.54 nicht liest)."
         },
         {
           "category": "improved",
@@ -122,8 +122,8 @@
         },
         {
           "category": "improved",
-          "title": "Inicio en frío más rápido, retención de 180 días y pizarras en caché",
-          "body": "Inicia más rápido con un índice SQLite de metadatos de sesión, conserva las sesiones cerradas 180 días con limpieza automática de binarios preparados y guarda las pizarras en la caché del demonio (v0.55 usa un formato actualizado que v0.54 no lee)."
+          "title": "Inicio en frío más rápido, retención de hasta 180 días y pizarras en caché",
+          "body": "Inicia más rápido con un índice SQLite de metadatos de sesión, configura la retención de sesiones cerradas hasta 180 días (30 días por defecto) con limpieza automática de binarios preparados y guarda las pizarras en la caché del demonio (v0.55 usa un formato actualizado que v0.54 no lee)."
         },
         {
           "category": "improved",
@@ -167,8 +167,8 @@
         },
         {
           "category": "improved",
-          "title": "Démarrage à froid accéléré, rétention 180 jours et tableaux en cache",
-          "body": "Démarrez plus vite grâce à un index SQLite des métadonnées de session, conservez les sessions fermées 180 jours avec nettoyage automatique des binaires préparés, et stockez les tableaux blancs dans le cache du démon (v0.55 utilise un format non lu par v0.54)."
+          "title": "Démarrage à froid accéléré, rétention jusqu’à 180 jours et tableaux en cache",
+          "body": "Démarrez plus vite grâce à un index SQLite des métadonnées de session, configurez la rétention des sessions fermées jusqu’à 180 jours (30 jours par défaut) avec nettoyage automatique des binaires préparés, et stockez les tableaux blancs dans le cache du démon (v0.55 utilise un format non lu par v0.54)."
         },
         {
           "category": "improved",
@@ -212,8 +212,8 @@
         },
         {
           "category": "improved",
-          "title": "Avvio a freddo più rapido, conservazione 180 giorni e lavagne in cache",
-          "body": "Avvia più velocemente con un indice SQLite dei metadati di sessione, conserva le sessioni chiuse per 180 giorni con pulizia automatica dei binari preparati e salva le lavagne nella cache del demone (v0.55 usa un formato non letto da v0.54)."
+          "title": "Avvio a freddo più rapido, conservazione fino a 180 giorni e lavagne in cache",
+          "body": "Avvia più velocemente con un indice SQLite dei metadati di sessione, configura la conservazione delle sessioni chiuse fino a 180 giorni (30 giorni predefiniti) con pulizia automatica dei binari preparati e salva le lavagne nella cache del demone (v0.55 usa un formato non letto da v0.54)."
         },
         {
           "category": "improved",
@@ -257,8 +257,8 @@
         },
         {
           "category": "improved",
-          "title": "高速なコールドスタート、180日保持、キャッシュ版ホワイトボード",
-          "body": "SQLiteベースのセッションメタデータ索引で起動を高速化し、終了済みセッションを180日間保持してステージ済みバイナリを自動整理します。ホワイトボードもデーモンキャッシュへ保存されます（v0.55の新形式はv0.54非対応）。"
+          "title": "高速なコールドスタート、最大180日保持、キャッシュ版ホワイトボード",
+          "body": "SQLiteベースのセッションメタデータ索引で起動を高速化し、終了済みセッションの保持期間を最大180日間まで設定可能（既定は30日）にしてステージ済みバイナリを自動整理します。ホワイトボードもデーモンキャッシュへ保存されます（v0.55の新形式はv0.54非対応）。"
         },
         {
           "category": "improved",
@@ -302,8 +302,8 @@
         },
         {
           "category": "improved",
-          "title": "더 빠른 콜드 스타트, 180일 보관 및 데몬 캐시 화이트보드",
-          "body": "SQLite 세션 메타데이터 색인으로 초기 구동 속도를 높이고, 종료된 세션을 180일간 보관하며 스테이징 바이너리를 자동 정리합니다. 화이트보드도 데몬 캐시에 저장됩니다(v0.55의 새 저장 형식은 v0.54에서 읽지 않음)."
+          "title": "더 빠른 콜드 스타트, 최대 180일 보관 및 데몬 캐시 화이트보드",
+          "body": "SQLite 세션 메타데이터 색인으로 초기 구동 속도를 높이고, 종료된 세션 보관 기간을 최대 180일까지 설정할 수 있으며(기본 30일) 스테이징 바이너리를 자동 정리합니다. 화이트보드도 데몬 캐시에 저장됩니다(v0.55의 새 저장 형식은 v0.54에서 읽지 않음)."
         },
         {
           "category": "improved",
@@ -347,8 +347,8 @@
         },
         {
           "category": "improved",
-          "title": "Inicialização mais rápida, retenção de 180 dias e quadros em cache",
-          "body": "Inicie mais rápido com índice SQLite de metadados de sessão, mantenha sessões encerradas por 180 dias com limpeza automática de binários preparados e armazene quadros brancos no cache do daemon (a v0.55 usa formato não lido pela v0.54)."
+          "title": "Inicialização mais rápida, retenção de até 180 dias e quadros em cache",
+          "body": "Inicie mais rápido com índice SQLite de metadados de sessão, configure a retenção de sessões encerradas por até 180 dias (padrão de 30 dias) com limpeza automática de binários preparados e armazene quadros brancos no cache do daemon (a v0.55 usa formato não lido pela v0.54)."
         },
         {
           "category": "improved",
@@ -392,8 +392,8 @@
         },
         {
           "category": "improved",
-          "title": "Быстрый холодный старт, хранение 180 дней и кэш досок",
-          "body": "Ускоренный запуск за счёт индекса метаданных сессий на SQLite, хранение закрытых сессий 180 дней с автоочисткой подготовленных бинарников и перенос досок в кэш демона (формат v0.55 не читается в v0.54)."
+          "title": "Быстрый холодный старт, хранение до 180 дней и кэш досок",
+          "body": "Ускоренный запуск за счёт индекса метаданных сессий на SQLite, настраиваемое хранение закрытых сессий до 180 дней (по умолчанию 30 дней) с автоочисткой подготовленных бинарников и перенос досок в кэш демона (формат v0.55 не читается в v0.54)."
         },
         {
           "category": "improved",
@@ -437,8 +437,8 @@
         },
         {
           "category": "improved",
-          "title": "更快的冷启动、180天会话保留与后台缓存白板",
-          "body": "通过基于 SQLite 的会话元数据索引加快冷启动，保留已关闭会话 180 天并自动清理暂存二进制文件，同时将白板存入守护进程缓存（v0.55 采用更新的存储格式，v0.54 无法读取）。"
+          "title": "更快的冷启动、最长180天会话保留与后台缓存白板",
+          "body": "通过基于 SQLite 的会话元数据索引加快冷启动，支持将已关闭会话保留时长配置至最长 180 天（默认 30 天）并自动清理暂存二进制文件，同时将白板存入守护进程缓存（v0.55 采用更新的存储格式，v0.54 无法读取）。"
         },
         {
           "category": "improved",
@@ -482,8 +482,8 @@
         },
         {
           "category": "improved",
-          "title": "更快的冷啟動、180天工作階段保留與背景快取白板",
-          "body": "透過 SQLite 工作階段中繼資料索引加快冷啟動，保留已結束工作階段 180 天並自動清理暫存二進位檔，同時將白板存於背景程式快取（v0.55 採用更新的儲存格式，v0.54 無法讀取）。"
+          "title": "更快的冷啟動、最長180天工作階段保留與背景快取白板",
+          "body": "透過 SQLite 工作階段中繼資料索引加快冷啟動，支援將已結束工作階段保留期間設定至最長 180 天（預設 30 天）並自動清理暫存二進位檔，同時將白板存於背景程式快取（v0.55 採用更新的儲存格式，v0.54 無法讀取）。"
         },
         {
           "category": "improved",
