@@ -116,7 +116,7 @@ function sendDashboard(channel, payload) {
 }
 
 function createMainWindow() {
-  const chrome = PLATFORM === 'win32' ? optional('window-chrome') : null;
+  const chrome = PLATFORM === 'win32' || PLATFORM === 'linux' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
   const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
   const window = new BrowserWindow(options);

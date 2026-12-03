@@ -235,3 +235,77 @@ test('the update API appears with an offer and sends the fixed commands', (t) =>
   update.check();
   assert.equal(p.sent.length, 6);
 });
+
+test('local preload exposes activation-gated Linux titlebar commands after unified acknowledgement', async (t) => {
+  const events = [];
+  const attrs = new Map();
+  const invoked = [];
+  let acknowledge;
+  const navigator = fakeNavigator(t, true);
+  const document = {
+    readyState: 'complete',
+    documentElement: {
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    },
+    querySelector: (sel) => (sel.includes('ws-unified-titlebar') ? {} : null),
+    addEventListener() {},
+  };
+  const window = {
+    dispatchEvent: (event) => events.push([event.type, event.detail]),
+    addEventListener() {},
+  };
+  class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } }
+  class MutationObserver { observe() {} disconnect() {} }
+  const restoreGlobals = (map) => {
+    const saved = {};
+    for (const [k, v] of Object.entries(map)) {
+      saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+      Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+    }
+    t.after(() => {
+      for (const [k, d] of Object.entries(saved)) {
+        if (d) Object.defineProperty(globalThis, k, d);
+        else delete globalThis[k];
+      }
+    });
+  };
+  restoreGlobals({ window, document, CustomEvent, MutationObserver });
+  const loaded = loadPreload(PRELOAD, {
+    sendSync: (channel) => {
+      if (channel === LOCAL_CHANNELS.TITLEBAR_INIT) return { platform: 'linux' };
+      return null;
+    },
+    invoke: (channel, payload) => {
+      invoked.push([channel, payload]);
+      if (channel === LOCAL_CHANNELS.TITLEBAR_REPORT) return new Promise((resolve) => { acknowledge = resolve; });
+      return Promise.resolve(true);
+    },
+    globals: {
+      top: globalThis,
+      self: globalThis,
+      dispatchEvent: (event) => events.push([event.type, event.detail]),
+    },
+  });
+  assert.ok(loaded.exposed.__wsDesktopTitlebar);
+  assert.equal(attrs.has('data-desktop-titlebar'), false);
+  acknowledge({ unified: true, platform: 'linux', inset: 138, height: 36, maximized: false });
+  await Promise.resolve();
+  assert.equal(attrs.get('data-desktop-titlebar'), 'linux');
+  assert.deepEqual(events.at(-1), ['ws-titlebar-change', { inset: 138, height: 36, maximized: false }]);
+  navigator.userActivation.isActive = false;
+  const before = invoked.length;
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.minimize(), false);
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.toggleMaximize(), false);
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.close(), false);
+  assert.equal(invoked.length, before);
+  navigator.userActivation.isActive = true;
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.minimize(), true);
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.toggleMaximize(), true);
+  assert.equal(await loaded.exposed.__wsDesktopTitlebar.close(), true);
+  assert.deepEqual(invoked.slice(before), [
+    [LOCAL_CHANNELS.TITLEBAR_COMMAND, 'minimize'],
+    [LOCAL_CHANNELS.TITLEBAR_COMMAND, 'toggle-maximize'],
+    [LOCAL_CHANNELS.TITLEBAR_COMMAND, 'close'],
+  ]);
+});

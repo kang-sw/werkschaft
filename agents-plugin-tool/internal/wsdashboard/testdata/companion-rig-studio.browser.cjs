@@ -160,10 +160,40 @@ async function saveShot(page, name) {
 
     await studioPage.goto(base + '/companion/studio?pack=' + encodeURIComponent(vrm1ID));
     assert.equal(await studioPage.locator('.desktop-fallback').isVisible(), false);
+    assert.equal(await studioPage.locator('#desktop-caps').isVisible(), false);
     await studioPage.evaluate(() => document.documentElement.setAttribute('data-desktop-titlebar', 'win32'));
     assert.equal(await studioPage.locator('.desktop-fallback').isVisible(), true);
+    assert.equal(await studioPage.locator('#desktop-caps').isVisible(), false);
     assert.equal(await studioPage.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
-    await studioPage.evaluate(() => document.documentElement.removeAttribute('data-desktop-titlebar'));
+    await studioPage.evaluate(() => {
+      document.documentElement.setAttribute('data-desktop-titlebar', 'linux');
+      window.titlebarCmds = [];
+      window.__wsDesktopTitlebar = {
+        minimize: () => window.titlebarCmds.push('minimize'),
+        toggleMaximize: () => window.titlebarCmds.push('toggleMaximize'),
+        close: () => window.titlebarCmds.push('close'),
+      };
+      window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: true}}));
+    });
+    assert.equal(await studioPage.locator('#desktop-caps').isVisible(), true);
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Restore');
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), true);
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), false);
+    await studioPage.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Maximize');
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), true);
+    assert.equal(await studioPage.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
+    await studioPage.locator('#desktop-caps .desktop-cap.min').click();
+    await studioPage.locator('#desktop-caps .desktop-cap.max').click();
+    await studioPage.locator('#desktop-caps .desktop-cap.close').click();
+    assert.deepEqual(await studioPage.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
+    await studioPage.evaluate(() => {
+      document.documentElement.removeAttribute('data-desktop-titlebar');
+      document.documentElement.removeAttribute('data-desktop-maximized');
+      document.documentElement.style.removeProperty('--desktop-caption-inset');
+      delete window.__wsDesktopTitlebar;
+      delete window.titlebarCmds;
+    });
 
     try {
       await studioPage.waitForFunction(() => {

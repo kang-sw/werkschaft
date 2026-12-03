@@ -24,7 +24,7 @@ func TestDesktopTitlebarFallbackTemplates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{`name="ws-unified-titlebar" content="1"`, `class="desktop-fallback"`, `id="desktop-menu"`, `aria-label="Home"`} {
+		for _, want := range []string{`name="ws-unified-titlebar" content="1"`, `class="desktop-fallback"`, `id="desktop-menu"`, `aria-label="Home"`, `id="desktop-caps"`, `data-cap="minimize"`, `data-cap="toggle-maximize"`, `data-cap="close"`} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s missing %s", name, want)
 			}

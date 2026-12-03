@@ -811,3 +811,74 @@
 :root[data-shell][data-desktop-titlebar] #workflow-settings { top: 36px; height: min(960px, calc(100% - 52px)); }
 
 :root[data-shell][data-desktop-titlebar] .dwrap > .top.sh-own .top-left > :is(.desktop-logo, .desktop-menu) { display: inline-flex; }
+
+/* Linux custom caption controls: 46px x full topbar height, rectangular, outside .dwrap and above .frames/--z-modal. */
+.desktop-caps { display: none; }
+:root[data-desktop-titlebar="linux"] .desktop-caps {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  height: var(--toph, 36px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: calc(var(--z-modal, 70) + 10);
+  display: flex;
+  align-items: stretch;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+:root[data-desktop-titlebar="linux"] .desktop-caps::backdrop { display: none; }
+:root[data-desktop-titlebar="linux"] .desktop-cap {
+  box-sizing: border-box;
+  width: 46px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  display: grid;
+  place-items: center;
+  cursor: default;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap:hover {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap:active {
+  background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap.close:active {
+  background: #b22a1b;
+  color: #ffffff;
+}
+:root[data-desktop-titlebar="linux"] .desktop-cap .restore,
+:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
+:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }

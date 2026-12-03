@@ -7,6 +7,7 @@ const DASHBOARD = Object.freeze({
   TITLEBAR_THEME: 'ws:titlebar:theme',
   TITLEBAR_REPORT: 'ws:titlebar:report',
   TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
   COMPANION_SHORTCUT: 'ws:companion-shortcut',

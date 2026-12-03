@@ -55,11 +55,11 @@ function attach(overrides = {}) {
   return { ipcMain, window, chrome, strip, popups, minimized, menuVisibility, event: strip && senderEvent(strip) };
 }
 
-test('only Windows is frameless and gets a strip', () => {
+test('Windows uses titleBarOverlay, Linux is frameless, and macOS stays native', () => {
   assert.deepEqual(windowOptions({ platform: 'win32' }), { titleBarStyle: 'hidden', titleBarOverlay: { height: 34 } });
+  assert.deepEqual(windowOptions({ platform: 'linux' }), { frame: false });
   assert.deepEqual(windowOptions({ platform: 'darwin' }), {});
-  assert.deepEqual(windowOptions({ platform: 'linux' }), {});
-  for (const platform of ['darwin', 'linux']) assert.equal(attachTitleStrip({ platform }), null);
+  assert.equal(attachTitleStrip({ platform: 'darwin' }), null);
 });
 
 test('each menu has a distinct mnemonic: its first letter', () => {
@@ -103,10 +103,11 @@ test('the key handling opens menus from Alt, F10 and Alt+letter', () => {
 
 test('the strip state answers only the changed keys', () => {
   const state = new StripState('Werkschaft');
-  assert.deepEqual(state.json(), { maximized: false, focused: true, title: 'Werkschaft', theme: null });
+  assert.deepEqual(state.json(), { maximized: false, focused: true, title: 'Werkschaft', theme: null, customCaps: false });
   assert.deepEqual(state.update((s) => { s.maximized = true; }), { maximized: true });
   assert.equal(state.update((s) => { s.maximized = true; }), null);
   assert.deepEqual(state.update((s) => { s.title = 'Doc'; s.theme = 'dark'; }), { title: 'Doc', theme: 'dark' });
+  assert.equal(new StripState('Werkschaft', { customCaps: true }).json().customCaps, true);
 });
 
 test('a popup request names a known menu at finite in-window coordinates', () => {
@@ -186,7 +187,7 @@ test('window state reaches the page as patches; a reload gets the whole state', 
   assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.STATE), [{ maximized: true }, { focused: false }, { title: 'Doc' }, { theme: 'light' }, { theme: null }]);
   assert.deepEqual(a.chrome.view.colors, [BACKGROUND.dark, BACKGROUND.light, BACKGROUND.dark]);
   a.strip.emit('did-finish-load');
-  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.STATE).at(-1), { maximized: true, focused: false, title: 'Doc', theme: null });
+  assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.STATE).at(-1), { maximized: true, focused: false, title: 'Doc', theme: null, customCaps: false });
 });
 
 test('commands are accepted from the strip only', async () => {
@@ -297,6 +298,62 @@ test('document negotiation resets, scales geometry and rejects foreign frames', 
   assert.deepEqual(a.window.children, [], 'unified removes the child rather than hiding it');
   a.chrome.dispose();
   assert.equal(a.ipcMain.handlers.has('ws:titlebar:report'), false);
+  assert.equal(a.ipcMain.handlers.has('ws:titlebar:command'), false);
+});
+
+test('Linux frameless mode keeps legacy strip caps visible, skips titleBarOverlay, uses unscaled inset, and gates caption commands', async () => {
+  const a = attach({ platform: 'linux', isTitlebarSender: (url) => url.startsWith('http://127.0.0.1:39417/') });
+  const wc = a.window.webContents;
+  let overlayCalls = 0;
+  a.window.setTitleBarOverlay = () => { overlayCalls++; };
+  wc.getZoomFactor = () => 1.5;
+  a.strip.emit('did-finish-load');
+  assert.equal(a.strip.sentOn(STRIP_CHANNELS.STATE).at(-1).customCaps, true, 'Linux legacy strip exposes its own caption buttons');
+  wc.emit('dom-ready');
+  assert.deepEqual(a.window.children, [a.chrome.view], 'Linux attaches legacy strip when document has no marker');
+  assert.equal(overlayCalls, 0);
+
+  const event = senderEvent(wc);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'minimize'), false, 'commands refused in legacy mode');
+
+  const answer = await a.ipcMain.invoke('ws:titlebar:report', event, true);
+  assert.deepEqual(answer, { platform: 'linux', unified: true, inset: 138, height: 36, maximized: false });
+  assert.deepEqual(a.window.children, [], 'unified detaches legacy strip on Linux');
+  assert.equal(overlayCalls, 0, 'Linux never calls setTitleBarOverlay');
+
+  // Foreign frames, subframes, unknown commands are rejected.
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', senderEvent(wc, {}), 'minimize'), false);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', senderEvent(a.strip), 'minimize'), false);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'format-disk'), false);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'toString'), false);
+  assert.deepEqual(a.window.calls, []);
+
+  // Valid unified commands from the dashboard top frame act on the window and push maximized state.
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'minimize'), true);
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'toggle-maximize'), true);
+  a.window.emit('maximize');
+  assert.deepEqual(wc.sentOn('ws:titlebar:state').at(-1), { inset: 138, height: 36, maximized: true });
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'toggle-maximize'), true);
+  a.window.emit('unmaximize');
+  assert.deepEqual(wc.sentOn('ws:titlebar:state').at(-1), { inset: 138, height: 36, maximized: false });
+  assert.equal(await a.ipcMain.invoke('ws:titlebar:command', event, 'close'), true);
+  assert.deepEqual(a.window.calls.map(([n]) => n), ['minimize', 'maximize', 'unmaximize', 'close']);
+  assert.deepEqual(a.minimized, ['minimized']);
+  assert.equal(overlayCalls, 0);
+
+  // Local pages get { platform: 'linux' } on ws:titlebar:local-init.
+  for (const name of ['index.html', 'python-missing.html']) {
+    wc.navigate(pathToFileURL(path.join(__dirname, '..', 'ui', name)).href);
+    assert.deepEqual(a.ipcMain.sendSync('ws:titlebar:local-init', senderEvent(wc)), { platform: 'linux' });
+  }
+  a.chrome.dispose();
+
+  // Windows rejects unified caption commands even when unified.
+  const win = attach({ platform: 'win32', isTitlebarSender: () => true });
+  await win.ipcMain.invoke('ws:titlebar:report', senderEvent(win.window.webContents), true);
+  assert.equal(await win.ipcMain.invoke('ws:titlebar:command', senderEvent(win.window.webContents), 'minimize'), false);
+  assert.deepEqual(win.window.calls, []);
+  win.chrome.dispose();
 });
 
 test('local titlebar init admits both bundled pages but never foreign or child frames', () => {
