@@ -553,7 +553,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T12:17:47Z"
+        "touched_at": "2026-12-03T12:19:06Z",
+        "impl": {
+          "branch": "impl/develop/feel-stash-stood"
+        }
       }
     },
     "261203-feat-wsmeta-sqlite-session-index-cold-start": {
