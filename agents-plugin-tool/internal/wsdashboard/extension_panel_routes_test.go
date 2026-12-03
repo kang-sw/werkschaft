@@ -556,7 +556,14 @@ func TestExtensionLocalDevReadPanelFilePinnedAndAuthoritative(t *testing.T) {
 	localRegistryWrite(t, filepath.Join(dir, "ui", "index.html"), []byte("local panel"))
 	localRegistryWrite(t, filepath.Join(dir, "ui", "only-local.js"), []byte("local only"))
 	s := &ExtensionStore{}
-	registerLocalDevFixture(t, s, opts, dir)
+	ext := registerLocalDevFixture(t, s, opts, dir)
+	wantDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.Dir != wantDir {
+		t.Fatalf("registered dir %q, want canonical %q", ext.Dir, wantDir)
+	}
 	var opened []string
 	s.open = func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
 		opened = append(opened, name)
@@ -572,8 +579,8 @@ func TestExtensionLocalDevReadPanelFilePinnedAndAuthoritative(t *testing.T) {
 	if err != nil || string(got) != "local panel" {
 		t.Fatalf("local read %q: %v", got, err)
 	}
-	if !strings.Contains(strings.Join(opened, "|"), dir+"|ui|index.html") {
-		t.Fatalf("unexpected pins: %v", opened)
+	if len(opened) < 3 || opened[len(opened)-3] != ext.Dir || opened[len(opened)-2] != "ui" || opened[len(opened)-1] != "index.html" {
+		t.Fatalf("unexpected pins: %v (want suffix [%s ui index.html])", opened, ext.Dir)
 	}
 	for _, rel := range []string{"", "/ui/index.html", "ui//index.html", "ui/./index.html", "ui/../index.html", `ui\index.html`, "ui/a:b.html"} {
 		if _, err := s.ReadPanelFile(opts, "local-panel", rel, 100); err == nil {
