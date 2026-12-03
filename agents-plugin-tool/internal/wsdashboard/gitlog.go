@@ -678,7 +678,10 @@ func (d *Daemon) handleGitLog(w http.ResponseWriter, r *http.Request, replyID st
 		}
 		offset = n
 	}
-	g, err := readGitLog(root, offset, gitLogPage)
+	if r.Header.Get("X-Git-Refresh") == "1" {
+		d.gitReads.invalidate(root)
+	}
+	g, err := d.gitReads.get(r.Context(), gitKey(root)+"\x00log:"+strconv.Itoa(offset), func() (any, error) { return readGitLog(root, offset, gitLogPage) })
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

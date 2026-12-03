@@ -304,6 +304,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.git = newGitWatcher(read, func(root string) {
 			d.bootstrap.invalidate(root) // a change may be the bootstrap itself
+			d.gitReads.invalidate(root)
 			d.stats.WakeGit.Add(1)
 			d.broker.wake(gitDep(root))
 		}, d.stop)

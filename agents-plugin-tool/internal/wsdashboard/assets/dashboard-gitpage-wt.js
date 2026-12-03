@@ -142,5 +142,5 @@
       gw.list.forEach(function (g, i) { if (at < 0 && url && g.url === url) at = i; });
       var now = at >= 0 && q('.dfile[data-i="' + at + '"]', gw.diff)[0];
       if (now) { gw.diff.scrollTop = now.offsetTop + off; gwSpy(); }
-    });
+    }, true);
   }

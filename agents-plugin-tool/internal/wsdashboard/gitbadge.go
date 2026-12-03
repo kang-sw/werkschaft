@@ -550,7 +550,7 @@ func signal(ch chan struct{}) {
 // handleGitRefresh serves POST /s/<reply-id>/git: an immediate re-read of
 // the session root's git handle. It needs the daemon's own Origin, as the
 // other browser writes do, and answers 204 once the read is asked for (it
-// lands on the page through the stream), 409 when no page watches the root.
+// lands on the page through the stream), or as a no-op before a viewer attaches.
 func (d *Daemon) handleGitRefresh(w http.ResponseWriter, r *http.Request, replyID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -569,9 +569,7 @@ func (d *Daemon) handleGitRefresh(w http.ResponseWriter, r *http.Request, replyI
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
-	if !d.git.refresh(s.Project) {
-		http.Error(w, "no open page watches this session's git status", http.StatusConflict)
-		return
-	}
+	d.gitReads.invalidate(s.Project)
+	d.git.refresh(s.Project)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -529,7 +529,7 @@ func gitBadgeOn(f *fakeGit) func(*DaemonOptions) {
 
 // TestGitRefreshRouteAndStream pins the badge end to end: the page renders
 // it pending, an open stream starts the root's read and sends the badge, the
-// refresh route needs the daemon's own Origin and a watching page, and its
+// refresh route needs the daemon's own Origin, and its
 // read reaches the stream; the stream's close stops the reads.
 func TestGitRefreshRouteAndStream(t *testing.T) {
 	git := newFakeGit()
@@ -542,8 +542,8 @@ func TestGitRefreshRouteAndStream(t *testing.T) {
 		t.Fatalf("page lacks the pending git data")
 	}
 	// No page watches the root yet: nothing is read.
-	if code, _, raw := postJSON(t, route, f.base, ""); code != http.StatusConflict {
-		t.Fatalf("refresh with no stream = %d %s, want 409", code, raw)
+	if code, _, raw := postJSON(t, route, f.base, ""); code != http.StatusNoContent {
+		t.Fatalf("refresh with no stream = %d %s, want 204", code, raw)
 	}
 	for _, origin := range []string{"", "null", "http://evil.example"} {
 		if code, header, _ := postJSON(t, route, origin, ""); code != http.StatusForbidden {
