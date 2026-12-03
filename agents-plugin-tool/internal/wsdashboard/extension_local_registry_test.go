@@ -277,7 +277,7 @@ func TestExtensionLocalRegistryPinnedReadBudget(t *testing.T) {
 	if fmt.Sprint(opened) != fmt.Sprint(want) {
 		t.Fatalf("opens %v want %v", opened, want)
 	}
-	// Marketplace specs and stale local paths bypass file access, even with invalid opts.
+	// Marketplace specs load the registry once, then bypass source file access.
 	opts, _ := extensionTestOpts(t)
 	s := &ExtensionStore{open: func(companionPackFile, string, bool) (companionPackFile, error) {
 		t.Fatal("unexpected file open")
@@ -285,7 +285,7 @@ func TestExtensionLocalRegistryPinnedReadBudget(t *testing.T) {
 	}}
 	original := wsext.PluginSpec{ID: "marketplace", Dir: "missing"}
 	got, err := s.RefreshLocalSpecForStart(opts, original)
-	if err != nil || got.ID != original.ID || s.localReg != nil {
+	if err != nil || got.ID != original.ID || s.localReg == nil {
 		t.Fatalf("nonlocal refresh: %+v %v", got, err)
 	}
 	s.localReg = &localExtensionRegistry{entries: map[string]json.RawMessage{"marketplace": json.RawMessage(`{"id":"marketplace","source_dir":"different"}`)}}

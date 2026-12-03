@@ -302,6 +302,9 @@ func (s *ExtensionStore) inspectLocalLocked(paths extensionInstallPaths, rawPath
 	if err != nil {
 		return out, companionRefuse(400, "%s", err)
 	}
+	if err := s.checkExtensionsRoot(paths); err != nil {
+		return out, err
+	}
 	dirs, err := s.localDirs(paths)
 	if err != nil {
 		return out, err
@@ -399,6 +402,10 @@ func (s *ExtensionStore) UnregisterLocal(opts wsconfig.Options, id string) (bool
 	if err != nil {
 		return false, err
 	}
+	return s.unregisterLocalLocked(paths, id)
+}
+
+func (s *ExtensionStore) unregisterLocalLocked(paths extensionInstallPaths, id string) (shadowed bool, err error) {
 	r, err := s.prepareWriteLocked(paths)
 	if err != nil {
 		return false, err
@@ -460,6 +467,18 @@ func (s *ExtensionStore) RefreshLocalSpec(opts wsconfig.Options, id string) (Ext
 func (s *ExtensionStore) RefreshLocalSpecForStart(opts wsconfig.Options, spec wsext.PluginSpec) (wsext.PluginSpec, error) {
 	s.mu.Lock()
 	r := s.localReg
+	if r == nil {
+		paths, err := extensionPaths(opts)
+		if err != nil {
+			s.mu.Unlock()
+			return spec, fmt.Errorf("%w: %s", wsext.ErrPluginSpecInvalid, err)
+		}
+		r, err = s.loadLocalRegistryLocked(paths, false)
+		if err != nil {
+			s.mu.Unlock()
+			return spec, fmt.Errorf("%w: %s", wsext.ErrPluginSpecInvalid, err)
+		}
+	}
 	var reg LocalExtensionRegistration
 	var ok bool
 	if r != nil {
@@ -471,6 +490,9 @@ func (s *ExtensionStore) RefreshLocalSpecForStart(opts wsconfig.Options, spec ws
 	}
 	_, next, err := s.RefreshLocalSpec(opts, spec.ID)
 	if err != nil {
+		if errors.Is(err, wsext.ErrPluginSpecInvalid) {
+			return spec, err
+		}
 		return spec, fmt.Errorf("%w: %s", wsext.ErrPluginSpecInvalid, err)
 	}
 	return next, nil

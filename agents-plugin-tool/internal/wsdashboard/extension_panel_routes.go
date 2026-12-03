@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -512,17 +511,66 @@ func (s *ExtensionStore) ReadPanelFile(opts wsconfig.Options, id, relPath string
 	if open == nil {
 		open = openCompanionPackEntry
 	}
+	segs := strings.Split(relPath, "/")
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `\:`) {
+			return nil, errors.New("unsafe panel file path")
+		}
+	}
+	var cur companionPackFile
 	root, err := open(nil, paths.extensions, true)
-	if err != nil {
+	if err == nil {
+		defer root.Close()
+		if !companionDirectory(root) {
+			return nil, errors.New("extensions root is not a plain directory")
+		}
+		cur, err = open(root, id, true)
+		if errors.Is(err, fs.ErrNotExist) {
+			entries, listErr := root.ReadDir(-1)
+			if listErr != nil {
+				return nil, listErr
+			}
+			for _, entry := range entries {
+				if strings.EqualFold(entry.Name(), id) {
+					cur, err = open(root, entry.Name(), true)
+					// An existing managed entry is authoritative even if it cannot be opened.
+					if err != nil {
+						return nil, err
+					}
+					break
+				}
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	defer root.Close()
-	if !companionDirectory(root) {
-		return nil, errors.New("extensions root is not a plain directory")
-	}
-	cur, err := open(root, id, true)
-	if err != nil {
-		return nil, err
+	if cur == nil {
+		s.mu.Lock()
+		r, loadErr := s.loadLocalRegistryLocked(paths, false)
+		var reg LocalExtensionRegistration
+		var found bool
+		if loadErr == nil {
+			reg, found = r.registration(id)
+		}
+		s.mu.Unlock()
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if !found {
+			return nil, fs.ErrNotExist
+		}
+		dir, err := normalizeLocalExtensionDir(reg.SourceDir, paths)
+		if err != nil {
+			return nil, err
+		}
+		if dir != reg.SourceDir {
+			return nil, errors.New("registered local source resolves to a different directory")
+		}
+		cur, err = open(nil, dir, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer func() {
 		if cur != nil {
@@ -532,7 +580,6 @@ func (s *ExtensionStore) ReadPanelFile(opts wsconfig.Options, id, relPath string
 	if !companionDirectory(cur) {
 		return nil, errors.New("extension dir is not a plain directory")
 	}
-	segs := strings.Split(filepath.ToSlash(relPath), "/")
 	for _, seg := range segs[:len(segs)-1] {
 		next, err := open(cur, seg, true)
 		if err != nil {
