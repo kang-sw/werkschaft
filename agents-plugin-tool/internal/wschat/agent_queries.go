@@ -209,26 +209,7 @@ func (s *Store) AuthorizedMessages(ctx context.Context, q AuthorizedMessageQuery
 	if len(plugins) == 0 || q.PluginID == "" || q.WorkspaceID == "" || q.ConversationExtID == "" {
 		return page, nil
 	}
-	where, args := authorizedWhere(plugins, q.WorkspaceID, q.ConversationExtID)
-	where += ` AND ` + authorizedConversationVisible
-	if q.ThreadRootID != "" {
-		where += ` AND (r.thread_root_id=? OR r.ext_msg_id=?)`
-		args = append(args, q.ThreadRootID, q.ThreadRootID)
-	} else {
-		where += ` AND (r.thread_root_id='' OR r.thread_broadcast=1)`
-	}
-	if q.Cursor != "" {
-		cursor, err := authorizedCursor(q.Cursor, 2, "messages")
-		if err != nil {
-			return page, err
-		}
-		where += ` AND (r.sort_key,r.ext_msg_id)<(?,?)`
-		for _, value := range cursor {
-			args = append(args, value)
-		}
-	}
 	limit := queryLimit(q.Limit)
-	args = append(args, limit+1)
 	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
 		page = AuthorizedMessagePage{Messages: []AuthorizedMessage{}}
 		var err error
@@ -236,6 +217,28 @@ func (s *Store) AuthorizedMessages(ctx context.Context, q AuthorizedMessageQuery
 		if err != nil || !page.Allowed {
 			return err
 		}
+		var cursor []string
+		if q.Cursor != "" {
+			cursor, err = authorizedCursor(q.Cursor, 2, "messages")
+			if err != nil {
+				return invalid("invalid cursor")
+			}
+		}
+		where, args := authorizedWhere(plugins, q.WorkspaceID, q.ConversationExtID)
+		where += ` AND ` + authorizedConversationVisible
+		if q.ThreadRootID != "" {
+			where += ` AND (r.thread_root_id=? OR r.ext_msg_id=?)`
+			args = append(args, q.ThreadRootID, q.ThreadRootID)
+		} else {
+			where += ` AND (r.thread_root_id='' OR r.thread_broadcast=1)`
+		}
+		if len(cursor) > 0 {
+			where += ` AND (r.sort_key,r.ext_msg_id)<(?,?)`
+			for _, value := range cursor {
+				args = append(args, value)
+			}
+		}
+		args = append(args, limit+1)
 		messages, err := readRows[AuthorizedMessage](ctx, tx, `SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name FROM chat_messages r`+authorizedMessageJoins+` WHERE `+where+` ORDER BY r.sort_key DESC,r.ext_msg_id DESC LIMIT ?`, args...)
 		if err != nil {
 			return err

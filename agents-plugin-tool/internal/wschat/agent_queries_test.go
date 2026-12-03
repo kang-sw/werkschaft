@@ -3,6 +3,7 @@ package wschat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -391,14 +392,25 @@ func TestAuthorizedSearchFiltersBeforeLimitAndFullTupleCursor(t *testing.T) {
 
 func TestAuthorizedQueryRejectsMalformedCursors(t *testing.T) {
 	ctx := context.Background()
-	// Invalid cursors are rejected without touching the cache.
-	store := &Store{}
+	// Message cursors are validated only after snapshot authorization succeeds.
+	cache := chatTestCache(t, NewProjector(nil, nil, nil))
+	store := NewStore(cache)
+	authorizedTestConversation(t, cache, "plugin-a", "w", "c")
 	for _, cursor := range []string{"not-json", `null`, `{}`, `[]`, `["one"]`, `["a","b","c"]`, `[1,"b"]`, `[null,"b"]`, `["a",{}]`, `["a","b"] trailing`} {
 		page, err := store.AuthorizedMessages(ctx, AuthorizedMessageQuery{AllowedPlugins: []string{"plugin-a"}, PluginID: "plugin-a", WorkspaceID: "w", ConversationExtID: "c", Cursor: cursor})
-		if err == nil || page.Allowed || len(page.Messages) != 0 || page.NextCursor != "" {
+		var rpcErr *wsext.RPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Code != wsext.JSONRPCInvalidParams || rpcErr.Message != "invalid cursor" || !page.Allowed || len(page.Messages) != 0 || page.NextCursor != "" {
 			t.Fatalf("message cursor %q=%+v %v", cursor, page, err)
 		}
 	}
+	authorizedTestPrefs(t, cache, "plugin-a", "w", "c", false, false)
+	denied, err := store.AuthorizedMessages(ctx, AuthorizedMessageQuery{AllowedPlugins: []string{"plugin-a"}, PluginID: "plugin-a", WorkspaceID: "w", ConversationExtID: "c", Cursor: "malformed"})
+	if err != nil || denied.Allowed || len(denied.Messages) != 0 || denied.NextCursor != "" {
+		t.Fatalf("denied malformed cursor=%+v %v", denied, err)
+	}
+	// Search cursor validation still needs no cache access.
+	store = &Store{}
+
 	for _, cursor := range []string{"not-json", `null`, `{}`, `[]`, `["a","b"]`, `["a","b","c","d","e","f"]`, `["a","b","c","d",1]`, `["a","b",null,"d","e"]`, `["a","b","c","d",[]]`} {
 		page, err := store.AuthorizedSearch(ctx, AuthorizedSearchQuery{AllowedPlugins: []string{"plugin-a"}, Query: "needle", Cursor: cursor})
 		if err == nil || len(page.Hits) != 0 || page.NextCursor != "" {
