@@ -243,7 +243,7 @@ func (c *conv) steerCompanionLive() {
 		return
 	}
 	c.compactionAmbientSettled(true)
-	c.modelWaitSteered()
+	c.modelWaitExternalSteered()
 	c.companionLive.delivered, c.companionLive.compactions = &snap, compactions
 }
 

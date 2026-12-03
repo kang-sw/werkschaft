@@ -824,6 +824,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
 		c.compactHardStepPending = false
+		c.resetZeroToolHardSteer()
 		c.clearCompactionSteerReplies()
 	}
 	if ev.Kind != wslive.KindStatus || ev.Context == nil || c.compactAwaitTurn {
@@ -845,6 +846,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 		// advance compactHardBoundaries once rather than counting queued
 		// pre-steer sequential tool completions.
 		c.compactHardStepPending = true
+		c.compactZeroToolStepPending = true
 	}
 	if c.compactPostRotationCheck {
 		c.compactPostRotationCheck = false
@@ -1429,6 +1431,7 @@ const compactTurnRotationCap = 3
 // fell below hard, or a fresh session replaced the overflowed one. It never
 // resets compactTurnRotations, which spans rotations within a logical turn.
 func (c *conv) resetHardOverflow() {
+	c.resetZeroToolHardSteer()
 	c.clearNativeFallbackState()
 	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 	c.compactHardBoundaries, c.compactNoShrink = 0, 0
@@ -1473,31 +1476,7 @@ func (c *conv) escalateHardOverflow() {
 	if !trigger {
 		return
 	}
-	if !pendingFallbackRotate && c.compactTurnRotations >= compactTurnRotationCap {
-		c.compactHardHandled = true
-		c.compactHardBoundaries = 0
-		c.compactHardStepPending = false
-		if c.rec.Lead {
-			c.setStatus(func() {
-				c.lastErr = fmt.Sprintf("auto-compaction paused after %d automatic compactions in one turn; run /compact or split the task", compactTurnRotationCap)
-			})
-			c.changed(false)
-			return
-		}
-		c.compactHardAbort = true
-		c.disarmModelWait()
-		if err := c.proc.Interrupt(); err != nil {
-			c.compactHardAbort = false
-			fmt.Fprintf(c.r.opts.Log, "agent %s: hard-cap abort interrupt: %v\n", c.rec.ReplyID, err)
-		}
-		return
-	}
-	c.compactHardInterrupt, c.compactHardBoundaries, c.compactHardStepPending = true, 0, false
-	c.disarmModelWait()
-	if err := c.proc.Interrupt(); err != nil {
-		c.compactHardInterrupt = false
-		fmt.Fprintf(c.r.opts.Log, "agent %s: hard-cap interrupt: %v\n", c.rec.ReplyID, err)
-	}
+	c.executeHardOverflowEscalation(pendingFallbackRotate)
 }
 
 func stage1CompactionPrompt() string {
@@ -1873,7 +1852,7 @@ func (c *conv) allowsCompactionSteer() bool {
 
 func (c *conv) canSteerCompaction() bool {
 	return c.turn && c.proc != nil && !c.quitting && !c.replaying && !c.wrapHold && !c.closed && !c.hidden &&
-		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued &&
+		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued && !c.compactInterruptOwned() &&
 		c.compactCut.issued == nil && c.allowsCompactionSteer() &&
 		// A turn that outlived its checkout's release gets no guidance.
 		c.released() == ""
@@ -1901,7 +1880,8 @@ func (c *conv) steerCompaction(boundary bool) {
 		return
 	}
 	if c.compactHardSteerID != "" ||
-		(c.compactHardSteered && (!boundary || c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer)) {
+		(c.compactHardSteered && (c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer ||
+			!boundary && !c.canResendZeroToolHardSteer())) {
 		return
 	}
 	hard := c.compactHard.Point(c.compactWindow)
@@ -1925,9 +1905,16 @@ func (c *conv) steerCompaction(boundary bool) {
 	if refused || err != nil {
 		return
 	}
+	if c.compactHardSteered && !boundary {
+		c.compactHardSteerAt = c.r.opts.Now()
+		c.compactZeroToolSteers++
+		c.compactZeroToolStepPending = false
+	}
 	if id == "" {
 		if !c.compactHardSteered {
 			c.compactHardStepPending = false
+			c.compactZeroToolStepPending = false
+			c.compactHardSteerAt = c.r.opts.Now()
 		}
 		c.compactHardSteered = true
 	} else if !c.compactHardSteered {
@@ -2046,6 +2033,8 @@ func (c *conv) compactSteerAnswered(reply compactSteerReply) {
 		if reply.refusal == "" {
 			if !c.compactHardSteered {
 				c.compactHardStepPending = false
+				c.compactZeroToolStepPending = false
+				c.compactHardSteerAt = c.r.opts.Now()
 			}
 			c.compactHardSteered = true
 		} else {

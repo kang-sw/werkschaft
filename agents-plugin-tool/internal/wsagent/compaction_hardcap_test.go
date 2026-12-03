@@ -29,29 +29,30 @@ func TestHardCapStage1LeavesTurnRunningStage2OnlyAtBoundary(t *testing.T) {
 	h := compactionHarness(t)
 	id, holder := h.runLead("work")
 	c := h.runner.conv(id)
+	bt := newBatchTracker("t")
 	c.do(func() {
 		c.compactHard = wsconfig.Threshold{Tokens: 250_000}
 		c.handle(hardUsage(265_000, 1_000_000))
 		if !c.compactHardSteered || c.compactHardInterrupt || !c.turn {
 			t.Error("Stage 1 must steer and leave the turn running")
 		}
+		for _, ev := range bt.addCall("b", "running", "tool", "", 0, 1) {
+			c.handle(ev)
+		}
 		// Mid-tool usage far above 120% must not interrupt.
 		c.handle(hardUsage(400_000, 1_000_000))
 		if c.compactHardInterrupt {
-			t.Error("Stage 2 fired on a status event, not a tool boundary")
+			t.Error("Stage 2 interrupted a running tool")
 		}
 	})
-	bt := newBatchTracker("t")
-	for i, want := range []bool{false, false, true} {
-		// Keep usage inside 120% so only the ignored-boundary count escalates.
-		c.do(func() { c.handle(hardUsage(265_000, 1_000_000)) })
-		toolBoundary(c, &bt, string(rune('a'+i)), int64(10*i))
-		c.do(func() {
-			if c.compactHardInterrupt != want {
-				t.Errorf("boundary %d: interrupt=%v want %v", i+1, c.compactHardInterrupt, want)
-			}
-		})
-	}
+	c.do(func() {
+		for _, ev := range bt.endCall("running", false, 0, 2) {
+			c.handle(ev)
+		}
+		if !c.compactHardInterrupt {
+			t.Error("Stage 2 did not interrupt once the tool completed")
+		}
+	})
 	if got := h.userInputs(holder); len(got) < 2 {
 		t.Fatalf("Stage 1 steers missing: %q", got)
 	}
@@ -69,11 +70,9 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 		c.handle(hardUsage(265_000, 1_000_000))
 		c.handle(hardUsage(300_000, 1_000_000))
 	})
-	bt := newBatchTracker("t")
-	toolBoundary(c, &bt, "a", 1)
 	c.do(func() {
 		if !c.compactHardInterrupt || c.interruptAsked {
-			t.Errorf("120%% boundary: hardInterrupt=%v interruptAsked=%v", c.compactHardInterrupt, c.interruptAsked)
+			t.Errorf("120%% status: hardInterrupt=%v interruptAsked=%v", c.compactHardInterrupt, c.interruptAsked)
 		}
 		c.summaryReason = wslive.TurnAborted
 		c.endTurn("", false)
@@ -119,8 +118,8 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 		if c.compactHardInterrupt || c.compactHardSteered {
 			t.Error("no-steer worker escalated below the 120% headroom")
 		}
-		c.handle(hardUsage(250_000, 320_000))
 		c.compacting = true
+		c.handle(hardUsage(250_000, 320_000))
 	})
 	toolBoundary(c, &bt, "b", 10)
 	c.do(func() {
@@ -233,7 +232,6 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 	t.Run("worker_aborts_and_reports_failed_turn", func(t *testing.T) {
 		h, id, _ := wsWorkerHarness(t)
 		c := h.runner.conv(id)
-		bt := newBatchTracker("t")
 		c.do(func() {
 			c.rec.Parent = &ParentRef{Kind: ParentLead, ReplyID: "leadparent"}
 			c.rec.TurnOpen = true
@@ -241,7 +239,6 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 			c.compactTurnRotations = compactTurnRotationCap
 			c.handle(hardUsage(250_000, 320_000))
 		})
-		toolBoundary(c, &bt, "a", 1)
 		c.do(func() {
 			if !c.compactHardAbort || c.compactHardInterrupt {
 				t.Errorf("expected compactHardAbort=true compactHardInterrupt=false, got abort=%v int=%v", c.compactHardAbort, c.compactHardInterrupt)
@@ -270,14 +267,12 @@ func TestHardCapTurnRotationCapAbortsWorkerAndPausesLead(t *testing.T) {
 		h := compactionHarness(t)
 		id, _ := h.runLead("work")
 		c := h.runner.conv(id)
-		bt := newBatchTracker("t")
 		c.do(func() {
 			c.compactHard = wsconfig.Threshold{Tokens: 250_000}
 			c.compactTurnRotations = compactTurnRotationCap
 			c.handle(hardUsage(265_000, 1_000_000))
 			c.handle(hardUsage(310_000, 1_000_000))
 		})
-		toolBoundary(c, &bt, "a", 1)
 		c.do(func() {
 			if c.compactHardInterrupt || c.compactHardAbort {
 				t.Errorf("lead should pause without interrupting: int=%v abort=%v", c.compactHardInterrupt, c.compactHardAbort)
@@ -301,8 +296,6 @@ func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
 		c.handle(hardUsage(265_000, 1_000_000))
 		c.handle(hardUsage(305_000, 1_000_000))
 	})
-	bt := newBatchTracker("t")
-	toolBoundary(c, &bt, "a", 1)
 	c.do(func() {
 		c.summaryReason = wslive.TurnAborted
 		c.endTurn("", false)
@@ -333,7 +326,6 @@ func TestHardCapNoShrinkSurvivesExternalRotation(t *testing.T) {
 		// Trigger a 2nd rotation that also fails to shrink.
 		c.handle(hardUsage(305_000, 1_000_000))
 	})
-	toolBoundary(c, &bt, "b", 10)
 	c.do(func() {
 		c.summaryReason = wslive.TurnAborted
 		c.endTurn("", false)

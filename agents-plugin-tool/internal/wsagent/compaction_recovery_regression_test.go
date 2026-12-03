@@ -203,7 +203,13 @@ func TestCompactionNativeDuplicateSummaryPreservesRecovery(t *testing.T) {
 func TestCompactionNativeNaturalEndThenNewTask(t *testing.T) {
 	h, id, holder := wsWorkerHarness(t)
 	c := h.runner.conv(id)
-	c.do(func() { c.handle(hardUsage(250_000, 320_000)) })
+	c.do(func() {
+		// This is the natural turn's final usage, not a live zero-tool
+		// overflow sample (which now correctly requests an EMS interrupt).
+		ev := hardUsage(250_000, 320_000)
+		ev.FinalUsage = true
+		c.handle(ev)
+	})
 	h.holders.out(holder, resultLine())
 	eventually(t, "natural-end native compaction", func() bool { return slices.Contains(h.userInputs(holder), "/compact") })
 	c.doT(t, func(failf func(string, ...any)) {
