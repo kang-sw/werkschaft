@@ -1010,7 +1010,8 @@ func openingTagPrefix(s, tag string) bool {
 }
 
 // joinBody strips the body's one newline at each end before decoding, so a
-// decoded &#10; is never mistaken for the newline after the opening tag. A
+// decoded &#10; is never mistaken for the newline after the opening tag. It
+// also strips XML indentation-only boundaries around an edge raw segment. A
 // raw segment at either edge keeps its own newlines. It returns the decoded
 // body and the same body with no entity decoded; the two are one string
 // when decoding changed nothing.
@@ -1018,6 +1019,9 @@ func joinBody(segs []bodySegment) (string, string) {
 	for i := range segs {
 		if segs[i].text != "" || segs[i].raw {
 			if !segs[i].raw {
+				if !segs[i].cdata && i+1 < len(segs) && segs[i+1].raw && isRawBoundaryIndent(segs[i].text) {
+					segs[i].text = ""
+				}
 				segs[i].text = stripLeadingNewline(segs[i].text)
 			}
 			break
@@ -1026,6 +1030,9 @@ func joinBody(segs []bodySegment) (string, string) {
 	for i := len(segs) - 1; i >= 0; i-- {
 		if segs[i].text != "" || segs[i].raw {
 			if !segs[i].raw {
+				if !segs[i].cdata && i > 0 && segs[i-1].raw && isRawBoundaryIndent(segs[i].text) {
+					segs[i].text = ""
+				}
 				segs[i].text = stripTrailingNewline(segs[i].text)
 			}
 			break
@@ -1048,6 +1055,17 @@ func joinBody(segs []bodySegment) (string, string) {
 		return body, body
 	}
 	return b.String(), literal.String()
+}
+
+func isRawBoundaryIndent(s string) bool {
+	if strings.HasPrefix(s, "\r\n") {
+		s = s[2:]
+	} else if strings.HasPrefix(s, "\n") {
+		s = s[1:]
+	} else {
+		return false
+	}
+	return strings.Trim(s, " \t") == ""
 }
 
 func stripLeadingNewline(s string) string {

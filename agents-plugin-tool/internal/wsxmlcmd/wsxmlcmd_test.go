@@ -622,6 +622,44 @@ func TestRawElementIsVerbatimTextSegment(t *testing.T) {
 	}
 }
 
+func TestRawBoundaryIndentation(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"multiline LF": {
+			in:   "\n\t<tr:raw><ws:view>\n  body\n</ws:view></tr:raw>\n\t",
+			want: "<ws:view>\n  body\n</ws:view>",
+		},
+		"multiline CRLF": {
+			in:   "\r\n  <tr:raw><ws:view>\r\n\tbody\r\n</ws:view></tr:raw>\r\n  ",
+			want: "<ws:view>\r\n\tbody\r\n</ws:view>",
+		},
+		"single-line spaces": {
+			in:   "foo <tr:raw>bar</tr:raw> baz",
+			want: "foo bar baz",
+		},
+		"inner indentation and newlines": {
+			in:   "<tr:raw>\n    indented\n\tsecond\n</tr:raw>",
+			want: "\n    indented\n\tsecond\n",
+		},
+		"multiple raw blocks": {
+			in:   "\n  <tr:raw>left</tr:raw>\n  middle\n  <tr:raw>right</tr:raw>\n",
+			want: "left\n  middle\n  right",
+		},
+		"CDATA before raw": {
+			in:   "<![CDATA[\n  ]]><tr:raw>x</tr:raw>",
+			want: "  x",
+		},
+		"CDATA after raw": {
+			in:   "<tr:raw>x</tr:raw><![CDATA[\n  ]]>",
+			want: "x\n  ",
+		},
+	} {
+		cmds, problems := parse(testGrammar, "<tr:note>"+tc.in+"</tr:note>")
+		if len(problems) > 0 || len(cmds) != 1 || cmds[0].Body != tc.want {
+			t.Errorf("%s: %+v, %q; want body %q", name, cmds, problems, tc.want)
+		}
+	}
+}
+
 // Inside code, a raw element opens exactly where CDATA does, and hides a
 // body close from the literal candidate like CDATA.
 func TestRawElementInsideLiteralCode(t *testing.T) {
