@@ -1100,4 +1100,76 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 	return c.state(), nil
 }
 
+// SetExtChatAccess updates live, closed, or parked lead settings. Desired
+// access is small mutable state (type 2); an identical update never persists.
+func (r *Runner) SetExtChatAccess(id string, plugins []string) (State, error) {
+	plugins, err := normalizeExtChatAccess(plugins)
+	if err != nil {
+		return State{}, err
+	}
+	rec, ok := r.recordOf(id)
+	if !ok {
+		return State{}, errUnknown
+	}
+	if !rec.Lead || rec.Parent != nil {
+		return State{}, &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+	}
+	r.mu.Lock()
+	live := r.convs[id] != nil
+	r.mu.Unlock()
+	if live {
+		return r.act(id, func(c *conv) error { return c.setExtChatAccess(plugins) })
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return closedState(rec), nil
+	}
+	// Serialize historical edits against reopen, without holding the runner's
+	// global memory lock while persisting the changed record.
+	unlock, err := wsdashboard.LockRegistration(r.opts.Dir, id)
+	if err != nil {
+		return State{}, err
+	}
+	defer func() { unlock() }()
+	r.mu.Lock()
+	if r.convs[id] != nil {
+		r.mu.Unlock()
+		unlock()
+		unlock = func() {}
+		return r.act(id, func(c *conv) error { return c.setExtChatAccess(plugins) })
+	}
+	rec, ok = r.closed[id]
+	r.mu.Unlock()
+	if !ok {
+		return State{}, errUnknown
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return closedState(rec), nil
+	}
+	rec.ExtChatAccess = slices.Clone(plugins)
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), rec); err != nil {
+		return State{}, err
+	}
+	r.mu.Lock()
+	r.closed[id] = rec
+	if st, ok := r.closedRows[id]; ok {
+		st.ExtChatAccess = slices.Clone(plugins)
+		st.ExtChatAccessEffective = slices.Clone(plugins)
+		r.closedRows[id] = st
+	}
+	r.mu.Unlock()
+	unlock()
+	unlock = func() {}
+	r.notify(rec.ReplyID, rec.Root)
+	return closedState(rec), nil
+}
+
+// ExtChatAccess reads only the runner's in-memory desired policy.
+func (r *Runner) ExtChatAccess(id string) []string {
+	rec, ok := r.RecordByReplyID(id)
+	if !ok || !rec.Lead || rec.Parent != nil {
+		return nil
+	}
+	return slices.Clone(rec.ExtChatAccess)
+}
+
 // Conversation statuses a State reports.

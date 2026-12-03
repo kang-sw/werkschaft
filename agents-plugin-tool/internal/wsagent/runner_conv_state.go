@@ -70,6 +70,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	st.ExtChatAccess = slices.Clone(c.rec.ExtChatAccess)
+	if c.proc != nil && !c.closed {
+		st.ExtChatAccessEffective = slices.Clone(c.extChatAccessEffective)
+	} else {
+		st.ExtChatAccessEffective = slices.Clone(c.rec.ExtChatAccess)
+	}
 	st.ConvHistoryAccess = c.rec.ConvHistoryAccess
 	if c.proc != nil {
 		st.ConvHistoryAccessEffective = c.convHistoryAccessEffective
@@ -158,7 +164,10 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 func (c *conv) record() Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.rec
+	rec := c.rec
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	return rec
 }
 
 // update changes the record under mu and persists it; wmu keeps the

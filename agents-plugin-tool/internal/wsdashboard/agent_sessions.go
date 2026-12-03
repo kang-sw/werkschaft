@@ -215,6 +215,7 @@ type AgentRecordSnapshot struct {
 	Lead               bool               `json:"lead,omitempty"`
 	CompanionRole      string             `json:"companion_role,omitempty"`
 	WhiteboardOnly     bool               `json:"whiteboard_only,omitempty"`
+	ExtChatAccess      []string           `json:"ext_chat_access,omitempty"`
 	ConvHistoryAccess  bool               `json:"conv_history_access,omitempty"`
 	ClosedAt           string             `json:"closed_at,omitempty"`
 	HandedOffAt        string             `json:"handed_off_at,omitempty"`
@@ -228,6 +229,11 @@ type AgentRecordSnapshot struct {
 // record lookups without reading agent.json from disk.
 type AgentMetadataHost interface {
 	AgentRecord(replyID string) (AgentRecordSnapshot, bool)
+}
+
+// AgentExtChatHost supplies live external-chat grants without file or SQLite reads.
+type AgentExtChatHost interface {
+	ExtChatAccess(replyID string) []string
 }
 
 // AgentConvHost is an optional AgentHost that exposes live conversation

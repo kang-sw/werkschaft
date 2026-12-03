@@ -102,6 +102,7 @@ type conv struct {
 	// when the current process attached its MCP token. Set at each start
 	// and rejoin under mu.
 	convHistoryAccessEffective bool
+	extChatAccessEffective     []string // guarded by mu; immutable process-start snapshot
 	// unrequestedCmdWarn records a user-visible advisory when a native command
 	// ran without a permission request under the exec cutover; cleared when a
 	// new process starts.

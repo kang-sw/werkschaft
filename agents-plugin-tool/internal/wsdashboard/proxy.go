@@ -98,6 +98,8 @@ type ProxyHello struct {
 	// tool discovery on this hosted lead process; set with Conversation and
 	// never decoded from a launcher's hello.
 	ConvHistoryAccess bool `json:"-"`
+	// ExtChatAccess is the trusted process-start external-chat discovery snapshot.
+	ExtChatAccess []string `json:"-"`
 	// FileWrites is populated with the authority and recorder of the
 	// live in-daemon process by its own token resolution.
 	FileWrites *wsfs.FileWriteSession `json:"-"`

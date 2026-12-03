@@ -155,6 +155,8 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 }
 
 func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	var validatedSlotCursor slotCursor
 	if !hasInitCursor {
