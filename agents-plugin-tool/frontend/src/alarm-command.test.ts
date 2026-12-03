@@ -636,6 +636,150 @@ test("session reset isolates in-flight stale responses and HTTP 403/404/409 erro
   handle.destroy();
 });
 
+test("stale previous-session GET does not clear successor session queuedWakeRev on A->B switch", async () => {
+  const { doc, composer } = setupDom();
+  let rid = "sess-a";
+  let resolveA!: (r: Response) => void;
+  let resolveB1!: (r: Response) => void;
+  const getUrls: string[] = [];
+
+  const mockFetch = (async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    getUrls.push(url);
+    if (getUrls.length === 1 && url === "/s/sess-a/alarms") {
+      return await new Promise<Response>((resolve) => {
+        resolveA = resolve;
+      });
+    }
+    if (getUrls.length === 2 && url === "/s/sess-b/alarms") {
+      return await new Promise<Response>((resolve) => {
+        resolveB1 = resolve;
+      });
+    }
+    if (getUrls.length === 3 && url === "/s/sess-b/alarms") {
+      return jsonResponse(200, {
+        alarms: [{ id: "b-5", reply_id: "sess-b", condition: "Session B rev 5", created_at: "2026-12-04T04:05:00Z" }],
+        rev: 5,
+      });
+    }
+    return jsonResponse(500, { error: "unexpected request" });
+  }) as unknown as typeof fetch;
+
+  const handle = mountUserAlarms({
+    doc: doc as unknown as Document,
+    getRid: () => rid,
+    fetch: mockFetch,
+  });
+
+  // 1. Session A starts boot GET.
+  handle.boot();
+  assert.deepEqual(getUrls, ["/s/sess-a/alarms"]);
+
+  // 2. Switch to Session B and start B's boot GET.
+  handle.reset();
+  rid = "sess-b";
+  handle.boot();
+  assert.deepEqual(getUrls, ["/s/sess-a/alarms", "/s/sess-b/alarms"]);
+
+  // 3. While B's GET is inflight, SSE wake arrives for B at rev 5.
+  handle.wake(5);
+
+  // 4. Session A's stale GET resolves first; must NOT apply A's data or clear B's queuedWakeRev.
+  resolveA(
+    jsonResponse(200, {
+      alarms: [{ id: "a-9", reply_id: "sess-a", condition: "Stale A", created_at: "2026-12-04T04:00:00Z" }],
+      rev: 9,
+    }),
+  );
+  await flushMicrotasks();
+
+  const chip = composer.querySelector(".d-ualarm-chip")!;
+  assert.equal(chip.hidden, true, "stale session A response must not populate session B chip");
+  assert.equal(getUrls.length, 2, "stale session A finally must not trigger follow-up GET");
+
+  // 5. Session B's first GET resolves with older snapshot rev 3 -> must drain queuedWakeRev=5 and refetch.
+  resolveB1(jsonResponse(200, { alarms: [], rev: 3 }));
+  await flushMicrotasks();
+
+  assert.deepEqual(getUrls, ["/s/sess-a/alarms", "/s/sess-b/alarms", "/s/sess-b/alarms"]);
+  assert.equal(chip.hidden, false);
+  assert.equal(chip.querySelector(".d-ualarm-chip-count")?.textContent, "1");
+  const pop = composer.querySelector(".d-ualarm-pop")!;
+  assert.equal(pop.querySelector(".d-ualarm-item-cond")?.textContent, "Session B rev 5");
+
+  handle.destroy();
+});
+
+test("superseded inflight GET does not clear queuedWakeRev during overlapping refresh({ force: true })", async () => {
+  const { doc, composer } = setupDom();
+  let resolve1!: (r: Response) => void;
+  let resolve2!: (r: Response) => void;
+  const getUrls: string[] = [];
+
+  const mockFetch = (async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    getUrls.push(url);
+    if (getUrls.length === 1) {
+      return await new Promise<Response>((resolve) => {
+        resolve1 = resolve;
+      });
+    }
+    if (getUrls.length === 2) {
+      return await new Promise<Response>((resolve) => {
+        resolve2 = resolve;
+      });
+    }
+    if (getUrls.length === 3) {
+      return jsonResponse(200, {
+        alarms: [{ id: "f-5", reply_id: "sess-1", condition: "Forced catchup rev 5", created_at: "2026-12-04T04:05:00Z" }],
+        rev: 5,
+      });
+    }
+    return jsonResponse(500, { error: "unexpected request" });
+  }) as unknown as typeof fetch;
+
+  const handle = mountUserAlarms({
+    doc: doc as unknown as Document,
+    fetch: mockFetch,
+  });
+
+  // 1. Start initial GET, then force an overlapping second GET in the same session.
+  const p1 = handle.refresh();
+  const p2 = handle.refresh({ force: true });
+  assert.equal(getUrls.length, 2, "refresh({ force: true }) must start a fresh GET");
+
+  // 2. Queue wake(5) while GET #2 is inflight.
+  handle.wake(5);
+
+  // 3. Superseded GET #1 finishes first -> must not overwrite state or clear queuedWakeRev.
+  resolve1(
+    jsonResponse(200, {
+      alarms: [{ id: "stale-1", reply_id: "sess-1", condition: "Superseded 1", created_at: "2026-12-04T04:01:00Z" }],
+      rev: 1,
+    }),
+  );
+  assert.equal(await p1, null);
+  await flushMicrotasks();
+
+  const chipBefore = composer.querySelector(".d-ualarm-chip");
+  assert.equal(chipBefore ? chipBefore.hidden : true, true, "superseded GET #1 must not apply stale snapshot");
+  assert.equal(getUrls.length, 2, "superseded GET #1 must not consume queuedWakeRev while GET #2 is inflight");
+
+  // 4. GET #2 resolves at rev 4 -> drains queuedWakeRev=5 and fetches rev 5.
+  resolve2(jsonResponse(200, { alarms: [], rev: 4 }));
+  await p2;
+  await flushMicrotasks();
+
+  const chip = composer.querySelector(".d-ualarm-chip")!;
+  assert.equal(getUrls.length, 3);
+  assert.equal(chip.hidden, false);
+  assert.equal(chip.querySelector(".d-ualarm-chip-count")?.textContent, "1");
+  const pop = composer.querySelector(".d-ualarm-pop")!;
+  assert.equal(pop.querySelector(".d-ualarm-item-cond")?.textContent, "Forced catchup rev 5");
+
+  handle.destroy();
+});
+
 test("js.alarm.* i18n keys match across all 11 locale tables", () => {
   const thisDir = path.dirname(fileURLToPath(import.meta.url));
   const tablesDir = path.resolve(thisDir, "..", "..", "internal", "wsi18n", "tables");
