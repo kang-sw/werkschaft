@@ -29,9 +29,12 @@ async function viewportOverlay(page, modal, modalFrame) {
   assert(Math.abs(geometry.x) <= 1 && Math.abs(geometry.y) <= 1, JSON.stringify(geometry));
   assert(Math.abs(geometry.width - geometry.viewportWidth) <= 2, JSON.stringify(geometry));
   assert(Math.abs(geometry.height - geometry.viewportHeight) <= 2, JSON.stringify(geometry));
-  assert(Math.abs(geometry.sheetX - 8) <= 1 && Math.abs(geometry.sheetY - 8) <= 1, JSON.stringify(geometry));
-  assert(Math.abs(geometry.sheetWidth - (geometry.width - 16)) <= 2, JSON.stringify(geometry));
-  assert(Math.abs(geometry.sheetHeight - (geometry.height - 16)) <= 2, JSON.stringify(geometry));
+  const mobile = geometry.viewportWidth <= 640;
+  const sheetWidth = Math.min(1280, geometry.width - (mobile ? 16 : 32));
+  assert(Math.abs(geometry.sheetX - (geometry.width - sheetWidth) / 2) <= 1, JSON.stringify(geometry));
+  assert.equal(geometry.sheetY, mobile ? 46 : 52);
+  assert(Math.abs(geometry.sheetWidth - sheetWidth) <= 2, JSON.stringify(geometry));
+  assert(Math.abs(geometry.sheetHeight - (geometry.height - (mobile ? 54 : 64))) <= 2, JSON.stringify(geometry));
   assert(Math.abs(geometry.frameWidth - geometry.sheetWidth) <= 2, JSON.stringify(geometry));
   const headerHeight = geometry.sheetHeight - geometry.frameHeight;
   assert(headerHeight >= 36 && headerHeight <= 48,
@@ -145,9 +148,30 @@ async function overflow(page) {
             'fullscreen selects the second diagram rather than the whole document');
           assert.equal(await shell.locator('[data-cam="zoom"]').getAttribute('aria-label'), 'Exit fullscreen');
           const geometry = await viewportOverlay(page, modal, modalFrame);
+          const widthButton = modal.locator('.wsv-fullscreen-width');
+          assert.equal(await widthButton.getAttribute('aria-pressed'), 'false', 'every reopen resets width');
+          assert.equal(await widthButton.isVisible(), true);
+          // Deliberately zoom away from fit, then observe the real camera refit.
+          const world = shell.locator('.wsv-cam-world');
+          await shell.locator('[data-cam="in"]').click();
+          const zoomed = await world.getAttribute('style');
+          await widthButton.click();
+          assert.equal(await widthButton.getAttribute('aria-pressed'), 'true');
+          await modal.locator('.wsv-fullscreen-sheet.wsv-fullscreen-extended').waitFor();
+          assert.equal((await modal.locator('.wsv-fullscreen-sheet').boundingBox()).width, geometry.width - 32);
+          await focused.waitForFunction(before => document.querySelector('.wsv-focused-diagram .wsv-cam-world').getAttribute('style') !== before, zoomed);
+          assert.equal(await shell.locator('[data-dock="fit"]').getAttribute('aria-pressed'), 'true');
+          await widthButton.click();
+          assert.equal(await widthButton.getAttribute('aria-pressed'), 'false');
+          await viewportOverlay(page, modal, modalFrame);
+
+
           await tab.waitForFunction(() => document.documentElement.hasAttribute('data-fdim'));
-          assert(parseFloat(await tab.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fdim'))) < 0.2,
-            'shell dims native title strip while .wsv-fullscreen is open');
+          const expectedDim = await page.evaluate(() => 1 - window.WsShell.alpha(
+            getComputedStyle(document.querySelector('.wsv-fullscreen')).backgroundColor));
+          await tab.waitForFunction(expected => Math.abs(parseFloat(getComputedStyle(document.documentElement)
+            .getPropertyValue('--fdim')) - expected) < 0.02, expectedDim);
+
           const sourceSize = await sourceLocator.evaluate(el => ({ height: el.getBoundingClientRect().height, style: el.style.height }));
           const sourceWidth = await sourceLocator.evaluate(el => el.getBoundingClientRect().width);
           assert(geometry.width > sourceWidth + 50, hostKind + ' overlay escapes the narrow card/bubble');
@@ -194,6 +218,7 @@ async function overflow(page) {
             assert(await modal.isVisible(), 'first Escape consumes the active detail before fullscreen');
             await beta.press('Escape');
           } else if (exit === 'host-close') {
+            await widthButton.click(); // the next reopen must reset this extended state
             await modal.locator('.wsv-fullscreen-close').click();
           } else {
             await shell.locator('[data-cam="zoom"]').click();

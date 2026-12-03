@@ -260,14 +260,15 @@ const base = process.argv[2];
     await legacy.locator('.wsv-tile').first().waitFor();
     await legacy.locator('[data-cam="zoom"]').first().click();
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
-    const ackProcessed = legacy.evaluate(() => new Promise(resolve => {
+    await legacy.evaluate(() => {
+      window.__legacyAckProcessed = false;
       window.addEventListener('message', function onAck(ev) {
         if (ev.source === window.parent && ev.data && ev.data.wbDoc === 'diagram-ack') {
           window.removeEventListener('message', onAck);
-          requestAnimationFrame(() => resolve());
+          requestAnimationFrame(() => { window.__legacyAckProcessed = true; });
         }
       });
-    }));
+    });
     await page.evaluate(() => {
       const frame = document.querySelector('iframe.doc-frame');
       const openEv = window.events.filter(ev => ev && ev.wbDoc === 'diagram-open').slice(-1)[0];
@@ -278,7 +279,7 @@ const base = process.argv[2];
         requestId: openEv.requestId,
       }, '*');
     });
-    await ackProcessed;
+    await legacy.waitForFunction(() => window.__legacyAckProcessed, null, { timeout: 15000 });
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
     assert.equal(await modal.count(), 0);
     console.log('PASS Markdown lightbox regression and older-host local fallback');
