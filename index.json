@@ -591,17 +591,7 @@
       }
     },
     "261203-feat-wsmeta-sqlite-session-index-cold-start": {
-      "registered_at": "2026-12-03T05:05:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T13:34:22Z",
-        "impl": {
-          "branch": "impl/develop/kung-sauna-ipad"
-        }
-      }
+      "registered_at": "2026-12-03T05:05:05Z"
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
