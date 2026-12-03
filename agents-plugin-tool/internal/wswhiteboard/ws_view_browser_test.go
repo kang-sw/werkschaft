@@ -82,6 +82,12 @@ flowchart LR
 		t.Fatal(err)
 	}
 	cases["orbital"] = string(orbital)
+	for _, lock := range []string{"true", "false"} {
+		cases["depth-lock-"+lock] = `<ws:view><v:article title="Disclosure" depth-lock="` + lock + `"><v:deep summary="Lazy math">$E=mc^2$</v:deep></v:article></ws:view>`
+		if warnings := viewSchemaWarnings(cases["depth-lock-"+lock]); len(warnings) != 0 {
+			t.Fatalf("depth-lock=%s schema warnings: %v", lock, warnings)
+		}
+	}
 	cases["article-extras"] = `<ws:view>
 <v:article title="Article extras">
 Direct article ` + "`inline`" + ` text.
@@ -145,15 +151,13 @@ window.maximized=new URLSearchParams(location.search).get("max")==="1";
 var host=document.getElementById("host"),src=document.querySelector("[data-srcdoc]"),frameKey=src.dataset.docKey,frame=document.createElement("iframe");frame.id="frame";frame.setAttribute("sandbox",src.dataset.sandbox);frame.srcdoc=src.dataset.srcdoc;src.replaceWith(frame);
 function post(data){frame.contentWindow.postMessage(Object.assign({docKey:frameKey},data),"*")}
 function size(){post({wbDoc:"size",maximized})}
-function viewport(){post({wbDoc:"viewport",top:Math.max(0,host.getBoundingClientRect().top-frame.getBoundingClientRect().top)})}
-var viewportTask=0;host.addEventListener("scroll",()=>{if(!viewportTask)viewportTask=requestAnimationFrame(()=>{viewportTask=0;viewport()})});
-window.scrollHostTo=y=>{host.scrollTop=y;viewport()};window.addEventListener("resize",viewport);
+window.scrollHostTo=y=>{host.scrollTop=y};
 if(maximized)frame.style.height="560px";
 if(mode==="display")frame.style.display="none";if(mode==="zero"){frame.style.width="0";frame.style.height="0";}
-window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height=maximized?"560px":"1800px";size();viewport()};
+window.reveal=()=>{mode="";frame.style.display="block";frame.style.width="100%";frame.style.height=maximized?"560px":"1800px";size()};
 window.switchTheme=t=>{window.tone=t;document.body.style.background=t==="light"?"#ffffff":"#15171c";post({wbDoc:"theme",theme:t})};
-window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){post({wbDoc:"theme",theme:tone});if(!mode&&!maximized)frame.style.height=Math.max(200,e.data.height+8)+"px";viewport()}});
-frame.onload=()=>{switchTheme(tone);size();viewport()};
+window.addEventListener("message",e=>{if(e.source!==frame.contentWindow)return;events.push(e.data);if(e.data.wbDoc==="height"){post({wbDoc:"theme",theme:tone});if(!mode&&!maximized)frame.style.height=Math.max(200,e.data.height+8)+"px"}});
+frame.onload=()=>{switchTheme(tone);size()};
 </script></body></html>`
 	}
 	mermaidName, mermaid := MermaidAsset()

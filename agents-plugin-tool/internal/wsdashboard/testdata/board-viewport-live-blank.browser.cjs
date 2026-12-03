@@ -102,7 +102,6 @@ function bootstrap() {
     var boardRestoreReload = anchorInit, applySent = function () {}, startDraftRecovery = function () {};
     var tlCount = function () {}, apScan = function () {}, syncBadge = function () {}, fmtTimes = function () {};
     var mermaid = function () {}, pinConvo = function () {}, restoreSessionView = function () {}, nearTop = function () {};
-    function scheduleFrameViewports() {}
     function bandBoard() {}
     function math() {}
     var cleanups = [];

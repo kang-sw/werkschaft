@@ -197,10 +197,6 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  async function katexReset(){await page.request.get(base+'/__katex-reset');}
  async function katexHits(){return Number(await (await page.request.get(base+'/__katex-hits')).text());}
  async function mathReady(frame,selector='.ws-math math') {await frame.locator(selector).first().waitFor({state:'attached'});}
- async function depth(frame,mode,count){
-  await frame.locator('.wsv-depth-btn[data-depth="'+mode+'"]').click();
-  await frame.waitForFunction(({mode,count})=>document.querySelector('.wsv-art-root').dataset.depth===mode&&document.querySelector('.wsv-depth-count').textContent.startsWith(count+'/'),{mode,count});
- }
  async function articleSnap(frame,name){
   if(!shots)return;
   // Expand only the test host for a complete article capture; content/CSS stay production.
@@ -250,19 +246,18 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  // The button has exactly a tonal dot and a label; all metadata stays in the card.
  const chip=article.locator('.wsv-term-chip').first();
  assert.deepEqual(await chip.evaluate(n=>({tags:[...n.children].map(x=>x.tagName),text:n.textContent})),{tags:['I','SPAN'],text:'라모르 복사'});
- assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'standard');
- assert.match(await article.locator('.wsv-depth-count').textContent(),/^0\/4/);
- await depth(article,'deep',4);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),4);
- await depth(article,'standard',1);assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),1);
- await depth(article,'intuition',0);await depth(article,'standard',1);
- await article.locator('.wsv-deep-trigger').first().click();
- assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),'intuition');
+ assert.equal(await article.locator(['.wsv','depth','sticky'].join('-')).count(),0);
  for(let i=0;i<4;i++){
-  await article.locator('.wsv-deep-trigger').nth(i).click();
-  assert.equal(await article.locator('.wsv-art-root').getAttribute('data-depth'),i===3?'deep':'standard');
-  assert.match(await article.locator('.wsv-depth-count').textContent(),new RegExp('^'+(i+1)+'/4'));
+  const trigger=article.locator('.wsv-deep-trigger').nth(i);
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),i+1);
  }
- await depth(article,'intuition',0);
+ for(const trigger of await article.locator('.wsv-deep-trigger').all()) {
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ }
+ assert.equal(await article.locator('.wsv-deep-rail[data-open="true"]').count(),0);
  await chip.hover();await article.locator('.wsv-term-popover:not([hidden])').waitFor();
  assert.equal(await chip.getAttribute('data-pinned'),'false');
  await article.locator('.wsv-term-popover').hover();await pause(250);
@@ -275,7 +270,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const pop=await article.locator('.wsv-term-popover').boundingBox();assert(pop.x>=0&&pop.x+pop.width<=880);
  await chip.press('Escape');assert.equal(await chip.getAttribute('data-open'),'false');
  await chip.click();await article.locator('.wsv-art-h1').click();assert.equal(await chip.getAttribute('data-open'),'false');
- console.log('ARTICLE primitives, Markdown, tones, depth bidirectional sync, hover bridge, pin/Escape/outside and MathML passed');
+ console.log('ARTICLE primitives, Markdown, tones, independent deep toggles, hover bridge, pin/Escape/outside and MathML passed');
  // Unknown tags keep their children; editorial and diagram beats remain distinct.
  let extras=await open('article-extras',880);await ready(extras);await mathReady(extras);
  assert.equal(await extras.locator('.wsv-beat-section:not(.wsv-step)').count(),1);
@@ -362,29 +357,35 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
    await term.click();assert.equal(await article.locator('.wsv-term-inline-card').count(),0);
   }
  }
- article=await open('orbital',880);await ready(article);
- await page.evaluate(()=>scrollHostTo(420));
- await article.waitForFunction(()=>document.querySelector('.wsv-depth-sticky').dataset.stuck==='true');
- async function hostSticky(){
-  const frameBox=await page.locator('#frame').boundingBox();
-  const g=await article.evaluate(()=>{const r=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return{top:r.top,bottom:a.bottom,height:r.height,transform:document.querySelector('.wsv-depth-sticky').style.transform}});
-  assert(Math.abs(frameBox.y+g.top)<3,'height-sized host sticky '+JSON.stringify({frameBox,g}));
-  assert(g.top+g.height<=g.bottom+1,'article bottom clamp');
+ // Both legacy attribute values compile to the same DOM and retain lazy math.
+ const disclosureDOM=[];
+ for(const lock of ['true','false']) {
+  await katexReset();
+  const doc=await open('depth-lock-'+lock,880);await ready(doc,0);
+  assert.equal(await doc.locator(['.wsv','depth','sticky'].join('-')).count(),0);
+  assert.equal(await doc.locator('[data-depth]').count(),0);
+  await mathReady(doc,'.wsv-deep-body math');
+  // Document initialization hydrates even hidden math. Restore an unhydrated
+  // placeholder to exercise the disclosure's lazy retry with real KaTeX.
+  await doc.locator('.wsv-deep-body .ws-math').evaluate(n=>{
+   n.textContent=n.getAttribute('data-ws-tex');n.removeAttribute('data-math-rendered');
+  });
+  disclosureDOM.push(await doc.locator('.wsv-art-root').evaluate(n=>n.outerHTML));
+  const initialHits=await katexHits();
+  assert.equal(await doc.locator('.wsv-deep-body math').count(),0);
+  const trigger=doc.locator('.wsv-deep-trigger');
+  await trigger.click();await mathReady(doc,'.wsv-deep-body math');
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  assert.equal(await doc.locator('.wsv-deep-rail').getAttribute('data-open'),'true');
+  assert.equal(await katexHits(),initialHits,'opening uses the loaded math bundle');
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+  assert.equal(await doc.locator('.wsv-deep-rail').getAttribute('data-open'),'false');
+  await trigger.click();await mathReady(doc,'.wsv-deep-body math');
+  assert.equal(await katexHits(),initialHits,'reopening reuses hydrated math');
  }
- await hostSticky();await page.evaluate(()=>scrollHostTo(680));
- await article.waitForFunction(()=>Math.abs(document.querySelector('.wsv-depth-sticky').getBoundingClientRect().top-680)<3);
- await hostSticky();
- if(shots)await page.screenshot({path:path.join(shots,'live-orbital-dark-880-sticky.png')});
- const end=await article.locator('.wsv-art-root').evaluate(n=>n.getBoundingClientRect().bottom);
- await page.evaluate(y=>scrollHostTo(y-30),end);
- await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky').getBoundingClientRect(),a=document.querySelector('.wsv-art-root').getBoundingClientRect();return Math.abs(b.bottom-a.bottom)<3});
- article=await open('orbital',880,'dark','&max=1');await ready(article);
- await article.waitForFunction(()=>document.documentElement.hasAttribute('data-wb-max'));
- assert.equal(await page.locator('#frame').evaluate(n=>n.clientHeight),560);
- await article.locator('.doc-body').evaluate(n=>{n.scrollTop=420});
- await article.waitForFunction(()=>{const b=document.querySelector('.wsv-depth-sticky'),s=document.querySelector('.doc-body');return s.scrollTop>=400&&Math.abs(b.getBoundingClientRect().top-s.getBoundingClientRect().top)<3});
- assert.equal(await article.locator('.wsv-depth-sticky').evaluate(n=>n.style.transform),'');
- console.log('STICKY height-sized host relay, article clamp and maximized native scrolling passed');
+ assert.equal(disclosureDOM[0],disclosureDOM[1],'depth-lock values are DOM no-ops');
+ console.log('ARTICLE depth-lock no-op DOM and lazy disclosure MathML passed');
  async function referenceSnap(name){
   const stage=page.locator('#stage-frame');
   const height=await stage.evaluate(n=>Math.ceil(n.getBoundingClientRect().height)+500);

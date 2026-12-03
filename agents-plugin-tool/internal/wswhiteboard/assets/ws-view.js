@@ -17,14 +17,6 @@
     "js.wb.view.cam.zoomin": "Zoom in",
     "js.wb.view.cam.zoomout": "Zoom out",
     "js.wb.view.deep.prefix": "Details",
-    "js.wb.view.depth.badge.collapsed": "🔒 Core locked",
-    "js.wb.view.depth.badge.expanded": "🔒 Full detail",
-    "js.wb.view.depth.badge.free": "Selective",
-    "js.wb.view.depth.count": "{0}/{1} open",
-    "js.wb.view.depth.deep": "Full detail",
-    "js.wb.view.depth.intuition": "Core only",
-    "js.wb.view.depth.label": "Reading depth",
-    "js.wb.view.depth.standard": "Selective",
     "js.wb.view.term.close": "Close",
     "js.wb.view.term.dialog": "Term details",
     "js.wb.view.term.hint.hover": "Click to pin · Hover card to keep open",
@@ -488,7 +480,6 @@
   var HOVER_OPEN_MS = 100;
   var HOVER_CLOSE_MS = 200;
   var TERM_NARROW_PX = 360;
-  var currentViewportTop = (typeof global.__wbViewportTop === "number" && isFinite(global.__wbViewportTop)) ? global.__wbViewportTop : null;
 
   function normalizeTone(tone, fallback) {
     var t = String(tone || "").trim().toLowerCase();
@@ -715,8 +706,6 @@
     var watchers = [];
     var popovers = [];
     var mermaidControllers = [];
-    var articleControllers = [];
-    var articleStack = [];
     var stepStack = [];
     var svgContextDepth = 0;
     var hasTerms = false;
@@ -1237,50 +1226,6 @@
       if (tag === "v:article") {
         var art = doc.createElement("article");
         art.className = "wsv-art-root";
-        art.setAttribute("data-depth", "standard");
-
-        var bar = doc.createElement("div");
-        bar.className = "wsv-depth-sticky";
-        bar.setAttribute("role", "region");
-        bar.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
-        bar.hidden = true;
-
-        var barLeft = doc.createElement("div");
-        barLeft.className = "wsv-depth-sticky-left";
-        var badgeEl = doc.createElement("span");
-        badgeEl.className = "wsv-depth-lock-badge";
-        badgeEl.setAttribute("data-locked", "free");
-        badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
-        var countEl = doc.createElement("span");
-        countEl.className = "wsv-depth-count";
-        barLeft.appendChild(badgeEl);
-        barLeft.appendChild(countEl);
-        bar.appendChild(barLeft);
-
-        var seg = doc.createElement("div");
-        seg.className = "wsv-depth-seg";
-        seg.setAttribute("role", "group");
-        seg.setAttribute("aria-label", viewT("js.wb.view.depth.label"));
-        var segDefs = [
-          { mode: "intuition", key: "js.wb.view.depth.intuition" },
-          { mode: "standard", key: "js.wb.view.depth.standard" },
-          { mode: "deep", key: "js.wb.view.depth.deep" }
-        ];
-        var segBtns = segDefs.map(function (def) {
-          var b = doc.createElement("button");
-          b.type = "button";
-          b.className = "wsv-depth-btn";
-          b.setAttribute("data-depth", def.mode);
-          var act = def.mode === "standard";
-          b.setAttribute("data-active", act ? "true" : "false");
-          b.setAttribute("aria-pressed", act ? "true" : "false");
-          b.textContent = viewT(def.key);
-          seg.appendChild(b);
-          return b;
-        });
-        bar.appendChild(seg);
-        art.appendChild(bar);
-
         var eyebrow = el.getAttribute("eyebrow");
         var artTitle = el.getAttribute("title");
         var subtitle = el.getAttribute("subtitle");
@@ -1308,131 +1253,11 @@
           art.appendChild(header);
         }
 
-        var artCtx = {
-          root: art,
-          bar: bar,
-          rails: [],
-          mode: "standard",
-          stuckDy: 0,
-          depthLockDisabled: el.getAttribute("depth-lock") === "false"
-        };
-
-        function docTop(node) {
-          var y = 0;
-          for (var cur = node; cur; cur = cur.offsetParent) {
-            y += cur.offsetTop || 0;
-            if (cur !== node) y += cur.clientTop || 0;
-          }
-          return y;
-        }
-
-        function updateSticky(vpTop) {
-          if (bar.hidden || !art.isConnected) return;
-          if (vpTop === null || vpTop === undefined || rootEl.hasAttribute("data-wb-max")) {
-            artCtx.stuckDy = 0;
-            bar.style.transform = "";
-            bar.removeAttribute("data-stuck");
-            return;
-          }
-          var barRect = bar.getBoundingClientRect();
-          var artRect = art.getBoundingClientRect();
-          if (!barRect.height && !artRect.height) return;
-          // Use layout offsets instead of getBoundingClientRect() + window.scrollY
-          // so a transient inner scrollTop (e.g. from opening/closing an inline
-          // card before the host resizes the iframe) never skews barNaturalTop.
-          var barNaturalTop = docTop(bar);
-          var artBottom = docTop(art) + (artRect.height || art.offsetHeight || 0);
-          var barH = bar.offsetHeight || barRect.height || 0;
-          var maxTop = Math.max(barNaturalTop, artBottom - barH);
-          var targetTop = Math.max(barNaturalTop, Math.min(vpTop, maxTop));
-          var dy = Math.max(0, Math.round(targetTop - barNaturalTop));
-          if (dy !== artCtx.stuckDy) {
-            artCtx.stuckDy = dy;
-            bar.style.transform = dy > 0 ? "translateY(" + dy + "px)" : "";
-            bar.setAttribute("data-stuck", dy > 0 ? "true" : "false");
-          }
-        }
-        artCtx.updateSticky = updateSticky;
-
-        function syncDepthUi() {
-          var openCount = 0;
-          artCtx.rails.forEach(function (r) { if (r.open) openCount++; });
-          if (artCtx.mode === "intuition") {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.collapsed");
-            badgeEl.setAttribute("data-locked", "collapsed");
-          } else if (artCtx.mode === "deep") {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.expanded");
-            badgeEl.setAttribute("data-locked", "expanded");
-          } else {
-            badgeEl.textContent = viewT("js.wb.view.depth.badge.free");
-            badgeEl.setAttribute("data-locked", "free");
-          }
-          countEl.textContent = viewT("js.wb.view.depth.count", openCount, artCtx.rails.length);
-          segBtns.forEach(function (btn) {
-            var active = btn.getAttribute("data-depth") === artCtx.mode;
-            btn.setAttribute("data-active", active ? "true" : "false");
-            btn.setAttribute("aria-pressed", active ? "true" : "false");
-          });
-          art.setAttribute("data-depth", artCtx.mode);
-          artCtx.rails.forEach(function (r) {
-            r.el.setAttribute("data-open", r.open ? "true" : "false");
-            r.trigger.setAttribute("aria-expanded", r.open ? "true" : "false");
-            if (r.open) hydrateViewMath(r.el);
-          });
-          updateSticky(currentViewportTop);
-        }
-
-        function applyGlobalDepth(mode) {
-          artCtx.mode = mode;
-          if (mode === "intuition") {
-            artCtx.rails.forEach(function (r) { r.open = false; });
-          } else if (mode === "deep") {
-            artCtx.rails.forEach(function (r) { r.open = true; });
-          } else {
-            var anyOpen = artCtx.rails.some(function (r) { return r.open; });
-            var allOpen = artCtx.rails.every(function (r) { return r.open; });
-            if (!anyOpen || allOpen) {
-              var hasInitial = artCtx.rails.some(function (r) { return r.initialOpen; });
-              artCtx.rails.forEach(function (r, idx) {
-                r.open = hasInitial ? r.initialOpen : (idx === 0);
-              });
-            }
-          }
-          syncDepthUi();
-        }
-
-        artCtx.toggleRail = function (railEntry) {
-          railEntry.open = !railEntry.open;
-          var count = artCtx.rails.filter(function (r) { return r.open; }).length;
-          if (count === 0) artCtx.mode = "intuition";
-          else if (count === artCtx.rails.length) artCtx.mode = "deep";
-          else artCtx.mode = "standard";
-          syncDepthUi();
-        };
-
-        segBtns.forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            applyGlobalDepth(btn.getAttribute("data-depth"));
-          });
-        });
-
         var beatsStack = doc.createElement("div");
         beatsStack.className = "wsv-beats-stack";
-        articleStack.push(artCtx);
         compileEditorialChildren(el, beatsStack, false);
-        articleStack.pop();
         art.appendChild(beatsStack);
 
-        if (artCtx.rails.length > 0 && !artCtx.depthLockDisabled) {
-          bar.hidden = false;
-          syncDepthUi();
-          articleControllers.push(artCtx);
-          if (typeof ResizeObserver !== "undefined") {
-            var artRo = new ResizeObserver(function () { updateSticky(currentViewportTop); });
-            artRo.observe(art);
-            cleanups.push(function () { artRo.disconnect(); });
-          }
-        }
         return art;
       }
 
@@ -1634,22 +1459,13 @@
         deepPanel.appendChild(deepClip);
         rail.appendChild(deepPanel);
 
-        var activeArt = articleStack.length ? articleStack[articleStack.length - 1] : null;
-        if (activeArt) {
-          var railEntry = { el: rail, trigger: trigBtn, open: initOpen, initialOpen: initOpen };
-          activeArt.rails.push(railEntry);
-          trigBtn.addEventListener("click", function () {
-            activeArt.toggleRail(railEntry);
-          });
-        } else {
-          var standaloneOpen = initOpen;
-          trigBtn.addEventListener("click", function () {
-            standaloneOpen = !standaloneOpen;
-            rail.setAttribute("data-open", standaloneOpen ? "true" : "false");
-            trigBtn.setAttribute("aria-expanded", standaloneOpen ? "true" : "false");
-            if (standaloneOpen) hydrateViewMath(rail);
-          });
-        }
+        var open = initOpen;
+        trigBtn.addEventListener("click", function () {
+          open = !open;
+          rail.setAttribute("data-open", open ? "true" : "false");
+          trigBtn.setAttribute("aria-expanded", open ? "true" : "false");
+          if (open) hydrateViewMath(rail);
+        });
         return rail;
       }
 
@@ -3183,16 +2999,8 @@
     hydrateViewMath(viewEl);
     sync();
 
-    function applyViewViewportTop(top) {
-      articleControllers.forEach(function (artCtx) { artCtx.updateSticky(top); });
-    }
-    if (currentViewportTop !== null && articleControllers.length) {
-      applyViewViewportTop(currentViewportTop);
-    }
-
     var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () {
       sync();
-      if (currentViewportTop !== null && articleControllers.length) applyViewViewportTop(currentViewportTop);
     });
 
     function onDocClick(ev) {
@@ -3221,7 +3029,6 @@
       diagrams: mermaidControllers,
       ready: readyPromise,
       sync: sync,
-      setViewportTop: applyViewViewportTop,
       rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
       destroy: function () {
         closeTermPopover();
@@ -3239,13 +3046,6 @@
 
   function refreshTheme() {
     return Promise.all(activeViews.map(function (v) { return v.rerenderMermaid(); }));
-  }
-
-  function setViewportTop(top) {
-    currentViewportTop = (typeof top === "number" && isFinite(top)) ? top : null;
-    activeViews.forEach(function (v) {
-      if (v && typeof v.setViewportTop === "function") v.setViewportTop(currentViewportTop);
-    });
   }
 
   function focusDiagram(snapshot) {
@@ -3290,14 +3090,11 @@
 
   new MutationObserver(function (muts) {
     var themeChanged = false;
-    var maxChanged = false;
     for (var i = 0; i < muts.length; i++) {
       if (muts[i].attributeName === "data-theme") themeChanged = true;
-      else if (muts[i].attributeName === "data-wb-max") maxChanged = true;
     }
     if (themeChanged) refreshTheme();
-    if (maxChanged) setViewportTop(rootEl.hasAttribute("data-wb-max") ? null : currentViewportTop);
-  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme", "data-wb-max"] });
+  }).observe(rootEl, { attributes: true, attributeFilter: ["data-theme"] });
 
   Array.prototype.forEach.call(doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]'), function (source) {
     var target = doc.createElement("div");
@@ -3310,7 +3107,6 @@
   global.WsView = {
     mount: createView,
     refreshTheme: refreshTheme,
-    setViewportTop: setViewportTop,
     focusDiagram: focusDiagram,
     evalExpr: evalExpr
   };

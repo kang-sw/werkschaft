@@ -144,15 +144,13 @@ test('article tone aliases normalize and translated chrome has an English fallba
   assert.equal(f.normalizeTone('injected class'),'default');
   assert.equal(f.normalizeTone(null,'blue'),'blue');
   for(const [key,value] of Object.entries(f.VIEW_I18N)) assert.equal(f.viewT(key),value);
-  assert.equal(f.viewT('js.wb.view.depth.count',2,4),'2/4 open');
-  assert.equal(f.viewT('js.wb.view.depth.count',0),'0/{1} open');
   assert.equal(f.viewT('unknown {0}/{1}',3,7),'unknown 3/7');
   h.ctx.wsT=key=>key;
   assert.equal(f.viewT('js.wb.view.term.close'),'Close','missing locale key falls back');
   h.ctx.wsT=()=>'';
-  assert.equal(f.viewT('js.wb.view.depth.count',1,4),'1/4 open','empty locale falls back');
-  h.ctx.wsT=(key,a,b)=>key==='js.wb.view.depth.count'?a+'/'+b+' 열림':key;
-  assert.equal(f.viewT('js.wb.view.depth.count',3,4),'3/4 열림');
+  assert.equal(f.viewT('js.wb.view.term.close'),'Close','empty locale falls back');
+  h.ctx.wsT=key=>key==='js.wb.view.term.close'?'닫기':key;
+  assert.equal(f.viewT('js.wb.view.term.close'),'닫기');
 });
 
 function cssRules(source) {
@@ -160,19 +158,15 @@ function cssRules(source) {
     .map(([,selector,body])=>({selector:selector.trim(),body}));
 }
 
-test('prose fills CJK measure and sticky article ancestors stay scroll-transparent', () => {
+test('prose fills CJK measure', () => {
   const files=['../assets/ws-view.css','../assets/page-items.css','../../wsdashboard/assets/dashboard-conversation.css'];
   const rules=files.flatMap(file=>cssRules(fs.readFileSync(path.join(__dirname,file),'utf8')));
   for(const {selector,body} of rules) {
     // Tables have their own bounded layout; prose may not use a Latin measure.
     if(/\.md(?![\w-])|\.wsv-(?:art-root|beat-prose-box|deep-rail|callout)(?![\w-])/.test(selector) &&
        !/\b(?:td|th)\b/.test(selector)) assert.doesNotMatch(body,/max-width\s*:[^;{}]*[\d.]ch\b/i,selector);
-    if(/^(?:\.wsv-view|\.wsv-art-root|\.wsv-beats-stack)\s*$/.test(selector)) {
-      if(/overflow\s*:\s*hidden\s*;/.test(body)) assert.match(body,/overflow\s*:\s*clip\s*;/,selector);
-    }
   }
   assert(rules.some(r=>r.selector==='.msg .bub.md'&&/word-break:\s*keep-all/.test(r.body)));
-  assert(rules.some(r=>r.selector==='.wsv-depth-sticky'&&/position:\s*sticky/.test(r.body)&&/top:\s*0/.test(r.body)));
 });
 
 test('inline SVG uses a narrow shape and attribute allowlist', () => {
