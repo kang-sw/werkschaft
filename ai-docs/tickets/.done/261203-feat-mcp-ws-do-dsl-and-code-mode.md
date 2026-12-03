@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 635962c9cc02428b
 sage-review-design-reviewed: 635962c9cc02428b
+completed: 2026-12-04
 ---
 
 # Goja ES6+ JS sandbox runner (`ws/do`), opt-in `mcp.code_mode`, and dynamic catalog refresh
@@ -284,6 +285,29 @@ Acceptance and verification:
 - Observability tests: assert `wsaudit` receives paired `KindToolCall`/`KindToolResult` envelopes with `parent_tool: "do"`, `line`, `step`, `finally`, and redaction; assert `wslive` and `runtime.debug_events` record inner calls with zero extra disk I/O.
 - Build & contract checks on `w5090`: verify `CGO_ENABLED=0` `go build ./cmd/ws-mcp` succeeds across all 6 release targets (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`) and record stripped binary delta; verify `TestListedToolSchemasFitByteCap` passes with `ws/do` well under `1,450 B` across `ws` and `wsflow` namespaces, and `generate-package-assets.py --check` passes.
 
+### Result (5656b34) - 2026-12-04
+
+Implemented in commits `a08c5a2` (`feat(wsdo): add bounded Goja orchestration sandbox`), `a4ef866` (`feat(mcp): execute validated ws/do scripts through shared dispatch gates`), and `5656b34` (`fix(wsdo): protect Promise rejection coercion inside vm.Try`, addressing the 1 Important finding from independent `code-review-lite`):
+
+- **Goja dependency & `internal/wsdo`:** pinned pure-Go `github.com/dop251/goja@v0.0.0-20260603125802-cfe4039cb6d7` (MIT, keeps `go 1.23.0` and existing `github.com/dlclark/regexp2 v1.12.0`). Implemented 32 KiB script cap, 1-line async IIFE wrapper + breakout guard + mapped `L<line>` offset subtraction, TS-annotation syntax-error hint, AST syntax/escape-hatch blacklist, static `ws` addressing invariant across 1/2/3+-segment tools under `ws` & `wsflow`, fresh hardened `*goja.Runtime` (`SetMaxCallStackSize(256)`, neutralized function/async/generator constructors, allocation-amplifying built-in wrappers, frozen prototypes and nested `ws` tree), `32`-call / `110s` soft / `120s+10s` hard deadlines with `PauseTimer`/`ResumeTimer`, `2s` CPU slice watchdog, non-STW `runtime/metrics` heap-growth sampler (`> 128 MiB`), `(80)=ok` `context.WithoutCancel` cleanup-grace mode (`10s` / `8` calls, `[cleanup]` trace & `"finally": true` audit meta), Promise settlement handling (`Fulfilled`/`Rejected`/`Pending`), safe `vm.Try` + panic/interrupt recovery for unreadable rejections, and `(79)=ok` response formatter (`48 KiB` return / `64 KiB` total cap).
+- **`ws/do` MCP tool, dispatch parity & observability:** declared `@tier 0` `do` in `internal/mcp/toolsot/01_core.d.ts` (`684 B` `ws` / `688 B` `wsflow`, well under `1,450 B` cap), regenerated `tools_generated.go` and golden fixtures, extracted shared side-effect-free preflight and inner dispatch gates in `internal/mcp/server_dispatch.go`, enforced `(77)` strict static+dynamic validation honoring open-root `additionalProperties`, `(78)=a` static+dynamic `ChildSafeWSTools` boundary under `readOnlyAuthority()`, `(93)` `format: "json"` vs TS return-type parity across all 29 Tier 1 format-capable tools while keeping `ws/doc` `string` when omitted, paired non-blocking `wsaudit` envelopes (`ServerOptions.AuditSink` wired in `cmd/ws-mcp/proxy.go`), memory-first `wslive.State.RecordDoSubCall`, and `debugRing` events (`do.static_refused`, `do.inner_call`, `do.completed`). Added `"do"` to `wsagent/builtin.go` (`AgentWSTools`, `ChildSafeWSTools`), companion-body/work allowlists (leaving `rigStudioAllowsTool` and `agy.DirectTools` untouched), and `agents-plugin-wsflow/runtime.json` with regenerated embedded package assets.
+- **Verification:**
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdo` -> `ok (4.647s)`
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/mcp -run 'TestDo'` -> `ok (10.649s)`
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wslive ./internal/wspackage` -> `ok (36.662s / 4.097s)`
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil` -> `ok (2.571s)`
+  - `env -u WS_MCP_NAMESPACE go vet ./...` and `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...` -> exit 0, no output
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` -> exit 0, no output
+  - `python3 -m unittest agents-plugin-wsflow/tests/test_wsflow_runtime_contract.py` -> `Ran 3 tests ... OK`
+  - All 6 `CGO_ENABLED=0` stripped (`-ldflags="-s -w"`) `cmd/ws-mcp` builds succeeded vs baseline `bbb60a219`:
+    - `darwin/arm64`: `66,108,722 -> 72,523,794` (`+6,415,072 B` / `+6.12 MiB`)
+    - `darwin/amd64`: `70,208,688 -> 76,926,528` (`+6,717,840 B` / `+6.41 MiB`)
+    - `linux/amd64`: `69,144,738 -> 75,751,586` (`+6,606,848 B` / `+6.30 MiB`)
+    - `linux/arm64`: `64,553,122 -> 70,844,578` (`+6,291,456 B` / `+6.00 MiB`)
+    - `windows/amd64`: `70,187,008 -> 76,887,552` (`+6,700,544 B` / `+6.39 MiB`)
+    - `windows/arm64`: `65,117,184 -> 71,430,144` (`+6,312,960 B` / `+6.02 MiB`)
+- **Decisions / Compatibility:** pinned `goja@cfe4039cb6d7` (latest Go 1.23-compatible revision reusing `regexp2 v1.12.0`); reconfirmed T0 transparent compatibility (additive `do` tool, zero hello/store schema changes, `ws/call` and `agy.DirectTools` untouched when default-off).
+
 ### Phase 2: Opt-in `mcp.code_mode`, 3-tier exposure (`tools/list` + Tier 1 catalog), and dynamic catalog refresh
 
 Builds on Phase 1's landed `ws/do` and Ticket 1's `ws/doc` + Tier 1 `@brief` TS catalog:
@@ -314,3 +338,27 @@ Acceptance and verification:
   - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
   - `python3 -m unittest discover agents-plugin-wsflow/tests`
   - Targeted changed-package Go tests on `w5090` (`./internal/wsdo`, `./internal/mcp`, `./internal/wsconfig`, `./internal/wsagent`, `./internal/wsdashboard`, `./internal/wsi18n`, `./internal/wspackage`), followed by a broader `-race` gate once; record commands and actual output in the Phase Results.
+
+### Result (75e575d) - 2026-12-04
+
+Implemented in commits `1a2e868` (`feat(mcp): add opt-in code mode Tier 0 discovery`) and `75e575d` (`feat(mcp): add code mode Tier 1 catalog injection and refresh`):
+
+- **Opt-in `mcp.code_mode` config & Settings/i18n parity:** registered `wsconfig.ItemMCPCodeMode = "mcp.code_mode"` (`ScopeGlobal` across bare + 7 harness buckets `claude|codex|pi|pi-rpc|agy|werk|all`, builtin default `"off"`, T0 additive) in `internal/wsconfig/scope.go`, `internal/wsconfigservice/transfer_portability.go`, `internal/mcp/server_config.go`, `internal/mcp/config_registry.go`, `internal/mcp/config_manifest.go` (reserved `"mcp."` prefix), `internal/wsdashboard/assets/dashboard-settings-catalog.json`, all 11 `internal/wsi18n/tables/*.json` locales, and `internal/mcp/config_transfer_audit_test.go`.
+- **3-tier exposure (`tools/list` + Tier 1 `@brief` catalog):** added latched start-time `Server.codeModeEnabled()` and Tier 0 `tools/list` filtering in `internal/mcp/code_mode.go` & `server.go` (`do`, `doc`, authorized `whiteboard.update`, active cutover `exec.*`/`fs.*`; explicitly excludes `web.fetch`, `conv.*`, `daemon.*`, `ext.chat.*`, and `call` while keeping `ws/call` dispatch callable, preserving `agy` `antigravity/alwaysLoad: true`, keeping Rig Studio and companion-body allowlists unchanged, and preserving post-Phase-1 default-off parity). Injected role-filtered Tier 1 `@brief` TS catalog (with plain ES6+ JS guidance header and pinned `declare namespace ws {` root across `ws` & `wsflow` per `(95)`) into lead `workflow_manual`/`RenderLeadManual`/`workflow_state` (replacing `renderCallToolIndex` when on) and spawned worker `composeInstructions` via `wsagent.Options.WorkerToolCatalog` (`cmd/ws-mcp/agent_mcp.go` + `dashboard_runner.go`, preserving `internal/mcp -> internal/wsagent` import order).
+- **Split `catalog_hash` / `surface_hash` dynamic refresh:** implemented memory-first tuple-keyed 12-char hex SHA-256 `catalog_hash` (Tier 1) and `surface_hash` (Tier 1 + live authorized Tier 2, honoring `(76)` live `conv_history_access` grant/revoke and `dashboard_control_access` `persisted && effective` live revoke) in `internal/mcp/code_mode_catalog.go`, `wscompact` `ExtractToolCatalogHash`/`DedupToolCatalog`/`framingCloseTagRE` (`tool-catalog`), `wsagent` launch-hash `c.installedCatalogHash` compaction deduplication vs full restart restore, and zero-I/O one-time `surface_hash` piggyback notices in `internal/mcp/server_dispatch.go` (silently seeded on fresh servers, suppressed on `format: "json"`, inner `ws/do` calls, and when `code_mode == "off"`).
+- **Verification:**
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdo ./internal/wsconfig ./internal/wsconfigservice ./internal/wscompact ./internal/wspackage ./internal/wslive` -> all `ok` (`5.003s / 21.505s / 3.090s / 11.110s / 4.097s / 36.662s`)
+  - `env -u WS_MCP_NAMESPACE go test -race ./internal/wsagent` -> `ok (420.248s)`
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run 'Settings|Config'` -> `ok`
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 20m ./internal/mcp -run 'TestDo|TestDoc|TestCodeMode|TestToolsGoldenParity|TestCompactSummarySchemaParity|TestGeneratedToolsMutationIsolation|TestToolsGeneratedFreshness|TestToolCatalog|TestListedToolSchemasFitByteCap|TestCompanionAllowlist|TestCall|TestWorkflowManual|TestWorkflowState|TestHostedRestore|TestRenderLeadManual|TestConv|TestDaemon|TestDashboardSettingsUICatalog|TestTransferPortabilityInventoryAudit|TestConfigManifest|TestAgy|TestPermission|TestHosted'` -> `ok (74.759s)`
+  - `env -u WS_MCP_NAMESPACE go test -race ./cmd/ws-mcp -run 'TestHosted|TestRender|TestWorker|TestLead|TestAgent' -skip '^TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone$'` -> `ok (43.025s)` (unskipped run failed only on pre-existing baseline `usercmd_prod_test.go:190`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsi18n` -> zero failures on `js.settings.key.mcp.code_mode.*` across all 11 locales (only pre-existing baseline `gear.theme.auto*` / `chip.bulk.*` / `chip.open`)
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` -> exit 0, no output
+  - `python3 -m unittest discover agents-plugin-wsflow/tests` -> 205/206 OK (only pre-existing baseline `internal/wschat/schema.go:165,174`; zero failures in any touched file)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil`, native `go vet ./...`, and Windows `CGO_ENABLED=0 go vet ./...` -> all pass / exit 0.
+- **Decisions / Compatibility:** kept `callDiscoveryTools` untouched to preserve `conv_tools_test.go:222` enable-before-restart listing semantics while computing live authorized Tier 2 `surface_hash` via a zero-I/O memory projection; reconfirmed T0 transparent compatibility (`mcp.code_mode` default `"off"`, unknown-key preservation tested in `wsconfig`, zero protocol/hello/store schema changes).
+
+
+## Resolution (2026-12-04)
+
+Completed Phases 1 and 2 on impl/track/v0.55.1/scope-skid-lint (a08c5a2, a4ef866, 1a2e868, 75e575d, 5656b34): pure-Go Goja ws/do sandbox + AST validator + shared dispatch/security parity + observability, opt-in mcp.code_mode config/Settings/11 i18n locales + Tier 0 tools/list + Tier 1 @brief catalog injection + split catalog_hash/surface_hash dynamic refresh. Verified with -race suites, 6-target CGO_ENABLED=0 stripped builds, native+Windows go vet, wstestutil timer ratchet, package-assets --check, wsflow contract tests, and independent code-review-lite (1 Important finding fixed and regression-tested). T0 transparent compatibility reconfirmed.
