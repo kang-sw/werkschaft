@@ -15,7 +15,7 @@ func newAlarmWatcher(alarms *userAlarms, agents *wsagent.Runner, boards *mcp.Whi
 		Store:        alarms.store,
 		BoardVersion: boards.AuditVersion,
 		BoardSnapshot: func(root, replyID string) ([]byte, error) {
-			payload, _, err := boards.AuditSnapshot(root, replyID, "")
+			payload, _, err := boards.AuditSnapshotNoActivity(root, replyID, "")
 			return payload, err
 		},
 		ActiveChildren: func(replyID string) []wsalarm.ChildSummary {
