@@ -710,9 +710,28 @@
       return strip;
     }
 
-    async function submitConfig(entry, action, value) {
-      var companion = isCompanionActive();
-      var selection = rowSelection();
+    function submitContext() {
+      var sel = rowSelection();
+      return {
+        companion: isCompanionActive(),
+        selection: {
+          scope: sel.scope,
+          target: sel.target,
+          context: sel.context ? Object.assign({}, sel.context) : {}
+        }
+      };
+    }
+
+    function boundSubmit() {
+      var captured = submitContext();
+      return function (key, formatted, item) {
+        return submitConfig(item.entry, "set", formatted, captured);
+      };
+    }
+
+    async function submitConfig(entry, action, value, submitCtx) {
+      var companion = submitCtx ? !!submitCtx.companion : isCompanionActive();
+      var selection = (submitCtx && submitCtx.selection) || rowSelection();
       var snapshot = getSnapshot();
       var operation = { key: entry.key, selectors: entry.selectors || {}, action: action };
       if (action === "set") operation.value = value;
@@ -797,6 +816,7 @@
       bucketPicker: bucketPicker,
       activeBucket: activeBucket,
       submitConfig: submitConfig,
+      boundSubmit: boundSubmit,
       renderKeyProvenance: renderKeyProvenance
     };
   }

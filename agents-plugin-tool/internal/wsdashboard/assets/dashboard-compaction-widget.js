@@ -451,12 +451,12 @@
     function drainRoleQueue(q) {
       while (!q.inFlight && q.items.length > 0) {
         var next = q.items.shift();
-        executeSlotCommit(q, next.slotName, next.rawK);
+        executeSlotCommit(q, next.slotName, next.rawK, next.onSaveKey);
       }
       releaseRoleQueueIfIdle(q);
     }
 
-    function executeSlotCommit(q, slotName, rawK) {
+    function executeSlotCommit(q, slotName, rawK, saveHandler) {
       var host = q.host;
       var slotState = host.slots[slotName];
       if (!slotState || !slotState.editable) {
@@ -494,7 +494,8 @@
       host.syncSlotUI(slotName);
       if (q.role === host.getActiveRole()) host.refreshPreview();
 
-      if (!host.onSaveKey) {
+      var saveFn = saveHandler || host.onSaveKey;
+      if (!saveFn) {
         var directParsed = parseThreshold(formatted);
         q.confirmed[kind] = { raw: formatted, parsed: directParsed };
         slotState.raw = formatted;
@@ -539,7 +540,7 @@
       q.inFlight = true;
       q.inFlightSlot = slotName;
       try {
-        var pending = host.onSaveKey(slotState.key, formatted, slotState.item);
+        var pending = saveFn(slotState.key, formatted, slotState.item);
         if (pending && typeof pending.then === "function") {
           pending.then(function (res) {
             if (res && res.ok === false) {
@@ -566,13 +567,14 @@
         for (var i = 0; i < q.items.length; i++) {
           if (q.items[i].slotName === slotState.slot) {
             q.items[i].rawK = rawK;
+            q.items[i].onSaveKey = onSaveKey;
             return;
           }
         }
-        q.items.push({ slotName: slotState.slot, rawK: rawK });
+        q.items.push({ slotName: slotState.slot, rawK: rawK, onSaveKey: onSaveKey });
         return;
       }
-      executeSlotCommit(q, slotState.slot, rawK);
+      executeSlotCommit(q, slotState.slot, rawK, onSaveKey);
     }
 
     function updatePreview() {
