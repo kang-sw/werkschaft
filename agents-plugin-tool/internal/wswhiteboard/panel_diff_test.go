@@ -269,7 +269,12 @@ func TestPanelDiffWSView(t *testing.T) {
 			if err := json.Unmarshal([]byte(match[1]), &data); err != nil {
 				t.Fatal(err)
 			}
-			if len(data.Changes) != 1 || len(data.Changes[0].Words) != 0 {
+			if i == 0 {
+				payload := wsViewDiffFromOutput(t, out)
+				if len(data.Changes) != 0 || len(payload.Items) != 1 || payload.Items[0].Locator != "v:card[0]" || payload.Items[0].WordDiff || strings.Contains(out, "<!--wbpdg:") {
+					t.Fatalf("decomposed view: %+v / %+v", data, payload)
+				}
+			} else if len(data.Changes) != 1 || len(data.Changes[0].Words) != 0 {
 				t.Fatalf("whole-view words: %+v", data)
 			}
 			if i == 2 {
@@ -278,7 +283,7 @@ func TestPanelDiffWSView(t *testing.T) {
 					t.Fatal(old)
 				}
 			} else {
-				if !strings.Contains(out, "<!--wbpdg:0-->") {
+				if i != 0 && !strings.Contains(out, "<!--wbpdg:0-->") {
 					t.Fatal(out)
 				}
 				capture := regexp.MustCompile(`(?s)<script type="text/ws-view"[^>]*>(.*?)</script>`).FindStringSubmatch(out)
