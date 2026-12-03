@@ -18,15 +18,20 @@ const [login, enabled] = process.argv.slice(2);
     const open = async section => {
       await page.goto(origin + '/settings?section=' + section);
       
-      try { await frame().locator('[data-settings-section][aria-current=true]').waitFor(); } catch(e) { console.log(await Promise.all(page.frames().map(async f => [f.url(), (await f.locator('body').innerText()).slice(0,2000)]))); console.log(errors); throw e; }
+      await frame().locator('[data-settings-section][aria-current=true]').waitFor();
     };
     const pick = async section => { await nav(section).click(); await nav(section).and(frame().locator('[aria-current=true]')).waitFor(); };
-    const query = async text => { await search().fill(text); await frame().locator('[data-search-results]').waitFor(); };
+    const query = async text => { if (!await search().isVisible()) await pick('workflow'); await search().fill(text); await frame().locator('[data-search-results]').waitFor(); };
     const jump = async key => {
       await query(key);
       await frame().locator('[data-search-hit-key="' + key + '"]').click();
       assert.equal(await search().inputValue(), '');
     };
+    const seed = await page.request.post(origin + '/api/config/set', {
+      headers: {Origin: origin},
+      data: {scope: 'global', key: 'compaction.lead_hard', selectors: {harness: '*'}, value: '77%|250k'}
+    });
+    assert.equal(seed.status(), 200);
     await open('workflow');
     const sections = ['workflow','execution','compaction','review','prompts','agents','tier_routing','account','voice','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
@@ -73,7 +78,6 @@ const [login, enabled] = process.argv.slice(2);
         await frame().locator('.voice-panel').waitFor();
       } else assert.equal(await hits.count(), 0);
     }
-    await search().fill('');
     await open('profiles');
     await nav('execution').and(frame().locator('[aria-current=true]')).waitFor();
     for (const slot of ['lead_advisory','lead_hard','worker_advisory','worker_hard']) {
@@ -95,6 +99,25 @@ const [login, enabled] = process.argv.slice(2);
     assert.equal(await field.locator('.cmp-num-input').inputValue(), '510');
     for (const key of ['lead_mode','worker_mode','summary_mode','native_fallback_percent']) await row('compaction.' + key).waitFor();
     await frame().locator('.compaction-buckets .bucket-seg').waitFor();
+
+    await field.locator('[data-settings-origin-pill]').click();
+    await field.locator('.layer-drawer').waitFor();
+    const reset = page.waitForResponse(r => r.url().endsWith('/api/config/reset'));
+    await field.locator('.reset-btn:not(.placeholder)').click();
+    assert.equal((await reset).status(), 200);
+    await open('compaction');
+    await frame().locator('[data-cmp-role=lead]').click();
+    await row('compaction.lead_hard').locator('[data-cmp-legacy]').waitFor();
+    assert.match(await row('compaction.lead_hard').locator('[data-cmp-legacy]').textContent(), /77%/);
+    await frame().locator('.compaction-buckets [data-settings-bucket=claude]').click();
+    const harnessField = row('compaction.worker_hard');
+    await frame().locator('[data-cmp-role=worker]').click();
+    const harnessSave = page.waitForResponse(r => r.url().endsWith('/api/config/set'));
+    await harnessField.locator('.cmp-num-input').fill('520');
+    await harnessField.locator('.cmp-num-input').press('Enter');
+    const harnessResponse = await harnessSave;
+    assert.equal(harnessResponse.status(), 200);
+    assert.equal(harnessResponse.request().postDataJSON().selectors.harness, 'claude');
     await page.setViewportSize({width: 960, height: 800});
     await search().waitFor();
     for (const sec of ['workflow','execution','compaction','review']) {

@@ -21,11 +21,7 @@ func TestSettingsIAReorgBrowser(t *testing.T) {
 	}
 
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Account in cached Chromium")
-	}
-	shots := os.Getenv("WS_ACCOUNT_SHOTS")
-	if shots != "" && !filepath.IsAbs(shots) {
-		t.Fatal("WS_ACCOUNT_SHOTS must be absolute")
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run settings IA in cached Chromium")
 	}
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
@@ -60,7 +56,7 @@ func TestSettingsIAReorgBrowser(t *testing.T) {
 			out, err := exec.CommandContext(ctx, "node", "testdata/settings-ia-reorg.browser.cjs", login, fmt.Sprint(enabled)).CombinedOutput()
 			t.Log(string(out))
 			if err != nil {
-				t.Fatalf("Chromium Account settings: %v", err)
+				t.Fatalf("Chromium settings IA: %v", err)
 			}
 		})
 	}
