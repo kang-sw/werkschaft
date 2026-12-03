@@ -3,8 +3,10 @@ package holderhub
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,4 +155,96 @@ func TestAmbiguousSpawnDoesNotAllocateReplacement(t *testing.T) {
 	if e == nil || !strings.HasSuffix(e.raw, ":1") {
 		t.Fatal("ambiguous spawn changed identity")
 	}
+}
+
+type delayedCloseConn struct {
+	net.Conn
+	closeEntered chan struct{}
+	releaseClose chan struct{}
+	enterOnce    sync.Once
+	releaseOnce  sync.Once
+	closing      atomic.Bool
+}
+
+func (c *delayedCloseConn) release() {
+	c.releaseOnce.Do(func() { close(c.releaseClose) })
+}
+
+func (c *delayedCloseConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if c.closing.Load() {
+		// Simulate the remote socket finishing teardown right as a follow-up
+		// request (such as finalInventory's List) arrives on the dying conn.
+		c.release()
+		_ = c.Conn.Close()
+		return 0, errors.New("connection closed during retirement")
+	}
+	return n, err
+}
+
+func (c *delayedCloseConn) Close() error {
+	c.closing.Store(true)
+	c.enterOnce.Do(func() { close(c.closeEntered) })
+	<-c.releaseClose
+	return c.Conn.Close()
+}
+
+func TestStopAllFencedRetiresShutdownGenerationImmediately(t *testing.T) {
+	var connMu sync.Mutex
+	var wrapped []*delayedCloseConn
+	releaseAll := func() {
+		connMu.Lock()
+		defer connMu.Unlock()
+		for _, c := range wrapped {
+			c.release()
+		}
+	}
+	h, _, client, g, processes, _ := fixture(t, nil, func(o *core.Options) {
+		o.Hooks.WrapConn = func(raw net.Conn) net.Conn {
+			dc := &delayedCloseConn{Conn: raw, closeEntered: make(chan struct{}), releaseClose: make(chan struct{})}
+			connMu.Lock()
+			wrapped = append(wrapped, dc)
+			connMu.Unlock()
+			return dc
+		}
+	})
+	t.Cleanup(releaseAll)
+	// Keep one live child and one reserved child so StopAllFenced exercises
+	// both child stop and reserved-entry retirement on generation shutdown.
+	liveID := reserve(t, h, g, "exec")
+	spawn(t, h, liveID)
+	<-processes
+	reservedID := reserve(t, h, g, "exec")
+	h.mu.Lock()
+	reservedEntry := h.entries[reservedID]
+	h.mu.Unlock()
+
+	first, release := h.StopAllFenced()
+	release()
+	if len(first.Remaining) != 0 {
+		t.Fatalf("first StopAllFenced survivors: %+v", first)
+	}
+	// Do not release remote Close yet: even while the holder process has not
+	// finished closing the TCP socket after its Shutdown reply, the hub must
+	// have retired the generation, closed its client, and retired reserved
+	// entries so a follow-up Scan/List/StopAllFenced cannot hit EOF.
+	h.mu.Lock()
+	retained := h.generations[g.record.ID] != nil
+	h.mu.Unlock()
+	if retained {
+		t.Fatal("StopAllFenced left retired generation in hub")
+	}
+	if client.Err() == nil {
+		t.Fatal("StopAllFenced left retired generation client open")
+	}
+	wstestutil.WaitSignal(t, "reserved entry worker retired", reservedEntry.workerDone)
+	if list := h.List(); list.Incomplete || len(list.Holders) != 0 {
+		t.Fatalf("post-shutdown listing retained ghost: %+v", list)
+	}
+	second, release := h.StopAllFenced()
+	release()
+	if len(second.Remaining) != 0 {
+		t.Fatalf("follow-up StopAllFenced survivors: %+v", second)
+	}
+	releaseAll()
 }
