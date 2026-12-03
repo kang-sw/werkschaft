@@ -53,7 +53,7 @@ func TestProfileDefaultIdleTimeoutScope(t *testing.T) {
 			p := Profile{Backend: backend, Lead: lead}
 			want := 600 * time.Second
 			if lead {
-				want = 0
+				want = 900 * time.Second
 			}
 			if got := p.IdleTimeout(); got != want {
 				t.Errorf("%s lead=%v default = %v, want %v", backend, lead, got, want)

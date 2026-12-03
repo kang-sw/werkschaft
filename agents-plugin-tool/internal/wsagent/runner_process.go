@@ -417,7 +417,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if !attach {
 		c.steerSeq, c.steerAnswers = 0, 0
 	}
-	c.idleAfter = def.IdleTimeout()
+	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if hp, ok := proc.(holderProcess); ok {
 		id, pid, held := hp.HolderInfo()
 		if held {

@@ -386,7 +386,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		// See startWorker: the daemon's filtered environment is the hosted loop's.
 		spec.MCPSession.Started(durableEnv(environ()), 0)
 	}
-	c.idleAfter = def.IdleTimeout()
+	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if attach {
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil
