@@ -477,6 +477,9 @@
     "261203-bug-wsxmlcmd-multiline-raw-indent": {
       "registered_at": "2026-12-03T05:01:43Z"
     },
+    "261203-epic-local-file-indexer-werk-sandbox": {
+      "registered_at": "2026-12-03T05:41:54Z"
+    },
     "261203-feat-compaction-restore-mail-1kib-cap": {
       "registered_at": "2026-12-03T05:31:53Z"
     },
