@@ -504,6 +504,24 @@ test('flowchart Option A 3-tier CSS removes clipping/cues and retires flowchart 
   assert.match(viewSource, /if \(needsHeightRelayout\) \{\s*if \(heightSettleRetries < 3\) \{\s*heightSettleRetries\+\+;\s*renderPending = true;\s*\}\s*\} else \{\s*heightSettleRetries = 0;\s*\}/);
 });
 
+test('Mermaid height initializes a usable pixel floor and preserves positive numeric overrides', () => {
+  const start = viewSource.indexOf('      var canvasH =');
+  const end = viewSource.indexOf('      var reducedMotion', start);
+  const parse = new Function('spec', 'hasBeats', viewSource.slice(start, end) + ';return {canvasH, autoHeight};');
+  for (const beats of [false, true]) {
+    for (const height of [undefined, '', 'auto', ' AuTo ', 'nope', '0', '-40', '0px']) {
+      assert.deepEqual(parse({attrs:{height}}, beats), {canvasH:beats ? 440 : 360, autoHeight:true}, String(height));
+    }
+    for (const height of ['480', '480px', ' 480px ', '1', '900']) {
+      assert.deepEqual(parse({attrs:{height}}, beats), {canvasH:parseInt(height, 10), autoHeight:false}, height);
+    }
+  }
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  for (const rule of cssRules(css).filter(r => r.selector.includes('.wsv-has-beats') && /height:/.test(r.body))) {
+    assert.doesNotMatch(rule.body, /\dvh/, 'beat sizing stays independent of iframe viewport: ' + rule.selector);
+  }
+});
+
 test('ws-view locator mapping, server-only data-wsv-diff consumption, and reverse-order queueing', () => {
   function makeDomNode(tag, attrs = {}, text = null) {
     if (text !== null) {

@@ -50,6 +50,7 @@ const base = process.argv[2];
       assert.equal(await page.evaluate(() => document.body.style.overflow), '');
       assert.equal(await sourceLocator.evaluate(el => el.inert), false);
     }
+    assert.equal(await source.locator('.wsv-canvas-shell').first().evaluate(el => parseInt(el.style.getPropertyValue('--wsv-canvas-h'), 10)), 360, 'inline auto-height floor before fullscreen');
     // Exercise browser defaults in inline fit and overflowing 100% modes.
     const inline = source.locator('.wsv-canvas-shell').first();
     await inline.evaluate(el => { el.style.width = '180px'; });

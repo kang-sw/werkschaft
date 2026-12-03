@@ -110,6 +110,39 @@ flowchart TD
   </v:node>
 </v:mermaid>
 </v:article></ws:view>`
+	// Auto-height cases use the real Mermaid renderer and doc-frame sizing.
+	for name, config := range map[string]struct {
+		attrs string
+		ranks int
+		beats bool
+	}{
+		"auto-small":       {"", 2, false},
+		"auto-token":       {` height=" AuTo "`, 2, false},
+		"auto-medium":      {"", 4, false},
+		"auto-tall":        {"", 15, false},
+		"auto-explicit":    {` height="480"`, 4, false},
+		"auto-explicit-px": {` height="480px"`, 4, false},
+		"auto-beats":       {"", 4, true},
+	} {
+		var source strings.Builder
+		fmt.Fprintf(&source, "<ws:view><v:article title=\"Height acceptance\"><v:mermaid%s>\n", config.attrs)
+		direction := "TD"
+		if strings.HasPrefix(name, "auto-explicit") {
+			direction = "LR"
+		}
+		fmt.Fprintf(&source, "flowchart %s\n", direction)
+		for i := 0; i < config.ranks-1; i++ {
+			fmt.Fprintf(&source, " N%d --> N%d\n", i, i+1)
+		}
+		for i := 0; i < config.ranks; i++ {
+			fmt.Fprintf(&source, `<v:node for="N%d" title="Step %d"/>`, i, i+1)
+		}
+		if config.beats {
+			source.WriteString(`<v:beat title="First" focus="N0">First narrative.</v:beat><v:beat title="Last" focus="N3">Last narrative.</v:beat>`)
+		}
+		source.WriteString("</v:mermaid></v:article></ws:view>")
+		cases[name] = source.String()
+	}
 	orbital, err := os.ReadFile("testdata/ws-view-orbital-article.md")
 	if err != nil {
 		t.Fatal(err)
