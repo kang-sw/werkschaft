@@ -59,6 +59,11 @@ func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind strin
 		if id == "" {
 			id = d.Name
 		}
+		// Leave proven-dead records unseen so the complete-census retirement
+		// below also removes a previously failed generation and its entries.
+		if !d.Authenticated && d.Dead {
+			continue
+		}
 		seen[id] = true
 		if !d.Authenticated {
 			h.mu.Lock()
@@ -251,6 +256,7 @@ func (e *entry) enqueueLocked(d delivery) bool {
 		return false
 	}
 }
+
 // dispatchEvent runs synchronously on c's reader goroutine via SetEventHandler.
 // It must stay strictly non-blocking and must never call sinks, acquire
 // transportMu, or perform RPCs.

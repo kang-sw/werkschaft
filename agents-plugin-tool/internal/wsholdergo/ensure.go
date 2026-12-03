@@ -383,6 +383,11 @@ func (m *Manager) Ensure(ctx context.Context) (*Client, error) {
 }
 func (m *Manager) Discover(ctx context.Context) ([]Discovered, error) {
 	entries, err := Discover(ctx, DiscoveryOptions{Kind: m.opts.Kind, CacheDir: m.opts.CacheDir, Observe: m.opts.Observe})
+	for _, entry := range entries {
+		if entry.Dead {
+			m.reclaimDead(ctx, entry.Record)
+		}
+	}
 	if err == nil {
 		m.mu.Lock()
 		m.index = append([]Discovered(nil), entries...)
@@ -421,4 +426,32 @@ func (m *Manager) Close() error {
 		return c.Close()
 	}
 	return nil
+}
+
+// reclaimDead is best effort and never waits for startup or ownership. Both
+// locks exclude publication/retirement; guardedUnlink preserves a replacement
+// incarnation, including malformed or future records published since discovery.
+func (m *Manager) reclaimDead(ctx context.Context, r Record) {
+	dir, err := discoveryDirForKind(m.opts.CacheDir, holderKind(m.opts.Kind))
+	if err != nil {
+		return
+	}
+	// Match the canonical lock paths used by Ensure and the service.
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return
+	}
+	start, err := acquireLock(ctx, filepath.Join(dir, r.Generation()+".start.lock"), false, m.opts.Observe)
+	if err != nil {
+		return
+	}
+	defer start.Close()
+	owner, err := acquireLock(ctx, filepath.Join(dir, r.Generation()+".owner.lock"), false, m.opts.Observe)
+	if err != nil {
+		return
+	}
+	defer owner.Close()
+	if dead, err := processDeadOrReused(r, m.opts.Observe); err == nil && dead {
+		_ = guardedUnlink(dir, r, m.opts.Observe)
+	}
 }

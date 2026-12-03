@@ -231,7 +231,7 @@ func TestAcceptanceScopedFileOperations(t *testing.T) {
 		t.Fatalf("supported entries=%d", supported)
 	}
 	recovery := operationDelta(recoveryBefore, launcherCounts.snapshot())
-	wantOperations(t, recovery, map[string]int{"state/read_dir": 1, "state/read_record": len(fixtures)})
+	wantOperations(t, recovery, map[string]int{"state/read_dir": 1, "state/read_record": len(fixtures), "identity/query_process": 1})
 	for name, want := range fixtures {
 		got, err := os.ReadFile(filepath.Join(root, "holders-go", name))
 		if err != nil || string(got) != string(want) {
