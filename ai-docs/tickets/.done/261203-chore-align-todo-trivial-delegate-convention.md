@@ -2,6 +2,7 @@
 title: "todo/ 경량 티켓 delegate 단축 실행 규약과 ready/ 원칙 문구 정합"
 sage-review: skipped
 sage-review-design: skipped
+completed: 2026-12-03
 ---
 
 # Align `todo/` Trivial-Ticket Delegate Shortcut with `ready/` Convention Wording
@@ -39,3 +40,8 @@ This leaves leads unsure whether delegating a trivial 1–2 file `todo/` ticket 
 3. **Sync mirrors and verify:**
    - Regenerate `agents-plugin-wsflow/rsrc/manifest.json` (`WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest`) and embedded assets (`python3 agents-plugin-tool/scripts/generate-package-assets.py`).
    - Run `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, `python3 -m unittest discover agents-plugin-wsflow/tests`, and targeted Go tests (`./internal/wsdoc`, `./internal/wsrsrc`, `./internal/wspackage`, `./internal/mcp`) on `w5090`.
+
+
+## Resolution (2026-12-03)
+
+Completed via Track B lightweight delegate fast-track: aligned `ticket-conventions.md`, `lead-delegate.md`, `lead-run.md`, and `rsrc/manifest.json` in commit `dadad11acf89` (merged to `develop` in `9dabe0fca9e9`). Verified with targeted remote Go tests, local asset generation check, focused Python contract tests, and clean `code-review-lite` (`e26320eb-01-findings.md`).
