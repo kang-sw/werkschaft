@@ -19,11 +19,12 @@ import (
 )
 
 type extChatReadRuntime struct {
-	mu        sync.Mutex
-	snapshots map[string]wsext.PluginSnapshot
-	hits      map[string][]wschat.RemoteHit
-	calls     []string
-	handle    func(string, string, any) error
+	mu            sync.Mutex
+	snapshots     map[string]wsext.PluginSnapshot
+	hits          map[string][]wschat.RemoteHit
+	calls         []string
+	handle        func(string, string, any) error
+	historyHandle func(string, wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error)
 }
 
 func (r *extChatReadRuntime) Snapshot(plugin string) (wsext.PluginSnapshot, bool) {
@@ -52,7 +53,13 @@ func (r *extChatReadRuntime) Call(ctx context.Context, plugin, method string, in
 	return nil
 }
 func (r *extChatReadRuntime) HistoryFetch(ctx context.Context, plugin string, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
-	return wsext.HistoryFetchResult{}, r.Call(ctx, plugin, wsext.MethodHistoryFetch, p, nil)
+	if err := r.Call(ctx, plugin, wsext.MethodHistoryFetch, p, nil); err != nil {
+		return wsext.HistoryFetchResult{}, err
+	}
+	if r.historyHandle != nil {
+		return r.historyHandle(plugin, p)
+	}
+	return wsext.HistoryFetchResult{}, nil
 }
 func (r *extChatReadRuntime) SyncNow(context.Context, string, string, ...string) error {
 	return errors.New("unexpected sync")
@@ -507,7 +514,9 @@ func TestExtChatReadsHostileXMLAndRemoteExtraction(t *testing.T) {
 func TestExtChatReadsPaginationAndBackfillParameters(t *testing.T) {
 	f := newExtChatReadFixture(t)
 	f.add(t, "chat-a", "w1", "c1", "PUBLIC", true)
-	f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c1','older',1,'A','older-public',1)`)
+	f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c1','cached-older',40,'040','cached-older-text',1)`)
+
+	// Step 1: read a limited cached page without backfill.
 	args := extChatReadArgs(extChatGetTool, "chat-a", "w1", "c1")
 	args["limit"] = 1
 	text, isErr := f.call(t, extChatGetTool, args)
@@ -519,29 +528,129 @@ func TestExtChatReadsPaginationAndBackfillParameters(t *testing.T) {
 	if cursor == "" || root.child("ext-chat-message").attr("id") != "PUBLIC-id" {
 		t.Fatal(text)
 	}
-	args["cursor"] = cursor
-	args["backfill"] = true
-	f.runtime.handle = func(plugin, method string, in any) error {
-		p, ok := in.(wsext.HistoryFetchParams)
-		if !ok || plugin != "chat-a" || method != wsext.MethodHistoryFetch || p.WorkspaceID != "w1" || p.ConversationExtID != "c1" || p.Direction != "older" || p.Cursor != cursor || p.Limit != 1 {
-			return errors.New("unexpected history request")
-		}
-		return nil
+	if !strings.HasPrefix(cursor, "[") {
+		t.Fatalf("expected plain cache tuple cursor, got %q", cursor)
 	}
-	text, isErr = f.call(t, extChatGetTool, args)
+
+	// Chained backfill: two adapter history pages with distinct opaque cursors
+	// (including XML-special characters), inserting genuinely older rows into cache.
+	page2Cursor := `adap-p2&<>"'end`
+	var seenAdapterCursors []string
+	f.runtime.historyHandle = func(plugin string, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
+		if plugin != "chat-a" || p.WorkspaceID != "w1" || p.ConversationExtID != "c1" || p.Direction != "older" || p.Limit != 1 {
+			return wsext.HistoryFetchResult{}, fmt.Errorf("unexpected history request: %+v", p)
+		}
+		seenAdapterCursors = append(seenAdapterCursors, p.Cursor)
+		switch p.Cursor {
+		case "":
+			f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c1','remote-p1',30,'030','remote-page-1',1)`)
+			c := page2Cursor
+			return wsext.HistoryFetchResult{NextCursor: &c, Fetched: 1}, nil
+		case page2Cursor:
+			f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c1','remote-p2a',20,'020','remote-page-2a',1),('chat-a','w1','c1','remote-p2b',10,'010','remote-page-2b',1)`)
+			return wsext.HistoryFetchResult{NextCursor: nil, Fetched: 2}, nil
+		default:
+			return wsext.HistoryFetchResult{}, fmt.Errorf("unexpected adapter cursor %q", p.Cursor)
+		}
+	}
+
+	// Follow next_cursor with backfill=true until pagination completes.
+	var collected []string
+	args["backfill"] = true
+	for cursor != "" {
+		args["cursor"] = cursor
+		text, isErr = f.call(t, extChatGetTool, args)
+		if isErr {
+			t.Fatalf("backfill page failed at cursor=%q: %s", cursor, text)
+		}
+		root = parseExtChatXML(t, text)
+		if len(root.Children) != 1 {
+			t.Fatalf("expected 1 message per page, got %d (%s)", len(root.Children), text)
+		}
+		collected = append(collected, root.child("ext-chat-message").attr("id"))
+		cursor = root.attr("next_cursor")
+		if len(collected) > 10 {
+			t.Fatalf("pagination did not terminate: %v", collected)
+		}
+	}
+	wantIDs := []string{"cached-older", "remote-p1", "remote-p2a", "remote-p2b"}
+	if !slices.Equal(collected, wantIDs) {
+		t.Fatalf("collected=%v want=%v", collected, wantIDs)
+	}
+	// Adapter received empty cursor first (never the SQLite tuple), then page2Cursor,
+	// and was NOT called again after returning NextCursor=nil while draining remaining cache.
+	wantCursors := []string{"", page2Cursor}
+	if !slices.Equal(seenAdapterCursors, wantCursors) {
+		t.Fatalf("adapter cursors=%q want=%q", seenAdapterCursors, wantCursors)
+	}
+
+	// Also verify the case where cache drains on a larger page while adapter still has more pages.
+	f.add(t, "chat-a", "w1", "c2", "TOP-C2", true)
+	seenC2 := []string{}
+	f.runtime.historyHandle = func(plugin string, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
+		seenC2 = append(seenC2, p.Cursor)
+		switch p.Cursor {
+		case "":
+			f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c2','c2-old-1',20,'020','older-1',1)`)
+			next := "c2-page-2"
+			return wsext.HistoryFetchResult{NextCursor: &next, Fetched: 1}, nil
+		case "c2-page-2":
+			f.exec(t, `INSERT INTO chat_messages(plugin_id,workspace_ext_id,conversation_ext_id,ext_msg_id,ts_ms,sort_key,text_md,updated_at_ms) VALUES('chat-a','w1','c2','c2-old-2',10,'010','older-2',1)`)
+			return wsext.HistoryFetchResult{NextCursor: nil, Fetched: 1}, nil
+		default:
+			return wsext.HistoryFetchResult{}, fmt.Errorf("unexpected c2 cursor %q", p.Cursor)
+		}
+	}
+	c2Args := extChatReadArgs(extChatGetTool, "chat-a", "w1", "c2")
+	c2Args["limit"] = 5
+	c2Args["backfill"] = true
+	text, isErr = f.call(t, extChatGetTool, c2Args)
 	if isErr {
 		t.Fatal(text)
 	}
 	root = parseExtChatXML(t, text)
-	if root.attr("next_cursor") != "" || root.child("ext-chat-message").attr("id") != "older" {
+	if len(root.Children) != 2 || root.Children[0].attr("id") != "c2-old-1" || root.Children[1].attr("id") != "TOP-C2-id" {
+		t.Fatalf("unexpected c2 page 1: %s", text)
+	}
+	c2Next := root.attr("next_cursor")
+	if c2Next == "" {
+		t.Fatalf("expected continuation cursor for c2 page 2: %s", text)
+	}
+	c2Args["cursor"] = c2Next
+	text, isErr = f.call(t, extChatGetTool, c2Args)
+	if isErr {
 		t.Fatal(text)
 	}
-	// Malformed cached cursor is a clean failure with no external rows.
-	args["cursor"] = "invalid"
-	delete(args, "backfill")
-	text, isErr = f.call(t, extChatGetTool, args)
-	if !isErr || strings.Contains(text, "PUBLIC") || strings.Contains(text, "older-public") {
-		t.Fatal(text)
+	root = parseExtChatXML(t, text)
+	if len(root.Children) != 1 || root.Children[0].attr("id") != "c2-old-2" || root.attr("next_cursor") != "" {
+		t.Fatalf("unexpected c2 page 2: %s", text)
+	}
+	if !slices.Equal(seenC2, []string{"", "c2-page-2"}) {
+		t.Fatalf("c2 adapter cursors=%q", seenC2)
+	}
+
+	// Malformed cached/compound cursors fail cleanly before any adapter RPC with no external rows.
+	callsBefore := len(f.runtime.callList())
+	for _, bad := range []string{"invalid", `{}`, `{"unknown":1}`, `{"history":"p2","history_done":true}`, `{"cache":"bad"}`, `[1,2]`} {
+		badArgs := extChatReadArgs(extChatGetTool, "chat-a", "w1", "c1")
+		badArgs["cursor"] = bad
+		badArgs["backfill"] = true
+		text, isErr = f.call(t, extChatGetTool, badArgs)
+		if !isErr || strings.Contains(text, "PUBLIC") || strings.Contains(text, "cached-older") || strings.Contains(text, "remote-page") {
+			t.Fatalf("bad cursor %q leaked or succeeded: %s", bad, text)
+		}
+	}
+	if len(f.runtime.callList()) != callsBefore {
+		t.Fatalf("malformed cursor triggered adapter RPCs: %v", f.runtime.callList()[callsBefore:])
+	}
+
+	// Unopted conversation with malformed cursor still fails with inaccessible, never invalid cursor.
+	f.add(t, "chat-a", "w1", "c-private", "SECRET", false)
+	privArgs := extChatReadArgs(extChatGetTool, "chat-a", "w1", "c-private")
+	privArgs["cursor"] = "invalid"
+	text, isErr = f.call(t, extChatGetTool, privArgs)
+	if !isErr || !strings.Contains(text, "conversation is inaccessible") {
+		t.Fatalf("private conversation disclosed cursor validation: %s", text)
 	}
 }
 

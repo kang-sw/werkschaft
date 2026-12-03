@@ -503,6 +503,36 @@ func TestExtChatMockAdapterE2EFullOrg(t *testing.T) {
 	}
 	f.expectRPC(t, "search/remote")
 
+	// Real-wire chained backfill against mockadapter: read limited cached page,
+	// then request backfill using the cache cursor and follow the adapter cursor.
+	f.upsert(t, wsext.CacheUpsertRecord{Type: "chat.message", Key: map[string]any{"workspace_id": mockadapter.WorkspaceID, "conv_id": mockadapter.ConversationID, "ext_msg_id": "mock-newer-1"}, Data: map[string]any{"ts_ms": int64(1800000100000), "text_md": "Newer cached message", "sender_ext_id": mockadapter.UserID}})
+	page1Args := extChatMockArgs(mockadapter.ConversationID)
+	page1Args["limit"] = 1
+	page1 := f.read(t, extChatGetTool, page1Args)
+	if page1.child("ext-chat-message").attr("id") != "mock-newer-1" || page1.attr("next_cursor") == "" {
+		t.Fatalf("cached page 1: %+v", page1)
+	}
+	backfillArgs := extChatMockArgs(mockadapter.ConversationID)
+	backfillArgs["limit"] = 1
+	backfillArgs["cursor"] = page1.attr("next_cursor")
+	backfillArgs["backfill"] = true
+	var backfilledIDs []string
+	for cur := page1.attr("next_cursor"); cur != ""; {
+		backfillArgs["cursor"] = cur
+		pg := f.read(t, extChatGetTool, backfillArgs)
+		for _, ch := range pg.Children {
+			backfilledIDs = append(backfilledIDs, ch.attr("id"))
+		}
+		cur = pg.attr("next_cursor")
+		if len(backfilledIDs) > 10 {
+			t.Fatalf("mockadapter backfill did not terminate: %v", backfilledIDs)
+		}
+	}
+	if !slices.Equal(backfilledIDs, []string{mockadapter.MessageID, "mock-history-1"}) {
+		t.Fatalf("mockadapter backfill IDs=%v", backfilledIDs)
+	}
+	f.expectRPC(t, "history/fetch", "cache/upsert", "history/fetch")
+
 	messageDraft := f.propose(t, "message", mockadapter.ConversationID, "")
 	approvalDenied := extChatMockArgs(mockadapter.ConversationID)
 	approvalDenied["text_md"], approvalDenied["mode"] = "Approval disabled", "approval"

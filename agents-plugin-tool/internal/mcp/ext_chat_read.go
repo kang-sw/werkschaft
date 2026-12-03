@@ -3,12 +3,86 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsext"
 )
+
+// extChatMessageCursor separates local SQLite tuple pagination from opaque
+// adapter history/fetch continuation state across get_messages calls.
+type extChatMessageCursor struct {
+	Cache       string `json:"cache,omitempty"`
+	History     string `json:"history,omitempty"`
+	HistoryDone bool   `json:"history_done,omitempty"`
+}
+
+func validExtChatCacheCursor(raw string) bool {
+	var values []any
+	if err := json.Unmarshal([]byte(raw), &values); err != nil || len(values) != 2 {
+		return false
+	}
+	_, ok0 := values[0].(string)
+	_, ok1 := values[1].(string)
+	return ok0 && ok1
+}
+
+func parseExtChatMessageCursor(raw string) (extChatMessageCursor, error) {
+	if raw == "" {
+		return extChatMessageCursor{}, nil
+	}
+	if strings.HasPrefix(raw, "[") {
+		if !validExtChatCacheCursor(raw) {
+			return extChatMessageCursor{}, errors.New("invalid cursor")
+		}
+		return extChatMessageCursor{Cache: raw}, nil
+	}
+	if !strings.HasPrefix(raw, "{") {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	var cur extChatMessageCursor
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cur); err != nil {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	if cur.History != "" && cur.HistoryDone {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	if cur.Cache == "" && cur.History == "" && !cur.HistoryDone {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	if cur.Cache != "" && !validExtChatCacheCursor(cur.Cache) {
+		return extChatMessageCursor{}, errors.New("invalid cursor")
+	}
+	return cur, nil
+}
+
+func formatExtChatMessageCursor(cache, history string, historyDone bool) string {
+	if cache == "" && history == "" {
+		return ""
+	}
+	if history == "" && !historyDone {
+		return cache
+	}
+	raw, err := json.Marshal(extChatMessageCursor{
+		Cache:       cache,
+		History:     history,
+		HistoryDone: historyDone,
+	})
+	if err != nil {
+		return cache
+	}
+	return string(raw)
+}
 
 func extChatReadLimit(args map[string]any) int {
 	n := 50
@@ -83,14 +157,21 @@ func (s *Server) handleExtChatRead(ctx context.Context, id json.RawMessage, name
 		}
 		result.Plugins = s.extChat.ExtChatPlugins(live)
 	case extChatGetTool:
-		cursor, _ := args["cursor"].(string)
+		rawCursor, _ := args["cursor"].(string)
 		thread, _ := args["thread_root_id"].(string)
 		limit := extChatReadLimit(args)
-		if backfill, _ := args["backfill"].(bool); backfill {
+		parsedCursor, err := parseExtChatMessageCursor(rawCursor)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		nextHistory := parsedCursor.History
+		historyDone := parsedCursor.HistoryDone
+		backfill, _ := args["backfill"].(bool)
+		if backfill && !historyDone {
 			if !extChatAdapterReady(svc, plugin) {
 				return toolErrorTextResponse(id, name+": chat adapter unavailable for backfill (sync_backfill)")
 			}
-			_, err := svc.HistoryFetch(ctx, plugin, wsext.HistoryFetchParams{WorkspaceID: workspace, ConversationExtID: conversation, Cursor: cursor, Limit: limit, Direction: "older"})
+			fetchRes, err := svc.HistoryFetch(ctx, plugin, wsext.HistoryFetchParams{WorkspaceID: workspace, ConversationExtID: conversation, Cursor: parsedCursor.History, Limit: limit, Direction: "older"})
 			// Authorization takes precedence over adapter errors after asynchronous work.
 			if _, refusal := s.extChatReadAccess(name, plugin); refusal != "" {
 				return toolErrorTextResponse(id, refusal)
@@ -98,8 +179,15 @@ func (s *Server) handleExtChatRead(ctx context.Context, id json.RawMessage, name
 			if err != nil {
 				return toolErrorTextResponse(id, name+": backfill unavailable or unsupported (sync_backfill)")
 			}
+			if fetchRes.NextCursor != nil && *fetchRes.NextCursor != "" {
+				nextHistory = *fetchRes.NextCursor
+				historyDone = false
+			} else {
+				nextHistory = ""
+				historyDone = true
+			}
 		}
-		page, err := svc.AuthorizedMessages(ctx, wschat.AuthorizedMessageQuery{AllowedPlugins: allowed, PluginID: plugin, WorkspaceID: workspace, ConversationExtID: conversation, ThreadRootID: thread, Cursor: cursor, Limit: limit})
+		page, err := svc.AuthorizedMessages(ctx, wschat.AuthorizedMessageQuery{AllowedPlugins: allowed, PluginID: plugin, WorkspaceID: workspace, ConversationExtID: conversation, ThreadRootID: thread, Cursor: parsedCursor.Cache, Limit: limit})
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -109,7 +197,22 @@ func (s *Server) handleExtChatRead(ctx context.Context, id json.RawMessage, name
 		for _, msg := range page.Messages {
 			result.Messages = append(result.Messages, wschat.AuthorizedSearchHit{AuthorizedMessage: msg})
 		}
-		result.NextCursor = page.NextCursor
+		nextCache := page.NextCursor
+		if backfill {
+			if nextCache == "" && nextHistory != "" {
+				if len(page.Messages) > 0 {
+					oldest := page.Messages[0]
+					if raw, err := json.Marshal([]string{oldest.SortKey, oldest.ExtMsgID}); err == nil {
+						nextCache = string(raw)
+					}
+				} else {
+					nextCache = parsedCursor.Cache
+				}
+			}
+			result.NextCursor = formatExtChatMessageCursor(nextCache, nextHistory, historyDone)
+		} else if nextCache != "" {
+			result.NextCursor = formatExtChatMessageCursor(nextCache, nextHistory, historyDone)
+		}
 	case extChatSearchTool:
 		query, _ := args["query"].(string)
 		if remote, _ := args["remote"].(bool); remote {
