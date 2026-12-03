@@ -988,9 +988,10 @@ describe("mountUserAlerts accessibility & banner interactions", () => {
 
     mounted.receiveAlert(sampleAlert({ alert_id: "a-norm", reply_id: "s-1", title: "Done", message: "Tests green", urgency: "normal" }));
     mounted.receiveAlert(sampleAlert({ alert_id: "a-urg", reply_id: "s-2", title: "Action needed", message: "Review board", urgency: "alarm", topic: "Auth Flow" }));
+    mounted.receiveAlert(sampleAlert({ alert_id: "a-last", reply_id: "s-3", title: "Finished", message: "All clear", urgency: "normal" }));
 
     assert.equal(stack.hidden, false);
-    assert.equal(stack.children.length, 2);
+    assert.equal(stack.children.length, 3);
 
     const normalEl = stack.children[0]!;
     const alarmEl = stack.children[1]!;
@@ -1013,16 +1014,28 @@ describe("mountUserAlerts accessibility & banner interactions", () => {
     goBtn.click();
     assert.deepEqual(navigated, [{ sessionId: "s-2", topic: "Auth Flow" }]);
     assert.deepEqual(posts, ["/api/alerts/a-urg/dismiss"]);
+    assert.equal(stack.children.length, 2);
+
+    // Clicking a focused dismiss button moves focus to a surviving alert.
+    const normalDismiss = normalEl.querySelector('[data-alert-action="dismiss"]');
+    assert.ok(normalDismiss);
+    normalDismiss.focus();
+    normalDismiss.click();
     assert.equal(stack.children.length, 1);
+    assert.equal(fakeDoc.activeElement, stack.children[0]!.querySelector("button"));
 
     // Press Escape while focus is inside the remaining alert -> dismisses and hides stack
-    const dismissBtn = normalEl.querySelector('[data-alert-action="dismiss"]');
+    const dismissBtn = stack.children[0]!.querySelector('[data-alert-action="dismiss"]');
     assert.ok(dismissBtn);
     dismissBtn.focus();
     dismissBtn.dispatchEvent({ type: "keydown", key: "Escape" });
     assert.equal(stack.children.length, 0);
     assert.equal(stack.hidden, true);
-    assert.deepEqual(posts, ["/api/alerts/a-urg/dismiss", "/api/alerts/a-norm/dismiss"]);
+    assert.deepEqual(posts, [
+      "/api/alerts/a-urg/dismiss",
+      "/api/alerts/a-norm/dismiss",
+      "/api/alerts/a-last/dismiss",
+    ]);
 
     mounted.dispose();
   });

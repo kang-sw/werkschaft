@@ -486,6 +486,8 @@ test("popover keyboard/focus accessibility: Escape, outside click, and focus-saf
 
   const chip = composer.querySelector(".d-ualarm-chip")!;
   const pop = composer.querySelector(".d-ualarm-pop")!;
+  assert.equal(pop.getAttribute("role"), "dialog");
+  assert.equal(pop.getAttribute("aria-modal"), "false");
 
   // Click chip opens & focuses popover; Escape closes & restores focus to chip.
   chip.click();

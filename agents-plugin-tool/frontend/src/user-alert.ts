@@ -1100,6 +1100,31 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
 
   let controller!: UserAlertController;
 
+  function containsElement(root: HTMLElement, target: HTMLElement | null): boolean {
+    if (!target) return false;
+    if (typeof root.contains === "function") return root.contains(target);
+    let current: HTMLElement | null = target;
+    while (current) {
+      if (current === root) return true;
+      current = current.parentNode as HTMLElement | null;
+    }
+    return false;
+  }
+
+  function dismissFromBanner(alertId: string): void {
+    const entry = rendered.get(alertId);
+    const active = doc.activeElement as HTMLElement | null;
+    const hadFocus = Boolean(entry && containsElement(entry.el, active));
+    const sibling = hadFocus
+      ? ((entry?.el.nextElementSibling as HTMLElement | null) ??
+        (entry?.el.previousElementSibling as HTMLElement | null))
+      : null;
+    controller.dismiss(alertId);
+    if (!hadFocus) return;
+    const focusTarget = sibling?.querySelector<HTMLElement>("button") ?? stack.querySelector<HTMLElement>("button");
+    focusTarget?.focus();
+  }
+
   function render(alerts: readonly NormalizedUserAlert[]): void {
     const keep = new Set<string>();
     for (const alert of alerts) {
@@ -1117,7 +1142,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
           options.navigate(target.reply_id, target.topic);
           controller.dismiss(target.alert_id);
         },
-        (id) => controller.dismiss(id),
+        dismissFromBanner,
       );
       if (existing) {
         existing.el.replaceWith(nextEl);

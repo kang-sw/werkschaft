@@ -335,17 +335,18 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
     const active = doc.activeElement as HTMLElement | null;
     let focusedRemovedIndex = -1;
     const orderedIds = alarms.map((a) => a.id);
+    const priorIds = Array.from(listEl.childNodes)
+      .map((node) => (node as HTMLElement).getAttribute("data-alarm-id"))
+      .filter((id): id is string => Boolean(id));
     const keepSet = new Set(orderedIds);
 
     // Check before removal if focus currently sits inside a row being deleted.
     if (isOpen && active) {
-      let idx = 0;
       for (const [id, row] of rowMap) {
         if (!keepSet.has(id) && (row.root === active || row.root.contains(active))) {
-          focusedRemovedIndex = idx;
+          focusedRemovedIndex = priorIds.indexOf(id);
           break;
         }
-        idx++;
       }
     }
 
