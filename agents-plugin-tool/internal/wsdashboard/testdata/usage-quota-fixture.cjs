@@ -20,9 +20,20 @@ function environment(now = Date.UTC(2026, 10, 15, 12, 0), locale = 'en') {
       this.scrollTop = 0;
       this.scrolledIntoView = null;
     }
-    set textContent(value) { this._text = value; this.children = []; }
+    set textContent(value) { this._text = value; this.children.forEach(child => { child.parentNode = null; }); this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
-    appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+    appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; }
+    get firstChild() { return this.children[0] || null; }
+    removeAttribute(name) { delete this.attributes[name]; }
+    removeChild(child) { const index = this.children.indexOf(child); if (index >= 0) this.children.splice(index, 1); child.parentNode = null; return child; }
+    insertBefore(child, ref) {
+      if (child === ref) return child;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const index = this.children.indexOf(ref);
+      this.children.splice(index < 0 ? this.children.length : index, 0, child);
+      return child;
+    }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
     addEventListener(key, fn) {

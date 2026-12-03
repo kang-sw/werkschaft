@@ -26,17 +26,19 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
       this.offsetWidth = 176;
       this.offsetHeight = 104;
     }
-    set textContent(value) { ops.texts++; this._text = value; this.children = []; }
+    set textContent(value) { ops.texts++; this._text = value; this.children.forEach(child => { child.parentNode = null; }); this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
-    appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+    appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; }
     removeChild(child) { ops.removed++; this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; return child; }
     insertBefore(child, before) {
       ops.moves++;
       if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = this;
-      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+      this.children.splice(this.children.includes(before) ? this.children.indexOf(before) : this.children.length, 0, child);
       return child;
     }
+    get firstChild() { return this.children[0] || null; }
+    removeAttribute(name) { delete this.attributes[name]; }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
     addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
@@ -165,10 +167,11 @@ test('five exclusive header choices and rolling matrix values', async () => {
   assert.equal(kpis.length, 4);
   assert.equal(kpis[0].title, grand('35d').toLocaleString('en'));
   assert.equal(kpis[2].title, grand('3h').toLocaleString('en'));
-  assert.equal(nodes(pop.el, '.up-tv-a-models').length, 2);
-  row.emit('click');
   assert.equal(nodes(pop.el, '.up-tv-a-models').length, 1);
   assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 5);
+  row.emit('click');
+  assert.equal(nodes(pop.el, '.up-tv-a-models').length, 0);
+  assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 0);
   nodes(pop.el, '.up-tv-a-row').at(-1).emit('click');
   assert.match(pop.el.textContent, /No token usage in selected harness/);
   for (const name of ['timeline', 'progress']) {
@@ -584,14 +587,17 @@ for (const values of [[0, 0, 0], [10, 0, 0], [10, 30, 20], [20, 20, 20]]) {
   test('matrix auto-expansion and lifetime persistence: ' + values, async () => {
     const payload = tokenFixture(now);
     roster.forEach((id, i) => {
-      const totals = payload.harnesses[id].rolling['35d'].totals;
+      const totals = payload.harnesses[id].rolling['7d'].totals;
       for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) totals[key] = 0;
       totals.input = values[i] || 0;
+      const active = payload.harnesses[id].rolling['35d'].totals;
+      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) active[key] = 0;
+      active.input = values[i] || 0;
     });
     const pop = await open(makeEnv({ now }), quotaFixture(now), payload);
     modeButton(pop, 'matrix').emit('click');
     const expanded = () => nodes(pop.el, '.up-tv-a-row').filter(row => row.querySelector('button').getAttribute('aria-expanded') === 'true').map(row => row.getAttribute('data-harness'));
-    const expected = roster.filter((id, i) => values[i] > 0).sort((a, b) => values[roster.indexOf(b)] - values[roster.indexOf(a)]).slice(0, 2);
+    const expected = roster.filter((id, i) => values[i] > 0).sort((a, b) => values[roster.indexOf(b)] - values[roster.indexOf(a)]).slice(0, 1);
     assert.deepEqual(expanded(), expected);
     assert.equal(hidden(pop, '.up-pinned'), false);
     assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-a-kpi').length, 4);
@@ -606,3 +612,20 @@ for (const values of [[0, 0, 0], [10, 0, 0], [10, 30, 20], [20, 20, 20]]) {
     assert.deepEqual(expanded(), retained);
   });
 }
+
+test('token view attributes follow active mode and clear on close', async () => {
+  const pop = await open(makeEnv({ now }), quotaFixture(now), tokenFixture(now));
+  const targets = ['.up-scroll', '.up-pinned'].map(cls => pop.el.querySelector(cls));
+  for (const view of ['matrix', 'heatmap', 'telemetry']) {
+    modeButton(pop, view).emit('click');
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), view));
+    for (const mode of ['progress', 'timeline']) {
+      modeButton(pop, mode).emit('click');
+      targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+      modeButton(pop, view).emit('click');
+    }
+    pop.close();
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+    pop.open(); await flush();
+  }
+});

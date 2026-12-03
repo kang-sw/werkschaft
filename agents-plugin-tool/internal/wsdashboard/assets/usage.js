@@ -232,7 +232,7 @@
     var accountData = null, accountPending = null, switchBusy = false, busyHarness = null, busySlotId = null;
     var mode = "progress", focusKey = null, focusLocked = false, previewState = null;
     var banners = {}, bannerTimer = null, rowBannerTimers = {}, swapHarness = null, swapTimer = null;
-    var confirmConv = null, sessOpen = false, legendOpen = false, refreshing = false, loadError = false;
+    var confirmConv = null, sessOpen = false, sessUserTouched = false, legendOpen = false, refreshing = false, loadError = false;
     var measureCtx = null, lastFooterBtn = null, lastFooterSig = "";
     var lastChartW = 0, hasResizeObserver = typeof window.ResizeObserver === "function";
     var chartCache = null, rowCache = null, lastAppliedVisSig = null;
@@ -299,6 +299,7 @@
       group1Title: "js.usage.group1_title", group1Hint: "js.usage.group1_hint",
       group2Title: "js.usage.group2_title", group2Hint: "js.usage.group2_hint", group2Body: "js.usage.group2_body",
       werkSetupCta: "js.usage.werk_setup_cta",
+      werkSlimTitle: "js.usage.werk_slim_title", werkSlimDesc: "js.usage.werk_slim_desc", werkSlimCta: "js.usage.werk_slim_cta",
       werkTabBars: "js.usage.werk_tab_bars", werkTabStrata: "js.usage.werk_tab_strata", werkTabLabel: "js.usage.werk_tab_label",
       werkUnitLabel: "js.usage.werk_unit_label", werkUnitCost: "js.usage.werk_unit_cost", werkUnitTok: "js.usage.werk_unit_tok",
       werkAxisLabel: "js.usage.werk_axis_label", werkAxisDyn: "js.usage.werk_axis_dyn", werkAxisZero: "js.usage.werk_axis_zero",

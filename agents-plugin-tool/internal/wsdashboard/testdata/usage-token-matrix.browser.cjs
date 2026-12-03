@@ -32,7 +32,7 @@ async function captureReference(browser, mode, width, out) {
     const index = path.resolve(__dirname, '../../../../ai-docs/assets/mockups/261201/usage-token-matrix/index.html');
     await page.goto(pathToFileURL(index).href);
     await page.locator('.mk-vbtn[data-variant="' + variants[mode] + '"]').click();
-    await page.locator('.mk-wbtn[data-width="' + (width === 1080 ? 'wide' : 'compact') + '"]').click();
+    await page.locator('.mk-wbtn[data-width="' + (width === 1000 ? 'wide' : 'compact') + '"]').click();
     await page.locator('#usagePop').screenshot({ path: path.join(out, 'mockup-' + mode + '-' + width + '.png') });
   } finally {
     await page.close();
@@ -82,8 +82,9 @@ async function captureReference(browser, mode, width, out) {
     const expected = total(payload.tokenMatrix.harnesses.claude.rolling['7d'].totals).toLocaleString('ko');
     assert.equal(await host.locator('.up-tv-a-row').first().locator('.up-tv-a-week .up-tv-a-num').getAttribute('title'), expected);
     const expand = host.locator('.up-tv-a-row').first().locator('button');
-    assert.equal(await host.locator('.up-tv-a-row button[aria-expanded="true"]').count(), 2);
-    await expand.click();
+    assert.equal(await host.locator('.up-tv-a-row button[aria-expanded="true"]').count(), 1);
+    const topHarness = roster.filter(id => total(payload.tokenMatrix.harnesses[id].rolling['35d'].totals) > 0).sort((a, b) => total(payload.tokenMatrix.harnesses[b].rolling['7d'].totals) - total(payload.tokenMatrix.harnesses[a].rolling['7d'].totals))[0];
+    assert.equal(await host.locator('.up-tv-a-row').filter({ has: page.locator('button[aria-expanded="true"]') }).getAttribute('data-harness'), topHarness);
     await assertFitsViewport(pop);
     assert.equal(await host.locator('.up-tv-a-models tbody tr').count(), 2);
     assert.equal(await host.locator('.up-tv-a-bar').count(), 5);
@@ -141,15 +142,20 @@ async function captureReference(browser, mode, width, out) {
       for (const mode of modes) {
         await select(mode);
         const box = await pop.boundingBox();
-        assert.ok(Math.abs(box.width - Math.min(1080, width - 16)) <= 1);
-        assert.ok(Math.abs(box.height - Math.min(720, height - 84)) <= 1);
+        assert.ok(Math.abs(box.width - Math.min(1000, width - 16)) <= 1);
+        assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
         if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
         reference = box;
+        if (width === 1440 && ['matrix', 'telemetry'].includes(mode)) {
+          const metrics = await pop.locator('.up-scroll').evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, overflow: getComputedStyle(node).overflowY }));
+          assert.ok(metrics.scroll <= metrics.client + 1, mode + ': outer scroll overflow');
+          assert.equal(metrics.overflow, 'hidden');
+        }
         await assertFitsViewport(pop);
         assert.ok(box.x >= 0 && box.x + box.width <= width);
         const anchor = await page.locator('#shell-bottom').boundingBox();
         assert.ok(box.y + box.height <= anchor.y + 1);
-        await assertNoHorizontalOverflow(page, mode, Math.min(1080, width - 16));
+        await assertNoHorizontalOverflow(page, mode, Math.min(1000, width - 16));
         assert.equal(await pop.locator('.up-hd').evaluate(node => getComputedStyle(node).flexWrap), 'nowrap');
         const centers = await pop.locator('.up-hd').evaluate(node => [...node.children].filter(el => el.getBoundingClientRect().height).map(el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; }));
         assert.ok(Math.max(...centers) - Math.min(...centers) <= 1);
@@ -160,7 +166,7 @@ async function captureReference(browser, mode, width, out) {
 
     const out = process.env.WS_USAGE_CAPTURE_DIR;
     if (out) mkdirSync(out, { recursive: true });
-    for (const width of [1080, 720, 420]) {
+    for (const width of [1000, 720, 420]) {
       await page.setViewportSize({ width: width + 16, height: 1000 });
       for (const mode of modes.slice(2)) {
         await select(mode);
@@ -185,10 +191,10 @@ async function captureReference(browser, mode, width, out) {
     await pop.locator('.up-refresh-btn').click();
     await page.waitForFunction(() => document.querySelector('.usage-pop')?.getAttribute('data-layout') === 'single');
     assert.equal(await pop.getAttribute('data-layout'), 'single');
-    assert.equal(await pop.locator('.up-col2').isVisible(), true);
+    assert.equal(await pop.locator('.up-col2').isVisible(), false);
     assert.equal(await pop.locator('.up-grp2').isVisible(), true);
-    assert.equal(await pop.locator('.up-bottom-split').getAttribute('data-split'), '2');
-    const setupCta = pop.locator('.up-ph .up-w-ghost');
+    assert.equal(await pop.locator('.up-bottom-split').getAttribute('data-split'), '1');
+    const setupCta = pop.locator('.up-grp2.is-werk-slim .up-w-slim .up-w-ghost');
     assert.equal(await setupCta.isVisible(), true);
     await setupCta.click();
     assert.equal(await pop.isVisible(), false);
@@ -235,7 +241,7 @@ async function captureReference(browser, mode, width, out) {
         assert.equal(report.animations, 0);
         assert.equal(requests, beforeRequests, 'local sort makes no usage requests');
         console.log('Telemetry ' + lang + '/' + variant + ': keyed rows retained; sort=' + report.elapsed.toFixed(2) + 'ms; usage requests=0; animations=0');
-        for (const width of [1080, 720, 420]) {
+        for (const width of [1000, 720, 420]) {
           await pricingPage.setViewportSize({ width: width + 16, height: 1000 });
           await assertNoHorizontalOverflow(pricingPage, 'telemetry-' + variant, width);
           await assertFitsViewport(pricingPop);
@@ -267,7 +273,7 @@ async function captureReference(browser, mode, width, out) {
       await pricingCtx.close();
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
+    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
   } finally {
     await browser.close();
   }

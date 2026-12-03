@@ -193,6 +193,9 @@
       if (tokenRenderCleanup) tokenRenderCleanup();
       tokenRenderCleanup = null;
       var pinned = popover && popover.querySelector(".up-pinned");
+      var scroll = popover && popover.querySelector(".up-scroll");
+      if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+      if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
       if (pinned && (!pinned.hidden || (pinned.children && pinned.children.length))) {
         pinned.hidden = true;
         pinned.textContent = "";
@@ -206,7 +209,8 @@
     function drawTokenView(view, now) {
       var host = popover && popover.querySelector(".up-token-view");
       if (!host) return;
-      var pinned = popover ? popover.querySelector(".up-pinned") : null;
+      var pinned = popover && popover.querySelector(".up-pinned");
+      var scroll = popover && popover.querySelector(".up-scroll");
       if (popover.hidden) {
         pendingTokenMode = view;
         return;
@@ -222,6 +226,8 @@
       host.textContent = "";
       var payload = data && data.tokenMatrix;
       if (!hasTokenMatrixData()) {
+        if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+        if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
         renderedTokenView = null;
         if (pinned) {
           pinned.hidden = true;
@@ -232,10 +238,14 @@
       }
       var spec = tokenViews.get(view);
       if (!spec) {
+        if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+        if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
         renderedTokenView = null;
         return;
       }
       renderedTokenView = view;
+      if (scroll) scroll.setAttribute("data-token-view", view);
+      if (pinned) pinned.setAttribute("data-token-view", view);
       tokenRenderCleanup = spec.draw(host, payload, now, pinned) || null;
     }
 

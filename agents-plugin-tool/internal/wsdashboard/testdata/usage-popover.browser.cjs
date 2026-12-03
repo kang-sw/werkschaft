@@ -24,7 +24,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard-ide-shell.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const koTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'ko.json'), 'utf8'));
 
 function buildHtml(theme) {
@@ -90,9 +90,9 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
   fs.mkdirSync(outDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Visual side-by-side comparison + geometry across Dark & Light at 1080 / 480 / 360 popover widths
+    // 1. Visual side-by-side comparison + geometry across Dark & Light at 1000 / 480 / 360 popover widths
     const widths = [
-      { label: '1080', viewport: 1280, mockW: 'auto', minW: 1079, maxW: 1081 },
+      { label: '1000', viewport: 1280, mockW: 'auto', minW: 999, maxW: 1001 },
       { label: '480', viewport: 496, mockW: 'compact', minW: 460, maxW: 482 },
       { label: '360', viewport: 376, mockW: 'narrow', minW: 340, maxW: 362 },
     ];
@@ -130,19 +130,19 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
           const barBox = await page.locator('#shell-bottom').boundingBox();
           assert.ok(popBox && barBox, `${tag}: boxes exist`);
           assert.ok(popBox.y >= 0 && popBox.y + popBox.height <= barBox.y + 2, `${tag}: popover (${popBox.y}+${popBox.height}) stays above bottom bar (${barBox.y})`);
-          assert.ok(Math.abs(popBox.height - 720) <= 1, `${tag}: unified frame height`);
+          assert.ok(Math.abs(popBox.height - 620) <= 1, `${tag}: unified frame height`);
           assert.ok(popBox.width >= w.minW && popBox.width <= w.maxW, `${tag}: width ${popBox.width} within [${w.minW}, ${w.maxW}]`);
         };
         await checkAboveBar(`${theme}/${w.label}/modeA`);
 
-        // At 1080px verify Claude and Codex slot pills stay on a single line (no wrap).
-        if (w.label === '1080') {
+        // At 1000px verify Claude and Codex slot pills stay on a single line (no wrap).
+        if (w.label === '1000') {
           for (const k of ['claude', 'codex']) {
             const wrapped = await pop.locator(`.up-hr[data-k="${k}"] .up-sp`).evaluateAll(btns => {
               const tops = btns.map(b => Math.round(b.getBoundingClientRect().top));
               return Math.max(...tops) - Math.min(...tops) > 2;
             });
-            assert.equal(wrapped, false, `${theme}/1080: ${k} slot pills must not wrap`);
+            assert.equal(wrapped, false, `${theme}/1000: ${k} slot pills must not wrap`);
           }
           // Verify Light-theme Codex badge uses high-contrast dark background + white text.
           if (theme === 'light') {
@@ -210,8 +210,8 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(workCheck.previewCurves, 2);
         assert.ok(workCheck.pinTexts[0].includes('Cl·Work · 12분 전'), workCheck.pinTexts[0]);
         assert.equal(workCheck.rowPreviewVisible, true);
-        if (w.label === '1080') {
-          await pop.screenshot({ path: path.join(outDir, `preview-cached-${theme}-1080.png`) });
+        if (w.label === '1000') {
+          await pop.screenshot({ path: path.join(outDir, `preview-cached-${theme}-1000.png`) });
         }
 
         // Hover Personal (never visited -> no cache callout)
@@ -226,8 +226,8 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(personalCheck.noCacheCallouts.length, 2);
         assert.ok(personalCheck.noCacheCallouts[0].includes('캐시 없음 · 클릭해 전환 후 조회'));
         assert.equal(personalCheck.noCacheRowHidden, false);
-        if (w.label === '1080') {
-          await pop.screenshot({ path: path.join(outDir, `preview-nocache-${theme}-1080.png`) });
+        if (w.label === '1000') {
+          await pop.screenshot({ path: path.join(outDir, `preview-nocache-${theme}-1000.png`) });
         }
 
         // Leave to restore
@@ -239,8 +239,8 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         assert.equal(restored.previewsOn, 0);
         assert.equal(restored.liveVisible, true);
 
-        // Full interaction suite once per theme at 1080px
-        if (w.label === '1080') {
+        // Full interaction suite once per theme at 1000px
+        if (w.label === '1000') {
           // Hover focus dims other harnesses to 0.18 with zero SVG re-render; click locks; Esc unlocks; second Esc closes.
           await pop.locator('.up-hr[data-k="codex"] .up-hr-name').hover();
           await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.up-ser[data-k="claude"]')).opacity) <= 0.22);
@@ -272,9 +272,13 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
           assert.equal(await pop.locator('.up-hr[data-k="claude"] .up-sp[data-slot-id="work"]').getAttribute('aria-pressed'), 'true');
 
           // Expand sessions drawer, check upward placement above bottom bar, and verify queue + now confirm actions
+          assert.equal(await pop.locator('.up-col2 > .up-sess .up-sess-hd').getAttribute('aria-expanded'), 'true');
+          assert.equal(await pop.locator('.up-w-slim').count(), 1);
+          await pop.locator('.up-sess-hd').click();
+          assert.equal(await pop.locator('.up-sess-hd').getAttribute('aria-expanded'), 'false');
           await pop.locator('.up-sess-hd').click();
           await pop.locator('.up-sess-body').waitFor({ state: 'visible' });
-          await checkAboveBar(`${theme}/1080/drawer-open`);
+          await checkAboveBar(`${theme}/1000/drawer-open`);
           await pop.locator('.up-srow[data-conv-id="x-201"] .up-sp[data-slot-id="team-a"]').click();
           await pop.locator('.up-confirm').waitFor({ state: 'visible' });
           await pop.locator('.up-confirm .up-cbtn[data-mode="queue"]').click();
@@ -291,7 +295,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         await page.close();
       }
 
-      // Also smoke-check over-pace (stale) and unauth scenarios in Dark/Light at 1080px
+      // Also smoke-check over-pace (stale) and unauth scenarios in Dark/Light at 1000px
       for (const scn of ['over', 'unauth']) {
         const { page, errors } = await mountScenarioPage(context, theme, 1280, scn);
         await page.locator('.usage-toggle').click();
