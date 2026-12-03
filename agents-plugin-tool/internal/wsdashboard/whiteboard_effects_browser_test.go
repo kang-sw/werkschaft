@@ -332,7 +332,10 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), entries); err != nil {
 		t.Fatal(err)
 	}
-	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true })
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+	})
 	f.base = endpointURL(f.d.Endpoint(), "")
 	waitFor(t, "view preview session to be indexed", func() bool {
 		_, ok := f.d.Index().Session("boardsession")
