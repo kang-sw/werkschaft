@@ -105,6 +105,36 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.equal(resumed.state, 'running', 'dark: Escape resumes sbn .i animation');
         assert.equal(resumed.inAgentsRow, true, 'dark: Escape restores focus inside agentsrow');
         assert.ok(resumed.activeTag.includes('rc-rail-more'), 'dark: Escape restores focus to .rc-rail-more');
+
+        // Regression: on Home below 1600px (dashboard-home-rail.css !important running rule),
+        // opening a row popover must still pause .sbn .i and Escape must resume it.
+        await page.setViewportSize({ width: 1200, height: 1000 });
+        const homeBefore = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
+          homeRail: document.documentElement.hasAttribute('data-home-rail'),
+          shell: document.documentElement.hasAttribute('data-shell'),
+          state: getComputedStyle(e).animationPlayState,
+        }));
+        assert.equal(homeBefore.homeRail, true, 'dark@1200px Home: data-home-rail active');
+        assert.equal(homeBefore.shell, true, 'dark@1200px Home: data-shell active');
+        assert.equal(homeBefore.state, 'running', 'dark@1200px Home: sbn .i running before popover');
+        await page.locator(row('agentsrow')).hover();
+        await page.locator(row('agentsrow') + ' .rc-rail-more').click();
+        await page.locator('.rpop.lmenu-pop').waitFor({ state: 'visible' });
+        const homePaused = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
+          hasIconPausedCls: e.classList.contains('rpop-motion-paused'),
+          state: getComputedStyle(e).animationPlayState,
+        }));
+        assert.equal(homePaused.hasIconPausedCls, true, 'dark@1200px Home: popover marks .sbn .i with .rpop-motion-paused');
+        assert.equal(homePaused.state, 'paused', 'dark@1200px Home: popover pauses .sbn .i despite home-rail !important rule');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => { const el = document.querySelector('.rpop.lmenu-pop'); return !el || el.hidden; });
+        const homeResumed = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
+          hasIconPausedCls: e.classList.contains('rpop-motion-paused'),
+          state: getComputedStyle(e).animationPlayState,
+        }));
+        assert.equal(homeResumed.hasIconPausedCls, false, 'dark@1200px Home: Escape clears .rpop-motion-paused on .sbn .i');
+        assert.equal(homeResumed.state, 'running', 'dark@1200px Home: Escape resumes .sbn .i');
+        await page.setViewportSize({ width: 1680, height: 1000 });
       } else {
         const reducedName = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => getComputedStyle(e).animationName);
         assert.equal(reducedName, 'none', 'light reducedMotion: animation-name is none');
