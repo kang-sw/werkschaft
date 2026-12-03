@@ -1171,7 +1171,7 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("the waiting row lacks %s:\n%s", want, waits)
 		}
 	}
-	if strings.Contains(waits, `class="hbr"`) || strings.Contains(waits, "last reply") {
+	if strings.Contains(waits, `class="hbr"`) || strings.Contains(waits, `class="drmsg"`) {
 		t.Errorf("the waiting row shows a working ring or its last message:\n%s", waits)
 	}
 	if i, j := strings.Index(waits, `class="rid`), strings.Index(waits, `class="hosted"`); i < 0 || j < i {

@@ -24,6 +24,7 @@ function row(rid, o = {}) {
   if (o.busy || o.job) attrs['data-busy'] = '1';
   if (o.busy) attrs['data-active'] = '1';
   if (o.child) attrs['data-g'] = '/repo';
+  if (o.parent) attrs['data-kids'] = '1';
   if (o.ap) { attrs['data-ap'] = '1'; attrs['data-ap-tool'] = o.ap; attrs['data-ap-args'] = o.args || ''; }
   const classes = new Set(['rs']);
   if (o.ended) classes.add('ended');
@@ -37,8 +38,10 @@ function row(rid, o = {}) {
     classList: { contains: k => classes.has(k), add: k => classes.add(k), remove: k => classes.delete(k) },
     closest: () => group,
     querySelector(sel) {
+      if (sel === '.drbody' && o.compact) return { getAttribute: () => o.msg || '' };
       if (sel === 'time.when.t') return o.ms ? { getAttribute: () => String(o.ms) } : null;
       if (sel === '.drmsg .s2') {
+        if (o.compact) return null;
         if (!o.msg) return null;
         const by = o.who ? { textContent: o.who } : null;
         return { textContent: (o.who || '') + o.msg, querySelector: () => by };
@@ -257,6 +260,19 @@ async function finish(opts, rowOpts = {}) {
   assert.equal(p.shown[0].body, '😀'.repeat(200), '200 code points stay whole');
   p = await finish({ permission: 'granted' }, { msg: undefined });
   assert.equal(p.shown[0].body, '', 'no last message, no body line');
+
+  // Compact roots and parents have no preview DOM. SSE replaces their
+  // row with the latest inert message before delivering the idle edge.
+  for (const parent of [false, true]) {
+    const c = page({ permission: 'granted' });
+    const first = row('compact', { busy: true, asks: '', compact: true, parent, msg: 'Before' });
+    c.scan([first]);
+    const done = row('compact', { asks: '', compact: true, parent, msg: 'Done <tag> & "quoted" 😀' });
+    assert.equal(done.querySelector('.drmsg .s2'), null);
+    c.scan([done]); await tick();
+    assert.equal(c.shown.length, 1);
+    assert.equal(c.shown[0].body, 'Done <tag> & "quoted" 😀', parent ? 'compact parent body' : 'compact root body');
+  }
 
   // A child finishing under a busy parent, then the parent.
   p = page({ bridge: () => Promise.resolve(true) });

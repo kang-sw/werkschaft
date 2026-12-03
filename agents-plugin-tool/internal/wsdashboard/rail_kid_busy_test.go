@@ -147,3 +147,27 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		}
 	}
 }
+
+// The inert notification source must survive SSR escaping for compact roots
+// and parents; neither shape gains a visible message row.
+func TestRailNotificationMessageSource(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		row := RailRow{ReplyID: "notify", Message: "<tag> & \"quoted\"", User: true, Live: true}
+		if parent {
+			row.HasChildren = true
+			row.Children = []RailRow{{ReplyID: "kid", Child: true}}
+		}
+		view := RailView{Workspaces: []RailWorkspace{{Name: "repo", Path: "/repo", Repo: true, Worktrees: []RailWorktree{{Path: "/repo", Sessions: []RailRow{row}}}}}}
+		region, err := renderRailRegion(view, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(region.HTML)
+		if !strings.Contains(html, `data-notify-message="you · &lt;tag&gt; &amp; &#34;quoted&#34;"`) {
+			t.Fatalf("escaped message missing: %s", html)
+		}
+		if strings.Contains(html, `class="drmsg"`) {
+			t.Fatal("visible preview remains")
+		}
+	}
+}
