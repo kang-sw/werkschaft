@@ -236,6 +236,10 @@
 
           <!-- Mode A: clip/v2 AST Numeric Chips Strip -->
           <div class="rs-drawer-panel rs-drawer-v2" id="drawerV2Body">
+            <div class="rs-v1-warn-box" id="v1ConvertWarnBox" hidden role="status" aria-live="polite">
+              <ul class="rs-v1-warnings" id="v1ConvertWarnings" hidden></ul>
+              <button class="rs-tbtn rs-tbtn-icon rs-v1-warn-dismiss" id="v1ConvertWarnDismiss" type="button" aria-label="{{t "js.companion.rig_studio.cancel"}}">×</button>
+            </div>
             <div class="rs-v2-chips" id="inspBody"></div>
           </div>
 
@@ -248,7 +252,6 @@
               </div>
               <button class="rs-tbtn rs-primary" id="btnConvertV1" type="button">{{t "js.companion.rig_studio.convert_v1_btn"}}</button>
             </div>
-            <ul class="rs-v1-warnings" id="v1ConvertWarnings" hidden></ul>
           </div>
 
           <!-- Mode C: Pack Prop & CI Badge Calibration Strip -->

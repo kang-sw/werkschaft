@@ -422,8 +422,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh,
   });
   const mutationCtx = () => ({
-    S, editable, packURL, flush, reconcile, setDrawerMode,
-    setConvertWarnings: (w: string[]) => drawerUi.setConvertWarnings(w),
+    S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
+    setConvertWarnings: (w: string[], k?: string) => drawerUi.setConvertWarnings(w, k),
     flashItem: (k: string) => deck.flashItem(k),
   });
   const convertV1 = (key: string) => convertV1Clip(mutationCtx(), key);
@@ -448,6 +448,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const gen = ++packGeneration; events?.close(); events = undefined;
     gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
+    drawerUi.setConvertWarnings([]);
     for (const item of state.items.values()) item.readOnly = !editable();
     const forkBanner = byId("studioForkBanner");
     if (forkBanner) forkBanner.hidden = editable();
@@ -550,20 +551,59 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   byId("studioUnpack")?.addEventListener("click", () => { void unpack(false).catch(showError); });
   byId("studioUnpackAll")?.addEventListener("click", () => { void unpack(true).catch(showError); });
-  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<void> }).seedSentinelFromStd = async item => {
-    if (!item || !editable()) return;
+  let seedingSentinel = false;
+  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = async item => {
+    if (!item || !state.packInfo || !editable() || seedingSentinel) return false;
+    const packId = state.packInfo.id;
+    const url = packURL();
+    const gen = packGeneration;
+    const stale = () => gen !== packGeneration || state.packInfo?.id !== packId;
     const seeds = (globalThis as { window?: { WsCompanion?: { rigStudio?: { SENTINEL_STD_SEED?: Record<string, string> } } } })
       .window?.WsCompanion?.rigStudio?.SENTINEL_STD_SEED;
     const stdRef = seeds?.[item.key];
-    if (stdRef) {
-      await flush();
-      await jsonRequest(packURL() + "/clips-v2/unpack", { refs: [stdRef], overwrite: false });
-      await reconcile();
-      await S.selectClip(item.key, { focusTimeline: true });
-      setDrawerMode("timeline-v2");
-      deck.flashItem(item.key);
-    } else {
+    seedingSentinel = true;
+    try {
+      if (stdRef) {
+        await flush();
+        if (stale() || !editable()) return false;
+        const epoch = state.revEpoch ?? 0;
+        const result = await jsonRequest(url + "/clips-v2/unpack", {
+          refs: [stdRef],
+          sentinel: item.key,
+          overwrite: false,
+        });
+        if (stale()) return false;
+        const skipped = Array.isArray(result.skipped)
+          ? result.skipped as Array<{ ref?: string; key?: string; reason?: string }>
+          : [];
+        const unpacked = Array.isArray(result.unpacked) ? result.unpacked.map(String) : [];
+        if (skipped.length > 0) {
+          throw new Error(String(skipped[0]?.reason || "Sentinel seed skipped"));
+        }
+        if (!unpacked.includes(item.key)) {
+          throw new Error("Sentinel override was not unpacked: " + item.key);
+        }
+        const nextRev = (result.pack as { rev?: string } | undefined)?.rev;
+        if (nextRev && (state.revEpoch ?? 0) === epoch) {
+          state.rev = nextRev;
+          state.revEpoch = epoch + 1;
+        }
+        await reconcile();
+        if (stale()) return false;
+        await S.selectClip(item.key, { focusTimeline: true });
+        if (stale()) return false;
+        setDrawerMode("timeline-v2");
+        deck.flashItem(item.key);
+        S.notifyBroadcast?.();
+        return true;
+      }
       await createNewV2(item.key);
+      return !stale();
+    } catch (error) {
+      if (!stale()) showError(error);
+      return false;
+    } finally {
+      seedingSentinel = false;
     }
   };
 
