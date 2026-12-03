@@ -46,10 +46,12 @@ func wsvSet(s string) map[string]bool {
 }
 
 var wsvDangerous = wsvSet("script iframe object embed style link form base meta template foreignobject")
-var wsvWrappers = wsvSet("ws:view v:article v:steps v:split v:grid v:stack v:row v:compare v:tabs v:tab v:when v:drawer")
+var wsvWrappers = wsvSet("ws:view v:article v:steps v:split v:grid v:stack v:row v:compare v:tabs v:tab v:when v:drawer ul ol")
 var wsvAtomic = wsvSet("v:card v:callout v:deep v:mermaid v:figure v:metric v:kv v:lead v:badge v:trigger v:popover")
 var wsvLeaves = wsvSet("p h1 h2 h3 h4 h5 h6 li pre table blockquote div hr figure dl details")
 var wsvWords = wsvSet("p h1 h2 h3 h4 h5 h6 li pre blockquote table v:lead")
+
+func wsvList(tag string) bool { return tag == "ul" || tag == "ol" }
 
 // These scanners deliberately mirror preprocessDsl in ws-view.js. In particular,
 // Mermaid is extracted before the quote-aware term and self-closing scans.
@@ -132,9 +134,9 @@ type wsvTree struct {
 	terms []string
 }
 type wsvUnit struct {
-	node                         *xhtml.Node
-	loc, tag, key, residue, head string
-	children                     []*wsvUnit
+	node                              *xhtml.Node
+	loc, tag, key, own, residue, head string
+	children                          []*wsvUnit
 }
 
 func (t *wsvTree) protect(src string) string {
@@ -371,8 +373,32 @@ func (t *wsvTree) restoreTermBody(body string) string {
 
 func (t *wsvTree) unit(n *xhtml.Node) *wsvUnit {
 	u := &wsvUnit{node: n, loc: t.locs[n], tag: n.Data}
+	if n.Data == "li" {
+		u.own = "li " + strings.Join(strings.Fields(t.source(n, true)), " ")
+		var nested func(*xhtml.Node)
+		nested = func(p *xhtml.Node) {
+			for sub := p.FirstChild; sub != nil; sub = sub.NextSibling {
+				if sub.Type != xhtml.ElementNode || wsvDangerous[sub.Data] {
+					continue
+				}
+				if wsvList(sub.Data) {
+					u.children = append(u.children, t.unit(sub))
+				} else {
+					nested(sub)
+				}
+			}
+		}
+		nested(n)
+		var key strings.Builder
+		key.WriteString(u.own)
+		for _, child := range u.children {
+			key.WriteString(" " + child.key)
+		}
+		u.key = key.String()
+		return u
+	}
 	if !wsvWrappers[n.Data] && n.Data != "v:beat" && n.Data != "v:step" {
-		u.key = n.Data + " " + strings.Join(strings.Fields(t.source(n, n.Data == "li")), " ")
+		u.key = n.Data + " " + strings.Join(strings.Fields(t.source(n, false)), " ")
 		if n.Data == "v:mermaid" {
 			u.key = n.Data + " " + t.source(n, false)
 		}
@@ -381,6 +407,9 @@ func (t *wsvTree) unit(n *xhtml.Node) *wsvUnit {
 	header := wsvHeaderAttrs(n.Data)
 	u.head = wsvAttrs(n, func(k string) bool { return header[k] && wsvAttr(n, k) != "" })
 	var residue strings.Builder
+	if wsvList(n.Data) {
+		residue.WriteString("kind:" + n.Data + " ")
+	}
 	residue.WriteString(wsvAttrs(n, func(k string) bool {
 		return !header[k] && !(n.Data == "v:tab" && (k == "value" || k == "label"))
 	}))
@@ -396,27 +425,8 @@ func (t *wsvTree) unit(n *xhtml.Node) *wsvUnit {
 			if c.Type != xhtml.ElementNode || wsvDangerous[c.Data] {
 				continue
 			}
-			if c.Data == "ul" || c.Data == "ol" {
-				collect(c)
-			} else if wsvWrappers[c.Data] || wsvAtomic[c.Data] || wsvLeaves[c.Data] || c.Data == "v:beat" || c.Data == "v:step" {
-				child := t.unit(c)
-				u.children = append(u.children, child)
-				if c.Data == "li" {
-					var nested func(*xhtml.Node)
-					nested = func(p *xhtml.Node) {
-						for sub := p.FirstChild; sub != nil; sub = sub.NextSibling {
-							if sub.Type != xhtml.ElementNode {
-								continue
-							}
-							if sub.Data == "ul" || sub.Data == "ol" {
-								collect(sub)
-							} else {
-								nested(sub)
-							}
-						}
-					}
-					nested(c)
-				}
+			if wsvWrappers[c.Data] || wsvAtomic[c.Data] || wsvLeaves[c.Data] || c.Data == "v:beat" || c.Data == "v:step" {
+				u.children = append(u.children, t.unit(c))
 			} else {
 				residue.WriteString(" unwrap:" + c.Data + " " + wsvAttrs(c, nil))
 				collect(c)
@@ -432,8 +442,12 @@ func (t *wsvTree) unit(n *xhtml.Node) *wsvUnit {
 		}
 	}
 	u.residue = residue.String()
+	kind := n.Data
+	if wsvList(n.Data) {
+		kind = "list"
+	}
 	var key strings.Builder
-	key.WriteString(n.Data + " " + u.head + " " + u.residue)
+	key.WriteString(kind + " " + u.head + " " + u.residue)
 	for _, child := range u.children {
 		key.WriteString(" " + child.key)
 	}
@@ -469,8 +483,8 @@ func wsvPlain(root *xhtml.Node) string {
 	return b.String()
 }
 
-func (t *wsvTree) snapshot(u *wsvUnit, p *pageData, salt string) string {
-	raw := t.source(u.node, u.tag == "li")
+func (t *wsvTree) snapshot(u *wsvUnit, p *pageData, salt string, omitLists bool) string {
+	raw := t.source(u.node, omitLists)
 	if strings.HasPrefix(u.tag, "v:") && u.tag != "v:lead" {
 		return "<pre>" + template.HTMLEscapeString(raw) + "</pre>"
 	}
@@ -507,12 +521,14 @@ func wsvPair(old, cur []*wsvUnit, budget *int) ([][2]int, bool) {
 	scores := make([]float64, n*m)
 	for i, a := range old {
 		for j, b := range cur {
-			if a.tag != b.tag {
+			if a.tag != b.tag && !(wsvList(a.tag) && wsvList(b.tag)) {
 				continue
 			}
 			score := 0.0
 			if a.key == b.key {
 				score = 20
+			} else if a.tag == "li" && a.own == b.own {
+				score = 15
 			}
 			ids := []string(nil)
 			if a.tag == "v:beat" || a.tag == "v:step" {
@@ -534,10 +550,19 @@ func wsvPair(old, cur []*wsvUnit, budget *int) ([][2]int, bool) {
 			}
 			if score == 0 {
 				s := similarity(a.key, b.key)
+				if a.tag == "li" {
+					s = max(s, similarity(a.own, b.own))
+				}
 				if s >= pairThreshold {
 					score = s
+					if a.tag != b.tag {
+						score *= 0.9
+					}
 				} else if n == m {
 					score = 0.01
+					if a.tag != b.tag {
+						score = 0.005
+					}
 				}
 			}
 			if score > 0 {
@@ -608,8 +633,8 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 		}
 		return u
 	}
-	oldHTML := func(u *wsvUnit) string {
-		return oldResolved.snapshot(resolved(oldResolved, u), snapshotPage, salt+"/"+u.loc)
+	oldHTML := func(u *wsvUnit, omitLists bool) string {
+		return oldResolved.snapshot(resolved(oldResolved, u), snapshotPage, salt+"/"+u.loc, omitLists)
 	}
 	emit := func(item wsViewDiffItem) {
 		// Siblings removed at one anchor share a preview, but retain their
@@ -658,6 +683,11 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 					}
 				} else {
 					emit(wsViewDiffItem{Kind: MarkNew, Locator: b[ci].loc})
+					if b[ci].tag == "li" && len(b[ci].children) > 0 {
+						if !children(nil, b[ci].children, b[ci].loc) {
+							return false
+						}
+					}
 				}
 				current = ci + 1
 			default:
@@ -666,7 +696,7 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 					// Removed tab content has no current panel. Its units share
 					// the surrounding tabs' next-child or end anchor.
 					for _, sub := range u.children {
-						item := wsViewDiffItem{Kind: MarkDel, Old: oldHTML(sub)}
+						item := wsViewDiffItem{Kind: MarkDel, Old: oldHTML(sub, false)}
 						if current < len(b) {
 							item.Locator = b[current].loc
 						} else {
@@ -677,7 +707,7 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 					}
 					continue
 				}
-				item := wsViewDiffItem{Kind: MarkDel, Old: oldHTML(u)}
+				item := wsViewDiffItem{Kind: MarkDel, Old: oldHTML(u, false)}
 				if current < len(b) {
 					item.Locator = b[current].loc
 				} else if len(b) > 0 {
@@ -697,9 +727,22 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 		if a.key == b.key {
 			return true
 		}
+		if b.tag == "li" {
+			if a.own != b.own {
+				item := wsViewDiffItem{
+					Kind:     MarkMod,
+					Locator:  b.loc,
+					Old:      oldHTML(a, true),
+					WordDiff: true,
+					Words:    diffWords(wsvPlain(resolved(oldResolved, a).node), wsvPlain(resolved(curResolved, b).node)),
+				}
+				emit(item)
+			}
+			return children(a.children, b.children, b.loc)
+		}
 		container := wsvWrappers[b.tag] || b.tag == "v:beat" || b.tag == "v:step"
 		if !container {
-			item := wsViewDiffItem{Kind: MarkMod, Locator: b.loc, Old: oldHTML(a)}
+			item := wsViewDiffItem{Kind: MarkMod, Locator: b.loc, Old: oldHTML(a, false)}
 			if wsvWords[b.tag] {
 				item.WordDiff = true
 				item.Words = diffWords(wsvPlain(resolved(oldResolved, a).node), wsvPlain(resolved(curResolved, b).node))
@@ -714,7 +757,7 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 			} else if b.head == "" {
 				kind = MarkDel
 			}
-			item := wsViewDiffItem{Kind: kind, Locator: b.loc + "/@head", Old: oldHTML(a)}
+			item := wsViewDiffItem{Kind: kind, Locator: b.loc + "/@head", Old: oldHTML(a, false)}
 			if kind == MarkDel {
 				item.Locator = b.loc
 				if len(b.children) > 0 {
@@ -728,7 +771,7 @@ func diffWSView(oldRaw, curRaw string, p *pageData, salt string) (result *wsView
 			if b.tag == "v:tabs" || b.tag == "v:drawer" {
 				loc += "/@head"
 			}
-			emit(wsViewDiffItem{Kind: MarkMod, Locator: loc, Old: oldHTML(a)})
+			emit(wsViewDiffItem{Kind: MarkMod, Locator: loc, Old: oldHTML(a, false)})
 		}
 		return children(a.children, b.children, b.loc)
 	}

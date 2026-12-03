@@ -425,3 +425,63 @@ func TestWSViewDiffGroupedRemovedTabUnits(t *testing.T) {
 		t.Fatalf("removed tab units not grouped: %+v", d)
 	}
 }
+
+func TestWSViewDiffListContainerChanges(t *testing.T) {
+	// Pure and mixed ul -> ol change must retain a list container mark alongside child/sibling edits.
+	old := `<ws:view><ul><li>same item</li></ul><p>old paragraph</p></ws:view>`
+	pure := `<ws:view><ol><li>same item</li></ol><p>old paragraph</p></ws:view>`
+	d := assertWSViewDiff(t, old, pure, [3]int{0, 1, 0}, "mod:ol[0]")
+	if d.Items[0].WordDiff || !strings.Contains(d.Items[0].Old, "<ul><li>same item</li></ul>") {
+		t.Fatalf("pure ul->ol snapshot: %+v", d.Items[0])
+	}
+	mixed := `<ws:view><ol><li>same item</li></ol><p>new paragraph</p></ws:view>`
+	d = assertWSViewDiff(t, old, mixed, [3]int{0, 2, 0}, "mod:ol[0]", "mod:p[0]")
+	if d.Items[0].WordDiff || !d.Items[1].WordDiff {
+		t.Fatalf("mixed ul->ol word flags: %+v", d.Items)
+	}
+
+	// List attribute change (pure and mixed).
+	oldAttr := `<ws:view><ol start="1"><li>same item</li></ol><p>old paragraph</p></ws:view>`
+	pureAttr := `<ws:view><ol start="5"><li>same item</li></ol><p>old paragraph</p></ws:view>`
+	assertWSViewDiff(t, oldAttr, pureAttr, [3]int{0, 1, 0}, "mod:ol[0]")
+	mixedAttr := `<ws:view><ol start="5"><li>same item</li></ol><p>new paragraph</p></ws:view>`
+	assertWSViewDiff(t, oldAttr, mixedAttr, [3]int{0, 2, 0}, "mod:ol[0]", "mod:p[0]")
+
+	// Nested list kind and attribute changes alongside a sibling edit must not double-mark the parent li.
+	oldNested := `<ws:view><ul><li>parent<ul><li>nested</li></ul></li></ul><p>old paragraph</p></ws:view>`
+	curNested := `<ws:view><ul><li>parent<ol><li>nested</li></ol></li></ul><p>new paragraph</p></ws:view>`
+	d = assertWSViewDiff(t, oldNested, curNested, [3]int{0, 2, 0}, "mod:ul[0]/li[0]/ol[0]", "mod:p[0]")
+	wantAll(t, d.Items[0].Old, "<ul><li>nested</li></ul>")
+
+	oldNestedAttr := `<ws:view><ul><li>parent<ol start="1"><li>nested</li></ol></li></ul><p>old paragraph</p></ws:view>`
+	curNestedAttr := `<ws:view><ul><li>parent<ol start="3"><li>nested</li></ol></li></ul><p>new paragraph</p></ws:view>`
+	assertWSViewDiff(t, oldNestedAttr, curNestedAttr, [3]int{0, 2, 0}, "mod:ul[0]/li[0]/ol[0]", "mod:p[0]")
+
+	// Adding and removing a nested list leaves an unchanged parent li unmarked.
+	flat := `<ws:view><ul><li>parent</li></ul></ws:view>`
+	withNested := `<ws:view><ul><li>parent<ul><li>sub</li></ul></li></ul></ws:view>`
+	assertWSViewDiff(t, flat, withNested, [3]int{1, 0, 0}, "new:ul[0]/li[0]/ul[0]")
+	d = assertWSViewDiff(t, withNested, flat, [3]int{0, 0, 1}, "del:")
+	if d.Items[0].Container != "ul[0]/li[0]" || !d.Items[0].After || !strings.Contains(d.Items[0].Old, "<ul><li>sub</li></ul>") {
+		t.Fatalf("removed nested list anchor/snapshot: %+v", d.Items[0])
+	}
+
+	// Adding an li with a nested list marks both the trimmed li and its nested list; removing it preserves the nested subtree.
+	baseList := `<ws:view><ul><li>keep</li></ul></ws:view>`
+	addedItem := `<ws:view><ul><li>keep</li><li>added<ul><li>sub</li></ul></li></ul></ws:view>`
+	assertWSViewDiff(t, baseList, addedItem, [3]int{2, 0, 0}, "new:ul[0]/li[1]", "new:ul[0]/li[1]/ul[0]")
+	d = assertWSViewDiff(t, addedItem, baseList, [3]int{0, 0, 1}, "del:ul[0]/li[0]")
+	if !d.Items[0].After || !strings.Contains(d.Items[0].Old, "<ul><li>sub</li></ul>") {
+		t.Fatalf("removed li with nested list snapshot: %+v", d.Items[0])
+	}
+
+	// Author-supplied data-wsv-diff on list containers or items must not fabricate residue diffs.
+	spoof := ` data-wsv-diff='{"items":[{"k":"new","loc":""}]}'`
+	cleanList := `<ws:view><ul><li>same<ol><li>sub</li></ol></li></ul></ws:view>`
+	spoofList := strings.Replace(cleanList, "<ul", "<ul"+spoof, 1)
+	spoofList = strings.Replace(spoofList, "<ol", "<ol"+spoof, 1)
+	spoofList = strings.Replace(spoofList, "<li", "<li"+spoof, 1)
+	if got := diffWSView(cleanList, spoofList, nil, "test"); got == nil || len(got.Items) != 0 {
+		t.Fatalf("author metadata on list fabricated diff: %+v", got)
+	}
+}
