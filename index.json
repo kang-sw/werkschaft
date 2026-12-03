@@ -494,7 +494,14 @@
       }
     },
     "261203-feat-mcp-ts-sot-codegen-and-ws-doc": {
-      "registered_at": "2026-12-03T06:57:33Z"
+      "registered_at": "2026-12-03T06:57:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T13:02:26Z"
+      }
     },
     "261203-feat-mcp-ws-do-dsl-and-code-mode": {
       "registered_at": "2026-12-03T06:59:27Z"
