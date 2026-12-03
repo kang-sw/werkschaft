@@ -150,7 +150,7 @@ func (c *conv) handleMissingNativeSession(ev Event) bool {
 		if len(inputs) > 0 {
 			prompt += "\n\n" + strings.Join(inputs, "\n\n")
 		}
-		recoveryErr = c.sendRestoredSlotContinuation(prompt, c.compactInternalTurn || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn)
+		recoveryErr = c.sendRestoredSlotContinuation(prompt, c.compactInternalTurn || c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn)
 		c.update(func(rec *Record) { rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt })
 	}
 	if recoveryErr != nil {

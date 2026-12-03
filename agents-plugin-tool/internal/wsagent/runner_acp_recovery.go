@@ -130,7 +130,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 			if accepted := dead.acceptedInput(); len(accepted) > 0 {
 				prompt += " The accepted input below belongs to this same unfinished turn:\n\n" + strings.Join(accepted, "\n\n")
 			}
-			recoveryErr = c.sendRestoredSlotContinuation(prompt, resumeInternal || c.compactInternalTurn || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn)
+			recoveryErr = c.sendRestoredSlotContinuation(prompt, resumeInternal || c.compactInternalTurn || c.idleNudge.nudgeTurn, stageContinuation || c.idleNudge.continuationTurn)
 		}
 		// A held worker's standalone prompt rewrites its boundary. Keep the
 		// original reportable turn and mark through both success and failure. The
