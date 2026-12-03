@@ -188,7 +188,8 @@
       ctx.tr("js.settings.companion.group.avatar.title"),
       ctx.tr("js.settings.companion.vrm.drop_title"),
       ctx.tr("js.settings.companion.open_studio"),
-      "vrm", "avatar", "pack", "3d", "studio", "rig"
+      ctx.tr("js.settings.companion.open_studio_sm"),
+      "state machine", "vrm", "avatar", "pack", "3d", "studio", "rig"
     ])) return null;
 
     var canManagePacks = ctx.scope === "global" && canEditKey(ctx, "dashboard.companion_pack");
@@ -245,7 +246,14 @@
       studioBtn.disabled = !studioElig.ok;
       studioBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_tip" : studioElig.reasonKey);
       studioBtn.dataset.companionOpenStudio = active.id || "";
-      heroRight.append(studioBtn);
+      var studioSmBtn = ctx.button("cs-btn sm ghost", ctx.tr("js.settings.companion.open_studio_sm"), function () {
+        if (!studioElig.ok) return;
+        window.open("/companion/studio?pack=" + encodeURIComponent(active.id) + "&tab=sm", "_blank", "noopener");
+      });
+      studioSmBtn.disabled = !studioElig.ok;
+      studioSmBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_sm_tip" : studioElig.reasonKey);
+      studioSmBtn.dataset.companionOpenStudioSm = active.id || "";
+      heroRight.append(studioBtn, studioSmBtn);
 
       if (!resolved.isAuto && canWritePackKey && packEntry) {
         var autoBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.hero.use_auto"), function () {

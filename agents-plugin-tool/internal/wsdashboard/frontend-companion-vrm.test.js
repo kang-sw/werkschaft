@@ -282,7 +282,8 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       createImageBitmap: async () => ({ width: 128, height: 128, close() {} })
     });
 
-    C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
+    let menuOptions;
+    C.quickMenu = (...args) => { menuOptions = args[4]; return { rebuild() {}, measure() {}, place() {}, close() {} }; };
     C.vrmRuntimeLoader = async () => fakeThree.runtime;
 
     if (useFakeAdapter) {
@@ -307,7 +308,8 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       };
     }
 
-    const stage = C.mount({ pack: "vrm1", preset: "" }, () => {});
+    const stage = C.mount({ pack: "auto", preset: "" }, () => {});
+    assert.equal(menuOptions.getActiveVrmPackId(), "");
     for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
 
     const step = (dt = 40) => {
@@ -318,6 +320,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     step();
     const initial = stage.debugState();
     assert.equal(initial.renderer, "vrm");
+    assert.equal(menuOptions.getActiveVrmPackId(), "vrm1", "auto must resolve to the loaded concrete pack");
     assert.equal(initial.dock, "rail-slot");
     assert.equal(initial.vrmRailVisible, true);
     assert.equal(initial.hidden, false);
@@ -441,6 +444,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     stage.apply({ pack: "", preset: "" });
     for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
     assert.equal(stage.debugState().renderer, "none");
+    assert.equal(menuOptions.getActiveVrmPackId(), "", "cleared stage cannot deeplink a stale pack");
     assert.equal(slotEl.hidden, true);
     assert.equal(storage.get("ws.companion.vrmHeight"), "260", "switching VRM -> empty-state preserves user's VRM height preference");
 

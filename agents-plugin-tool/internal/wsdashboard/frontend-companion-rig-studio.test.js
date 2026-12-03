@@ -552,3 +552,67 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
 
   stage.dispose();
 });
+
+// Minimal DOM for entry-point behavior; buttons retain their real click handlers.
+function studioEntryNode(tag, cls, text) {
+  return { tagName: tag, className: cls, textContent: text, dataset: {}, children: [], listeners: {},
+    append(...nodes) { this.children.push(...nodes); }, prepend(n) { this.children.unshift(n); },
+    setAttribute() {}, addEventListener(k, fn) { this.listeners[k] = fn; },
+    replaceChildren() { this.children = []; }, contains(n) { return this.children.includes(n); }
+  };
+}
+
+test("quick menu opens the loaded VRM state machine only for local writers", () => {
+  let writable = true, packId = "actual pack/one";
+  const opened = [], menu = studioEntryNode("div"), hit = studioEntryNode("button");
+  const document = { documentElement: { hasAttribute: k => k === "data-sysopen" && writable },
+    createElement: studioEntryNode, addEventListener() {} };
+  const window = { WsCompanion: {}, open: (...args) => opened.push(args) };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-menu.js"), "utf8"),
+    { window, document, wsT: k => k });
+  const controls = window.WsCompanion.quickMenu(studioEntryNode("div"), hit, menu, {signal: {}}, {
+    getConfig: () => ({ pack: "auto" }), getActiveVrmPackId: () => packId,
+    returnHome() {}, resetSize() {}, mute() {}
+  });
+  const button = () => menu.children.find(n => n.textContent === "js.companion.open_studio_sm");
+  controls.rebuild();
+  assert.ok(button());
+  menu.hidden = false; button().listeners.click();
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(opened, [["/companion/studio?pack=actual%20pack%2Fone&tab=sm", "_blank", "noopener"]]);
+  const stale = button(); writable = false; stale.listeners.click();
+  assert.equal(opened.length, 1);
+  controls.rebuild(); assert.equal(button(), undefined);
+  writable = true; packId = ""; controls.rebuild(); assert.equal(button(), undefined);
+});
+
+test("settings avatar hero state-machine button follows studio eligibility and search", () => {
+  for (const kind of ["local", "remote"]) {
+    const opened = [], buttons = [];
+    const active = {id: "pack one", renderer: "vrm", origin: {kind}};
+    let keywords;
+    const shared = {
+      state: {}, canEditKey: () => false, resolveActivePack: () => ({active, isAuto: true, packs: []}),
+      groupMatchesFilter: (ctx, keys, words) => { keywords = words; return true; },
+      makeGroup: () => studioEntryNode("div")
+    };
+    const ctx = {
+      byKey: new Map(), specFor() {}, tr: k => k, el: studioEntryNode,
+      svgIcon: () => studioEntryNode("svg"),
+      append(n, ...children) { n.append(...children); return n; },
+      button(cls, text, click) { const n = studioEntryNode("button", cls, text); n.click = click; buttons.push(n); return n; }
+    };
+    const window = {WsSettingsCompanionShared: shared, open: (...args) => opened.push(args)};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-settings-companion-packs.js"), "utf8"),
+      {window, document: {createElementNS: (ns, tag) => studioEntryNode(tag)}});
+    window.WsSettingsCompanionPacks.renderAvatarGroup(ctx);
+    const sm = buttons.find(n => n.dataset.companionOpenStudioSm);
+    assert.ok(sm);
+    assert.equal(sm.textContent, "js.settings.companion.open_studio_sm");
+    assert.equal(sm.disabled, kind !== "local");
+    sm.click();
+    assert.deepEqual(opened, kind === "local" ? [["/companion/studio?pack=pack%20one&tab=sm", "_blank", "noopener"]] : []);
+    assert.ok(keywords.includes("state machine"));
+    assert.ok(keywords.includes("js.settings.companion.open_studio_sm"));
+  }
+});

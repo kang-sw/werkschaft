@@ -580,6 +580,7 @@
     }, () => notice("pack_failed"));
 
     controls = C.quickMenu(S.node, S.character, S.menu, options, {
+      getActiveVrmPackId: () => isVrm() ? S.model?.id || "" : "",
       getConfig: () => S.currentConfig,
       async setConfig(key, value) {
         const response = await fetch("/api/config/set", {
