@@ -3,6 +3,7 @@ package wsagent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -29,6 +31,7 @@ var retiredPiSessionFile = filepath.Join("pi", "session.jsonl")
 // entire directory. Publish a complete backup beside sessions/ before close
 // can make a Pi record eligible for that sweeper.
 func (r *Runner) archiveRetiredPiHistory(rec Record) error {
+	hasCompleteArchive := r.piCompleteArchives[rec.ReplyID]
 	if r.piArchiveIDs == nil {
 		r.piArchiveIDs = make(map[string]bool)
 	}
@@ -54,28 +57,63 @@ func (r *Runner) archiveRetiredPiHistory(rec Record) error {
 		}
 		recBytes = append(raw, '\n')
 	}
-	if info, err := os.Stat(dest); err == nil {
+	// Source stats are sampled before and after full verification so a concurrent
+	// writer cannot turn unverified bytes into a trusted cache entry.
+	var before wsmeta.RetiredPiArchiveStamp
+	var fingerprintErr error
+	cacheable := r.meta != nil && rec.ClosedAt != "" && rec.HolderID == ""
+	if cacheable {
+		before, fingerprintErr = retiredPiSourceFingerprint(source)
+		digest := fmt.Sprintf("%x", sha256.Sum256(recBytes))
+		if hasCompleteArchive && fingerprintErr == nil {
+			// Copied JSONL needs full verification; hard links also require the
+			// source identity to survive unchanged across restarts.
+			if stamp, ok := r.retiredPiArchiveStamps()[rec.ReplyID]; ok && stamp.RecordSHA256 == digest &&
+				retiredPiFingerprintMatches(stamp, before) && retiredPiStampClean(stamp) &&
+				(!stamp.PiPresent || (stamp.PiHardlinked && stamp.PiIdentity != "")) {
+				return nil
+			}
+		}
+	}
+	if info, err := wsstate.Stat(dest); err == nil {
 		if !info.IsDir() {
 			return errors.New("the retired Pi history path is not a directory")
 		}
-		// An older daemon can add history between two 0.52 runs. Refresh
-		// the recovery copy when the surviving session has changed.
-		if changed, err := retiredPiHistoryChangedWithRecord(source, dest, recBytes); err != nil || !changed {
+		// An older daemon can add history between two runs. Refresh the recovery
+		// copy when the surviving session has changed.
+		changed, err := retiredPiHistoryChangedWithRecord(source, dest, recBytes)
+		if err != nil {
 			return err
 		}
-		return stageRetiredPiHistory(source, dest, true, recBytes)
+		if changed {
+			if err := stageRetiredPiHistory(source, dest, true, recBytes); err != nil {
+				return err
+			}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	} else {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return err
+		}
+		if err := stageRetiredPiHistory(source, dest, false, recBytes); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return err
+	if r.piCompleteArchives == nil {
+		r.piCompleteArchives = make(map[string]bool)
 	}
-	return stageRetiredPiHistory(source, dest, false, recBytes)
+	r.piCompleteArchives[rec.ReplyID] = true
+	if cacheable && fingerprintErr == nil {
+		r.rememberRetiredPiArchive(rec.ReplyID, source, dest, recBytes, before)
+	}
+	return nil
 }
 
 func (r *Runner) restoreRetiredPiHistory() {
 	root := filepath.Join(r.opts.Dir, retiredPiHistoryDir)
-	entries, err := os.ReadDir(root)
+	r.piCompleteArchives = make(map[string]bool)
+	entries, err := wsstate.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
@@ -83,9 +121,11 @@ func (r *Runner) restoreRetiredPiHistory() {
 		fmt.Fprintf(r.opts.Log, "agent: read retired Pi history: %v\n", err)
 		return
 	}
+	byName := make(map[string]os.DirEntry, len(entries))
 	ids := make(map[string]bool, len(entries))
 	r.piArchiveIDs = make(map[string]bool, len(entries))
 	for _, e := range entries {
+		byName[e.Name()] = e
 		id := strings.TrimSuffix(strings.TrimSuffix(e.Name(), previousPiHistorySuffix), stagedPiHistorySuffix)
 		if !wsdashboard.ValidReplyID(id) {
 			continue
@@ -104,26 +144,45 @@ func (r *Runner) restoreRetiredPiHistory() {
 			r.finishRetiredPiPurge(id)
 		}
 	}
+	sessions := make(map[string]os.DirEntry)
+	if len(ids) > 0 {
+		entries, err := wsstate.ReadDir(filepath.Dir(wsdashboard.SessionDir(r.opts.Dir, "id")))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(r.opts.Log, "agent: read sessions for retired Pi history: %v\n", err)
+			return
+		}
+		for _, entry := range entries {
+			sessions[entry.Name()] = entry
+		}
+	}
 	for id := range ids {
 		if _, purging := r.piPurges[id]; purging {
 			continue
 		}
 		source := filepath.Join(root, id)
-		if err := recoverRetiredPiArchive(source); err != nil {
-			fmt.Fprintf(r.opts.Log, "agent %s: recover retired Pi archive: %v\n", id, err)
+		complete := byName[id] != nil && byName[id].IsDir()
+		if previous := byName[id+previousPiHistorySuffix]; previous != nil {
+			if err := recoverRetiredPiArchive(source); err != nil {
+				fmt.Fprintf(r.opts.Log, "agent %s: recover retired Pi archive: %v\n", id, err)
+				continue
+			}
+			complete = complete || (byName[id] == nil && previous.IsDir())
+		}
+		if !complete {
 			continue
 		}
+		r.piCompleteArchives[id] = true
 		dest := wsdashboard.SessionDir(r.opts.Dir, id)
-		_, statErr := os.Stat(dest)
-		missingDir := errors.Is(statErr, os.ErrNotExist)
+		entry := sessions[id]
+		missingDir := entry == nil
 		missingMeta := r.meta != nil && (r.metaSnap == nil || r.metaSnap.Records[id].ReplyID == "")
 		if !missingDir && !missingMeta {
 			continue
 		}
-		if statErr != nil && !missingDir {
+		if entry != nil && !entry.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(recordPath(source))
+		raw, err := wsstate.ReadFile(recordPath(source))
 		var rec Record
 		if err == nil {
 			rec, err = decodeRecord(recordPath(source), id, raw)
@@ -169,13 +228,13 @@ func (r *Runner) restoreRetiredPiHistory() {
 // the new one. An interrupted refresh can recover either complete copy.
 func recoverRetiredPiArchive(dest string) error {
 	previous := dest + previousPiHistorySuffix
-	if _, err := os.Stat(previous); err != nil {
+	if _, err := wsstate.Stat(previous); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
-	if info, err := os.Stat(dest); errors.Is(err, os.ErrNotExist) {
+	if info, err := wsstate.Stat(dest); errors.Is(err, os.ErrNotExist) {
 		return os.Rename(previous, dest)
 	} else if err != nil {
 		return err
@@ -197,7 +256,7 @@ func retiredPiHistoryChanged(source, archive string) (bool, error) {
 func retiredPiHistoryChangedWithRecord(source, archive string, recBytes []byte) (bool, error) {
 	for _, name := range retiredPiHistoryFiles() {
 		if name == recordFileName && len(recBytes) > 0 {
-			saved, err := os.ReadFile(filepath.Join(archive, name))
+			saved, err := wsstate.ReadFile(filepath.Join(archive, name))
 			if errors.Is(err, os.ErrNotExist) {
 				return true, nil
 			}
@@ -213,7 +272,7 @@ func retiredPiHistoryChangedWithRecord(source, archive string, recBytes []byte) 
 			return changed, err
 		}
 	}
-	if pi, err := os.Lstat(filepath.Join(source, "pi")); err == nil && pi.IsDir() {
+	if pi, err := wsstate.Lstat(filepath.Join(source, "pi")); err == nil && pi.IsDir() {
 		if changed, err := retiredPiFileChanged(source, archive, retiredPiSessionFile); changed || err != nil {
 			return changed, err
 		}
@@ -221,7 +280,7 @@ func retiredPiHistoryChangedWithRecord(source, archive string, recBytes []byte) 
 		return false, err
 	}
 	ring := wslive.RingDir(source)
-	info, err := os.Lstat(ring)
+	info, err := wsstate.Lstat(ring)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return false, nil
 	}
@@ -249,7 +308,7 @@ func retiredPiHistoryChangedWithRecord(source, archive string, recBytes []byte) 
 
 func retiredPiFileChanged(source, archive, name string) (bool, error) {
 	from, to := filepath.Join(source, name), filepath.Join(archive, name)
-	current, err := os.Lstat(from)
+	current, err := wsstate.Lstat(from)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -259,7 +318,7 @@ func retiredPiFileChanged(source, archive, name string) (bool, error) {
 	if !current.Mode().IsRegular() {
 		return false, fmt.Errorf("retired Pi history file %s is not regular", name)
 	}
-	prior, err := os.Lstat(to)
+	prior, err := wsstate.Lstat(to)
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
@@ -275,12 +334,12 @@ func retiredPiFileChanged(source, archive, name string) (bool, error) {
 	if current.Size() != prior.Size() {
 		return true, nil
 	}
-	live, err := os.Open(from)
+	live, err := wsstate.Open(from)
 	if err != nil {
 		return false, err
 	}
 	defer live.Close()
-	saved, err := os.Open(to)
+	saved, err := wsstate.Open(to)
 	if err != nil {
 		return false, err
 	}
@@ -329,7 +388,7 @@ func stageRetiredPiHistory(source, dest string, refresh bool, recBytes []byte) e
 			return err
 		}
 	}
-	if _, err := os.Stat(recordPath(stage)); err != nil {
+	if _, err := wsstate.Stat(recordPath(stage)); err != nil {
 		return err
 	}
 	if err := copyRetiredPiRing(source, prior, stage); err != nil {
@@ -353,7 +412,7 @@ func stageRetiredPiHistory(source, dest string, refresh bool, recBytes []byte) e
 
 func copyRetiredPiRing(source, prior, dest string) error {
 	live, stage := wslive.RingDir(source), wslive.RingDir(dest)
-	info, err := os.Lstat(live)
+	info, err := wsstate.Lstat(live)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -367,7 +426,7 @@ func copyRetiredPiRing(source, prior, dest string) error {
 		return nil
 	}
 	saved := wslive.RingDir(prior)
-	if _, err := os.Lstat(saved); errors.Is(err, os.ErrNotExist) {
+	if _, err := wsstate.Lstat(saved); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
@@ -376,7 +435,7 @@ func copyRetiredPiRing(source, prior, dest string) error {
 }
 
 func copyRetiredPiJSONL(source, prior, dest string) error {
-	pi, err := os.Lstat(filepath.Join(source, "pi"))
+	pi, err := wsstate.Lstat(filepath.Join(source, "pi"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -391,15 +450,15 @@ func copyRetiredPiJSONL(source, prior, dest string) error {
 
 func copyRetiredPiFile(source, prior, dest, name string, link bool) error {
 	from, to := filepath.Join(source, name), filepath.Join(dest, name)
-	info, err := os.Lstat(from)
+	info, err := wsstate.Lstat(from)
 	// A partial prune can leave valid metadata beside missing history.
 	if prior != "" && errors.Is(err, os.ErrNotExist) {
 		from = filepath.Join(prior, name)
-		info, err = os.Lstat(from)
+		info, err = wsstate.Lstat(from)
 	} else if prior != "" && err == nil && link {
 		// Prefer the complete copy when the live JSONL is shorter.
 		saved := filepath.Join(prior, name)
-		savedInfo, savedErr := os.Lstat(saved)
+		savedInfo, savedErr := wsstate.Lstat(saved)
 		if savedErr == nil && savedInfo.Size() > info.Size() {
 			from, info = saved, savedInfo
 		} else if savedErr != nil && !errors.Is(savedErr, os.ErrNotExist) {
@@ -427,12 +486,12 @@ func copyRetiredPiFile(source, prior, dest, name string, link bool) error {
 			return nil
 		}
 	}
-	in, err := os.Open(from)
+	in, err := wsstate.Open(from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := wsstate.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

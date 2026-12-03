@@ -62,11 +62,11 @@ func (s *Store) PutRecord(ctx context.Context, replyID, sessionGen string, recor
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_records(reply_id, session_gen, snapshot_json, next_delta) VALUES(?, ?, ?, 1)
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO agent_records(reply_id, session_gen, snapshot_json, next_delta) VALUES(?, ?, ?, 1)
 			ON CONFLICT(reply_id) DO UPDATE SET session_gen = excluded.session_gen, snapshot_json = excluded.snapshot_json, next_delta = 1`, replyID, sessionGen, record); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM agent_record_deltas WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM agent_record_deltas WHERE reply_id = ?`, replyID)
 		return err
 	})
 }
@@ -91,7 +91,7 @@ func (s *Store) PatchRecord(ctx context.Context, replyID string, patch map[strin
 			return err
 		}
 		var next int64
-		if err := tx.QueryRowContext(ctx, `SELECT next_delta FROM agent_records WHERE reply_id = ?`, replyID).Scan(&next); errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRowContext(driverCtx(ctx), `SELECT next_delta FROM agent_records WHERE reply_id = ?`, replyID).Scan(&next); errors.Is(err, sql.ErrNoRows) {
 			return ErrNoRecord
 		} else if err != nil {
 			return err
@@ -124,7 +124,7 @@ func (s *Store) PatchRecord(ctx context.Context, replyID string, patch map[strin
 						return err
 					}
 				}
-				if _, err := tx.ExecContext(ctx, `DELETE FROM agent_holder_cursors WHERE reply_id = ?`, replyID); err != nil {
+				if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM agent_holder_cursors WHERE reply_id = ?`, replyID); err != nil {
 					return err
 				}
 			}
@@ -132,10 +132,10 @@ func (s *Store) PatchRecord(ctx context.Context, replyID string, patch map[strin
 		if next > RecordDeltaBound {
 			return s.compactRecord(ctx, tx, replyID, raw)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_record_deltas(reply_id, seq, patch_json) VALUES(?, ?, ?)`, replyID, next, raw); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO agent_record_deltas(reply_id, seq, patch_json) VALUES(?, ?, ?)`, replyID, next, raw); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE agent_records SET next_delta = ? WHERE reply_id = ?`, next+1, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `UPDATE agent_records SET next_delta = ? WHERE reply_id = ?`, next+1, replyID)
 		return err
 	})
 }
@@ -150,10 +150,10 @@ func (s *Store) compactRecord(ctx context.Context, tx *sql.Tx, replyID string, e
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_records SET snapshot_json = ?, next_delta = 1 WHERE reply_id = ?`, folded, replyID); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE agent_records SET snapshot_json = ?, next_delta = 1 WHERE reply_id = ?`, folded, replyID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM agent_record_deltas WHERE reply_id = ?`, replyID)
+	_, err = tx.ExecContext(driverCtx(ctx), `DELETE FROM agent_record_deltas WHERE reply_id = ?`, replyID)
 	return err
 }
 
@@ -194,10 +194,10 @@ func (s *Store) SetHolderCursor(ctx context.Context, replyID, holderID string, s
 		if current != holderID {
 			return fmt.Errorf("%w: %s holds %s, not %s", ErrStaleHolder, current, replyID, holderID)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM agent_holder_cursors WHERE reply_id = ? AND holder_id != ?`, replyID, holderID); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM agent_holder_cursors WHERE reply_id = ? AND holder_id != ?`, replyID, holderID); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agent_holder_cursors(reply_id, holder_id, holder_seq) VALUES(?, ?, ?)
+		_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO agent_holder_cursors(reply_id, holder_id, holder_seq) VALUES(?, ?, ?)
 			ON CONFLICT(reply_id, holder_id) DO UPDATE SET holder_seq = excluded.holder_seq
 			WHERE excluded.holder_seq > agent_holder_cursors.holder_seq`, replyID, holderID, int64(seq))
 		return err
@@ -240,7 +240,7 @@ func (s *Store) DeleteRecord(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM agent_records WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM agent_records WHERE reply_id = ?`, replyID)
 		return err
 	})
 }
@@ -255,7 +255,7 @@ func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, 
 			return err
 		}
 		var gen string
-		if err := q.QueryRowContext(ctx, `SELECT session_gen FROM agent_records WHERE reply_id = ?`, replyID).Scan(&gen); errors.Is(err, sql.ErrNoRows) {
+		if err := q.QueryRowContext(driverCtx(ctx), `SELECT session_gen FROM agent_records WHERE reply_id = ?`, replyID).Scan(&gen); errors.Is(err, sql.ErrNoRows) {
 			return nil
 		} else if err != nil {
 			return err
@@ -280,10 +280,10 @@ func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, 
 
 func loadRecordParts(ctx context.Context, q querier, replyID string) ([]byte, [][]byte, error) {
 	var snapshot []byte
-	if err := q.QueryRowContext(ctx, `SELECT snapshot_json FROM agent_records WHERE reply_id = ?`, replyID).Scan(&snapshot); err != nil {
+	if err := q.QueryRowContext(driverCtx(ctx), `SELECT snapshot_json FROM agent_records WHERE reply_id = ?`, replyID).Scan(&snapshot); err != nil {
 		return nil, nil, err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT patch_json FROM agent_record_deltas WHERE reply_id = ? ORDER BY seq`, replyID)
+	rows, err := q.QueryContext(driverCtx(ctx), `SELECT patch_json FROM agent_record_deltas WHERE reply_id = ? ORDER BY seq`, replyID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -300,7 +300,7 @@ func loadRecordParts(ctx context.Context, q querier, replyID string) ([]byte, []
 }
 
 func loadCursors(ctx context.Context, q querier, replyID string) (map[string]uint64, error) {
-	rows, err := q.QueryContext(ctx, `SELECT holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id = ?`, replyID)
+	rows, err := q.QueryContext(driverCtx(ctx), `SELECT holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id = ?`, replyID)
 	if err != nil {
 		return nil, err
 	}

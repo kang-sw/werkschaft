@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -36,6 +37,7 @@ import (
 // and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
 // live.
 func dashboardCommand(args []string) {
+	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
 	lan := fs.Bool("lan", false, "listen on every network interface and admit a request from another device only with the LAN access token; the starter (daemon-start, or ws-mcp serve) passes it when the global dashboard.lan_enabled value is on")
@@ -70,10 +72,9 @@ func dashboardCommand(args []string) {
 	// The content hash is this executable's own: the staged copy a launcher
 	// made has the plugin binary's content, so the launcher's and the
 	// starter's hashes of their binaries compare against it.
-	contentHash := ""
-	if exe != "" {
-		contentHash = wsdashboard.ExecutableContentHash(exe)
-	}
+	hashPhase := wsstate.BeginStartupPhase()
+	contentHash, exeInfo := hashExecutableWithStableInfo(exe)
+	hashPhase = hashPhase.Finish()
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
 	// Dev assets switch on before the daemon serves its first request. The
@@ -185,6 +186,10 @@ func dashboardCommand(args []string) {
 	// before closing SQLite and releasing the dashboard lock (2122).
 	var exportMailbox lateFunc
 	var stopTrackers lateFunc
+	var stopRemoteMail lateFunc
+	var remoteStartupMu sync.Mutex
+	remoteMailCtx, cancelRemoteMail := context.WithCancel(context.Background())
+	defer cancelRemoteMail()
 	// The holders a predecessor left running are found in the state
 	// directory; the interpreter for a new one is the launcher's own. The
 	// runner takes the manager first: it rejoins its lead sessions'
@@ -306,20 +311,21 @@ func dashboardCommand(args []string) {
 		return
 	}
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-		Dir:          dir,
-		Port:         *port,
-		LAN:          *lan,
-		Version:      version,
-		StartIntent:  intent,
-		BelowFloor:   *belowFloor,
-		BuildTime:    *buildTime,
-		ContentHash:  contentHash,
-		Executable:   exe,
-		LockWait:     *lockWait,
-		Log:          logw,
-		LogUnderLock: logw.begin,
-		Proxy:        host,
-		Pprof:        wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Dir:            dir,
+		Port:           *port,
+		LAN:            *lan,
+		Version:        version,
+		StartIntent:    intent,
+		BelowFloor:     *belowFloor,
+		BuildTime:      *buildTime,
+		ContentHash:    contentHash,
+		Executable:     exe,
+		ExecutableInfo: exeInfo,
+		LockWait:       *lockWait,
+		Log:            logw,
+		LogUnderLock:   logw.begin,
+		Proxy:          host,
+		Pprof:          wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
@@ -373,6 +379,10 @@ func dashboardCommand(args []string) {
 			onHired.Store(&hiredFn)
 		},
 		BeforeUnlock: func() {
+			remoteStartupMu.Lock()
+			cancelRemoteMail()
+			stopRemoteMail.call()
+			remoteStartupMu.Unlock()
 			var wg sync.WaitGroup
 			run := func(fn func()) {
 				wg.Add(1)
@@ -428,19 +438,20 @@ func dashboardCommand(args []string) {
 		closeTracker()
 		fatal("dashboard", err)
 	}
+	hashPhase.Log(logw, "dashboard", "executableHash")
 	// Open the store now, so the start's import of the legacy files (and a
 	// wait on a predecessor still releasing the ring) is not on a session's
 	// first mailbox call.
+	mailPhase := wsstate.BeginStartupPhase()
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
 	}
-	daemon.Index().Refresh()
-	if err := remoteMail.reconcile(context.Background()); err != nil {
-		fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
-	}
-	if err := remoteBridge.start(context.Background()); err != nil {
-		fmt.Fprintf(logw, "dashboard: remote bridge start: %v\n", err)
-	}
+	mailPhase.Log(logw, "dashboard", "OpenPersistent")
+	// Serialize worker creation/binding with teardown: cancellation before a
+	// late binding must never let reconciliation race the closed stores.
+	remoteStartupMu.Lock()
+	stopRemoteMail.set(startRemoteMailAfterRefresh(remoteMailCtx, daemon.InitialRefreshDone(), remoteMail.reconcile, remoteBridge.start, logw))
+	remoteStartupMu.Unlock()
 	stopMailboxSweep := startMailboxSweep(logw)
 	// The export for a previous version runs under the dashboard lock: an
 	// older daemon that takes the lock after it never has its own mail
@@ -553,6 +564,7 @@ func dashboardCommand(args []string) {
 		})
 	}
 	stopTrackers.set(stopAllTrackers)
+	totalPhase.Log(logw, "dashboard", "dashboardCommand_total")
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	select {

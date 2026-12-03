@@ -139,7 +139,7 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		if len(clean) > 0 {
-			stmt, err := tx.PrepareContext(ctx, `
+			stmt, err := tx.PrepareContext(driverCtx(ctx), `
 				INSERT INTO harness_token_usage_buckets (
 					bucket_start, harness, account_key, model,
 					input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
@@ -157,7 +157,7 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 			}
 			defer stmt.Close()
 			for _, b := range clean {
-				if _, err := stmt.ExecContext(ctx,
+				if _, err := stmt.ExecContext(driverCtx(ctx),
 					b.BucketStart, b.Harness, b.AccountKey, b.Model,
 					b.InputTokens, b.OutputTokens, b.CacheReadTokens, b.CacheWriteTokens, b.Turns, b.UpdatedAt,
 				); err != nil {
@@ -166,7 +166,7 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 			}
 		}
 		if pruneBeforeMs > 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM harness_token_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_token_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
 				return err
 			}
 		}
@@ -181,7 +181,7 @@ func (s *Store) LoadHarnessTokenUsage(ctx context.Context, sinceMs int64) ([]Har
 	}
 	var out []HarnessTokenUsageBucket
 	err := s.read(ctx, func(q querier) error {
-		rows, err := q.QueryContext(ctx, `
+		rows, err := q.QueryContext(driverCtx(ctx), `
 			SELECT bucket_start, harness, account_key, model,
 			       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
 			FROM harness_token_usage_buckets

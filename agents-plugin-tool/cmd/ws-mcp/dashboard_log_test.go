@@ -94,7 +94,9 @@ func TestDashboardLogRotation(t *testing.T) {
 	l := openDashboardLog(dir)
 	end := l.begin()
 	defer end()
-	data := bytes.Repeat([]byte("a"), dashboardLogCap)
+	stamp := "2026-12-03T06:00:00.123Z "
+	l.now = func() time.Time { return time.Date(2026, 12, 3, 6, 0, 0, 123000000, time.UTC) }
+	data := bytes.Repeat([]byte("a"), dashboardLogCap-len(stamp))
 	if _, err := l.Write(data); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +106,7 @@ func TestDashboardLogRotation(t *testing.T) {
 	if _, err := l.Write([]byte("next")); err != nil {
 		t.Fatal(err)
 	}
-	if got := readDashboardLog(t, l.path+".1"); got != string(data) {
+	if got := readDashboardLog(t, l.path+".1"); got != stamp+string(data) {
 		t.Fatal("rotation lost contents")
 	}
 	if got := readDashboardLog(t, l.path); got != "next" {
@@ -147,5 +149,34 @@ func TestDashboardLogStartupFailureEndsUnderLock(t *testing.T) {
 	}
 	if !strings.Contains(fallback.String(), "late failure") {
 		t.Fatal("late diagnostic missing")
+	}
+}
+
+func TestDashboardLogTimestamps(t *testing.T) {
+	for _, chunks := range [][]string{{"hello\n"}, {"hello\nworld\n"}, {"hel", "lo\n", "world", "\n"}} {
+		t.Run(strings.Join(chunks, "_"), func(t *testing.T) {
+			l := openDashboardLog(t.TempDir())
+			var fallback bytes.Buffer
+			l.fallback = &fallback
+			l.Write([]byte("before\n"))
+			l.now = func() time.Time { return time.Date(2026, 12, 3, 15, 0, 0, 123000000, time.FixedZone("KST", 9*60*60)) }
+			end := l.begin()
+			for _, chunk := range chunks {
+				n, err := l.Write([]byte(chunk))
+				if err != nil || n != len(chunk) {
+					t.Fatalf("Write = %d, %v", n, err)
+				}
+			}
+			end()
+			l.Write([]byte("after\n"))
+			want := strings.ReplaceAll(strings.TrimSuffix(strings.Join(chunks, ""), "\n"), "\n", "\n2026-12-03T06:00:00.123Z ")
+			want = "2026-12-03T06:00:00.123Z " + want + "\n"
+			if got := readDashboardLog(t, l.path); got != want {
+				t.Fatalf("got %q want %q", got, want)
+			}
+			if fallback.String() != "before\nafter\n" {
+				t.Fatal(fallback.String())
+			}
+		})
 	}
 }

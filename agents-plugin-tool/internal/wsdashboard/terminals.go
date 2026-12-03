@@ -125,7 +125,11 @@ func newTerminals(host TerminalHost, log io.Writer) *terminals {
 // firstScan runs the manager's first scan and marks the registry ready.
 // The daemon calls it once, before the manager's own rescans.
 func (ts *terminals) firstScan() {
-	ts.host.Scan()
+	if host, ok := ts.host.(interface{ ScanForStartup() }); ok {
+		host.ScanForStartup()
+	} else {
+		ts.host.Scan()
+	}
 	ts.sync()
 	close(ts.scanned)
 }

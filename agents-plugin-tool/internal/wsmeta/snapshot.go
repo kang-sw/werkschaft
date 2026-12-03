@@ -10,16 +10,18 @@ import (
 // startup: owners serve their reads from memory afterwards (performance.md
 // Rule 1). Raw JSON fields keep every member the documents carried.
 type Snapshot struct {
-	Records      map[string]AgentRecord
-	Permissions  map[string]Permission
-	Labels       map[string]string
-	AckChecks    map[string]json.RawMessage
-	Hiring       map[string]Hiring
-	Support      Support
-	PiProbes     map[PiProbeKey]PiProbe
-	RailLayout   *RailLayout // nil when no layout was imported
-	LatestUsage  map[string]LatestUsage
-	UsageHistory map[string]UsageHistory
+	RetiredPiArchives        map[string]RetiredPiArchiveStamp
+	RetiredPiPurges          map[string]string
+	Records                  map[string]AgentRecord
+	Permissions              map[string]Permission
+	Labels                   map[string]string
+	AckChecks                map[string]json.RawMessage
+	Hiring                   map[string]Hiring
+	Support                  Support
+	PiProbes                 map[PiProbeKey]PiProbe
+	RailLayout               *RailLayout // nil when no layout was imported
+	LatestUsage              map[string]LatestUsage
+	UsageHistory             map[string]UsageHistory
 	Memos                    map[string]MemoDoc
 	TrackerHooks             map[TrackerHookKey]TrackerHookState
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
@@ -204,7 +206,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 
 // each runs query and calls scan per row.
 func each(ctx context.Context, q querier, query string, scan func(row interface{ Scan(...any) error }) error) error {
-	rows, err := q.QueryContext(ctx, query)
+	rows, err := q.QueryContext(driverCtx(ctx), query)
 	if err != nil {
 		return err
 	}
@@ -225,6 +227,22 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 		snapshot []byte
 		deltas   [][]byte
 		cursors  map[string]uint64
+	}
+	archives, err := loadRetiredPiArchives(ctx, q)
+	if err != nil {
+		return err
+	}
+	snap.RetiredPiArchives = archives
+	snap.RetiredPiPurges = make(map[string]string)
+	if err := each(ctx, q, `SELECT reply_id, worktree FROM retired_pi_purges`, func(row scanner) error {
+		var id, worktree string
+		if err := row.Scan(&id, &worktree); err != nil {
+			return err
+		}
+		snap.RetiredPiPurges[id] = worktree
+		return nil
+	}); err != nil {
+		return err
 	}
 	parts := map[string]*recordParts{}
 	steps := []struct {

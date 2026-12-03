@@ -28,6 +28,9 @@ type Hub struct {
 	mu               sync.Mutex
 	opMu             sync.Mutex
 	scanMu           sync.Mutex
+	startupMu        sync.Mutex
+	initialScanned   bool
+	attachGeneration func(context.Context, core.Record) (*core.Client, error)
 	generations      map[string]*generation
 	entries          map[string]*entry
 	rawIDs           map[string]string
@@ -143,7 +146,15 @@ func (h *Hub) Run() {
 	if budget <= 0 {
 		budget = 10 * time.Second
 	}
-	h.scanCoreWithBudget(budget)
+	h.startupMu.Lock()
+	h.mu.Lock()
+	complete := h.initialScanned && !h.incomplete
+	h.mu.Unlock()
+	complete = complete && !h.opts.Legacy.List().Incomplete
+	if !complete {
+		h.scanCoreWithBudget(budget)
+	}
+	h.startupMu.Unlock()
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -151,7 +162,14 @@ func (h *Hub) Run() {
 	}
 	h.wg.Add(1)
 	// Legacy.Run starts with its own legacy scan, then rescans periodically.
-	go func() { defer h.wg.Done(); h.opts.Legacy.Run() }()
+	go func() {
+		defer h.wg.Done()
+		if complete {
+			h.opts.Legacy.RunAfterScan()
+		} else {
+			h.opts.Legacy.Run()
+		}
+	}()
 	h.mu.Unlock()
 	<-h.done
 }

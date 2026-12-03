@@ -50,6 +50,9 @@ const (
 	// background checkpoint folds the WAL into the database, away from any
 	// interactive action. wal_autocheckpoint is off.
 	CheckpointIdle = 30 * time.Second
+
+	// JournalSizeLimit caps retained WAL capacity after checkpoint reuse.
+	JournalSizeLimit = 16 << 20
 )
 
 var (
@@ -74,6 +77,10 @@ type Options struct {
 	// CheckpointIdle overrides CheckpointIdle; a negative value disables the
 	// background checkpoint (Close still checkpoints).
 	CheckpointIdle time.Duration
+	// CheckpointMaxDirtyAge defaults to five minutes; negative disables it.
+	CheckpointMaxDirtyAge time.Duration
+	// CheckpointMaxWrites defaults to 500 commits; negative disables it.
+	CheckpointMaxWrites int
 }
 
 // Store is the held metadata database of one dashboard state directory.
@@ -94,6 +101,9 @@ type Store struct {
 	closed          bool
 	imported        bool // the import marker is known to have committed
 	checkpointTimer *time.Timer
+	checkpointDue   time.Time
+	dirtyWrites     int
+	firstDirtyAt    time.Time
 }
 
 // Open opens or creates dir's metadata database, configures the held
@@ -116,6 +126,12 @@ func Open(dir string, opts Options) (*Store, error) {
 		// Regular files only; retries a Windows sharing violation
 		// (antivirus, indexer) before failing.
 		opts.ReadFile = readRegularFile
+	}
+	if opts.CheckpointMaxDirtyAge == 0 {
+		opts.CheckpointMaxDirtyAge = 5 * time.Minute
+	}
+	if opts.CheckpointMaxWrites == 0 {
+		opts.CheckpointMaxWrites = 500
 	}
 	if opts.CheckpointIdle == 0 {
 		opts.CheckpointIdle = CheckpointIdle
@@ -147,10 +163,11 @@ func Open(dir string, opts Options) (*Store, error) {
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA wal_autocheckpoint=0`,
+		fmt.Sprintf("PRAGMA journal_size_limit=%d", JournalSizeLimit),
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
-		if err := retry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
+		if err := retry(ctx, func() error { _, err := db.ExecContext(driverCtx(ctx), stmt); return err }); err != nil {
 			_ = db.Close()
 			return nil, s.openError(stmt, err)
 		}
@@ -204,16 +221,16 @@ func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) migrate(ctx context.Context) error {
 	return retry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
+		tx, err := s.db.BeginTx(driverCtx(ctx), nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
 			return err
 		}
 		var raw string
-		switch err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); {
+		switch err := tx.QueryRowContext(driverCtx(ctx), `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return err
@@ -227,11 +244,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 		for _, stmt := range schema {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), stmt); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(SchemaVersion)); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(SchemaVersion)); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -328,6 +345,28 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS retired_pi_purges (
 		reply_id TEXT PRIMARY KEY,
 		worktree TEXT NOT NULL
+	)`,
+
+	// T0 additive cache: older schema-1 binaries ignore and preserve this table.
+	`CREATE TABLE IF NOT EXISTS retired_pi_archives (
+		reply_id TEXT PRIMARY KEY,
+		record_sha256 TEXT NOT NULL,
+		verified_at INTEGER NOT NULL,
+		registration_present INTEGER NOT NULL,
+		registration_size INTEGER NOT NULL,
+		registration_mtime INTEGER NOT NULL,
+		snapshot_present INTEGER NOT NULL,
+		snapshot_size INTEGER NOT NULL,
+		snapshot_mtime INTEGER NOT NULL,
+		pi_present INTEGER NOT NULL,
+		pi_size INTEGER NOT NULL,
+		pi_mtime INTEGER NOT NULL,
+		pi_hardlinked INTEGER NOT NULL,
+		pi_identity TEXT NOT NULL,
+		ring_segment_count INTEGER NOT NULL,
+		ring_latest_name TEXT NOT NULL,
+		ring_latest_size INTEGER NOT NULL,
+		ring_latest_mtime INTEGER NOT NULL
 	)`,
 
 	// (1993) Explicit permission selections. 'invalid' keeps an existing
@@ -604,14 +643,17 @@ func (s *Store) write(ctx context.Context, d durability, fn func(tx *sql.Tx) err
 	if s.closed {
 		return ErrClosed
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if d == durable {
-		if _, err := s.db.ExecContext(ctx, `PRAGMA synchronous=FULL`); err != nil {
+		if _, err := s.db.ExecContext(driverCtx(ctx), `PRAGMA synchronous=FULL`); err != nil {
 			return err
 		}
 		defer func() { _, _ = s.db.ExecContext(context.Background(), `PRAGMA synchronous=NORMAL`) }()
 	}
 	err := retry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
+		tx, err := s.db.BeginTx(driverCtx(ctx), nil)
 		if err != nil {
 			return err
 		}
@@ -637,7 +679,7 @@ func (s *Store) read(ctx context.Context, fn func(q querier) error) error {
 	if s.closed {
 		return ErrClosed
 	}
-	return retry(ctx, func() error { return fn(s.db) })
+	return retry(ctx, func() error { return fn(driverQuerier{s.db}) })
 }
 
 type querier interface {
@@ -664,29 +706,78 @@ func (s *Store) logf(format string, args ...any) {
 
 // armCheckpointLocked schedules the idle checkpoint; s.mu is held.
 func (s *Store) armCheckpointLocked() {
+	if s.dirtyWrites == 0 {
+		s.firstDirtyAt = s.opts.Now()
+	}
+	s.dirtyWrites++
 	if s.opts.CheckpointIdle < 0 || s.closed {
 		return
 	}
-	if s.checkpointTimer != nil {
-		s.checkpointTimer.Reset(s.opts.CheckpointIdle)
+	now := s.opts.Now()
+	due := now.Add(s.opts.CheckpointIdle)
+	if s.opts.CheckpointMaxDirtyAge > 0 {
+		ceiling := s.firstDirtyAt.Add(s.opts.CheckpointMaxDirtyAge)
+		if ceiling.Before(due) {
+			due = ceiling
+		}
+	}
+	if s.opts.CheckpointMaxWrites > 0 && s.dirtyWrites >= s.opts.CheckpointMaxWrites {
+		due = now
+	}
+	// Once due, leave the callback waiting for mu alone. Never revive/reset it.
+	if !s.checkpointDue.IsZero() && !s.checkpointDue.After(now) {
 		return
 	}
-	s.checkpointTimer = time.AfterFunc(s.opts.CheckpointIdle, func() {
+	s.scheduleCheckpointLocked(due.Sub(now))
+}
+
+func (s *Store) scheduleCheckpointLocked(delay time.Duration) {
+	s.checkpointDue = s.opts.Now().Add(delay)
+	if s.checkpointTimer != nil {
+		s.checkpointTimer.Reset(delay)
+		return
+	}
+	s.checkpointTimer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.checkpointDue = time.Time{}
+		s.checkpointTimer = nil
 		if s.closed {
 			return
 		}
-		if err := s.checkpointLocked(context.Background()); err != nil {
-			s.logf("wsmeta %s: idle checkpoint: %v", s.path, err)
+		if err := s.checkpointModeLocked(context.Background(), "PASSIVE"); err != nil {
+			s.logf("wsmeta %s: passive checkpoint: %v", s.path, err)
+		}
+		if s.dirtyWrites > 0 {
+			// Incomplete/busy checkpoints retry without spinning on expired ceilings.
+			delay := max(s.opts.CheckpointIdle, 10*time.Millisecond)
+			s.scheduleCheckpointLocked(delay)
 		}
 	})
 }
 
 func (s *Store) checkpointLocked(ctx context.Context) error {
+	return s.checkpointModeLocked(ctx, "TRUNCATE")
+}
+
+func (s *Store) checkpointModeLocked(ctx context.Context, mode string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.hit("checkpoint")
-	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return err
+	s.hit("checkpoint_" + strings.ToLower(mode))
+	var busy, logFrames, checkpointed int
+	err := s.db.QueryRowContext(driverCtx(ctx), "PRAGMA wal_checkpoint("+mode+")").Scan(&busy, &logFrames, &checkpointed)
+	if err != nil {
+		return err
+	}
+	if busy != 0 || logFrames > checkpointed {
+		s.logf("wsmeta %s: checkpoint %s busy=%d log=%d checkpointed=%d", s.path, strings.ToLower(mode), busy, logFrames, checkpointed)
+	} else {
+		s.dirtyWrites = 0
+		s.firstDirtyAt = time.Time{}
+	}
+	return nil
 }
 
 // Checkpoint folds the WAL into the database now.
@@ -735,6 +826,9 @@ func retry(ctx context.Context, fn func() error) error {
 	delay := retryBaseDelay
 	var err error
 	for attempt := 0; attempt < retryAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err = fn(); !isBusy(err) {
 			return err
 		}
@@ -763,4 +857,21 @@ func isBusy(err error) bool {
 		return primary == sqlite3.SQLITE_BUSY || primary == sqlite3.SQLITE_LOCKED
 	}
 	return false
+}
+
+// driverCtx keeps modernc SQLite statements finalizable when callers cancel
+// mid-step. The original context still gates entry and retry backoff.
+func driverCtx(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
+
+// driverQuerier also guards callbacks that retain their original caller context.
+type driverQuerier struct{ querier }
+
+func (q driverQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return q.querier.QueryContext(driverCtx(ctx), query, args...)
+}
+func (q driverQuerier) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return q.querier.QueryRowContext(driverCtx(ctx), query, args...)
+}
+func (q driverQuerier) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return q.querier.ExecContext(driverCtx(ctx), query, args...)
 }

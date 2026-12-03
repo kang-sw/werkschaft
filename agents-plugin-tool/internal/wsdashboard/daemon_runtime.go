@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"path/filepath"
 	"sync"
 	"time"
@@ -190,7 +191,12 @@ func (d *Daemon) poll(interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultPollInterval
 	}
+	phase := wsstate.BeginStartupPhase()
 	d.index.Refresh()
+	if d.initialRefreshDone != nil {
+		close(d.initialRefreshDone)
+	}
+	phase.Log(d.log, "dashboard", "initial_index_refresh")
 	d.scheduleConvBackfill()
 	d.auditFirstSweep()
 	d.pokeHires()
@@ -377,3 +383,14 @@ func (d *Daemon) Close() {
 		close(d.done)
 	})
 }
+
+// InitialRefreshDone closes after the initial index refresh. Without a session
+// source no poll starts, so there is no refresh to wait for.
+func (d *Daemon) InitialRefreshDone() <-chan struct{} {
+	if d.index == nil {
+		return noInitialRefresh
+	}
+	return d.initialRefreshDone
+}
+
+var noInitialRefresh = func() <-chan struct{} { c := make(chan struct{}); close(c); return c }()

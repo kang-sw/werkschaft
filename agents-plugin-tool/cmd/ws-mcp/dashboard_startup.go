@@ -1,0 +1,60 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func hashExecutableWithStableInfo(exe string) (string, os.FileInfo) {
+	return hashExecutableWithInfo(exe, wsdashboard.ExecutableContentHash)
+}
+
+func hashExecutableWithInfo(exe string, hash func(string) string) (string, os.FileInfo) {
+	pre, preErr := wsstate.Lstat(exe)
+	sum := hash(exe)
+	post, postErr := wsstate.Lstat(exe)
+	if sum != "" && preErr == nil && postErr == nil && pre.Mode().IsRegular() && post.Mode().IsRegular() && os.SameFile(pre, post) && pre.Size() == post.Size() && pre.ModTime().Equal(post.ModTime()) {
+		return sum, post
+	}
+	return sum, nil
+}
+
+// The stop function cancels the refresh wait and joins only the mail worker;
+// it never waits for the index's uncancellable disk scan.
+func startRemoteMailAfterRefresh(parent context.Context, refreshed <-chan struct{}, reconcile, startBridge func(context.Context) error, logw io.Writer) func() {
+	return startRemoteMailAfterRefreshWithWaitHook(parent, refreshed, nil, reconcile, startBridge, logw)
+}
+
+func startRemoteMailAfterRefreshWithWaitHook(parent context.Context, refreshed <-chan struct{}, onWait func(), reconcile, startBridge func(context.Context) error, logw io.Writer) func() {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if onWait != nil {
+			onWait()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-refreshed:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := reconcile(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := startBridge(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(logw, "dashboard: remote bridge start: %v\n", err)
+		}
+	}()
+	return func() { cancel(); <-done }
+}

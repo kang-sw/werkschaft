@@ -22,7 +22,7 @@ func (s *Store) PutBootstrapDismissal(ctx context.Context, repoKey string, atMs 
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx,
+		_, err := tx.ExecContext(driverCtx(ctx),
 			`INSERT INTO bootstrap_prompt_dismissals(repo_key, dismissed_at) VALUES(?, ?)
 			ON CONFLICT(repo_key) DO NOTHING`, repoKey, atMs)
 		return err
@@ -41,7 +41,7 @@ func (s *Store) PutBootstrapStaleDismissal(ctx context.Context, repoKey string, 
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx,
+		_, err := tx.ExecContext(driverCtx(ctx),
 			`INSERT INTO bootstrap_stale_dismissals(repo_key, shipped_version, dismissed_at) VALUES(?, ?, ?)
 			ON CONFLICT(repo_key, shipped_version) DO NOTHING`, repoKey, shippedVersion, atMs)
 		return err

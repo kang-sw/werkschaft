@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,6 +82,8 @@ type DaemonOptions struct {
 	// layer. Startup retains it and records its identity under the singleton
 	// lock so hosted launchers can restart without a plugin installation.
 	Executable string
+	// ExecutableInfo is stable identity captured around the startup hash.
+	ExecutableInfo os.FileInfo
 	// Proxy builds the MCP sessions the daemon hosts for the launchers
 	// that connect to ProxyPath (proxy.go); nil leaves the route off.
 	Proxy ProxyHandler
@@ -335,6 +338,8 @@ type Daemon struct {
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).
 	auditRead auditViewer
+
+	initialRefreshDone chan struct{}
 
 	dir       string
 	home      string
