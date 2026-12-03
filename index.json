@@ -496,7 +496,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-03T06:01:15Z",
         "impl": {
           "branch": "impl/develop/grief-lily-level"
@@ -562,14 +562,14 @@
         }
       }
     },
-    "261203-feat-ws-usage-popover-unified-size": {
-      "registered_at": "2026-12-03T03:04:25Z"
-    },
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z"
     },
     "261203-feat-ws-view-panel-diff-gutter": {
       "registered_at": "2026-12-03T06:43:19Z"
+    },
+    "261203-feat-ws-view-prompt-default-and-whiteboard-injection": {
+      "registered_at": "2026-12-03T08:15:00Z"
     },
     "261203-feat-ws-view-schema-warnings-and-kv-block-layout": {
       "registered_at": "2026-12-03T03:38:55Z"
