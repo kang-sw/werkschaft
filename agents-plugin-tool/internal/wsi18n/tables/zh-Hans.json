@@ -5815,7 +5815,7 @@
   "rail.sleep": "让所有空闲会话进入休眠",
   "rail.sleep.none": "没有空闲会话",
   "rail.star": "收藏",
-  "rail.stop.safe": "休眠 · 空闲会话，点击停止进程",
+  "rail.stop.safe": "休眠 · 停止空闲会话进程（运行中的子代理会继续工作，并在完成后唤醒会话）",
   "rail.stop.unsafe": "停止 · 长按结束运行中的进程",
   "rail.takeover": "接管",
   "rail.takeover.title": "在仪表盘中继续此会话",

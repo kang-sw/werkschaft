@@ -281,6 +281,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			row.DeleteAt = seen.Add(retention).UnixMilli()
 		}
 	}
+	runningNativeAgents := 0
 	snap := in.Snapshot
 	if snap != nil {
 		row.LastTool = lastToolAt(snap.Lead)
@@ -291,6 +292,9 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			for _, a := range snap.Agents {
 				if a.Status == wslive.StatusRunning {
 					row.runningAgents++
+					if wslive.NativeAgentID(a.ID) {
+						runningNativeAgents++
+					}
 				}
 			}
 			bg, mon := taskBadgeCounts(snap)
@@ -322,7 +326,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			// having a process, never assuming safe-stop without holder proof.
 			row.HasProcess = true
 		}
-		if row.SafeStop && (!row.HasProcess || row.runningAgents > 0 || row.Working || row.permission || row.Approval != nil || row.BackgroundTasks > 0 || row.OwnExecJobs > 0) {
+		if row.SafeStop && (!row.HasProcess || runningNativeAgents > 0 || row.Working || row.permission || row.Approval != nil || row.BackgroundTasks > 0) {
 			row.SafeStop = false
 		}
 	}

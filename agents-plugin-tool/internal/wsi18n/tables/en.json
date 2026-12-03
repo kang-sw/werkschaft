@@ -5815,7 +5815,7 @@
   "rail.sleep": "Put all idle sessions to sleep",
   "rail.sleep.none": "No idle sessions",
   "rail.star": "Favorite",
-  "rail.stop.safe": "Sleep · idle session; click to stop process",
+  "rail.stop.safe": "Sleep · idle session; click to stop process (active subagents keep running and wake it on completion)",
   "rail.stop.unsafe": "Stop · hold to end active process",
   "rail.takeover": "Take over",
   "rail.takeover.title": "Continue this session in the dashboard",

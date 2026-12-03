@@ -5815,7 +5815,7 @@
   "rail.sleep": "유휴 세션 모두 절전",
   "rail.sleep.none": "유휴 세션 없음",
   "rail.star": "즐겨찾기",
-  "rail.stop.safe": "절전 · 유휴 세션, 클릭하여 프로세스 중지",
+  "rail.stop.safe": "절전 · 유휴 세션 프로세스 중지 (실행 중인 하위 에이전트는 계속 작업하며 완료 시 세션을 깨웁니다)",
   "rail.stop.unsafe": "중지 · 길게 눌러 실행 중인 프로세스 종료",
   "rail.takeover": "이어받기",
   "rail.takeover.title": "이 세션을 대시보드에서 이어서 진행",

@@ -5815,7 +5815,7 @@
   "rail.sleep": "Metti in sospensione tutte le sessioni inattive",
   "rail.sleep.none": "Nessuna sessione inattiva",
   "rail.star": "Preferito",
-  "rail.stop.safe": "Sospendi · sessione inattiva; fai clic per arrestare il processo",
+  "rail.stop.safe": "Sospendi · arresta la sessione inattiva (i sottoagenti attivi continuano e la risvegliano al termine)",
   "rail.stop.unsafe": "Arresta · tieni premuto per terminare il processo attivo",
   "rail.takeover": "Riprendi",
   "rail.takeover.title": "Continua questa sessione nella dashboard",

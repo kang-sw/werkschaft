@@ -5815,7 +5815,7 @@
   "rail.sleep": "Alle inaktiven Sitzungen in den Ruhezustand versetzen",
   "rail.sleep.none": "Keine inaktiven Sitzungen",
   "rail.star": "Favorit",
-  "rail.stop.safe": "Ruhezustand · inaktive Sitzung; klicken zum Beenden des Prozesses",
+  "rail.stop.safe": "Ruhezustand · inaktive Sitzung anhalten (aktive Unteragenten laufen weiter und wecken sie nach Abschluss)",
   "rail.stop.unsafe": "Stoppen · gedrückt halten, um den aktiven Prozess zu beenden",
   "rail.takeover": "Übernehmen",
   "rail.takeover.title": "Diese Sitzung im Dashboard fortsetzen",

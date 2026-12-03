@@ -131,13 +131,26 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		h.holders.out(childHolder, stateLine(HarnessRunning), initLine("child-s1", "dontAsk"))
 		eventually(t, "child running", func() bool { return h.state(childSt.ID).Status == StatusRunning })
 
-		// While child is active, neither child nor parent is safe_stop.
+		// Manual sleep protects only the selected process; auto-idle still waits for children.
 		if st := h.state(childSt.ID); !st.Process || st.SafeStop {
 			t.Fatalf("active child state = %+v, want SafeStop=false", st)
 		}
-		if st := h.state(leadID); !st.Process || st.SafeStop {
-			t.Fatalf("parent of active child state = %+v, want SafeStop=false", st)
+		if st := h.state(leadID); !st.Process || !st.SafeStop {
+			t.Fatalf("parent of active child state = %+v, want SafeStop=true", st)
 		}
+
+		if meta, _ := h.runner.SessionMeta(leadID); !meta.SafeStop {
+			t.Fatal("daemon child blocked metadata")
+		}
+		if status, got := h.sleepIdle(localBrowser, leadID); status != http.StatusOK || len(got.Slept) != 0 {
+			t.Fatalf("auto sleep ignored child: %+v", got)
+		}
+		c := h.runner.conv(leadID)
+		c.do(func() {
+			if c.idleNow() {
+				t.Error("auto idle ignored child")
+			}
+		})
 
 		// Settle the child; both child (non-lead!) and parent become safe_stop.
 		h.holders.out(childHolder, recoveryWorkerReply("done")...)
@@ -150,7 +163,7 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 			t.Fatalf("parent of idle holder-backed child state = %+v, want Process=true SafeStop=true", st)
 		}
 
-		// Non-holder child process makes both the child and its idle parent unsafe to stop.
+		// A non-holder child is unsafe itself; its parent remains manually sleepable.
 		childConv := h.runner.conv(childSt.ID)
 		childConv.mu.Lock()
 		origProc := childConv.proc
@@ -164,8 +177,8 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		if st := h.state(childSt.ID); !st.Process || st.SafeStop {
 			t.Fatalf("non-holder child state = %+v, want Process=true SafeStop=false", st)
 		}
-		if st := h.state(leadID); !st.Process || st.SafeStop {
-			t.Fatalf("parent of non-holder child state = %+v, want Process=true SafeStop=false", st)
+		if st := h.state(leadID); !st.Process || !st.SafeStop {
+			t.Fatalf("parent of non-holder child state = %+v, want Process=true SafeStop=true", st)
 		}
 	})
 
@@ -221,7 +234,7 @@ func TestSafeOnlyStopChecksStateAtAdmission(t *testing.T) {
 	}
 }
 
-func TestSafeOnlyStopRefusesOverlappingDescendantTransitions(t *testing.T) {
+func TestSafeOnlyStopAllowsOverlappingDescendantTransitions(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.Trusted = func(*http.Request) (bool, bool) { return true, true }
 	h.start()
@@ -242,7 +255,7 @@ func TestSafeOnlyStopRefusesOverlappingDescendantTransitions(t *testing.T) {
 	}()
 
 	// B has work while A is idle. Keep B locked while A accepts work and
-	// B settles, so there is no point at which both descendants are safe.
+	// B settles, so descendant contention must not affect manual admission.
 	b.mu.Lock()
 	a.mu.Lock()
 	a.turn = true
@@ -259,13 +272,13 @@ func TestSafeOnlyStopRefusesOverlappingDescendantTransitions(t *testing.T) {
 	select {
 	case rec := <-out:
 		b.mu.Unlock()
-		if rec.Code != http.StatusConflict || !h.state(id).Process {
+		if rec.Code != http.StatusOK || h.state(id).Process {
 			t.Fatalf("contended safe-only stop: status %d, body %s", rec.Code, rec.Body)
 		}
 	case <-time.After(2 * time.Second):
 		b.mu.Unlock()
 		<-out
-		t.Fatal("safe Stop waited for a descendant transition instead of refusing admission")
+		t.Fatal("safe Stop waited for a descendant transition")
 	}
 }
 
@@ -480,8 +493,8 @@ func testReleasedWorkerDelete(t *testing.T, test releasedWorkerDeleteOptions) {
 			t.Errorf("%s: the stopped released worker still occupies the checkout: %+v", when, got)
 		}
 	}
-	if st := h.state(leadID); !st.Process || st.SafeStop {
-		t.Fatalf("lead before checkout release = %+v, want a process and unsafe Stop", st)
+	if st := h.state(leadID); !st.Process || !st.SafeStop {
+		t.Fatalf("lead before checkout release = %+v, want a process and safe Stop", st)
 	}
 
 	clock := newTestClock()
@@ -531,19 +544,16 @@ func testReleasedWorkerDelete(t *testing.T, test releasedWorkerDeleteOptions) {
 	stop := func() reply {
 		return post("/agents/"+leadID+"/stop", map[string]bool{"safe_only": true})
 	}
-	assertStopRefused := func(when string) {
+	assertSelfSafe := func(when string) {
 		t.Helper()
 		st := h.state(leadID)
 		meta, ok := h.runner.SessionMeta(leadID)
-		res := stop()
-		if !st.Process || st.SafeStop || !ok || !meta.HasProcess || meta.SafeStop ||
-			res.status != http.StatusConflict || !h.state(leadID).Process {
-			t.Fatalf("%s: advisory safe_stop=%v, metadata safe_stop=%v, Stop status=%d, body=%s",
-				when, st.SafeStop, meta.SafeStop, res.status, res.body)
+		if !st.Process || !st.SafeStop || !ok || !meta.HasProcess || !meta.SafeStop {
+			t.Fatalf("%s: state=%+v meta=%+v", when, st, meta)
 		}
 	}
 	if !test.pauseRelease {
-		assertStopRefused("busy grandchild before checkout delete")
+		assertSelfSafe("busy grandchild before checkout delete")
 	}
 
 	d.Index().Refresh()
@@ -669,11 +679,18 @@ func testReleasedWorkerDelete(t *testing.T, test releasedWorkerDeleteOptions) {
 		checkTree(h.runner)
 		return
 	}
-	assertStopRefused("busy grandchild after checkout delete")
+	assertSelfSafe("busy grandchild after checkout delete")
 	if _, err := h.readRecord(middleID); err != nil {
 		t.Fatalf("session record for restart after checkout delete: %v", err)
 	}
 
+	if res := stop(); res.status != http.StatusOK || h.state(leadID).Process || h.state(leafID).Status != StatusRunning {
+		t.Fatalf("manual sleep must preserve running grandchild: %+v", res)
+	}
+	h.send(leadID, "resume after manual sleep")
+	leadHolder := h.holder(leadID)
+	h.holders.out(leadHolder, recoveryWorkerReply("done")...)
+	h.idle(leadID)
 	h.holders.out(leafHolder, recoveryWorkerReply("done")...)
 	h.idle(leafID)
 	if st := h.state(leadID); !st.SafeStop {
@@ -705,7 +722,7 @@ func TestSafeOnlyStopScopesExecPublication(t *testing.T) {
 		status int
 	}{
 		{name: "separate lead", status: http.StatusOK},
-		{name: "target lead", target: true, status: http.StatusConflict},
+		{name: "target lead", target: true, status: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newLeadHarness(t).start()
@@ -727,14 +744,14 @@ func TestSafeOnlyStopScopesExecPublication(t *testing.T) {
 				t.Fatal("target conversation exited before Stop")
 			}
 			res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/stop", map[string]bool{"safe_only": true})
-			if res.status != tc.status || h.runner.execLive(owner) != 1 || h.state(id).Process != tc.target {
+			if res.status != tc.status || h.runner.execLive(owner) != 1 || h.state(id).Process {
 				t.Fatalf("safe-only stop with a new exec count for %s: status %d, body %s", owner, res.status, res.body)
 			}
 		})
 	}
 }
 
-func TestSafeOnlyStopRefusesPendingDescendantSpawn(t *testing.T) {
+func TestSafeOnlyStopAllowsPendingDescendantSpawn(t *testing.T) {
 	h := newLeadHarness(t).start()
 	id, _ := h.settledLead()
 	parent := &ParentRef{Kind: ParentLead, ReplyID: id}
@@ -758,8 +775,8 @@ func TestSafeOnlyStopRefusesPendingDescendantSpawn(t *testing.T) {
 	post := func() reply {
 		return h.route(localBrowser, http.MethodPost, "/agents/"+id+"/stop", map[string]bool{"safe_only": true})
 	}
-	if res := post(); res.status != http.StatusConflict || !h.state(id).Process {
-		t.Fatalf("safe-only stop during a pending grandchild spawn: status %d, body %s", res.status, res.body)
+	if st := h.state(id); !st.SafeStop {
+		t.Fatal("pending spawn must allow manual sleep")
 	}
 
 	// Retain the middle row after close while its spawn is still in flight.
@@ -767,14 +784,85 @@ func TestSafeOnlyStopRefusesPendingDescendantSpawn(t *testing.T) {
 	delete(h.runner.convs, child.rec.ReplyID)
 	h.runner.closed[child.rec.ReplyID] = child.rec
 	h.runner.mu.Unlock()
-	if st := h.state(id); st.SafeStop {
-		t.Fatal("pending grandchild spawn behind a closed worker advertised safe Stop")
+	if st := h.state(id); !st.SafeStop {
+		t.Fatal("pending grandchild spawn behind a closed worker blocked safe Stop")
 	}
-	if res := post(); res.status != http.StatusConflict || !h.state(id).Process {
+	if res := post(); res.status != http.StatusOK || h.state(id).Process {
 		t.Fatalf("safe-only stop during a pending spawn behind a closed worker: status %d, body %s", res.status, res.body)
 	}
 	release()
-	if res := post(); res.status != http.StatusOK || h.state(id).Process {
-		t.Fatalf("safe-only stop after releasing spawn reservation: status %d, body %s", res.status, res.body)
+}
+
+func TestSafeOnlyStopHostedExecPreservesAutoIdleGuard(t *testing.T) {
+	h := newLeadHarness(t).start()
+	id, _ := h.settledLead()
+	counts := map[string]int{id: 1}
+	h.runner.exec.live.Store(&counts)
+	c := h.runner.conv(id)
+	c.do(func() {
+		if c.idleNow() {
+			t.Error("auto idle ignored hosted exec")
+		}
+	})
+	if status, got := h.sleepIdle(localBrowser, id); status != http.StatusOK || len(got.Slept) != 0 {
+		t.Fatalf("auto sleep ignored exec: %+v", got)
+	}
+	if !h.state(id).SafeStop {
+		t.Fatal("hosted exec blocked manual state")
+	}
+	if meta, _ := h.runner.SessionMeta(id); !meta.SafeStop {
+		t.Fatal("hosted exec blocked manual metadata")
+	}
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/stop", map[string]bool{"safe_only": true})
+	if res.status != http.StatusOK || h.state(id).Process || h.runner.execLive(id) != 1 {
+		t.Fatalf("manual sleep must preserve hosted exec: %+v", res)
+	}
+}
+
+func TestSafeOnlyStopSelfSafetyGuards(t *testing.T) {
+	for _, name := range []string{"turn", "holding", "compaction", "background", "loop", "approval", "native", "nonholder"} {
+		t.Run(name, func(t *testing.T) {
+			h := newLeadHarness(t).start()
+			id, _ := h.settledLead()
+			c := h.runner.conv(id)
+			original := c.proc
+			defer c.do(func() { c.mu.Lock(); c.proc = original; c.mu.Unlock() })
+			c.do(func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				switch name {
+				case "turn":
+					c.turn = true
+				case "holding":
+					c.holding = true
+				case "compaction":
+					c.cmpActive = true
+				case "background":
+					c.bgTasks = 1
+				case "loop":
+					c.replaying = true
+				case "approval":
+					c.approvals = []ApprovalRequest{{ID: "test"}}
+				case "nonholder":
+					c.proc = nonHolderStub{fakeProc: &fakeProc{}}
+				}
+			})
+			if name == "native" {
+				c.do(func() {
+					c.live.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: wslive.NativeAgyPrefix + "test", Status: wslive.StatusRunning, At: time.Now().UnixMilli()})
+				})
+			}
+
+			if h.state(id).SafeStop {
+				t.Fatal("unsafe state advertised manual sleep")
+			}
+			if meta, _ := h.runner.SessionMeta(id); meta.SafeStop {
+				t.Fatal("unsafe metadata advertised manual sleep")
+			}
+			res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/stop", map[string]bool{"safe_only": true})
+			if res.status != http.StatusConflict || !h.state(id).Process {
+				t.Fatalf("unsafe manual sleep admitted: %+v", res)
+			}
+		})
 	}
 }

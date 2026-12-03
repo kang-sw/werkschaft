@@ -5815,7 +5815,7 @@
   "rail.sleep": "Mettre en veille toutes les sessions inactives",
   "rail.sleep.none": "Aucune session inactive",
   "rail.star": "Favori",
-  "rail.stop.safe": "Veille · session inactive ; cliquer pour arrêter le processus",
+  "rail.stop.safe": "Veille · arrêter la session inactive (les sous-agents actifs continuent et la réveillent à la fin)",
   "rail.stop.unsafe": "Arrêter · maintenir enfoncé pour terminer le processus actif",
   "rail.takeover": "Reprendre",
   "rail.takeover.title": "Poursuivre cette session dans le tableau de bord",
