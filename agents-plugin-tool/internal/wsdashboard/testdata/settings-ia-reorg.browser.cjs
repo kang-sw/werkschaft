@@ -1,7 +1,9 @@
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, enabled] = process.argv.slice(2);
+const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
 (async () => {
   const browser = await chromium.launch({headless: true});
   try {
@@ -20,6 +22,7 @@ const [login, enabled] = process.argv.slice(2);
       
       await frame().locator('[data-settings-section][aria-current=true]').waitFor();
     };
+    const shot = async name => { if (captureDir) await page.screenshot({path: path.join(captureDir, name)}); };
     const pick = async section => { await nav(section).click(); await nav(section).and(frame().locator('[aria-current=true]')).waitFor(); };
     const query = async text => { if (!await search().isVisible()) await pick('workflow'); await search().fill(text); await frame().locator('[data-search-results]').waitFor(); };
     const jump = async key => {
@@ -33,6 +36,7 @@ const [login, enabled] = process.argv.slice(2);
     });
     assert.equal(seed.status(), 200);
     await open('workflow');
+    await shot('live-1440-workflow.png');
     const sections = ['workflow','execution','compaction','review','prompts','agents','tier_routing','account','voice','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
     assert.deepEqual(await frame().locator('[data-settings-section]').evaluateAll(ns => ns.map(n => n.dataset.settingsSection)), present);
@@ -52,6 +56,7 @@ const [login, enabled] = process.argv.slice(2);
     await search().press('Escape');
     assert.equal(await search().inputValue(), '');
     await query('compaction');
+    await shot('live-1440-search.png');
     assert(await frame().locator('.search-sec').count() > 1);
     assert(await frame().locator('mark.qhit').count() > 0);
     assert(await frame().locator('.search-sec-cnt').count() > 1);
@@ -97,6 +102,7 @@ const [login, enabled] = process.argv.slice(2);
     await open('compaction');
     await frame().locator('[data-cmp-role=worker]').click();
     assert.equal(await field.locator('.cmp-num-input').inputValue(), '510');
+    await shot('live-1440-compaction.png');
     for (const key of ['lead_mode','worker_mode','summary_mode','native_fallback_percent']) await row('compaction.' + key).waitFor();
     await frame().locator('.compaction-buckets .bucket-seg').waitFor();
 
@@ -122,6 +128,7 @@ const [login, enabled] = process.argv.slice(2);
     await search().waitFor();
     for (const sec of ['workflow','execution','compaction','review']) {
       await pick(sec);
+      if (sec === 'workflow') await shot('live-960-workflow.png');
       assert(await frame().locator('html').evaluate(n => n.scrollWidth <= n.clientWidth), sec + ' overflow');
     }
     await page.goto(origin + '/');
