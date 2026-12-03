@@ -25,6 +25,7 @@ const navigation = require('./navigation.cjs');
 const policy = require('./main-policy.cjs');
 const trayMenu = require('./tray-menu.cjs');
 const zoomStore = require('./zoom.cjs');
+const devToolsShortcut = require('./devtools-shortcut.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech } = require('./speech-loader.cjs');
 
@@ -238,7 +239,13 @@ function applyZoom(contents) {
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(contents, isMainWindow) {
-  if (isMainWindow) require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
+  if (isMainWindow) {
+    devToolsShortcut.attach(contents, { platform: PLATFORM });
+    contents.on('devtools-opened', () => {
+      devToolsShortcut.attach(contents.devToolsWebContents, { platform: PLATFORM, toggleContents: contents });
+    });
+    require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
+  }
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
     const verdict = policy.navigationVerdict({ url: target, pin: state.pin, isMainWindow });
@@ -440,15 +447,12 @@ function menuAction(id, focused) {
     case MENU.RETRY: connect('connect', { reload: true }); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
-    // The application menu is the sole DevTools accelerator handler, including
-    // Windows hidden titlebars. Child-view focus still targets the dashboard.
     case MENU.DEVTOOLS:
     case MENU.DEVTOOLS_F12: {
       if (!devTools) break; // the items are not even built then
       const contents = focused && alive(focused) && focused !== state.main?.window ? focused.webContents : mainContents();
       if (!contents) break;
-      if (PLATFORM === 'darwin') contents.toggleDevTools();
-      else contents.openDevTools();
+      devToolsShortcut.toggle(contents);
       break;
     }
     default: {
