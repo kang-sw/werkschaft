@@ -67,3 +67,42 @@ Verification:
 
 - Go unit tests in `agents-plugin-tool/internal/wsdashboard/` covering `<ws:view>` panels with `title`/`subtitle`/`eyebrow`/`lead`, `<v:mermaid title="...">`, entity-encoded titles, prose-plus-view panels, oversized `<ws:view>` payloads (proving strict server-side top-snippet byte/rune/line caps, zero full-body leakage, and zero `ws-view` assets), malformed/unclosed `<ws:view>`, and XSS attribute stripping.
 - Playwright browser test verifying rendered whiteboard receipt cards in chat display the concise bounded semantic summary without raw XML tags or layout overflow.
+
+## Implementation checkpoint - 2026-12-03
+
+- Branch: `impl/track/v0.55.1/filth-ooze-yeast`, based on `9d406b05f`.
+- Partial implementation: `c09b81032` adds bounded article title/subtitle/eyebrow,
+  nested lead text and Mermaid-title extraction before raw slicing, retaining
+  the existing reference preparation and sanitizer order. It preserves code
+  fences/spans and leaves panel-diff rendering untouched. Per-field limits are
+  48/120/160/240 runes (eyebrow/title/subtitle/lead), with 120 for diagram
+  titles, then the shared 12-line/720-rune source cap. UTF-8 source bytes
+  are consequently bounded by four times that rune cap.
+- Contract audit: read-only exploration found one production caller in
+  `conversation_presentation.go`, no aliases/re-exports, and separate
+  panel-diff consumers. Omitted: none.
+- Verification passed: `node frontend/build.mjs --install`;
+  `python3 scripts/generate-package-assets.py`;
+  `go test -count=1 -short -run 'TestWhiteboard(PanelPreview|Effects)|TestWref' ./internal/wsdashboard`
+  (focused unit run before browser fixture additions); `git diff --check`.
+  Commands ran from `agents-plugin-tool/` except the git check.
+- First focused failure: lead text concatenated around skipped unsafe
+  elements; fixed the implementation's spacing. An indented-code assertion
+  assumed behavior absent in the existing preview renderer; corrected it to
+  verify the new extraction leaves that source unchanged.
+- Browser fixture compilation initially used the wrong return type for
+  `NewWhiteboardEffects`; fixed test setup to check its boolean result.
+- **Blocked, next: retry (non-convergence):** two runtime attempts of
+  `WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright WS_WHITEBOARD_EFFECTS_ARTIFACTS=/private/tmp/ws-receipt-view-preview go test -count=1 -v -run '^TestWhiteboardEffectsViewPreviewBrowser$' ./internal/wsdashboard`
+  failed at `testdata/whiteboard-view-preview-browser.cjs:20` with
+  `locator.click: Timeout 30000ms exceeded` waiting for
+  `[data-tab="convo"]`. The second attempt seeded the ring before daemon
+  startup and passed HTTP preflight proving four receipt cards were served;
+  the initial stale-page-cache hypothesis is therefore disproven. The
+  unresolved failure concerns browser document/frame selection or fixture
+  navigation; no receipt assertions or geometry checks ran.
+- Retained log: `/private/tmp/ws-receipt-view-preview/view-preview-browser.log`.
+  No screenshots were produced; no approved visual reference is linked.
+- Independent lite review, broader verification, Phase 1 Result and closure
+  remain pending. The Worker Protocol requires a higher-tier retry after the
+  second failure with the same root cause. No further fix was attempted.
