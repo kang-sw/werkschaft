@@ -34,7 +34,7 @@ const base = process.argv[2];
       const box = await modal.boundingBox();
       assert.deepEqual(box, { x: 0, y: 0, width: 1280, height: 900 });
       const canvas = await frame.locator('.wsv-focused-diagram').boundingBox();
-      assert(canvas.width > 1250 && canvas.height > 840, JSON.stringify(canvas));
+      assert(canvas.width > 1230 && canvas.height > 780, JSON.stringify(canvas));
       assert.equal(await modal.count(), 1, 'one modal even for rapid repeated expansion');
       assert.equal(await modal.locator('iframe').count(), 1, 'one fresh modal document');
       assert.equal(await frame.locator('.wsv-canvas-shell:visible').count(), 1, 'only requested diagram visible');

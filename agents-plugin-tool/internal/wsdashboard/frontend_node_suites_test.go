@@ -41,3 +41,7 @@ func TestFrontendComposerSleepContracts(t *testing.T) {
 
 	runNodeTestSuite(t, "testdata/composer-sleep.test.cjs")
 }
+
+func TestFrontendDiagramSheetContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/diagram-sheet.test.cjs")
+}

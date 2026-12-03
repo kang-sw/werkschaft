@@ -3,6 +3,7 @@
    Surfaces follow the host theme; role fills are template-owned so the text on
    them keeps its contrast whatever the host palette is. */
 :root {
+  --scrim: rgb(0 0 0 / .28);
   --wb-bg: var(--background, #f3f3f0);
   --wb-fg: var(--foreground, #1b1d21);
   --wb-card: var(--card, #ffffff);
@@ -373,3 +374,5 @@ button.chip.bulk:focus-visible { outline: 2px solid var(--wb-primary); outline-o
 .wb-topic-close-pop .wb-topic-close-confirm { background: color-mix(in srgb, var(--wb-ck-no) 12%, var(--wb-card)); color: var(--wb-ck-no); }
 .wb-topic-close-pop .wb-topic-close-confirm:hover { background: color-mix(in srgb, var(--wb-ck-no) 20%, var(--wb-card)); }
 .wb-topic-close:focus-visible, .wb-topic-close-pop button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+:root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); }

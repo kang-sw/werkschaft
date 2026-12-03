@@ -296,6 +296,10 @@
         post({ wbDoc: "diagram-close" });
       });
     }
+    else if (e.data.wbDoc === "diagram-refit" && focusedDiagram) {
+      var fit = d.querySelector('.wsv-focused-diagram [data-cam="fit"]');
+      if (fit) fit.click();
+    }
     else if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
     else if (e.data.wbDoc === "size") {
       if (typeof e.data.maximized === "boolean") {
