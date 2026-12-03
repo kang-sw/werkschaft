@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Mettre cette session en veille",
+  "js.sleep.title": "Vraiment mettre cette session en veille ?",
+  "js.sleep.body": "Cette session a encore du travail en cours. La mise en veille arrête le processus du harnais et peut interrompre le tour actuel ou les tâches en arrière-plan. L’historique est conservé et la session reprend automatiquement au prochain message ou courrier.",
+  "js.sleep.confirm": "Mettre en veille quand même",
+  "js.sleep.cancel": "Annuler",
+  "js.sleep.unavailable": "Cette session ne peut pas être mise en veille pour le moment.",
   "agent.background": "arrière-plan",
   "agent.context": "contexte : {0} tokens",
   "agent.deleted": "supprimé",

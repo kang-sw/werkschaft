@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "세션을 절전 상태로 전환",
+  "js.sleep.title": "진짜 절전으로 전환할까요?",
+  "js.sleep.body": "지금 이 세션은 진행 중인 작업이 있습니다. 절전하면 하네스 프로세스가 종료되어 현재 턴이나 백그라운드 작업이 끊길 수 있습니다. 대화 기록은 그대로 보존되며, 다음 메시지나 메일이 오면 이어서 다시 시작됩니다.",
+  "js.sleep.confirm": "그래도 절전",
+  "js.sleep.cancel": "취소",
+  "js.sleep.unavailable": "지금은 이 세션을 절전 상태로 전환할 수 없습니다.",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",
   "agent.deleted": "삭제됨",
