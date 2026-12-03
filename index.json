@@ -541,7 +541,14 @@
       "registered_at": "2026-12-03T06:43:19Z"
     },
     "261203-feat-ws-view-schema-warnings-and-kv-block-layout": {
-      "registered_at": "2026-12-03T03:38:55Z"
+      "registered_at": "2026-12-03T03:38:55Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T12:17:47Z"
+      }
     },
     "261203-feat-wsmeta-sqlite-session-index-cold-start": {
       "registered_at": "2026-12-03T05:05:05Z"
