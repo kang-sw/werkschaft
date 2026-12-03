@@ -211,6 +211,11 @@ test('dark view emphasis follows semantic tokens without neon overrides', () => 
   }
 });
 
+test('nested code inside view emphasis resets the code chip styling', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  assert.ok(css.includes('.wsv-em code {\n  padding: 0;\n  background: transparent;\n  border-radius: 0;\n  color: inherit;\n  font-weight: inherit;\n}'));
+});
+
 test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
   const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
   const rules=cssRules(css);

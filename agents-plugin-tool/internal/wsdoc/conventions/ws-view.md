@@ -14,6 +14,12 @@ Views also render directly in finished chat and Companion Messenger replies: ser
 | State | `v:trigger`, `v:card`, `v:badge`: `ws-set/ws-toggle/active-when`; `v:when expr` |
 | Detail | `v:popover when/title/align` after its trigger; `v:drawer when/title` in flow |
 
+Composition:
+- Use `<v:beat num="01" title="...">` for article sections; use `<v:lead>` and Markdown paragraphs for prose—never invent `<v:section>` or `<v:p>`.
+- Keep `<v:kv k="..." v="..."/>` for short scalar values such as numbers, flags, and paths.
+- Use `<v:grid>` + `<v:metric>` for headline stats, Markdown tables or `<v:card>` bullets for comparisons/explanations, and `<v:deep>` for detail.
+- Keep `<v:em>` to 1–3 punch words: it is a filled inline chip, so avoid multi-line clauses and inline `<code>`.
+
 Tones: `default`, `blue`, `amber`, `green`, `purple`, `red`, `muted` (unknown → `default`). `v:em` also accepts tone aliases `danger`→`red`, `accent`→`blue`, `ok`→`green`, `warn`→`amber`. Card `badge-tone` defaults to its card tone; callouts and `v:step` default to `blue`; `v:metric` defaults to `muted` (`delta` is literal text colored by `tone`). `dot` (badge), `mono` (kv), and `open` (deep) are presence flags: omit to disable, even `="false"` enables them. `v:article` enables its sticky depth-lock bar automatically when at least one `v:deep` exists; pass `depth-lock="false"` to hide it. `v:step` auto-numbers (`01`, `02`, ...) when `num` is omitted. `v:term` renders only `label` inline; `tag`, `formula`, and body stay inside the hover/pin popover (or inline card on narrow panes). Row `align` accepts `between` or `end`; omitted uses start alignment. Mermaid `title` labels the diagram region; `active` is the initially selected node ID (without beats).
 
 Body formatting and math are scoped by `<v:article>`:
