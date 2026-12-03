@@ -1,17 +1,11 @@
   // Shell-owned state stays mounted while session frames swap.
-  var rcDragOrigin = null;
   var mountedRemoteChat = null, remoteChatMount = null, remoteRailDrag = null;
   var remoteBindingByRid = new Map(), remoteBindingRevision = 0, remoteBindingBusy = new Set();
   var rcDrawer = shell && $("rc-drawer"), rcHost = shell && $("rc-drawer-host");
   var rcTrigger = shell && $("rc-trigger-btn"), rcBadge = shell && $("rc-trigger-badge");
   function applyRailRemoteMarks() {
     if (!shell || !remoteBindingByRid || !railEl) return;
-    q(".wsbar, .wthd", railEl).forEach(function (header) {
-      if (header.getAttribute("draggable") !== "true") header.setAttribute("draggable", "true");
-    });
     q(".rs[data-rid]", railEl).forEach(function (row) {
-      var active = !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived");
-      if (row.getAttribute("draggable") !== String(active)) row.setAttribute("draggable", String(active));
       var binding = remoteBindingByRid.get(row.getAttribute("data-rid")) || "unbound";
       if (row.getAttribute("data-remote-binding") !== binding) row.setAttribute("data-remote-binding", binding);
     });
@@ -70,7 +64,7 @@
   }
   function rcToggle() { if (shell && rcDrawer) rcSetOpen(rcDrawer.hidden); }
   function rcRailPayload(target) {
-    if (!shell || !target || !target.closest || target.closest(".drgrip, input, textarea, select, [contenteditable], button:not(.wstog)")) return null;
+    if (!shell || !target || !target.closest || target.closest("input, textarea, select, [contenteditable], button:not(.wstog)")) return null;
     var source = target.closest(".rs, .wthd, .wsbar");
     if (!source || !railEl || !railEl.contains(source)) return null;
     var kind = source.classList.contains("rs") ? "session" : source.classList.contains("wthd") ? "branch" : "workspace";
@@ -91,10 +85,17 @@
     else rcLoad().catch(rcReport);
   }
   function rcEndRailDrag() {
-    rcDragOrigin = null;
     remoteRailDrag = null;
     if (mountedRemoteChat) mountedRemoteChat.setRailDragState(null);
-    railRelease();
+  }
+  // Coordinate hit testing works even while the rail owns pointer capture.
+  function rcPointerOver(x, y) {
+    var hit = doc.elementFromPoint(x, y);
+    if (rcTrigger && hit && rcTrigger.contains(hit)) rcSetOpen(true);
+    return mountedRemoteChat ? mountedRemoteChat.moveRailPointer(x, y) : !!(rcDrawer && !rcDrawer.hidden && hit && rcDrawer.contains(hit));
+  }
+  function rcPointerDrop(x, y) {
+    return mountedRemoteChat ? mountedRemoteChat.dropRailPointer(x, y) : false;
   }
   function rcToggleBinding(row) {
     var id = row.getAttribute("data-rid");

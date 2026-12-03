@@ -119,6 +119,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-daemon-guide-intro.js",
 	"dashboard-daemon-guide-steps.js",
 	"dashboard-rail.js",
+	"dashboard-rail-interactions.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
 	"dashboard-remote-chat.js",
