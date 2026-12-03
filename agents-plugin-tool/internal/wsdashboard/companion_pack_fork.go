@@ -119,6 +119,10 @@ func (s *CompanionPackStore) forkCompanionPack(opts wsconfig.Options, id string)
 	}
 	defer s.removeTree(run)
 	stage := filepath.Join(run, newID)
+	// Forking copies all recognized pinned disk clips below, including drafts
+	// and backups. Leave that copy authoritative instead of staging the loaded
+	// subset twice now that archive staging also writes pack.clips.
+	fork.clips = nil
 	origin := companionSidecar{Source: "local", Kind: "local", Version: "1", InstalledAt: time.Now().UTC().Format(time.RFC3339)}
 	if err = s.writeStaged(stage, &fork, origin); err != nil {
 		return result, err

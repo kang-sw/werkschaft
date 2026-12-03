@@ -953,7 +953,7 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 	if strings.Join(files, "\x00") != strings.Join(old.files, "\x00") {
 		return nil, errors.New("the flat asset list changed")
 	}
-	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest), info: old.info}
+	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest), info: old.info, vrmVersion: old.vrmVersion}
 	next.info.Name, next.info.Persona = m.Name, m.Persona
 	syncCompanionStateMachine(next, m.StateMachine)
 	for _, data := range next.assets {

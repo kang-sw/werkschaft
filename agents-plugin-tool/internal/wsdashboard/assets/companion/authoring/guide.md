@@ -6,8 +6,8 @@ desktop companion: a `pack.json` manifest plus the `.vrm` model (and optional
 how to make a pack, how to list packs in a marketplace, how to host them, and
 how to check them before anyone installs them.
 
-A pack is **data only**. It never carries code, and the dashboard never runs
-anything from a pack.
+Pack models and clips are data. An optional declared `stateMachine` script
+runs in the dashboard browser sandbox; the installer never executes pack files.
 
 Two JSON Schemas describe the two files you write. They are served next to
 this guide and work with any offline JSON Schema tool (draft 2020-12):
@@ -22,7 +22,8 @@ described in [Validate before you publish](#validate-before-you-publish).
 
 ## Pack layout
 
-One pack is one flat directory. The directory name is the pack ID.
+One pack has a root directory named for its pack ID, with optional clip
+subdirectories.
 
 ```text
 sample-a/
@@ -32,12 +33,16 @@ sample-a/
   wave.vrma
 ```
 
-- `pack.json` is the manifest. Every other file in the directory is the `.vrm`
-  model, an optional `.png` or `.webp` thumbnail, or an optional `.vrma`
-  animation that `pack.json` names.
-- There are no sub-directories in a marketplace pack zip. File names are plain:
-  letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most
-  128 characters before the extension, no `..`.
+- `pack.json` references the root-level `.vrm` model, optional `.png` or
+  `.webp` thumbnail, `.vrma` animations, and optional `stateMachine` `.js`
+  script. Root-level file names use letters, digits, `.`, `_` and `-`,
+  starting with a letter or digit, at most 128 characters before the extension,
+  with no `..`.
+- Clip files occupy exactly one directory level: `clips-v2/<key>.clip2.json`
+  or legacy `clips/<key>.clip.json` / `clips/<key>.vrma`. Keys start with a
+  lowercase letter and contain at most 32 lowercase letters, digits or
+  underscores. Include declared clips and their transitive blend dependencies;
+  unreferenced backups and drafts fail archive validation.
 - The pack ID is 1 to 64 characters: lowercase letters, digits, `-` and `_`,
   starting with a letter or digit. `default` and `auto` are reserved.
 
@@ -234,16 +239,16 @@ A zip of a marketplace must always include `marketplace.json`, even when it
 holds only one pack. Users can also upload a standalone `.vrm` file directly
 in Companion settings without packaging a zip.
 
-## The data-only rule
+## Supported archive files
 
-A pack directory may hold exactly `pack.json` and the `.vrm`, `.vrma`, `.png`,
-or `.webp` files that `pack.json` references. Anything else makes that pack
-fail and nothing of it is stored:
+A pack archive contains `pack.json`, its referenced root assets and
+`stateMachine` script, plus declared clips and their transitive blend
+dependencies. The following make that pack fail before it is stored:
 
-- a file that is not `pack.json` or a referenced asset (a stray README,
-  `.svg`, HTML, script, or an unused file);
+- a file outside that reference set (a stray README, `.svg`, HTML, script,
+  unused clip, or backup);
 - a symbolic link or any other non-regular entry;
-- a file inside a nested directory;
+- a file inside any directory except the single-level clip paths above;
 - a `.vrm`, `.vrma`, `.png`, or `.webp` file whose header does not match its
   extension.
 
@@ -272,7 +277,7 @@ declares.
 | Packs listed in one marketplace | 32 |
 | Installed local packs | 32 |
 | Entries in one zip | 4096 |
-| Files in one pack directory | 256 |
+| Files in one pack directory | 3072 |
 | Compression ratio of one entry | 100:1 |
 | Unpacked bytes in one install | 64 MiB |
 | `pack.json` size | 512 KiB |
