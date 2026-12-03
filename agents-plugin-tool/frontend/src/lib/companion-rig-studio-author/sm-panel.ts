@@ -1,9 +1,8 @@
-// Rig Studio Event Simulator panel: the DOM over a SimSession.
+// Rig Studio Mode D Inline State Machine Simulator: DOM over a SimSession.
 //
-// The template ships an empty <aside id="studioSim"> and a topbar toggle;
-// this module builds the panel once and updates its parts from each session
-// view. Every label is a js.companion.rig_studio.author.sim.* key. The root
-// carries data-status / data-script / data-busy for tests and styling.
+// Mounted inline inside Pane ③ Mode D (#studioSim). Every label is a
+// js.companion.rig_studio.author.sim.* key. The root carries data-status /
+// data-script / data-busy / data-etag / data-playback for tests and styling.
 
 import { createSandboxHost } from "../companion-state-machine/host.ts";
 import type { BuiltinScenarioTable } from "../companion-state-machine/types.ts";
@@ -22,6 +21,12 @@ export type StudioSimulator = {
   error(message: string, etag?: string): void;
   /** Cancels simulator playback on the stage (tab switch, drawer close). */
   stop(): void;
+  /** Highlights a matching event preset chip (Phase 3A navigation hook). */
+  focusEvent(eventId?: string, stateLabel?: string): void;
+  /** Current compact status badge string ("active"|"builtin"|"fallback"|"idle"|"loading"). */
+  getStatus(): string;
+  /** Subscribe to status badge changes (e.g. for Deck card badge). */
+  onStatusChange(fn: () => void): void;
 };
 
 /** The real page: fetch, a sandboxed host, the stage channel, and the Studio's loaded globals. */
@@ -58,6 +63,7 @@ const STATUS_KEYS: { [status: string]: string } = {
   builtin: "js.companion.rig_studio.author.sim.status_builtin",
 };
 
+const QUICK_PRESET_IDS = ["approval", "lead_replying", "turn_done", "error", "unread_mail"];
 const CUSTOM_EXAMPLE = JSON.stringify({ kind: "lead:state_change", payload: { phase: "replying" } }, null, 2);
 
 function section(titleKey: string, cls: string): { node: HTMLElement; body: HTMLElement } {
@@ -77,33 +83,103 @@ function logLine(entry: SimLogEntry): HTMLElement {
 export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSimulator {
   const session = createSimSession(deps);
   const root = document.getElementById("studioSim");
-  const toggle = document.getElementById("studioSimToggle") as HTMLButtonElement | null;
+  let currentStatus = "idle";
+  const statusListeners: (() => void)[] = [];
+  const allPresetButtons: HTMLButtonElement[] = [];
+
+  function focusEvent(eventId?: string, _stateLabel?: string): void {
+    const wanted = String(eventId || "").trim().toLowerCase();
+    for (const btn of allPresetButtons) {
+      const id = String(btn.dataset.simPreset || "").toLowerCase();
+      const match = !!wanted && (id === wanted || id.includes(wanted) || wanted.includes(id));
+      btn.classList.toggle("rsa-sim-focused", match);
+      if (match) btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }
+
   const simulator: StudioSimulator = {
     session,
     pack: info => void session.pack(info),
     updated: etag => void session.scriptUpdated(etag),
     error: (message, etag) => session.scriptError(message, etag),
     stop: () => session.stopPlayback(),
+    focusEvent,
+    getStatus: () => currentStatus,
+    onStatusChange(fn) { statusListeners.push(fn); },
   };
   if (!root) return simulator;
 
-  const head = studioNode("header", "rsa-sim-head");
+  // ── Inline Mode D Top Status & Primary Controls ──
+  const top = studioNode("div", "rsa-sim-top");
   const status = studioNode("span", "rsa-sim-status");
-  const close = studioButton("×", () => show(false), "rs-tbtn rs-tbtn-icon rsa-sim-close");
-  close.setAttribute("aria-label", text("js.companion.rig_studio.author.sim.close"));
-  head.append(studioNode("b", "", text("js.companion.rig_studio.author.sim.title")), status, close);
-
-  const engine = studioNode("div", "rsa-sim-engine");
   const engineText = studioNode("span", "rsa-sim-engine-text");
   const retry = studioButton(text("js.companion.rig_studio.author.sim.retry"), () => void session.retry());
   retry.dataset.simAction = "retry";
-  const builtin = studioButton(text("js.companion.rig_studio.author.sim.start_builtin"), () => void session.startFromBuiltin(), "rs-tbtn primary");
+  const builtin = studioButton(text("js.companion.rig_studio.author.sim.start_builtin"), () => void session.startFromBuiltin(), "rs-tbtn rs-primary");
   builtin.dataset.simAction = "start-builtin";
-  engine.append(engineText, retry, builtin);
+  const run = studioButton("▶ " + text("js.companion.rig_studio.author.sim.run_sequence"), () => void session.sequence(), "rs-tbtn rs-primary");
+  run.dataset.simAction = "sequence";
+  const stop = studioButton(text("js.companion.rig_studio.author.sim.stop"), () => session.stopPlayback());
+  stop.dataset.simAction = "stop";
+  stop.hidden = true;
+  const verdict = studioNode("span", "rsa-sim-verdict");
+  const playing = studioNode("span", "rsa-sim-playing");
+  playing.setAttribute("role", "status");
+  const skipNote = studioNode("span", "rsa-sim-flag");
+  skipNote.setAttribute("role", "status");
+  const summary = studioNode("span", "rsa-sim-summary");
+  top.append(status, engineText, builtin, retry, run, stop, verdict, playing, skipNote, summary);
 
-  const presets = section("js.companion.rig_studio.author.sim.presets", "rsa-sim-presets");
+  // ── Quick Canonical Event Chips ──
+  const quickRow = studioNode("div", "rsa-sim-quick");
+  for (const id of QUICK_PRESET_IDS) {
+    const preset = SIM_PRESETS.find(p => p.id === id);
+    if (!preset) continue;
+    const btn = studioButton(text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
+    btn.dataset.simPreset = preset.id;
+    allPresetButtons.push(btn);
+    quickRow.append(btn);
+  }
+
+  // ── Left Column: Sequence Table & Last Intent Result ──
+  const seqSec = section("js.companion.rig_studio.author.sim.sequence", "rsa-sim-sequence");
+  const table = studioNode("table", "rsa-sim-table");
+  const headRow = studioNode("tr");
+  for (const key of [
+    "js.companion.rig_studio.author.sim.col_step",
+    "js.companion.rig_studio.author.sim.col_event",
+    "js.companion.rig_studio.author.sim.col_intent",
+    "js.companion.rig_studio.author.sim.col_ms",
+    "js.companion.rig_studio.author.sim.col_fallback",
+  ]) headRow.append(studioNode("th", "", text(key)));
+  const thead = studioNode("thead");
+  thead.append(headRow);
+  const tbody = studioNode("tbody");
+  table.append(thead, tbody);
+  seqSec.body.append(table);
+
+  const replay = (event: Event) => {
+    const row = (event.target as HTMLElement).closest?.<HTMLElement>("tr[data-playable='true']");
+    if (row && session.playRow(Number(row.dataset.index))) event.preventDefault();
+  };
+  tbody.addEventListener("click", replay);
+  tbody.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") replay(event); });
+
+  const result = section("js.companion.rig_studio.author.sim.result", "rsa-sim-result");
+  const meta = studioNode("div", "rsa-sim-meta");
+  const intent = studioNode("pre", "rsa-sim-pre");
+  intent.id = "studioSimIntent";
+  const warnings = studioNode("ul", "rsa-sim-warnings");
+  result.body.append(meta, intent, warnings);
+
+  const leftCol = studioNode("div", "rsa-sim-body");
+  leftCol.append(seqSec.node, result.node);
+
+  // ── Right Column: Expandable All Presets, Custom JSON, Context, Log ──
+  const allPresetsDetails = studioNode("details", "rsa-sim-details");
+  allPresetsDetails.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.presets")));
+  const presetsWrap = studioNode("div", "rsa-sim-body");
   const groups = new Map<SimPresetGroup, HTMLElement>();
-  const presetButtons: HTMLButtonElement[] = [];
   for (const preset of SIM_PRESETS) {
     let row = groups.get(preset.group);
     if (!row) {
@@ -111,16 +187,18 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       group.append(studioNode("span", "rsa-sim-group-label", text(SIM_GROUP_LABELS[preset.group])));
       row = studioNode("div", "rsa-sim-chips");
       group.append(row);
-      presets.body.append(group);
+      presetsWrap.append(group);
       groups.set(preset.group, row);
     }
     const button = studioButton(text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
     button.dataset.simPreset = preset.id;
-    presetButtons.push(button);
+    allPresetButtons.push(button);
     row.append(button);
   }
+  allPresetsDetails.append(presetsWrap);
 
-  const custom = section("js.companion.rig_studio.author.sim.custom", "rsa-sim-custom");
+  const customDetails = studioNode("details", "rsa-sim-details");
+  customDetails.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.custom")));
   const json = studioNode("textarea", "rsa-sim-json");
   json.id = "studioSimJson";
   json.spellcheck = false;
@@ -130,72 +208,31 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   reject.setAttribute("role", "alert");
   const dispatch = studioButton(text("js.companion.rig_studio.author.sim.dispatch"), () => void session.custom(json.value));
   dispatch.dataset.simAction = "dispatch";
-  custom.body.append(json, reject, dispatch);
+  customDetails.append(json, reject, dispatch);
 
-  const result = section("js.companion.rig_studio.author.sim.result", "rsa-sim-result");
-  const meta = studioNode("div", "rsa-sim-meta");
-  const intent = studioNode("pre", "rsa-sim-pre");
-  intent.id = "studioSimIntent";
-  const warnings = studioNode("ul", "rsa-sim-warnings");
-  const ctxBox = studioNode("details", "rsa-sim-ctx");
+  const ctxBox = studioNode("details", "rsa-sim-details");
   const ctxPre = studioNode("pre", "rsa-sim-pre");
   ctxBox.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.ctx")), ctxPre);
-  result.body.append(meta, intent, warnings, ctxBox);
 
-  const sequence = section("js.companion.rig_studio.author.sim.sequence", "rsa-sim-sequence");
-  const run = studioButton(text("js.companion.rig_studio.author.sim.run_sequence"), () => void session.sequence());
-  run.dataset.simAction = "sequence";
-  const verdict = studioNode("span", "rsa-sim-verdict");
-  const stop = studioButton(text("js.companion.rig_studio.author.sim.stop"), () => session.stopPlayback());
-  stop.dataset.simAction = "stop";
-  stop.hidden = true;
-  const playing = studioNode("span", "rsa-sim-playing");
-  playing.setAttribute("role", "status");
-  const summary = studioNode("span", "rsa-sim-summary");
-  const skipNote = studioNode("span", "rsa-sim-flag");
-  skipNote.setAttribute("role", "status");
-  const table = studioNode("table", "rsa-sim-table");
-  const headRow = studioNode("tr");
-  for (const key of ["js.companion.rig_studio.author.sim.col_step", "js.companion.rig_studio.author.sim.col_event",
-    "js.companion.rig_studio.author.sim.col_intent", "js.companion.rig_studio.author.sim.col_ms",
-    "js.companion.rig_studio.author.sim.col_fallback"]) headRow.append(studioNode("th", "", text(key)));
-  const thead = studioNode("thead");
-  thead.append(headRow);
-  const tbody = studioNode("tbody");
-  table.append(thead, tbody);
-  const tools = studioNode("div", "rsa-sim-tools");
-  tools.append(run, stop, verdict, playing, skipNote, summary);
-  sequence.body.append(tools, table);
-  // A row with an intent replays on the stage when clicked (or Enter/Space).
-  const replay = (event: Event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>("tr[data-playable='true']");
-    if (row && session.playRow(Number(row.dataset.index))) event.preventDefault();
-  };
-  tbody.addEventListener("click", replay);
-  tbody.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") replay(event); });
-
-  const logSection = section("js.companion.rig_studio.author.sim.log", "rsa-sim-logs");
+  const logBox = studioNode("details", "rsa-sim-details");
   const logList = studioNode("ol", "rsa-sim-log");
   logList.id = "studioSimLog";
-  logSection.body.append(logList);
+  logBox.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.log")), logList);
 
-  const scroll = studioNode("div", "rsa-sim-scroll");
-  scroll.append(engine, presets.node, custom.node, result.node, sequence.node, logSection.node);
-  root.replaceChildren(head, scroll);
+  const rightCol = studioNode("div", "rsa-sim-body");
+  rightCol.append(allPresetsDetails, customDetails, ctxBox, logBox);
 
-  function show(open: boolean): void {
-    if (!open) session.stopPlayback();
-    root!.hidden = !open;
-    toggle?.setAttribute("aria-pressed", String(open));
-  }
-  toggle?.addEventListener("click", () => show(root.hidden !== false));
+  const grid = studioNode("div", "rsa-sim-grid");
+  grid.append(leftCol, rightCol);
 
-  /** The newest log entry on screen; the session's log entries are stable objects. */
+  root.replaceChildren(top, quickRow, grid);
+
   let shownLog: SimLogEntry | undefined;
   function render(view: SimView): void {
     const state = view.state.status;
-    // A script-less pack runs the built-in engine with no sandbox host.
     const shown = view.pack && view.hasScript === false ? "builtin" : state;
+    const statusChanged = shown !== currentStatus;
+    currentStatus = shown;
     root!.dataset.status = shown;
     root!.dataset.script = view.hasScript === null ? "unknown" : view.hasScript ? "yes" : "no";
     root!.dataset.busy = String(view.busy);
@@ -208,7 +245,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
         : "js.companion.rig_studio.author.sim.engine_builtin_fork") : "";
     builtin.hidden = !(view.pack?.editable && view.hasScript === false);
     retry.hidden = state !== "fallback";
-    for (const button of [builtin, retry, run, dispatch, ...presetButtons]) {
+    for (const button of [builtin, retry, run, dispatch, ...allPresetButtons]) {
       button.disabled = view.busy || !view.pack;
     }
 
@@ -240,6 +277,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     root!.dataset.playback = play.mode;
     const noClip = (count: number) => text("js.companion.rig_studio.author.sim.no_clip", count);
     const skipOf = (row: number | null) => view.skips.find(skip => skip.row === row)?.count ?? 0;
+    skipNote.hidden = !skipOf(null);
     skipNote.textContent = skipOf(null) ? noClip(skipOf(null)) : "";
     tbody.replaceChildren(...(report?.rows ?? []).map(row => {
       const tr = studioNode("tr", row.fallback ? "rsa-sim-row-fallback" : "");
@@ -252,7 +290,6 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       }
       const unplayed = skipOf(row.index);
       if (unplayed) tr.dataset.skipped = "true";
-      // The row keeps its table semantics; its label and tooltip carry everything it says.
       const notes = [row.intent ? text("js.companion.rig_studio.author.sim.row_replay") : "", unplayed ? noClip(unplayed) : "", row.warnings.join("\n")].filter(Boolean);
       if (notes.length) {
         tr.title = notes.join(" — ");
@@ -269,6 +306,9 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       logList.replaceChildren(...view.log.map(logLine));
       shownLog = tail;
       logList.scrollTop = logList.scrollHeight;
+    }
+    if (statusChanged) {
+      for (const fn of statusListeners) fn();
     }
   }
   session.onChange(render);

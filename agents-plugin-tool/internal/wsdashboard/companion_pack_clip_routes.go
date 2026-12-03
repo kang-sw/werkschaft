@@ -33,6 +33,7 @@ const (
 func (d *Daemon) registerCompanionClipRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips/{name}", d.handleCompanionClip)
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips-v2/{name}", d.handleCompanionClipV2)
+	mux.HandleFunc(companionPacksRoute+"/{id}/clips-v2/{name}/convert-v1", d.handleCompanionClipV2ConvertV1)
 	mux.HandleFunc(companionClipV2StdRoute, serveCompanionClipV2Std)
 	// A literal segment is more specific than {name}; keys never hold "-".
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips/import-vrma", d.handleCompanionClipImport)
@@ -670,6 +671,10 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	for _, name := range change.remove {
 		delete(clips, name)
 	}
+	if change.v2 != nil && change.v2.convertV1 {
+		// The uncatalogued v1 backup stays on disk, outside the live snapshot.
+		delete(clips, companionClipFile(change.v2.key, companionClipKindClip))
+	}
 	size := len(manifest)
 	for _, data := range pack.assets {
 		size += len(data)
@@ -948,7 +953,7 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 	if strings.Join(files, "\x00") != strings.Join(old.files, "\x00") {
 		return nil, errors.New("the flat asset list changed")
 	}
-	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest), info: old.info}
+	next := &companionPack{manifest: manifest, assets: old.assets, files: old.files, size: len(manifest), info: old.info, vrmVersion: old.vrmVersion}
 	next.info.Name, next.info.Persona = m.Name, m.Persona
 	syncCompanionStateMachine(next, m.StateMachine)
 	for _, data := range next.assets {

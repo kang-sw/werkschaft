@@ -53,19 +53,19 @@ async function stage(page, id) {
       const calibrated = manifest.calibration?.props?.smartphone?.scale ?? manifest.calibration?.smartphone?.scale;
       const expectedScale = typeof calibrated === 'number' ? calibrated : 1;
       await studio.goto(base + '/companion/studio?pack=' + id);
-      await studio.locator('.rs-clip-row[data-clip-key="' + key + '"]').click({ timeout: 30_000 });
+      await studio.locator('[data-deck-key="' + key + '"]').click({ timeout: 30_000 });
       await studio.waitForFunction(() => !document.getElementById('btnPlay').disabled);
       for (const time of times) {
         const lane = await studio.locator('#lane').boundingBox();
         await studio.mouse.click(lane.x + lane.width * (time / dur), lane.y + lane.height / 2);
         // Event-driven: wait (bounded) until the scrubbed pose shows the phone.
         await studio.waitForFunction(() => {
-          const visible = window.WsRigStudio.getState().stage?.propsVisible;
+          const visible = window.WsRigStudio.getStageDebug()?.propsVisible;
           return visible?.['ws-colead-phone'] === true && visible?.['ws-colead-laptop'] === true;
         }, undefined, { timeout: 30_000 });
         const seen = await studio.evaluate(() => {
           const state = window.WsRigStudio.getState();
-          return { props: state.stage?.propsVisible, phoneScale: state.stage?.phoneScale };
+          return { props: window.WsRigStudio.getStageDebug()?.propsVisible, phoneScale: window.WsRigStudio.getStageDebug()?.phoneScale };
         });
         assert.equal(seen.phoneScale, expectedScale, id + ' phone grip scale follows calibration: ' + JSON.stringify(seen));
         assert.equal(seen.props?.['ws-colead-laptop'], true, id + ' laptop stays visible with the phone: ' + JSON.stringify(seen));

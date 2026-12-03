@@ -52,7 +52,8 @@
     let calibration = { props: {} };
     let activeMode = "ik"; // "ik" | "pole" | "look" | "prop"
     let activeSide = "right"; // "left" | "right"
-    let activePropId = "none"; // "none" | "smartphone" | "laptop"
+    let activePropId = "none"; // "none" | "smartphone" | "laptop" | "both"
+    let calibrationPropId = "";
     let slotPx = 280;
     let theme = "dark";
     let currentSample = null;
@@ -123,6 +124,7 @@
       isInLoop: () => inLoop,
       getClipPreview: () => clipPreview,
       getAuthorAsset: () => authorAsset,
+      getCalibrationPropId: () => calibrationPropId,
       boneWorld,
       requestRender,
       markActive,
@@ -359,13 +361,13 @@
       const objs = props.getPropObjects();
       // Live keeps the desk laptop up while the phone is held, and a clip/v2
       // preview runs on that same desk set, so the laptop stays visible with it.
-      const deskSet = activePropId === "smartphone" || !!clipPreview;
+      const deskSet = activePropId === "smartphone" || activePropId === "both" || !!clipPreview;
       for (const o of objs) {
-        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || deskSet;
-        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || (!!clipPreview && o.visible);
+        if (o.name === "ws-colead-laptop") o.visible = activePropId !== "none" && (activePropId === "laptop" || deskSet);
+        else if (o.name === "ws-colead-phone") o.visible = activePropId !== "none" && (activePropId === "smartphone" || activePropId === "both" || (!!clipPreview && o.visible));
       }
-      if (activePropId === "smartphone") {
-        // Held, inspectable foreground phone.
+      if (activePropId === "smartphone" || activePropId === "both") {
+        // Held, inspectable foreground phone (and lit desk laptop when "both").
         const heldX = framing.centerX - 0.14;
         const heldY = framing.chestY + framing.bustSpan * 0.18;
         const heldZ = framing.headZ + 0.34;
@@ -377,8 +379,8 @@
           phoneTarget: { x: heldX, y: heldY, z: heldZ, rx: -18 * DEG, ry: 22 * DEG, rz: 4 * DEG },
           targetPhoneGlow: 0.28,
           targetBuzzRingAlpha: 0,
-          targetGlow: 0.08,
-          emblemTarget: 0.7
+          targetGlow: activePropId === "both" ? 0.2 : 0.08,
+          emblemTarget: activePropId === "both" ? 0.92 : 0.7
         });
       } else if (activePropId === "laptop") {
         props.updateVisuals({
@@ -562,6 +564,8 @@
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
+      // Clip prop steps can show objects again; explicit None remains authoritative.
+      if (activePropId === "none") updatePropVisibility();
       requestRender();
     }
 
@@ -759,8 +763,12 @@
       },
       setPipCollapsed(flag) { pip?.setCollapsed(flag); markActive(); },
       setProp(propId) {
-        activePropId = propId === "laptop" || propId === "smartphone" ? propId : "none";
+        activePropId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
         updatePropVisibility();
+        syncGizmoAttachment();
+      },
+      setCalibrationProp(propId) {
+        calibrationPropId = typeof propId === "string" ? propId : "";
         syncGizmoAttachment();
       },
       setCalibration(cal) {

@@ -18,7 +18,14 @@ Workflow:
 4. Preview: ws/studio.preview selects, plays, pauses, seeks, or reloads the open Rig Studio tab; connected:false means no tab is open.
 Only these tools work here, and only inside this pack. Shell, git, tickets, subagents, and external mailboxes are intentionally disabled: never try exec, git, ticket, agent, or mailbox tools, and never call send_message to reach other leads; answer the user in this chat.
 The model-only <ws-ambient> / <ws-studio-context> block supplies current selection (selection: none when nothing is selected), playhead, playback, local clips, a VRM summary, recent user tweaks, and validation errors. Refresh your interpretation on every turn; browser edits may arrive while you work.
-Valid new clips are cataloged automatically with expose:false. Keep drafts unexposed unless the user explicitly requests exposure. Preserve expression ASTs, marks, references, and loop ranges. Explain changes concisely.`
+Valid new clips are cataloged automatically with expose:false. Keep drafts unexposed unless the user explicitly requests exposure. Preserve expression ASTs, marks, references, and loop ranges. Explain changes concisely.
+When pointing the user at Studio UI, emit inline navigation links using these forms (supply parameters as attributes alongside name):
+- <ws:act name="studio.clip.focus">View clip</ws:act>: required clip (pack key or bundled std: reference), optional t in seconds or frame at 30fps, optional cue index or mark name.
+- <ws:act name="studio.bone.select">Select target</ws:act>: gizmo in ik|look|pole|prop, optional bone or target.
+- <ws:act name="studio.tab.open">Open tab</ws:act>: tab in timeline|calibration|sm, optional calibration prop or simulator event.
+- <ws:act name="studio.sm.focus">Preview event</ws:act>: optional event or state label. Use only canonical simulator event IDs: lead_thinking, lead_tool, lead_replying, lead_idle, approval, error, turn_done, subagent_spawn, subagent_return, unread_mail, other_done, scroll, hover, window_mode, morning, afternoon, evening, night.
+- <ws:act name="studio.export.open">Check export readiness</ws:act>: opens the checklist for user review.
+These links navigate or preview; they never silently save, convert, delete, or download.`
 
 // StudioSession is called only after the HTTP handler validates the authorable
 // local pack. Serialize liveness, duplicate cleanup and launch as one operation.

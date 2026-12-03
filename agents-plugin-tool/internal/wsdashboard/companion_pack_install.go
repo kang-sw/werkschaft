@@ -688,8 +688,25 @@ func (s *CompanionPackStore) writeStaged(dir string, pack *companionPack, origin
 	for name, data := range pack.assets {
 		files[name] = data
 	}
+	created := map[string]bool{}
+	for name, data := range pack.clips {
+		if !validCompanionArchiveClip(name) {
+			return errors.New("invalid staged clip path")
+		}
+		files[name] = data
+	}
 	for _, name := range sortedCompanionKeys(files) {
-		if err := s.writeNew(filepath.Join(dir, name), files[name]); err != nil {
+		if strings.Contains(name, "/") {
+			subdir, _, _ := strings.Cut(name, "/")
+			if !created[subdir] {
+				s.fsop("mkdir")
+				if err := os.Mkdir(filepath.Join(dir, subdir), 0o755); err != nil {
+					return errors.New("cannot create the staged clip directory")
+				}
+				created[subdir] = true
+			}
+		}
+		if err := s.writeNew(filepath.Join(dir, filepath.FromSlash(name)), files[name]); err != nil {
 			return errors.New("cannot write the staged pack")
 		}
 	}

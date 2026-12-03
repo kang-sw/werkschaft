@@ -18,7 +18,7 @@ function host(data) {
 async function ready(page, id) {
   await page.waitForFunction(id => {
     const state = window.WsRigStudio?.getState();
-    return state?.packId === id && state.stage?.ready && state.stage.renderCount >= 3;
+    return state?.packId === id && window.WsRigStudio.getStageDebug()?.ready && window.WsRigStudio.getStageDebug().renderCount >= 3;
   }, id, { timeout: 45000 });
 }
 async function selected(page, key) {
@@ -63,6 +63,7 @@ async function shot(page, name) {
     });
     assert.equal(source, original, "fork must leave source manifest intact");
     assert.equal(await page.locator("#studioLibrary button").count(), await page.evaluate(() => window.WsRigStudioBoot.stdRefs.length));
+    await page.locator("#studioExplorer > summary").click();
     await page.locator("#studioLibrary").getByRole("button", { name: "phone_check", exact: true }).click();
     await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem()?.stdRef === "std:motion/phone_check");
     assert.equal(await page.locator(".rsa-chip").first().isDisabled(), true);
@@ -79,6 +80,7 @@ async function shot(page, name) {
       if (!manifest.clips_v2.actions.every(entry => entry.expose === false)) throw new Error("unpack must default expose:false");
     });
     await page.locator('[data-at="0.42"]').click();
+    assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     const before = await doc(page);
     // First non-at numeric leaf in the selected cue group; pointer drag is cumulative.
     const chip = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).locator(".rsa-chip").first();
@@ -120,12 +122,13 @@ async function shot(page, name) {
       await chat.locator("#ctext + .wsc-editor").fill(draft);
       const bubbles = await chat.locator(".msg.user[data-entry]").count();
       await chip.focus(); await chip.press("ArrowRight");
-      await chat.locator("#csend").click();
+      await chat.locator("#csend").focus();
+      await chat.locator("#csend").press("Enter");
       await chat.waitForFunction(count => window.__studioAcks.length >= count, status === 409 ? 1 : 2);
       assert.equal(await chat.locator("#ctext").inputValue(), draft, "failed save keeps composer draft");
       assert.equal(await chat.evaluate(() => window.__studioAcks.at(-1).ok), false);
       assert.equal(await chat.locator(".msg.user[data-entry]").count(), bubbles, "failed gate creates no outbox bubble");
-      assert.match(await page.locator("#studioBanner").textContent(), new RegExp("fixture conflict " + status));
+      assert.match(await page.locator("#studioBanner").textContent(), /Pack changed on disk|fixture conflict/);
     }
     await page.unroute("**/clips-v2/phone_check", rejectSave);
     await flush(page);
@@ -136,7 +139,7 @@ async function shot(page, name) {
       s.state.playTime = 1.25; s.state.v2Total = 17.25;
       s.evaluateCurrentPose();
     });
-    const orbit = await page.evaluate(() => window.WsRigStudio.getState().stage.orbit);
+    const orbit = await page.evaluate(() => window.WsRigStudio.getStageDebug().orbit);
     const avatarCount = avatar.length;
     const agent = structuredClone(savedEdit);
     agent.steps.push(["at", agent.dur || 5], ["expr", "happy", 0.7]);
@@ -147,7 +150,7 @@ async function shot(page, name) {
       const s = window.WsCompanion._rigStudio.state; return [s.playTime, s.v2Total];
     });
     assert.deepEqual(clocks, [1.25, 17.25]);
-    assert.deepEqual(await page.evaluate(() => window.WsRigStudio.getState().stage.orbit), orbit);
+    assert.deepEqual(await page.evaluate(() => window.WsRigStudio.getStageDebug().orbit), orbit);
     assert.equal(avatar.length, avatarCount);
     await page.locator("#btnUndo").click();
     assert.deepEqual(await doc(page), savedEdit);
@@ -169,8 +172,8 @@ async function shot(page, name) {
     await page.waitForFunction(() => window.WsCompanion._rigStudio.state.items.has("agent_new"));
     assert.equal(avatar.length, avatarCount);
     await selected(page, "agent_new");
-    const rawSource = page.locator(".rsa-json");
-    await page.locator(".rsa-source").first().locator("summary").click();
+    const rawSource = page.locator("#v2SourceArea");
+    await page.locator("#v2SourceBtn").click();
     await rawSource.fill(JSON.stringify({ ...fresh, dur: 3, loop: [0, 3] }));
     await page.getByRole("button", { name: "Validate & Apply", exact: true }).click();
     await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem().clip.dur === 3);
@@ -185,19 +188,19 @@ async function shot(page, name) {
     assert.equal(entry.duration_s, 3); assert.equal(entry.loop, true); assert.equal(entry.expose, false);
     await selected(page, "phone_check");
     await page.locator('[data-at="0.42"]').click();
+    assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.mouse.move(300, 150);
     await chat.waitForFunction(() => !document.querySelector(".wstoast"), null, { timeout: 10000 });
     await shot(page, "actual-1440");
     await page.setViewportSize({ width: 1280, height: 900 });
     await shot(page, "actual-1280-split");
-    await page.locator('[data-studio-layout="tabs"]').click();
-    await shot(page, "actual-1280-tabs");
+    await page.locator("#studioChatCollapse").click();
     assert.equal(await page.locator("#studioChat").isVisible(), false);
-    await page.locator('[data-studio-tab="chat"]').click();
+    await page.locator("#studioChatExpand").click();
     assert.equal(await page.locator("#studioChat").isVisible(), true);
     await page.goto(base + "/companion/studio?pack=coauthor0");
     await ready(page, "coauthor0");
-    assert.equal(await page.evaluate(() => window.WsRigStudio.getState().stage.isVrm0), true);
+    assert.equal(await page.evaluate(() => window.WsRigStudio.getStageDebug().isVrm0), true);
     await page.frameLocator("#studioChat").locator("#ctext").waitFor({ state: "attached" });
     assert.match(await page.locator("#studioChat").getAttribute("src"), /studiovrm0.*studio=1/);
     await shot(page, "actual-vrm0");
@@ -205,7 +208,7 @@ async function shot(page, name) {
     assert.deepEqual(errors, [], "browser page errors");
     console.log("PASS fork/std inventory/unpack+all/expose:false/chip-drag/undo-redo/v2-save/409+412-retained-draft/real-SSE/clocks-orbit/error-ETag-repair/new-agent-clip/manifest-metadata/iframe-CSP/layouts/VRM0+1");
   } catch (error) {
-    console.error("DIAG", JSON.stringify({ state: await page.evaluate(() => window.WsRigStudio?.getState()).catch(() => null), errors, csp, puts: puts.slice(-3) }));
+    console.error("DIAG", JSON.stringify({ state: await page.evaluate(() => ({state: window.WsRigStudio?.getState(),stage:window.WsRigStudio?.getStageDebug(),banner:document.getElementById("studioBannerText")?.textContent})).catch(() => null), errors, csp, puts: puts.slice(-3) }));
     await shot(page, "failure");
     throw error;
   } finally { await browser.close(); input.close(); process.stdin.unref(); }

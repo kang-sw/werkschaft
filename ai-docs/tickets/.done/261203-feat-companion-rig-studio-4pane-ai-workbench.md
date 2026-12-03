@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: d4b95dff5d84e3d2
 sage-review-design-reviewed: d4b95dff5d84e3d2
+completed: 2026-12-04
 ---
 
 # 4-Pane AI-Driven Rig Studio Workbench Overhaul
@@ -206,6 +207,15 @@ Distilled from `develop:ai-docs/assets/mockups/261203/rig-studio-4pane-workbench
    - Verify existing `POST /api/companion/packs/import-vrm` (`companion_pack_install_routes.go`) and `POST /api/companion/packs/{id}/fork-local` (`companion_pack_fork.go`) work cleanly with the converted v1 backup files still present in `clips/`.
 - **Verification:** Go unit & HTTP handler tests covering `convert-v1` (non-destructive byte-for-byte preservation of `clips/<key>.clip.json`, valid `clip/v2` output, per-channel `warnings[]` for approximated/omitted channels, `400` on `kind:"vrma"`, `409` on `!entry.loaded` or pre-existing uncatalogued v2 draft, subsequent `PUT /clips-v2/{key}` edit succeeding with backup on disk while `TestCompanionClipV2Collisions` stays green verbatim, `fork-local` succeeding with backup on disk, idempotency, `If-Match` 412, 404, path traversal safety), `export-check` & `export.zip` (0-fsop memory read, fail-closed `ready: false` / `409` on broken clip or stateMachine, `marketplace.json` version fallback, round-trip pass through `openCompanionArchive` + `prepare` and dry-run install / `POST /api/companion/packs/validate` under a fresh pack ID, exclusion of uncatalogued v1 backups & `.ws-install.json`, rejection of depth >= 2 / unreferenced clip files, local-viewer 404 gate), and `/companion/studio?pack=<id>&tab=sm` boot JSON serialization (including `"auto"` resolution). Run `go test ./internal/wsdashboard/...` and `GOOS=windows go vet ./...`.
 
+### Result (ee7b52c548) - 2026-12-04
+
+- **Landed (`45072bd9f9`, `ee7b52c548`):**
+  - Added `POST /api/companion/packs/{id}/clips-v2/{key}/convert-v1` (`companion_pack_clip_v2_convert.go`) with deterministic best-effort v1->v2 conversion, per-channel `warnings[]`, exact idempotency/`400`/`404`/`409`/`412` semantics, byte-for-byte preservation of `clips/<key>.clip.json`, and SSE `clip-v2-updated` broadcast.
+  - Updated `companionClipV2Disk.checkTarget` (`companion_pack_clip_v2_routes.go`) to allow an uncatalogued `clips/<key>.clip.json` backup only when `pack.catalog.v2.owns(edit.key)` is true while keeping `TestCompanionClipV2Collisions` green verbatim.
+  - Extended `companionRigStudioBoot` (`companion_rig_studio.go`) with `initialTab` (`timeline|calibration|sm`, normalizing `simulator` -> `sm`) and concrete `activePackId` (resolving `dashboard.companion_pack: "auto"` via `companionSnapshot.resolveAuto`).
+  - Cached `vrmVersion` on `companionPack` (`companion_pack_store.go`), expanded `companion_pack_zip.go` and `companion_pack_install.go` for validated depth-1 `clips-v2/` and declared `clips/` entries (retaining the `"nested directories"` refusal wording for other nested paths and syncing `assets/companion/authoring/guide.md` archive entry cap), and added memory-only (`0`-fsop) `GET /api/companion/packs/{id}/export-check` and `GET /api/companion/packs/{id}/export.zip` (`companion_pack_export.go`).
+- **Verification:** `go test -race -count=1 ./internal/wsdashboard -run 'TestCompanion|TestRigStudio|TestExtensionPack'` PASS; `GOOS=windows go vet ./...` PASS.
+
 ### Phase 2: 4-Pane AI-Driven Rig Studio Workbench UI, v1 Editor Retirement, Pack Lifecycle, and State Machine Deeplink
 
 1. **Restructure template, CSS, and retired v1 code (`(1933)=b`, `(1934)=a`, `(1935)=a`, `(1947)=ok`, `(1983)`, `(1993)`):**
@@ -220,6 +230,14 @@ Distilled from `develop:ai-docs/assets/mockups/261203/rig-studio-4pane-workbench
    - Add the quick-menu deeplink (`js.companion.open_studio_sm`) in `dashboard-companion-menu.js` + `dashboard-companion-stage.js` resolving the concrete active VRM pack ID (including when `dashboard.companion_pack` is `"auto"`, and hiding/disabling the item when no VRM pack is active) to open `/companion/studio?pack=<activePackId>&tab=sm`, plus a companion State Machine quick button in `dashboard-settings-companion-packs.js`.
    - Add/update all `js.companion.rig_studio.*` and `js.companion.open_studio_sm` strings across every locale in `agents-plugin-tool/internal/wsi18n/`, pruning removed legacy v1-only keys cleanly and keeping `wsi18n` completeness tests green.
 - **Verification:** `cd agents-plugin-tool/frontend && node build.mjs && npm run verify`, update/run JS VM tests (`frontend-companion-rig-studio-*.test.js`) and `go test ./internal/wsi18n/... ./internal/wsdashboard/...`, and verify zero files exceed `40,960 B`.
+
+### Result (a62c04de82) - 2026-12-04
+
+- **Landed (`b503baeb11`, `f71a182e80`, `0e9af4b56c`, `a62c04de82`, plus review fix `833ac2b5cc`):**
+  - Rebuilt `companion-rig-studio.tmpl`, `dashboard-companion-rig-studio.css`, and `dashboard-companion-rig-studio-author.css` into the 4-pane borderless tonal workbench (zero `backdrop-filter:`, 100% `rs-`/`rsa-` CSS prefixing) and deleted retired `dashboard-companion-rig-studio-inspector.js` from `companionRigStudioScriptFiles`.
+  - Split authoring workbench modules under `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/` (`deck.ts`, `calibration-strip.ts`, `drawer.ts`, `pack-modals.ts`, `pack-sync.ts`, inline Mode D `sm-panel.ts`, `workspace.ts`), all `< 40,960 B`, implementing `+ New v2 Clip`, `clip/v2` deletion, Mode B read-only legacy preview + one-click `Convert to clip/v2`, Mode C prop & `ci_badge` (`calibration.badge`) calibration, Mode D inline Event Simulator pinned during playback, pack lifecycle modals (`.vrm` import, fork, live activation, `.zip` export), and `clips_v2.actions`/`clips_v2.sentinels` + declared legacy sentinel reconciliation (`833ac2b5cc`).
+  - Wired main dashboard companion quick-menu `js.companion.open_studio_sm` (`dashboard-companion-menu.js`, `dashboard-companion-stage.js`, resolving `"auto"` concrete pack ID) and Settings avatar hero State Machine deeplink (`dashboard-settings-companion-packs.js`), updated all 11 locale tables in `internal/wsi18n/tables/*.json` (96 added, 79 pruned per locale), and updated `internal/wsi18n/keys_test.go` for dynamic mode hints.
+- **Verification:** `node agents-plugin-tool/frontend/build.mjs && (cd agents-plugin-tool/frontend && npm run verify) && node agents-plugin-tool/frontend/build.mjs --check` PASS (**666/666** TS tests, 19/19 bundles); zero non-exempt files `>= 40,960 B`; `go test -race -count=1 ./internal/wsi18n` reported zero companion/Rig Studio key or parity failures (only 2 pre-existing unrelated baseline failures on `gear.theme.auto*` and `chip.bulk.*`/`chip.open`).
 
 ### Phase 3: Studio `<ws:act>` (`wsHostAction`) Host Adapter, Studio Prompt Update, Docs, and Full Real-VRM Verification
 
@@ -242,9 +260,27 @@ Distilled from `develop:ai-docs/assets/mockups/261203/rig-studio-4pane-workbench
      - Main dashboard companion widget quick menu -> State Machine deeplink opens `/companion/studio?pack=<id>&tab=sm` straight into the bottom Event Simulator / State Machine drawer and replays 3D intents (staying pinned in Mode D).
      - Live embedded `#studioChat` `<ws:act name="studio.*">` click -> `wsHostAction` `invoke` (`requestId`) + immediate `ack` (`handled: true`, suppressing `js.conv.act.no_host`) -> Studio focuses clip/timestamp, switches gizmo/tab/canonical `SIM_PRESETS` SM event, and opens export modal (and returns `handled: false` for unknown namespaces and ignores cross-origin/wrong-source messages cleanly).
 
+### Result (833ac2b5cc) - 2026-12-04
+
+- **Landed (`f4bb7a2fbe`, `1d7ffcb0e9`, `833ac2b5cc`):**
+  - Implemented `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/host-actions.ts` (+ `host-actions.test.ts`) wired into `workspace.ts` behind strict `event.origin === location.origin && event.source === frame.contentWindow` verification, synchronous `< 150ms` `wsHostAction` `ack` (`handled: true|false`) with deferred post-ACK dispatch, and the 5 allowlisted read/navigation/preview/modal actions (`studio.clip.focus`, `studio.bone.select`, `studio.tab.open`, `studio.sm.focus` using canonical `SIM_PRESETS` IDs, `studio.export.open`) with localized `action_invalid` toast across all 11 locales. Zero shared conversation chrome files (`wswhiteboard`, `dashboard-conversation*.js`, `dashboard-frames.js`, `dashboard-frame-inline.js`, `dashboard-conv-actions.js`) were modified.
+  - Updated `companionStudioPrompt` (+ leak/surface tests in `agents-plugin-tool/cmd/ws-mcp/companion_studio.go`) and `ai-docs/manuals/companion-pet-rigging.md` to document the 4-pane workbench, v1->v2 conversion, `.zip` export, State Machine deeplink, and `<ws:act name="studio.*">` navigation links.
+  - Added `companion_rig_studio_4pane_browser_test.go` + `testdata/companion-rig-studio-4pane.browser.cjs`, migrated all 6 existing Rig Studio Chromium suites, resolved live browser & visual polish bugs (including `code-review-lite` Important finding in `pack-sync.ts` preserving legacy `manifest.sentinels` across reconciliations in `833ac2b5cc`), and verified side-by-side PNG captures against `ai-docs/assets/mockups/261203/rig-studio-4pane-workbench/index.html` across `1440px` Timeline/Calibration/SM + VRM 0.x and `1120px` Timeline.
+- **Verification:**
+  - `node agents-plugin-tool/frontend/build.mjs && (cd agents-plugin-tool/frontend && npm run verify) && node agents-plugin-tool/frontend/build.mjs --check`: PASS (666/666 TS tests, 19/19 bundles).
+  - `go test -race -count=1 ./internal/wsdashboard -run 'TestCompanion|TestRigStudio|TestExtensionPack'` & `go test -race -count=1 ./cmd/ws-mcp -run 'TestCompanion'`: PASS.
+  - `GOOS=windows go vet ./...` & `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+  - Real VRM 1.0 (`AvatarSample_M2.vrm`, `ws-vrm-boy.vrm`) + VRM 0.x (`6493143135142452442.vrm`) Playwright E2E `TestCompanionRigStudio4PaneBrowser` + all 6 existing Rig Studio Chromium suites (`TestCompanionRigStudioBrowser`, `TestCompanionRigStudioCoauthorBrowser`, `TestCompanionRigStudioPhoneParityBrowser`, `TestCompanionStateMachineStudioBrowser`, `TestCompanionClipV2Browser`, `TestCompanionVrmBadgeBrowser`): ALL PASS with zero console/page errors, byte-for-byte v1 backup SHA-256 preservation, validated exported `.zip`, and matched side-by-side 1440px/1120px mockup captures.
+  - Independent `code-review-lite` pass (`38666d34-01-findings.md`): 0 Critical, 1 Important (`pack-sync.ts:138` legacy sentinel reconciliation — fixed & tested in `833ac2b5cc`), 0 Minor.
+
 ## Verification
 
 - `cd agents-plugin-tool/frontend && node build.mjs && npm run verify`
 - `cd agents-plugin-tool && go test ./internal/wsdashboard/... ./internal/wsi18n/... ./cmd/ws-mcp/...`
 - `cd agents-plugin-tool && GOOS=windows go vet ./...`
 - Playwright E2E verification against real VRM 0.x & VRM 1.0 avatars covering: 4-pane workbench side-by-side visual parity against `ai-docs/assets/mockups/261203/rig-studio-4pane-workbench/index.html` (`1440px` & `1120px`), T0 non-destructive v1->v2 backup conversion, in-studio pack lifecycle (`.vrm` import, fork, activate, `.zip` export round-trip), main-dashboard -> Rig Studio `?tab=sm` State Machine deeplink, and live `<ws:act name="studio.*">` `wsHostAction` click-to-focus.
+
+
+## Resolution (2026-12-04)
+
+All three phases implemented, verified against real VRM 0.x and VRM 1.0 assets with side-by-side mockup capture parity and independent `code-review-lite` pass (`38666d34-01-findings.md`, 1 Important finding fixed in `833ac2b5cc`). Retained on `impl/track/v0.55.1/shut-aorta-wolf` pending lead/user merge approval (`merge_confirm: ask`).

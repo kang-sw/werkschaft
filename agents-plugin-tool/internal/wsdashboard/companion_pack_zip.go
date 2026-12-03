@@ -26,12 +26,14 @@ const (
 	companionMarketplaceSchema = "ws-companion-marketplace/v1"
 	companionMarketplaceCap    = 256 << 10
 	companionZipEntryMax       = 4096
-	companionPackEntryMax      = 256
-	companionZipRatioMax       = 100
-	companionOperationCap      = 64 << 20
-	companionImageSideMax      = 4096
-	companionURLMax            = 2048
-	companionArchivePathMax    = 512
+	// Up to 71 roots per generation, each with a bounded 32-instance blend
+	// closure, plus flat assets; still bounded by the archive-wide entry cap.
+	companionPackEntryMax   = 3072
+	companionZipRatioMax    = 100
+	companionOperationCap   = 64 << 20
+	companionImageSideMax   = 4096
+	companionURLMax         = 2048
+	companionArchivePathMax = 512
 )
 
 var companionSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -283,8 +285,8 @@ func (a *companionArchive) read(f *zip.File, limit int) ([]byte, error) {
 type companionPackFiles map[string]*zip.File
 
 // pack applies the pack-level rules to the entries under prefix: at most
-// companionPackEntryMax entries, regular files only, no files in nested
-// directories (directory entries are tolerated and skipped), no names that
+// companionPackEntryMax entries, regular files only, bounded clip subdirectories
+// only (directory entries are tolerated and skipped), no names that
 // differ only by case, only pack.json and allowed VRM pack asset names (.vrm,
 // .vrma, .png, .webp), and no Windows reserved device names.
 func (a *companionArchive) pack(id, prefix string) (companionPackFiles, error) {
@@ -304,7 +306,11 @@ func (a *companionArchive) pack(id, prefix string) (companionPackFiles, error) {
 		}
 		rel := name[len(prefix):]
 		f := a.files[name]
-		if strings.Contains(rel, "/") {
+		if strings.Contains(rel, "/") && !validCompanionArchiveClip(rel) {
+			lower := strings.ToLower(rel)
+			if lower != rel && a.files[prefix+lower] != nil {
+				return nil, companionFail(id, rel, "file names must not differ only by case")
+			}
 			return nil, companionFail(id, rel, "files in nested directories are not allowed")
 		}
 		mode := f.Mode()
@@ -321,10 +327,10 @@ func (a *companionArchive) pack(id, prefix string) (companionPackFiles, error) {
 		folded[lower] = struct{}{}
 		// A .js name is admitted here only to reach prepare, which rejects any
 		// script pack.json's stateMachine does not reference.
-		if rel != companionManifestName && !validCompanionVRMAsset(rel) && !validCompanionStateMachineFile(rel) {
+		if rel != companionManifestName && !validCompanionVRMAsset(rel) && !validCompanionStateMachineFile(rel) && !validCompanionArchiveClip(rel) {
 			return nil, companionFail(id, rel, "only pack.json, the stateMachine .js script and .vrm, .vrma, .png or .webp files are allowed")
 		}
-		if companionReservedName(rel) {
+		if companionReservedName(path.Base(rel)) {
 			return nil, companionFail(id, rel, "file name is a reserved device name")
 		}
 		files[rel] = f
@@ -371,8 +377,29 @@ func (a *companionArchive) prepare(id string, files companionPackFiles, budget i
 		}
 		return nil, companionFail(id, sm.Path, "%s", msg)
 	}
+	readClip := func(name string, limit int) ([]byte, error) {
+		f, ok := files[name]
+		if !ok {
+			return nil, errors.New("file is missing")
+		}
+		return a.read(f, limit)
+	}
+	attachCompanionClips(pack, budget, func(base string, limit int) ([]byte, error) {
+		return readClip(companionClipsDirName+"/"+base, limit)
+	})
+	pack.catalog.v2.files = map[string]bool{}
+	for name := range files {
+		if strings.HasPrefix(name, companionClipsV2DirName+"/") {
+			pack.catalog.v2.files[path.Base(name)] = true
+		}
+	}
+	attachCompanionV2Clips(pack, budget, companionClipV2Std(), readClip)
+	if problems := companionPackClipProblems(pack); len(problems) > 0 {
+		return nil, companionFail(id, companionManifestName, "%s", strings.Join(problems, "; "))
+	}
 	for _, name := range sortedCompanionKeys(files) {
-		if _, referenced := pack.assets[name]; name != companionManifestName && !referenced {
+		_, clip := pack.clips[name]
+		if _, referenced := pack.assets[name]; name != companionManifestName && !referenced && !clip {
 			return nil, companionFail(id, name, "file is not referenced by pack.json")
 		}
 	}

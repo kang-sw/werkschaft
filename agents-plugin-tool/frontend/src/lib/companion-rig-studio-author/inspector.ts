@@ -30,14 +30,19 @@ export interface InspectorActions {
 }
 /** DOM is rebuilt only on selection/group changes; pointer frames patch one number. */
 export function renderStudioInspector(root: HTMLElement, document: ClipV2Document, group: TimelineGroup | undefined,
-  readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions) {
+  readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions,
+  options?: { compact?: boolean }) {
+  const compact = !!options?.compact;
   const header = studioNode("div", "rsa-inspector-tools");
   let rows = root.classList.contains("rsa-rows");
   const marks = group?.marks.map(mark => mark.name).join(" · ") || studioText("js.companion.rig_studio.author.cues");
-  header.append(studioNode("b", "", studioText("js.companion.rig_studio.author.cue_at", (group?.atS ?? 0).toFixed(2), marks)), studioButton(studioText("js.companion.rig_studio.author.rows_chips"), () => {
-    rows = !rows; root.classList.toggle("rsa-rows", rows);
-    renderStudioInspector(root, document, group, readOnly, baseline, description, expose, actions);
-  }));
+  header.append(studioNode("b", "", studioText("js.companion.rig_studio.author.cue_at", (group?.atS ?? 0).toFixed(2), marks)));
+  if (!compact) {
+    header.append(studioButton(studioText("js.companion.rig_studio.author.rows_chips"), () => {
+      rows = !rows; root.classList.toggle("rsa-rows", rows);
+      renderStudioInspector(root, document, group, readOnly, baseline, description, expose, actions, options);
+    }));
+  }
   const body = studioNode("div", "rsa-cues");
   const chips = extractNumericLiterals(document);
   const base = new Map(extractNumericLiterals(baseline).map(chip => [formatASTPath(chip.path), chip.value]));
@@ -62,14 +67,14 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       const value = studioButton(Number(chip.value.toFixed(4)).toString(), () => {}, "rsa-chip");
       value.setAttribute("aria-label", key);
       value.disabled = readOnly;
-      value.classList.toggle("modified", base.get(key) !== chip.value);
+      value.classList.toggle("rsa-modified", base.get(key) !== chip.value);
       let current = chip.value, pointer: number | undefined, startX = 0, start = 0, next = 0, raf = 0, moved = false;
       const update = () => {
         raf = 0;
         try {
           actions.number(chip, next); current = next;
           value.textContent = Number(current.toFixed(4)).toString();
-          value.classList.toggle("modified", base.get(key) !== current);
+          value.classList.toggle("rsa-modified", base.get(key) !== current);
         } catch (error) { actions.error(error); }
       };
       const finish = () => {
@@ -141,6 +146,10 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       content.append(tokens);
     }
     cue.append(content); body.append(cue);
+  }
+  if (compact) {
+    root.replaceChildren(header, body);
+    return;
   }
   const source = studioNode("details", "rsa-source"); source.append(studioNode("summary", "", studioText("js.companion.rig_studio.author.json_source")));
   const raw = studioNode("textarea", "rsa-json"); raw.value = JSON.stringify(document, null, 2); raw.readOnly = readOnly; raw.spellcheck = false;

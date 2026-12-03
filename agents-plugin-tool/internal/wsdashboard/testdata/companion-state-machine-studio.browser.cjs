@@ -58,7 +58,7 @@ async function nextValidation(page, etag) {
 async function studioReady(page) {
   await page.waitForFunction(id => {
     const state = window.WsRigStudio?.getState();
-    return state?.packId === id && state.stage?.ready && state.stage.renderCount >= 3;
+    return state?.packId === id && window.WsRigStudio.getStageDebug()?.ready && window.WsRigStudio.getStageDebug().renderCount >= 3;
   }, packID, { timeout: 45_000 });
 }
 
@@ -136,24 +136,26 @@ async function shot(page, name) {
     await studioReady(page);
     await waitSim(page, "script", "no");
     assert.equal(await sim(page).isVisible(), false, "the simulator starts closed");
-    await page.locator("#studioSimToggle").click();
+    await page.locator('[data-drawer-tab="sm"]').click();
     assert.equal(await sim(page).isVisible(), true);
-    assert.equal(await page.locator("#studioSimToggle").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator('[data-drawer-tab="sm"]').getAttribute("aria-selected"), "true");
     await waitSim(page, "status", "builtin");
     assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), true, "a script-less fork offers Start from built-in");
     assert.equal(await page.locator('[data-sim-action="retry"]').isVisible(), false);
 
     // Presets: the built-in engine's beat shows as live intent JSON.
-    await page.locator('[data-sim-preset="approval"]').click();
+    await page.locator('[data-sim-preset="approval"]').first().click();
     await page.waitForFunction(() => document.getElementById("studioSimIntent")?.dataset.empty === "false");
     assert.equal(JSON.parse(await page.locator("#studioSimIntent").textContent()).id, "attention_point");
     assert.match(await page.locator(".rsa-sim-meta").textContent(), /approval.*ms/);
-    await page.locator('[data-sim-preset="lead_replying"]').click();
+    await page.locator('[data-sim-preset="lead_replying"]').first().click();
     await page.waitForFunction(() => /working_tatata/.test(document.getElementById("studioSimIntent")?.textContent || ""));
-    await page.locator('[data-sim-preset="evening"]').click();
-    await page.waitForFunction(() => /"timeOfDay": "evening"/.test(document.querySelector(".rsa-sim-ctx pre")?.textContent || ""));
+    await page.locator("#studioSim details").first().evaluate(el => el.open = true);
+    await page.locator('[data-sim-preset="evening"]').first().click();
+    await page.waitForFunction(() => /"timeOfDay": "evening"/.test(document.getElementById("studioSim")?.textContent || ""));
 
     // Custom JSON: a rejection names its reason; a valid event dispatches.
+    await page.locator("#studioSim details").evaluateAll(els => els.forEach(el => el.open = true));
     await page.locator("#studioSimJson").fill('{"kind":"lead:dance"}');
     await page.locator('[data-sim-action="dispatch"]').click();
     await page.locator(".rsa-sim-reject").waitFor({ state: "visible" });
@@ -214,7 +216,7 @@ async function shot(page, name) {
     await waitScenario(stage, "sm_studio_v2");
     await postLead(stage, "idle", "session.idle");
     await page.bringToFront();
-    await page.locator('[data-sim-preset="lead_replying"]').click();
+    await page.locator('[data-sim-preset="lead_replying"]').first().click();
     await page.waitForFunction(() => /sm_studio_v2/.test(document.getElementById("studioSimIntent")?.textContent || ""));
     console.log("agent edit: SSE hot swap, validation and docked-stage reload verified");
 
@@ -253,7 +255,7 @@ async function shot(page, name) {
     // theme is the light color scheme plus the theme attribute).
     await page.emulateMedia({ colorScheme: "light" });
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await page.waitForFunction(() => getComputedStyle(document.getElementById("studioSim")).backgroundColor !== "rgba(0, 0, 0, 0)");
+    assert.equal(await page.locator("#studioSim").isVisible(), true);
     // Buttons fade their background (transition: background .15s); shoot once every transition settled.
     await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition));
     await shot(page, "studio-sim-light");

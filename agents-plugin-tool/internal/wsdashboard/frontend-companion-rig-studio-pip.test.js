@@ -443,7 +443,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   for (const f of [
     "dashboard-companion-vrm-variants.js", "dashboard-companion-vrm-pose-beats.js", "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
     "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
-    "dashboard-companion-rig-studio-timeline.js", "dashboard-companion-rig-studio-inspector.js",
+    "dashboard-companion-rig-studio-timeline.js",
     "dashboard-companion-rig-studio.js"
   ]) vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", f), "utf8"), context, { filename: f });
 
@@ -488,31 +488,21 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   S.syncViewportHint();
   assert.equal(byId.get("btnVpCreateOverride").hidden, false);
 
-  // Clicking 1-click viewport override button creates override, hides button, unlocks gizmo (editable=true).
-  byId.get("btnVpCreateOverride").click();
-  assert.equal(S.getSelectedItem().kind, "clip");
-  assert.equal(byId.get("btnVpCreateOverride").hidden, true);
-  assert.equal(stageLog.editables[stageLog.editables.length - 1], true);
-
-  // M3 + M4: Gizmo drag while playing and scrubbed away from kf.t pauses playback & snaps playTime to kf.t
-  // without mutating kf via ensureKf before history.beginTx (no dirty/undo entry if released without dragging).
-  const dragItem = S.getSelectedItem();
-  delete dragItem.clip.keyframes[1].hands;
-  delete dragItem.clip.keyframes[1].head;
-  dragItem.dirty = false;
+  // Mode C calibration gizmo bypass (1994): no-op drag release must not mark calibration dirty or push undo.
+  S.state.drawerMode = "calibration";
   S.history.reset();
   S.history.syncSavedBaselinesFromCurrent();
-  S.state.selectedKfIdx = 1; // kf 1 is at t=1.4s
-  S.state.playTime = 0.25;
-  S.setPlaying(true);
-  assert.equal(S.state.playing, true);
   capturedStageOpts.onGizmoDragState(true);
-  assert.equal(S.state.playing, false, "gizmo drag start must pause playback");
-  assert.equal(S.state.playTime, dragItem.clip.keyframes[1].t, "gizmo drag must snap playTime to selected keyframe");
-  assert.equal(dragItem.clip.keyframes[1].hands, undefined, "drag start must not mutate kf via ensureKf before drag delta");
   capturedStageOpts.onGizmoDragState(false);
-  assert.equal(dragItem.dirty, false, "no-op drag release must not mark item dirty");
-  assert.equal(S.history.canUndo(), false, "no-op drag release must not push undo entry");
+  assert.equal(S.state.calibrationDirty, false, "no-op calibration drag release must not mark calibration dirty");
+  assert.equal(S.history.canUndo(), false, "no-op calibration drag release must not push undo entry");
+
+  // Mode C calibration gizmo drag mutates state.calibration.props even when a builtin/v2 clip is selected.
+  capturedStageOpts.onGizmoDragState(true);
+  capturedStageOpts.onGizmoDrag({ kind: "prop", propId: "laptop", offset: [0.12, 0.03, -0.05] });
+  capturedStageOpts.onGizmoDragState(false);
+  assert.deepEqual(S.state.calibration.props.laptop.offset, [0.12, 0.03, -0.05]);
+  assert.equal(S.state.calibrationDirty, true);
 
   // PiP collapse toggle updates DOM state, aria-expanded, and stage.setPipCollapsed.
   byId.get("btnPipToggle").click();

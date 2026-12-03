@@ -39,7 +39,7 @@ async function fixture() {
   const node = (id: string) => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id)!; };
   const timers = new Map<number, () => void>(); let timer = 0;
   const doc = { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] };
-  Object.assign(globalThis, { document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
+  Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; }, document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
     clearTimeout: (id: number) => timers.delete(id),
     window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
   const first = await asset();
@@ -373,4 +373,122 @@ test("studio-preview commands apply for the own pack only, fresh only, and ack t
   await preview({ id: "other", action: "play", pack_id: "two" });
   await preview({ id: "stale", action: "play", issued_ms: Date.now() - 20_000 });
   assert.equal(f.contexts.length, count, "foreign and stale commands are ignored");
+});
+
+test("reconcile adopts clips_v2.sentinels metadata and upgrades migrated legacy v1 entries (1994)", async () => {
+  const f = await fixture();
+  f.state.items.set("idle", { key: "idle", kind: "builtin", isSentinel: true, saved: false, clip: null, v2Asset: null });
+  f.state.items.set("wave_v1", { key: "wave_v1", kind: "clip", saved: true, clip: null, v2Asset: null, dirty: false });
+  f.manifest(async () => ({
+    clips_v2: {
+      actions: [{ key: "hips" }, { key: "wave_v1", description: "Converted wave", expose: true }],
+      sentinels: { idle: { file: "clips-v2/idle.clip2.json", description: "Relaxed idle", expose: false } },
+    },
+  }));
+  f.event().emit("open");
+  await tick();
+  await f.workspace.flush();
+  const idle = f.state.items.get("idle")!;
+  assert.equal(idle.kind, "clip-v2");
+  assert.equal(idle.isSentinel, true);
+  assert.equal(idle.description, "Relaxed idle");
+  assert.equal(idle.dirty, false);
+  const wave = f.state.items.get("wave_v1")!;
+  assert.equal(wave.kind, "clip-v2", "migrated legacy v1 entry upgrades to clip-v2");
+  assert.equal(wave.description, "Converted wave");
+  assert.equal(wave.expose_to_agent, true);
+  assert.equal(wave.dirty, false);
+});
+
+test("reconcile preserves declared legacy sentinels and actions, including after converting another clip", async () => {
+  const f = await fixture();
+  f.state.items.set("idle", { key: "idle", kind: "clip", isSentinel: true, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("greet_v1", { key: "greet_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("wave_v1", { key: "wave_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.state.items.set("removed_v1", { key: "removed_v1", kind: "clip", isSentinel: false, saved: true, clip: null, v2Asset: null, dirty: false });
+  f.manifest(async () => ({
+    sentinels: { idle: { file: "clips/idle.clip.json", loop: true } },
+    actions: [{ key: "greet_v1", file: "clips/greet_v1.clip.json" }, { key: "wave_v1", file: "clips/wave_v1.clip.json" }],
+    clips_v2: { actions: [{ key: "hips" }] },
+  }));
+  f.event().emit("open");
+  await tick();
+  await f.workspace.flush();
+  assert.equal(f.state.items.get("idle")?.kind, "clip", "legacy sentinel remains available after SSE open reconcile");
+  assert.equal(f.state.items.get("greet_v1")?.kind, "clip", "legacy action remains available after SSE open reconcile");
+  assert.equal(f.state.items.get("wave_v1")?.kind, "clip");
+  assert.equal(f.state.items.has("removed_v1"), false, "undeclared legacy clip is still pruned");
+  // Simulate converting wave_v1 to v2 while idle (sentinel) and greet_v1 (action) stay legacy.
+  f.manifest(async () => ({
+    sentinels: { idle: { file: "clips/idle.clip.json", loop: true } },
+    actions: [{ key: "greet_v1", file: "clips/greet_v1.clip.json" }],
+    clips_v2: { actions: [{ key: "hips" }, { key: "wave_v1", description: "Converted wave", expose: false }] },
+  }));
+  f.event().emit("clip-v2-updated", { pack_id: "one", path: "pack.json", etag: "r-converted", source: "user" });
+  await tick();
+  await f.workspace.flush();
+  assert.equal(f.state.items.get("wave_v1")?.kind, "clip-v2", "converted clip upgrades to v2");
+  assert.equal(f.state.items.get("idle")?.kind, "clip", "legacy sentinel survives converting a different clip");
+  assert.equal(f.state.items.get("idle")?.isSentinel, true);
+  assert.equal(f.state.items.get("greet_v1")?.kind, "clip", "other legacy action survives converting a different clip");
+});
+
+test("Phase 2A drawer modes, initial tab routing, Mode D pin, and Phase 3A hooks work without error", async () => {
+  const f = await fixture();
+  f.workspace.setDrawerMode?.("sm");
+  assert.equal(f.state.drawerMode, "sm");
+  assert.equal(f.nodes.get("studioDrawer")!.hidden, false);
+  assert.equal(f.nodes.get("drawerSmBody")!.hidden, false);
+  assert.equal(f.nodes.get("drawerV2Body")!.hidden, true);
+  // Mode D stays pinned when selection runs while drawerMode === "sm".
+  f.workspace.selection();
+  assert.equal(f.state.drawerMode, "sm");
+  // selectGizmoTarget switches to Mode C calibration for props & ci_badge.
+  f.workspace.selectGizmoTarget?.("ci_badge");
+  assert.equal(f.state.drawerMode, "calibration");
+  assert.equal(f.state.calibrationTarget, "ci_badge");
+  assert.equal(f.nodes.get("drawerCalBody")!.hidden, false);
+  // focusSmEvent switches to Mode D.
+  f.workspace.focusSmEvent?.("approval");
+  assert.equal(f.state.drawerMode, "sm");
+  assert.equal(f.nodes.get("drawerSmBody")!.hidden, false);
+  // focusClip returns to timeline & flashes deck item.
+  await f.workspace.focusClip?.("hips");
+  assert.equal(f.state.selectedKey, "hips");
+});
+
+
+test("embedded host actions acknowledge immediately and reject untrusted messages silently", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!;
+  const send = (action: string, origin = "http://studio.test", source: unknown = frame.contentWindow) => f.messages.get("message")!({ origin, source, data: { wsHostAction: "invoke", requestId: "host-r", action } });
+  let selections = 0, toasts = 0;
+  f.S.selectClip = async () => { selections++; }; f.S.showToast = () => { toasts++; };
+  for (const action of ["studio.clip.focus", "studio.bone.select", "studio.tab.open", "studio.sm.focus", "studio.export.open", "studio.unknown"]) {
+    frame.messages.length = 0; send(action);
+    assert.deepEqual(frame.messages, [{ wsHostAction: "ack", requestId: "host-r", handled: true }]);
+  }
+  frame.messages.length = 0; send("other.ping");
+  assert.deepEqual(frame.messages, [{ wsHostAction: "ack", requestId: "host-r", handled: false }]);
+  frame.messages.length = 0; toasts = 0;
+  send("studio.unknown", "https://wrong.test"); send("studio.unknown", "http://studio.test", {});
+  send("studio.clip.focus", "https://wrong.test");
+  assert.deepEqual(frame.messages, []); assert.equal(toasts, 0); assert.equal(selections, 0);
+  await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick();
+});
+
+
+test("host clip navigation seeks and export opens only the checklist request", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!;
+  const requests: string[] = [];
+  Object.assign(globalThis, { fetch: async (url: string) => { requests.push(url); return { ok: true, json: async () => ({}) }; } });
+  const invoke = (action: string, params: unknown = {}) => f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow,
+    data: { wsHostAction: "invoke", requestId: "nav", action, params } });
+  invoke("studio.clip.focus", { clip: "hips", frame: "30" });
+  assert.deepEqual(frame.messages.at(-1), { wsHostAction: "ack", requestId: "nav", handled: true });
+  await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick(); assert.equal(f.state.playTime, 1); assert.equal(f.state.drawerMode, "timeline-v2");
+  invoke("studio.clip.focus", { clip: "hips", cue: "keep" }); await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick(); assert.equal(f.state.playTime, 0);
+  invoke("studio.tab.open", { tab: "simulator", event: "approval" }); await new Promise<void>(resolve => setTimeout(resolve, 0)); assert.equal(f.state.drawerMode, "sm");
+  invoke("studio.export.open"); await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick();
+  assert.equal(f.nodes.get("exportModal")!.hidden, false);
+  assert.deepEqual(requests, ["/api/companion/packs/one/export-check"]);
 });
