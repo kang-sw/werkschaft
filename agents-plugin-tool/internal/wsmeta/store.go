@@ -330,6 +330,28 @@ var schema = []string{
 		worktree TEXT NOT NULL
 	)`,
 
+	// T0 additive cache: older schema-1 binaries ignore and preserve this table.
+	`CREATE TABLE IF NOT EXISTS retired_pi_archives (
+		reply_id TEXT PRIMARY KEY,
+		record_sha256 TEXT NOT NULL,
+		verified_at INTEGER NOT NULL,
+		registration_present INTEGER NOT NULL,
+		registration_size INTEGER NOT NULL,
+		registration_mtime INTEGER NOT NULL,
+		snapshot_present INTEGER NOT NULL,
+		snapshot_size INTEGER NOT NULL,
+		snapshot_mtime INTEGER NOT NULL,
+		pi_present INTEGER NOT NULL,
+		pi_size INTEGER NOT NULL,
+		pi_mtime INTEGER NOT NULL,
+		pi_hardlinked INTEGER NOT NULL,
+		pi_identity TEXT NOT NULL,
+		ring_segment_count INTEGER NOT NULL,
+		ring_latest_name TEXT NOT NULL,
+		ring_latest_size INTEGER NOT NULL,
+		ring_latest_mtime INTEGER NOT NULL
+	)`,
+
 	// (1993) Explicit permission selections. 'invalid' keeps an existing
 	// unusable selection (fail closed) apart from absence (no row).
 	`CREATE TABLE IF NOT EXISTS permissions (

@@ -98,4 +98,6 @@ func (r *Runner) finishRetiredPiPurge(id string) {
 	}
 	delete(r.piPurges, id)
 	delete(r.piArchiveIDs, id)
+	delete(r.piCompleteArchives, id)
+	delete(r.retiredPiArchiveStamps(), id)
 }
