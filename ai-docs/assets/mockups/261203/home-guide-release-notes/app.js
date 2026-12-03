@@ -22,7 +22,7 @@
     { tier: "small", tag: "경량", desc: "빠른 탐색 · 요약 · 경미한 수정" },
     { tier: "medium", tag: "균형", desc: "일반 작업 및 서브에이전트 실행" },
     { tier: "large", tag: "고급", desc: "다중 파일 수정 및 코드 리뷰" },
-    { id: "xlarge", tag: "최고", desc: "복합 아키텍처 설계 및 난제 해결" }
+    { tier: "xlarge", tag: "최고", desc: "복합 아키텍처 설계 및 난제 해결" }
   ];
 
   var BASIC_HARNESS_CATALOG = {
@@ -127,7 +127,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron 데스크톱 셸 전환 (Cutover)", desc: "네이티브 창 프레임과 트레이 상주, 다중 워크트리 즉시 전환 및 로컬 파일 열기를 지원합니다." },
             { tag: "Core", tagCls: "core", title: "Go Core 파이프 홀더 & 런타임 통합", desc: "장시간 실행 워커와 백그라운드 명령의 stdout/stderr 스트림 수명주기를 단일 파이프 홀더로 안정화했습니다." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 튜토리얼 허브", desc: "화이트보드 카드 위계(요약/상세/액션)와 기본/심화 탭이 분리된 홈 튜토리얼 허브가 추가되었습니다." }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 튜토리얼 허브", desc: "화이트보드 카드 위계(요약/상세/액션)와 기본·심화 연속 목차를 갖춘 홈 튜토리얼 허브가 추가되었습니다." }
           ],
           footerMore: "전체 변경 이력 ↗",
           footerMark: "읽음 표시"
@@ -139,7 +139,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron Desktop Shell Cutover", desc: "Native window chrome, system tray integration, and instant multi-worktree switching out of the box." },
             { tag: "Core", tagCls: "core", title: "Go Core Pipe Holders", desc: "Unified stdout/stderr stream ownership across long-running background commands and spawned workers." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Tutorial Hub", desc: "Structured whiteboard card hierarchy paired with Basic/Advanced Home guide tabs and inline settings." }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Tutorial Hub", desc: "Structured whiteboard card hierarchy paired with grouped Basic/Advanced Home guide chapters and inline settings." }
           ],
           footerMore: "Full changelog ↗",
           footerMark: "Mark as read"
@@ -151,7 +151,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron デスクトップシェル移行", desc: "ネイティブウィンドウ枠、トレイ常駐、複数ワークツリーの即時切り替えに対応しました。" },
             { tag: "Core", tagCls: "core", title: "Go Core パイプホルダー統合", desc: "長時間バックグラウンド実行とワーカーストリームのライフサイクルを単一パイプホルダーで安定化しました。" },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & チュートリアルハブ", desc: "ホワイトボードカード階層と基本・上級タブを備えたホームチュートリアルハブを追加しました。" }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & チュートリアルハブ", desc: "ホワイトボードカード階層と基本・上級の連続ガイドを備えたホームチュートリアルハブを追加しました。" }
           ],
           footerMore: "すべての変更履歴 ↗",
           footerMark: "既読にする"
