@@ -2,11 +2,10 @@
 // (webcard-native.test.cjs, webcard-native-visibility.test.cjs): a minimal
 // element, the top page's relay (dashboard-native-browser.js) over a mock
 // bridge, and the card frame's side (webcard-native.js) over a mock relay.
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-const read = f => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const read = f => readAssetSource('wsdashboard', f);
 const plain = v => JSON.parse(JSON.stringify(v));
 const drop = (map, t, fn) => { map[t] = (map[t] || []).filter(x => x !== fn); };
 

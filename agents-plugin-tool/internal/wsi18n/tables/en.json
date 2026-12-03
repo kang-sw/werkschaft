@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Put this session to sleep",
+  "js.sleep.title": "Really put this session to sleep?",
+  "js.sleep.body": "This session still has work in progress. Putting it to sleep stops its harness process, which may interrupt the current turn or background tasks. Your conversation history is preserved and resumes automatically on the next message or mail.",
+  "js.sleep.confirm": "Sleep anyway",
+  "js.sleep.cancel": "Cancel",
+  "js.sleep.unavailable": "This session cannot be put to sleep right now.",
   "agent.background": "background",
   "agent.context": "context: {0} tokens",
   "agent.deleted": "deleted",

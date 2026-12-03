@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Poner esta sesión en reposo",
+  "js.sleep.title": "¿Poner esta sesión en reposo?",
+  "js.sleep.body": "Esta sesión aún tiene trabajo en curso. El reposo detiene el proceso del arnés y puede interrumpir el turno actual o las tareas en segundo plano. El historial se conserva y la sesión se reanuda automáticamente con el siguiente mensaje o correo.",
+  "js.sleep.confirm": "Poner en reposo igualmente",
+  "js.sleep.cancel": "Cancelar",
+  "js.sleep.unavailable": "Esta sesión no puede ponerse en reposo ahora.",
   "agent.background": "segundo plano",
   "agent.context": "contexto: {0} tokens",
   "agent.deleted": "eliminado",

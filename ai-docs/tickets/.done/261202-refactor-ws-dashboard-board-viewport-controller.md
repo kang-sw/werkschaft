@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f08b1b639071ce41
 sage-review-completeness-reviewed: f08b1b639071ce41
+completed: 2026-12-03
 ---
 
 # Whiteboard BoardViewport controller: unify virtual scroll, free canvas and BoardScroll lifecycle and DOM geometry ownership
@@ -556,3 +557,8 @@ Sweep 6 followups: `BoardViewportDOM.reset` drops stale board content except
 the toolbar and zeroes `#bcol` scroll in the same task (Decisions 3, 14);
 `boardOffsetSave` writes ANCHOR_STORE through `BoardViewport.storeKey`;
 fallback, nonzero-origin, Frame-2 and session-swap gap coverage restored.
+
+
+## Resolution (2026-12-03)
+
+Completed via develop merge 116f64a18cf7 (source c3aeea240fa1): all 4 Playwright browser regressions, real swap/scroll/unbounded-flow defects, and 3 CJS test regressions fixed and verified on w5090 (1006/1006 Node JS, 1564/1565 Node CJS 0 fail, GOOS=windows go vet rc=0, 6/6 Playwright Chromium browser suites PASS with forced layouts 4/5/4 <= 5, code-review-lite PASS 0 findings).

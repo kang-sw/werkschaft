@@ -33,3 +33,11 @@ func TestFrontendLoafPhase2Contracts(t *testing.T) {
 
 	runNodeTestSuite(t, "frontend-loaf-phase2.test.js")
 }
+
+func TestFrontendComposerSleepContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/composer-sleep.test.cjs")
+}

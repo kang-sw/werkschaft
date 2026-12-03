@@ -370,10 +370,19 @@ const probe = () => {
 
     // The real shell: a session switch swaps in its one frame.
     const shell = await context.newPage();
+    // Retain fallback evidence for failed assertions without adding passing logs.
+    const shellTrace = [];
+    shell.on('console', m => { if (['error', 'warning'].includes(m.type())) shellTrace.push({ console: m.text() }); });
+    shell.on('response', r => { if (new URL(r.url()).pathname.endsWith('/fragment')) shellTrace.push({ fragment: r.url(), status: r.status() }); });
+    shell.on('requestfailed', r => shellTrace.push({ failed: r.url(), error: r.failure() }));
+    shell.on('framenavigated', f => shellTrace.push({ navigation: f.url(), top: f === shell.mainFrame() }));
+    shell.on('response', r => { if (r.status() === 404) shellTrace.push({ missing: r.url() }); });
     await shell.addInitScript(() => {
       if (window !== window.top) return;
       window.__swapReady = false;
+      window.__swapMessages = [];
       window.addEventListener('message', e => {
+        if (['ready', 'swapped', 'go'].includes(e.data?.wsShell)) window.__swapMessages.push({ at: performance.now(), type: e.data.wsShell, rid: e.data.rid, ok: e.data.ok, swap: e.data.swap });
         if (e.data?.wsShell === 'ready' && e.data.swap === 1) window.__swapReady = true;
       });
     });
@@ -393,7 +402,24 @@ const probe = () => {
       new MutationObserver(count).observe(document.getElementById('frames'), { childList: true, subtree: true, attributes: true });
       document.querySelector('#frames > iframe.on').contentWindow.__identity = 'shell-original';
     });
-    const go = id => shell.evaluate(id => { const a = document.createElement('a'); a.href = '/s/' + id; document.body.append(a); a.click(); a.remove(); }, id);
+    const go = async id => {
+      const state = await shell.evaluate(id => {
+        const state = window.WsShellState?.(), on = state?.on;
+        const scalars = entry => entry && Object.fromEntries(Object.entries(entry)
+          .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value)));
+        const before = { id, at: performance.now(), cacheLimit: window.WsShell?.cacheLimit,
+          onKeys: Object.keys(on || {}), on: scalars(on), want: scalars(state?.want),
+          capable: on?.el?.contentWindow?.wsCanSwapSession?.() };
+        const clicks = [];
+        const observe = e => clicks.push({ defaultPrevented: e.defaultPrevented, button: e.button });
+        window.addEventListener('click', observe);
+        const a = document.createElement('a'); a.href = '/s/' + id; document.body.append(a);
+        a.click(); a.remove();
+        window.removeEventListener('click', observe);
+        return { before, clicks };
+      }, id);
+      shellTrace.push(state);
+    };
     let seen = false;
     for (const id of ['livepeer', 'livesession', 'livepeer', 'boardsession', 'livesession']) {
       await go(id);
@@ -403,7 +429,12 @@ const probe = () => {
       assert.equal(await shell.evaluate(() => location.pathname), '/s/' + id);
       assert.equal(await shell.evaluate(() => document.documentElement.getAttribute('data-rid')), id, 'the rail marks ' + id);
       if (id === 'boardsession') { seen = true; continue; }
-      assert.equal(await shell.evaluate(() => document.querySelector('#frames > iframe.on').contentWindow.__identity), seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
+      const identity = await shell.evaluate(() => document.querySelector('#frames > iframe.on').contentWindow.__identity);
+      if (!seen && identity !== 'shell-original') {
+        assert.fail(id + ' reloaded: ' + JSON.stringify({ trace: shellTrace, errors,
+          messages: await shell.evaluate(() => window.__swapMessages) }));
+      }
+      assert.equal(identity, seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
     }
     assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
     assert.deepEqual(errors, []);

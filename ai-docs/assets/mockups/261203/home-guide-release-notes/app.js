@@ -2,58 +2,63 @@
   "use strict";
 
   var CHAPTERS = [
-    { id: "harness", group: "기본", label: "하네스 & 계정 연결", deepLink: "/settings?section=account" },
-    { id: "basic-tiers", group: "기본", label: "에이전트 티어", deepLink: "/settings?section=tiers" },
+    { id: "harness-tiers", group: "기본", label: "하네스 & 기본 티어", deepLink: "/settings?section=account" },
     { id: "workflow", group: "기본", label: "워크플로우 & 화이트보드", deepLink: "/settings?section=workflow" },
     { id: "companion", group: "기본", label: "컴패니언 & 둘러보기", deepLink: "/settings?section=companion" },
-    { id: "tiers-routing", group: "심화", label: "플레이북 티어 라우팅", deepLink: "/settings?section=tier_routing" },
+    { id: "tier-routing", group: "심화", label: "에이전트 티어 라우팅", deepLink: "/settings?section=tier_routing" },
     { id: "compaction", group: "심화", label: "컴팩션 & 컨텍스트 관리", deepLink: "/settings?section=compaction" },
     { id: "workflow-adv", group: "심화", label: "워크플로우 심화 설정", deepLink: "/settings?section=workflow" }
   ];
 
   var VP_HINTS = {
-    wide: "넓은 화면 (≥1700px): 좌측 기본(1~4)·심화(5~7) 목차와 우측 릴리즈 노트 카드가 나란히 고정됩니다.",
-    standard: "표준 화면 (1440px): 우측 카드가 상단 'v0.55 새 소식' 배지로 접힙니다. 배지를 클릭해 팝업을 열어보세요.",
-    narrow: "좁은 화면 (≤760px): 목차가 기본·심화 칩 행으로 접히고 좌측 세션 레일이 서랍으로 전환됩니다."
+    wide: "Wide 1440px: 1280px 셸 안에서 튜토리얼 허브 + 릴리즈 노트(접기 가능)가 뷰포트 높이를 채웁니다.",
+    standard: "Standard 1280px: 1280px 최대 너비로 튜토리얼 허브와 릴리즈 노트가 나란히 배치됩니다.",
+    narrow: "Narrow 960px (<1160px): 릴리즈 노트가 상단 'v0.55 새 소식' 배지+팝업으로 접힙니다."
   };
 
-  // Basic agents.tier catalog per harness
+  // Authentic Step 1 + Option A (agents.tier) data
+  var HARNESS_LABELS = {
+    claude: "Claude Code",
+    codex: "Codex",
+    agy: "Antigravity"
+  };
+
   var BASIC_TIER_META = [
-    { tier: "small", tag: "경량", desc: "빠른 탐색 · 요약 · 경미한 수정" },
+    { tier: "small", tag: "빠름", desc: "빠른 확인, 소규모 수정, 탐색" },
     { tier: "medium", tag: "균형", desc: "일반 작업 및 서브에이전트 실행" },
     { tier: "large", tag: "고급", desc: "다중 파일 수정 및 코드 리뷰" },
-    { tier: "xlarge", tag: "최고", desc: "복합 아키텍처 설계 및 난제 해결" }
+    { tier: "xlarge", tag: "최상위", desc: "심층 아키텍처 및 리드 작업" }
   ];
 
   var BASIC_HARNESS_CATALOG = {
     claude: {
-      models: ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-opus-4-5"],
+      models: ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-6"],
       efforts: ["off", "low", "medium", "high"],
       defaults: {
         small: { model: "claude-haiku-4-5", effort: "low" },
         medium: { model: "claude-sonnet-4-6", effort: "medium" },
-        large: { model: "claude-opus-4-5", effort: "high" },
-        xlarge: { model: "claude-opus-4-5", effort: "high" }
+        large: { model: "claude-opus-4-6", effort: "high" },
+        xlarge: { model: "claude-opus-4-6", effort: "high" }
       }
     },
     codex: {
-      models: ["gpt-5.1-codex-mini", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.4"],
+      models: ["gpt-5.6-luna", "gpt-5.8-nova", "gpt-6.1-sol"],
       efforts: ["low", "medium", "high", "xhigh"],
       defaults: {
-        small: { model: "gpt-5.1-codex-mini", effort: "low" },
-        medium: { model: "gpt-5.2-codex", effort: "medium" },
-        large: { model: "gpt-5.3-codex", effort: "high" },
-        xlarge: { model: "gpt-5.3-codex", effort: "xhigh" }
+        small: { model: "gpt-5.6-luna", effort: "low" },
+        medium: { model: "gpt-5.6-luna", effort: "medium" },
+        large: { model: "gpt-6.1-sol", effort: "high" },
+        xlarge: { model: "gpt-6.1-sol", effort: "xhigh" }
       }
     },
     agy: {
-      models: ["gemini-3-flash-lite", "gemini-3-flash", "gemini-3.1-pro"],
+      models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon"],
       efforts: ["low", "medium", "high"],
       defaults: {
-        small: { model: "gemini-3-flash", effort: "low" },
-        medium: { model: "gemini-3-flash", effort: "medium" },
-        large: { model: "gemini-3.1-pro", effort: "high" },
-        xlarge: { model: "gemini-3.1-pro", effort: "high" }
+        small: { model: "gemini-4-hydrogen", effort: "low" },
+        medium: { model: "gemini-4-hydrogen", effort: "medium" },
+        large: { model: "gemini-4-neon", effort: "high" },
+        xlarge: { model: "gemini-4-neon", effort: "high" }
       }
     }
   };
@@ -71,28 +76,45 @@
     return out;
   }
 
+  function shortModelLabel(id) {
+    if (id.indexOf("claude-") === 0) return id.split("-")[1] || id;
+    return id;
+  }
+
+  var ARCH_SCENARIOS = {
+    explore: {
+      html: "<code>explore:small</code> → [그룹 규칙] <code>explore → agy</code> → [1장 기본 티어] <strong>Antigravity · small (gemini-4-hydrogen)</strong>"
+    },
+    impl: {
+      html: "<code>implementer:medium</code> → [그룹 규칙] <code>implement → @lead</code> → [1장 기본 티어] <strong>현재 리드 하네스 · medium</strong>"
+    },
+    review: {
+      html: "<code>code-review:large</code> → [역할 예외] <code>code-review → codex</code> → [1장 기본 티어] <strong>Codex · large (gpt-6.1-sol)</strong>"
+    }
+  };
+
   var TRACES = {
     explore: [
       { cls: "start", text: "explore:S" },
       { cls: "", text: "fast-readers" },
       { cls: "end", text: "agy.small" },
-      { binding: "agy · google · gemini-3-flash · low" }
+      { binding: "agy · gemini-4-hydrogen · low" }
     ],
     implementer: [
       { cls: "start", text: "implementer:L" },
       { cls: "", text: "heavy-coders" },
       { cls: "end", text: "codex.large" },
-      { binding: "codex · openai · gpt-5.3-codex · high" }
+      { binding: "codex · gpt-6.1-sol · high" }
     ],
     "code-reviewer": [
       { cls: "start", text: "code-reviewer:L" },
       { cls: "end", text: "bundle:deep-review" },
-      { binding: "claude (opus) + codex (gpt-5.3) · parallel" }
+      { binding: "claude (opus) + codex (gpt-6.1-sol) · parallel" }
     ],
     "compaction-summary": [
       { cls: "start", text: "compaction-summary:S" },
       { cls: "end", text: "agy.small" },
-      { binding: "agy · google · gemini-3-flash · low" }
+      { binding: "agy · gemini-4-hydrogen · low" }
     ],
     "fast-readers": [
       { cls: "start", text: "fast-readers:*" },
@@ -121,37 +143,37 @@
       date: "2026-12-03",
       i18n: {
         ko: {
-          kicker: "릴리즈 노트 · 11개 언어 내장",
+          kicker: "릴리즈 노트 · 11개 언어",
           title: "새 소식",
-          summary: "Electron 데스크톱 셸 전환과 Go Core 백그라운드 파이프 통합, 그리고 3단 카드·튜토리얼 허브가 도입되었습니다.",
+          summary: "Electron 데스크톱 셸 전환과 Go Core 파이프 홀더, 홈 튜토리얼 허브가 도입되었습니다.",
           items: [
-            { tag: "Shell", tagCls: "shell", title: "Electron 데스크톱 셸 전환 (Cutover)", desc: "네이티브 창 프레임과 트레이 상주, 다중 워크트리 즉시 전환 및 로컬 파일 열기를 지원합니다." },
-            { tag: "Core", tagCls: "core", title: "Go Core 파이프 홀더 & 런타임 통합", desc: "장시간 실행 워커와 백그라운드 명령의 stdout/stderr 스트림 수명주기를 단일 파이프 홀더로 안정화했습니다." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 튜토리얼 허브", desc: "화이트보드 카드 위계(요약/상세/액션)와 기본·심화 연속 목차를 갖춘 홈 튜토리얼 허브가 추가되었습니다." }
+            { tag: "Shell", tagCls: "shell", title: "Electron 데스크톱 셸 전환", desc: "네이티브 창 프레임, 트레이 상주 및 다중 워크트리 전환을 지원합니다." },
+            { tag: "Core", tagCls: "core", title: "Go Core 파이프 홀더 통합", desc: "백그라운드 명령과 워커 스트림 수명주기를 단일 홀더로 안정화했습니다." },
+            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 허브", desc: "통합 하네스·기본 티어 설정과 심화 라우팅 가이드를 제공합니다." }
           ],
           footerMore: "전체 변경 이력 ↗",
           footerMark: "읽음 표시"
         },
         en: {
-          kicker: "RELEASE NOTES · 11 LANGUAGES",
+          kicker: "RELEASE NOTES · 11 LANGS",
           title: "What's New",
-          summary: "Completes the Electron desktop shell cutover, Go Core pipe holders, and the new 3-tier cards & Home Tutorial Hub.",
+          summary: "Completes the Electron desktop shell cutover, Go Core pipe holders, and the Home Tutorial Hub.",
           items: [
-            { tag: "Shell", tagCls: "shell", title: "Electron Desktop Shell Cutover", desc: "Native window chrome, system tray integration, and instant multi-worktree switching out of the box." },
-            { tag: "Core", tagCls: "core", title: "Go Core Pipe Holders", desc: "Unified stdout/stderr stream ownership across long-running background commands and spawned workers." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Tutorial Hub", desc: "Structured whiteboard card hierarchy paired with grouped Basic/Advanced Home guide chapters and inline settings." }
+            { tag: "Shell", tagCls: "shell", title: "Electron Desktop Shell Cutover", desc: "Native window chrome, tray integration, and instant multi-worktree switching." },
+            { tag: "Core", tagCls: "core", title: "Go Core Pipe Holders", desc: "Unified stdout/stderr stream ownership across background commands and workers." },
+            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Hub", desc: "Integrated Harness + Basic Tiers setup paired with Advanced Tier Routing." }
           ],
           footerMore: "Full changelog ↗",
           footerMark: "Mark as read"
         },
         ja: {
-          kicker: "リリースノート · 11言語内蔵",
+          kicker: "リリースノート · 11言語",
           title: "新着情報",
-          summary: "Electron デスクトップシェル移行、Go Core パイプホルダー統合、3段カードとホームチュートリアルハブを導入しました。",
+          summary: "Electron デスクトップ移行、Go Core パイプホルダー、ホームチュートリアルハブを導入しました。",
           items: [
-            { tag: "Shell", tagCls: "shell", title: "Electron デスクトップシェル移行", desc: "ネイティブウィンドウ枠、トレイ常駐、複数ワークツリーの即時切り替えに対応しました。" },
-            { tag: "Core", tagCls: "core", title: "Go Core パイプホルダー統合", desc: "長時間バックグラウンド実行とワーカーストリームのライフサイクルを単一パイプホルダーで安定化しました。" },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & チュートリアルハブ", desc: "ホワイトボードカード階層と基本・上級の連続ガイドを備えたホームチュートリアルハブを追加しました。" }
+            { tag: "Shell", tagCls: "shell", title: "Electron デスクトップシェル移行", desc: "ネイティブ枠、トレイ常駐、複数ワークツリー切り替えに対応しました。" },
+            { tag: "Core", tagCls: "core", title: "Go Core パイプホルダー統合", desc: "長時間ワーカーとバックグラウンド実行のストリーム管理を安定化しました。" },
+            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & ハブ", desc: "基本ティア設定と上級ティアルーティングを統合しました。" }
           ],
           footerMore: "すべての変更履歴 ↗",
           footerMark: "既読にする"
@@ -164,10 +186,10 @@
         ko: {
           kicker: "릴리즈 노트 · 이전 버전",
           title: "변경 내역",
-          summary: "티어 라우팅 그래프 편집기와 파괴적 작업 보호를 위한 1.5초 홀드 투 컨펌 패턴이 추가되었습니다.",
+          summary: "티어 라우팅 그래프 편집기와 1.5초 홀드 투 컨펌 안전 게이지가 추가되었습니다.",
           items: [
-            { tag: "UI", tagCls: "ui", title: "티어 라우팅 DAG & 번들 매트릭스", desc: "역할-그룹-하네스 연결을 드래그로 편집하고 @caller/@lead 동적 해석을 실시간 추적합니다." },
-            { tag: "Safety", tagCls: "safety", title: "1.5초 Hold-to-Confirm 안전 게이지", desc: "프로세스 강제 종료나 워크트리 정리를 클릭 실수로부터 보호하는 방사형·막대형 홀드 버튼을 적용했습니다." }
+            { tag: "UI", tagCls: "ui", title: "티어 라우팅 DAG & 번들 매트릭스", desc: "역할-그룹-하네스 연결을 편집하고 @caller/@lead 해석을 추적합니다." },
+            { tag: "Safety", tagCls: "safety", title: "1.5초 Hold-to-Confirm 게이지", desc: "강제 종료나 워크트리 정리를 클릭 실수로부터 보호합니다." }
           ],
           footerMore: "전체 변경 이력 ↗",
           footerMark: "최신 버전 보기"
@@ -175,10 +197,10 @@
         en: {
           kicker: "RELEASE NOTES · PREVIOUS",
           title: "Changelog",
-          summary: "Added the interactive Tier Routing DAG editor and 1.5s hold-to-confirm protection for destructive actions.",
+          summary: "Added the interactive Tier Routing DAG editor and 1.5s hold-to-confirm protection.",
           items: [
-            { tag: "UI", tagCls: "ui", title: "Tier Routing DAG & Bundle Matrix", desc: "Drag-wire roles, groups, and harness terminals with live @caller/@lead resolution tracing." },
-            { tag: "Safety", tagCls: "safety", title: "1.5s Hold-to-Confirm Guard", desc: "Radial and progress-bar hold gestures prevent accidental process stops or archive actions." }
+            { tag: "UI", tagCls: "ui", title: "Tier Routing DAG & Bundle Matrix", desc: "Edit role-group-harness wiring with live @caller/@lead resolution tracing." },
+            { tag: "Safety", tagCls: "safety", title: "1.5s Hold-to-Confirm Guard", desc: "Prevents accidental process stops or archive actions." }
           ],
           footerMore: "Full changelog ↗",
           footerMark: "Back to latest"
@@ -186,10 +208,10 @@
         ja: {
           kicker: "リリースノート · 以前のバージョン",
           title: "更新履歴",
-          summary: "ティアルーティング DAG エディターと、誤操作を防ぐ 1.5秒長押し確認パターンを導入しました。",
+          summary: "ティアルーティング DAG エディターと 1.5秒長押し確認パターンを導入しました。",
           items: [
-            { tag: "UI", tagCls: "ui", title: "ティアルーティング DAG & バンドル表", desc: "ロール・グループ・ハーネス間の配線をドラッグ編集し、動的解決パスをリアルタイム表示します。" },
-            { tag: "Safety", tagCls: "safety", title: "1.5秒 Hold-to-Confirm 保護", desc: "プロセス強制終了やアーカイブ操作に誤クリック防止のホールドゲージを導入しました。" }
+            { tag: "UI", tagCls: "ui", title: "ティアルーティング DAG & バンドル表", desc: "ロール・グループ・ハーネス間の配線を編集し解決パスを表示します。" },
+            { tag: "Safety", tagCls: "safety", title: "1.5秒 Hold-to-Confirm 保護", desc: "誤クリックによるプロセス強制終了を防ぎます。" }
           ],
           footerMore: "すべての変更履歴 ↗",
           footerMark: "最新へ戻る"
@@ -200,12 +222,17 @@
 
   var state = {
     viewport: "wide",
-    chapter: "basic-tiers",
-    basicHarness: "claude",
+    chapter: "harness-tiers",
+    tierOpen: true,
+    tierHarness: "claude",
     basicTiers: makeInitialBasicState(),
+    archPinned: "explore",
+    archActive: "explore",
+    archCollapsed: false,
     rnLang: "ko",
     rnVer: "v0.55.0",
     rnUnread: true,
+    rnCollapsed: false,
     rnPopoverOpen: false,
     trSelected: "implementer",
     trScope: "global",
@@ -223,12 +250,11 @@
   function setViewport(vp) {
     state.viewport = vp;
     simWindow.setAttribute("data-sim-vp", vp);
-    simWindow.classList.remove("rail-open");
     document.querySelectorAll(".mk-vp-btn").forEach(function (btn) {
       btn.setAttribute("aria-pressed", btn.dataset.vp === vp ? "true" : "false");
     });
     mkHint.textContent = VP_HINTS[vp] || "";
-    if (vp === "wide") {
+    if (vp !== "narrow" && !state.rnCollapsed) {
       setPopoverOpen(false);
     }
     requestAnimationFrame(function () {
@@ -242,14 +268,7 @@
     });
   });
 
-  var narrowRailToggle = document.getElementById("narrowRailToggle");
-  if (narrowRailToggle) {
-    narrowRailToggle.addEventListener("click", function () {
-      simWindow.classList.toggle("rail-open");
-    });
-  }
-
-  // ---- Tutorial Hub Continuous Chapter Switching (Basic 1-4 -> Advanced 5-7) ----
+  // ---- Continuous 6-Chapter Navigation ----
   var wobCrumb = document.getElementById("wobCrumb");
   var wobPrevBtn = document.getElementById("wobPrevBtn");
   var wobNextBtn = document.getElementById("wobNextBtn");
@@ -259,7 +278,6 @@
   function setChapter(id) {
     var idx = CHAPTERS.findIndex(function (c) { return c.id === id; });
     if (idx < 0) return;
-
     state.chapter = id;
 
     document.querySelectorAll(".wob-toc-item").forEach(function (btn) {
@@ -278,7 +296,7 @@
     wobDeepLink.textContent = ch.deepLink + " 에서 상세 보기";
     wobBody.scrollTop = 0;
 
-    if (id === "tiers-routing") {
+    if (id === "tier-routing") {
       requestAnimationFrame(function () {
         requestAnimationFrame(drawTierWires);
       });
@@ -304,22 +322,55 @@
   var jumpToAdvRouting = document.getElementById("jumpToAdvRouting");
   if (jumpToAdvRouting) {
     jumpToAdvRouting.addEventListener("click", function () {
-      setChapter("tiers-routing");
+      setChapter("tier-routing");
     });
   }
 
-  // ---- Basic Agent Tiers (agents.tier) Interactive Matrix ----
+  // ---- Chapter 1: Integrated Harness Cards + Collapsible Option A Drawer ----
+  var wobTiersSlot = document.getElementById("wobTiersSlot");
   var htRows = document.getElementById("htRows");
   var htStatus = document.getElementById("htStatus");
   var htSaveBtn = document.getElementById("htSaveBtn");
   var htResetAllBtn = document.getElementById("htResetAllBtn");
+  var htCollapseBtn = document.getElementById("htCollapseBtn");
 
   function isSameVal(a, b) {
     return a.model === b.model && a.effort === b.effort;
   }
 
+  function syncHarnessCards() {
+    Object.keys(BASIC_HARNESS_CATALOG).forEach(function (hId) {
+      var card = document.querySelector('.wob-card[data-harness="' + hId + '"]');
+      if (!card) return;
+      var active = !!(state.tierOpen && state.tierHarness === hId);
+      if (active) card.setAttribute("data-tier-open", "true");
+      else card.removeAttribute("data-tier-open");
+
+      var tb = card.querySelector("[data-onboarding-tier-toggle]");
+      if (tb) {
+        tb.textContent = active ? "모델 설정 닫기" : "모델 및 추론";
+        tb.setAttribute("aria-expanded", active ? "true" : "false");
+      }
+
+      var dg = card.querySelector("[data-digest-for]");
+      if (dg) {
+        var store = state.basicTiers[hId];
+        var seen = {};
+        var list = [];
+        BASIC_TIER_META.forEach(function (m) {
+          var s = shortModelLabel(store.saved[m.tier].model);
+          if (!seen[s]) { seen[s] = true; list.push(s); }
+        });
+        dg.textContent = list.join(" · ");
+      }
+    });
+  }
+
   function renderBasicTiers() {
-    var h = state.basicHarness;
+    wobTiersSlot.hidden = !state.tierOpen;
+    syncHarnessCards();
+
+    var h = state.tierHarness;
     var cat = BASIC_HARNESS_CATALOG[h];
     var store = state.basicTiers[h];
 
@@ -344,7 +395,6 @@
       row.className = "wob-ht-row";
       if (isDirty) row.setAttribute("data-dirty", "true");
 
-      // Info column
       var info = document.createElement("div");
       info.className = "wob-ht-info";
       var top = document.createElement("div");
@@ -365,10 +415,8 @@
       var defLine = document.createElement("p");
       defLine.className = "wob-ht-def";
       defLine.textContent = "기본값: " + defVal.model + " · " + defVal.effort;
-
       info.append(top, desc, defLine);
 
-      // Model select column
       var modelCtrl = document.createElement("div");
       modelCtrl.className = "wob-ht-ctrl";
       var modelLbl = document.createElement("span");
@@ -390,7 +438,6 @@
       });
       modelCtrl.append(modelLbl, modelSel);
 
-      // Effort select column
       var effCtrl = document.createElement("div");
       effCtrl.className = "wob-ht-ctrl";
       var effLbl = document.createElement("span");
@@ -402,7 +449,7 @@
       cat.efforts.forEach(function (ef) {
         var opt = document.createElement("option");
         opt.value = ef;
-        opt.textContent = ef === "off" ? "끄기 (off)" : ef;
+        opt.textContent = ef === "off" ? "끄기" : ef;
         if (ef === draftVal.effort) opt.selected = true;
         effSel.appendChild(opt);
       });
@@ -412,14 +459,13 @@
       });
       effCtrl.append(effLbl, effSel);
 
-      // Actions column
       var acts = document.createElement("div");
       acts.className = "wob-ht-acts";
       var statePill = document.createElement("span");
       statePill.className = "wob-ht-state";
       if (isDirty) {
         statePill.dataset.tone = "dirty";
-        statePill.textContent = "저장 전";
+        statePill.textContent = "수정됨";
       } else if (!isDefault) {
         statePill.dataset.tone = "custom";
         statePill.textContent = "사용자 지정";
@@ -430,8 +476,8 @@
       var resetBtn = document.createElement("button");
       resetBtn.type = "button";
       resetBtn.className = "wob-btn wob-ghost wob-ht-reset";
-      resetBtn.title = "기본값으로 되돌리기";
-      resetBtn.setAttribute("aria-label", meta.tier + " 기본값으로 되돌리기");
+      resetBtn.title = "기본값으로 재설정";
+      resetBtn.setAttribute("aria-label", meta.tier + " 기본값으로 재설정");
       resetBtn.textContent = "↺";
       resetBtn.disabled = isDefault;
       resetBtn.addEventListener("click", function () {
@@ -450,25 +496,44 @@
     htResetAllBtn.disabled = customCount === 0 && dirtyCount === 0;
     if (dirtyCount > 0) {
       htStatus.dataset.kind = "dirty";
-      htStatus.textContent = dirtyCount + "건 저장 전 · 변경 저장을 눌러 전역에 반영하세요";
+      htStatus.textContent = dirtyCount + "건 저장 전";
     } else if (customCount > 0) {
       htStatus.dataset.kind = "ok";
-      htStatus.textContent = customCount + "건 사용자 지정 저장됨 · 전역 적용 중";
+      htStatus.textContent = customCount + "건 사용자 지정";
     } else {
       delete htStatus.dataset.kind;
-      htStatus.textContent = "기본값 사용 중 · 전역 즉시 적용";
+      htStatus.textContent = "기본값 사용 중";
     }
   }
 
-  document.querySelectorAll("[data-ht-harness]").forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      state.basicHarness = tab.dataset.htHarness;
+  document.querySelectorAll("[data-onboarding-tier-toggle]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var hId = btn.dataset.onboardingTierToggle;
+      if (state.tierOpen && state.tierHarness === hId) {
+        state.tierOpen = false;
+      } else {
+        state.tierOpen = true;
+        state.tierHarness = hId;
+      }
       renderBasicTiers();
     });
   });
 
+  document.querySelectorAll("[data-ht-harness]").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      state.tierOpen = true;
+      state.tierHarness = tab.dataset.htHarness;
+      renderBasicTiers();
+    });
+  });
+
+  htCollapseBtn.addEventListener("click", function () {
+    state.tierOpen = false;
+    renderBasicTiers();
+  });
+
   htSaveBtn.addEventListener("click", function () {
-    var h = state.basicHarness;
+    var h = state.tierHarness;
     var store = state.basicTiers[h];
     BASIC_TIER_META.forEach(function (meta) {
       store.saved[meta.tier] = {
@@ -478,11 +543,11 @@
     });
     renderBasicTiers();
     htStatus.dataset.kind = "ok";
-    htStatus.textContent = "방금 저장됨 · " + h + " 전역 기본 티어 반영 완료";
+    htStatus.textContent = "저장됨 · " + HARNESS_LABELS[h];
   });
 
   htResetAllBtn.addEventListener("click", function () {
-    var h = state.basicHarness;
+    var h = state.tierHarness;
     var defs = BASIC_HARNESS_CATALOG[h].defaults;
     var store = state.basicTiers[h];
     BASIC_TIER_META.forEach(function (meta) {
@@ -491,10 +556,131 @@
     });
     renderBasicTiers();
     htStatus.dataset.kind = "ok";
-    htStatus.textContent = "기본값으로 복원되었습니다";
+    htStatus.textContent = "기본값으로 되돌렸습니다";
   });
 
-  // ---- Advanced Tab Chapter 1: Tier Routing Interactive Graph & Wires ----
+  // ---- Chapter 2: Browser Auto-Seeded workflow.lang & Live Settings ----
+  var cfgWfLangInput = document.getElementById("cfgWfLangInput");
+  var cfgWfLangReset = document.getElementById("cfgWfLangReset");
+  var wfLangSeedBadge = document.getElementById("wfLangSeedBadge");
+
+  function flashSaved(key, customText) {
+    var pill = document.querySelector('[data-saved-for="' + key + '"]');
+    if (!pill) return;
+    pill.textContent = customText || "방금 저장됨 · 전역";
+  }
+
+  cfgWfLangInput.addEventListener("input", function () {
+    var val = cfgWfLangInput.value.trim();
+    if (val === "한국어") {
+      wfLangSeedBadge.hidden = false;
+      wfLangSeedBadge.textContent = "브라우저 언어에서 1회 자동 설정됨";
+    } else if (val === "") {
+      wfLangSeedBadge.hidden = false;
+      wfLangSeedBadge.textContent = "고정 안 함 (프롬프트 언어 따름)";
+    } else {
+      wfLangSeedBadge.hidden = false;
+      wfLangSeedBadge.textContent = "사용자 지정 언어";
+    }
+    flashSaved("wfLang");
+  });
+
+  cfgWfLangReset.addEventListener("click", function () {
+    cfgWfLangInput.value = "한국어";
+    wfLangSeedBadge.hidden = false;
+    wfLangSeedBadge.textContent = "브라우저 언어에서 1회 자동 설정됨";
+    flashSaved("wfLang", "초기화됨 · 전역");
+  });
+
+  function bindSwitch(id, savedKey) {
+    var sw = document.getElementById(id);
+    if (!sw) return;
+    sw.addEventListener("click", function () {
+      var next = sw.getAttribute("aria-checked") !== "true";
+      sw.setAttribute("aria-checked", next ? "true" : "false");
+      flashSaved(savedKey);
+    });
+  }
+
+  bindSwitch("cfgWbEnabled", "wbEnabled");
+  bindSwitch("cfgPreferDiag", "wbDiag");
+
+  function bindRadioGroup(attr, savedKey) {
+    var buttons = document.querySelectorAll("[" + attr + "]");
+    buttons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        buttons.forEach(function (b) {
+          b.setAttribute("aria-checked", b === btn ? "true" : "false");
+        });
+        if (savedKey) flashSaved(savedKey);
+      });
+    });
+  }
+
+  bindRadioGroup("data-emoji", "wbEmoji");
+  bindRadioGroup("data-lmode", "leadMode");
+  bindRadioGroup("data-wmode", "workerMode");
+  bindRadioGroup("data-smode", "sumMode");
+  bindRadioGroup("data-revpol", "revPolicy");
+  bindRadioGroup("data-sage", "sageRev");
+  bindRadioGroup("data-comp", null);
+
+  var cfgWtPool = document.getElementById("cfgWtPool");
+  if (cfgWtPool) cfgWtPool.addEventListener("change", function () { flashSaved("wtPool"); });
+  var cfgMergeGuard = document.getElementById("cfgMergeGuard");
+  if (cfgMergeGuard) cfgMergeGuard.addEventListener("change", function () { flashSaved("wtPool"); });
+
+  var cfgLeadAdv = document.getElementById("cfgLeadAdv");
+  var cfgLeadAdvVal = document.getElementById("cfgLeadAdvVal");
+  cfgLeadAdv.addEventListener("input", function () {
+    cfgLeadAdvVal.textContent = cfgLeadAdv.value + "%";
+    flashSaved("leadAdv");
+  });
+
+  var cfgLeadHard = document.getElementById("cfgLeadHard");
+  var cfgLeadHardVal = document.getElementById("cfgLeadHardVal");
+  cfgLeadHard.addEventListener("input", function () {
+    cfgLeadHardVal.textContent = cfgLeadHard.value + "%";
+    flashSaved("leadAdv");
+  });
+
+  // ---- Chapter 4: Interactive 3-Stage Architecture Diagram (Hover + Click-to-Pin) ----
+  var trArchBody = document.getElementById("trArchBody");
+  var trArchCaption = document.getElementById("trArchCaption");
+  var trArchToggle = document.getElementById("trArchToggle");
+
+  function applyArchScenario(sc, pin) {
+    if (!ARCH_SCENARIOS[sc]) return;
+    state.archActive = sc;
+    if (pin) state.archPinned = sc;
+    trArchBody.setAttribute("data-active-scenario", sc);
+    trArchBody.setAttribute("data-pinned-scenario", state.archPinned);
+    trArchCaption.innerHTML = ARCH_SCENARIOS[sc].html;
+    document.querySelectorAll(".tr-uc-card[data-arch-scenario]").forEach(function (card) {
+      card.setAttribute("aria-pressed", card.dataset.archScenario === state.archPinned ? "true" : "false");
+    });
+  }
+
+  document.querySelectorAll(".tr-uc-card[data-arch-scenario]").forEach(function (card) {
+    var sc = card.dataset.archScenario;
+    card.addEventListener("mouseenter", function () { applyArchScenario(sc, false); });
+    card.addEventListener("focus", function () { applyArchScenario(sc, false); });
+    card.addEventListener("mouseleave", function () { applyArchScenario(state.archPinned, false); });
+    card.addEventListener("blur", function () { applyArchScenario(state.archPinned, false); });
+    card.addEventListener("click", function () { applyArchScenario(sc, true); });
+  });
+
+  trArchToggle.addEventListener("click", function () {
+    state.archCollapsed = !state.archCollapsed;
+    trArchBody.hidden = state.archCollapsed;
+    trArchToggle.setAttribute("aria-expanded", state.archCollapsed ? "false" : "true");
+    trArchToggle.textContent = state.archCollapsed ? "도식 펼치기" : "도식 접기";
+    requestAnimationFrame(function () {
+      requestAnimationFrame(drawTierWires);
+    });
+  });
+
+  // ---- Chapter 4: Single-Source Tier Routing (.tr-card) ----
   var trFrame = document.getElementById("trFrame");
   var trWires = document.getElementById("trWires");
   var trTraceLines = document.getElementById("trTraceLines");
@@ -528,7 +714,7 @@
 
   function drawTierWires() {
     if (!trFrame || !trWires) return;
-    if (state.chapter !== "tiers-routing") return;
+    if (state.chapter !== "tier-routing") return;
     var rect = trFrame.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
@@ -653,10 +839,10 @@
     trUndoBtn.disabled = !hasDirty;
     trSaveBtn.disabled = !hasDirty;
     if (hasDirty) {
-      trDirtyText.innerHTML = "<b>저장하지 않은 변경 " + state.trDirtyCount + "건</b> · 기본 크기 포인터 수정됨";
+      trDirtyText.innerHTML = "<b>저장하지 않은 변경 " + state.trDirtyCount + "건</b> · 폴백 포인터 수정됨";
       trStatusPill.textContent = "미저장 변경 " + state.trDirtyCount + "건";
     } else {
-      trDirtyText.textContent = "모든 변경이 전역 설정에 저장되었습니다. 노드나 기본 크기를 변경해 경로를 시험해 보세요.";
+      trDirtyText.textContent = "모든 변경이 전역 설정에 저장되었습니다. 노드나 폴백 포인터를 변경해 경로를 시험해 보세요.";
       trStatusPill.textContent = state.trScope === "global" ? "전역 설정 · 저장됨" : "프로젝트 범위 · 저장됨";
     }
   }
@@ -666,7 +852,7 @@
       state.trDirtyCount += 1;
       var row = sel.closest(".brow");
       var res = row && row.querySelector(".bres");
-      if (res) res.textContent = sel.value.split(".")[0] + " · updated";
+      if (res) res.textContent = sel.value.split(".")[0];
       updateDirtyUI();
     });
   });
@@ -691,74 +877,20 @@
     requestAnimationFrame(drawTierWires);
   });
 
-  // ---- Live Settings Feedback (Basic Workflow, Companion & Advanced Chapters) ----
-  function flashSaved(key) {
-    var pill = document.querySelector('[data-saved-for="' + key + '"]');
-    if (!pill) return;
-    pill.textContent = "방금 저장됨 · 전역";
-    pill.classList.add("flash");
-    setTimeout(function () { pill.classList.remove("flash"); }, 350);
-  }
-
-  var cfgWbEnabled = document.getElementById("cfgWbEnabled");
-  cfgWbEnabled.addEventListener("click", function () {
-    var next = cfgWbEnabled.getAttribute("aria-checked") !== "true";
-    cfgWbEnabled.setAttribute("aria-checked", next ? "true" : "false");
-    flashSaved("wbEnabled");
-  });
-
-  function bindRadioGroup(attr, savedKey) {
-    var buttons = document.querySelectorAll("[" + attr + "]");
-    buttons.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        buttons.forEach(function (b) {
-          b.setAttribute("aria-checked", b === btn ? "true" : "false");
-        });
-        if (savedKey) flashSaved(savedKey);
-      });
+  // ---- Release Notes Card (Collapsible) & Popover ----
+  function setReleaseNotesCollapsed(collapsed) {
+    state.rnCollapsed = collapsed;
+    if (collapsed) {
+      simWindow.setAttribute("data-rn-collapsed", "true");
+    } else {
+      simWindow.removeAttribute("data-rn-collapsed");
+      setPopoverOpen(false);
+    }
+    requestAnimationFrame(function () {
+      requestAnimationFrame(drawTierWires);
     });
   }
 
-  bindRadioGroup("data-emoji", "wbEmoji");
-  bindRadioGroup("data-lmode", "leadMode");
-  bindRadioGroup("data-smode", "sumMode");
-  bindRadioGroup("data-wfprof", "wfProfile");
-  bindRadioGroup("data-revpol", "revPolicy");
-  bindRadioGroup("data-comp", null);
-
-  document.getElementById("cfgWfLang").addEventListener("change", function () {
-    flashSaved("wfLang");
-  });
-
-  var cfgParkTimeout = document.getElementById("cfgParkTimeout");
-  if (cfgParkTimeout) {
-    cfgParkTimeout.addEventListener("change", function () {
-      flashSaved("parkTimeout");
-    });
-  }
-
-  var cfgSubPref = document.getElementById("cfgSubPref");
-  if (cfgSubPref) {
-    cfgSubPref.addEventListener("change", function () {
-      flashSaved("subPref");
-    });
-  }
-
-  var cfgLeadAdv = document.getElementById("cfgLeadAdv");
-  var cfgLeadAdvVal = document.getElementById("cfgLeadAdvVal");
-  cfgLeadAdv.addEventListener("input", function () {
-    cfgLeadAdvVal.textContent = cfgLeadAdv.value + "%";
-    flashSaved("leadAdv");
-  });
-
-  var cfgLeadHard = document.getElementById("cfgLeadHard");
-  var cfgLeadHardVal = document.getElementById("cfgLeadHardVal");
-  cfgLeadHard.addEventListener("input", function () {
-    cfgLeadHardVal.textContent = cfgLeadHard.value + "%";
-    flashSaved("leadAdv");
-  });
-
-  // ---- Multilingual Release Notes Renderer (Shared by Wide Card & Popover) ----
   function buildReleaseNotesDOM(isPopover) {
     var verData = RELEASE_NOTES[state.rnVer] || RELEASE_NOTES["v0.55.0"];
     var txt = verData.i18n[state.rnLang] || verData.i18n.ko;
@@ -770,22 +902,38 @@
 
     var topRow = document.createElement("div");
     topRow.className = "rn-head-top";
-    var kRow = document.createElement("div");
-    kRow.className = "rn-kicker-row";
     var kicker = document.createElement("span");
     kicker.className = "rn-kicker";
     kicker.textContent = txt.kicker;
-    kRow.appendChild(kicker);
-    topRow.appendChild(kRow);
+    topRow.appendChild(kicker);
 
     if (isPopover) {
+      var popActs = document.createElement("div");
+      popActs.style.display = "flex";
+      popActs.style.gap = "4px";
+      if (state.viewport !== "narrow") {
+        var pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        pinBtn.className = "rn-collapse-btn";
+        pinBtn.textContent = "우측에 고정";
+        pinBtn.addEventListener("click", function () { setReleaseNotesCollapsed(false); });
+        popActs.appendChild(pinBtn);
+      }
       var closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "rn-close-btn";
       closeBtn.setAttribute("aria-label", "닫기");
       closeBtn.textContent = "×";
       closeBtn.addEventListener("click", function () { setPopoverOpen(false); });
-      topRow.appendChild(closeBtn);
+      popActs.appendChild(closeBtn);
+      topRow.appendChild(popActs);
+    } else {
+      var collapseBtn = document.createElement("button");
+      collapseBtn.type = "button";
+      collapseBtn.className = "rn-collapse-btn";
+      collapseBtn.textContent = "접기";
+      collapseBtn.addEventListener("click", function () { setReleaseNotesCollapsed(true); });
+      topRow.appendChild(collapseBtn);
     }
 
     var titleRow = document.createElement("div");
@@ -932,7 +1080,8 @@
 
   // Initial render
   renderBasicTiers();
+  applyArchScenario("explore", true);
   renderAllReleaseNotes();
-  setChapter("basic-tiers");
+  setChapter("harness-tiers");
   setViewport("wide");
 })();

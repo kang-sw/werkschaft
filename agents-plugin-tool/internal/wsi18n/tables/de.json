@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Diese Sitzung in den Ruhezustand versetzen",
+  "js.sleep.title": "Diese Sitzung wirklich in den Ruhezustand versetzen?",
+  "js.sleep.body": "In dieser Sitzung laufen noch Arbeiten. Der Ruhezustand beendet den Harness-Prozess und kann den aktuellen Durchgang oder Hintergrundaufgaben unterbrechen. Der Gesprächsverlauf bleibt erhalten. Bei der nächsten Nachricht oder Mail wird die Sitzung automatisch fortgesetzt.",
+  "js.sleep.confirm": "Trotzdem schlafen legen",
+  "js.sleep.cancel": "Abbrechen",
+  "js.sleep.unavailable": "Diese Sitzung kann derzeit nicht in den Ruhezustand versetzt werden.",
   "agent.background": "Hintergrund",
   "agent.context": "Kontext: {0} Tokens",
   "agent.deleted": "gelöscht",

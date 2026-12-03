@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "このセッションをスリープにする",
+  "js.sleep.title": "本当にスリープにしますか？",
+  "js.sleep.body": "このセッションには進行中の作業があります。スリープにするとハーネスのプロセスが終了し、現在のターンやバックグラウンドの作業が中断される場合があります。会話履歴は保持され、次のメッセージやメールが届くと自動的に再開します。",
+  "js.sleep.confirm": "スリープにする",
+  "js.sleep.cancel": "キャンセル",
+  "js.sleep.unavailable": "現在、このセッションをスリープにできません。",
   "agent.background": "バックグラウンド",
   "agent.context": "コンテキスト: {0} トークン",
   "agent.deleted": "削除済み",
