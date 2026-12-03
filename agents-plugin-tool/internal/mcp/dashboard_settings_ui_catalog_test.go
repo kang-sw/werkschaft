@@ -116,9 +116,9 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 }
 
 // The tier routing page holds, in order, the Tier Routing graph editor
-// (agent.tier_routing) first, then the tier-routing knob rows (expose,
-// guidance, dynamic, dynamic classifier), then the deprecated aliases row no
-// panel renders (its stored value surfaces only as the page's clear banner).
+// (agent.tier_routing) first, then the active tier-routing knob rows (expose,
+// guidance), while unimplemented (dynamic, dynamic classifier) and deprecated
+// (aliases) rows stay cataloged with non-panel surfaces.
 func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 	raw, err := os.ReadFile("../wsdashboard/assets/dashboard-settings-catalog.json")
 	if err != nil {
@@ -138,8 +138,8 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 		wsconfig.ItemAgentTierRouting + "/tier_routing/",
 		wsconfig.ItemAgentTierRoutingExpose + "/toggle/",
 		wsconfig.ItemAgentTierRoutingGuidance + "/textarea/",
-		wsconfig.ItemAgentTierRoutingDynamic + "/toggle/",
-		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/",
+		wsconfig.ItemAgentTierRoutingDynamic + "/toggle/unimplemented",
+		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/unimplemented",
 		wsconfig.ItemAgentTierAliases + "/text/deprecated",
 	}
 	if !slices.Equal(got, want) {
@@ -175,13 +175,13 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 
 // catalogSurfaces lists the values a catalog row's optional surface field may
 // take. An absent surface means the settings panel.
-var catalogSurfaces = []string{"deprecated", "voice", "extensions"}
+var catalogSurfaces = []string{"deprecated", "unimplemented", "voice", "extensions"}
 
 func validCatalogSurface(surface string) bool { return slices.Contains(catalogSurfaces, surface) }
 
 func TestDashboardSettingsUICatalogSurface(t *testing.T) {
-	if !validCatalogSurface("deprecated") || validCatalogSurface("companion-modal") || validCatalogSurface("") || validCatalogSurface("panel") || validCatalogSurface("Deprecated") {
-		t.Fatal("surface validation must accept only deprecated")
+	if !validCatalogSurface("deprecated") || !validCatalogSurface("unimplemented") || validCatalogSurface("companion-modal") || validCatalogSurface("") || validCatalogSurface("panel") || validCatalogSurface("Deprecated") {
+		t.Fatal("surface validation must accept only catalogSurfaces")
 	}
 	raw, err := os.ReadFile("../wsdashboard/assets/dashboard-settings-catalog.json")
 	if err != nil {
@@ -207,6 +207,10 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 		wsconfig.ItemGitMergeSizeSoftLines,
 		wsconfig.ItemGitMergeSizeHardLines,
 	}
+	unimplementedKeys := []string{
+		wsconfig.ItemAgentTierRoutingDynamic,
+		wsconfig.ItemAgentTierRoutingDynamicClassifier,
+	}
 	var panelCompanion []string
 	for _, row := range ui {
 		if slices.Contains(deprecatedKeys, row.Key) {
@@ -215,6 +219,12 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 			}
 		} else if row.Surface == "deprecated" {
 			t.Errorf("%s: unexpected deprecated surface", row.Key)
+		} else if slices.Contains(unimplementedKeys, row.Key) {
+			if row.Surface != "unimplemented" {
+				t.Errorf("%s is unimplemented and must be hidden from the panel, surface %q", row.Key, row.Surface)
+			}
+		} else if row.Surface == "unimplemented" {
+			t.Errorf("%s: unexpected unimplemented surface", row.Key)
 		} else if strings.HasPrefix(row.Key, "dashboard.companion_") {
 			if row.Surface != "" {
 				t.Errorf("%s: companion settings must render on the settings panel, surface %q", row.Key, row.Surface)
@@ -234,5 +244,69 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	slices.Sort(panelCompanion)
 	if !slices.Equal(panelCompanion, want) {
 		t.Fatalf("panel companion rows = %v, want %v", panelCompanion, want)
+	}
+}
+
+func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
+	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
+		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
+	}
+	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+		entry := registryEntryByKey(key)
+		if !entry.Unimplemented || !entry.HideFromDiscovery || !entry.HiddenFromDiscovery() {
+			t.Fatalf("%s registry flags = (Unimplemented=%t, HideFromDiscovery=%t), want both true", key, entry.Unimplemented, entry.HideFromDiscovery)
+		}
+	}
+
+	s, _, lead := manifestServer(t)
+	t.Cleanup(s.Close)
+
+	assertHidden := func(id int) {
+		t.Helper()
+		for i, args := range []map[string]any{nil, {"format": "json"}} {
+			resp := keyedCall(t, s, id+i, lead, "config.list", args)
+			if toolIsError(t, resp) {
+				t.Fatal(toolText(t, resp))
+			}
+			out := toolText(t, resp)
+			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+				if strings.Contains(out, key) {
+					t.Fatalf("config.list exposed unimplemented key %s:\n%s", key, out)
+				}
+			}
+		}
+	}
+
+	assertHidden(941000)
+
+	// Direct config.tune writes and config.get reads remain allowed for dev/dogfood testing.
+	if resp := keyedCall(t, s, 941010, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamic, "value": "true",
+	}); toolIsError(t, resp) {
+		t.Fatalf("config.tune dynamic: %s", toolText(t, resp))
+	}
+	if resp := keyedCall(t, s, 941011, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "codex.small",
+	}); toolIsError(t, resp) {
+		t.Fatalf("config.tune classifier: %s", toolText(t, resp))
+	}
+	if got := configGetJSON(t, s, 941012, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamic}); got.Value != "true" {
+		t.Fatalf("config.get dynamic = %+v, want true", got)
+	}
+	if got := configGetJSON(t, s, 941013, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamicClassifier}); got.Value != "codex.small" {
+		t.Fatalf("config.get classifier = %+v, want codex.small", got)
+	}
+
+	// Stored values remain hidden from config.list discovery.
+	assertHidden(941020)
+
+	// Reset restores defaults.
+	if resp := keyedCall(t, s, 941030, lead, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamic, "reset": true,
+	}); toolIsError(t, resp) {
+		t.Fatalf("reset dynamic: %s", toolText(t, resp))
+	}
+	if got := configGetJSON(t, s, 941031, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamic}); got.Value != "false" {
+		t.Fatalf("config.get dynamic after reset = %+v, want false", got)
 	}
 }

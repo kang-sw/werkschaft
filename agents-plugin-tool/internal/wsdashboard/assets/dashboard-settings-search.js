@@ -195,7 +195,7 @@
 
       var items = [];
       ctx.catalog.forEach(function (spec) {
-        if (spec.surface === "deprecated") return;
+        if (spec.surface === "deprecated" || spec.surface === "unimplemented") return;
         var visibleSection = "";
         var adapterTab = "";
         if (!spec.surface) {

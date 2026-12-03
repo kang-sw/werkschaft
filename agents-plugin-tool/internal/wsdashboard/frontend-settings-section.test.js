@@ -83,7 +83,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
   assert.ok(card.classList.contains("sgroup") && card.classList.contains("tr-card"), "the graph editor is klist's first child");
   assert.ok(knobs.classList.contains("sgroup"), "the knob rows follow in an sgroup");
   assert.deepEqual(knobs.querySelectorAll(".krow").map(row => row.dataset.configKey),
-    ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]);
+    ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
 });
 
 test("settingsHref names the section tab only when it is not the workflow default", () => {
