@@ -117,3 +117,25 @@ test('idle sessions bounded while pending body remains safely joinable', async (
   release('settled'); await pending;
   assert.ok(Object.keys(f.ctx.gitRequests).length <= 32);
 });
+
+test('explicit refresh after dispatched explicit read queues one fresh follow-up', async () => {
+  for (const path of ['git', 'git/status', 'git/log']) {
+    const f = fixture(); let release, entered;
+    const ready = new Promise(r => { entered = r; });
+    f.answers.push(() => Promise.resolve({ ok: true, status: 200, text: () => new Promise(r => { release = r; entered(); }) }));
+    f.answers.push(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('post-mutation') }));
+    const first = f.ctx.gitRequest(path, true);
+    await ready;
+    const second = f.ctx.gitRequest(path, true);
+    const third = f.ctx.gitRequest(path, true);
+    assert.notEqual(first, second);
+    assert.equal(second, third);
+    assert.equal(f.calls.length, 1);
+    release('pre-mutation');
+    assert.equal(await (await first).text(), 'pre-mutation');
+    assert.equal(await (await second).text(), 'post-mutation');
+    assert.equal(await (await third).text(), 'post-mutation');
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.calls[1][1].headers['X-Git-Refresh'], '1');
+  }
+});

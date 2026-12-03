@@ -168,7 +168,7 @@
     state.used = ++gitRequestClock;
     if (state.queued) return state.queuedPath === path ? state.queued : Promise.resolve(null);
     if (state.pending) {
-      if (!explicit || state.explicit && state.path === path) return state.path === path ? state.pending : Promise.resolve(null);
+      if (!explicit) return state.path === path ? state.pending : Promise.resolve(null);
       state.queuedPath = path;
       // Preserve refresh intent and session through body consumption or failure.
       function refresh() {
@@ -181,7 +181,6 @@
     if (explicit) { state.failures = 0; state.until = 0; }
     if (Date.now() < state.until) return Promise.resolve(null);
     state.path = path;
-    state.explicit = !!explicit;
     var url = "/s/" + session + "/" + path;
     function failed() {
       state.failures = Math.min(state.failures + 1, 6);
