@@ -38,6 +38,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
+const { verifyDmg } = require('./package-mac.cjs');
 const updateVerify = require('./smoke-update-verify.cjs');
 
 const desktop = path.resolve(__dirname, '..');
@@ -314,7 +315,7 @@ async function runApp(options) {
 }
 
 // Exercise published containers, including mounted/extracted resource paths.
-async function run(options, { launch = runApp, command = execFileSync, remove = fs.rmSync, wait = pause, cleanupTimeoutMs = 5000 } = {}) {
+async function run(options, { launch = runApp, command = execFileSync, remove = fs.rmSync, wait = pause, cleanupTimeoutMs = 5000, verifyDmgOptions } = {}) {
   const file = options.app && path.resolve(options.app);
   if (!file || !/\.(dmg|zip)$/.test(file)) return launch({ ...options,
     bundleType: options.bundleType || (file && file.endsWith('.AppImage') ? 'appimage' : file && file.includes('.app') ? 'app' : undefined) });
@@ -322,7 +323,7 @@ async function run(options, { launch = runApp, command = execFileSync, remove = 
   let mounted = false, primaryError = null, report = null;
   try {
     if (file.endsWith('.dmg')) {
-      command('hdiutil', ['verify', file], { stdio: 'inherit' });
+      verifyDmg(file, { ...verifyDmgOptions, run: command });
       command('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', work, file], { stdio: 'inherit' });
       mounted = true;
       report = await launch({ ...options, app: path.join(work, 'Werkschaft.app'), bundleType: 'app' });

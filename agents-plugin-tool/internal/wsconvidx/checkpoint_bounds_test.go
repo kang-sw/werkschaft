@@ -5,19 +5,38 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestBoundedBackgroundCheckpoint(t *testing.T) {
 	for _, ceiling := range []string{"writes", "age"} {
 		t.Run(ceiling, func(t *testing.T) {
 			now := time.Now()
-			opts := Options{Now: func() time.Time { return now }, CheckpointIdle: time.Hour, CheckpointMaxWrites: -1, CheckpointMaxDirtyAge: -1}
+			var (
+				obsMu      sync.Mutex
+				checkpoint []string
+			)
+			opts := Options{
+				Now:                   func() time.Time { return now },
+				CheckpointIdle:        time.Hour,
+				CheckpointMaxWrites:   -1,
+				CheckpointMaxDirtyAge: -1,
+				Observe: func(stage string) {
+					if stage == "checkpoint_passive" || stage == "checkpoint_truncate" {
+						obsMu.Lock()
+						checkpoint = append(checkpoint, stage)
+						obsMu.Unlock()
+					}
+				},
+			}
 			if ceiling == "writes" {
 				opts.CheckpointMaxWrites = 3
 			} else {
@@ -46,11 +65,27 @@ func TestBoundedBackgroundCheckpoint(t *testing.T) {
 					}
 					s.mu.Unlock()
 				}
+				wantPassive := cycle + 1
 				wstestutil.Wait(t, "background passive clears dirty writes", func() (bool, string) {
 					s.mu.Lock()
-					defer s.mu.Unlock()
-					return s.dirtyWrites == 0, "waiting for checkpoint"
+					dirty := s.dirtyWrites
+					s.mu.Unlock()
+					obsMu.Lock()
+					stages := append([]string(nil), checkpoint...)
+					obsMu.Unlock()
+					return dirty == 0 && len(stages) >= wantPassive, fmt.Sprintf("dirtyWrites=%d stages=%v", dirty, stages)
 				})
+				obsMu.Lock()
+				stages := append([]string(nil), checkpoint...)
+				obsMu.Unlock()
+				if len(stages) != wantPassive {
+					t.Fatalf("cycle %d checkpoints = %v, want %d passive", cycle, stages, wantPassive)
+				}
+				for _, stage := range stages {
+					if stage != "checkpoint_passive" {
+						t.Fatalf("cycle %d unexpected background checkpoint mode: %v", cycle, stages)
+					}
+				}
 				info, err := os.Stat(s.Path() + "-wal")
 				if err != nil {
 					t.Fatal(err)
@@ -61,6 +96,13 @@ func TestBoundedBackgroundCheckpoint(t *testing.T) {
 			}
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
+			}
+			obsMu.Lock()
+			stages := append([]string(nil), checkpoint...)
+			obsMu.Unlock()
+			wantStages := []string{"checkpoint_passive", "checkpoint_passive", "checkpoint_passive", "checkpoint_truncate"}
+			if !slices.Equal(stages, wantStages) {
+				t.Fatalf("checkpoint modes = %v, want %v", stages, wantStages)
 			}
 			if info, err := os.Stat(s.Path() + "-wal"); !errors.Is(err, os.ErrNotExist) && (err != nil || info.Size() != 0) {
 				t.Fatalf("WAL after close: %v %v", info, err)

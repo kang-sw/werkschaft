@@ -163,8 +163,50 @@ function packMacArchive(target, archive, run = execFileSync) {
   return archive;
 }
 
-function withMountedDmg(file, visit, run = execFileSync) {
-  run('hdiutil', ['verify', file], { stdio: 'inherit' });
+const HDIUTIL_VERIFY_ATTEMPTS = 5;
+const HDIUTIL_VERIFY_DELAY_MS = 500;
+
+function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isTransientHdiutilVerifyError(error) {
+  if (!error) return false;
+  if (error.code === 'EAGAIN') return true;
+  const text = [error.stderr, error.stdout, error.message]
+    .filter(Boolean)
+    .map(part => (Buffer.isBuffer(part) ? part.toString('utf8') : String(part)))
+    .join('\n');
+  return /Resource temporarily unavailable|\bEAGAIN\b/i.test(text);
+}
+
+// macOS runners intermittently return EAGAIN ("Resource temporarily unavailable")
+// when `hdiutil verify` runs immediately after `hdiutil create`. Pipe stderr so
+// the error text is inspectable, retry boundedly on EAGAIN, and fail fast otherwise.
+function verifyDmg(file, {
+  run = execFileSync,
+  attempts = HDIUTIL_VERIFY_ATTEMPTS,
+  delayMs = HDIUTIL_VERIFY_DELAY_MS,
+  sleep = sleepSync,
+} = {}) {
+  const maxAttempts = Math.max(1, attempts);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const out = run('hdiutil', ['verify', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      if (out && out.length) process.stdout.write(out);
+      return;
+    } catch (error) {
+      if (attempt < maxAttempts && isTransientHdiutilVerifyError(error)) {
+        sleep(delayMs * attempt);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+function withMountedDmg(file, visit, run = execFileSync, verifyOptions = {}) {
+  verifyDmg(file, { ...verifyOptions, run });
   const mounted = plist.parse(run('hdiutil', ['attach', '-readonly', '-nobrowse', '-plist', file], { encoding: 'utf8' }));
   const volumes = (mounted['system-entities'] || []).filter(item => item['mount-point']);
   if (volumes.length !== 1) throw new Error('DMG must mount exactly one volume');
@@ -193,6 +235,8 @@ function packMacDmg(target, output, { work, verify, run = execFileSync }) {
 }
 
 module.exports = {
-  IDENTITY, HELPER, DROPPED_KEYS, macInfoPlist, helperNames, helperInfoPlist, macEntitlements, codesignArgs, tarArgs,
-  makeIcns, renameHelpers, assembleMacApp, signMacApp, packMacArchive, withMountedDmg, packMacDmg,
+  IDENTITY, HELPER, DROPPED_KEYS, HDIUTIL_VERIFY_ATTEMPTS, HDIUTIL_VERIFY_DELAY_MS,
+  macInfoPlist, helperNames, helperInfoPlist, macEntitlements, codesignArgs, tarArgs,
+  makeIcns, renameHelpers, assembleMacApp, signMacApp, packMacArchive,
+  isTransientHdiutilVerifyError, verifyDmg, withMountedDmg, packMacDmg,
 };
