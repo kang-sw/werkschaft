@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "将此会话设为休眠",
+  "js.sleep.title": "确定让此会话休眠吗？",
+  "js.sleep.body": "此会话仍有工作正在进行。休眠会终止运行框架进程，可能中断当前轮次或后台任务。对话记录会保留，收到下一条消息或邮件时会自动恢复。",
+  "js.sleep.confirm": "仍然休眠",
+  "js.sleep.cancel": "取消",
+  "js.sleep.unavailable": "当前无法让此会话休眠。",
   "agent.background": "后台",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已删除",

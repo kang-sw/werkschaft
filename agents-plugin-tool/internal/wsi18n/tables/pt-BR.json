@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Colocar esta sessão em repouso",
+  "js.sleep.title": "Colocar esta sessão em repouso mesmo?",
+  "js.sleep.body": "Esta sessão ainda tem trabalho em andamento. O repouso encerra o processo do harness e pode interromper o turno atual ou tarefas em segundo plano. O histórico da conversa é preservado e a sessão é retomada automaticamente na próxima mensagem ou correspondência.",
+  "js.sleep.confirm": "Colocar em repouso mesmo assim",
+  "js.sleep.cancel": "Cancelar",
+  "js.sleep.unavailable": "Esta sessão não pode entrar em repouso agora.",
   "agent.background": "segundo plano",
   "agent.context": "contexto: {0} tokens",
   "agent.deleted": "excluído",

@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "將此工作階段設為休眠",
+  "js.sleep.title": "確定讓此工作階段休眠嗎？",
+  "js.sleep.body": "此工作階段仍有工作正在進行。休眠會終止執行框架程序，可能中斷目前回合或背景工作。對話記錄會保留，收到下一則訊息或郵件時會自動恢復。",
+  "js.sleep.confirm": "仍要休眠",
+  "js.sleep.cancel": "取消",
+  "js.sleep.unavailable": "目前無法讓此工作階段休眠。",
   "agent.background": "背景",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已刪除",

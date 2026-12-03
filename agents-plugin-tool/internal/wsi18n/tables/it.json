@@ -1,4 +1,10 @@
 {
+  "js.sleep.description": "Metti questa sessione in sospensione",
+  "js.sleep.title": "Mettere davvero questa sessione in sospensione?",
+  "js.sleep.body": "Questa sessione ha ancora attività in corso. La sospensione arresta il processo dell’harness e può interrompere il turno attuale o le attività in background. La cronologia viene conservata e la sessione riprende automaticamente al prossimo messaggio o alla prossima mail.",
+  "js.sleep.confirm": "Sospendi comunque",
+  "js.sleep.cancel": "Annulla",
+  "js.sleep.unavailable": "Al momento non è possibile sospendere questa sessione.",
   "agent.background": "background",
   "agent.context": "contesto: {0} token",
   "agent.deleted": "eliminato",
