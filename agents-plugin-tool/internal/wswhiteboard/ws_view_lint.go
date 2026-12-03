@@ -216,12 +216,28 @@ func lintViewMarkup(source string) []string {
 				if tag == "v:beat" && parent == "v:mermaid" {
 					attrs = "title focus tone badge"
 				}
-				allowed := " " + attrs + " ws-set ws-toggle active-when "
+				allowed := " " + attrs + " "
+				if tag == "v:card" || tag == "v:badge" || tag == "v:trigger" {
+					allowed += "ws-set ws-toggle active-when "
+				}
 				for has {
 					key, value, more := z.TagAttr()
 					has = more
 					k := string(key)
-					if strings.TrimSpace(string(value)) != "" && (k == "title" || k == "subtitle" || k == "caption" || k == "badge") {
+					visible := " title subtitle caption badge "
+					if tag == "v:kv" {
+						visible += "k label v value "
+					}
+					if tag == "v:metric" {
+						visible += "label value unit delta "
+					}
+					if tag == "v:term" {
+						visible += "label "
+					}
+					if tag == "v:deep" {
+						visible += "summary "
+					}
+					if strings.TrimSpace(string(value)) != "" && strings.Contains(visible, " "+k+" ") {
 						headerContent = true
 					}
 					if !strings.Contains(allowed, " "+k+" ") {

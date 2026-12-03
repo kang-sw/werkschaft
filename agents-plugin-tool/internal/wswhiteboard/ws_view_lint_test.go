@@ -18,6 +18,8 @@ func TestViewSchemaValid(t *testing.T) {
 		"<v:mermaid title='Diagram' height='400' active='A'>flowchart LR\nA-->B\n<v:node for='A' title='A' summary='s' w='100' h='50'>Detail</v:node><v:scene label='All' focus='A,B'/><v:beat focus='A' title='Step' tone='blue' badge='1'>More</v:beat></v:mermaid>",
 		"<v:compare><v:card title='Only title'/><v:callout title='Header'/></v:compare>",
 		"<v:compare><v:card>Left</v:card><v:figure>Right</v:figure></v:compare>",
+		"<v:row><v:kv k='Speed' v='42'/><v:metric value='42'/></v:row>",
+		"<v:compare><v:card><v:metric value='42'/></v:card></v:compare>",
 		"<v:row><v:badge tone='blue' ws-set='a=b' ws-toggle='a' active-when='a=b'>Hi</v:badge></v:row>",
 	} {
 		if got := viewSchemaWarnings("<ws:view>" + body + "</ws:view>"); len(got) != 0 {
@@ -28,6 +30,8 @@ func TestViewSchemaValid(t *testing.T) {
 
 func TestViewSchemaDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
+		{"<v:row ws-toggle='expanded'><v:badge>Open</v:badge></v:row>", "ignores attribute ws-toggle"},
+		{"<v:kv k='Key' v='Value' active-when='x'/>", "ignores attribute active-when"},
 		{"<v:unknown/>", "unknown <v:unknown>"},
 		{"<v:row label='x' left='a' right='b'/>", "ignores attribute label"},
 		{"<v:row/>", "is empty"},
