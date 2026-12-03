@@ -507,7 +507,14 @@
       }
     },
     "261203-feat-mcp-ws-do-dsl-and-code-mode": {
-      "registered_at": "2026-12-03T06:59:27Z"
+      "registered_at": "2026-12-03T06:59:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T15:02:52Z"
+      }
     },
     "261203-feat-pinned-gallery-inline-split-file-preview": {
       "registered_at": "2026-12-03T12:56:46Z"
