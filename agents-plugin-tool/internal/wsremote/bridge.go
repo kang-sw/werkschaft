@@ -40,14 +40,17 @@ type BridgeOptions struct {
 }
 
 type ServeStatusView struct {
-	TransportKind   TransportKind   `json:"transport_kind"`
-	HostID          string          `json:"host_id"`
-	HostName        string          `json:"host_name"`
-	RelayURL        string          `json:"relay_url"`
-	HasHostToken    bool            `json:"has_host_token"`
-	ConnectionState ConnectionState `json:"connection_state"`
-	LastError       string          `json:"last_error"`
-	PairedCount     int             `json:"paired_count"`
+	TransportKind     TransportKind   `json:"transport_kind"`
+	HostID            string          `json:"host_id"`
+	HostName          string          `json:"host_name"`
+	RelayURL          string          `json:"relay_url"`
+	HasHostToken      bool            `json:"has_host_token"`
+	ConnectionState   ConnectionState `json:"connection_state"`
+	LastError         string          `json:"last_error"`
+	PairedCount       int             `json:"paired_count"`
+	WorkerName        string          `json:"worker_name,omitempty"`
+	HasStagedCFWorker bool            `json:"has_staged_cf_worker"`
+	CanVerifyOnly     bool            `json:"can_verify_only"`
 }
 
 type ServeConfigUpdate struct {
@@ -1013,7 +1016,14 @@ func (b *Bridge) ServeStatus() ServeStatusView {
 	if state == ConnError {
 		last = "remote transport error"
 	}
-	return ServeStatusView{c.TransportKind, h.HostID, h.HostName, c.RelayURL, c.HostToken != "", state, last, len(b.opts.Store.ListDevices())}
+	worker := b.opts.Store.CFDeployMetadata().WorkerName
+	if worker == "" {
+		worker = CFWorkerName(h.HostID)
+	}
+	return ServeStatusView{TransportKind: c.TransportKind, HostID: h.HostID, HostName: h.HostName,
+		RelayURL: c.RelayURL, HasHostToken: c.HostToken != "", ConnectionState: state, LastError: last,
+		PairedCount: len(b.opts.Store.ListDevices()), WorkerName: worker,
+		HasStagedCFWorker: b.deploy.HasStagedWorker(), CanVerifyOnly: b.deploy.CanVerifyOnly()}
 }
 func relayOrigin(raw string) string {
 	base, err := RelayHTTPBaseURL(raw)
@@ -1032,7 +1042,12 @@ func relayOrigin(raw string) string {
 	return u.Scheme + "://" + host + ":" + port
 }
 func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (ServeStatusView, error) {
-	err := b.call(ctx, func() error {
+	release, err := b.deploy.TryBeginOperation()
+	if err != nil {
+		return b.ServeStatus(), err
+	}
+	defer release()
+	err = b.call(ctx, func() error {
 		c := b.opts.Store.ServeConfig()
 		if u.HostToken == "" && relayOrigin(c.RelayURL) != relayOrigin(u.RelayURL) {
 			c.HostToken = ""
@@ -1046,6 +1061,11 @@ func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (Se
 		}
 		if err := b.opts.Store.SetServeConfig(c); err != nil {
 			return err
+		}
+		if c.TransportKind == TransportDirectRelayWS {
+			if err := b.opts.Store.ClearCFOwnedDevices(); err != nil {
+				return err
+			}
 		}
 		if u.HostName != "" {
 			if err := b.opts.Store.SetHostName(u.HostName); err != nil {
@@ -1068,6 +1088,77 @@ func (b *Bridge) StartCFDeploy(accountID string) (CFDeployStatus, error) {
 	}
 	return b.deploy.Start(accountID)
 }
+func (b *Bridge) VerifyPendingCFDeploy() (CFDeployStatus, error) {
+	b.mu.RLock()
+	ready := b.started && !b.closed
+	b.mu.RUnlock()
+	if !ready {
+		return CFDeployStatus{}, errors.New("wsremote: bridge is not started")
+	}
+	return b.deploy.VerifyPending()
+}
+
+func (b *Bridge) DisconnectRemote(ctx context.Context) (ServeStatusView, error) {
+	release, err := b.deploy.TryBeginOperation()
+	if err != nil {
+		return b.ServeStatus(), err
+	}
+	defer release()
+	err = b.call(ctx, func() error {
+		if err := b.opts.Store.DisconnectServeConfig(); err != nil {
+			return err
+		}
+		return b.resetRemote(b.opts.Store.ServeConfig())
+	})
+	return b.ServeStatus(), err
+}
+
+func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string) (ServeStatusView, error) {
+	b.mu.RLock()
+	ready := b.started && !b.closed
+	b.mu.RUnlock()
+	if !ready {
+		return b.ServeStatus(), errors.New("wsremote: bridge is not started")
+	}
+	err := b.deploy.Teardown(ctx, accountID, func(cbCtx context.Context) error {
+		return b.call(cbCtx, func() error {
+			cfg, meta := b.opts.Store.ServeConfig(), b.opts.Store.CFDeployMetadata()
+			shouldPurgeCF := cfg.TransportKind == TransportCFOAuth || (cfg.TransportKind == TransportLocalOnly && meta.CFOwnedDevices)
+			if !shouldPurgeCF {
+				return b.opts.Store.ResetAfterCFTeardown(false)
+			}
+			for _, d := range b.opts.Store.ListDevices() {
+				if err := b.opts.Mailbox.RevokeClient(d.DeviceID); err != nil {
+					return err
+				}
+				rows, err := b.opts.Mailbox.ListPendingOutbox(d.DeviceID, 0)
+				if err != nil {
+					return err
+				}
+				for _, row := range rows {
+					if err := b.opts.Mailbox.AckOutbox(row.Seq); err != nil {
+						return err
+					}
+					delete(b.retries, row.Seq)
+					delete(b.pushed, row.Seq)
+				}
+				if err := b.opts.Store.DeleteDevice(d.DeviceID); err != nil {
+					return err
+				}
+			}
+			b.mu.Lock()
+			b.online = map[string]bool{}
+			b.mu.Unlock()
+			b.flights = map[string]bridgeFlight{}
+			if err := b.opts.Store.ResetAfterCFTeardown(true); err != nil {
+				return err
+			}
+			return b.resetRemote(b.opts.Store.ServeConfig())
+		})
+	})
+	return b.ServeStatus(), err
+}
+
 func (b *Bridge) CFDeployStatus() CFDeployStatus { return b.deploy.Status() }
 func (b *Bridge) CancelCFDeploy() bool           { return b.deploy.Cancel() }
 func (b *Bridge) CreatePairing(ctx context.Context) (PairingCreateResult, error) {

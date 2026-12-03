@@ -186,6 +186,10 @@ test("local helpers match every daemon route and snake_case request schema", asy
   await api.configureServe(config);
   await api.checkHealth(config.relay_url, config.host_token);
   await api.startCFDeploy("account");
+  await api.verifyPendingCFDeploy();
+  await api.disconnectRemote();
+  await api.teardownCFWorker();
+  await api.teardownCFWorker("account");
   await api.cfDeployStatus();
   await api.cancelCFDeploy();
   await api.createPairing();
@@ -198,6 +202,10 @@ test("local helpers match every daemon route and snake_case request schema", asy
     ["/api/remote/serve/config", "PUT", config],
     ["/api/remote/serve/health", "POST", { relay_url: config.relay_url, host_token: "secret" }],
     ["/api/remote/serve/cf-deploy/start", "POST", { account_id: "account" }],
+    ["/api/remote/serve/cf-deploy/verify", "POST", {}],
+    ["/api/remote/serve/disconnect", "POST", {}],
+    ["/api/remote/serve/cf-deploy/teardown", "POST", {}],
+    ["/api/remote/serve/cf-deploy/teardown", "POST", { account_id: "account" }],
     ["/api/remote/serve/cf-deploy/status", "GET", undefined],
     ["/api/remote/serve/cf-deploy/cancel", "POST", {}],
     ["/api/remote/pair/create", "POST", {}],
@@ -599,8 +607,55 @@ test("pairing refusal and relay errors never reflect secret diagnostics", { time
   const api = new LocalRemoteAPI({ fetch: async () => Response.json({ error: { code: "unauthorized", message: "token-secret" } }, { status: 401 }) });
   await assert.rejects(api.serveStatus(), (error: unknown) => error instanceof RemoteRequestError && error.code === "unauthorized" && !String(error).includes("token-secret"));
   await assert.rejects(redeemPairingURI(pairingURI(), { deviceLabel: "Phone",
+    fetch: async () => Response.json({ error: { code: "multiple_accounts_select", message: "relay-secret-body", detail: { accounts: [{ id: "acc-1", name: "Evil" }] } } }, { status: 409 }),
+  }), (error: unknown) => error instanceof RemoteRequestError
+    && error.code === "multiple_accounts_select"
+    && !String(error).includes("relay-secret-body")
+    && error.serverMessage === undefined
+    && error.accounts === undefined);
+  await assert.rejects(redeemPairingURI(pairingURI(), { deviceLabel: "Phone",
     fetch: async () => Response.json({ error: "expired" }, { status: 410 }),
-  }), (error: unknown) => error instanceof RemoteRequestError && error.code === "expired");
+  }), (error: unknown) => error instanceof RemoteRequestError && error.code === "expired" && error.serverMessage === undefined && error.accounts === undefined);
+});
+
+test("trusted local errors retain bounded serverMessage and validated multiple_accounts_select accounts without altering String(error)", { timeout: 5000 }, async () => {
+  const longMessage = "  first line\n\tsecond line " + "x".repeat(300);
+  const api = new LocalRemoteAPI({ fetch: async () => Response.json({
+    error: {
+      code: "multiple_accounts_select",
+      message: longMessage,
+      detail: {
+        accounts: [
+          { id: "acc-1", name: "Work" },
+          { id: "   ", name: "Blank ID" },
+          { id: "acc-2", name: "Personal" },
+          { id: 42, name: "Bad ID" },
+          null,
+        ],
+      },
+    },
+  }, { status: 409 }) });
+  await assert.rejects(api.teardownCFWorker(), (error: unknown) => {
+    assert.ok(error instanceof RemoteRequestError);
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "multiple_accounts_select");
+    assert.equal(String(error), "RemoteRequestError: Remote request failed (HTTP 409)");
+    assert.equal(error.serverMessage?.length, 240);
+    assert.ok(error.serverMessage?.startsWith("first line second line "));
+    assert.deepEqual(error.accounts, [{ id: "acc-1", name: "Work" }, { id: "acc-2", name: "Personal" }]);
+    return true;
+  });
+  const other = new LocalRemoteAPI({ fetch: async () => Response.json({
+    error: { code: "teardown_failed", message: "token-secret", detail: { accounts: [{ id: "acc-1", name: "Ignored" }] } },
+  }, { status: 502 }) });
+  await assert.rejects(other.teardownCFWorker(), (error: unknown) => {
+    assert.ok(error instanceof RemoteRequestError);
+    assert.equal(error.code, "teardown_failed");
+    assert.equal(String(error).includes("token-secret"), false);
+    assert.equal(error.serverMessage, "token-secret");
+    assert.equal(error.accounts, undefined);
+    return true;
+  });
 });
 
 test("pairing root relay URLs use one slash for the real CORS route", async () => {
