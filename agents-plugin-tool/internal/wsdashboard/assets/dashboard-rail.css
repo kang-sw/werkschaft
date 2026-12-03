@@ -346,8 +346,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 @keyframes attn-breathe-ring { 0%, 100% { opacity: .25; } 50% { opacity: .85; } }
 :root[data-animation-paused] .rail .rs.attn::before,
 :root[data-animation-paused] .rail .rs.attn .hb::after { animation-play-state: paused; }
-html.rpop-open .rail .rs.attn::before,
-html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .rail .rs.attn::before { animation: none !important; opacity: .16; }
   .rail .rs.attn .hb::after { animation: none !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-accent-policy) 55%, transparent); }

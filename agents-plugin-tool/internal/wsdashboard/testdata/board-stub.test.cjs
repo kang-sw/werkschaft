@@ -587,3 +587,15 @@ test('the shell frame src carries the saved board anchor as &anchor=, and nothin
   ctx2.shStart({ path: '/s/abc', hash: '', rid: 'abc' }, false);
   assert.equal(els[1].src, '/s/abc?frame=1');
 });
+
+test('synchronous near install spills to the paced queue at the slice budget', async () => {
+  const w = world(many(20), 4, { raf: true, parseMs: 4 });
+  w.ctx.virtualIsNearNode = () => true;
+  w.ctx.stubSettle = () => {}; // Isolate response admission from subsequent viewport requests.
+  w.ctx.stubSt().want.add('t19');
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.parsed.length, 2, 'two 4 ms parses exhaust the 6 ms budget');
+  assert.equal(w.calls.parsed[0], 't19', 'wanted target parses first');
+  assert.equal(w.ctx.stubSt().queue.length, 14);
+});

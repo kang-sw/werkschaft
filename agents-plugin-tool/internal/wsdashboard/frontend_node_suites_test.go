@@ -45,3 +45,8 @@ func TestFrontendComposerSleepContracts(t *testing.T) {
 func TestFrontendDiagramSheetContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/diagram-sheet.test.cjs")
 }
+
+func TestFrontendLoafHotfixContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/loaf-hotfix.test.cjs")
+	runNodeTestSuite(t, "../wswhiteboard/testdata/loaf-hotfix.test.cjs")
+}

@@ -185,7 +185,6 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 @keyframes tt-cmp-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .tt-cmp .d-now::before { animation: none; } }
 :root[data-animation-paused] .tt-cmp .d-now::before { animation-play-state: paused; }
-html.rpop-open .tt-cmp .d-now::before { animation-play-state: paused; }
 .tt-cmp .cnt { font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-ctx.d-unknown .tok { font-weight: 500; }
 .tt-chain { font-size: 10.5px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
