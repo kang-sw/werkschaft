@@ -156,7 +156,7 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		clean = trimLeadingBlankLines(rest)
 	}
 
-	sliced := preSlicePanelPayload(clean, panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+	sliced := preSlicePanelPayload(replacePreviewViews(clean), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
 	var lookup wswhiteboard.ReferenceLookup
 	if len(lookups) > 0 {
 		lookup = lookups[0]
@@ -174,6 +174,294 @@ func whiteboardPanelPreview(payload, lang string, lookups ...wswhiteboard.Refere
 		rendered = prefixHTML.String() + "\n" + rendered
 	}
 	return refs.HTML(string(sanitizePreviewHTML(rendered)))
+}
+
+// replacePreviewViews projects only physical-line ws:view blocks, matching the
+// board parser. Code fences and multiline code spans remain literal examples.
+func replacePreviewViews(s string) string {
+	var out strings.Builder
+	var fence byte
+	var fenceLen int
+	var backticks wswhiteboard.BacktickClosers
+	lineStart := true
+	for i := 0; i < len(s); {
+		if lineStart {
+			stop := strings.IndexByte(s[i:], '\n')
+			if stop < 0 {
+				stop = len(s) - i
+			}
+			line := s[i : i+stop]
+			if fenceLen > 0 {
+				if wswhiteboard.IsFenceClose(line, fence, fenceLen) {
+					fenceLen = 0
+				}
+				out.WriteString(line)
+				i += stop
+				if i < len(s) {
+					out.WriteByte('\n')
+					i++
+				}
+				continue
+			}
+			if ch, n, _, ok := wswhiteboard.ParseFenceOpen(line); ok {
+				fence, fenceLen = ch, n
+				out.WriteString(line)
+				i += stop
+				if i < len(s) {
+					out.WriteByte('\n')
+					i++
+				}
+				continue
+			}
+			const open = "<ws:view"
+			if len(s)-i >= len(open) && strings.EqualFold(s[i:i+len(open)], open) &&
+				(len(s)-i == len(open) || strings.ContainsRune(" \t\n/>", rune(s[i+len(open)]))) {
+				end := len(s)
+				_, _, tagEnd, selfClosing, ok := parseHTMLTagAt(s, i)
+				if ok {
+					if selfClosing {
+						end = tagEnd
+					} else if closeEnd, found := findBalancedTagEnd(s, tagEnd, "ws:view"); found {
+						end = closeEnd
+					}
+				}
+				if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n\n") {
+					if !strings.HasSuffix(out.String(), "\n") {
+						out.WriteByte('\n')
+					}
+					out.WriteByte('\n')
+				}
+				out.WriteString(previewViewSummary(s[i:end]))
+				// Keep following prose outside the block in a separate paragraph.
+				out.WriteString("\n\n")
+				i = end
+				lineStart = i > 0 && s[i-1] == '\n'
+				continue
+			}
+		}
+		if s[i] == '\\' && i+1 < len(s) && wswhiteboard.IsASCIIPunct(s[i+1]) {
+			out.WriteString(s[i : i+2])
+			i += 2
+			lineStart = false
+			continue
+		}
+		if s[i] == '`' {
+			n := 1
+			for i+n < len(s) && s[i+n] == '`' {
+				n++
+			}
+			if end, ok := backticks.Find(s, i+n, n); ok {
+				out.WriteString(s[i:end])
+				i = end
+				lineStart = i > 0 && s[i-1] == '\n'
+				continue
+			}
+			out.WriteString(s[i : i+n])
+			i += n
+			lineStart = false
+			continue
+		}
+		lineStart = s[i] == '\n'
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
+}
+
+// previewViewSummary never renders a view or collects its body. The tokenizer
+// decodes each metadata value once; Markdown punctuation is then escaped so a
+// title cannot become a reference, link, image, HTML fragment or second entity.
+func previewViewSummary(source string) string {
+	const (
+		eyebrowLimit  = 48
+		titleLimit    = 120
+		subtitleLimit = 160
+		leadLimit     = 240
+	)
+	var eyebrow, title, subtitle, diagram string
+	lead := summaryTextBuf{limit: leadLimit}
+	articleSeen, leadSeen, inLead := false, false, false
+	skip := ""
+	z := xhtml.NewTokenizer(strings.NewReader(source))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			break
+		}
+		if tt == xhtml.TextToken {
+			if inLead && skip == "" {
+				lead.add(string(z.Text()))
+			}
+			continue
+		}
+		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken && tt != xhtml.EndTagToken {
+			continue
+		}
+		name, hasAttr := z.TagName()
+		tag := string(name)
+		if skip != "" {
+			if tt == xhtml.EndTagToken && tag == skip {
+				skip = ""
+			}
+			continue
+		}
+		if tt == xhtml.EndTagToken {
+			if tag == "v:lead" {
+				inLead = false
+			}
+			if inLead && previewSummaryBlock(tag) {
+				lead.addSpace()
+			}
+			continue
+		}
+		if previewDroppedHTMLTags[tag] || previewRawOpaqueTags[tag] {
+			if inLead {
+				lead.addSpace()
+			}
+			if tt != xhtml.SelfClosingTagToken && !previewVoidTags[tag] {
+				skip = tag
+			}
+			continue
+		}
+		isArticle := tag == "v:article" && !articleSeen
+		isDiagram := tag == "v:mermaid" && diagram == ""
+		for hasAttr {
+			key, value, more := z.TagAttr()
+			hasAttr = more
+			if isArticle {
+				switch string(key) {
+				case "eyebrow":
+					eyebrow = previewSummaryText(string(value), eyebrowLimit)
+				case "title":
+					title = previewSummaryText(string(value), titleLimit)
+				case "subtitle":
+					subtitle = previewSummaryText(string(value), subtitleLimit)
+				}
+			}
+			if isDiagram && string(key) == "title" {
+				diagram = previewSummaryText(string(value), titleLimit)
+			}
+		}
+		if tag == "v:mermaid" && inLead {
+			lead.addSpace()
+		}
+		if tag == "v:mermaid" && tt != xhtml.SelfClosingTagToken {
+			skip = tag
+		}
+		articleSeen = articleSeen || isArticle
+		if tag == "v:lead" && !leadSeen {
+			leadSeen = true
+			inLead = tt != xhtml.SelfClosingTagToken
+		} else if inLead && previewSummaryBlock(tag) {
+			lead.addSpace()
+		}
+	}
+	leadText := lead.String()
+	badge := "html"
+	if diagram != "" && eyebrow == "" && title == "" && subtitle == "" && leadText == "" {
+		badge = "diagram"
+	}
+	esc := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if r < 128 && wswhiteboard.IsASCIIPunct(byte(r)) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	var out strings.Builder
+	out.WriteString(sentinelToken(badge))
+	header, bold := "", false
+	switch {
+	case eyebrow != "" && title != "":
+		out.WriteString(" " + esc(eyebrow) + " ·")
+		header, bold = title, true
+	case title != "":
+		header, bold = title, true
+	case eyebrow != "":
+		header, bold = eyebrow, true
+	case diagram != "":
+		header, bold, diagram = diagram, true, ""
+	case subtitle != "":
+		header, subtitle = subtitle, ""
+	case leadText != "":
+		header, leadText = leadText, ""
+	}
+	if header != "" {
+		out.WriteByte(' ')
+		if bold {
+			out.WriteString("**")
+		}
+		out.WriteString(esc(header))
+		if bold {
+			out.WriteString("**")
+		}
+	}
+	for _, field := range []string{subtitle, leadText, diagram} {
+		if field != "" {
+			out.WriteString("\n\n" + esc(field))
+		}
+	}
+	bounded := preSlicePanelPayload(out.String(), panelPreviewMaxNonEmptyLines, panelPreviewMaxRunes)
+	trailing := len(bounded) - len(strings.TrimRight(bounded, "\\"))
+	if trailing%2 != 0 {
+		bounded = bounded[:len(bounded)-1]
+	}
+	return bounded
+}
+
+func previewSummaryBlock(tag string) bool {
+	switch tag {
+	case "br", "hr", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6":
+		return true
+	}
+	return false
+}
+
+type summaryTextBuf struct {
+	out          strings.Builder
+	runes, limit int
+	space, full  bool
+}
+
+func (b *summaryTextBuf) addSpace() { b.space = b.out.Len() > 0 }
+
+func (b *summaryTextBuf) add(s string) {
+	for _, r := range s {
+		if b.full {
+			return
+		}
+		if r == '\uE000' || r == '\uE001' {
+			continue
+		}
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			b.addSpace()
+			continue
+		}
+		if b.space {
+			b.out.WriteByte(' ')
+			b.runes++
+			b.space = false
+		}
+		b.out.WriteRune(r)
+		b.runes++
+		b.full = b.runes > b.limit
+	}
+}
+
+func (b *summaryTextBuf) String() string {
+	if b.full {
+		return truncateRunes(b.out.String(), b.limit)
+	}
+	return b.out.String()
+}
+
+func previewSummaryText(s string, limit int) string {
+	b := summaryTextBuf{limit: limit}
+	b.add(s)
+	return b.String()
 }
 
 func trimLeadingBlankLines(s string) string {
@@ -244,7 +532,10 @@ func preSlicePanelPayload(s string, maxLines, maxRunes int) string {
 		rem := maxRunes - runes
 		if lineRunes > rem {
 			line = sliceRunes(line, rem)
-			lineRunes = rem
+			if lastOpen := strings.LastIndex(line, "\uE000"); lastOpen >= 0 && !strings.Contains(line[lastOpen:], "\uE001") {
+				line = strings.TrimRight(line[:lastOpen], " \t")
+			}
+			lineRunes = utf8.RuneCountInString(line)
 		}
 		out.WriteString(line)
 		runes += lineRunes

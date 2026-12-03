@@ -286,3 +286,75 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 		t.Fatalf("isolated effects browser acceptance: %v", err)
 	}
 }
+
+// Uses the production saved-chat page and receipt builder, isolated from the
+// broader effects navigation/modal acceptance fixture above.
+func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	}
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	artifacts := os.Getenv("WS_WHITEBOARD_EFFECTS_ARTIFACTS")
+	if artifacts == "" {
+		artifacts = t.TempDir()
+	}
+	if !filepath.IsAbs(artifacts) {
+		t.Fatal("WS_WHITEBOARD_EFFECTS_ARTIFACTS must be absolute")
+	}
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Seed history before daemon startup so its first cached page includes it.
+	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
+	register(t, f.dir, "boardsession", f.project, time.Now())
+	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "Board context")})
+	view := "<ws:view>\n" + strings.Repeat("<v:row/>\n", 20) +
+		`<v:article title="Receipt &amp; summary" subtitle="Readable subtitle" eyebrow="Context"><v:lead>Keep the <b>important</b> point.</v:lead><p>BODY-SECRET</p></v:article></ws:view>`
+	payloads := []string{
+		view,
+		"Before prose.\n\n" + view + "\n\nAfter prose.",
+		`<ws:view><v:mermaid title="System architecture">flowchart TD; BODY-SECRET-->B</v:mermaid></ws:view>`,
+		`<ws:view><v:article title="` + strings.Repeat("雪", 200) + `"><v:lead>` + strings.Repeat("Lead words ", 60) + `</v:lead>` + strings.Repeat("<p>BODY-SECRET</p>", 300) + `</v:article></ws:view>`,
+	}
+	var entries []wslive.RingEntry
+	for i, payload := range payloads {
+		entry, ok := wslive.NewWhiteboardEffects([]wswhiteboard.Effect{
+			{Kind: "panel", Topic: "preview", EntryID: fmt.Sprintf("e%d", i+1), PanelID: fmt.Sprintf("p%d", i+1), Field: "payload", After: payload},
+			{Kind: "panel", Topic: "preview", EntryID: fmt.Sprintf("e%d", i+1), PanelID: fmt.Sprintf("p%d", i+1), Field: "recap", After: fmt.Sprintf("View receipt %d", i+1)},
+		})
+		if !ok {
+			t.Fatal("view effects fixture was rejected")
+		}
+		entries = append(entries, entry)
+	}
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "boardsession")), entries); err != nil {
+		t.Fatal(err)
+	}
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+	})
+	f.base = endpointURL(f.d.Endpoint(), "")
+	waitFor(t, "view preview session to be indexed", func() bool {
+		_, ok := f.d.Index().Session("boardsession")
+		return ok
+	})
+	if code, page := get(t, f.base+"/s/boardsession?frame=1"); code != http.StatusOK || strings.Count(page, `class="wbupdate-panel-body md"`) != len(payloads) {
+		_ = os.WriteFile(filepath.Join(artifacts, "view-preview-preflight.html"), []byte(page), 0o600)
+		t.Fatalf("receipt browser preflight: status=%d, missing cards (see view-preview-preflight.html)", code)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/whiteboard-view-preview-browser.cjs", f.base, artifacts)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if writeErr := os.WriteFile(filepath.Join(artifacts, "view-preview-browser.log"), out, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if err != nil {
+		t.Fatalf("view receipt Chromium acceptance: %v", err)
+	}
+}
