@@ -264,10 +264,11 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 func TestDynamicTierRouterConfigRegistrationAndTune(t *testing.T) {
 	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
 
-	// Default: agent.tier_routing_dynamic is false, classifier is unset.
+	// Default: agent.tier_routing_dynamic is false, classifier is unset, and
+	// both unimplemented keys are omitted from config.list discovery.
 	listOut := callToolWithKey(t, f.server, 2, f.key, "config.list", map[string]any{"format": "json"})
-	if !strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || !strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) {
-		t.Fatalf("config.list missing dynamic tier routing keys:\n%s", listOut)
+	if strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamic) || strings.Contains(listOut, wsconfig.ItemAgentTierRoutingDynamicClassifier) {
+		t.Fatalf("config.list exposed unimplemented dynamic tier routing keys:\n%s", listOut)
 	}
 	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
 	if v, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamic); err != nil || v.Value != "false" {

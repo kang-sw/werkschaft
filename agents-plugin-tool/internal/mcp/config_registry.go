@@ -68,6 +68,11 @@ type configKeyEntry struct {
 	// HideFromDiscovery omits a setting from config.list and lead-tune.
 	// Direct calls and the dashboard catalog still use this registry row.
 	HideFromDiscovery bool
+	// Unimplemented marks a T0-reserved config key whose runtime feature or UI
+	// is not yet shipped. Unimplemented automatically implies HideFromDiscovery
+	// (omitted from config.list and lead-tune) while direct config.tune writes
+	// remain allowed for dev/dogfood testing.
+	Unimplemented bool
 	// RequiresLeadAuthority marks knobs that require a lead-scoped session
 	// key beyond the config.* prefix gate (today: the global-only
 	// workflow-preference writers, whose entries derive it from
@@ -94,6 +99,12 @@ type configKeyEntry struct {
 	// Normalize, when set, checks a free-form knob's trimmed value before
 	// config.tune writes it and returns the value to store.
 	Normalize func(string) (string, error)
+}
+
+// HiddenFromDiscovery reports whether this setting is omitted from config.list
+// and lead-tune discovery (explicitly hidden or T0-reserved unimplemented).
+func (e configKeyEntry) HiddenFromDiscovery() bool {
+	return e.HideFromDiscovery || e.Unimplemented
 }
 
 // GlobalOnly reports whether this key's writes are constrained to
@@ -676,6 +687,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 			Enum:        []string{"true", "false"},
 		}},
 		NoAgentVisible: true,
+		Unimplemented:  true,
 		ResolverBacked: true,
 		Declared:       &tierRoutingDynamicKey,
 	},
@@ -693,6 +705,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 			Description: "Classifier tier token resolved through the static tier resolver (for example small, claude.small, or werk.small). Omit when reset is true.",
 		}},
 		NoAgentVisible: true,
+		Unimplemented:  true,
 		ResolverBacked: true,
 		Normalize: func(value string) (string, error) {
 			if strings.ContainsAny(value, " \t\r\n") {
@@ -874,6 +887,14 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		ResolverBacked:        false,
 	},
 }...)
+
+func init() {
+	for i := range configRegistry {
+		if configRegistry[i].Unimplemented {
+			configRegistry[i].HideFromDiscovery = true
+		}
+	}
+}
 
 // promptKnobEntry returns the configKeyEntry template applied per discovered
 // prompt override-point (see buildPromptOverrideListing/scanOverridePoints in

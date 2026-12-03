@@ -314,7 +314,7 @@ type tuningAgentTierCurrent struct {
 // its tuning catalog. lead-tune draws its entries from the latter.
 func hideConfigDiscovery(view *wsconfig.View, catalog *tuningCatalog) {
 	for _, entry := range configRegistry {
-		if !entry.HideFromDiscovery {
+		if !entry.HiddenFromDiscovery() {
 			continue
 		}
 		delete(view.Config.Overrides, entry.Key)

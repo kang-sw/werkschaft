@@ -1644,8 +1644,8 @@ test("tier routing is its own settings page with the graph editor above the expo
     ["agent.tier_routing", "tier_routing", ""],
     ["agent.tier_routing_expose", "toggle", ""],
     ["agent.tier_routing_guidance", "textarea", ""],
-    ["agent.tier_routing_dynamic", "toggle", ""],
-    ["agent.tier_routing_dynamic_classifier", "text", ""],
+    ["agent.tier_routing_dynamic", "toggle", "unimplemented"],
+    ["agent.tier_routing_dynamic_classifier", "text", "unimplemented"],
     ["agent.tier_aliases", "text", "deprecated"]
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
@@ -1799,7 +1799,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
   const order = unset.sectionsNav.querySelectorAll("[data-settings-section]").map(b => b.dataset.settingsSection);
   assert.equal(order[order.indexOf("agents") + 1], "tier_routing");
   unset.open("tier_routing");
-  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]);
+  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
   assert.ok(unset.content.querySelector("[data-tier-routing-editor]"), "the graph editor renders above the knobs");
   assert.equal(unset.banner(), null);
   unset.open("agents");

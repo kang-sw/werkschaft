@@ -641,6 +641,10 @@ test("cross-section search groups results in nav order, highlights matches, excl
   h.typeSearch("git.merge_size_soft_lines");
   assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "deprecated merge_size_soft_lines is excluded");
 
+  // Unimplemented keys never appear in search
+  h.typeSearch("agent.tier_routing_dynamic");
+  assert.equal(h.content.querySelectorAll(".search-hit").length, 0, "unimplemented agent.tier_routing_dynamic* keys are excluded");
+
   // Voice panel absent -> voice section & dashboard.voice_* omitted
   h.typeSearch("voice");
   assert.equal(
