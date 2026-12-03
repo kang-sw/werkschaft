@@ -111,3 +111,27 @@ test('unpaired surrogate input becomes well-formed without splitting emoji', () 
   const { clip } = require('../electron/notify.cjs');
   assert.equal(clip('a\ud800b\udfff😀', 10), 'a�b�😀');
 });
+
+test('additive notice metadata is typed, bounded, sanitized and delivered on click', async () => {
+  const base = { title: 'T', tag: 'x' };
+  for (const key of ['urgency', 'sessionId', 'topic']) {
+    assert.equal(parseNotice({ ...base, [key]: 42 }), null);
+  }
+  assert.equal(parseNotice({ ...base, urgency: 'future' }).urgency, 'normal');
+  const notice = parseNotice({ ...base, urgency: 'alarm', sessionId: '\n\u0000' + '😀'.repeat(140), topic: '\n\u0085' + '😀'.repeat(270) });
+  assert.equal(Array.from(notice.sessionId).length, 128);
+  assert.equal(Array.from(notice.topic).length, 256);
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/u.test(notice.sessionId + notice.topic));
+  assert.equal(parseNotice({ ...base, topic: '😀'.repeat(MAX_MESSAGE) }), null);
+  for (const urgency of ['alarm', 'normal']) {
+    FakeNotification.reset('show');
+    const notifier = createNotifier({ Notification: FakeNotification, timers: new FakeClock() });
+    let clicked;
+    const payload = { ...base, urgency, sessionId: 'abc', topic: 'topic' };
+    assert.equal(await notifier.notify(payload, { onClick: (n) => { clicked = n; } }), true);
+    const note = FakeNotification.created[0];
+    assert.equal(note.options.urgency, urgency === 'alarm' ? 'critical' : 'normal');
+    note.emit('click');
+    assert.deepEqual(clicked, parseNotice(payload));
+  }
+});

@@ -14,7 +14,7 @@
 
 const { DASHBOARD } = require('./ipc-channels.cjs');
 const { jsonBytes, isPlainObject, safeSend, currentUrl, isDashboardUrl, logger } = require('./bridge-util.cjs');
-const { createNotifier } = require('./notify.cjs');
+const { parseNotice, createNotifier } = require('./notify.cjs');
 const { createCapturer } = require('./capture.cjs');
 const { createDragger } = require('./drag.cjs');
 const { createSpeechForwarder } = require('./speech-forward.cjs');
@@ -57,10 +57,14 @@ function parseBrowserRequest(payload) {
 
 const message = (error) => (error && error.message ? error.message : String(error));
 
+function isMainWindowFocusedAndVisible(win) {
+  return !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused());
+}
+
 function installNativeBridges(options = {}) {
   const {
     ipcMain, isDashboardSender, getMainWindow, runtime, updater, cards, speech,
-    Notification, clipboard, app, platform = process.platform, aumid, log, timers,
+    Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
     nativeImage, onTheme, replaceDaemon, now, fs, iconPath,
   } = options;
   if (!ipcMain || typeof isDashboardSender !== 'function') throw new TypeError('installNativeBridges needs ipcMain and isDashboardSender');
@@ -135,6 +139,18 @@ function installNativeBridges(options = {}) {
     } catch {}
   };
 
+  let bounceId = null;
+  function clearAttention() {
+    const win = mainWindow();
+    if (win && typeof win.flashFrame === 'function') win.flashFrame(false);
+    if (bounceId !== null && dock && typeof dock.cancelBounce === 'function') {
+      dock.cancelBounce(bounceId);
+      bounceId = null;
+    }
+  }
+
+  const attachAttention = (win) => subscribe(win, 'focus', clearAttention);
+
   // Page generations per webContents: a navigation retires a drag slot held
   // by the previous document (drag.rs epoch takeover).
   const epochs = new WeakMap();
@@ -155,7 +171,23 @@ function installNativeBridges(options = {}) {
   };
 
   // --- invoke channels -----------------------------------------------------
-  handle(DASHBOARD.NOTIFY, false, (_event, payload) => notifier.notify(payload, { onClick: reveal }));
+  handle(DASHBOARD.NOTIFY, false, (_event, payload) => {
+    const notice = parseNotice(payload);
+    if (!notice) return false;
+    const win = mainWindow();
+    if (notice.urgency !== undefined && !isMainWindowFocusedAndVisible(win)) {
+      if (platform === 'win32' && win && typeof win.flashFrame === 'function') win.flashFrame(true);
+      if (platform === 'darwin' && dock && typeof dock.bounce === 'function') {
+        if (bounceId !== null && typeof dock.cancelBounce === 'function') dock.cancelBounce(bounceId);
+        bounceId = dock.bounce(notice.urgency === 'alarm' ? 'critical' : 'informational');
+      }
+    }
+    return notifier.notify(payload, { onClick: (clicked) => {
+      clearAttention();
+      reveal();
+      push(DASHBOARD.NOTIFY_CLICK, { tag: clicked.tag, sessionId: clicked.sessionId || '', topic: clicked.topic || '' });
+    } });
+  });
   handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload));
   handle(DASHBOARD.DRAG, () => ({ ok: false, error: 'drag_unavailable' }), (event, payload) => dragger.start(event.sender, payload, epochOf(event.sender)));
   handle(DASHBOARD.SPEECH, () => ({ ok: false, error: 'speech_unavailable' }), (_event, payload) => speaker.handle(payload));
@@ -207,6 +239,7 @@ function installNativeBridges(options = {}) {
   });
 
   // --- send channels -------------------------------------------------------
+  on(DASHBOARD.NOTIFY_CLEAR_ATTENTION, clearAttention);
   on(DASHBOARD.BROWSER, (_event, payload) => {
     const request = parseBrowserRequest(payload);
     if (!request || !cards || typeof cards.handle !== 'function') return;
@@ -248,7 +281,7 @@ function installNativeBridges(options = {}) {
     }
   }
 
-  return { dispose, speechTeardown: (reason) => speaker.teardown(reason), notifier, capturer, dragger };
+  return { dispose, clearAttention, attachAttention, speechTeardown: (reason) => speaker.teardown(reason), notifier, capturer, dragger };
 }
 
 module.exports = {

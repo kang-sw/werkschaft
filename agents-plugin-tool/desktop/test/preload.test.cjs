@@ -346,3 +346,25 @@ test('Linux titlebar sets data-desktop-titlebar=linux and activation-gates capti
     [DASHBOARD.TITLEBAR_COMMAND, 'close'],
   ]);
 });
+
+test('notify accepts additive options and exposes removable click subscriptions and attention clear', async () => {
+  const h = load();
+  const api = h.exposed.werkschaftNotify;
+  assert.equal(await api.notify('T', 'B', 'tag'), true);
+  assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.NOTIFY, { title: 'T', body: 'B', tag: 'tag' }]);
+  const opts = { urgency: 'alarm', sessionId: 'abc', topic: 'topic', ignored: true };
+  assert.equal(await api.notify('T', 'B', 'tag', opts), true);
+  assert.deepEqual(plain(h.invoked.at(-1)[1]), { title: 'T', body: 'B', tag: 'tag', urgency: 'alarm', sessionId: 'abc', topic: 'topic' });
+  const clicks = [];
+  const off = api.onClick((n) => clicks.push(n));
+  api.onClick(null)();
+  h.emit(DASHBOARD.NOTIFY_CLICK, { tag: 'tag', sessionId: 'abc', topic: 'topic' });
+  off();
+  h.emit(DASHBOARD.NOTIFY_CLICK, { tag: 'again' });
+  assert.deepEqual(plain(clicks), [{ tag: 'tag', sessionId: 'abc', topic: 'topic' }]);
+  api.clearAttention();
+  assert.deepEqual(h.sent.at(-1), [DASHBOARD.NOTIFY_CLEAR_ATTENTION, undefined]);
+  const secondary = load({ init: { origin: ORIGIN, caps: CAPS, secondary: true } });
+  assert.equal(secondary.exposed.werkschaftSecondary, true);
+  assert.equal(secondary.exposed.werkschaftNotify, undefined);
+});

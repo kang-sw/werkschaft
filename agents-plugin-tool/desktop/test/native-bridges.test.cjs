@@ -12,7 +12,7 @@ const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, s
 
 const ORIGIN = 'http://127.0.0.1:39417';
 const INVOKE = ['NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
-const SEND = ['BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS'];
+const SEND = ['BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
 
 function setup(overrides = {}) {
   const ipcMain = new FakeIpcMain();
@@ -53,6 +53,7 @@ function setup(overrides = {}) {
     onTheme: (theme) => themes.push(theme), timers: new FakeClock(), ...overrides,
   };
   const bridges = installNativeBridges(options);
+  bridges.attachAttention(window);
   return { ipcMain, contents, window, runtime, updater, cards, speech, clipboard, themes, bridges, allowed, event: senderEvent(contents) };
 }
 
@@ -246,4 +247,52 @@ test('a silent notification still resolves through the injected clock', async ()
   const s = setup({ timers: clock });
   FakeNotification.reset('silent');
   assert.equal(await drive(s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'T', tag: 'y' }), clock), true);
+});
+
+test('Windows attention reflects focus and visibility and clears on focus, IPC and click', async () => {
+  for (const state of ['unfocused', 'hidden', 'minimized', 'focused']) {
+    const s = setup({ platform: 'win32' });
+    const flashes = [];
+    s.window.flashFrame = (value) => flashes.push(value);
+    s.window.isVisible = () => state !== 'hidden';
+    s.window.isFocused = () => state !== 'unfocused';
+    s.window.minimized = state === 'minimized';
+    const notice = { title: 'T', tag: state, urgency: 'alarm', sessionId: 'abc', topic: 'topic' };
+    await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, notice);
+    assert.deepEqual(flashes, state === 'focused' ? [] : [true]);
+    s.window.emit('focus');
+    assert.equal(flashes.at(-1), false);
+    const count = flashes.length;
+    s.ipcMain.deliver(DASHBOARD.NOTIFY_CLEAR_ATTENTION, senderEvent(new FakeWebContents('https://evil.test')));
+    assert.equal(flashes.length, count);
+    s.ipcMain.deliver(DASHBOARD.NOTIFY_CLEAR_ATTENTION, s.event);
+    assert.equal(flashes.length, count + 1);
+    FakeNotification.created[0].emit('click');
+    assert.equal(flashes.at(-1), false);
+    assert.deepEqual(s.contents.sentOn(DASHBOARD.NOTIFY_CLICK), [{ tag: state, sessionId: 'abc', topic: 'topic' }]);
+    assert.ok(s.window.calls.some(([name]) => name === 'focus'));
+    s.bridges.dispose();
+    assert.equal(s.window.listenerCount('focus'), 0);
+  }
+});
+
+test('macOS urgency chooses dock bounce and every clear cancels the held bounce', async () => {
+  const calls = [];
+  const dock = { bounce: (kind) => { calls.push(kind); return calls.length; }, cancelBounce: (id) => calls.push(id) };
+  const s = setup({ app: { dock } });
+  s.window.isVisible = () => true;
+  s.window.isFocused = () => false;
+  for (const [urgency, kind] of [['alarm', 'critical'], ['normal', 'informational']]) {
+    await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'T', tag: urgency, urgency });
+    assert.equal(calls.at(-1), kind);
+    const id = calls.length;
+    s.window.emit('focus');
+    assert.equal(calls.at(-1), id);
+    s.bridges.clearAttention();
+    assert.equal(calls.length, id + 1);
+  }
+  s.window.isFocused = () => true;
+  const count = calls.length;
+  await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'T', tag: 'focused', urgency: 'alarm' });
+  assert.equal(calls.length, count);
 });
