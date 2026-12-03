@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 플랜 사용량 단일 프레임 (1080×720) 시안</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <!-- Top Mockup Preview Toolbar (outside the popover) -->
+    <header class="mk-bar" role="region" aria-label="프리뷰 컨트롤">
+      <div class="mk-bar-l">
+        <span class="mk-badge">MOCKUP · 13=a / 14=a / 15=a</span>
+        <div class="mk-seg" role="group" aria-label="프레임 비교 모드">
+          <button type="button" class="mk-btn" data-frame="before" aria-pressed="false">Before (사이즈 점프 비교)</button>
+          <button type="button" class="mk-btn is-on" data-frame="after" aria-pressed="true">After (단일 1080×720 고정)</button>
+        </div>
+        <span class="mk-hint" id="mkHint">탭 1 → 5를 차례로 클릭해 프레임 크기·위치 고정을 확인하세요</span>
+      </div>
+      <div class="mk-bar-r">
+        <span class="mk-geom" id="mkGeom" aria-live="polite">1080 × 720 px · Δ 0px</span>
+        <div class="mk-seg" role="group" aria-label="뷰포트 프리셋">
+          <button type="button" class="mk-btn is-on" data-vp="desktop" aria-pressed="true">Desktop 1440×900</button>
+          <button type="button" class="mk-btn" data-vp="compact" aria-pressed="false">Compact 1120×800</button>
+          <button type="button" class="mk-btn" data-vp="narrow" aria-pressed="false">Narrow 720px</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Simulated Dashboard Viewport Stage -->
+    <main class="mk-stage" id="mkStage" data-vp="desktop">
+      <div class="mk-vp-frame" id="mkVpFrame">
+        <section class="rpop usage-pop" id="usagePop" data-frame="after" data-tab="progress" role="dialog" aria-label="플랜 사용량">
+          <!-- Single-Row Unified Popover Header -->
+          <header class="up-hd">
+            <span class="up-title">플랜 사용량</span>
+            <span class="up-sync" id="upSync" data-tone="ok" title="방금 동기화">
+              <span class="up-sdot" aria-hidden="true"></span>
+              <span class="up-sync-t">방금 동기화</span>
+            </span>
+
+            <nav class="up-tabs-unified" role="tablist" aria-label="플랜 사용량 탭">
+              <div class="up-tab-grp" role="presentation">
+                <button type="button" class="up-tab is-on" data-tab="progress" role="tab" aria-selected="true">진행률 %</button>
+                <button type="button" class="up-tab" data-tab="timeline" role="tab" aria-selected="false">타임라인 · 간트</button>
+              </div>
+              <span class="up-tab-sep" aria-hidden="true"></span>
+              <div class="up-tab-grp" role="presentation">
+                <button type="button" class="up-tab" data-tab="matrix" role="tab" aria-selected="false">토큰 매트릭스</button>
+                <button type="button" class="up-tab" data-tab="heatmap" role="tab" aria-selected="false">35일 히트맵</button>
+                <button type="button" class="up-tab" data-tab="telemetry" role="tab" aria-selected="false">텔레메트리</button>
+              </div>
+            </nav>
+
+            <span class="up-rsp"></span>
+
+            <button type="button" class="up-ibtn" id="refreshBtn" title="새로고침" aria-label="새로고침">
+              <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                <path d="M21 3v6h-6"></path>
+              </svg>
+            </button>
+            <button type="button" class="up-ibtn" id="legendBtn" title="사용량 차트 범례" aria-label="사용량 차트 범례" aria-expanded="false" aria-controls="upLegend">
+              <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"></path>
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                <path d="M12 17h.01"></path>
+              </svg>
+            </button>
+            <button type="button" class="usage-manage-link" id="manageBtn" title="계정 관리">계정 관리</button>
+            <button type="button" class="usage-close" id="closeBtn" title="플랜 사용량 닫기" aria-label="플랜 사용량 닫기">✕</button>
+          </header>
+
+          <!-- Collapsible Chart Legend (Tabs 1 & 2) -->
+          <div class="up-legend" id="upLegend" hidden></div>
+
+          <!-- Toast / Action Status Banner -->
+          <div class="up-banner" id="upBanner" role="status" hidden></div>
+
+          <!-- Pinned Per-Tab KPI / Filter / Toolbar Region (never scrolls) -->
+          <div class="up-pinned" id="upPinned" hidden></div>
+
+          <!-- Internally Scrollable Tab Body -->
+          <div class="up-scroll" id="upScroll"></div>
+        </section>
+
+        <!-- Simulated Bottom Bar Anchor Hint -->
+        <div class="mk-bot-bar" aria-hidden="true">
+          <span class="mk-bot-l">Werkschaft · main · develop</span>
+          <span class="mk-bot-pill">
+            <span class="up-hb sm" data-k="claude">Cl</span> 42%
+            <span class="mk-bot-sep"></span>
+            <span class="up-hb sm" data-k="codex">Cx</span> 78%
+            <span class="mk-bot-sep"></span>
+            <span class="up-hb sm" data-k="agyg">Ag</span> 31%
+          </span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
