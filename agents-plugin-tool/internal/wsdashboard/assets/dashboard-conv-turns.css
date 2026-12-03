@@ -19,7 +19,7 @@
   color: var(--wb-fg);
 }
 .d-turn > summary.d-turn-sum:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
-.d-turn > summary.d-turn-sum > .row-icon.d-turn-ico { grid-column: 1; grid-row: 1; justify-self: center; align-self: center; color: var(--wb-muted-fg); }
+.d-turn > summary.d-turn-sum > .row-icon.d-turn-ico { width: 18px; height: 18px; align-items: center; contain: layout paint; grid-column: 1; grid-row: 1; justify-self: center; align-self: center; color: var(--wb-muted-fg); }
 .d-turn > summary.d-turn-sum > .row-icon.d-turn-ico .i { width: 14px; height: 14px; }
 .d-turn:not(.d-turn-has-fail):not(.live) > summary.d-turn-sum > .row-icon.d-turn-ico { color: var(--wb-ck-ok, #6cc39a); }
 .d-turn.d-turn-has-fail > summary.d-turn-sum > .row-icon.d-turn-ico { color: var(--wb-fail); }
