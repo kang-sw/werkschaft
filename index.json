@@ -562,17 +562,7 @@
       "registered_at": "2026-12-03T06:46:07Z"
     },
     "261203-feat-ws-chat-wb-receipt-view-preview": {
-      "registered_at": "2026-12-02T22:53:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T13:18:58Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/filth-ooze-yeast"
-        }
-      }
+      "registered_at": "2026-12-02T22:53:18Z"
     },
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
       "registered_at": "2026-12-02T22:52:12Z"
