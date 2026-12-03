@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscron"
@@ -51,6 +52,8 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
+	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
+	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
 	// Only the daemon and its internal servers admit board tools.
 	BoardOwner bool
@@ -255,6 +258,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		diag = os.Stderr
 	}
 	s := &Server{root: filepath.Clean(opts.Root), version: opts.Version, sourceCommit: commit, ownerPID: opts.OwnerPID, diag: diag, dispatchBlock: wsdoc.DispatchBlockForEnv}
+	s.auditSink = opts.AuditSink
 	s.live.host = opts.Live
 	s.notes = opts.Notes
 	s.mailGroups = opts.MailGroups

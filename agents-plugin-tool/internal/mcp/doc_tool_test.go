@@ -571,7 +571,7 @@ func TestCompanionAllowlistCanonicalNames(t *testing.T) {
 	if found != len(targets) {
 		t.Fatalf("found %d allowlists", found)
 	}
-	for _, name := range []string{"doc", "project_tree"} {
+	for _, name := range []string{"doc", "do", "project_tree"} {
 		if !registered[name] || !companionBodyBaseAllows(name) || !companionWorkAllowsWithoutApproval(name, nil) {
 			t.Fatal(name)
 		}

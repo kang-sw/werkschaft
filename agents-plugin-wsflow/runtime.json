@@ -10,6 +10,7 @@
   },
   "tools": {
     "doc": ">=0.54.1-dev <0.55.0",
+    "do": ">=0.54.1-dev <0.55.0",
     "compact": ">=0.54.1-dev <0.55.0",
     "runtime.read": ">=0.54.1-dev <0.55.0",
     "runtime.debug_events": ">=0.54.1-dev <0.55.0",

@@ -4,14 +4,39 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
 // Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
-func (s *Server) callTool(ctx context.Context, req request) (resp response) {
+func (s *Server) callTool(ctx context.Context, req request) response {
+	return s.callToolInternal(ctx, req, dispatchOptions{})
+}
+
+type dispatchOptions struct {
+	// preflight traverses the authoritative gates without execution hooks.
+	preflight         bool
+	doInner           bool
+	suppressPiggyback bool
+	inner             *wsdo.CallRequest
+}
+
+// preDispatchCheck never observes/registers a harness, asks for approval,
+// consumes burst budget, nudges a dashboard, or invokes a handler. The caller
+// supplies a cloned argument map because hosted key resolution may fill it.
+func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
+	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true})
+}
+
+// callToolInternal is the single gate sequence for direct calls and ws/do's
+// static and dynamic checks. Execution hooks are explicitly excluded in
+// preflight mode; do not add policy gates in a second script-only dispatcher.
+func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatchOptions) (resp response) {
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -31,6 +56,14 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return toolTextResponse(req.ID, "", err)
 	}
 	params.Name = descriptor.aliases.canonical(params.Name)
+	if opts.doInner {
+		if toolInputSchema(params.Name) == nil {
+			return errorResponse(req.ID, -32602, "unknown tool: "+params.Name)
+		}
+		if params.Name == "do" || params.Name == "call" {
+			return toolErrorTextResponse(req.ID, "recursive ws.do/ws.call is forbidden")
+		}
+	}
 	// call is only an envelope. Dispatch re-enters here with the inner name,
 	// arguments and metadata; an omitted, null, or blank inner session_key
 	// forwards a non-blank outer session_key when the target tool declares one,
@@ -109,7 +142,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	// regardless of which case below built it. See mailbox_tools.go.
 	// The adapter-only intake and inbox drain are no model-facing replies, so
 	// they carry no badge and cost no mailbox read on their call rate.
-	if params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
+	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
 		jsonFormat := schemaOnly || params.Name == "call" || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
@@ -120,12 +153,17 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 			resp = s.applyCompanionPhonePiggyback(resp, params.Name, caller, callerFound, jsonFormat)
 		}()
 	}
-	s.observeHarness("tools.call.meta", detectHarnessFromMeta(params.Meta))
+	if !opts.preflight {
+		s.observeHarness("tools.call.meta", detectHarnessFromMeta(params.Meta))
+	}
 	if s.noAgentMode() && noAgentHiddenTool(params.Name) {
 		return errorResponse(req.ID, -32601, fmt.Sprintf("%s agentless mode disables agent-backed tool: %s", s.runtimeNamespace(), params.Name))
 	}
 	if !s.toolAllowed(params.Name) {
 		return errorResponse(req.ID, -32601, fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), params.Name))
+	}
+	if opts.doInner && s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, params.Name) {
+		return toolErrorTextResponse(req.ID, params.Name+": permission denied: read-only ws/do calls require ChildSafeWSTools")
 	}
 	if refusal := s.permissionRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
@@ -187,7 +225,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 				onBoard["session_key"] = sublead.boardKey
 				params.Arguments = onBoard
 			}
-			if entry.isTopLevelLead() && entry.companionRole == "" {
+			if !opts.preflight && entry.isTopLevelLead() && entry.companionRole == "" {
 				// Registers the session on the dashboard, or keeps it off.
 				s.dashboardTouch(keyStr, entry.root, false)
 				// A worktree/clone mailbox identity registers at the first
@@ -210,7 +248,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		}
 	}
 
-	if testPanicHook != nil {
+	if !opts.preflight && testPanicHook != nil {
 		testPanicHook(params.Name)
 	}
 
@@ -238,25 +276,40 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.convAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
-	// Central argument precheck: refuse a call that misses a required
-	// property or carries an undeclared top-level argument before any handler
-	// or interactive confirmation banner runs, naming every problem and the
-	// tool's own schema at once.
-	if refusal, ok := s.precheckToolArguments(params.Name, params.Arguments); !ok {
-		return toolErrorTextResponse(req.ID, refusal)
-	}
-	// High-impact 1-click confirmation gate for companion-work ((1728)=a, (1750)).
-	if refusal := s.companionWorkApprovalGate(ctx, caller, callerFound, params.Name, params.Arguments); refusal != "" {
-		return toolErrorTextResponse(req.ID, refusal)
-	}
-	// Tier-1 burst limit (D11): checked only for real companion-body tool
-	// execution after posture and argument validation so refused/discovery
-	// calls never consume burst budget.
-	if refusal := s.companionBurstRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
-		return toolErrorTextResponse(req.ID, refusal)
+	if !opts.preflight {
+		// Scripts enforce the complete schema; direct calls retain handler-guided
+		// validation and metadata harvesting for backward compatibility.
+		if opts.doInner {
+			schema := toolInputSchema(params.Name)
+			harvestToolSummary(params.Arguments, catalogSchemaMap(schema["properties"]))
+			if refusal := strictDoArguments(params.Name, params.Arguments, true); refusal != "" {
+				return toolErrorTextResponse(req.ID, refusal)
+			}
+		} else if refusal, ok := s.precheckToolArguments(params.Name, params.Arguments); !ok {
+			return toolErrorTextResponse(req.ID, refusal)
+		}
+		// Only the interactive companion approval wait is excluded from script
+		// wall budgets. CPU and host-call deadlines otherwise retain their bounds.
+		approval := func() string {
+			if opts.inner != nil {
+				opts.inner.PauseTimer()
+				defer opts.inner.ResumeTimer()
+			}
+			return s.companionWorkApprovalGate(ctx, caller, callerFound, params.Name, params.Arguments)
+		}
+		if refusal := approval(); refusal != "" {
+			return toolErrorTextResponse(req.ID, refusal)
+		}
+		if refusal := s.companionBurstRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
+			return toolErrorTextResponse(req.ID, refusal)
+		}
 	}
 	if refusal := s.plainGitOnlyRefusal(params.Name, params.Arguments, params.Meta); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
+	}
+
+	if opts.preflight {
+		return toolTextResponse(req.ID, "", nil)
 	}
 
 	// Successful board and panel writes wake the served page.
@@ -272,6 +325,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case "do":
+		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "doc":
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":

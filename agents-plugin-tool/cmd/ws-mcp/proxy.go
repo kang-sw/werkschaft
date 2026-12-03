@@ -249,6 +249,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
 		}
 		if d := h.live.Load(); d != nil {
+			opts.AuditSink = d.AuditSink()
 			opts.Live = d
 			opts.Companion = d
 			opts.DaemonControl = d

@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -28,6 +29,7 @@ import (
 )
 
 type Server struct {
+	auditSink  wsaudit.Sink
 	boardOwner bool
 
 	root           string

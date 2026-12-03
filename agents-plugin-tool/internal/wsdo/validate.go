@@ -601,6 +601,7 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 	for _, prop := range o.Value {
 		switch p := prop.(type) {
 		case *ast.SpreadElement:
+			clear(s.LiteralProps)
 			s.HasSpread = true
 			s.ArgShape = ArgDynamic
 		case *ast.PropertyShort:
@@ -612,6 +613,7 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 			delete(s.LiteralProps, key)
 		case *ast.PropertyKeyed:
 			if p.Computed {
+				clear(s.LiteralProps)
 				s.HasComputed = true
 				s.ArgShape = ArgDynamic
 				continue
@@ -621,6 +623,7 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 			}
 			key, ok := staticKey(p.Key)
 			if !ok {
+				clear(s.LiteralProps)
 				s.ArgShape = ArgDynamic
 				continue
 			}
@@ -636,9 +639,9 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 			}
 		}
 	}
-	// Spreads/computed keys can overwrite earlier properties. Dynamic key shapes
-	// defer literal validation as a whole, including non-string literal keys.
-	if s.ArgShape == ArgDynamic {
+	// Keep only final known literals: a spread or computed key invalidates
+	// earlier values, while later literal properties remain statically final.
+	if len(s.LiteralProps) == 0 {
 		s.LiteralProps = nil
 	}
 	return s
