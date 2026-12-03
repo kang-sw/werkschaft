@@ -157,8 +157,8 @@ function checkStrip(label, g) {
         const drag = await page.evaluate(() => {
           const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
           const top = document.querySelector('.dwrap > .top');
-          return {top: css(top), menu: css(document.getElementById('desktop-menu')),
-            reserved: getComputedStyle(document.getElementById('slot-top-right'), '::after').getPropertyValue('-webkit-app-region')};
+          return {top: css(top.querySelector('.desktop-drag-strip')), menu: css(document.getElementById('desktop-menu')),
+            reserved: getComputedStyle(document.getElementById('rc-trigger-btn')).getPropertyValue('-webkit-app-region')};
         });
         assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
         for (const attr of ['data-fpopover', 'data-fdim']) {
@@ -168,6 +168,27 @@ function checkStrip(label, g) {
             document.documentElement.removeAttribute(attr); return result;
           }, attr), 'no-drag');
         }
+        await page.waitForFunction(() => {
+          const f = document.querySelector('.sframe.on');
+          return f?.contentDocument.querySelector('#tkadd') && parseFloat(document.querySelector('.top').style.getPropertyValue('--sh-right-w')) > 0;
+        });
+        const hits = await page.evaluate(() => {
+          const frame = document.querySelector('.sframe.on'), doc = frame.contentDocument;
+          const hit = el => {
+            const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+            return document.elementFromPoint(x, y) === frame && !!doc.elementFromPoint(x, y)?.closest('#' + el.id);
+          };
+          const handles = [doc.querySelector('#tkadd'), doc.querySelector('[id^="tkh-"]')];
+          const btn = document.getElementById('rc-trigger-btn'), r = btn.getBoundingClientRect();
+          const strip = document.querySelector('.desktop-drag-strip'), b = strip.getBoundingClientRect();
+          let empty = false;
+          for (let x = b.left; x < b.right; x += 4) {
+            if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
+          }
+          return {handles: handles.map(el => !!el && hit(el)), bubble: !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#rc-trigger-btn'),
+            empty, pointer: getComputedStyle(strip).pointerEvents, drag: getComputedStyle(strip).getPropertyValue('-webkit-app-region')};
+        });
+        assert.deepEqual(hits, {handles: [true, true], bubble: true, empty: true, pointer: 'auto', drag: 'drag'});
         assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
         await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '138px');
@@ -176,16 +197,38 @@ function checkStrip(label, g) {
           await shot(page, 'titlebar-unified-' + theme + '-' + width);
         }
         const headerlessControls = await page.evaluate(() => {
-          const top = document.querySelector('.dwrap > .top'), own = top.classList.contains('sh-own');
+          const root = document.documentElement;
+          const top = document.querySelector('.dwrap > .top'), strip = top.querySelector(':scope > .desktop-drag-strip');
+          const own = top.classList.contains('sh-own'), titlebar = root.getAttribute('data-desktop-titlebar');
+          const stripState = () => {
+            const style = getComputedStyle(strip), rect = strip.getBoundingClientRect();
+            let empty = false;
+            for (let x = rect.left; x < rect.right; x += 4) {
+              if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
+            }
+            return {display: style.display, width: rect.width, height: rect.height, empty,
+              pointer: style.pointerEvents, appRegion: style.getPropertyValue('-webkit-app-region')};
+          };
           top.classList.add('sh-own');
+          root.removeAttribute('data-desktop-titlebar');
+          const outside = stripState();
+          root.setAttribute('data-desktop-titlebar', titlebar);
+          const inside = stripState();
           const shown = ['desktop-home', 'desktop-menu'].map(id => {
             const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
             return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
           });
           top.classList.toggle('sh-own', own);
-          return shown;
+          if (titlebar === null) root.removeAttribute('data-desktop-titlebar');
+          return {shown, outside, inside};
         });
-        assert.deepEqual(headerlessControls, [true, true], 'headerless Home keeps unified app controls visible');
+        assert.deepEqual(headerlessControls.shown, [true, true], 'headerless Home keeps unified app controls visible');
+        assert.equal(headerlessControls.outside.display, 'none', 'headerless strip stays hidden outside desktop titlebar');
+        assert.notEqual(headerlessControls.inside.display, 'none', 'headerless strip is visible inside desktop titlebar');
+        assert.ok(headerlessControls.inside.width > 0 && headerlessControls.inside.height > 0, 'headerless strip has non-zero geometry');
+        assert.equal(headerlessControls.inside.empty, true, 'headerless strip receives empty titlebar hit-testing');
+        assert.equal(headerlessControls.inside.appRegion, 'drag', 'headerless strip carries native drag region');
+        assert.equal(headerlessControls.inside.pointer, 'auto', 'headerless strip accepts pointer hit-testing');
 
         // Phase 2: Linux frameless custom 46px caption controls geometry, commands, maximized toggle, and stacking.
         await page.setViewportSize({ width: 1280, height: 900 });
