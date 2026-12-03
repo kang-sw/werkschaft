@@ -81,6 +81,8 @@
   line-height: 1.45;
   background: var(--ext-surface-2);
   color: var(--wb-fg);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ext-banner.warn {
@@ -223,6 +225,39 @@
 .ext-badge.error {
   background: color-mix(in srgb, var(--wb-danger) 20%, transparent);
   color: var(--wb-danger-ink, #f87171);
+}
+
+.ext-badge.local-dev {
+  background: color-mix(in srgb, var(--wb-primary) 15%, transparent);
+  color: var(--wb-primary);
+}
+
+.ext-reconsent-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+}
+
+.ext-reconsent-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ext-local-dir-row {
+  min-width: 0;
+}
+
+.ext-local-dir-row .ext-mono-val {
+  word-break: break-all;
+}
+
+.ext-unregister-hint {
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  overflow-wrap: anywhere;
 }
 
 .ext-list {

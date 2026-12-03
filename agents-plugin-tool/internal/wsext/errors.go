@@ -42,6 +42,7 @@ var (
 	ErrTransportClosed       = errors.New("ws-ext/v1 transport closed")
 	ErrPluginNotFound        = errors.New("extension plugin is not registered")
 	ErrPluginDisabled        = errors.New("extension plugin is disabled")
+	ErrPluginSpecInvalid     = errors.New("plugin manifest or source directory is invalid")
 	ErrTrustConsentRequired  = errors.New("extension plugin lacks valid trust consent")
 	ErrReservedMethod        = errors.New("ws-ext/v1 method is reserved for protocol stage 2")
 	ErrManualRestartRequired = errors.New("extension plugin stopped after repeated crashes; manual restart required")

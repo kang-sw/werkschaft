@@ -62,6 +62,13 @@ type ExtNotificationHandler func(pluginID, method string, params json.RawMessage
 
 // SupervisorOptions configures a per-plugin ws-ext/v1 Supervisor.
 type SupervisorOptions struct {
+	// BeforeStart optionally refreshes and re-validates a plugin's PluginSpec
+	// immediately before process launch (used by local-dev extensions to detect
+	// on-disk ws-extension.json changes and enforce ErrTrustConsentRequired).
+	// Invoked outside r.mu; write-back to r.spec holds r.mu and checks
+	// !r.uninstalled && r.stopEpoch == startEpoch.
+	// Nil or non-local plugins perform zero extra disk I/O.
+	BeforeStart    func(spec PluginSpec) (PluginSpec, error)
 	StateStore     *StateStore
 	CredStore      *wscred.Store
 	Cache          *CacheStore
@@ -311,6 +318,9 @@ func (s *Supervisor) Restart(ctx context.Context, pluginID string) (PluginSnapsh
 
 	if enabled {
 		if err := runner.ensureRunning(ctx); err != nil {
+			if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+				runner.recordStartFailure(err)
+			}
 			return runner.snapshot(), err
 		}
 	}
@@ -340,6 +350,9 @@ func (s *Supervisor) OnUpgrade(ctx context.Context, spec PluginSpec) (PluginSnap
 
 	if enabled && effective == RunModeBackground {
 		if err := runner.ensureRunning(ctx); err != nil {
+			if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+				runner.recordStartFailure(err)
+			}
 			return runner.snapshot(), err
 		}
 	}
@@ -907,6 +920,9 @@ func (r *pluginRunner) waitRunning(ctx context.Context) error {
 
 func (r *pluginRunner) call(ctx context.Context, method string, params any, out any) error {
 	if err := r.ensureRunning(ctx); err != nil {
+		if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+			r.recordStartFailure(err)
+		}
 		return err
 	}
 	r.mu.Lock()
@@ -993,6 +1009,25 @@ func (r *pluginRunner) ensureRunning(ctx context.Context) error {
 }
 
 func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spec PluginSpec, state PluginState) error {
+	if r.sup.opts.BeforeStart != nil {
+		refreshed, err := r.sup.opts.BeforeStart(spec)
+		r.mu.Lock()
+		if r.stopEpoch != epoch || r.uninstalled || !r.state.Enabled || r.sup.isClosed() {
+			uninstalled := r.uninstalled
+			r.mu.Unlock()
+			if uninstalled {
+				return ErrPluginNotFound
+			}
+			return ErrPluginDisabled
+		}
+		if err != nil {
+			r.mu.Unlock()
+			return err
+		}
+		r.spec = refreshed
+		r.mu.Unlock()
+		spec = refreshed
+	}
 	cmd, err := buildAdapterCommand(spec, r.sup.netCfg, r.sup.launchOpts())
 	if err != nil {
 		return err
@@ -1653,9 +1688,9 @@ func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, std
 }
 
 func (r *pluginRunner) recordStartFailure(err error) {
-	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrPluginNotFound) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrManualRestartRequired) {
+	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrPluginNotFound) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) || errors.Is(err, ErrManualRestartRequired) {
 		r.mu.Lock()
-		if errors.Is(err, ErrTrustConsentRequired) {
+		if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
 			r.status = StateError
 			r.message = err.Error()
 		}

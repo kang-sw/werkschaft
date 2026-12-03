@@ -173,6 +173,9 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 		Cache:      d.extCache,
 		Blobs:      d.extBlobs,
 		Ephemeral:  d.extEphemeral,
+		BeforeStart: func(spec wsext.PluginSpec) (wsext.PluginSpec, error) {
+			return d.extensions.RefreshLocalSpecForStart(d.companionOptions(), spec)
+		},
 		OnStatus: func(snap wsext.PluginSnapshot) {
 			d.extChatEvents.publish(snap.PluginID, []wsext.ProjectionEvent{{Kind: "plugin.status", Payload: snap}})
 		},

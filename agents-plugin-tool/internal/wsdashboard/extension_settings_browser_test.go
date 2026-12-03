@@ -1,13 +1,16 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -363,5 +366,107 @@ func TestExtensionSandboxedPanelBrowser(t *testing.T) {
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium sandboxed panel test: %v", err)
+	}
+}
+
+// TestExtensionLocalDevSettingsBrowser exercises live consent drift and safe
+// unregister against an in-place developer directory.
+func TestExtensionLocalDevSettingsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
+	}
+	requirePython3InDashboardTest(t)
+	ensurePlaywrightBrowsersPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	SetDevAssets(nil)
+
+	backend := extensionSettingsBackend(t)
+	credStore := wscred.NewStore(filepath.Join(t.TempDir(), "credentials.json"))
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Port = 0
+		o.LAN = false
+		o.bindHost = "127.0.0.1"
+		o.Config = backend
+		o.Credentials = credStore
+	})
+	localDir := filepath.Join(t.TempDir(), "local-dev-ext")
+	manifest := `{"id":"local-dev-ext","name":"Local Dev Extension","version":"1.0.0","protocol":"ws-ext/v1","runtime":"python","entrypoint":"adapter_v1.py","run_mode":"background","config_schema":{"fields":[{"key":"workspace","type":"string","label":"Workspace"},{"key":"api_key","type":"secret","label":"API Key"}]}}`
+	adapter := `import json
+import sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if "id" not in msg:
+        continue
+    result = {"ok": True}
+    if method == "ext/initialize":
+        result = {"protocol": "ws-ext/v1", "name": "Local Dev Adapter", "version": "1.0.0", "capabilities": []}
+    elif method == "ext/test_connection":
+        result = {"status": "connected"}
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)
+    if method == "ext/shutdown":
+        break
+`
+	files := map[string][]byte{
+		"ws-extension.json": []byte(manifest),
+		"adapter_v1.py":     []byte(adapter),
+		"adapter_v2.py":     []byte("# second entrypoint\n" + adapter),
+		"README.md":         []byte("Developer working tree; preserve these bytes.\n"),
+		".git/HEAD":         []byte("ref: refs/heads/local-development\n"),
+	}
+	for name, content := range files {
+		path := filepath.Join(localDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The browser replaces only the entrypoint token, preserving all other bytes.
+	files["ws-extension.json"] = []byte(strings.Replace(manifest, "adapter_v1.py", "adapter_v2.py", 1))
+	cookieVal, err := f.d.localhostCookieValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/extension-local-dev.browser.cjs", f.base, cookieVal, localDir).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium local development settings test: %v", err)
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(localDir, name))
+		if err != nil {
+			t.Fatalf("developer file %s: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("developer file %s changed during unregister", name)
+		}
+	}
+	if snapshot, found := f.d.extSupervisor.Snapshot("local-dev-ext"); found {
+		t.Errorf("unregistered extension remains in supervisor: %+v", snapshot)
+	}
+	raw, err := os.ReadFile(filepath.Join(backend.Options.ConfigHome, "extensions-local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry struct {
+		Extensions map[string]json.RawMessage `json:"extensions"`
+	}
+	if err := json.Unmarshal(raw, &registry); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := registry.Extensions["local-dev-ext"]; found {
+		t.Error("unregistered extension remains in registry")
 	}
 }

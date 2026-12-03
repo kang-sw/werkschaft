@@ -35,8 +35,11 @@
       listings: new Map(), // sourceURL -> ExtensionInstallResult.listing
       tokenEditors: new Set(), // sourceURL with open PAT editor
       pendingConsent: null, // {source, item}
+      localPath: "",
+      pendingLocalConsent: null, // {target: "new" | pluginID, inspect}
       revealedWebhooks: new Map(), // pluginID -> {secret, webhook_url}
       confirmUninstall: new Set(), // pluginID -> 2-step confirm arm
+      confirmUnregister: new Set(), // pluginID -> 2-step local unregister confirm arm (separate from confirmUninstall)
       activePanels: new Map(), // "pluginID:panelID" -> {pluginID, panelID, cap, channel, iframe, wrap, toggleBtn, readyTimer, height}
       panelEpoch: 0,
       messageBound: false,
@@ -92,7 +95,7 @@
     function findOverviewItem(pluginID) {
       var list = (state.overview && state.overview.extensions) || [];
       for (var i = 0; i < list.length; i++) {
-        if (list[i].id === pluginID) return list[i];
+        if (list[i].id === pluginID && !(list[i].local_dev && list[i].local_error)) return list[i];
       }
       return null;
     }
@@ -219,8 +222,11 @@
       state.revealedWebhooks.clear();
       state.busy.clear();
       state.confirmUninstall.clear();
+      state.confirmUnregister.clear();
       state.tokenEditors.clear();
       state.pendingConsent = null;
+      state.pendingLocalConsent = null;
+      state.localPath = "";
     }
 
     function postToPanel(entry, payload) {
@@ -818,6 +824,127 @@
       );
     }
 
+    function renderLocalTrustConsentDialog(pending) {
+      var inspect = (pending && pending.inspect) || {};
+      var manifest = inspect.manifest || {};
+      var id = manifest.id || "";
+
+      var dlg = el("div", "ext-consent");
+      dlg.setAttribute("role", "dialog");
+      dlg.setAttribute("data-ext-local-consent-dialog", id);
+
+      var entryDesc = manifest.entrypoint ||
+        (Array.isArray(manifest.command) && manifest.command.length ? manifest.command.join(" ") : "—");
+
+      var dl = el("dl", "ext-consent-grid");
+      append(dl,
+        el("dt", "", tr("js.settings.extensions.consent.id")), el("dd", "", id || "—"),
+        el("dt", "", tr("js.settings.extensions.local.dir_label")), el("dd", "", inspect.path || "—"),
+        el("dt", "", tr("js.settings.extensions.consent.runtime")), el("dd", "", manifest.runtime || "—"),
+        el("dt", "", tr("js.settings.extensions.consent.entry")), el("dd", "", entryDesc)
+      );
+
+      var regKey = "local-register:" + id;
+      var confirmBtn = button("ext-btn primary",
+        state.busy.has(regKey) ? tr("js.settings.extensions.local.registering") : tr("js.settings.extensions.local.consent_confirm"),
+        async function () {
+          state.busy.add(regKey);
+          render();
+          try {
+            await api("/api/extensions/local/register", {
+              path: inspect.path,
+              trust_consent: true,
+              expected_manifest_sha256: inspect.manifest_sha256
+            });
+            state.pendingLocalConsent = null;
+            if (pending.target === "new") state.localPath = "";
+            setNotice("ok", tr("js.settings.extensions.local.registered", id));
+            await refresh();
+          } catch (err) {
+            setNotice("err", (err && err.message) || tr("js.settings.extensions.local.register_failed"));
+          } finally {
+            state.busy.delete(regKey);
+            render();
+          }
+        }
+      );
+      confirmBtn.disabled = state.busy.has(regKey);
+      confirmBtn.setAttribute("data-ext-local-consent-confirm", id);
+
+      var cancelBtn = button("ext-btn", tr("js.settings.extensions.cancel"), function () {
+        state.pendingLocalConsent = null;
+        render();
+      });
+      cancelBtn.setAttribute("data-ext-local-consent-cancel", id);
+
+      return append(
+        dlg,
+        el("h4", "ext-consent-title", tr("js.settings.extensions.consent.title")),
+        el("div", "ext-field-desc", tr("js.settings.extensions.consent.warning")),
+        dl,
+        el("div", "ext-field-desc", tr("js.settings.extensions.local.unregister_safe_note")),
+        append(el("div", "ext-row-actions"), confirmBtn, cancelBtn)
+      );
+    }
+
+    function renderLocalDevCard() {
+      var card = el("section", "ext-card");
+      card.setAttribute("data-ext-local-card", "");
+      var head = append(
+        el("div", "ext-card-head"),
+        append(
+          el("div", "ext-card-head-left"),
+          el("h3", "ext-card-title", tr("js.settings.extensions.local.title"))
+        )
+      );
+
+      var body = el("div", "ext-card-body");
+      body.append(el("div", "ext-field-desc", tr("js.settings.extensions.local.desc")));
+
+      var pathInput = el("input", "ext-input");
+      pathInput.type = "text";
+      pathInput.value = state.localPath || "";
+      pathInput.placeholder = tr("js.settings.extensions.local.placeholder");
+      pathInput.setAttribute("data-ext-local-path-input", "");
+      pathInput.setAttribute("aria-label", tr("js.settings.extensions.local.placeholder"));
+      pathInput.addEventListener("input", function () {
+        state.localPath = pathInput.value;
+      });
+
+      var inspectKey = "local-inspect:new";
+      var inspectBtn = button("ext-btn primary",
+        state.busy.has(inspectKey) ? tr("js.settings.extensions.local.inspecting") : tr("js.settings.extensions.local.inspect"),
+        async function () {
+          var nextPath = (pathInput.value || "").trim();
+          state.localPath = pathInput.value || "";
+          if (!nextPath) return;
+          state.busy.add(inspectKey);
+          render();
+          try {
+            var res = await api("/api/extensions/local/inspect", {path: nextPath});
+            state.pendingLocalConsent = {target: "new", inspect: res};
+            setNotice("", "");
+          } catch (err) {
+            state.pendingLocalConsent = null;
+            setNotice("err", (err && err.message) || tr("js.settings.extensions.local.inspect_failed"));
+          } finally {
+            state.busy.delete(inspectKey);
+            render();
+          }
+        }
+      );
+      inspectBtn.disabled = state.busy.has(inspectKey);
+      inspectBtn.setAttribute("data-ext-local-inspect", "");
+
+      body.append(append(el("div", "ext-form-row"), pathInput, inspectBtn));
+
+      if (state.pendingLocalConsent && state.pendingLocalConsent.target === "new") {
+        body.append(renderLocalTrustConsentDialog(state.pendingLocalConsent));
+      }
+
+      return append(card, head, body);
+    }
+
     function renderExtensionCard(item) {
       var id = item.id;
       var manifest = item.manifest || {};
@@ -827,6 +954,9 @@
 
       var card = el("section", "ext-card");
       card.setAttribute("data-ext-card", id);
+      if (item.local_dev) {
+        card.setAttribute("data-ext-local-dev", "true");
+      }
 
       var sm = statusMeta(item);
       var statusBadge = el("span", "ext-badge " + sm.cls, sm.text);
@@ -837,14 +967,21 @@
         : tr("js.settings.extensions.process.stopped"));
       procBadge.setAttribute("data-ext-running", rt.running ? "true" : "false");
 
+      var headLeft = append(
+        el("div", "ext-card-head-left"),
+        el("h3", "ext-card-title", manifest.name || id),
+        el("span", "ext-card-meta", id + " · v" + (manifest.version || "?")),
+        el("span", "ext-badge", manifest.runtime || "python")
+      );
+      if (item.local_dev) {
+        var localBadge = el("span", "ext-badge local-dev", tr("js.settings.extensions.local.badge"));
+        localBadge.setAttribute("data-ext-local-badge", "");
+        headLeft.append(localBadge);
+      }
+
       var head = append(
         el("div", "ext-card-head"),
-        append(
-          el("div", "ext-card-head-left"),
-          el("h3", "ext-card-title", manifest.name || id),
-          el("span", "ext-card-meta", id + " · v" + (manifest.version || "?")),
-          el("span", "ext-badge", manifest.runtime || "python")
-        ),
+        headLeft,
         append(el("div", "ext-card-head-right"), statusBadge, procBadge)
       );
 
@@ -853,11 +990,62 @@
       if (manifest.description) {
         body.append(el("div", "ext-field-desc", manifest.description));
       }
+      if (item.local_dev) {
+        var dirVal = el("span", "ext-mono-val", item.local_dir || "");
+        dirVal.setAttribute("data-ext-local-dir", id);
+        body.append(append(
+          el("div", "ext-mono-row ext-local-dir-row"),
+          el("span", "ext-field-label", tr("js.settings.extensions.local.dir_label")),
+          dirVal
+        ));
+      }
+      var hasLocalError = !!(item.local_dev && item.local_error);
+      if (hasLocalError) {
+        var localErrBanner = el("div", "ext-banner err", item.local_error);
+        localErrBanner.setAttribute("data-ext-local-error", "");
+        localErrBanner.setAttribute("role", "alert");
+        body.append(localErrBanner);
+      }
       if (rt.message) {
         body.append(el("div", "ext-banner " + (rt.status === "error" ? "err" : rt.status === "reauth_required" || rt.status === "rate_limited" ? "warn" : ""), rt.message));
       }
       if (rt.manual_restart_required) {
         body.append(el("div", "ext-banner err", tr("js.settings.extensions.manual_restart_notice")));
+      }
+      if (item.local_dev && !item.trust_valid && !item.local_error) {
+        var reconsentKey = "local-reconsent:" + id;
+        var reconsentBtn = button("ext-btn primary",
+          state.busy.has(reconsentKey) ? tr("js.settings.extensions.local.inspecting") : tr("js.settings.extensions.local.reconsent_btn"),
+          async function () {
+            state.busy.add(reconsentKey);
+            render();
+            try {
+              var res = await api("/api/extensions/local/inspect", {path: item.local_dir});
+              state.pendingLocalConsent = {target: id, inspect: res};
+              setNotice("", "");
+            } catch (err) {
+              state.pendingLocalConsent = null;
+              setNotice("err", (err && err.message) || tr("js.settings.extensions.local.inspect_failed"));
+            } finally {
+              state.busy.delete(reconsentKey);
+              render();
+            }
+          }
+        );
+        reconsentBtn.disabled = state.busy.has(reconsentKey) || !item.local_dir;
+        reconsentBtn.setAttribute("data-ext-reconsent-btn", id);
+
+        var reconsentBanner = append(
+          el("div", "ext-banner warn ext-reconsent-banner"),
+          el("span", "ext-reconsent-text", tr("js.settings.extensions.local.reconsent_notice")),
+          reconsentBtn
+        );
+        reconsentBanner.setAttribute("data-ext-reconsent-banner", "");
+        body.append(reconsentBanner);
+
+        if (state.pendingLocalConsent && state.pendingLocalConsent.target === id) {
+          body.append(renderLocalTrustConsentDialog(state.pendingLocalConsent));
+        }
       }
 
       // Lifecycle controls bar: enable switch, run_mode toggle, test/restart/uninstall
@@ -871,9 +1059,10 @@
           await refresh();
         } catch (err) {
           setNotice("err", err.message || tr("js.settings.extensions.action_failed"));
-          render();
+          await refresh();
         }
       });
+      enableSwitch.disabled = hasLocalError;
       enableSwitch.setAttribute("role", "switch");
       enableSwitch.setAttribute("aria-checked", String(!!st.enabled));
       enableSwitch.setAttribute("aria-label", tr("js.settings.extensions.enable_label"));
@@ -905,6 +1094,7 @@
             render();
           }
         });
+        btn.disabled = hasLocalError;
         btn.setAttribute("aria-pressed", String(effectiveMode === mode));
         btn.setAttribute("data-ext-runmode", mode);
         seg.append(btn);
@@ -924,7 +1114,7 @@
           render();
         }
       });
-      testBtn.disabled = !st.enabled;
+      testBtn.disabled = hasLocalError || !st.enabled;
       testBtn.setAttribute("data-ext-test", id);
 
       var restartBtn = button("ext-btn", tr("js.settings.extensions.restart"), async function () {
@@ -935,14 +1125,54 @@
           await refresh();
         } catch (err) {
           setNotice("err", err.message || tr("js.settings.extensions.action_failed"));
-          render();
+          await refresh();
         }
       });
-      restartBtn.disabled = !st.enabled;
+      restartBtn.disabled = hasLocalError || !st.enabled;
       restartBtn.setAttribute("data-ext-restart", id);
 
       var uninstallActions = el("div", "ext-row-actions");
-      if (state.confirmUninstall.has(id)) {
+      if (item.local_dev) {
+        if (state.confirmUnregister.has(id)) {
+          var confirmUnreg = button("ext-btn danger", tr("js.settings.extensions.local.unregister_confirm"), async function () {
+            confirmUnreg.disabled = true;
+            if (!item.local_error) {
+              teardownExtensionPanels(id, {skipRevoke: false});
+            }
+            try {
+              await api("/api/extensions/local/unregister", {id: id});
+              state.confirmUnregister.delete(id);
+              if (!item.local_error) {
+                state.revealedWebhooks.delete(id);
+              }
+              if (state.pendingLocalConsent && state.pendingLocalConsent.target === id) {
+                state.pendingLocalConsent = null;
+              }
+              setNotice("ok", tr("js.settings.extensions.local.unregistered", id));
+              await refresh();
+            } catch (err) {
+              setNotice("err", err.message || tr("js.settings.extensions.action_failed"));
+              render();
+            }
+          });
+          confirmUnreg.setAttribute("data-ext-unregister-confirm", id);
+          var cancelUnreg = button("ext-btn", tr("js.settings.extensions.cancel"), function () {
+            state.confirmUnregister.delete(id);
+            render();
+          });
+          cancelUnreg.setAttribute("data-ext-unregister-cancel", id);
+          var unregHint = el("span", "ext-unregister-hint", tr("js.settings.extensions.local.unregister_hint"));
+          unregHint.setAttribute("data-ext-unregister-hint", id);
+          append(uninstallActions, confirmUnreg, cancelUnreg, unregHint);
+        } else {
+          var unregBtn = button("ext-btn danger", tr("js.settings.extensions.local.unregister"), function () {
+            state.confirmUnregister.add(id);
+            render();
+          });
+          unregBtn.setAttribute("data-ext-unregister", id);
+          uninstallActions.append(unregBtn);
+        }
+      } else if (state.confirmUninstall.has(id)) {
         var confirmDel = button("ext-btn danger", tr("js.settings.extensions.uninstall_confirm"), async function () {
           confirmDel.disabled = true;
           teardownExtensionPanels(id, {skipRevoke: false});
@@ -995,7 +1225,9 @@
       }
 
       // Ingress endpoints (OAuth callback + optional webhook secret URL)
-      body.append(renderIngressBlock(item));
+      if (!item.local_error) {
+        body.append(renderIngressBlock(item));
+      }
 
       return append(card, head, body);
     }
@@ -1311,6 +1543,7 @@
       }
 
       root.append(renderSourcesCard(ov));
+      root.append(renderLocalDevCard());
 
       var installed = ov.extensions || [];
       if (installed.length === 0) {
