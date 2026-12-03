@@ -12,6 +12,8 @@ import (
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
 
+const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake this session across manual sleep or auto-parking, prefer daemon-persistent `ws/cron` over harness-local in-process timers such as a native `schedule` tool."
+
 // composeInstructions writes the instruction file a process appends to the
 // harness's own system prompt: agent.spawn's system prompt, the profile's
 // instruction file or builtin text, workerNotes (when non-empty, for every
@@ -88,7 +90,7 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
-	text := ""
+	text := hostedLeadCronGuidance + " "
 	if steer != "" {
 		text += steer + " "
 	}
