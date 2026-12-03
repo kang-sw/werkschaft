@@ -113,6 +113,7 @@ const pendingPayload = {
       await page.setContent(`<!doctype html><html data-theme="${theme}" data-mode="index" data-shell><head><style>${css}</style><style>
         body { margin: 0; padding: 12px; background: var(--wb-bg); color: var(--wb-fg); }
         .dwrap { padding: 0; }
+        .dwrap > .top { pointer-events: auto; }
       </style></head><body><div class="dwrap"><div class="top"><span class="tcen"><button class="usage-toggle" type="button" aria-label="Plan usage" aria-expanded="false"></button><span class="talert" id="talert" hidden></span></span></div></div><aside class="rail" id="rail"><div id="r-rail"><div class="rfoot"></div></div></aside></body></html>`);
       await page.evaluate(({ at, payload, enTable }) => {
         Date.now = () => at;
