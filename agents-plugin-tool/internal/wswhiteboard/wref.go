@@ -532,7 +532,7 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
-	anchors := 0
+	anchors, buttons := 0, 0
 	var mathTag string
 	mathDepth := 0
 	for {
@@ -554,6 +554,13 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 					anchors--
 				}
 			}
+			if tag == "button" {
+				if tt == xhtml.StartTagToken {
+					buttons++
+				} else if buttons > 0 {
+					buttons--
+				}
+			}
 			if mathDepth == 0 {
 				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
 					mathTag, mathDepth = tag, 1
@@ -570,7 +577,7 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 			if mathDepth > 0 {
 				raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })
 			} else {
-				raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0) })
+				raw = r.replaceMarkers(raw, func(ref Reference) string { return render(ref, anchors > 0 || buttons > 0) })
 			}
 		} else {
 			raw = r.replaceMarkers(raw, func(ref Reference) string { return html.EscapeString(ref.Label) })

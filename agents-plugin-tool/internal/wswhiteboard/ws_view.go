@@ -83,18 +83,18 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	}
 	v := node.(*wsViewBlock)
 	raw := v.source(src)
-	resolved, mermaid, viewMath := preprocessView(raw, r.page)
+	resolved, mermaid, viewMath, actToken := preprocessViewActions(raw, r.page)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
 	r.page.viewMath = r.page.viewMath || viewMath
 	if r.page.replyViewKey != "" {
 		i := len(r.page.replyViews)
-		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath})
+		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath, actToken: actToken})
 		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
 `)
 		return ast.WalkSkipChildren, err
 	}
-	_, err := w.WriteString(string(viewPayloadWithDiff(resolved, v.diffJSON)) + "\n")
+	_, err := w.WriteString(string(viewActionPayload(resolved, v.diffJSON, actToken)) + "\n")
 	return ast.WalkSkipChildren, err
 }
 
@@ -104,14 +104,21 @@ func viewPayload(resolved string) template.HTML {
 }
 
 func viewPayloadWithDiff(resolved, diffJSON string) template.HTML {
+	return viewActionPayload(resolved, diffJSON, "")
+}
+
+func viewActionPayload(resolved, diffJSON, actToken string) template.HTML {
 	escape := "WSVEND"
 	for strings.Contains(resolved, escape) {
 		escape += "X"
 	}
 	safe := scriptClose.ReplaceAllStringFunc(resolved, func(s string) string { return escape + s[1:] })
 	attrs := ""
+	if actToken != "" {
+		attrs += ` data-wsv-act-token="` + template.HTMLEscapeString(actToken) + `"`
+	}
 	if diffJSON != "" {
-		attrs = ` data-wsv-diff="` + template.HTMLEscapeString(diffJSON) + `"`
+		attrs += ` data-wsv-diff="` + template.HTMLEscapeString(diffJSON) + `"`
 	}
 	return template.HTML(`<script type="text/ws-view" data-wsv-escape="` + escape + `"` + attrs + `>` + safe + `</script>`)
 }
@@ -224,29 +231,88 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 // between block <v:*> boundaries render with viewArticleMarkdown(), keeping
 // <v:mermaid> diagram source and literal HTML elements intact.
 func preprocessView(source string, p *pageData) (string, bool, bool) {
+	resolved, mermaid, math, _ := preprocessViewActions(source, p)
+	return resolved, mermaid, math
+}
+
+func preprocessViewActions(source string, p *pageData) (string, bool, bool, string) {
 	if p == nil {
 		p = &pageData{}
 	}
+	actToken := ""
+	if p.allowActions && strings.Contains(source, "<ws:act") {
+		actToken = "WSVACT"
+		decoded := stdhtml.UnescapeString(source)
+		for strings.Contains(source, actToken) || strings.Contains(decoded, actToken) {
+			actToken += "X"
+		}
+	}
+	usedAction := false
+	mathDepth := 0
+	mathTag := ""
 	lookup := p.References
 	var b strings.Builder
 	var stack []string
 	var articleCtx *viewArticleCtx
 	last, mermaid, math := 0, false, false
 	for i := 0; i < len(source); {
+		if !stackHasLiteral(stack) && !stackDiagramSource(stack) {
+			if i == 0 || source[i-1] == '\n' {
+				if next := scanFencedCode(source, i, len(source)); next > 0 {
+					i = next
+					continue
+				}
+				if next := scanBlockMath(source, i, len(source)); next > 0 {
+					i = next
+					continue
+				}
+			}
+			if source[i] == '`' {
+				i = scanInlineCode(source, i, len(source))
+				continue
+			}
+			if source[i] == '$' {
+				if next := scanInlineMath(source, i, len(source)); next > 0 {
+					i = next
+					continue
+				}
+			}
+		}
 		if source[i] != '<' {
 			i++
 			continue
 		}
 		literal := stackHasLiteral(stack)
 		inDiagramSource := stackDiagramSource(stack)
+		escaped := false
+		for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
+			escaped = !escaped
+		}
+		if escaped && !literal {
+			i++
+			continue
+		}
 		if !literal && !inDiagramSource {
-			if token, n := ParseReference(source[i:]); n > 0 {
+			if token, n := ParseAction(source[i:]); n > 0 {
 				b.WriteString(source[last:i])
-				b.WriteString(string(RenderReference(lookup.Resolve(token))))
+				blocked := !p.allowActions || viewStackBlocksActions(stack) || mathDepth > 0
+				b.WriteString(actionHTML(token, blocked, nil, "", actToken))
+				usedAction = usedAction || !blocked && token.Valid
 				i += n
 				last = i
 				continue
 			}
+			if token, n := ParseReference(source[i:]); n > 0 {
+				b.WriteString(source[last:i])
+				b.WriteString(referenceHTML(lookup.Resolve(token), viewStackBlocksActions(stack) || mathDepth > 0, nil, ""))
+				i += n
+				last = i
+				continue
+			}
+		}
+		if _, n := ParseAction(source[i:]); n > 0 {
+			i += n
+			continue
 		}
 		// Skip complete literal references as a unit so their label cannot alter
 		// the lexical stack (including deliberately tag-shaped custom labels).
@@ -267,6 +333,17 @@ func preprocessView(source string, p *pageData) (string, bool, bool) {
 		if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken || tt == xhtml.EndTagToken {
 			name, hasAttr := z.TagName()
 			tag := string(name)
+			if mathDepth == 0 {
+				if tt == xhtml.StartTagToken && (tag == "span" || tag == "div") && tokenizerHasMathAttr(z, hasAttr) {
+					mathTag, mathDepth = tag, 1
+				}
+			} else if tag == mathTag {
+				if tt == xhtml.StartTagToken {
+					mathDepth++
+				} else if tt == xhtml.EndTagToken {
+					mathDepth--
+				}
+			}
 			if tt == xhtml.EndTagToken {
 				for j := len(stack) - 1; j >= 0; j-- {
 					if stack[j] == tag {
@@ -285,6 +362,8 @@ func preprocessView(source string, p *pageData) (string, bool, bool) {
 					b.WriteString(source[last : i+rawLen])
 					if articleCtx == nil {
 						articleCtx = newViewArticleCtx(p)
+						articleCtx.child.allowActions = p.allowActions
+						articleCtx.child.actionViewToken = actToken
 					}
 					next := articleCtx.processRange(source, i+rawLen, len(source), true, &b)
 					i = next
@@ -306,7 +385,13 @@ func preprocessView(source string, p *pageData) (string, bool, bool) {
 			p.recordImageRelay(relay)
 		}
 	}
-	return b.String(), mermaid, math
+	if articleCtx != nil {
+		usedAction = usedAction || articleCtx.child.actionViewUsed
+	}
+	if !usedAction {
+		actToken = ""
+	}
+	return b.String(), mermaid, math, actToken
 }
 
 type viewArticleCtx struct {
@@ -363,6 +448,10 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		if stackDiagramSource(vstack) {
 			if s[i] != '<' {
 				i++
+				continue
+			}
+			if _, n := ParseAction(s[i:end]); n > 0 {
+				i += n
 				continue
 			}
 			if _, n := ParseReference(s[i:end]); n > 0 {
@@ -438,6 +527,10 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		}
 		if s[i] != '<' {
 			i++
+			continue
+		}
+		if _, n := ParseAction(s[i:end]); n > 0 {
+			i += n
 			continue
 		}
 		if _, n := ParseReference(s[i:end]); n > 0 {
@@ -586,6 +679,10 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 		}
 		if dedented[i] != '<' {
 			i++
+			continue
+		}
+		if _, n := ParseAction(dedented[i:]); n > 0 {
+			i += n
 			continue
 		}
 		if _, n := ParseReference(dedented[i:]); n > 0 {
@@ -1211,4 +1308,14 @@ func scanInlineViewElement(s string, i, end int, tag string, openLen int) (inner
 		j += rawLen
 	}
 	return 0, 0, 0, false
+}
+
+// Authored anchors and buttons cannot contain another interactive control.
+func viewStackBlocksActions(stack []string) bool {
+	for _, tag := range stack {
+		if tag == "a" || tag == "button" {
+			return true
+		}
+	}
+	return false
 }

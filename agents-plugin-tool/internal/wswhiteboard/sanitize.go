@@ -75,6 +75,7 @@ type trustedTarget struct {
 	attrs     [][2]string
 	image     bool
 	reference bool
+	action    bool
 }
 
 func setOf(names ...string) map[string]bool {
@@ -106,7 +107,7 @@ var (
 	// replySVGAttrs are matched lower-cased; the parser's own spelling
 	// (viewBox, refX) is what is written back.
 	replySVGAttrs = setOf("class", "style", "id", "role", "aria-label", "aria-hidden",
-		"viewbox", "preserveaspectratio", "width", "height", "x", "y", "x1", "y1", "x2", "y2",
+		"viewbox", "preserveaspectratio", "focusable", "width", "height", "x", "y", "x1", "y1", "x2", "y2",
 		"cx", "cy", "r", "rx", "ry", "fx", "fy", "fr", "d", "points", "pathlength", "transform",
 		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
 		"stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset",
@@ -205,6 +206,20 @@ func (p *pageData) sanitizeElement(n *xhtml.Node) {
 		if replyDropped[name] {
 			parent.RemoveChild(n)
 			return
+		}
+		if name == "button" && p != nil && p.allowActions && p.trusted != nil {
+			for _, a := range n.Attr {
+				if a.Namespace != "" || a.Key != trustAttr || p.refTrustPrefix == "" {
+					continue
+				}
+				value, ok := strings.CutPrefix(a.Val, p.refTrustPrefix)
+				i, err := strconv.Atoi(value)
+				if ok && err == nil && i >= 0 && i < len(*p.trusted) && (*p.trusted)[i].action {
+					p.sanitizeChildren(n)
+					n.Attr = nodeAttrs((*p.trusted)[i].attrs)
+					return
+				}
+			}
 		}
 		if attrs, ok := replyElements[name]; ok {
 			p.sanitizeChildren(n)
@@ -335,7 +350,7 @@ func (p *pageData) trustedRef(i int, image bool) ([][2]string, bool) {
 		return nil, false
 	}
 	t := (*p.trusted)[i]
-	return t.attrs, !t.reference && t.image == image
+	return t.attrs, !t.reference && !t.action && t.image == image
 }
 
 // keepAnchorHref gives a link the attributes the markdown link writer would
@@ -495,6 +510,10 @@ func keepSVGAttrs(n *xhtml.Node, prefix string) {
 			}
 		case "id":
 			a.Val = prefix + a.Val
+		case "focusable":
+			if a.Val != "false" {
+				continue
+			}
 		case "class", "role", "aria-label", "aria-hidden":
 		default:
 			v, ok := svgValue(a.Val, prefix)
@@ -549,9 +568,14 @@ func PlainHTML(s string) string { return plainHTMLReferences(s, nil) }
 
 func plainHTMLReferences(s string, lookup ReferenceLookup) string {
 	refs := PrepareReferenceText(s, lookup)
-	s = refs.Source
+	acts := PrepareActionText(refs.Source)
+	s = acts.Source
+	project := func(s string) string {
+		s = acts.replaceMarkers(s, func(t ActionToken) string { return t.Label })
+		return refs.replaceMarkers(s, func(ref Reference) string { return ref.Label })
+	}
 	if !strings.ContainsAny(s, "<&") {
-		return refs.Plain()
+		return project(s)
 	}
 	context := &xhtml.Node{Type: xhtml.ElementNode, Data: "div", DataAtom: atom.Div}
 	nodes, err := xhtml.ParseFragment(strings.NewReader(protectCode(s)), context)
@@ -562,7 +586,7 @@ func plainHTMLReferences(s string, lookup ReferenceLookup) string {
 	for _, n := range nodes {
 		writePlain(&sb, n)
 	}
-	return refs.replaceMarkers(strings.TrimRight(sb.String(), " "), func(ref Reference) string { return ref.Label })
+	return project(strings.TrimRight(sb.String(), " "))
 }
 
 // writePlain writes n's text as PlainHTML prints it. A table cell, row, or

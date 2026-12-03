@@ -12,6 +12,7 @@ import (
 
 type replyView struct {
 	source        string
+	actToken      string
 	mermaid, math bool
 }
 
@@ -79,7 +80,7 @@ func (p *pageData) expandReplyViews(fragment template.HTML) template.HTML {
 	result := string(fragment)
 	for i, v := range p.replyViews {
 		key := fmt.Sprintf("%s:%d", p.replyViewKey, i)
-		doc := p.frameDocument(key, viewPayload(v.source), false, v.mermaid, v.math, true, a, "")
+		doc := p.frameDocument(key, viewActionPayload(v.source, "", v.actToken), false, v.mermaid, v.math, true, a, "")
 		esc := template.HTMLEscapeString
 		frame := `<div class="doc-frame" title="` + esc(key) + `" data-doc="` + esc(key) + `" data-doc-key="` + esc(key) + `" data-sandbox="` + frameSandbox + `" data-srcdoc="` + esc(doc) + `"></div>`
 		marker := `<div data-wbref="` + p.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>`

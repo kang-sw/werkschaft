@@ -171,6 +171,13 @@ func lintViewMarkup(source string) []string {
 			i++
 			continue
 		}
+		if _, n := ParseAction(source[i:]); n > 0 {
+			if len(stack) > 0 {
+				stack[len(stack)-1].content = true
+			}
+			i += n
+			continue
+		}
 		if _, n := ParseReference(source[i:]); n > 0 {
 			if len(stack) > 0 {
 				stack[len(stack)-1].content = true
