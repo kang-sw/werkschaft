@@ -2009,6 +2009,8 @@
   "js.preview.reload": "Обновить",
   "js.preview.sandbox": "Выполняется в песочнице, изолированно от панели",
   "js.preview.source.note": "Показан исходный код: HTML и SVG отображаются только внутри корня сеанса",
+  "js.preview.split.row": "Разделить по горизонтали",
+  "js.preview.split.col": "Разделить по вертикали",
   "js.preview.state.open": "Открыт",
   "js.preview.state.pinned": "Закреплён",
   "js.preview.state.preview": "Предпросмотр",

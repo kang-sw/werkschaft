@@ -2009,6 +2009,8 @@
   "js.preview.reload": "重新加载",
   "js.preview.sandbox": "在与仪表板隔离的沙箱中运行",
   "js.preview.source.note": "以源码显示：HTML 和 SVG 仅在会话根目录内渲染",
+  "js.preview.split.row": "左右分栏",
+  "js.preview.split.col": "上下分栏",
   "js.preview.state.open": "已打开",
   "js.preview.state.pinned": "已固定",
   "js.preview.state.preview": "预览",

@@ -2009,6 +2009,8 @@
   "js.preview.reload": "새로고침",
   "js.preview.sandbox": "대시보드와 격리된 샌드박스에서 실행됩니다",
   "js.preview.source.note": "소스로 표시합니다. HTML과 SVG는 세션 루트 안에서만 렌더링됩니다",
+  "js.preview.split.row": "좌우로 나누기",
+  "js.preview.split.col": "위아래로 나누기",
   "js.preview.state.open": "열림",
   "js.preview.state.pinned": "고정",
   "js.preview.state.preview": "미리보기",

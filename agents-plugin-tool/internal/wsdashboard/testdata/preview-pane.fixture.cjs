@@ -90,7 +90,7 @@ async function answer(r, body) { r.resolve({ ok: true, json: () => body }); awai
   var expired = { kind: 'frame', frame: '/cap/expired' }, transferOptions = { root: '/other', line: 4, answer: expired };
   pane.open('transfer.html', transferOptions); await settle();
   var transfer = pane.close();
-  check('surface transfer drops stale answer from cloned options, preserving source', [transfer, transfer.options === transferOptions, transferOptions.answer === expired], [{ path: 'transfer.html', options: { root: '/other', line: 4 } }, false, true]);
+  check('surface transfer returns zoom and drops stale answer from cloned options, preserving source', [transfer, transfer.options === transferOptions, transferOptions.answer === expired], [{ path: 'transfer.html', options: { root: '/other', line: 4 }, zoom: 1 }, false, true]);
 
   var nativeOpen = api.open, promotion = [], promoteOptions = { root: '/other', line: 9, answer: { kind: 'frame', frame: '/cap/old-keep' } };
   api.open = function (path, o) { promotion.push([path, o.keep, o.root, o.line, pane.current(), el.hidden]); return nativeOpen(path, o); };

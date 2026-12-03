@@ -294,13 +294,15 @@
   function bindPreviewHostWheel(host, owner) {
     if (!host || !host.addEventListener || owner._previewWheelBound) return;
     owner._previewWheelBound = true;
-    host.addEventListener("wheel", function (e) {
+    function wheel(e) {
       if (!e || e.defaultPrevented || e._wsZoomHandled || !(e.ctrlKey || e.metaKey) || !owner._previewZoomStep) return;
       e._wsZoomHandled = true;
       if (e.preventDefault) e.preventDefault();
       if (!e.deltaY) return;
       owner._previewZoomStep(e.deltaY < 0 ? 1 : -1);
-    }, { passive: false });
+    }
+    host.addEventListener("wheel", wheel, { passive: false });
+    return function () { host.removeEventListener("wheel", wheel); owner._previewWheelBound = false; };
   }
   function ensureZoomMsgListener() {
     if (zoomMsgBound || typeof window === "undefined" || !window.addEventListener) return;
@@ -515,38 +517,58 @@
     takes: takes,
     // A memory-only surface using the very same loaders and renderers as cards.
     // It never enters WsCards, so existing durable/pinned cards stay untouched.
-    createPane: function (el, closed) {
+    createPane: function (el, closed, opts) {
+      opts = opts || {};
       var header = mk("header", "file-preview-head"), name = mk("strong"), path = mk("span", "file-preview-path");
       var keep = mk("button", "btn", wsT("js.preview.keep")), exit = mk("button", "ibtn");
       keep.type = exit.type = "button";
       exit.innerHTML = cards.icon("x");
       exit.title = wsT("js.card.close");
       exit.setAttribute("aria-label", exit.title);
-      header.appendChild(name); header.appendChild(path); header.appendChild(keep); header.appendChild(exit);
-      var body = mk("div", "file-preview-body"), current = null;
+      header.appendChild(name); header.appendChild(path);
+      (opts.leadingControls || []).forEach(function (control) { header.appendChild(control); });
+      var actionBar = opts.renderActions ? mk("span", "d-exp-acts") : null;
+      if (actionBar) header.appendChild(actionBar);
+      header.appendChild(keep); header.appendChild(exit);
+      var body = mk("div", "file-preview-body"), current = null, destroyed = false;
       el.appendChild(header); el.appendChild(body);
       el.hidden = true;
       var view = {
-        el: el, body: body, paint: function () {}, actions: function () {},
+        el: el, body: body, paint: function () {}, actions: function (items) {
+          if (!actionBar) return;
+          actionBar.textContent = "";
+          items.forEach(function (action) {
+            var button = mk("button", "ibtn"); button.type = "button";
+            button.innerHTML = cards.icon(action.icon); button.title = action.title;
+            button.setAttribute("aria-label", action.title);
+            button.onclick = function () { action.run(view); };
+            actionBar.appendChild(button);
+          });
+        },
         title: function (v) { name.textContent = v.name; path.textContent = v.sub; path.title = v.sub; },
         close: function () { pane.close(); }
       };
-      bindPreviewHostWheel(el, view);
+      var unbindWheel = bindPreviewHostWheel(el, view);
       var pane = {
         open: function (p, o) {
-          if (!sessionActive) return;
+          if (!sessionActive || destroyed) return;
           if (panes.indexOf(pane) < 0) panes.push(pane);
           view._previewClosed = false;
           current = { path: p, options: o || {} };
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
           if (o && o.line) view.data.line = o.line;
+          if (o && o.zoom > 0) {
+            view._previewZoomKey = previewKey(view.data);
+            view._previewZoom = normPreviewZoom(o.zoom);
+          }
           view.mediaError = o && o.mediaError;
           if (o && o.answer) answers.set(view.data, o.answer);
           clearPreviewFrame(view);
-          body.textContent = "";
+          clearBody(view);
           el.hidden = false;
           load(view);
+          if (opts.onOpen) opts.onOpen(current);
         },
         close: function (silent) {
           if (!current) return null;
@@ -554,6 +576,7 @@
           // A surface transfer must revalidate the file and mint fresh sandbox
           // capabilities, not reuse an arbitrarily old explorer preflight.
           previous = { path: previous.path, options: Object.assign({}, previous.options) };
+          if (view._previewZoom > 0) previous.zoom = view._previewZoom;
           delete previous.options.answer;
           current = null;
           // Increment, never reset: an old answer must not match a later open.
@@ -566,19 +589,34 @@
           clearBody(view);
           el.hidden = true;
           if (closed && !silent) closed(hadFocus);
+          if (opts.onClose) opts.onClose(previous, hadFocus, silent);
           return previous;
         },
-        current: function () { return current; }
+        current: function () { return current; },
+        destroy: function () {
+          if (destroyed) return;
+          destroyed = true;
+          pane.close(true);
+          var index = panes.indexOf(pane);
+          if (index >= 0) panes.splice(index, 1);
+          if (unbindWheel) unbindWheel();
+          keep.removeEventListener("click", onKeep);
+          exit.removeEventListener("click", onExit);
+          el.removeEventListener("keydown", onKey);
+          if (actionBar) actionBar.textContent = "";
+        }
       };
-      keep.addEventListener("click", function () {
-        var z = view._previewZoom;
+      function onKeep() {
         var previous = pane.close();
-        if (previous) window.WsPreview.open(previous.path, Object.assign({}, previous.options, z && z !== 1 ? { keep: true, zoom: z } : { keep: true }));
-      });
-      exit.addEventListener("click", function () { pane.close(); });
-      el.addEventListener("keydown", function (e) {
+        if (previous) window.WsPreview.open(previous.path, Object.assign({}, previous.options, previous.zoom ? { keep: true, zoom: previous.zoom } : { keep: true }));
+      }
+      function onExit() { pane.close(); }
+      function onKey(e) {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); pane.close(); }
-      });
+      }
+      keep.addEventListener("click", onKeep);
+      exit.addEventListener("click", onExit);
+      el.addEventListener("keydown", onKey);
       return pane;
     },
     state: function (path, o) {
