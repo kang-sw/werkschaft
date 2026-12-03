@@ -930,9 +930,7 @@ var wsSettingsChoiceLabels = {
         initialRole: initialRole,
         onRoleChange: function (nextRole) { compactionRole = nextRole; },
         values: widgetValues,
-        onSaveKey: function (key, formatted, item) {
-          return rows.submitConfig(item.entry, "set", formatted);
-        },
+        onSaveKey: rows.boundSubmit(),
         t: tr
       });
     }

@@ -32,6 +32,8 @@ function layerVal(entry, scope) {
     route.fulfill({ json: { harness_auth: [], pi_runtime: { installed: false } } }));
   await context.route(url => url.origin === origin && url.pathname === '/api/companion/brain', route =>
     route.fulfill({ json: { replyId: '', ready: false } }));
+  await context.route(url => url.origin === origin && url.pathname === '/api/companion/agents', route =>
+    route.fulfill({ json: { resolved_agents: {} } }));
   await context.route(url => url.origin === origin && url.pathname === '/support/choices', route =>
     route.fulfill({ json: { harnesses: [] } }));
   const problems = [];
@@ -49,7 +51,9 @@ function layerVal(entry, scope) {
     const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const widget = () => frame().locator('[data-cmp-widget="1"]');
     const softField = () => widget().locator('[data-config-key="compaction.lead_advisory"]');
+    const hardField = () => widget().locator('[data-config-key="compaction.lead_hard"]');
     const softInput = () => softField().locator('[data-cmp-input="soft"]');
+    const hardInput = () => hardField().locator('[data-cmp-input="hard"]');
 
     await page.goto(login);
     await widget().waitFor();
@@ -120,6 +124,60 @@ function layerVal(entry, scope) {
     assert.equal(layerVal(snapEntry(projSnap2, 'compaction.lead_advisory', '*'), 'project'), undefined);
     assert.equal(await softInput().inputValue(), '180');
 
+    // 4b. Queued sibling edit drains to project scope (not global) after switching to Companion mid-flight.
+    let firstSaveHeld;
+    let releaseFirstSave;
+    const firstSaveHeldPromise = new Promise(resolve => { firstSaveHeld = resolve; });
+    const projSetBodies = [];
+    const holdFirstSet = async route => {
+      const req = route.request();
+      if (req.method() !== 'POST') return route.continue();
+      const body = req.postDataJSON();
+      projSetBodies.push({ scope: body.scope, target: body.target, key: body.key, value: body.value });
+      if (projSetBodies.length === 1) {
+        firstSaveHeld();
+        await new Promise(resolve => { releaseFirstSave = resolve; });
+      }
+      await route.continue();
+    };
+    await page.route(url => url.origin === origin && url.pathname === '/api/config/set', holdFirstSet);
+    await softInput().focus();
+    await softInput().fill('100');
+    await softInput().press('Enter');
+    await firstSaveHeldPromise;
+    await hardInput().focus();
+    await hardInput().fill('190');
+    await hardInput().press('Enter');
+    assert.equal(projSetBodies.length, 1, 'hard edit queues behind in-flight soft save');
+    await frame().locator('[data-settings-section="companion"]').click();
+    await frame().locator('[data-settings-section="companion"][aria-current="true"]').waitFor();
+    const hardSetDone = page.waitForResponse(r =>
+      r.url().includes('/api/config/set') && r.request().method() === 'POST' && r.request().postDataJSON().key === 'compaction.lead_hard'
+    );
+    releaseFirstSave();
+    const hardSetResp = await hardSetDone;
+    assert.equal(hardSetResp.status(), 200);
+    await page.unroute(url => url.origin === origin && url.pathname === '/api/config/set', holdFirstSet);
+    assert.deepEqual(projSetBodies, [
+      { scope: 'project', target: wsID, key: 'compaction.lead_advisory', value: '70%|100k' },
+      { scope: 'project', target: wsID, key: 'compaction.lead_hard', value: '80%|190k' }
+    ]);
+    const globalSnapAfter = await (await page.request.get(origin + '/api/config/snapshot?scope=global')).json();
+    assert.equal(layerVal(snapEntry(globalSnapAfter, 'compaction.lead_advisory', '*'), 'global'), undefined);
+    assert.equal(layerVal(snapEntry(globalSnapAfter, 'compaction.lead_hard', '*'), 'global'), undefined);
+    const projSnapAfter = await (await page.request.get(origin + '/api/config/snapshot?scope=project&target=' + encodeURIComponent(wsID))).json();
+    assert.equal(layerVal(snapEntry(projSnapAfter, 'compaction.lead_advisory', '*'), 'project'), '70%|100k');
+    assert.equal(layerVal(snapEntry(projSnapAfter, 'compaction.lead_hard', '*'), 'project'), '80%|190k');
+    await frame().locator('[data-settings-section="compaction"]').click();
+    await widget().waitFor();
+    for (const field of [softField(), hardField()]) {
+      const [resetResp] = await Promise.all([
+        page.waitForResponse(r => r.url().includes('/api/config/reset') && r.request().method() === 'POST'),
+        field.locator('.reset-btn').click()
+      ]);
+      assert.equal(resetResp.status(), 200);
+    }
+
     // 5. Repo-proposal draft and discard in repo scope (no /api/config/set POST).
     let repoWrites = 0;
     page.on('request', req => {
@@ -148,6 +206,32 @@ function layerVal(entry, scope) {
     assert.equal(await softInput().inputValue(), '180');
     const remaining = await page.evaluate(target => window.wsSettingsRepoDrafts.get(target)?.size || 0, wtID);
     assert.equal(remaining, 0);
+
+    // 5b. Queued repo-proposal sibling edit drains into repo drafts (zero /api/config/set) after switching to Companion mid-flight.
+    await widget().evaluate(() => {
+      const s = document.querySelector('[data-config-key="compaction.lead_advisory"] [data-cmp-input="soft"]');
+      s.value = '155';
+      s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const h = document.querySelector('[data-config-key="compaction.lead_hard"] [data-cmp-input="hard"]');
+      h.value = '220';
+      h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      document.querySelector('[data-settings-section="companion"]').click();
+    });
+    await frame().locator('[data-settings-section="companion"][aria-current="true"]').waitFor();
+    await page.waitForFunction(target => (window.wsSettingsRepoDrafts.get(target)?.size || 0) === 2, wtID);
+    const repoQueuedDrafts = await page.evaluate(target => [...window.wsSettingsRepoDrafts.get(target).values()], wtID);
+    assert.deepEqual(
+      repoQueuedDrafts.map(d => ({ key: d.key, action: d.action, value: d.value, selectors: d.selectors })),
+      [
+        { key: 'compaction.lead_advisory', action: 'set', value: '70%|155k', selectors: { harness: '*' } },
+        { key: 'compaction.lead_hard', action: 'set', value: '80%|220k', selectors: { harness: '*' } }
+      ]
+    );
+    assert.equal(repoWrites, 0, 'queued repo-proposal sibling never bypasses extension.submit to /api/config/set');
+    await frame().locator('[data-settings-section="compaction"]').click();
+    await widget().waitFor();
+    await frame().locator('[data-settings-proposal-action="clear"]').click();
+    await page.waitForFunction(target => (window.wsSettingsRepoDrafts.get(target)?.size || 0) === 0, wtID);
 
     assert.deepEqual(problems, [], 'zero console/page errors');
     console.log('settings compaction widget: ok');

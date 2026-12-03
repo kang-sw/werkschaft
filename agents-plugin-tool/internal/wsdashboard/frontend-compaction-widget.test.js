@@ -755,3 +755,151 @@ test("WsCompactionWidget serializes saves across Settings rerenders that replace
   assert.equal(currentWidget.querySelector('[data-cmp-input="soft"]').value, "180");
   assert.equal(currentWidget.querySelector('[data-cmp-input="hard"]').value, "190");
 });
+
+test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-proposal path when queued compaction saves drain after switching to Companion", async () => {
+  const { document } = createFakeDOM();
+  const wsT = (key) => enTable[key] || key;
+  const win = {
+    document,
+    wsT,
+    location: { search: "" },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console
+  };
+  win.window = win;
+  win.globalThis = win;
+  const ctx = vm.createContext(win);
+  for (const name of ["dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows.js"]) {
+    const src = fs.readFileSync(path.join(assets, name), "utf8");
+    vm.runInContext(src + "\n;\n", ctx, { filename: name });
+  }
+  const { WsCompactionWidget, WsSettingsRows } = ctx.window;
+
+  function makeScenario(initialSelection, useRepoProposal) {
+    let activeSection = "compaction";
+    let selection = initialSelection;
+    const requests = [];
+    const proposalCalls = [];
+    const deferred = [];
+    const snapshot = {
+      scope: initialSelection.scope,
+      target: initialSelection.target,
+      entries: [
+        { key: "compaction.lead_advisory", value: "70%|180k", default: "70%|180k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.lead_hard", value: "80%|250k", default: "80%|250k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.worker_advisory", value: "70%|200k", default: "70%|200k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.worker_hard", value: "80%|500k", default: "80%|500k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] }
+      ]
+    };
+    const content = document.createElement("div");
+    const rows = WsSettingsRows.create({
+      el: (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined) n.textContent = text;
+        return n;
+      },
+      button: (cls, text) => document.createElement("button"),
+      append: (p, ...c) => { p.append(...c); return p; },
+      svgIcon: () => document.createElement("span"),
+      catalog: [],
+      content,
+      buckets: new Map(),
+      warnings: new Map(),
+      openLayers: new Set(),
+      extension: useRepoProposal ? {
+        submit: (op, sel) => {
+          proposalCalls.push({ op, sel });
+          let resolve;
+          const p = new Promise((r) => { resolve = r; });
+          deferred.push(() => resolve({}));
+          return p;
+        }
+      } : {},
+      scopes: ["builtin", "synced", "global", "repo", "project", "session"],
+      isCompanionSection: (s) => s === "companion" || s === "companion_avatars" || s === "companion_soul",
+      getScope: () => selection.scope,
+      getSelection: () => selection,
+      getSnapshot: () => snapshot,
+      getActiveSection: () => activeSection,
+      renderCounts: () => {},
+      renderContent: () => {},
+      sectionEntries: () => snapshot.entries,
+      editable: () => true,
+      scopeName: (s) => s,
+      scopeHref: () => "#",
+      navigate: () => {},
+      request: (url, body) => {
+        requests.push({ url, body });
+        let resolve;
+        const p = new Promise((r) => { resolve = r; });
+        deferred.push(() => resolve({ entry: { key: body.key, value: body.value, default: body.value, editable: true, selectors: body.selectors, layers: [{ scope: body.scope, present: true, selected: body.value }] } }));
+        return p;
+      }
+    });
+
+    const widget = WsCompactionWidget.render({
+      mode: "settings",
+      queueKey: initialSelection.scope + ":" + initialSelection.target + ":*",
+      initialRole: "lead",
+      values: {
+        lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true, entry: snapshot.entries[0] },
+        lead_hard: { raw: "80%|250k", defaultRaw: "80%|250k", editable: true, entry: snapshot.entries[1] },
+        worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true, entry: snapshot.entries[2] },
+        worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true, entry: snapshot.entries[3] }
+      },
+      onSaveKey: rows.boundSubmit(),
+      t: wsT
+    });
+    return {
+      widget,
+      requests,
+      proposalCalls,
+      deferred,
+      switchToCompanionAndGlobal: () => {
+        activeSection = "companion";
+        selection = { scope: "global", target: "", context: {} };
+      }
+    };
+  }
+
+  // 1. Project scope: switching to Companion mid-flight keeps queued sibling in project scope.
+  const proj = makeScenario({ scope: "project", target: "ws-proj-1", context: { worktree: "wt-1", session: "s-1" } }, false);
+  const pSoft = proj.widget.querySelector('[data-cmp-input="soft"]');
+  const pHard = proj.widget.querySelector('[data-cmp-input="hard"]');
+  pSoft.value = "100";
+  pSoft.dispatchEvent("blur");
+  pHard.value = "190";
+  pHard.dispatchEvent("blur");
+  assert.equal(proj.requests.length, 1);
+
+  proj.switchToCompanionAndGlobal();
+  proj.deferred[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(proj.requests.length, 2);
+  assert.deepEqual(
+    { scope: proj.requests[1].body.scope, target: proj.requests[1].body.target, key: proj.requests[1].body.key, value: proj.requests[1].body.value },
+    { scope: "project", target: "ws-proj-1", key: "compaction.lead_hard", value: "80%|190k" }
+  );
+
+  // 2. Repo scope: switching to Companion mid-flight keeps queued sibling in extension.submit (zero HTTP writes).
+  const repo = makeScenario({ scope: "repo", target: "wt-repo-1", context: { worktree: "wt-repo-1", session: "s-1" } }, true);
+  const rSoft = repo.widget.querySelector('[data-cmp-input="soft"]');
+  const rHard = repo.widget.querySelector('[data-cmp-input="hard"]');
+  rSoft.value = "155";
+  rSoft.dispatchEvent("blur");
+  rHard.value = "220";
+  rHard.dispatchEvent("blur");
+  assert.equal(repo.proposalCalls.length, 1);
+
+  repo.switchToCompanionAndGlobal();
+  repo.deferred[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(repo.requests.length, 0, "repo scope never posts directly to /api/config/set");
+  assert.equal(repo.proposalCalls.length, 2);
+  assert.deepEqual(
+    { scope: repo.proposalCalls[1].sel.scope, target: repo.proposalCalls[1].sel.target, key: repo.proposalCalls[1].op.key, value: repo.proposalCalls[1].op.value },
+    { scope: "repo", target: "wt-repo-1", key: "compaction.lead_hard", value: "80%|220k" }
+  );
+});

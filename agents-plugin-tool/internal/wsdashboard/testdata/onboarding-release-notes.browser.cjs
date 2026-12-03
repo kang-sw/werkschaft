@@ -9,6 +9,28 @@ const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
+function parseSemver(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v || '').trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+}
+
+function compareSemverDesc(a, b) {
+  const pa = parseSemver(a.version);
+  const pb = parseSemver(b.version);
+  for (let i = 0; i < 3; i++) {
+    if (pb[i] !== pa[i]) return pb[i] - pa[i];
+  }
+  return 0;
+}
+
+function loadReleaseNoteFixtures() {
+  const dir = path.resolve(__dirname, '..', 'release_notes');
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
+  const records = files.map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+  records.sort(compareSemverDesc);
+  return records;
+}
+
 async function settle(...docs) {
   for (const d of docs) {
     await d.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -80,17 +102,25 @@ async function homeFrame(page) {
     assert.ok(wideGeom.rnWidth >= 260 && wideGeom.rnWidth <= 284, 'side card ~272px wide, got ' + wideGeom.rnWidth);
     assert.ok(wideGeom.off < 2, '.wob-stage centered, off=' + wideGeom.off);
     assert.equal(wideGeom.overflowX, false, 'zero horizontal overflow on wide');
-    const enPayload = await home.evaluate(() => fetch('/api/release-notes?lang=en', { credentials: 'same-origin' }).then(r => r.json()));
-    const koPayload = await home.evaluate(() => fetch('/api/release-notes?lang=ko', { credentials: 'same-origin' }).then(r => r.json()));
-    assert.ok(enPayload.versions.length >= 2, 'at least two embedded releases available');
-    const latestVer = enPayload.default_version;
-    const latestEntry = enPayload.versions.find(v => v.version === latestVer) || enPayload.versions[0];
-    const altEntry = enPayload.versions.find(v => v.version !== latestEntry.version);
-    const koLatest = koPayload.versions.find(v => v.version === latestVer) || koPayload.versions[0];
+    const records = loadReleaseNoteFixtures();
+    assert.ok(records.length >= 2, 'at least two embedded release note fixtures available');
+    const verSel = side.locator('[data-wob-rn="version"]');
+    const latestVer = await verSel.inputValue();
+    const latestRecord = records.find(r => r.version === latestVer);
+    assert.ok(latestRecord, 'selected version ' + latestVer + ' exists in embedded release_notes/*.json');
+    const altRecord = records.find(r => r.version !== latestRecord.version);
+    assert.ok(altRecord, 'alternate embedded release note version exists');
+    const enLocale = latestRecord.locales.en;
+    const koLocale = latestRecord.locales.ko;
+    const jaLocale = latestRecord.locales.ja;
+    assert.notEqual(koLocale.items[0].title, enLocale.items[0].title, 'ko fixture differs from en');
+    assert.notEqual(jaLocale.items[0].title, enLocale.items[0].title, 'ja fixture differs from en');
 
     const enText = await side.innerText();
     assert.match(enText, /What's New/);
-    assert.ok(enText.includes(latestEntry.items[0].title), 'displays latest English release note title');
+    assert.ok(enText.includes(enLocale.subtitle), 'displays latest English release note subtitle');
+    assert.ok(enText.includes(enLocale.items[0].title), 'displays latest English release note title');
+    assert.ok(enText.includes(enLocale.items[0].body), 'displays latest English release note body');
     assert.equal(enText.includes('/settings?section='), false, 'no raw settings URL in release notes');
 
     await shot(page, 'rn-wide-expanded-dark.png', home);
@@ -99,13 +129,15 @@ async function homeFrame(page) {
     await pinTheme(page, 'dark');
 
     // 2. Version switching (latest <-> alternate embedded version)
-    const verSel = side.locator('[data-wob-rn="version"]');
-    assert.equal(await verSel.inputValue(), latestEntry.version);
-    await verSel.selectOption(altEntry.version);
-    await side.locator('.wob-rn-item-title', { hasText: altEntry.items[0].title }).waitFor();
-    assert.ok((await side.innerText()).includes(altEntry.date));
-    await side.locator('[data-wob-rn="version"]').selectOption(latestEntry.version);
-    await side.locator('.wob-rn-item-title', { hasText: latestEntry.items[0].title }).waitFor();
+    const altEnLocale = altRecord.locales.en;
+    assert.equal(await verSel.inputValue(), latestRecord.version);
+    await verSel.selectOption(altRecord.version);
+    await side.locator('.wob-rn-item-title', { hasText: altEnLocale.items[0].title }).waitFor();
+    const altText = await side.innerText();
+    assert.ok(altText.includes(altRecord.date));
+    assert.ok(altText.includes(altEnLocale.subtitle), 'displays alternate English release note subtitle');
+    await side.locator('[data-wob-rn="version"]').selectOption(latestRecord.version);
+    await side.locator('.wob-rn-item-title', { hasText: enLocale.items[0].title }).waitFor();
 
     // 3. Wide collapsed + reload persistence + badge popover + Pin to side
     const wobWidthBefore = await home.locator('.wob').evaluate(el => el.getBoundingClientRect().width);
@@ -130,7 +162,7 @@ async function homeFrame(page) {
     await badgeBtn.click();
     await pop.waitFor();
     assert.equal(await dot.isHidden(), true, 'unread dot cleared on open');
-    assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.releaseNotes.readVersion')), latestEntry.version);
+    assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.releaseNotes.readVersion')), latestRecord.version);
     assert.equal(await pop.locator('[data-wob-rn="pin"]').isVisible(), true, 'Pin button visible on wide collapsed popover');
 
     const popRect = await home.evaluate(() => {
@@ -173,17 +205,21 @@ async function homeFrame(page) {
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
     const koText = await home.locator('[data-wob-slot="release-notes"]').innerText();
     assert.match(koText, /새 소식/, 'Korean chrome title');
-    assert.ok(koText.includes(koLatest.items[0].title), 'Korean release note copy');
+    assert.ok(koText.includes(koLocale.subtitle), 'Korean release note subtitle from fixture');
+    assert.ok(koText.includes(koLocale.items[0].title), 'Korean release note title from fixture');
+    assert.ok(koText.includes(koLocale.items[0].body), 'Korean release note body from fixture');
+    assert.equal(koText.includes(enLocale.items[0].title), false, 'Korean view does not fall back to English title');
 
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ja', url: origin }]);
     await page.reload();
     home = await homeFrame(page);
     await home.locator('[data-wob-slot="release-notes"] .wob-rn-card').waitFor();
-    const jaPayload = await home.evaluate(() => fetch('/api/release-notes?lang=ja', { credentials: 'same-origin' }).then(r => r.json()));
-    const jaLatest = jaPayload.versions.find(v => v.version === latestVer) || jaPayload.versions[0];
     const jaText = await home.locator('[data-wob-slot="release-notes"]').innerText();
     assert.match(jaText, /新着情報/, 'Japanese chrome title');
-    assert.ok(jaText.includes(jaLatest.items[0].title), 'Japanese release note copy');
+    assert.ok(jaText.includes(jaLocale.subtitle), 'Japanese release note subtitle from fixture');
+    assert.ok(jaText.includes(jaLocale.items[0].title), 'Japanese release note title from fixture');
+    assert.ok(jaText.includes(jaLocale.items[0].body), 'Japanese release note body from fixture');
+    assert.equal(jaText.includes(enLocale.items[0].title), false, 'Japanese view does not fall back to English title');
 
     // Set ws_dashboard_lang=en, then change Ch. 2 workflow.lang to Korean -> Release Notes stays English!
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'en', url: origin }]);
@@ -197,7 +233,9 @@ async function homeFrame(page) {
     await home.locator('[data-wob-row="workflow.lang"] .wob-row-status[data-kind="ok"]').waitFor();
     const stillEn = await home.locator('[data-wob-slot="release-notes"]').innerText();
     assert.match(stillEn, /What's New/, 'Release Notes chrome remains English after Ch. 2 workflow.lang change');
-    assert.ok(stillEn.includes(latestEntry.items[0].title), 'Release Notes content remains English after Ch. 2 workflow.lang change');
+    assert.ok(stillEn.includes(enLocale.subtitle), 'Release Notes subtitle remains English after Ch. 2 workflow.lang change');
+    assert.ok(stillEn.includes(enLocale.items[0].title), 'Release Notes content remains English after Ch. 2 workflow.lang change');
+    assert.equal(stillEn.includes(koLocale.items[0].title), false, 'Release Notes content does not switch to Korean');
 
     assert.deepEqual(problems, [], 'zero console/HTTP/page errors');
     console.log('release notes browser: ok');

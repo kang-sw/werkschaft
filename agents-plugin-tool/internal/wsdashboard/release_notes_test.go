@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -174,10 +175,77 @@ func TestReleaseNotesVersionSelection(t *testing.T) {
 	}
 }
 
+func readRawReleaseNoteRecords(t *testing.T) []releaseNoteRecord {
+	t.Helper()
+	files, err := releaseNotesFS.ReadDir("release_notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []releaseNoteRecord
+	for _, file := range files {
+		raw, err := releaseNotesFS.ReadFile("release_notes/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec releaseNoteRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatalf("%s: %v", file.Name(), err)
+		}
+		records = append(records, rec)
+	}
+	sort.Slice(records, func(i, j int) bool {
+		if cmp := CompareVersions(records[i].Version, records[j].Version); cmp != 0 {
+			return cmp > 0
+		}
+		return records[i].Version > records[j].Version
+	})
+	return records
+}
+
+func expectedReleaseNotesFromFixtures(t *testing.T, records []releaseNoteRecord, lang, binaryVersion string) ReleaseNotesResponse {
+	t.Helper()
+	defaultVer := ""
+	if len(records) > 0 {
+		defaultVer = records[0].Version
+	}
+	for _, rec := range records {
+		if strings.TrimPrefix(binaryVersion, "v") == strings.TrimPrefix(rec.Version, "v") {
+			defaultVer = rec.Version
+			break
+		}
+	}
+	resolvedLang := lang
+	for _, rec := range records {
+		if _, ok := rec.Locales[resolvedLang]; !ok {
+			resolvedLang = wsi18n.Default
+			break
+		}
+	}
+	want := ReleaseNotesResponse{
+		Lang:           resolvedLang,
+		BinaryVersion:  binaryVersion,
+		DefaultVersion: defaultVer,
+		Versions:       make([]ReleaseNoteEntry, 0, len(records)),
+	}
+	for _, rec := range records {
+		loc, ok := rec.Locales[resolvedLang]
+		if !ok {
+			t.Fatalf("fixture %s missing locale %q", rec.Version, resolvedLang)
+		}
+		want.Versions = append(want.Versions, ReleaseNoteEntry{
+			Version:  rec.Version,
+			Date:     rec.Date,
+			Subtitle: loc.Subtitle,
+			Items:    append([]ReleaseNoteItem(nil), loc.Items...),
+		})
+	}
+	return want
+}
+
 func TestReleaseNotesHTTPHandler(t *testing.T) {
-	records, err := loadReleaseNotes()
-	if err != nil || len(records) < 2 {
-		t.Fatalf("embedded records: %v (len=%d)", err, len(records))
+	records := readRawReleaseNoteRecords(t)
+	if len(records) < 2 {
+		t.Fatalf("embedded records: len=%d", len(records))
 	}
 	dir := t.TempDir()
 	d := &Daemon{dir: dir}
@@ -246,9 +314,43 @@ func TestReleaseNotesHTTPHandler(t *testing.T) {
 				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 					t.Fatal(err)
 				}
-				want, err := releaseNotesPayload(tc.lang, d.endpoint.Version)
-				if err != nil || !reflect.DeepEqual(got, want) {
-					t.Errorf("unexpected payload: %+v, %v", got, err)
+				want := expectedReleaseNotesFromFixtures(t, records, tc.lang, d.endpoint.Version)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("unexpected payload:\ngot:  %+v\nwant: %+v", got, want)
+				}
+				if tc.lang != wsi18n.Default {
+					enLoc := records[0].Locales[wsi18n.Default]
+					if got.Versions[0].Subtitle == enLoc.Subtitle || got.Versions[0].Items[0].Title == enLoc.Items[0].Title {
+						t.Errorf("locale %q fell back to English copy", tc.lang)
+					}
+				}
+			}
+		})
+	}
+	for _, lang := range wsi18n.Languages() {
+		t.Run("GET_"+lang.Code, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "http://localhost/api/release-notes?lang="+lang.Code, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.AddCookie(&http.Cookie{Name: localhostCookieName, Value: cookie})
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var got ReleaseNotesResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			want := expectedReleaseNotesFromFixtures(t, records, lang.Code, d.endpoint.Version)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s payload mismatch:\ngot:  %+v\nwant: %+v", lang.Code, got, want)
+			}
+			if lang.Code != wsi18n.Default {
+				for i, ver := range got.Versions {
+					enLoc := records[i].Locales[wsi18n.Default]
+					if ver.Subtitle == enLoc.Subtitle || ver.Items[0].Title == enLoc.Items[0].Title || ver.Items[0].Body == enLoc.Items[0].Body {
+						t.Errorf("%s (%s) matched English fallback copy", lang.Code, ver.Version)
+					}
 				}
 			}
 		})
