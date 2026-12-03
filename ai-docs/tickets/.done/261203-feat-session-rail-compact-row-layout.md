@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 69781ebfc467ebd0
 sage-review-completeness-reviewed: 69781ebfc467ebd0
+completed: 2026-12-04
 ---
 
 # Session Rail Compact Inner `.s1` Row Layout, Hover Action Swap & `C1` Subagent Badge
@@ -307,6 +308,11 @@ Placed inside `.hiw` (after `.hb`, `.qdot`, `.hstar`) by `applyRailRemoteMarks()
   - Implement the inner `.s1` flex layout, `:root[data-can-control] .rail .d-rhover .r-config-gear` `(0,5,0)` override, `.d-rhover` / `.drtail > *` resting/hover/focus-within/hold/`.d-rfocus` swap, `:root .rail .rs .s1:has(.drinp) .d-rhover`, and `.remote-dot` styles in `dashboard-rail-leads.css` per `## Visual & Geometry Specification`.
 - **Tests updated in Phase 1:** `rail_test.go`, `testdata/rail-horizontal-scroll.test.cjs` (`:has(` count `5 -> 1`), `testdata/remote-chat-e2e.browser.cjs:247,255-257` (remove `use[href="#i-hosted"]` expectation on rail row; assert `.remote-dot` on both hosted and manual `remote_bound` rows, absent on `local_only`), plus `frontend-settings.test.js` verification.
 
+### Result (79bb8062b) - 2026-12-04
+- **Landed:** Removed `<span class="hosted">` from `define "rrow"` (preserving `define "srow"`), wrapped session `.r-config-gear` + `.dracts` in `<span class="d-rhover">` trailing `<a class="drtail">`, updated hosted-row detection in `dashboard-rail-popovers.js`, added `".rc-rail-more"` and transient `.d-rfocus` refocus handling in `dashboard-rail.js` / `dashboard-rail-popovers.js`, updated `railRename()` `hide` list, implemented guarded/idempotent `.remote-dot` DOM sync in `dashboard-remote-chat.js` with `js.remote.rail.bound` across all 11 `wsi18n` locale tables, moved inner-`.s1` compact slot/hover-swap and `.remote-dot` CSS into `dashboard-rail-leads.css`, removed obsolete resting `.drslot`/`.dracts`/remote CSS from `dashboard-rail.css` (`39,326 B`, `:has(` = `1`) and unpinned session-row rules from `dashboard-rail-popovers.css` (`40,128 B`, preserving `frontend-settings.test.js:282-287` pins), and updated Phase 1 tests (`rail_test.go`, `rail-horizontal-scroll.test.cjs`, `remote-chat-e2e.browser.cjs`, `rail-row-meta.browser.cjs`, `rail-session-row.browser.cjs`).
+- **Verification:** `go test ./internal/wsdashboard -run '^TestRail(Markup|Favorite|Subagent|Rows)'`, `wsi18n` locale/placeholder/duplicate parity across all 11 locales, `node --test` on `rail-horizontal-scroll.test.cjs` + `css-layers.test.cjs` (9/9 pass), Chromium Playwright (`TestRailHoverUpdatesBrowser`, `TestRailRowMetaBrowser`, `TestRailHorizontalScrollBrowser`), and `GOOS=windows go vet ./...` all passed.
+- **Decisions:** Kept `TestRemoteChatE2EBrowser` `.remote-dot` assertions updated in place while verifying live Chromium `.remote-dot` geometry/color directly in `TestRailRowMetaBrowser` as well, since `TestRemoteChatE2EBrowser` has a pre-existing unrelated failure at line 205 on `track/v0.55.1`.
+
 ### Phase 2: Compact `C1` breathing subscript subagent badge (`×N`) and browser verification
 - **Template & CSS (`assets/dashboard.tmpl`, `assets/dashboard-rail.css`, `assets/dashboard-rail-leads.css`):**
   - Move `{{with .Subagents}}<span class="sbn" ...>` out of `.hiw` into `.rl` immediately after `.rid`, adding `data-digits` (`1`/`2`/`3`) and `<span class="d-sbn-sub" aria-hidden="true">×{{.}}</span>` around `{{icon "robot"}}`.
@@ -320,6 +326,11 @@ Placed inside `.hiw` (after `.hb`, `.qdot`, `.hstar`) by `applyRailRemoteMarks()
     3. Resting title width gain, resting -> `:hover` / `:focus-within` right-slot swap (`.drtail` stays in flow for full-row clickability while `.drtail > *` hides and `.d-rhover` shows, zero horizontal overflow), keyboard refocus across rail swap / popover Escape, and direct click on `.drtail` without prior hover.
     4. `C1` badge visibility, `×1` / `×3` / `×12` text, non-clipping inside `.rl` right edge, narrow-hover hide (`<= 248px`), popover-open motion pause (`.rpop-motion-paused`), and `animation-name: none` under `prefers-reduced-motion: reduce`.
 
+### Result (af0124bfb) - 2026-12-04
+- **Landed:** Relocated `{{with .Subagents}}<span class="sbn" ...>` into `.rl` immediately after `.rid` with `data-digits` (`1`/`2`/`3`) and `<span class="d-sbn-sub" aria-hidden="true">×{{.}}</span>` (`076167d6e`), removed old overlaid `.rail .sbn` / `@keyframes rail-blink` from `dashboard-rail.css` (now `38,662 B`, `:has(` = `1`), added Dark/Light `C1` tokens, multi-line compositor-only `@keyframes sbn-breathe-soft` (`opacity` only + static `filter: drop-shadow` on `.rail .sbn .i`), `@container rail-s1 (max-width: 186px)` narrow-hover hide, pause/reduced-motion rules in `dashboard-rail-leads.css` (`25,866 B`), and updated `rail_kid_busy_test.go`, `frontend-idle.test.js`, `rail_row_meta_browser_test.go`, `rail-row-meta.browser.cjs` (`cb807d767`), `rail-horizontal-scroll.browser.cjs`, and `rail-session-row.browser.cjs`. Fixed `code-review-lite` Important finding in `af0124bfb` by also marking `.rail .sbn .i` directly with `.rpop-motion-paused` in `railPopRootState()` (`dashboard-rail-popovers.js:544`) so popover pause wins against `dashboard-home-rail.css:30-32`'s `< 1600px` `!important` running override, with a `1200px` Home Playwright regression test.
+- **Verification:** `GOOS=windows go vet ./...` (pass); `go test -count=1 ./internal/wsdashboard -run '^TestRail(Markup|Favorite|Subagent|Rows)'` (pass); `node --test` on `rail-horizontal-scroll.test.cjs`, `css-layers.test.cjs`, `loaf-hotfix.test.cjs` (12/12 pass) and `frontend-idle.test.js` CSS/idle/motion/has suites (5/5 pass); Chromium Playwright `TestRailRowMetaBrowser`, `TestRailHorizontalScrollBrowser`, `TestRailHoverUpdatesBrowser`, `TestRailKidBusyBrowser` (4/4 pass); visual gate side-by-side comparison of resting + hovered Dark & Light captures at `200px` and `260px` against `fa1af8ba5:ai-docs/assets/mockups/261203/session-rail-compact-layout/index.html` (`match`).
+- **Decisions:** Added `.rail .sbn .i` alongside `.rail .sbn` in `railPopRootState()` so animation-owner pausing matches `.rail .rs.attn, .rail .rs.attn .hb` and defeats `dashboard-home-rail.css`'s `< 1600px` running override without changing `dashboard-home-rail.css` or `dashboard.css:325`.
+
 ## Verification
 
 - `cd agents-plugin-tool && go test ./internal/wsdashboard/... ./internal/wsi18n/...` (includes `TestCSSClassesDoNotCollideAcrossModules`, `TestRailMarkupAvatarBadges`, `TestRailSubagentIconCSSContract`, `TestRailFavoriteMarkup`, `TestRailRows*`)
@@ -329,3 +340,8 @@ Placed inside `.hiw` (after `.hb`, `.qdot`, `.hstar`) by `applyRailRemoteMarks()
   - Plus `TestRemoteChatE2EBrowser` (or the remote-chat rail binding browser test) covering `.remote-dot` on hosted and non-hosted `remote_bound` rows
 - Visual capture comparison: capture resting and hovered session rail screenshots in both Dark and Light themes (at narrow `200px` and standard `260px`/`280px` widths) and compare side by side against the approved v3 mockup (`ai-docs/assets/mockups/261203/session-rail-compact-layout/index.html` via `git show fa1af8ba5:ai-docs/assets/mockups/261203/session-rail-compact-layout/index.html` when available, and against `## Visual & Geometry Specification`) to verify `C1` subscript proportion, `.remote-dot` placement/halo, resting title gain, and unclipped left/right gutters.
 - `cd agents-plugin-tool && GOOS=windows go vet ./...`
+
+
+## Resolution (2026-12-04)
+
+Implemented Phases 1 and 2 on `impl/track/v0.55.1/canal-truck-slate` (`79bb8062b`..`af0124bfb`): inner `.s1` compact row layout without resting hover reservations or `.hosted` icons, guarded/idempotent `.remote-dot` badge with `js.remote.rail.bound` across all 11 locales, resting-to-hover/focus right-slot swap preserving `<a class="drtail">` clickability and `.d-rfocus` focus handoff, inline `C1` breathing subscript subagent badge (`×N`) with compositor-only `sbn-breathe-soft` keyframes and narrow-width container hide, Home `<1600px` popover-pause fix from `code-review-lite`, Go/Node/Chromium Playwright verification, and Dark/Light `200px`/`260px` visual-gate match against the v3 mockup.
