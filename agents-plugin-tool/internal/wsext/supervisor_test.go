@@ -118,6 +118,7 @@ func runTestExecAdapter() {
 		_, _ = os.Stdout.Write(append(raw, '\n'))
 	}
 	var lastInit InitializeParams
+	var syncCount atomic.Int64
 	var pingCount int
 	var cancelledChallenges []string
 	var nextID int64 = 100
@@ -216,6 +217,15 @@ func runTestExecAdapter() {
 					},
 				})
 
+			case MethodSyncStart:
+				syncCount.Add(1)
+				if behavior == "sync_unsupported" {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RPCError{Code: JSONRPCMethodNotFound, Message: "Method not found"}})
+				} else {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				}
+			case "test/sync_count":
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"count": syncCount.Load()}})
 			case MethodExtPing:
 				// Ping proves the host accepted initialize before the fixture crashes.
 				if behavior == "crash_after_init" {

@@ -250,6 +250,9 @@ func (s *Supervisor) SetRunMode(ctx context.Context, pluginID, runMode string) (
 	runner.mu.Lock()
 	runner.state = state
 	effective := state.EffectiveRunMode(runner.spec.RunMode)
+	if effective != RunModeBackground {
+		runner.syncStartTransport = nil
+	}
 	enabled := state.Enabled
 	running := runner.proc != nil
 	if running {
@@ -258,7 +261,7 @@ func (s *Supervisor) SetRunMode(ctx context.Context, pluginID, runMode string) (
 	}
 	runner.mu.Unlock()
 
-	if enabled && effective == RunModeBackground && !running {
+	if enabled && effective == RunModeBackground {
 		runner.triggerBackgroundStart()
 	}
 	snap := runner.snapshot()
@@ -706,6 +709,10 @@ type pluginRunner struct {
 	transport          *Transport
 	loopCancel         context.CancelFunc
 
+	// The transport identifies a process generation; pending serializes mode re-entry.
+	syncStartTransport *Transport
+	syncStartPending   bool
+
 	starting    bool
 	startDone   chan struct{}
 	startCancel context.CancelFunc
@@ -807,8 +814,37 @@ func (r *pluginRunner) triggerBackgroundStart() {
 		defer cancel()
 		if err := r.ensureRunning(ctx); err != nil {
 			r.recordStartFailure(err)
+			return
 		}
+		r.startBackgroundSync(ctx)
 	}()
+}
+
+// startBackgroundSync runs only on the background worker, never on an HTTP caller.
+// Probe even without sync_push: v1 capabilities do not enumerate supported methods.
+func (r *pluginRunner) startBackgroundSync(ctx context.Context) {
+	r.mu.Lock()
+	tr := r.transport
+	if tr == nil || r.proc == nil || !r.state.Enabled || r.state.EffectiveRunMode(r.spec.RunMode) != RunModeBackground || r.sup.isClosed() || r.syncStartPending || r.syncStartTransport == tr {
+		r.mu.Unlock()
+		return
+	}
+	r.syncStartTransport = tr
+	r.syncStartPending = true
+	r.mu.Unlock()
+	err := tr.Call(ctx, MethodSyncStart, map[string]any{}, nil)
+	r.mu.Lock()
+	r.syncStartPending = false
+	retry := r.transport != nil && (r.syncStartTransport != tr || r.transport != tr)
+	r.mu.Unlock()
+	// Missing optional methods must not become process-start failures.
+	var rpcErr *RPCError
+	if err != nil && !(errors.As(err, &rpcErr) && rpcErr.Code == JSONRPCMethodNotFound) {
+		r.sup.emitLog(LogEntry{PluginID: r.pluginID, Source: "host", Level: "warn", Message: "background sync/start: " + err.Error(), At: r.sup.now()})
+	}
+	if retry {
+		r.triggerBackgroundStart()
+	}
 }
 
 func (s *Supervisor) isClosed() bool {
@@ -1065,6 +1101,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spe
 	go r.watchExit(gen, mp, tr, stdoutR, loopCancel)
 	go r.pingLoop(loopCtx, gen, mp, tr)
 	go r.idleLoop(loopCtx, gen)
+	r.triggerBackgroundStart()
 	return nil
 }
 
