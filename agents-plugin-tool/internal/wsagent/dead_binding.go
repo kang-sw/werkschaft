@@ -522,6 +522,7 @@ func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 		delete(r.deadBindings, rec.ReplyID)
 		if _, ok := r.closedIndex[rec.ReplyID]; ok {
 			r.storeClosedLocked(rec, r.memoryClosedState(rec))
+			r.bumpClosedRevLocked(rec.ReplyID)
 		}
 		r.mu.Unlock()
 		r.pruneClosedBase()

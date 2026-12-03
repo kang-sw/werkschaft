@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,7 +71,13 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					h.runner.conv(id).update(func(rec *Record) { seedRetentionPayload(rec); clearTransientQueues(rec) })
+					h.runner.conv(id).update(func(rec *Record) {
+						seedRetentionPayload(rec)
+						// Normal runtime expiry requires an empty Mail queue; leave
+						// Queued, Reports, Steered, and PendingReports intact so
+						// conv.closeIf must drain them on retirement.
+						rec.Mail = nil
+					})
 				}
 				ring := wslive.RingDir(wsdashboard.SessionDir(h.dir, id))
 				unpin := wslive.PinRing(ring)
@@ -80,6 +87,14 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 				}
 			}
 			clk.advance(3 * day)
+			if !startup {
+				for _, id := range []string{a, b} {
+					rec := h.record(id)
+					if len(rec.Queued) == 0 || len(rec.Reports) == 0 || len(rec.Steered) == 0 || len(rec.PendingReports) == 0 {
+						t.Fatalf("runtime queues empty before expiry for %s: %+v", id, rec)
+					}
+				}
+			}
 			if startup {
 				h.start()
 			} else if !h.runner.expire(a) {
@@ -651,5 +666,117 @@ func TestClosedRetentionRestartSnapshotEvidenceAndCommands(t *testing.T) {
 	}
 	if afterIO := wsstate.FileIOCounters(); !reflect.DeepEqual(beforeIO, afterIO) || reads.Load() != snapReads {
 		t.Fatalf("post-eviction enumeration performed I/O: before=%v after=%v snapshots=%d", beforeIO, afterIO, reads.Load()-snapReads)
+	}
+}
+
+func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		for _, wakeRefused := range []bool{false, true} {
+			name := fmt.Sprintf("durable=%v/wakeRefused=%v", durable, wakeRefused)
+			t.Run(name, func(t *testing.T) {
+				clk := newTestClock()
+				h, _ := agentHarness(t, func(o *Options) {
+					o.Now = clk.Now
+					o.ChildWaitingDays = 2
+					if durable {
+						backends := maps.Clone(o.Backends)
+						reg := backends[BackendClaude]
+						reg.ProcessKind = ProcessDurable
+						backends[BackendClaude] = reg
+						o.Backends = backends
+					}
+				})
+				h.config.heartbeat = time.Hour
+
+				var id string
+				if durable {
+					// Seed a settled durable child record directly so commitDurableRecordIf
+					// and conv.closeDurableIf run with durableRecords open.
+					id = "durableexp"
+					rec := Record{
+						ReplyID: id, WSKey: "key-" + id, Profile: AgentWorkerProfile(BackendClaude),
+						Backend: BackendClaude, Root: h.root,
+						Parent:    &leadParent,
+						CreatedAt: clk.Now().UTC().Format(time.RFC3339),
+						LastTurn:  &PendingReport{ID: "settled", Mark: 1, Result: TurnResult{ID: id, Status: TurnDone, Message: "done"}},
+					}
+					dir := wsdashboard.SessionDir(h.dir, id)
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := h.runner.persistAgentRecord(dir, rec); err != nil {
+						t.Fatal(err)
+					}
+					h.runner.Close()
+					h.start()
+				} else {
+					var p *fakeProc
+					id, p = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "workdir-write"})
+					p.reply("done")
+					eventually(t, "settled child", func() bool {
+						rec := h.record(id)
+						return rec.LastTurn != nil && !rec.TurnOpen
+					})
+					h.asleep(id)
+				}
+
+				c := h.runner.conv(id)
+				if c == nil {
+					t.Fatalf("%s has no open conv", id)
+				}
+				c.do(func() {
+					c.mu.Lock()
+					seedRetentionPayload(&c.rec)
+					if wakeRefused {
+						c.wakeRefused = true
+					} else {
+						c.rec.Mail = nil
+					}
+					c.syncStateLocked()
+					c.mu.Unlock()
+				})
+
+				before := c.record()
+				if len(before.Queued) == 0 || len(before.Reports) == 0 || len(before.Steered) == 0 || len(before.PendingReports) == 0 {
+					t.Fatalf("seeded queues empty before expiry: %+v", before)
+				}
+				if wakeRefused && len(before.Mail) == 0 {
+					t.Fatalf("Mail empty before wakeRefused expiry: %+v", before)
+				}
+
+				clk.advance(3 * day)
+				if !h.runner.expire(id) {
+					t.Fatalf("runtime expiry (%s) returned false", name)
+				}
+				eventually(t, "retired record", func() bool { return retainedExpired(h, id) })
+
+				var persisted Record
+				if durable {
+					rows, err := h.runner.durableRecords.DurableAgentRecords(context.Background())
+					if err != nil {
+						t.Fatalf("DurableAgentRecords: %v", err)
+					}
+					for _, row := range rows {
+						if row.ReplyID == id {
+							persisted, err = decodeRecord("durable agent record", id, row.JSON)
+							if err != nil {
+								t.Fatalf("decodeRecord(%s): %v", id, err)
+							}
+							break
+						}
+					}
+					if persisted.ReplyID == "" {
+						t.Fatalf("durable record %s missing after expiry", id)
+					}
+				} else {
+					var err error
+					persisted, err = readRecord(wsdashboard.SessionDir(h.dir, id))
+					if err != nil {
+						t.Fatalf("readRecord(%s): %v", id, err)
+					}
+				}
+				assertRetentionPayload(t, persisted)
+			})
+		}
 	}
 }

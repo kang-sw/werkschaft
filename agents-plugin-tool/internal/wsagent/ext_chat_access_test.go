@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestExtChatRecordT0DefaultsAndDowngrade(t *testing.T) {
@@ -357,4 +360,177 @@ func TestExtChatStartBindingBranchesAndCompanionCreate(t *testing.T) {
 			t.Fatalf("companion grant changed: %v want %v", st.ExtChatAccess, grants)
 		}
 	}
+}
+
+func TestExtChatRevokeDuringClosedHydrationNotOverwritten(t *testing.T) {
+	assertRevokedEverywhere := func(t *testing.T, r *Runner, id, wantModel string) {
+		t.Helper()
+		if got := r.ExtChatAccess(id); len(got) != 0 {
+			t.Fatalf("ExtChatAccess(%s) = %v, want empty", id, got)
+		}
+		var listed *State
+		for _, st := range r.List() {
+			if st.ID == id {
+				copySt := st
+				listed = &copySt
+				break
+			}
+		}
+		if listed == nil || len(listed.ExtChatAccess) != 0 || len(listed.ExtChatAccessEffective) != 0 {
+			t.Fatalf("List(%s) kept revoked grant: %+v", id, listed)
+		}
+		if listed.Observed == nil || listed.Observed.Model != wantModel || listed.ContextTokens == nil || *listed.ContextTokens != 2400 {
+			t.Fatalf("List(%s) lost hydrated snapshot evidence: %+v", id, listed)
+		}
+		got, err := r.Get(id)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", id, err)
+		}
+		if len(got.ExtChatAccess) != 0 || len(got.ExtChatAccessEffective) != 0 {
+			t.Fatalf("Get(%s) kept revoked grant: %+v", id, got)
+		}
+		if got.Observed == nil || got.Observed.Model != wantModel || got.ContextTokens == nil || *got.ContextTokens != 2400 {
+			t.Fatalf("Get(%s) lost hydrated snapshot evidence: %+v", id, got)
+		}
+		reopened, err := r.Reopen(id)
+		if err != nil {
+			t.Fatalf("Reopen(%s): %v", id, err)
+		}
+		if len(reopened.ExtChatAccess) != 0 || len(reopened.ExtChatAccessEffective) != 0 {
+			t.Fatalf("Reopen(%s) resurrected grant: %+v", id, reopened)
+		}
+		if got := r.ExtChatAccess(id); len(got) != 0 {
+			t.Fatalf("post-reopen ExtChatAccess(%s) = %v, want empty", id, got)
+		}
+		persisted, err := readRecord(wsdashboard.SessionDir(r.opts.Dir, id))
+		if err != nil {
+			t.Fatalf("readRecord(%s): %v", id, err)
+		}
+		if len(persisted.ExtChatAccess) != 0 {
+			t.Fatalf("persisted record(%s) resurrected grant: %v", id, persisted.ExtChatAccess)
+		}
+	}
+
+	t.Run("get_evicted", func(t *testing.T) {
+		h := newLeadHarness(t)
+		var gate atomic.Bool
+		var once sync.Once
+		entered := make(chan struct{})
+		proceed := make(chan struct{})
+		t.Cleanup(func() {
+			once.Do(func() {})
+			select {
+			case <-proceed:
+			default:
+				close(proceed)
+			}
+		})
+
+		var targetID string
+		opts := h.opts
+		opts.closedSnapshotRead = func(id string) {
+			if gate.Load() && id == targetID {
+				once.Do(func() { close(entered) })
+				<-proceed
+			}
+		}
+		r := NewRunner(opts)
+		r.Start(nil)
+		t.Cleanup(r.Close)
+
+		st, err := r.CreateLead(BackendClaude, h.root, LeadOptions{ExtChatAccess: []string{"alpha"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		targetID = st.ID
+		if _, err := r.CloseConversation(targetID); err != nil {
+			t.Fatal(err)
+		}
+		writeRetentionSnapshotEvidence(t, opts.Dir, targetID, "claude-hydrated", 2400, 200000, "hydrated-cmd")
+
+		// Force cold eviction so Get runs closedStateWithCommands outside r.mu.
+		r.mu.Lock()
+		delete(r.closed, targetID)
+		delete(r.closedRows, targetID)
+		r.mu.Unlock()
+
+		gate.Store(true)
+		var got State
+		var getErr error
+		getDone := make(chan struct{})
+		go func() {
+			defer close(getDone)
+			got, getErr = r.Get(targetID)
+		}()
+
+		wstestutil.WaitSignal(t, "Get entered snapshot read", entered)
+		if _, err := r.SetExtChatAccess(targetID, nil); err != nil {
+			t.Fatalf("concurrent SetExtChatAccess: %v", err)
+		}
+		close(proceed)
+		wstestutil.WaitSignal(t, "Get finished", getDone)
+		if getErr != nil {
+			t.Fatalf("Get: %v", getErr)
+		}
+		if len(got.ExtChatAccess) != 0 || len(got.ExtChatAccessEffective) != 0 {
+			t.Fatalf("in-flight Get returned revoked grant: %+v", got)
+		}
+		assertRevokedEverywhere(t, r, targetID, "claude-hydrated")
+	})
+
+	t.Run("startup_hydrate_closed_rows", func(t *testing.T) {
+		h := newLeadHarness(t)
+		r1 := NewRunner(h.opts)
+		r1.Start(nil)
+		st, err := r1.CreateLead(BackendClaude, h.root, LeadOptions{ExtChatAccess: []string{"alpha"}})
+		if err != nil {
+			r1.Close()
+			t.Fatal(err)
+		}
+		targetID := st.ID
+		if _, err := r1.CloseConversation(targetID); err != nil {
+			r1.Close()
+			t.Fatal(err)
+		}
+		writeRetentionSnapshotEvidence(t, h.opts.Dir, targetID, "claude-hydrated", 2400, 200000, "hydrated-cmd")
+		r1.Close()
+
+		var once sync.Once
+		entered := make(chan struct{})
+		proceed := make(chan struct{})
+		t.Cleanup(func() {
+			once.Do(func() {})
+			select {
+			case <-proceed:
+			default:
+				close(proceed)
+			}
+		})
+
+		opts := h.opts
+		opts.closedSnapshotRead = func(id string) {
+			if id == targetID {
+				once.Do(func() { close(entered) })
+				<-proceed
+			}
+		}
+		r2 := NewRunner(opts)
+		serving := make(chan struct{})
+		r2.StartForPublication(nil, serving)
+		t.Cleanup(r2.Close)
+		close(serving)
+
+		wstestutil.WaitSignal(t, "hydrateClosedRows entered snapshot read", entered)
+		if _, err := r2.SetExtChatAccess(targetID, nil); err != nil {
+			t.Fatalf("concurrent SetExtChatAccess: %v", err)
+		}
+		close(proceed)
+		wstestutil.Wait(t, "startup row hydrated", func() (bool, string) {
+			r2.mu.Lock()
+			_, ok := r2.closedRows[targetID]
+			r2.mu.Unlock()
+			return ok, "waiting for closedRows"
+		})
+		assertRevokedEverywhere(t, r2, targetID, "claude-hydrated")
+	})
 }
