@@ -460,6 +460,7 @@ type Runner struct {
 	convs           map[string]*conv
 	closed          map[string]Record
 	closedIndex     map[string]closedSummary
+	closedRev       uint64
 	closedCold      list.List
 	closedLRU       map[string]*list.Element
 	closedBasePrune map[string]bool

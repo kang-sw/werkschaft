@@ -35,14 +35,19 @@ func (r *Runner) Get(id string) (State, error) {
 	if resident && hydrated && st.Status != StatusHandedOff {
 		return r.permissionState(st, rec, wsdashboard.SessionDir(r.opts.Dir, id)), nil
 	}
-	rec, ok := r.loadClosedRecord(id)
+	rec, loadRev, ok := r.loadClosedRecordWithRev(id)
 	if !ok {
 		return State{}, errUnknown
 	}
 	st, commands := r.closedStateWithCommands(rec)
 	r.mu.Lock()
-	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen {
-		r.storeHydratedClosedLocked(rec, st)
+	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen &&
+		current.state.ClosedAt == rec.ClosedAt && current.state.HandedOffAt == rec.HandedOffAt {
+		if current.rev == loadRev {
+			r.storeHydratedClosedLocked(rec, st)
+		} else {
+			st = r.mergeHydratedClosedLocked(id, current, st)
+		}
 		r.rememberClosedCommandsLocked(id, commands)
 	}
 	r.mu.Unlock()
@@ -1169,6 +1174,7 @@ func (r *Runner) SetExtChatAccess(id string, plugins []string) (State, error) {
 	st.ExtChatAccess = slices.Clone(plugins)
 	st.ExtChatAccessEffective = slices.Clone(plugins)
 	r.storeClosedLocked(rec, st)
+	r.bumpClosedRevLocked(id)
 	r.mu.Unlock()
 	r.pruneClosedBase()
 	unlock()

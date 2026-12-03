@@ -175,6 +175,7 @@ func (r *Runner) takeClosedCollectionReports(id, nudge string, take func(Pending
 	}
 	r.mu.Lock()
 	r.storeClosedLocked(rec, child)
+	r.bumpClosedRevLocked(id)
 	r.mu.Unlock()
 	r.pruneClosedBase()
 	return reportTexts(*rec.Parent, child, taken, nudge, routed)

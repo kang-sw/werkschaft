@@ -32,6 +32,7 @@ type closedSummary struct {
 	commands                              []wslive.SlashCommand
 	commandsLoaded                        bool
 	hydrated                              bool
+	rev                                   uint64
 }
 
 func (s closedSummary) record() Record {
@@ -96,12 +97,16 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if at.IsZero() {
 		at, _ = time.Parse(time.RFC3339, rec.HandedOffAt)
 	}
-	prev := r.closedIndex[rec.ReplyID]
+	prev, hadPrev := r.closedIndex[rec.ReplyID]
+	rev := prev.rev
+	if !hadPrev {
+		rev = r.nextClosedRevLocked()
+	}
 	s := closedSummary{state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
-		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated}
+		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
 	s.awaitingReport = rec.TurnOpen || len(rec.PendingReports) > 0
 	if last := rec.LastTurn; last != nil {
@@ -220,12 +225,67 @@ func (r *Runner) storeClosedLocked(rec Record, st State) {
 	r.evictClosedColdLocked()
 }
 
+func (r *Runner) nextClosedRevLocked() uint64 {
+	r.closedRev++
+	return r.closedRev
+}
+
+// bumpClosedRevLocked marks an in-place closed-record mutation so concurrent
+// snapshot hydrations merge instead of overwriting live policy or holder fields.
+func (r *Runner) bumpClosedRevLocked(id string) {
+	if s, ok := r.closedIndex[id]; ok {
+		s.rev = r.nextClosedRevLocked()
+		r.closedIndex[id] = s
+	}
+}
+
 func (r *Runner) storeHydratedClosedLocked(rec Record, st State) {
 	r.indexClosedLocked(rec, st)
 	s := r.closedIndex[rec.ReplyID]
 	s.hydrated = true
 	r.closedIndex[rec.ReplyID] = s
 	r.storeClosedLocked(rec, st)
+}
+
+// mergeHydratedClosedLocked publishes snapshot-derived hydration fields onto the
+// current closed summary without overwriting concurrent closed-record mutations
+// in r.closed or r.closedIndex. Caller holds r.mu.
+func (r *Runner) mergeHydratedClosedLocked(id string, current closedSummary, hydrated State) State {
+	merged := cloneClosedState(current.state)
+	if hydrated.Observed != nil {
+		observed := *hydrated.Observed
+		merged.Observed = &observed
+	} else {
+		merged.Observed = nil
+	}
+	merged.Observations = slices.Clone(hydrated.Observations)
+	if hydrated.ContextTokens != nil {
+		tokens := *hydrated.ContextTokens
+		merged.ContextTokens = &tokens
+	} else {
+		merged.ContextTokens = nil
+	}
+	merged.ContextWindow = hydrated.ContextWindow
+	merged.ContextCompaction = cloneUsageCompaction(hydrated.ContextCompaction)
+	if hydrated.ResumeCommand != "" {
+		merged.ResumeCommand = hydrated.ResumeCommand
+	}
+	if hydrated.PermissionLevel != "" {
+		merged.PermissionLevel = hydrated.PermissionLevel
+		merged.PermissionSource = hydrated.PermissionSource
+		merged.PermissionEnforcement = hydrated.PermissionEnforcement
+	}
+	if hydrated.Error != "" && merged.Error == "" {
+		merged.Error = hydrated.Error
+	}
+	current.state = cloneClosedState(merged)
+	current.hydrated = true
+	r.closedIndex[id] = current
+	if r.closedRows == nil {
+		r.closedRows = map[string]State{}
+	}
+	r.closedRows[id] = cloneClosedState(merged)
+	return merged
 }
 
 // removeClosedLocked is a lifecycle removal; cache eviction keeps both indexes.
@@ -243,21 +303,11 @@ func (r *Runner) removeClosedLocked(id string) {
 // loadClosedRecord performs recovery only for an explicit single-record read.
 // Recheck the summary after I/O so forget/reopen cannot resurrect a stale row.
 func (r *Runner) loadClosedRecord(id string) (Record, bool) {
-	r.mu.Lock()
-	if rec, ok := r.closed[id]; ok {
-		r.touchClosedLocked(id)
-		r.evictClosedColdLocked()
-		r.mu.Unlock()
-		r.pruneClosedBase()
-		rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
-		rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
-		return rec, true
-	}
-	s, ok := r.closedIndex[id]
-	r.mu.Unlock()
-	if !ok {
-		return Record{}, false
-	}
+	rec, _, ok := r.loadClosedRecordWithRev(id)
+	return rec, ok
+}
+
+func (r *Runner) readClosedRecordFromStore(id string, s closedSummary) (Record, bool) {
 	var rec Record
 	var err error
 	if r.durableProcess(s.state.Backend) && r.durableRecords != nil {
@@ -286,19 +336,62 @@ func (r *Runner) loadClosedRecord(id string) (Record, bool) {
 	if err != nil || rec.ReplyID == "" {
 		return Record{}, false
 	}
-	r.mu.Lock()
-	current, still := r.closedIndex[id]
-	if !still || current.openGen != s.openGen || current.state.ClosedAt != s.state.ClosedAt || current.state.HandedOffAt != s.state.HandedOffAt {
-		r.mu.Unlock()
-		return Record{}, false
-	}
-	if resident, exists := r.closed[id]; exists {
-		rec = resident
-	}
-	r.storeClosedLocked(rec, current.state)
-	r.mu.Unlock()
-	r.pruneClosedBase()
 	return rec, true
+}
+
+func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
+	for {
+		r.mu.Lock()
+		if rec, ok := r.closed[id]; ok {
+			rev := r.closedIndex[id].rev
+			r.touchClosedLocked(id)
+			r.evictClosedColdLocked()
+			r.mu.Unlock()
+			r.pruneClosedBase()
+			rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+			rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+			return rec, rev, true
+		}
+		s, ok := r.closedIndex[id]
+		r.mu.Unlock()
+		if !ok {
+			return Record{}, 0, false
+		}
+		rec, ok := r.readClosedRecordFromStore(id, s)
+		if !ok {
+			return Record{}, 0, false
+		}
+		r.mu.Lock()
+		current, still := r.closedIndex[id]
+		if !still || current.openGen != s.openGen || current.state.ClosedAt != s.state.ClosedAt || current.state.HandedOffAt != s.state.HandedOffAt {
+			r.mu.Unlock()
+			return Record{}, 0, false
+		}
+		if resident, exists := r.closed[id]; exists {
+			rev := current.rev
+			r.touchClosedLocked(id)
+			r.evictClosedColdLocked()
+			r.mu.Unlock()
+			r.pruneClosedBase()
+			resident.ExtChatAccess = slices.Clone(resident.ExtChatAccess)
+			resident.MCPExtChatAccess = slices.Clone(resident.MCPExtChatAccess)
+			return resident, rev, true
+		}
+		if current.rev != s.rev {
+			// A concurrent closed-record mutation (such as SetExtChatAccess)
+			// updated and evicted the entry before r.mu was reacquired; re-read
+			// so the caller never observes or caches the pre-mutation snapshot.
+			r.mu.Unlock()
+			continue
+		}
+		r.storeClosedLocked(rec, current.state)
+		rev := r.closedIndex[id].rev
+		r.mu.Unlock()
+		r.pruneClosedBase()
+		rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+		rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+		return rec, rev, true
+	}
 }
 
 func clearTransientQueues(rec *Record) {
