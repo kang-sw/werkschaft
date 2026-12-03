@@ -285,3 +285,29 @@ test('a restored selection queues during mounting without probing layout', () =>
   assert.equal(c.BoardViewport.selectedKey(), 't:t4');
   assert.ok(bcol.scrollTop > 0, 'queued selection lands after measuring');
 });
+
+test('boot mounting selection waits for the shared layout pass and drops stale work', () => {
+  const w = world(10), { ctx: c, nodes, bcol, board } = w;
+  vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+  c.swapBoot = true;
+  function mount() {
+    c.BoardViewport.reset();
+    nodes.forEach(n => board.appendChild(n));
+    c.BoardViewport.bind(bcol);
+  }
+  mount();
+  let flushes = 0;
+  const flush = c.BoardViewport.flush;
+  c.BoardViewport.flush = () => { flushes++; return flush(); };
+  c.BoardViewport.select(nodes[4], { force: true });
+  c.BoardViewport.select(nodes[5], { force: true });
+  assert.equal(flushes, 0, 'boot selection never flushes synchronously');
+  assert.equal(c.lpReads.length, 1, 'mounting selections coalesce');
+  mount();
+  c.BoardViewport.select(nodes[6], { force: true });
+  c.wsLayoutFlush();
+  assert.equal(flushes, 1, 'the ended generation cannot flush the new board');
+  assert.equal(c.BoardViewport.ready(), true);
+  assert.equal(c.BoardViewport.selectedKey(), 't:t6');
+  assert.ok(bcol.scrollTop > 0);
+});

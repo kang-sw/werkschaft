@@ -405,9 +405,11 @@ const probe = () => {
     const go = async id => {
       const state = await shell.evaluate(id => {
         const state = window.WsShellState?.(), on = state?.on;
+        const scalars = entry => entry && Object.fromEntries(Object.entries(entry)
+          .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value)));
         const before = { id, at: performance.now(), cacheLimit: window.WsShell?.cacheLimit,
-          on: on && { swap: on.swap, ready: on.ready, loaded: on.loaded, rid: on.f.rid },
-          want: !!state?.want, capable: on?.el.contentWindow.wsCanSwapSession?.() };
+          onKeys: Object.keys(on || {}), on: scalars(on), want: scalars(state?.want),
+          capable: on?.el?.contentWindow?.wsCanSwapSession?.() };
         const clicks = [];
         const observe = e => clicks.push({ defaultPrevented: e.defaultPrevented, button: e.button });
         window.addEventListener('click', observe);

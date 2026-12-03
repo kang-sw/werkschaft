@@ -44,7 +44,17 @@ const stopTimer = id => { if (id) clearTimeout(id); return 0; };
 const keyIndex = key => (key && getModel().indexByKey.has(key) ? model.indexByKey.get(key) : -1);
 const indexOfNode = n => { var i = keyIndex(keyOf(n)); return i >= 0 ? i : nodes.indexOf(n); };
 const readingIndex = () => { var i = reading ? keyIndex(reading.key) : -1; return i >= 0 ? i : Math.max(0, visStart); };
-const flushNow = () => { if (!depth) runFrame(); };
+// Boot writes regions and slots before its shared layout pass. A mounting
+// selection joins that pass instead of measuring half-built session content.
+var bootFrameGen = 0;
+const flushNow = () => {
+  if (depth) return;
+  if (phase === MOUNTING && typeof swapBoot !== "undefined" && swapBoot && typeof wsReadPhase === "function") {
+    if (bootFrameGen === gen) return;
+    var g = bootFrameGen = gen;
+    wsReadPhase(() => { if (bootFrameGen === g) bootFrameGen = 0; if (g === gen) runFrame(); });
+  } else runFrame();
+};
 const idleUnlessHeld = () => { if (!inputHeld()) armIdle(); };
 const dropJump = () => { jump = null; deadman = stopTimer(deadman); };
 // A navigation owns the place: an open keep (its handle may never finish) must not pull it back.
