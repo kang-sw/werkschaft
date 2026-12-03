@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS chat_conversation_host_prefs (
     plugin_id                  TEXT NOT NULL,
     workspace_ext_id           TEXT NOT NULL,
     conversation_ext_id        TEXT NOT NULL,
-    agent_read_opt_in          INTEGER NOT NULL DEFAULT 0, -- 0=false (fail-closed default for 261201)
+    agent_read_opt_in          INTEGER NOT NULL DEFAULT 0, -- 0=false (fail-closed default)
     allow_approval_mode        INTEGER NOT NULL DEFAULT 0, -- 0=draft-only; 1=permits mode:"approval"
     local_last_read_ext_msg_id TEXT NOT NULL DEFAULT '',
     local_last_read_ts_ms      INTEGER NOT NULL DEFAULT 0,
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS chat_conversation_host_prefs (
     PRIMARY KEY (plugin_id, workspace_ext_id, conversation_ext_id)
 );
 
--- Shared draft & 1-click owner approval queue aligned with 261201-feat-ws-ext-chat-mcp-integration.
+-- Shared draft & 1-click owner approval queue for external chat integration.
 CREATE TABLE IF NOT EXISTS chat_proposals (
     proposal_id          TEXT PRIMARY KEY,
     plugin_id            TEXT NOT NULL,

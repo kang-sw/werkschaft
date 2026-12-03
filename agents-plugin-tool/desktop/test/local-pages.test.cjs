@@ -271,6 +271,9 @@ test('local preload exposes activation-gated Linux titlebar commands after unifi
     });
   };
   restoreGlobals({ window, document, CustomEvent, MutationObserver });
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+  t.after(() => Object.defineProperty(process, 'platform', savedPlatform));
   const loaded = loadPreload(PRELOAD, {
     sendSync: (channel) => {
       if (channel === LOCAL_CHANNELS.TITLEBAR_INIT) return { platform: 'linux' };
