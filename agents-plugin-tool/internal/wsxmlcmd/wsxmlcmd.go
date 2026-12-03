@@ -1019,7 +1019,7 @@ func joinBody(segs []bodySegment) (string, string) {
 	for i := range segs {
 		if segs[i].text != "" || segs[i].raw {
 			if !segs[i].raw {
-				if i+1 < len(segs) && segs[i+1].raw && isRawBoundaryIndent(segs[i].text) {
+				if !segs[i].cdata && i+1 < len(segs) && segs[i+1].raw && isRawBoundaryIndent(segs[i].text) {
 					segs[i].text = ""
 				}
 				segs[i].text = stripLeadingNewline(segs[i].text)
@@ -1030,7 +1030,7 @@ func joinBody(segs []bodySegment) (string, string) {
 	for i := len(segs) - 1; i >= 0; i-- {
 		if segs[i].text != "" || segs[i].raw {
 			if !segs[i].raw {
-				if i > 0 && segs[i-1].raw && isRawBoundaryIndent(segs[i].text) {
+				if !segs[i].cdata && i > 0 && segs[i-1].raw && isRawBoundaryIndent(segs[i].text) {
 					segs[i].text = ""
 				}
 				segs[i].text = stripTrailingNewline(segs[i].text)

@@ -644,6 +644,14 @@ func TestRawBoundaryIndentation(t *testing.T) {
 			in:   "\n  <tr:raw>left</tr:raw>\n  middle\n  <tr:raw>right</tr:raw>\n",
 			want: "left\n  middle\n  right",
 		},
+		"CDATA before raw": {
+			in:   "<![CDATA[\n  ]]><tr:raw>x</tr:raw>",
+			want: "  x",
+		},
+		"CDATA after raw": {
+			in:   "<tr:raw>x</tr:raw><![CDATA[\n  ]]>",
+			want: "x\n  ",
+		},
 	} {
 		cmds, problems := parse(testGrammar, "<tr:note>"+tc.in+"</tr:note>")
 		if len(problems) > 0 || len(cmds) != 1 || cmds[0].Body != tc.want {
