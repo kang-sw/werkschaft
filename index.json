@@ -488,7 +488,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T05:59:17Z"
+        "touched_at": "2026-12-03T06:00:42Z",
+        "impl": {
+          "branch": "impl/develop/omega-purr-gauze"
+        }
       }
     },
     "261203-chore-ws-view-authoring-guidance-and-em-code-reset": {
