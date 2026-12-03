@@ -196,3 +196,43 @@ func TestCoreWorkspaceParamsJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotRejectedReplacementPreservesRecordAndProjection(t *testing.T) {
+	cache, _ := projectorFixture(t)
+	ctx := context.Background()
+	original := fixtureNote("a", "original")
+	if _, err := cache.Upsert(ctx, "demo-ext", CacheUpsertParams{Records: []CacheUpsertRecord{original}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []map[string]any{
+		{"unknown_column": "bad"},
+		{"body": "invalid"},
+	} {
+		replacement := fixtureNote("a", "")
+		replacement.Data = data
+		res, err := cache.Upsert(ctx, "demo-ext", CacheUpsertParams{
+			Mode:    CacheUpsertModeReplaceSnapshot,
+			Scope:   map[string]any{"type": "test_note", "bucket": "b"},
+			Records: []CacheUpsertRecord{replacement},
+		})
+		if err != nil || res.Applied != 0 || len(res.Rejected) != 1 {
+			t.Fatalf("rejected snapshot = %+v, %v", res, err)
+		}
+		row, found, err := cache.GetRecord(ctx, "demo-ext", "test_note", original.Key)
+		if err != nil || !found || row.Tombstone || row.Data["body"] != "original" {
+			t.Fatalf("prior row = %+v, found=%v, err=%v", row, found, err)
+		}
+		if err := cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+			var body string
+			if err := tx.QueryRow("SELECT body FROM projected WHERE plugin=? AND key=?", "demo-ext", "a").Scan(&body); err != nil {
+				return err
+			}
+			if body != "original" {
+				return fmt.Errorf("projection body = %q", body)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

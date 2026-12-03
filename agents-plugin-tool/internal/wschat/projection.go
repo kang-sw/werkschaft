@@ -65,6 +65,9 @@ func (p *Projector) Migrate(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, projectionDDL); err != nil {
 		return err
 	}
+	if err := migrateVisibleFTS(ctx, tx); err != nil {
+		return err
+	}
 	// Buffer before writing: the cache holds one connection and the cursor must
 	// close before any projection hooks execute.
 	rows, err := tx.QueryContext(ctx, `SELECT plugin_id,record_type,key_json,data_json,tombstone,updated_at FROM ext_records WHERE record_type IN ('chat.workspace','chat.conversation','chat.message','chat.user','chat.org_node') ORDER BY rowid`)
