@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T12:04:32Z"
+        "touched_at": "2026-12-03T12:07:11Z",
+        "impl": {
+          "branch": "impl/develop/dice-spilt-hardy"
+        }
       }
     },
     "261203-feat-settings-workflow-ia-reorg-and-search": {
