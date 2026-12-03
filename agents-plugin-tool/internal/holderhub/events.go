@@ -353,6 +353,12 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 				return
 			case <-delay.C:
 			}
+			h.mu.Lock()
+			retired := h.closed || h.generations[g.record.ID] != g
+			h.mu.Unlock()
+			if retired {
+				return
+			}
 			h.Scan()
 			h.mu.Lock()
 			connected := g.client != nil && g.client.Err() == nil
