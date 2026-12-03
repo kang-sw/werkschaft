@@ -67,15 +67,19 @@ func loadReleaseNotes() ([]releaseNoteRecord, error) {
 			}
 			releaseNotesRecords = append(releaseNotesRecords, record)
 		}
-		sort.Slice(releaseNotesRecords, func(i, j int) bool {
-			a, b := releaseNotesRecords[i].Version, releaseNotesRecords[j].Version
-			if cmp := CompareVersions(a, b); cmp != 0 {
-				return cmp > 0
-			}
-			return a > b
-		})
+		sortReleaseNotes(releaseNotesRecords)
 	})
 	return releaseNotesRecords, releaseNotesError
+}
+
+func sortReleaseNotes(records []releaseNoteRecord) {
+	sort.Slice(records, func(i, j int) bool {
+		a, b := records[i].Version, records[j].Version
+		if cmp := CompareVersions(a, b); cmp != 0 {
+			return cmp > 0
+		}
+		return a > b
+	})
 }
 
 func selectDefaultVersion(binaryVersion string, records []releaseNoteRecord) string {

@@ -21,16 +21,18 @@ func TestReleaseNotesAllLocalesParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(records) < 2 {
-		t.Fatal("need two releases")
-	}
-	if records[0].Version != "v0.55.0" || records[1].Version != "v0.54.1" {
-		t.Fatal("unexpected release order")
+		t.Fatal("need at least two embedded releases")
 	}
 	semver := regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 	forbidden := regexp.MustCompile(`(?i)/settings\?section=|TODO|TBD|FIXME|placeholder|not implemented|26[0-9]{4}-[a-z]`)
+	seenVersions := map[string]bool{}
 	for i, record := range records {
-		if i > 0 && CompareVersions(records[i-1].Version, record.Version) < 0 {
-			t.Fatal("unsorted releases")
+		if seenVersions[record.Version] {
+			t.Errorf("duplicate release version %q", record.Version)
+		}
+		seenVersions[record.Version] = true
+		if i > 0 && CompareVersions(records[i-1].Version, record.Version) <= 0 {
+			t.Fatalf("releases not strictly descending: %s before %s", records[i-1].Version, record.Version)
 		}
 		if !semver.MatchString(record.Version) {
 			t.Errorf("invalid version %q", record.Version)
@@ -88,6 +90,13 @@ func TestReleaseNotesAllLocalesParity(t *testing.T) {
 		if len(raw) >= 40960 || strings.Contains(string(raw), "\r") {
 			t.Errorf("%s: size or line endings", file.Name())
 		}
+		var rec releaseNoteRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatalf("%s: %v", file.Name(), err)
+		}
+		if file.Name() != rec.Version+".json" {
+			t.Errorf("%s: filename must match version field %q", file.Name(), rec.Version)
+		}
 	}
 }
 
@@ -111,22 +120,68 @@ func TestReleaseNotesLocaleFallback(t *testing.T) {
 }
 
 func TestReleaseNotesVersionSelection(t *testing.T) {
-	for _, version := range []string{"v0.54.1", "0.54.1", "v0.55.0", "0.55.0", "", "dev", "v0.55.1", "v0.56.0", "v0.53.0"} {
-		want := "v0.55.0"
-		if strings.TrimPrefix(version, "v") == "0.54.1" {
-			want = "v0.54.1"
+	records, err := loadReleaseNotes()
+	if err != nil || len(records) < 2 {
+		t.Fatalf("embedded records: %v (len=%d)", err, len(records))
+	}
+	newest := records[0].Version
+	older := records[len(records)-1].Version
+	for _, tc := range []struct {
+		binary string
+		want   string
+	}{
+		{newest, newest},
+		{strings.TrimPrefix(newest, "v"), newest},
+		{older, older},
+		{strings.TrimPrefix(older, "v"), older},
+		{"", newest},
+		{"dev", newest},
+		{"v99.0.0", newest},
+		{"v0.0.1", newest},
+	} {
+		got, err := releaseNotesPayload("en", tc.binary)
+		if err != nil || got.DefaultVersion != tc.want || got.BinaryVersion != tc.binary {
+			t.Errorf("embedded %q: got default=%q binary=%q err=%v, want %q", tc.binary, got.DefaultVersion, got.BinaryVersion, err, tc.want)
 		}
-		got, err := releaseNotesPayload("en", version)
-		if err != nil || got.DefaultVersion != want || got.BinaryVersion != version {
-			t.Errorf("%s: %+v, %v", version, got, err)
-		}
+	}
+
+	// Synthetic fixtures: adding a newer release (v0.55.1) and re-keying on tag collision.
+	added := []releaseNoteRecord{{Version: "v0.54.1"}, {Version: "v0.55.1"}, {Version: "v0.55.0"}}
+	sortReleaseNotes(added)
+	if added[0].Version != "v0.55.1" || added[1].Version != "v0.55.0" || added[2].Version != "v0.54.1" {
+		t.Fatalf("added sort order: %+v", added)
+	}
+	if got := selectDefaultVersion("0.55.1", added); got != "v0.55.1" {
+		t.Errorf("added exact match = %q, want v0.55.1", got)
+	}
+	if got := selectDefaultVersion("0.55.0", added); got != "v0.55.0" {
+		t.Errorf("added prior match = %q, want v0.55.0", got)
+	}
+	if got := selectDefaultVersion("dev", added); got != "v0.55.1" {
+		t.Errorf("added unmatched fallback = %q, want v0.55.1", got)
+	}
+
+	rekeyed := []releaseNoteRecord{{Version: "v0.54.1"}, {Version: "v0.55.1"}}
+	sortReleaseNotes(rekeyed)
+	if rekeyed[0].Version != "v0.55.1" {
+		t.Fatalf("rekeyed sort order: %+v", rekeyed)
+	}
+	if got := selectDefaultVersion("0.55.1", rekeyed); got != "v0.55.1" {
+		t.Errorf("rekeyed exact match = %q, want v0.55.1", got)
+	}
+	if got := selectDefaultVersion("0.55.0", rekeyed); got != "v0.55.1" {
+		t.Errorf("rekeyed unmatched fallback = %q, want v0.55.1", got)
 	}
 }
 
 func TestReleaseNotesHTTPHandler(t *testing.T) {
+	records, err := loadReleaseNotes()
+	if err != nil || len(records) < 2 {
+		t.Fatalf("embedded records: %v (len=%d)", err, len(records))
+	}
 	dir := t.TempDir()
 	d := &Daemon{dir: dir}
-	d.endpoint.Version = "0.54.1"
+	d.endpoint.Version = strings.TrimPrefix(records[len(records)-1].Version, "v")
 	cookie, err := d.localhostCookieValue()
 	if err != nil {
 		t.Fatal(err)
