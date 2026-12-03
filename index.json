@@ -557,17 +557,7 @@
       }
     },
     "261203-feat-ws-view-panel-diff-gutter": {
-      "registered_at": "2026-12-03T06:43:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T14:42:54Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/gents-gown-slab"
-        }
-      }
+      "registered_at": "2026-12-03T06:43:19Z"
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
