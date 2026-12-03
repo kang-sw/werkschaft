@@ -61,8 +61,13 @@
         // Read styles on live nodes: stylesheet visibility is lost in a clone.
         // Copy only intersecting nodes, clipping text at the range endpoints.
         var fragment = doc.createDocumentFragment(), root = range.commonAncestorContainer;
+        // A closed disclosure renders only its first direct summary branch.
+        function closedDetailBody(node) {
+          var parent = node.parentNode;
+          return parent && parent.nodeType === 1 && parent.matches("details:not([open])") && node !== parent.querySelector(":scope > summary");
+        }
         function copySelected(node, parent) {
-          if (!range.intersectsNode(node)) return;
+          if (!range.intersectsNode(node) || closedDetailBody(node)) return;
           if (node.nodeType === 3) {
             var style = window.getComputedStyle(node.parentNode);
             if (style.visibility === "hidden" || style.visibility === "collapse") return;
@@ -79,7 +84,7 @@
         // The common ancestor itself is not included by cloneContents either.
         var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
         for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
-          if (el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+          if (closedDetailBody(el) || el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
         }
         if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
         // Detached textContent omits rendered block and explicit line breaks.

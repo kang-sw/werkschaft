@@ -98,6 +98,40 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
     await page.waitForFunction(() => window.diagramSelections.length > 0);
     assert.equal(await page.evaluate(() => window.diagramSelections.at(-1)), visibleCrossing,
       'actual frame selection report excludes hidden/source/CSS-hidden text across a diagram');
+    for (const open of [false, true]) {
+      await page.evaluate(() => { window.diagramSelections = []; });
+      const disclosureHostText = await frame.evaluate(({ source, open }) => {
+        const fixture = document.querySelector('#diagram-selection-fixture');
+        let details = fixture.querySelector('details');
+        if (!details) {
+          details = document.createElement('details');
+          details.innerHTML = '<summary>More</summary><p>HIDDEN BODY</p>';
+          fixture.insertBefore(details, fixture.querySelector('.wsv-cam-viewport'));
+        }
+        details.open = open;
+        const tail = fixture.lastChild;
+        const range = document.createRange();
+        range.setStart(fixture.querySelector('p').firstChild, 0);
+        range.setEnd(tail.firstChild, tail.textContent.length);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        const topic = document.createElement('section');
+        topic.setAttribute('data-topic', 'test');
+        const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+          source + '; return selectionMentions;')(document,
+          selector => Array.from(fixture.querySelectorAll(selector)),
+          (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+        return mentions(range, topic, topic, 'ignored')[0].text;
+      }, { source: selectionMentionsSource, open });
+      const lines = ['First paragraph', '', 'Second', 'line', '', 'More', ''];
+      if (open) lines.push('HIDDEN BODY', '');
+      lines.push('After diagram');
+      const expected = lines.join(String.fromCharCode(10));
+      assert.equal(disclosureHostText, expected, 'host respects disclosure open=' + open);
+      await page.waitForFunction(() => window.diagramSelections.length > 0);
+      assert.equal(await page.evaluate(() => window.diagramSelections.at(-1)), expected,
+        'actual frame report respects disclosure open=' + open);
+    }
     await frame.evaluate(() => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector('#diagram-selection-fixture .wsv-cam-viewport span'));
