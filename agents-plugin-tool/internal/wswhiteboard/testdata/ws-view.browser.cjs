@@ -35,6 +35,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   }));
  }
  async function snap(frame,name){if(shots)await frame.locator(".wsv-view").first().screenshot({path:path.join(shots,name+".png"),animations:"disabled"});}
+ await require("./ws-view-auto-height.browser.cjs")({page,open,ready});
  for(const name of ["state","class","er","sequence","gantt","timeline","git","pie","mindmap","missing","declarations"]){
   const f=await open(name);await ready(f);const g=await geometry(f);
   console.log("DIAGRAM",name,JSON.stringify({geometry:g,warnings}));

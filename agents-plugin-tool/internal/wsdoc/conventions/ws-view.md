@@ -32,8 +32,8 @@ Body formatting and math are scoped by `<v:article>`:
 
 ```xml
 <ws:view state="tab=overview">
-  <v:mermaid height="430">
-    flowchart LR
+  <v:mermaid>
+    flowchart TD
       A[API] --> B[Store]
     <v:node for="A" title="API" summary="Request boundary">
       <p>Inspect the request.</p>
@@ -59,6 +59,8 @@ Body formatting and math are scoped by `<v:article>`:
   </v:article>
 </ws:view>
 ```
+
+Prefer vertical `flowchart TD` by default so diagrams stay readable at `100%` zoom in narrow and medium panes; reserve `LR` for compact 2–3 node horizontal flows. Omit `height` (or use `height="auto"`) for automatic natural sizing clamped to `360–720px` (`440–720px` with `<v:beat>`). Set a positive numeric pixel height, such as `height="480"` or `height="480px"`, for an explicit override.
 
 Declare Mermaid IDs before referencing them. Flowchart/graph `<v:node>` elements render as embedded 3-tier cards: title/badge, summary, and a recessed detail body rendered inline inside the card; cards are auto-sized for Dagre, so omit `w`/`h` unless overriding the default width or minimum height floor. Cards support click focus/selection and have no detail popover or side-sheet. `stateDiagram-v2`, `classDiagram`, `erDiagram`, `sequenceDiagram`, and `gantt` retain native SVG targets with highlighting, panning, and click-triggered detail popovers/side-sheets. Other types (timeline, gitGraph, pie, mindmap) provide full-diagram overview with beat narratives. Scene/beat `focus` accepts comma-separated IDs. Inside `<v:mermaid>`, `<v:beat focus="...">` stays a diagram scrollytelling beat; outside `<v:mermaid>`, `<v:beat num="..." title="...">` is an editorial section.
 

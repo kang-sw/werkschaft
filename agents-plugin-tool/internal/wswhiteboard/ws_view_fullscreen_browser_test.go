@@ -18,7 +18,7 @@ func TestWSViewFullscreenBrowser(t *testing.T) {
 	const source = "```mermaid\nflowchart LR\nMarkdown-->Lightbox\n```\n\n" + `<ws:view state="tab=first">
 <v:tabs state="tab"><v:tab value="first" label="First"/><v:tab value="second" label="Second"/></v:tabs>
 <v:article title="Surrounding prose"><v:beat title="Before">Prose outside the diagram.
-<v:mermaid title="Live flow" height="260">
+<v:mermaid title="Live flow">
 flowchart LR
  A-->B
  <v:node for="A" title="Alpha">Live Alpha detail.</v:node>
@@ -35,7 +35,7 @@ sequenceDiagram
  <v:node for="Alice" title="Alice">Native Alice detail. <v:tabs state="tab"><v:tab value="first" label="First state"/><v:tab value="second" label="Restored state"/></v:tabs></v:node>
  <v:node for="Bob" title="Bob">Native Bob detail.</v:node>
 </v:mermaid>
-<v:mermaid title="Story" height="260">
+<v:mermaid title="Story">
 flowchart LR
  C-->D
  <v:beat title="First beat" focus="C">First narrative.</v:beat>

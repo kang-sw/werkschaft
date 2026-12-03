@@ -495,7 +495,7 @@
 /* Primary 2D architectural dot-grid canvas */
 .wsv-canvas-main {
   position: relative;
-  height: var(--wsv-canvas-h, 420px);
+  height: var(--wsv-canvas-h, 360px);
   min-height: 300px;
   min-width: 0;
   overflow: hidden;
@@ -1104,7 +1104,7 @@
   border-left: 1px solid var(--wsv-kv-sep);
   padding: 14px 16px;
   overflow-y: auto;
-  max-height: var(--wsv-canvas-h, 420px);
+  max-height: var(--wsv-canvas-h, 360px);
 }
 
 @container wsv (min-width: 860px) {
@@ -1123,7 +1123,7 @@
 
 .wsv-canvas-shell.wsv-has-beats {
   grid-template-columns: minmax(0, 1fr);
-  height: min(var(--wsv-canvas-h, 540px), 78vh);
+  height: var(--wsv-canvas-h, 440px);
   grid-template-rows: minmax(260px, 58%) minmax(180px, 42%);
 }
 
@@ -1316,7 +1316,7 @@
   .wsv-canvas-shell.wsv-has-beats {
     grid-template-columns: minmax(0, 1.58fr) minmax(300px, 1fr);
     grid-template-rows: 1fr;
-    height: min(var(--wsv-canvas-h, 540px), 78vh);
+    height: var(--wsv-canvas-h, 440px);
   }
   .wsv-beat-rail {
     border-top: 0;
@@ -1392,7 +1392,7 @@
 
 /* Content-sized frames must not feed viewport height back into their own size. */
 .doc-body .wsv-canvas-shell.wsv-has-beats {
-  height: var(--wsv-canvas-h, 540px);
+  height: var(--wsv-canvas-h, 440px);
 }
 
 .wsv-beat-body > :is(p, ul, ol, pre) { margin: 6px 0; }
@@ -2458,10 +2458,10 @@
 :is([data-max], :root[data-wb-max]) .wsv-canvas-shell:not(.wsv-has-beats) { grid-template-rows: minmax(0, 1fr); }
 :is([data-max], :root[data-wb-max]) .wsv-canvas-main { min-height: 0; height: 100%; }
 :is([data-max], :root[data-wb-max]) .wsv-art-root :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) { flex: none; height: auto; }
-:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell.wsv-has-beats { height: var(--wsv-canvas-h, 540px); }
-:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell:not(.wsv-has-beats) > .wsv-canvas-main { min-height: 300px; height: var(--wsv-canvas-h, 420px); }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell.wsv-has-beats { height: var(--wsv-canvas-h, 440px); }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell:not(.wsv-has-beats) > .wsv-canvas-main { min-height: 300px; height: var(--wsv-canvas-h, 360px); }
 :is([data-max], :root[data-wb-max]) .wsv-side-sheet { max-height: none; }
-:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-side-sheet { max-height: var(--wsv-canvas-h, 420px); }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-side-sheet { max-height: var(--wsv-canvas-h, 360px); }
 :is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 58fr) minmax(0, 42fr); }
 @container wsv (min-width: 860px) { :is([data-max], :root[data-wb-max]) .wsv-has-beats { grid-template-rows: minmax(0, 1fr); } }
 

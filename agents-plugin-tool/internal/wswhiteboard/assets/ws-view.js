@@ -1836,7 +1836,9 @@
       var hasBeats = spec.beats.length > 0;
       var hasDetailNodes = spec.nodes.some(function (n) { return !!n.detailHtml; });
       var useDetailPanel = !flow && !hasBeats && hasDetailNodes;
-      var canvasH = parseInt(spec.attrs.height || (hasBeats ? "540" : "430"), 10) || 430;
+      var canvasH = parseInt(spec.attrs.height, 10);
+      var autoHeight = !(canvasH > 0);
+      if (autoHeight) canvasH = hasBeats ? 440 : 360;
       var reducedMotion = !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
       var shell = doc.createElement("div");
@@ -3025,6 +3027,19 @@
         hasValidRender = true;
         degenerateRetries = 0;
 
+        if (autoHeight && !focusedMode) {
+          var pad = computePadding();
+          var naturalH = Math.ceil(worldSize.h) + pad.top + pad.bottom + 32;
+          var nextH = Math.max(hasBeats ? 440 : 360, Math.min(720, naturalH));
+          if (nextH !== canvasH) {
+            canvasH = nextH;
+            shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
+          }
+        }
+        // Consume our own height resize before observers run. Minimap and camera
+        // must use the resolved viewport, including subsequent card-growth passes.
+        lastW = viewport.clientWidth;
+        lastH = viewport.clientHeight;
         rebuildMinimap();
         refreshFocusState(false);
         var initFocus = getFocusedIds();
