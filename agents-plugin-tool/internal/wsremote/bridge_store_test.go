@@ -143,6 +143,135 @@ func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
 	}
 }
 
+func TestBridgeStoreV1UpgradeAddsCFTableForLegacyWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), BridgeDBName)
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(bridgeSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenBridgeStore(path, BridgeStoreOptions{DefaultHostName: "legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.CFDeployMetadata(); got != (CFDeployMetadata{}) {
+		t.Fatalf("legacy store unexpectedly restored metadata: %+v", got)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// This is the exact six-value positional write used by v1 binaries.
+	db, err = sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO bridge_serve VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+ transport_kind=excluded.transport_kind,relay_url=excluded.relay_url,host_id=excluded.host_id,
+ host_token=excluded.host_token,pending_host_token=excluded.pending_host_token`,
+		TransportLocalOnly, "", "legacy-host", "", "legacy-pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := store.ServeConfig(); got.PendingHostToken != "legacy-pending" {
+		t.Fatalf("legacy positional write did not survive reopen: %+v", got)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	db, err = sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 1 {
+		t.Fatalf("schema version changed during additive upgrade: %d", version)
+	}
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM bridge_cf_deploy").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("empty metadata table has %d rows", count)
+	}
+	_ = db.Close()
+}
+
+func TestBridgeStoreCFMetadataPromotionDisconnectAndReset(t *testing.T) {
+	s := testBridgeStore(t)
+	host := s.HostIdentity()
+	metadata := CFDeployMetadata{WorkerName: "ws-relay-worker", AccountID: "account-1", PendingRelayURL: "https://worker.example", UpdatedAt: time.Date(2026, 12, 3, 1, 2, 3, 0, time.UTC)}
+	if err := s.SetCFDeployMetadata(metadata); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CFDeployMetadata(); got != metadata {
+		t.Fatalf("metadata cache mismatch: got %+v want %+v", got, metadata)
+	}
+	if err := s.SetServeConfig(ServeConfig{TransportKind: TransportCFOAuth, RelayURL: "https://active.example", HostID: host.HostID, HostToken: "cf-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisconnectServeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := s.ServeConfig()
+	if cfg.TransportKind != TransportLocalOnly || cfg.RelayURL != "" || cfg.HostToken != "" || cfg.PendingHostToken != "cf-token" {
+		t.Fatalf("disconnect did not isolate active credentials: %+v", cfg)
+	}
+	got := s.CFDeployMetadata()
+	if got.PendingRelayURL != "https://active.example" || !got.CFOwnedDevices || got.WorkerName != metadata.WorkerName || got.AccountID != metadata.AccountID {
+		t.Fatalf("disconnect did not stash CF credentials/ownership: %+v", got)
+	}
+	if err := s.PromotePendingHostToken(TransportCFOAuth, "https://verified.example"); err != nil {
+		t.Fatal(err)
+	}
+	got = s.CFDeployMetadata()
+	if got.PendingRelayURL != "" || !got.CFOwnedDevices {
+		t.Fatalf("promotion was not atomic in metadata: %+v", got)
+	}
+	if err := s.ClearCFOwnedDevices(); err != nil {
+		t.Fatal(err)
+	}
+	if s.CFDeployMetadata().CFOwnedDevices {
+		t.Fatal("ownership was not cleared")
+	}
+	if err := s.SetServeConfig(ServeConfig{TransportKind: TransportDirectRelayWS, RelayURL: "https://direct.example", HostID: host.HostID, HostToken: "direct-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.CFDeployMetadata().CFOwnedDevices {
+		t.Fatal("direct relay acquired CF ownership")
+	}
+	if err := s.DisconnectServeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.CFDeployMetadata(); got != (CFDeployMetadata{}) {
+		t.Fatalf("direct credentials leaked into CF metadata: %+v", got)
+	}
+	if err := s.SetCFDeployMetadata(metadata); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResetAfterCFTeardown(true); err != nil {
+		t.Fatal(err)
+	}
+	if s.CFDeployMetadata() != (CFDeployMetadata{}) || s.ServeConfig().TransportKind != TransportLocalOnly {
+		t.Fatalf("teardown reset incomplete: metadata=%+v config=%+v", s.CFDeployMetadata(), s.ServeConfig())
+	}
+}
+
 func TestBridgeStoreMemoryReadsAndIdempotence(t *testing.T) {
 	s := testBridgeStore(t)
 	d := testPairedDevice(t, "dev-phone")

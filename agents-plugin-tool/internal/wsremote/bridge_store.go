@@ -55,6 +55,17 @@ type ServeConfig struct {
 
 func (c ServeConfig) String() string { return "ServeConfig{credentials redacted}" }
 
+// CFDeployMetadata is the persisted, non-secret state for a Cloudflare Worker.
+// Active and pending host tokens remain in ServeConfig so this record can be
+// safely exposed to deploy status callers.
+type CFDeployMetadata struct {
+	WorkerName      string
+	AccountID       string
+	PendingRelayURL string
+	CFOwnedDevices  bool
+	UpdatedAt       time.Time
+}
+
 type DevicePushRecord struct {
 	Endpoint        string `json:"endpoint"`
 	P256DH          string `json:"p256dh"`
@@ -88,6 +99,7 @@ type BridgeStore struct {
 	closed     bool
 	host       HostIdentity
 	serve      ServeConfig
+	cfDeploy   CFDeployMetadata
 	devices    map[string]PairedDevice
 	watermarks map[string]uint64
 	reads      atomic.Int64
@@ -159,6 +171,14 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 			return nil, err
 		}
 	}
+	// This table is additive and must also be created when opening a v1 store
+	// created by an older binary. Keep user_version and bridge_serve unchanged.
+	if err = s.delta(func(tx *sql.Tx) error {
+		_, e := tx.Exec(bridgeCFDeploySchema)
+		return e
+	}); err != nil {
+		return nil, err
+	}
 	if err = s.restoreBridge(); err != nil {
 		return nil, err
 	}
@@ -188,6 +208,16 @@ CREATE TABLE IF NOT EXISTS bridge_watermarks (key TEXT PRIMARY KEY, seq TEXT NOT
 PRAGMA user_version=1;
 `
 
+const bridgeCFDeploySchema = `
+CREATE TABLE IF NOT EXISTS bridge_cf_deploy (
+ singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+ worker_name TEXT NOT NULL DEFAULT '',
+ account_id TEXT NOT NULL DEFAULT '',
+ pending_relay_url TEXT NOT NULL DEFAULT '',
+ cf_owned_devices INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL DEFAULT 0);
+`
+
 func (s *BridgeStore) restoreBridge() error {
 	ctx := context.Background()
 	s.reads.Add(1)
@@ -203,6 +233,16 @@ func (s *BridgeStore) restoreBridge() error {
 		&s.serve.TransportKind, &s.serve.RelayURL, &s.serve.HostID, &s.serve.HostToken, &s.serve.PendingHostToken)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	s.reads.Add(1)
+	var updatedAt int64
+	err = s.conn.QueryRowContext(ctx, "SELECT worker_name,account_id,pending_relay_url,cf_owned_devices,updated_at FROM bridge_cf_deploy WHERE singleton=1").Scan(
+		&s.cfDeploy.WorkerName, &s.cfDeploy.AccountID, &s.cfDeploy.PendingRelayURL, &s.cfDeploy.CFOwnedDevices, &updatedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if updatedAt != 0 {
+		s.cfDeploy.UpdatedAt = time.Unix(0, updatedAt).UTC()
 	}
 	s.reads.Add(1)
 	rows, err := s.conn.QueryContext(ctx, "SELECT device_id,slot_id,label,kind,public_key,slot_token,push_json,paired_at,last_seen_at FROM bridge_devices")
@@ -322,6 +362,76 @@ func (s *BridgeStore) ServeConfig() ServeConfig {
 	return s.serve
 }
 
+func (s *BridgeStore) CFDeployMetadata() CFDeployMetadata {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfDeploy
+}
+
+func writeCFDeployMetadata(tx *sql.Tx, m CFDeployMetadata) error {
+	_, err := tx.Exec(`INSERT INTO bridge_cf_deploy(singleton,worker_name,account_id,pending_relay_url,cf_owned_devices,updated_at)
+VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET worker_name=excluded.worker_name,
+ account_id=excluded.account_id,pending_relay_url=excluded.pending_relay_url,
+ cf_owned_devices=excluded.cf_owned_devices,updated_at=excluded.updated_at`,
+		m.WorkerName, m.AccountID, m.PendingRelayURL, m.CFOwnedDevices, m.UpdatedAt.UnixNano())
+	return err
+}
+
+func deleteCFDeployMetadata(tx *sql.Tx) error {
+	_, err := tx.Exec("DELETE FROM bridge_cf_deploy WHERE singleton=1")
+	return err
+}
+
+func (s *BridgeStore) SetCFDeployMetadata(m CFDeployMetadata) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	if m == s.cfDeploy {
+		return nil
+	}
+	if err := s.delta(func(tx *sql.Tx) error { return writeCFDeployMetadata(tx, m) }); err != nil {
+		return err
+	}
+	s.cfDeploy = m
+	return nil
+}
+
+func (s *BridgeStore) ClearCFDeployMetadata() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	if s.cfDeploy == (CFDeployMetadata{}) {
+		return nil
+	}
+	if err := s.delta(deleteCFDeployMetadata); err != nil {
+		return err
+	}
+	s.cfDeploy = CFDeployMetadata{}
+	return nil
+}
+
+func (s *BridgeStore) ClearCFOwnedDevices() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	if !s.cfDeploy.CFOwnedDevices {
+		return nil
+	}
+	m := s.cfDeploy
+	m.CFOwnedDevices = false
+	if err := s.delta(func(tx *sql.Tx) error { return writeCFDeployMetadata(tx, m) }); err != nil {
+		return err
+	}
+	s.cfDeploy = m
+	return nil
+}
+
 func validateBridgeConfig(c ServeConfig) error {
 	switch c.TransportKind {
 	case TransportLocalOnly:
@@ -363,10 +473,23 @@ func (s *BridgeStore) setConfigLocked(c ServeConfig) error {
 	if c == s.serve {
 		return nil
 	}
-	if err := s.delta(func(tx *sql.Tx) error { return writeBridgeConfig(tx, c) }); err != nil {
+	m := s.cfDeploy
+	if c.TransportKind == TransportDirectRelayWS {
+		m.CFOwnedDevices = false
+	}
+	if err := s.delta(func(tx *sql.Tx) error {
+		if err := writeBridgeConfig(tx, c); err != nil {
+			return err
+		}
+		if m != s.cfDeploy {
+			return writeCFDeployMetadata(tx, m)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	s.serve = c
+	s.cfDeploy = m
 	return nil
 }
 
@@ -396,7 +519,95 @@ func (s *BridgeStore) PromotePendingHostToken(kind TransportKind, relayURL strin
 	c := s.serve
 	c.TransportKind, c.RelayURL, c.HostToken = kind, relayURL, c.PendingHostToken
 	c.PendingHostToken = ""
-	return s.setConfigLocked(c)
+	if c.HostID == "" {
+		c.HostID = s.host.HostID
+	}
+	if err := validateBridgeConfig(c); err != nil {
+		return err
+	}
+	m := s.cfDeploy
+	m.PendingRelayURL = ""
+	m.CFOwnedDevices = kind == TransportCFOAuth
+	m.UpdatedAt = s.opts.Now()
+	if err := s.delta(func(tx *sql.Tx) error {
+		if err := writeBridgeConfig(tx, c); err != nil {
+			return err
+		}
+		return writeCFDeployMetadata(tx, m)
+	}); err != nil {
+		return err
+	}
+	s.serve, s.cfDeploy = c, m
+	return nil
+}
+
+// DisconnectServeConfig atomically clears active relay credentials. CF OAuth
+// credentials are retained for verify-only reconnect; direct credentials are
+// never copied into the CF metadata row.
+func (s *BridgeStore) DisconnectServeConfig() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	c, m := s.serve, s.cfDeploy
+	next := c
+	next.TransportKind, next.RelayURL, next.HostToken = TransportLocalOnly, "", ""
+	if c.TransportKind == TransportCFOAuth && c.RelayURL != "" && c.HostToken != "" {
+		next.PendingHostToken = c.HostToken
+		m.PendingRelayURL, m.CFOwnedDevices, m.UpdatedAt = c.RelayURL, true, s.opts.Now()
+	} else {
+		next.PendingHostToken = ""
+		if c.TransportKind == TransportDirectRelayWS {
+			m = CFDeployMetadata{}
+		}
+	}
+	if next == c && m == s.cfDeploy {
+		return nil
+	}
+	if err := s.delta(func(tx *sql.Tx) error {
+		if err := writeBridgeConfig(tx, next); err != nil {
+			return err
+		}
+		if m == (CFDeployMetadata{}) {
+			return deleteCFDeployMetadata(tx)
+		}
+		return writeCFDeployMetadata(tx, m)
+	}); err != nil {
+		return err
+	}
+	s.serve, s.cfDeploy = next, m
+	return nil
+}
+
+// ResetAfterCFTeardown clears CF metadata. When purgeServe is false an active
+// direct-relay configuration remains usable, but its pending token is removed.
+func (s *BridgeStore) ResetAfterCFTeardown(purgeServe bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	next := s.serve
+	if purgeServe {
+		next.TransportKind, next.RelayURL, next.HostToken = TransportLocalOnly, "", ""
+	}
+	next.PendingHostToken = ""
+	if next == s.serve && s.cfDeploy == (CFDeployMetadata{}) {
+		return nil
+	}
+	if err := s.delta(func(tx *sql.Tx) error {
+		if next != s.serve {
+			if err := writeBridgeConfig(tx, next); err != nil {
+				return err
+			}
+		}
+		return deleteCFDeployMetadata(tx)
+	}); err != nil {
+		return err
+	}
+	s.serve, s.cfDeploy = next, CFDeployMetadata{}
+	return nil
 }
 
 func clonePairedDevice(d PairedDevice) PairedDevice {

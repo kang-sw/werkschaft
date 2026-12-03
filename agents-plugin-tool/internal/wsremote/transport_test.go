@@ -2,14 +2,19 @@ package wsremote
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -524,6 +529,70 @@ func TestTransportHealthRejectsWrongProtocolAndStatus(t *testing.T) {
 		if err == nil || health.HealthOK || health.Error == nil {
 			t.Fatalf("invalid health %+v %v", health, err)
 		}
+	}
+}
+
+func TestRelayProbeErrorClosedVocabularyAndSanitizedAPI(t *testing.T) {
+	token := "super-secret-probe-detail"
+	var cert *tls.CertificateVerificationError
+	if cert == nil {
+		cert = &tls.CertificateVerificationError{}
+	}
+	cases := []struct {
+		name string
+		err  error
+		code string
+	}{
+		{"dns", &net.DNSError{Err: token, Name: token}, "dns_lookup_failed"},
+		{"tls", cert, "tls_handshake_failed"},
+		{"refused", fmt.Errorf("wrapped: %w", syscall.ECONNREFUSED), "connection_refused"},
+		{"timeout", context.DeadlineExceeded, "timeout"},
+		{"decode", fmt.Errorf("wrapped: %w", io.ErrUnexpectedEOF), "decode_error"},
+		{"fallback", errors.New(token), "network_or_protocol_error"},
+		{"remote-api", &APIError{StatusCode: http.StatusUnauthorized, Code: token, Message: token}, "unauthorized"},
+		{"remote-404", &APIError{StatusCode: http.StatusNotFound, Code: token, Message: token}, "not_found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := relayProbeError(tc.err)
+			if got == nil || got.Code != tc.code {
+				t.Fatalf("got %+v, want code %q", got, tc.code)
+			}
+			if strings.Contains(got.Error(), token) || strings.Contains(got.Message, token) {
+				t.Fatalf("probe error leaked input: %+v", got)
+			}
+			if got.Message != relayProbeMessages[tc.code] {
+				t.Fatalf("got message %q for %s", got.Message, tc.code)
+			}
+		})
+	}
+}
+
+func TestCheckRelayHealthSanitizesTypedAndRemoteFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		code string
+	}{
+		{"decode", "not-json-secret", "decode_error"},
+		{"remote", `{"error":{"code":"attacker-code","message":"remote-secret"}}`, "unauthorized"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.name == "remote" {
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer h.Close()
+			health, err := CheckRelayHealth(context.Background(), h.Client(), h.URL, "hostaaaa", "host-token")
+			if err == nil || health.Error == nil || health.Error.Code != tc.code {
+				t.Fatalf("health=%+v err=%v", health, err)
+			}
+			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "attacker-code") || strings.Contains(health.Error.Message, "remote-secret") {
+				t.Fatalf("health failure leaked untrusted text: health=%+v err=%v", health, err)
+			}
+		})
 	}
 }
 
