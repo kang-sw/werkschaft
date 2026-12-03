@@ -231,12 +231,18 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.conv-reveal-pulse::after { animation: none; opacity: 0; }
 }
 
-/* Session rail compact inner .s1 row layout, hover action swap, and .remote-dot */
+/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, and C1 .sbn badge */
 :root:not([data-theme="light"]) {
   --rc-remote-green: #56d364;
+  --sbn-accent: #67c7d6;
+  --sbn-glow: rgb(103 199 214 / .42);
+  --sbn-num: var(--wb-fg);
 }
 :root[data-theme="light"] {
   --rc-remote-green: #2ea043;
+  --sbn-accent: #0b7a83;
+  --sbn-glow: rgb(11 122 131 / .28);
+  --sbn-num: var(--wb-fg);
 }
 
 .rail .s1 {
@@ -309,6 +315,70 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   background: var(--rc-remote-green);
   box-shadow: 0 0 0 1.5px var(--rs-ground);
   pointer-events: auto;
+}
+
+@container rail-s1 (max-width: 186px) {
+  @media (hover: hover) {
+    .rail .rs:hover .sbn { display: none; }
+  }
+  .rail .rs:focus-within .sbn,
+  .rail .rs.d-holding .sbn,
+  .rail .rs.d-rfocus .sbn { display: none; }
+}
+
+@keyframes sbn-breathe-soft {
+  0%, 100% { opacity: .72; }
+  50% { opacity: 1; }
+}
+.rail .sbn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  vertical-align: middle;
+  user-select: none;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  height: 18px;
+  padding: 1px 6px 0 0;
+  cursor: default;
+}
+.rail .sbn[data-digits="2"] { padding-right: 10px; }
+.rail .sbn[data-digits="3"] { padding-right: 14px; }
+.rail .sbn .i {
+  display: block;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.45;
+  overflow: visible;
+  color: var(--sbn-accent);
+  filter: drop-shadow(0 0 2px var(--sbn-glow));
+  animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+}
+.rail .sbn .d-sbn-sub {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  font-family: var(--wb-sans);
+  font-size: 8.5px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -.03em;
+  color: var(--sbn-num);
+  text-shadow:
+    0 0 2px var(--rs-ground),
+    1px 0 0 var(--rs-ground),
+    -1px 0 0 var(--rs-ground),
+    0 1px 0 var(--rs-ground),
+    0 -1px 0 var(--rs-ground);
+}
+:root[data-animation-paused] .rail .sbn .i,
+.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .rail .sbn,
+  .rail .sbn .i { animation: none; }
 }
 
 

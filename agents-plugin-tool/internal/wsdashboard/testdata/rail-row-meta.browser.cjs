@@ -18,35 +18,47 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
     for (const [scheme, motion] of [['dark', 'no-preference'], ['light', 'reduce']]) {
       // From 1600px the rail is docked: no overlay, no scrim.
       const ctx = await browser.newContext({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: 2, locale: 'en-US', colorScheme: scheme, reducedMotion: motion });
+      if (scheme === 'light') {
+        await ctx.addCookies([{ name: 'ws_dashboard_theme', value: 'light', url: base }]);
+      }
       const page = await ctx.newPage();
       page.on('pageerror', e => errors.push(scheme + ': ' + e.message));
       await page.goto(base + '/');
       await page.locator(row('dotrow')).waitFor();
+      // Wait for applyRailRemoteMarks() to stamp .remote-dot from /api/remote/sessions.
+      await page.locator(row('metaparent') + ' .remote-dot').waitFor({ state: 'attached' });
       const left = (sel) => page.locator(sel).first().evaluate(e => e.getBoundingClientRect().left);
       const height = (id) => page.locator(row(id)).evaluate(e => e.getBoundingClientRect().height);
 
       // Line 1: no robot badge and no policy capsule in any row.
       assert.equal(await page.locator('#r-rail .rs .bots, #r-rail .rs .chip.policy').count(), 0, scheme + ': no robot badge or capsule in a row');
-      // The subagent robot icon overlays the icon's top-right corner, hidden at zero.
-      assert.equal(await page.locator(row('metaparent') + ' .sbn').getAttribute('title'), '1 subagents running', scheme + ': parent subagent tooltip');
-      assert.equal(await page.locator(row('dotrow') + ' .sbn').getAttribute('aria-label'), '12 subagents running', scheme + ': two-digit subagent label');
+      // C1: .sbn lives inside .rl immediately after .rid with robot sprite and ×N text, hidden at zero.
+      assert.equal(await page.locator(row('metaparent') + ' .hiw .sbn').count(), 0, scheme + ': .sbn moved out of .hiw');
+      assert.equal(await page.locator(row('metaparent') + ' .rl > .rid + .sbn').getAttribute('title'), '1 subagents running', scheme + ': parent subagent tooltip');
+      assert.equal(await page.locator(row('metaparent') + ' .sbn').getAttribute('data-digits'), '1', scheme + ': 1-digit data-digits');
+      assert.equal(await page.locator(row('metaparent') + ' .sbn .d-sbn-sub').textContent(), '×1', scheme + ': ×1 subagent count');
+      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '1', scheme + ': 1-digit agentsrow');
+      assert.equal(await page.locator(row('agentsrow') + ' .sbn .d-sbn-sub').textContent(), '×3', scheme + ': ×3 subagent count');
+      assert.equal(await page.locator(row('dotrow') + ' .rl > .rid + .sbn').getAttribute('aria-label'), '12 subagents running', scheme + ': two-digit subagent label');
+      assert.equal(await page.locator(row('dotrow') + ' .sbn').getAttribute('data-digits'), '2', scheme + ': 2-digit data-digits');
+      assert.equal(await page.locator(row('dotrow') + ' .sbn .d-sbn-sub').textContent(), '×12', scheme + ': ×12 subagent count');
       assert.equal(await page.locator(row('dotrow') + ' .sbn use').getAttribute('href'), '#i-robot', scheme + ': robot sprite icon');
       assert.equal(await page.locator(row('plainrow') + ' .sbn').count(), 0, scheme + ': no subagent icon at zero');
       // The question dot carries its count to a reader.
       assert.equal(await page.locator(row('metaparent') + ' .qdot').getAttribute('aria-label'), '2 items to answer', scheme + ': dot label');
       assert.equal(await page.locator(row('kidone') + ' .qdot').getAttribute('aria-label'), '1 item to answer', scheme + ': child dot label');
       assert.equal(await page.locator(row('plainrow') + ' .qdot').count(), 0, scheme + ': no dot without questions');
-      // Overlaying .sbn keeps the name-to-icon gap at 5px without expanding horizontal space.
+      // .hiw-to-.rid gap stays 5px without overlaid .sbn expanding horizontal space.
       const gap = id => page.locator(row(id)).evaluate(r => r.querySelector('.rid').getBoundingClientRect().left - r.querySelector('.hb').getBoundingClientRect().right);
       assert.equal(await gap('plainrow'), 5, scheme + ': no-count gap matches the mockup');
       assert.equal(await gap('idleparent'), 5, scheme + ': no reserved count slot');
       for (const id of ['agentsrow', 'dotrow', 'metaparent', 'kidone']) {
-        assert.equal(await gap(id), 5, scheme + ': ' + id + ' overlaid icon keeps 5px gap');
+        assert.equal(await gap(id), 5, scheme + ': ' + id + ' keeps 5px gap');
       }
       const iconX = await left(row('plainrow') + ' .hb');
       assert.ok(Math.abs(await left(row('dotrow') + ' .hb') - iconX) < 0.5, scheme + ': the dot keeps the icon x');
       const kidX = await left(row('kidfour') + ' .rid');
-      assert.ok(Math.abs(await left(row('kidone') + ' .rid') - kidX) < 0.5, scheme + ': child overlaid icon keeps name x');
+      assert.ok(Math.abs(await left(row('kidone') + ' .rid') - kidX) < 0.5, scheme + ': child keeps name x');
       assert.equal(await gap('kidfour'), 5, scheme + ': child no-count gap');
       // Child rows stay one line, badges or not.
       const kidH = await height('kidfour');
@@ -65,6 +77,179 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         const acts = await page.locator(row(id) + ' .dracts').boundingBox();
         assert.ok(Math.abs((acts.y + acts.height/2) - (s1.y + s1.height/2)) < 1, 'actions centered on row 1');
       }
+
+      // Live animation checks (before test addStyleTag freezes animations).
+      if (scheme === 'dark') {
+        const animBefore = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => {
+          const cs = getComputedStyle(e);
+          return { name: cs.animationName, state: cs.animationPlayState };
+        });
+        assert.equal(animBefore.name, 'sbn-breathe-soft', 'dark: sbn .i uses sbn-breathe-soft');
+        assert.equal(animBefore.state, 'running', 'dark: sbn .i animates when idle');
+        // Opening a popover pauses .sbn .i animation via .rpop-motion-paused.
+        await page.locator(row('agentsrow')).hover();
+        await page.locator(row('agentsrow') + ' .rc-rail-more').click();
+        await page.locator('.rpop.lmenu-pop').waitFor({ state: 'visible' });
+        const animPaused = await page.locator(row('agentsrow') + ' .sbn.rpop-motion-paused .i').evaluate(e => getComputedStyle(e).animationPlayState);
+        assert.equal(animPaused, 'paused', 'dark: popover-open marks .rpop-motion-paused and pauses .sbn .i');
+        // Escape closes popover and keeps focus back on .rc-rail-more.
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => { const el = document.querySelector('.rpop.lmenu-pop'); return !el || el.hidden; });
+        const resumed = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
+          hasPausedCls: e.closest('.sbn').classList.contains('rpop-motion-paused'),
+          state: getComputedStyle(e).animationPlayState,
+          activeTag: document.activeElement ? document.activeElement.className : '',
+          inAgentsRow: document.activeElement ? !!document.activeElement.closest('.rs[data-rid="agentsrow"]') : false,
+        }));
+        assert.equal(resumed.hasPausedCls, false, 'dark: Escape clears .rpop-motion-paused');
+        assert.equal(resumed.state, 'running', 'dark: Escape resumes sbn .i animation');
+        assert.equal(resumed.inAgentsRow, true, 'dark: Escape restores focus inside agentsrow');
+        assert.ok(resumed.activeTag.includes('rc-rail-more'), 'dark: Escape restores focus to .rc-rail-more');
+      } else {
+        const reducedName = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => getComputedStyle(e).animationName);
+        assert.equal(reducedName, 'none', 'light reducedMotion: animation-name is none');
+      }
+
+      // Check both narrow (200px) and wide (260px) rail widths for badges, 28px rows, C1 clipping/hiding, and hover slot swap.
+      const expectedRemoteRgb = scheme === 'dark' ? 'rgb(86, 211, 100)' : 'rgb(46, 160, 67)';
+      for (const railW of [200, 260]) {
+        await page.evaluate(w => document.documentElement.style.setProperty('--rail-w', w + 'px'), railW);
+        await page.mouse.move(1660, 990);
+        await page.evaluate(() => document.activeElement && document.activeElement.blur());
+        // Check unclipped .qdot, .hstar, .remote-dot inside .hiw / .rl / .s1, and resting 28px / zero hover reservation.
+        const restMetrics = await page.evaluate(() => {
+          const rl = document.getElementById('rlist');
+          const inspectRow = (id) => {
+            const rs = document.querySelector('#r-rail .rs[data-rid="' + id + '"]');
+            const s1 = rs.querySelector('.s1');
+            const link = rs.querySelector('.rl');
+            const rid = rs.querySelector('.rid');
+            const sbn = rs.querySelector('.sbn');
+            const tail = rs.querySelector('.drtail');
+            const rhover = rs.querySelector('.d-rhover');
+            const hiw = rs.querySelector('.hiw');
+            const badgeBox = (sel) => {
+              const el = rs.querySelector(sel);
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              const cs = getComputedStyle(el);
+              return { w: r.width, h: r.height, left: r.left, top: r.top, right: r.right, bottom: r.bottom, bg: cs.backgroundColor };
+            };
+            const s1r = s1.getBoundingClientRect();
+            const lkr = link.getBoundingClientRect();
+            const rsr = rs.getBoundingClientRect();
+            return {
+              s1W: s1r.width,
+              s1H: s1r.height,
+              rlRight: lkr.right,
+              rlRect: { left: lkr.left, top: lkr.top, right: lkr.right, bottom: lkr.bottom },
+              rsRect: { left: rsr.left, top: rsr.top, right: rsr.right, bottom: rsr.bottom },
+              ridW: rid.getBoundingClientRect().width,
+              tailW: tail.getBoundingClientRect().width,
+              rhoverDisplay: getComputedStyle(rhover).display,
+              rhoverW: rhover.getBoundingClientRect().width,
+              sbnDisplay: sbn ? getComputedStyle(sbn).display : null,
+              sbnRight: sbn ? sbn.getBoundingClientRect().right : null,
+              sbnText: sbn ? sbn.querySelector('.d-sbn-sub').textContent : null,
+              s1Rect: { left: s1r.left, top: s1r.top, right: s1r.right, bottom: s1r.bottom },
+              hiwRect: hiw.getBoundingClientRect().toJSON(),
+              qdot: badgeBox('.qdot'),
+              hstar: badgeBox('.hstar'),
+              remoteDot: badgeBox('.remote-dot'),
+            };
+          };
+          return {
+            scrollWidth: rl.scrollWidth,
+            clientWidth: rl.clientWidth,
+            metaparent: inspectRow('metaparent'),
+            agentsrow: inspectRow('agentsrow'),
+            dotrow: inspectRow('dotrow'),
+            kidone: inspectRow('kidone'),
+            plainrow: inspectRow('plainrow'),
+          };
+        });
+        assert.ok(restMetrics.scrollWidth <= restMetrics.clientWidth, `${scheme}@${railW}px: rest zero horizontal overflow`);
+        for (const id of ['metaparent', 'agentsrow', 'dotrow', 'kidone', 'plainrow']) {
+          const m = restMetrics[id];
+          assert.ok(m.s1H >= 27.5 && m.s1H <= 29.5, `${scheme}@${railW}px ${id}: resting .s1 height=${m.s1H} (expected ~28px single-line)`);
+          assert.equal(m.rhoverDisplay, 'none', `${scheme}@${railW}px ${id}: .d-rhover hidden at rest`);
+          assert.equal(m.rhoverW, 0, `${scheme}@${railW}px ${id}: zero hover-button width reserved at rest`);
+        }
+        // Unclipped .qdot, .hstar, .remote-dot in metaparent (and .remote-dot color check).
+        const mp = restMetrics.metaparent;
+        assert.ok(mp.qdot && mp.qdot.w > 0 && mp.qdot.h > 0, `${scheme}@${railW}px: .qdot visible`);
+        assert.ok(mp.hstar && mp.hstar.w > 0 && mp.hstar.h > 0, `${scheme}@${railW}px: .hstar visible`);
+        assert.ok(mp.remoteDot && mp.remoteDot.w >= 6.5 && mp.remoteDot.h >= 6.5, `${scheme}@${railW}px: .remote-dot visible`);
+        assert.equal(mp.remoteDot.bg, expectedRemoteRgb, `${scheme}@${railW}px: .remote-dot color`);
+        for (const [bname, b] of [['qdot', mp.qdot], ['hstar', mp.hstar], ['remote-dot', mp.remoteDot]]) {
+          assert.ok(
+            b.left >= mp.rlRect.left - 0.5 && b.top >= mp.rlRect.top - 0.5 && b.right <= mp.rlRect.right + 0.5 && b.bottom <= mp.rlRect.bottom + 0.5,
+            `${scheme}@${railW}px: .${bname} unclipped within .rl (${JSON.stringify(b)} vs ${JSON.stringify(mp.rlRect)})`
+          );
+          assert.ok(
+            b.left >= mp.rsRect.left - 0.5 && b.top >= mp.rsRect.top - 0.5 && b.right <= mp.rsRect.right + 0.5 && b.bottom <= mp.rsRect.bottom + 0.5,
+            `${scheme}@${railW}px: .${bname} unclipped within .rs (${JSON.stringify(b)} vs ${JSON.stringify(mp.rsRect)})`
+          );
+        }
+        assert.equal(restMetrics.plainrow.remoteDot, null, `${scheme}@${railW}px: plainrow has no .remote-dot`);
+        // Resting C1 badge visible and unclipped inside .rl.
+        for (const [id, wantTxt] of [['metaparent', '×1'], ['agentsrow', '×3'], ['dotrow', '×12']]) {
+          const m = restMetrics[id];
+          assert.ok(m.sbnDisplay === 'inline-flex' || m.sbnDisplay === 'flex', `${scheme}@${railW}px ${id}: C1 .sbn visible at rest (got ${m.sbnDisplay})`);
+          assert.equal(m.sbnText, wantTxt, `${scheme}@${railW}px ${id}: C1 text ${wantTxt}`);
+          assert.ok(m.sbnRight <= m.rlRight + 0.5, `${scheme}@${railW}px ${id}: C1 .sbn right (${m.sbnRight}) <= .rl right (${m.rlRight})`);
+        }
+        // Hover & focus-within behavior: right-slot swap, resting title width gain, and clickable .drtail on non-overflowing row.
+        await page.locator(row('kidone')).hover();
+        const hoverKid = await page.locator(row('kidone')).evaluate(rs => ({
+          s1H: rs.querySelector('.s1').getBoundingClientRect().height,
+          ridW: rs.querySelector('.rid').getBoundingClientRect().width,
+          rhoverDisplay: getComputedStyle(rs.querySelector('.d-rhover')).display,
+          tailChildDisplays: [...rs.querySelectorAll('.drtail > *')].map(c => getComputedStyle(c).display),
+          overflow: document.getElementById('rlist').scrollWidth <= document.getElementById('rlist').clientWidth,
+        }));
+        assert.ok(Math.abs(hoverKid.s1H - restMetrics.kidone.s1H) <= 0.1, `${scheme}@${railW}px kidone: hover keeps exact row height (${restMetrics.kidone.s1H} -> ${hoverKid.s1H})`);
+        assert.ok(hoverKid.rhoverDisplay === 'inline-flex' || hoverKid.rhoverDisplay === 'flex', `${scheme}@${railW}px kidone: hover .d-rhover visible (got ${hoverKid.rhoverDisplay})`);
+        assert.ok(hoverKid.tailChildDisplays.every(d => d === 'none'), `${scheme}@${railW}px kidone: .drtail > * hidden on hover`);
+        assert.ok(hoverKid.overflow, `${scheme}@${railW}px kidone: zero horizontal overflow on hover`);
+        if (railW <= 200) {
+          assert.ok(restMetrics.kidone.ridW > hoverKid.ridW + 10, `${scheme}@${railW}px kidone: resting .rid (${restMetrics.kidone.ridW}) > hovered .rid (${hoverKid.ridW})`);
+        }
+        await page.locator(row('plainrow')).hover();
+        const hoverPlain = await page.locator(row('plainrow')).evaluate(rs => {
+          const t = rs.querySelector('.drtail').getBoundingClientRect();
+          return { tailW: t.width, tailH: t.height, rhoverDisplay: getComputedStyle(rs.querySelector('.d-rhover')).display };
+        });
+        assert.ok(hoverPlain.rhoverDisplay === 'inline-flex' || hoverPlain.rhoverDisplay === 'flex', `${scheme}@${railW}px plainrow: hover .d-rhover visible`);
+        assert.ok(hoverPlain.tailH > 0, `${scheme}@${railW}px plainrow: <a class="drtail"> stays in flow on hover`);
+        if (railW >= 260) {
+          await page.locator(row('livesession')).hover();
+          const hoverShort = await page.locator(row('livesession')).evaluate(rs => {
+            const t = rs.querySelector('.drtail').getBoundingClientRect();
+            return { tailW: t.width, tailH: t.height };
+          });
+          assert.ok(hoverShort.tailW > 0 && hoverShort.tailH > 0, `${scheme}@${railW}px livesession: <a class="drtail"> keeps positive clickable box on hover`);
+        }
+        // C1 narrow-width container hide on hover & focus-within at 200px (.s1 <= 186px), visible at 260px.
+        await page.locator(row('agentsrow')).hover();
+        const hoverAgents = await page.locator(row('agentsrow')).evaluate(rs => ({
+          s1W: rs.querySelector('.s1').getBoundingClientRect().width,
+          sbnDisplay: getComputedStyle(rs.querySelector('.sbn')).display,
+        }));
+        if (railW <= 200) {
+          assert.ok(hoverAgents.s1W <= 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) <= 186px`);
+          assert.equal(hoverAgents.sbnDisplay, 'none', `${scheme}@${railW}px: narrow hover hides .sbn`);
+          await page.mouse.move(1660, 990);
+          await page.locator(row('agentsrow') + ' .rl').focus();
+          const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
+          assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :focus-within hides .sbn`);
+        } else {
+          assert.ok(hoverAgents.s1W > 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) > 186px`);
+          assert.ok(hoverAgents.sbnDisplay === 'inline-flex' || hoverAgents.sbnDisplay === 'flex', `${scheme}@${railW}px: wide hover keeps .sbn visible (got ${hoverAgents.sbnDisplay})`);
+        }
+      }
+      await page.evaluate(() => document.documentElement.style.removeProperty('--rail-w'));
+
       await page.addStyleTag({ content: '*{animation-play-state:paused !important; animation-delay:0s !important; animation:none !important}' });
       // idleparent folded keeps the shot to the six states.
       await page.locator(row('idleparent') + ' .kidtog').click();
@@ -91,6 +276,48 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await page.locator(meta + ' .kidtog').click();
       await page.waitForTimeout(150);
       assert.equal(await page.locator(row('kidone')).isVisible(), true, scheme + ': unfolded');
+
+      // Inline rename hides .d-rhover and .sbn, and Escape restores them.
+      await page.locator(row('agentsrow')).hover();
+      await page.locator(row('agentsrow') + ' .drren').click();
+      await page.locator(row('agentsrow') + ' .drinp').waitFor({ state: 'visible' });
+      const renameHidden = await page.locator(row('agentsrow')).evaluate(rs => ({
+        rhoverHidden: rs.querySelector('.d-rhover').hidden || getComputedStyle(rs.querySelector('.d-rhover')).display === 'none',
+        sbnHidden: rs.querySelector('.sbn').hidden || getComputedStyle(rs.querySelector('.sbn')).display === 'none',
+      }));
+      assert.equal(renameHidden.rhoverHidden, true, scheme + ': inline rename hides .d-rhover');
+      assert.equal(renameHidden.sbnHidden, true, scheme + ': inline rename hides .sbn');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.rs[data-rid="agentsrow"] .drinp'));
+      assert.equal(await page.locator(row('agentsrow') + ' .sbn').evaluate(e => e.hidden), false, scheme + ': rename cancel restores .sbn');
+
+      // Keyboard refocus across live rail swap (SSE layout update while .rc-rail-more is focused).
+      await page.locator(row('agentsrow')).hover();
+      await page.locator(row('agentsrow') + ' .rc-rail-more').focus();
+      await page.evaluate(() => fetch('/rail/layout', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'star', rid: 'agentsrow' }),
+      }));
+      await page.locator(row('agentsrow') + ' .hstar').waitFor({ state: 'attached' });
+      const refocusedAfterSwap = await page.evaluate(() => {
+        const el = document.activeElement;
+        return !!el && el.classList.contains('rc-rail-more') && !!el.closest('.rs[data-rid="agentsrow"]');
+      });
+      assert.equal(refocusedAfterSwap, true, scheme + ': live rail swap preserves focus on .rc-rail-more');
+      await page.evaluate(() => fetch('/rail/layout', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'unstar', rid: 'agentsrow' }),
+      }));
+      await page.waitForFunction(() => !document.querySelector('.rs[data-rid="agentsrow"] .hstar'));
+
+      // Direct click on .drtail without prior hover navigates/selects livesession cleanly.
+      await page.mouse.move(1660, 990);
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+      await page.locator(row('livesession') + ' .drtail').click({ position: { x: 4, y: 14 } });
+      await page.waitForFunction(() => location.pathname.includes('livesession') || !!document.querySelector('.rs[data-rid="livesession"].cur'));
+
       await ctx.close();
     }
     assert.deepEqual(errors, []);

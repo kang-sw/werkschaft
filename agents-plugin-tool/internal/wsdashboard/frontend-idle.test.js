@@ -84,7 +84,7 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   assert.match(base, /dash-spin \.8s steps\(12\) infinite/);
   assert.match(base, /dash-pulse 1\.6s steps\(4\) infinite/);
   assert.match(base, /\.hb \.hbr::before\s*\{[^}]*animation: hbspin 1\.1s linear infinite/);
-  assert.match(rail, /rail-blink 1\.4s steps\(4\) infinite/);
+  assert.match(rail, /sbn-breathe-soft 2\.8s ease-in-out infinite/);
   assert.match(conversation, /dash-spin \.8s steps\(12\) infinite/);
   assert.match(base, /:root\[data-animation-paused\][^{]+\{\s*animation-play-state: paused/);
   assert.match(conversation, /\.composer \{ contain: layout style;/);
@@ -117,10 +117,10 @@ test('conic spinners rotate a pseudo-element by transform and every pseudo anima
   assert.match(conversation, /\.hud-node:is\(\[data-state="thinking"\], \[data-state="tool"\]\) \.hud-ring\s*\{[^}]*contain:\s*paint;/);
   assert.doesNotMatch(conversation, /\.hud-node\[data-state="(?:holding|permission)"\] \.hud-ring\s*\{[^}]*contain:\s*paint/);
   // Box-shadow never animates in a perpetual keyframe set; only opacity or transform.
-  for (const name of ['hbspin', 'hud-spin', 'xh-spin', 'hud-hold-breathe', 'hud-perm-pulse', 'attn-flash-ring', 'attn-breathe-ring']) {
+  for (const name of ['hbspin', 'hud-spin', 'xh-spin', 'hud-hold-breathe', 'hud-perm-pulse', 'attn-flash-ring', 'attn-breathe-ring', 'sbn-breathe-soft']) {
     const m = all.match(new RegExp(String.raw`^@keyframes ${name}\b[^\n]*\n(?:[ \t][^\n]*\n)*`, 'm'));
     assert(m, `@keyframes ${name}`);
-    assert.doesNotMatch(m[0], /box-shadow|--[a-z]/, `${name} animates only transform or opacity`);
+    assert.doesNotMatch(m[0], /box-shadow|filter|--[a-z]/, `${name} animates only transform or opacity`);
   }
   for (const [css, sel] of [[base, '.hb .hbr::before'], [conversation, '.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before'], [exec, '[data-st="running"] .xring::before']]) {
     const i = css.indexOf(sel + ' {'); assert(i >= 0, sel);

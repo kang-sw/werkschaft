@@ -150,9 +150,13 @@ async function settleNoAutoRename(page, id) {
       const gap = id => page.locator(row(id)).evaluate(e => e.querySelector('.rid').getBoundingClientRect().left - e.querySelector('.hb').getBoundingClientRect().right);
       assert.equal(await gap('plainrow'), 5, 'no-count gap equals mockup 5px');
       assert.equal(await gap('kidrow'), 5, 'child no-count gap equals mockup 5px');
-      // 3996eb829: .sbn overlays the top-right corner of .hb as a robot icon instead of pushing .rid right.
-      assert.equal(await gap('agentsrow'), 5, 'overlaid subagent robot icon keeps 5px gap');
-      assert.equal(await gap('dotrow'), 5, 'overlaid subagent robot icon keeps 5px gap on two-digit count');
+      // C1: .sbn sits inside .rl immediately after .rid (no overlay on .hb); .rid gap stays 5px.
+      assert.equal(await gap('agentsrow'), 5, 'C1 subagent badge keeps 5px gap');
+      assert.equal(await gap('dotrow'), 5, 'C1 subagent badge keeps 5px gap on two-digit count');
+      assert.equal(await page.locator(row('agentsrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '1');
+      assert.equal(await page.locator(row('dotrow') + ' .rl > .rid + .sbn').getAttribute('data-digits'), '2');
+      assert.equal(await page.locator(row('agentsrow') + ' .sbn .d-sbn-sub').textContent(), '×3');
+      assert.equal(await page.locator(row('dotrow') + ' .sbn .d-sbn-sub').textContent(), '×12');
       assert.equal(await page.locator(row('agentsrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       assert.equal(await page.locator(row('dotrow') + ' .sbn use').getAttribute('href'), '#i-robot');
       await openMenu(page, 'agentsrow');
