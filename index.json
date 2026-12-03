@@ -495,6 +495,9 @@
     "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
       "registered_at": "2026-12-02T22:42:50Z"
     },
+    "261203-feat-session-retention-180d-bottlenecks-and-bin-gc": {
+      "registered_at": "2026-12-03T05:01:49Z"
+    },
     "261203-feat-ws-chat-wb-receipt-view-preview": {
       "registered_at": "2026-12-02T22:53:18Z"
     },
