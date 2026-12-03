@@ -10,7 +10,7 @@
 :root[data-desktop-titlebar="linux"] .desktop-cap:active { background: color-mix(in srgb, #1b1d21 13%, #e9e8e3); color: #1b1d21; }
 :root:not([data-theme="light"])[data-desktop-titlebar="linux"] .desktop-cap:hover { background: #2b2d32; color: #e7e7e4; }
 :root:not([data-theme="light"])[data-desktop-titlebar="linux"] .desktop-cap:active { background: color-mix(in srgb, #e7e7e4 13%, #2b2d32); color: #e7e7e4; }
-:root[data-desktop-titlebar="linux"] .desktop-cap-close:hover { background: #c42b1c; color: #ffffff; }
-:root[data-desktop-titlebar="linux"] .desktop-cap-close:active { background: #b22a1b; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover { background: #c42b1c; color: #ffffff; }
+:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:active { background: #b22a1b; color: #ffffff; }
 :root[data-desktop-titlebar="linux"] .desktop-cap .restore, :root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
 :root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }
