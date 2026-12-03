@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6f961c559862ea38
 sage-review-completeness-reviewed: 6f961c559862ea38
+completed: 2026-12-03
 ---
 
 # Chat whiteboard receipt card <ws:view> semantic summary preview
@@ -68,41 +69,26 @@ Verification:
 - Go unit tests in `agents-plugin-tool/internal/wsdashboard/` covering `<ws:view>` panels with `title`/`subtitle`/`eyebrow`/`lead`, `<v:mermaid title="...">`, entity-encoded titles, prose-plus-view panels, oversized `<ws:view>` payloads (proving strict server-side top-snippet byte/rune/line caps, zero full-body leakage, and zero `ws-view` assets), malformed/unclosed `<ws:view>`, and XSS attribute stripping.
 - Playwright browser test verifying rendered whiteboard receipt cards in chat display the concise bounded semantic summary without raw XML tags or layout overflow.
 
-## Implementation checkpoint - 2026-12-03
+### Result (5404245e7) - 2026-12-03
 
-- Branch: `impl/track/v0.55.1/filth-ooze-yeast`, based on `9d406b05f`.
-- Partial implementation: `c09b81032` adds bounded article title/subtitle/eyebrow,
-  nested lead text and Mermaid-title extraction before raw slicing, retaining
-  the existing reference preparation and sanitizer order. It preserves code
-  fences/spans and leaves panel-diff rendering untouched. Per-field limits are
-  48/120/160/240 runes (eyebrow/title/subtitle/lead), with 120 for diagram
-  titles, then the shared 12-line/720-rune source cap. UTF-8 source bytes
-  are consequently bounded by four times that rune cap.
-- Contract audit: read-only exploration found one production caller in
-  `conversation_presentation.go`, no aliases/re-exports, and separate
-  panel-diff consumers. Omitted: none.
-- Verification passed: `node frontend/build.mjs --install`;
-  `python3 scripts/generate-package-assets.py`;
-  `go test -count=1 -short -run 'TestWhiteboard(PanelPreview|Effects)|TestWref' ./internal/wsdashboard`
-  (focused unit run before browser fixture additions); `git diff --check`.
-  Commands ran from `agents-plugin-tool/` except the git check.
-- First focused failure: lead text concatenated around skipped unsafe
-  elements; fixed the implementation's spacing. An indented-code assertion
-  assumed behavior absent in the existing preview renderer; corrected it to
-  verify the new extraction leaves that source unchanged.
-- Browser fixture compilation initially used the wrong return type for
-  `NewWhiteboardEffects`; fixed test setup to check its boolean result.
-- **Blocked, next: retry (non-convergence):** two runtime attempts of
-  `WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright WS_WHITEBOARD_EFFECTS_ARTIFACTS=/private/tmp/ws-receipt-view-preview go test -count=1 -v -run '^TestWhiteboardEffectsViewPreviewBrowser$' ./internal/wsdashboard`
-  failed at `testdata/whiteboard-view-preview-browser.cjs:20` with
-  `locator.click: Timeout 30000ms exceeded` waiting for
-  `[data-tab="convo"]`. The second attempt seeded the ring before daemon
-  startup and passed HTTP preflight proving four receipt cards were served;
-  the initial stale-page-cache hypothesis is therefore disproven. The
-  unresolved failure concerns browser document/frame selection or fixture
-  navigation; no receipt assertions or geometry checks ran.
-- Retained log: `/private/tmp/ws-receipt-view-preview/view-preview-browser.log`.
-  No screenshots were produced; no approved visual reference is linked.
-- Independent lite review, broader verification, Phase 1 Result and closure
-  remain pending. The Worker Protocol requires a higher-tier retry after the
-  second failure with the same root cause. No further fix was attempted.
+- **Landed:**
+  - `agents-plugin-tool/internal/wsdashboard/whiteboard_preview.go` (`c09b81032`, `d7049adbb`): added physical-line `<ws:view>` semantic summary extraction (`replacePreviewViews`, `previewViewSummary`, bounded `summaryTextBuf`) running before `preSlicePanelPayload` so nested `<v:article>` (`eyebrow`, `title`, `subtitle`), `<v:lead>` text, and `<v:mermaid title="...">` metadata past the 12-line / 720-rune raw cut survives while keeping `33883b06`'s slicing-before-reference-preparation and allow-list sanitization order intact and leaving panel-diff snapshots untouched.
+  - Enforced strict server-side top-snippet bounds (`48/120/160/240` runes for eyebrow/title/subtitle/lead, `120` for diagram title, then shared `panelPreviewMaxNonEmptyLines=12` / `panelPreviewMaxRunes=720`), single-pass HTML/XML entity decoding, Markdown punctuation escaping (preventing metadata from becoming active links, references, or HTML), torn-sentinel trimming across `preSlicePanelPayload`, dangling-backslash cleanup, inline-tag punctuation preservation in `<v:lead>`, compact inline header layout (`[badge] eyebrow · **title**`, localized `Diagram` badge for diagram-only views) fitting `.wbupdate-panel-body`'s 4-line clamp, and zero `ws-view`/Mermaid runtime asset emission.
+  - `agents-plugin-tool/internal/wsdashboard/whiteboard_effects_test.go` (`c09b81032`, `d7049adbb`): unit coverage for article/diagram metadata, single-pass entity decoding, mixed prose+view, missing metadata fallback, unclosed/malformed `<ws:view>`, hostile XML/XSS stripping, sentinel-entity neutralization, oversized multi-field and repeated-view caps, code-fence/code-span/indented examples, inline/dropped/block `<v:lead>` spacing, torn-sentinel boundary window (`panelPreviewMaxRunes-16..panelPreviewMaxRunes`), single-newline prose separation, localized diagram badges (`en`/`ko`), and punctuation-heavy truncation.
+  - `agents-plugin-tool/internal/wsdashboard/whiteboard_effects_browser_test.go` & `agents-plugin-tool/internal/wsdashboard/testdata/whiteboard-view-preview-browser.cjs` (`c09b81032`, `d7049adbb`, `5404245e7`): isolated Chromium Playwright acceptance entering through the production shell (`/s/boardsession` + `iframe.sframe.on` contentFrame with `fakeTracker`) at `1280px` and `360px` viewports, verifying all four receipt cards (standalone article, mixed prose+view, diagram-only with `Diagram` badge, and 4 KiB ring-cropped oversized article retaining independently truncated `雪…` title and `Lead words…` lead), zero `BODY-SECRET`/raw XML leakage, zero unsafe/heavy elements, zero `ws-view`/Mermaid requests, zero `pageerror`/`console.error`, and zero horizontal overflow.
+- **Decisions:**
+  - Compacted view header rendering onto the badge paragraph (`<badge> eyebrow · **title**`, using localized `Diagram` badge for diagram-only views) so eyebrow, title, subtitle, and lead all stay legible inside `.wbupdate-panel-body`'s existing 4-line clamp without adding CSS/JS/i18n keys.
+  - Entered the Playwright test through the production shell (`/s/boardsession` + `iframe.sframe.on`) rather than top-level `?frame=1` (which intentionally redirects to the shell per `dashboard.js:71`), and wired `o.Tracker = &fakeTracker{}` to match `TestWhiteboardEffectsBrowser`.
+- **Verification:**
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short -run 'TestWhiteboard|TestWref' ./internal/wsdashboard` — pass (`1.441s`).
+  - `WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright WS_WHITEBOARD_EFFECTS_ARTIFACTS=/private/tmp/ws-receipt-view-preview go test -count=1 -v -run '^TestWhiteboardEffects(Browser|ViewPreviewBrowser)$' ./internal/wsdashboard` — pass (`TestWhiteboardEffectsBrowser` `11.69s`, `TestWhiteboardEffectsViewPreviewBrowser` `1.45s` at `1280px` and `360px`; screenshots inspected at `/private/tmp/ws-receipt-view-preview/view-preview-1280.png` and `view-preview-360.png`).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil` — pass (`3.805s`).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsdashboard ./internal/wswhiteboard` — pass.
+  - `git diff --check` — clean.
+  - Independent `code-review-lite` (`ae0b39df-01-findings.md` over `9d406b05f..5404245e7`) — clean (0 Critical, 0 Important, 0 Minor).
+  - Unchanged frontend/package-asset inputs (`c09b81032`): `node frontend/build.mjs --install` and `python3 scripts/generate-package-assets.py` passed; no frontend or wsflow package files changed thereafter.
+
+
+## Resolution (2026-12-03)
+
+Implemented bounded `<ws:view>` semantic summary extraction in `whiteboardPanelPreview` (pre-slice metadata extraction for `<v:article>`, `<v:lead>`, and `<v:mermaid title="...">`, single-pass entity decoding, Markdown punctuation escaping, torn-sentinel and per-field truncation guards, compact inline header layout, zero `ws-view`/Mermaid asset emission, and panel-diff isolation) with Go unit tests, Chromium Playwright acceptance at 1280px and 360px, and clean independent `code-review-lite` (`ae0b39df-01-findings.md`).
