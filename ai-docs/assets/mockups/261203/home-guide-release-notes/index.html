@@ -910,7 +910,7 @@
                           <button type="button" class="cmp-role-tab" role="tab" data-cmp-role="worker" aria-selected="false">워커 (Worker)</button>
                         </div>
                         <div class="cmp-widget-meta">
-                          <span class="cmp-lock-pill" title="비율은 소형 컨텍스트 모델의 안전 상한으로 UI에서 고정됩니다">비율 UI 고정 · Soft 70% / Hard 85%</span>
+                          <span class="cmp-lock-pill" title="소형 컨텍스트 모델의 안전 상한 비율">안전 상한 비율 · Soft 70% / Hard 85%</span>
                           <span class="wob-saved-pill" data-saved-for="cmpThresholds">전역 · 저장됨</span>
                         </div>
                       </div>
@@ -924,7 +924,7 @@
                           <div class="cmp-field-ctrls">
                             <input type="range" class="wob-range cmp-slider" id="cmpSoftRange" min="40" max="850" step="10" value="180" aria-label="압축 제안선 K 슬라이더">
                             <div class="cmp-num-box">
-                              <input type="number" class="cmp-num-input" id="cmpSoftInput" min="40" max="850" step="10" value="180" aria-label="압축 제안선 K 값">
+                              <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="cmp-num-input" id="cmpSoftInput" data-num-min="40" data-num-max="850" value="180" aria-label="압축 제안선 K 값">
                               <span class="cmp-num-unit">K</span>
                             </div>
                           </div>
@@ -938,7 +938,7 @@
                           <div class="cmp-field-ctrls">
                             <input type="range" class="wob-range cmp-slider" id="cmpHardRange" min="80" max="950" step="10" value="250" aria-label="하드 압축선 K 슬라이더">
                             <div class="cmp-num-box">
-                              <input type="number" class="cmp-num-input" id="cmpHardInput" min="80" max="950" step="10" value="250" aria-label="하드 압축선 K 값">
+                              <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="cmp-num-input" id="cmpHardInput" data-num-min="80" data-num-max="950" value="250" aria-label="하드 압축선 K 값">
                               <span class="cmp-num-unit">K</span>
                             </div>
                           </div>
@@ -950,7 +950,7 @@
                           <span class="cmp-preview-text" id="cmpPreviewText">1M 컨텍스트 모델 기준: <strong>180K</strong>에서 압축을 제안합니다. <strong>250K</strong>에서 무조건 압축이 시작됩니다.</span>
                           <code class="cmp-stored-chip" id="cmpStoredChip">70%|180k · 85%|250k</code>
                         </div>
-                        <p class="cmp-preview-note">200K 이하 모델에서는 안전 상한 비율(70% / 85%)이 먼저 적용됩니다. · UI 저장 형식: <code>70%|&lt;제안&gt;k</code> · <code>85%|&lt;하드&gt;k</code> (<code>/lead-tune</code> 수동 % 지정은 하위 호환 유지)</p>
+                        <p class="cmp-preview-note">200K 이하 모델에서는 안전 상한 비율(70% / 85%)이 먼저 적용됩니다.</p>
                       </div>
                     </section>
 
@@ -1077,7 +1077,7 @@
                         </div>
                         <div class="wob-live-ctrl">
                           <div class="wob-num-pill">
-                            <input type="number" class="wob-num-sm" id="cfgWtStaleDays" min="1" max="90" step="1" value="7" aria-label="유휴 워크트리 기준 일수">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWtStaleDays" data-num-min="1" data-num-max="90" value="7" aria-label="유휴 워크트리 기준 일수">
                             <span>일</span>
                           </div>
                         </div>
@@ -1094,7 +1094,7 @@
                         </div>
                         <div class="wob-live-ctrl">
                           <div class="wob-num-pill">
-                            <input type="number" class="wob-num-sm" id="cfgWtPreservedGb" min="1" max="100" step="1" value="1" aria-label="보존 캐시 경고 GB">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWtPreservedGb" data-num-min="1" data-num-max="100" value="1" aria-label="보존 캐시 경고 GB">
                             <span>GB</span>
                           </div>
                         </div>
@@ -1242,11 +1242,11 @@
                         </div>
                         <div class="wob-live-ctrl wob-lang-ctrl">
                           <div class="wob-num-pill">
-                            <input type="number" class="wob-num-sm" id="cfgWmMerges" min="1" max="200" step="1" value="10" aria-label="워터마크 최대 머지 건수">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWmMerges" data-num-min="1" data-num-max="200" value="10" aria-label="워터마크 최대 머지 건수">
                             <span>건</span>
                           </div>
                           <div class="wob-num-pill">
-                            <input type="number" class="wob-num-sm wob-num-md" id="cfgWmLines" min="100" max="50000" step="100" value="5000" aria-label="워터마크 최대 변경 줄 수">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm wob-num-md" id="cfgWmLines" data-num-min="100" data-num-max="50000" value="5000" aria-label="워터마크 최대 변경 줄 수">
                             <span>줄</span>
                           </div>
                         </div>

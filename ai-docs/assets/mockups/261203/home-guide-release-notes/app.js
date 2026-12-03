@@ -654,6 +654,19 @@
     return n;
   }
 
+  function renderCompactionReadouts(softK, hardK) {
+    if (cmpSoftRange) cmpSoftRange.value = String(softK);
+    if (cmpHardRange) cmpHardRange.value = String(hardK);
+    if (cmpPreviewText) {
+      cmpPreviewText.innerHTML =
+        "1M 컨텍스트 모델 기준: <strong>" + softK + "K</strong>에서 압축을 제안합니다. <strong>" +
+        hardK + "K</strong>에서 무조건 압축이 시작됩니다.";
+    }
+    if (cmpStoredChip) {
+      cmpStoredChip.textContent = "70%|" + softK + "k · 85%|" + hardK + "k";
+    }
+  }
+
   function syncCompactionWidget() {
     var role = state.cmpRole === "worker" ? "worker" : "lead";
     var cfg = state.cmpThresholds[role];
@@ -662,19 +675,9 @@
       tab.setAttribute("aria-selected", tab.dataset.cmpRole === role ? "true" : "false");
     });
 
-    if (cmpSoftRange) cmpSoftRange.value = String(cfg.softK);
     if (cmpSoftInput) cmpSoftInput.value = String(cfg.softK);
-    if (cmpHardRange) cmpHardRange.value = String(cfg.hardK);
     if (cmpHardInput) cmpHardInput.value = String(cfg.hardK);
-
-    if (cmpPreviewText) {
-      cmpPreviewText.innerHTML =
-        "1M 컨텍스트 모델 기준: <strong>" + cfg.softK + "K</strong>에서 압축을 제안합니다. <strong>" +
-        cfg.hardK + "K</strong>에서 무조건 압축이 시작됩니다.";
-    }
-    if (cmpStoredChip) {
-      cmpStoredChip.textContent = "70%|" + cfg.softK + "k · 85%|" + cfg.hardK + "k";
-    }
+    renderCompactionReadouts(cfg.softK, cfg.hardK);
   }
 
   function setSoftThreshold(rawVal) {
@@ -701,6 +704,56 @@
     flashSaved("cmpThresholds");
   }
 
+  function bindFreeNumericInput(el, opts) {
+    if (!el) return;
+    var suppressMouseUp = false;
+
+    el.addEventListener("focus", function () {
+      suppressMouseUp = true;
+      if (typeof el.select === "function") el.select();
+    });
+
+    el.addEventListener("mouseup", function (e) {
+      if (suppressMouseUp) {
+        suppressMouseUp = false;
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+      }
+    });
+
+    el.addEventListener("input", function () {
+      var raw = String(el.value == null ? "" : el.value);
+      var digits = raw.replace(/\D+/g, "");
+      if (digits !== raw) el.value = digits;
+      if (digits === "") return;
+      var parsed = parseInt(digits, 10);
+      if (isFinite(parsed) && parsed >= opts.min && parsed <= opts.max) {
+        if (opts.onLiveValid) opts.onLiveValid(parsed);
+      }
+    });
+
+    function commit() {
+      var digits = String(el.value == null ? "" : el.value).replace(/\D+/g, "");
+      var fallback = opts.getCommitted();
+      var clamped = digits === "" ? fallback : clampInt(digits, opts.min, opts.max, fallback);
+      opts.onCommit(clamped);
+    }
+
+    el.addEventListener("blur", commit);
+    el.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        commit();
+        if (typeof el.select === "function") el.select();
+      } else if (e.key === "Escape") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        el.value = String(opts.getCommitted());
+        if (opts.onRevert) opts.onRevert();
+        if (typeof el.select === "function") el.select();
+        if (typeof el.blur === "function") el.blur();
+      }
+    });
+  }
+
   document.querySelectorAll("[data-cmp-role]").forEach(function (tab) {
     tab.addEventListener("click", function () {
       state.cmpRole = tab.dataset.cmpRole === "worker" ? "worker" : "lead";
@@ -709,31 +762,60 @@
   });
 
   if (cmpSoftRange) cmpSoftRange.addEventListener("input", function () { setSoftThreshold(cmpSoftRange.value); });
-  if (cmpSoftInput) cmpSoftInput.addEventListener("input", function () { setSoftThreshold(cmpSoftInput.value); });
   if (cmpHardRange) cmpHardRange.addEventListener("input", function () { setHardThreshold(cmpHardRange.value); });
-  if (cmpHardInput) cmpHardInput.addEventListener("input", function () { setHardThreshold(cmpHardInput.value); });
+
+  bindFreeNumericInput(cmpSoftInput, {
+    min: 40,
+    max: 850,
+    getCommitted: function () { return state.cmpThresholds[state.cmpRole].softK; },
+    onLiveValid: function (n) {
+      var cfg = state.cmpThresholds[state.cmpRole];
+      if (n < cfg.hardK) renderCompactionReadouts(n, cfg.hardK);
+    },
+    onCommit: function (n) { setSoftThreshold(n); },
+    onRevert: syncCompactionWidget
+  });
+
+  bindFreeNumericInput(cmpHardInput, {
+    min: 80,
+    max: 950,
+    getCommitted: function () { return state.cmpThresholds[state.cmpRole].hardK; },
+    onLiveValid: function (n) {
+      var cfg = state.cmpThresholds[state.cmpRole];
+      if (n > cfg.softK) renderCompactionReadouts(cfg.softK, n);
+    },
+    onCommit: function (n) { setHardThreshold(n); },
+    onRevert: syncCompactionWidget
+  });
 
   // ---- Chapter 6 & 7: Project-Scope Inputs ----
   var cfgWtPool = document.getElementById("cfgWtPool");
   if (cfgWtPool) {
     cfgWtPool.addEventListener("change", function () { flashSaved("wtPool", "방금 저장됨 · 프로젝트"); });
   }
-  var cfgWtStaleDays = document.getElementById("cfgWtStaleDays");
-  if (cfgWtStaleDays) {
-    cfgWtStaleDays.addEventListener("input", function () { flashSaved("wtStale", "방금 저장됨 · 프로젝트"); });
+
+  function bindProjectNumeric(id, min, max, initial, savedKey) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var lastVal = clampInt(el.value, min, max, initial);
+    el.value = String(lastVal);
+    bindFreeNumericInput(el, {
+      min: min,
+      max: max,
+      getCommitted: function () { return lastVal; },
+      onLiveValid: function () { flashSaved(savedKey, "방금 저장됨 · 프로젝트"); },
+      onCommit: function (n) {
+        lastVal = n;
+        el.value = String(n);
+        flashSaved(savedKey, "방금 저장됨 · 프로젝트");
+      }
+    });
   }
-  var cfgWtPreservedGb = document.getElementById("cfgWtPreservedGb");
-  if (cfgWtPreservedGb) {
-    cfgWtPreservedGb.addEventListener("input", function () { flashSaved("wtPreserved", "방금 저장됨 · 프로젝트"); });
-  }
-  var cfgWmMerges = document.getElementById("cfgWmMerges");
-  if (cfgWmMerges) {
-    cfgWmMerges.addEventListener("input", function () { flashSaved("wmThresh", "방금 저장됨 · 프로젝트"); });
-  }
-  var cfgWmLines = document.getElementById("cfgWmLines");
-  if (cfgWmLines) {
-    cfgWmLines.addEventListener("input", function () { flashSaved("wmThresh", "방금 저장됨 · 프로젝트"); });
-  }
+
+  bindProjectNumeric("cfgWtStaleDays", 1, 90, 7, "wtStale");
+  bindProjectNumeric("cfgWtPreservedGb", 1, 100, 1, "wtPreserved");
+  bindProjectNumeric("cfgWmMerges", 1, 200, 10, "wmThresh");
+  bindProjectNumeric("cfgWmLines", 100, 50000, 5000, "wmThresh");
 
   // ---- Chapter 4: Interactive 3-Stage Architecture Diagram (Hover + Click-to-Pin) ----
   var trArchBody = document.getElementById("trArchBody");

@@ -1211,9 +1211,12 @@ button, select, input { font-family: inherit; }
   color: var(--wb-fg);
   font: 700 12px var(--wb-mono);
   text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
 }
 .wob-num-sm.wob-num-md { width: 68px; }
 .wob-num-sm:focus-visible { outline: none; color: var(--wb-primary); }
+.wob-num-pill:focus-within { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 
 /* ---- Ch.5 Compaction Cadence Cards & Unified Single-Source Widget ------- */
 .cmp-cadence-grid {
@@ -1344,8 +1347,18 @@ button, select, input { font-family: inherit; }
   color: var(--wb-primary);
   font: 700 12.5px var(--wb-mono);
   text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.cmp-num-input::-webkit-inner-spin-button,
+.cmp-num-input::-webkit-outer-spin-button,
+.wob-num-sm::-webkit-inner-spin-button,
+.wob-num-sm::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .cmp-num-input:focus-visible { outline: none; }
+.cmp-num-box:focus-within { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .cmp-num-unit { font: 700 11px var(--wb-mono); color: var(--wb-muted-fg); }
 
 .cmp-preview-box {
