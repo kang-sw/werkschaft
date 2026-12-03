@@ -161,25 +161,38 @@ test("badge opens popover and clears unread dot, Escape/outside closes, Pin expa
   assert.equal(pop.hidden, true);
   assert.equal(p.doc.activeElement, badgeBtn, "Escape returns focus to badge");
 
-  // Reopen then Pin to side expands wide card, then collapse returns to badge
+  // Reopen then Pin to side expands wide card, then collapse returns to badge;
+  // neither action writes the retired ws.onboarding.releaseNotes.collapsed key.
+  const LEGACY_COLLAPSE_KEY = "ws.onboarding.releaseNotes.collapsed";
   badgeBtn.click();
   q(p, '[data-wob-rn="pin"]').click();
   assert.equal(pop.hidden, true);
   assert.equal(side.hidden, false);
   assert.equal(badgeSlot.hidden, true);
+  assert.equal(p.storage.has(LEGACY_COLLAPSE_KEY), false, "pinning does not write legacy collapse key");
 
   q(p, '[data-wob-rn="collapse"]').click();
   assert.equal(side.hidden, true);
   assert.equal(badgeSlot.hidden, false);
+  assert.equal(p.storage.has(LEGACY_COLLAPSE_KEY), false, "collapsing does not write legacy collapse key");
 
-  // Remount always starts collapsed even if legacy storage key says expanded ("0")
+  // Remount always starts collapsed even if legacy storage key says expanded ("0"),
+  // and in-session pin/collapse leaves the pre-seeded legacy key untouched.
   const p2 = openHub({
     width: 1180,
-    build: (_doc, win) => win.localStorage.setItem("ws.onboarding.releaseNotes.collapsed", "0")
+    build: (_doc, win) => win.localStorage.setItem(LEGACY_COLLAPSE_KEY, "0")
   });
   await flush();
   assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, true);
   assert.equal(q(p2, '[data-wob-slot="release-notes-badge"]').hidden, false);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0");
+  q(p2, '[data-wob-rn="badge"]').click();
+  q(p2, '[data-wob-rn="pin"]').click();
+  assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, false);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0", "pinning leaves pre-seeded legacy collapse key untouched");
+  q(p2, '[data-wob-rn="collapse"]').click();
+  assert.equal(q(p2, '[data-wob-slot="release-notes"]').hidden, true);
+  assert.equal(p2.storage.get(LEGACY_COLLAPSE_KEY), "0", "collapsing leaves pre-seeded legacy collapse key untouched");
 });
 
 test("narrow viewport hides side card, shows badge, and hides Pin button", async () => {
