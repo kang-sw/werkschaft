@@ -591,6 +591,44 @@ func (d *Daemon) extensionPathID(w http.ResponseWriter, r *http.Request) (string
 	return id, true
 }
 
+func (d *Daemon) applyExtensionEnabled(ctx context.Context, id string, enabled bool) (wsext.PluginSnapshot, error) {
+	op := "disable"
+	if enabled {
+		op = "enable"
+	}
+	unlock := d.lockExtLifecycle(op)
+	defer unlock()
+
+	if enabled {
+		if ext, found := d.findInstalledExtension(id); found && ext.LocalDev {
+			manifest, spec, err := d.extensions.RefreshLocalSpec(d.companionOptions(), id)
+			if err != nil {
+				return wsext.PluginSnapshot{}, err
+			}
+			if !spec.TrustConsentValid {
+				return wsext.PluginSnapshot{}, wsext.ErrTrustConsentRequired
+			}
+			if curSnap, exists := d.extSupervisor.Snapshot(id); !exists {
+				_, err = d.extSupervisor.Register(spec, false)
+			} else if !curSnap.Enabled {
+				_, err = d.extSupervisor.OnUpgrade(ctx, spec)
+			}
+			if err != nil {
+				return wsext.PluginSnapshot{}, err
+			}
+			d.rememberExtChatPlugin(id, manifest.Name)
+		}
+	}
+	snap, err := d.extSupervisor.SetEnabled(ctx, id, enabled)
+	if err != nil {
+		return wsext.PluginSnapshot{}, err
+	}
+	if !enabled {
+		d.extPanels.revokePlugin(id)
+	}
+	return snap, nil
+}
+
 func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 	if !companionTrustedPost(w, r) {
 		return
@@ -611,37 +649,13 @@ func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
 		return
 	}
-	if req.Enabled {
-		if ext, found := d.findInstalledExtension(id); found && ext.LocalDev {
-			manifest, spec, err := d.extensions.RefreshLocalSpec(d.companionOptions(), id)
-			if err != nil {
-				extensionSupervisorError(w, err)
-				return
-			}
-			if !spec.TrustConsentValid {
-				extensionSupervisorError(w, wsext.ErrTrustConsentRequired)
-				return
-			}
-			d.rememberExtChatPlugin(id, manifest.Name)
-			if curSnap, exists := d.extSupervisor.Snapshot(id); !exists {
-				_, err = d.extSupervisor.Register(spec, false)
-			} else if !curSnap.Enabled {
-				_, err = d.extSupervisor.OnUpgrade(r.Context(), spec)
-			}
-			if err != nil {
-				extensionSupervisorError(w, err)
-				return
-			}
-		}
-	}
-	snap, err := d.extSupervisor.SetEnabled(r.Context(), id, req.Enabled)
+	snap, err := d.applyExtensionEnabled(r.Context(), id, req.Enabled)
 	if err != nil {
 		extensionSupervisorError(w, err)
 		return
 	}
-	if !req.Enabled {
-		d.extPanels.revokePlugin(id)
-	}
+	// Release d.extLifecycleMu before WaitRunning so slow adapter startup
+	// cannot block concurrent register/unregister/uninstall operations.
 	if req.Enabled && snap.RunMode == wsext.RunModeBackground {
 		waitCtx, cancel := context.WithTimeout(r.Context(), extensionEnableWaitMax)
 		_ = d.extSupervisor.WaitRunning(waitCtx, id)
