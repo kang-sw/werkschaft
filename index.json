@@ -520,17 +520,7 @@
       "registered_at": "2026-12-03T06:59:27Z"
     },
     "261203-feat-multilingual-release-notes-and-055-onboarding-docs": {
-      "registered_at": "2026-12-03T04:35:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T12:18:45Z",
-        "impl": {
-          "branch": "impl/develop/chimp-tilt-ruse"
-        }
-      }
+      "registered_at": "2026-12-03T04:35:19Z"
     },
     "261203-feat-pinned-gallery-inline-split-file-preview": {
       "registered_at": "2026-12-03T12:56:46Z"
