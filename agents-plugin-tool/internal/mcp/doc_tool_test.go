@@ -583,3 +583,29 @@ func TestCompanionAllowlistCanonicalNames(t *testing.T) {
 		t.Fatal("child loadouts missing doc")
 	}
 }
+
+func TestDocPreservesRootAdditionalPropertiesInSignature(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	s := newCallTestServer(root)
+	defer s.Close()
+	leadKey, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := callToolOnce(t, s, 1, "doc", map[string]any{"session_key": leadKey, "tool": "route.resolve_implement"})
+	if callResponseIsError(t, raw) {
+		t.Fatalf("doc text error: %s", raw)
+	}
+	text := toolText(t, raw)
+	if !strings.Contains(text, "[key: string]: unknown") {
+		t.Fatalf("doc text signature missing index signature:\n%s", text)
+	}
+	var payload map[string]any
+	docJSON(t, s, leadKey, map[string]any{"tool": "route.resolve_implement"}, &payload)
+	sig, _ := payload["signature"].(string)
+	if !strings.Contains(sig, "[key: string]: unknown") {
+		t.Fatalf("doc json signature missing index signature: %q", sig)
+	}
+}

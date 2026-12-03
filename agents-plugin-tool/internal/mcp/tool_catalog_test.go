@@ -338,11 +338,56 @@ func TestToolCatalogTypeScriptSyntax(t *testing.T) {
 		t.Fatal(err)
 	}
 	caller := filepath.Join(dir, "caller.ts")
-	if err := os.WriteFile(caller, []byte("ws.memo.delete({id:\"example\"});\nws.memo.add({text:\"example\"});\nws.ext.chat.search({query:\"example\"});\n"), 0600); err != nil {
+	if err := os.WriteFile(caller, []byte("ws.memo.delete({id:\"example\"});\nws.memo.add({text:\"example\"});\nws.ext.chat.search({query:\"example\"});\nws.route.resolve_implement({target:{kind:\"ticket\",ticket_path:\"ai-docs/tickets/ready/example.md\"},policy:{}});\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd = exec.Command(tsc, "--noEmit", "--strict", "--target", "ES2022", catalogPath, caller)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("rendered TypeScript: %v\n%s", err, output)
+	}
+}
+
+func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
+	routeTool, ok := generatedToolDefByName("route.resolve_implement")
+	if !ok {
+		t.Fatal("missing route.resolve_implement")
+	}
+	detail, ok := ToolCatalogDetailForTool(routeTool, BriefCatalogOptions{})
+	if !ok {
+		t.Fatal("missing catalog detail for route.resolve_implement")
+	}
+	if !strings.Contains(detail.Signature, "[key: string]: unknown") {
+		t.Fatalf("detail signature lost root additionalProperties: %s", detail.Signature)
+	}
+	brief := RenderBriefCatalog([]map[string]any{routeTool}, BriefCatalogOptions{})
+	if !strings.Contains(brief, "function resolve_implement(args?: { params?: Record<string, unknown>; [key: string]: unknown }): string;") {
+		t.Fatalf("brief catalog lost root additionalProperties:\n%s", brief)
+	}
+
+	docTool, ok := generatedToolDefByName("doc")
+	if !ok {
+		t.Fatal("missing doc")
+	}
+	docDetail, ok := ToolCatalogDetailForTool(docTool, BriefCatalogOptions{})
+	if !ok {
+		t.Fatal("missing catalog detail for doc")
+	}
+	if strings.Contains(docDetail.Signature, "[key: string]:") {
+		t.Fatalf("closed-schema tool unexpectedly emitted index signature: %s", docDetail.Signature)
+	}
+
+	// Synthetic schema with zero named parameters and open additionalProperties.
+	openTool := map[string]any{
+		"name":        "route.resolve_implement",
+		"description": "open test",
+		"inputSchema": map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{},
+			"additionalProperties": true,
+		},
+	}
+	openDetail, ok := ToolCatalogDetailForTool(openTool, BriefCatalogOptions{})
+	if !ok || openDetail.Signature != "ws.route.resolve_implement(args?: { [key: string]: unknown }): string;" {
+		t.Fatalf("unexpected open-only signature: ok=%v sig=%q", ok, openDetail.Signature)
 	}
 }

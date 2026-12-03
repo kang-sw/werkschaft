@@ -258,6 +258,12 @@ func catalogSchemaType(schema map[string]any) string {
 		}
 		if schema["additionalProperties"] == true {
 			fields = append(fields, "[key: string]: unknown")
+		} else if extra := catalogSchemaMap(schema["additionalProperties"]); extra != nil {
+			if len(fields) == 0 {
+				fields = append(fields, "[key: string]: "+catalogSchemaType(extra))
+			} else {
+				fields = append(fields, "[key: string]: unknown")
+			}
 		}
 		return "{ " + strings.Join(fields, "; ") + " }"
 	default:
@@ -278,6 +284,15 @@ func catalogFunctionSignature(detail ToolCatalogDetail, brief bool) string {
 			optionalArgs = false
 		}
 		fields = append(fields, catalogPropertyName(param.Name)+optional+": "+param.TSType)
+	}
+	if detail.InputSchema["additionalProperties"] == true {
+		fields = append(fields, "[key: string]: unknown")
+	} else if extra := catalogSchemaMap(detail.InputSchema["additionalProperties"]); extra != nil {
+		if len(fields) == 0 {
+			fields = append(fields, "[key: string]: "+catalogSchemaType(extra))
+		} else {
+			fields = append(fields, "[key: string]: unknown")
+		}
 	}
 	args := ""
 	if len(fields) > 0 {
