@@ -397,10 +397,12 @@ function select(target, opts = {}) {
   // The target is the reading now: the topic (or item pin) left behind anchors nothing.
   reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
   lastInner = landedKey = null;
-  var board = region("board"), nodeTop = vpTop(node);
+  var board = region("board");
   const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
-  if (col && nodeTop != null && (!board || (!isFree && !boundedNow()))) {
+  if (col && (!board || (!isFree && !boundedNow()))) {
     // Unbounded flow: the node's live offset is the only geometry there is.
+    var nodeTop = vpTop(node);
+    if (nodeTop == null) return false;
     var holdAt = isNum(opts.jumpOffset) ? opts.jumpOffset : anchorSized.padTop + anchorRailInset();
     var delta = nodeTop - originOf() - holdAt;
     if (Math.abs(delta) >= EPS) writeTop(Math.max(0, col.scrollTop + delta), opts.smooth ? "smooth" : "instant", true, opts.why || "jump");

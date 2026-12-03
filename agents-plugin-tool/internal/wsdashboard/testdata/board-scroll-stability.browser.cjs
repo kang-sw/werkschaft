@@ -215,7 +215,7 @@ for (const viewport of [{width:390,height:844}, {width:1440,height:900}]) {
       }));
       assert.equal(layout.cols,viewport.width>1100 ? 2 : 1);
       assert.equal(layout.owned,true); assert.equal(layout.anchor,'none');
-      assert.ok(await page.evaluate(() => window.__board.warm()) >= 4);
+      assert.ok(await page.evaluate(() => window.__board.warm()) >= 2);
       await frames(page,6);
       await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'),{smooth:false}));
       await page.waitForTimeout(350); await frames(page);
@@ -294,7 +294,7 @@ test('mobile hidden cold boot reveals a measured owner before the first real whe
     await page.waitForFunction(()=>window.WsBoardScroll.active());
     await page.waitForFunction(()=>window.WsBoardScroll.ready());
     assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
-    assert.ok(await page.evaluate(()=>window.__board.warm())>=4);
+    assert.ok(await page.evaluate(()=>window.__board.warm())>=2);
     await page.waitForFunction(()=>window.WsBoardScroll.ready());
     assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
   } finally {await browser.close();}

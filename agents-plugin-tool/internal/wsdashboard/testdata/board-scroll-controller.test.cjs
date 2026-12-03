@@ -255,3 +255,12 @@ test('forwarded card iframe wheel cancels smooth jump through the board owner', 
   assert.deepEqual(w.writes.at(-1), ['instant', 400]);
   w.b.dispose();
 });
+
+for (const free of [false, true]) {
+  test('bounded select avoids target rectangle reads, free=' + free, () => {
+    const w = world(10), { ctx: c, nodes } = w;
+    if (!free) c.BoardViewport.suspendForOverview();
+    nodes[4].getBoundingClientRect = () => assert.fail('select measured a bounded target rectangle');
+    assert.equal(c.WsBoardAnchor.select(nodes[4], { smooth: true }), true);
+  });
+}

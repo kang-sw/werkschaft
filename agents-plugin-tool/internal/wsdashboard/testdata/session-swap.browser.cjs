@@ -370,10 +370,18 @@ const probe = () => {
 
     // The real shell: a session switch swaps in its one frame.
     const shell = await context.newPage();
+    // Retain fallback evidence for failed assertions without adding passing logs.
+    const shellTrace = [];
+    shell.on('console', m => { if (['error', 'warning'].includes(m.type())) shellTrace.push({ console: m.text() }); });
+    shell.on('response', r => { if (new URL(r.url()).pathname.endsWith('/fragment')) shellTrace.push({ fragment: r.url(), status: r.status() }); });
+    shell.on('requestfailed', r => shellTrace.push({ failed: r.url(), error: r.failure() }));
+    shell.on('framenavigated', f => shellTrace.push({ navigation: f.url() }));
     await shell.addInitScript(() => {
       if (window !== window.top) return;
       window.__swapReady = false;
+      window.__swapMessages = [];
       window.addEventListener('message', e => {
+        if (['ready', 'swapped', 'go'].includes(e.data?.wsShell)) window.__swapMessages.push({ at: performance.now(), type: e.data.wsShell, rid: e.data.rid, ok: e.data.ok, swap: e.data.swap });
         if (e.data?.wsShell === 'ready' && e.data.swap === 1) window.__swapReady = true;
       });
     });
@@ -403,7 +411,12 @@ const probe = () => {
       assert.equal(await shell.evaluate(() => location.pathname), '/s/' + id);
       assert.equal(await shell.evaluate(() => document.documentElement.getAttribute('data-rid')), id, 'the rail marks ' + id);
       if (id === 'boardsession') { seen = true; continue; }
-      assert.equal(await shell.evaluate(() => document.querySelector('#frames > iframe.on').contentWindow.__identity), seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
+      const identity = await shell.evaluate(() => document.querySelector('#frames > iframe.on').contentWindow.__identity);
+      if (!seen && identity !== 'shell-original') {
+        assert.fail(id + ' reloaded: ' + JSON.stringify({ trace: shellTrace, errors,
+          messages: await shell.evaluate(() => window.__swapMessages) }));
+      }
+      assert.equal(identity, seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
     }
     assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
     assert.deepEqual(errors, []);
