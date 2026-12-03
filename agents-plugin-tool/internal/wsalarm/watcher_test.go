@@ -219,3 +219,68 @@ func TestWatcherMalformedAndDeliveryFailure(t *testing.T) {
 		t.Fatal("failed delivery rejection")
 	}
 }
+
+func TestWatcherExpiredStage1PreservesPending(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(map[bool]string{false: "cancelled", true: "deadline"}[expired], func(t *testing.T) {
+			f := newWatcherFixture(t)
+			f.arm()
+			f.external()
+			before, _ := f.store.LastEvaluated("lead")
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if expired {
+				ctx, cancel = context.WithDeadline(context.Background(), time.Unix(0, 0))
+			} else {
+				ctx, cancel = context.WithCancel(context.Background())
+				cancel()
+			}
+			defer cancel()
+			f.run = func(got context.Context) (string, error) {
+				if got.Err() == nil {
+					t.Error("expected expired context")
+				}
+				return `{"suspected":[]}`, nil
+			}
+			state := f.watcher.sessions["lead"]
+			f.watcher.evaluate(ctx, "lead", state, state.seq, IdleSnapshot{})
+			after, _ := f.store.LastEvaluated("lead")
+			if f.calls != 1 || f.deliveries != 0 || !f.store.EvalPending("lead") || before != after {
+				t.Fatal("expired evaluation consumed pending activity")
+			}
+		})
+	}
+}
+func TestWatcherDeliveryCompletionCannotOverwriteNewTurn(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
+			f := newWatcherFixture(t)
+			a := f.arm()
+			f.response = `{"suspected":[{"alarm_id":"` + a.ID + `","urgency":"normal","reason":"done","evidence":"tail"}]}`
+			f.watcher.opts.DeliverCheck = func(id string, _ uint64, _ string) error {
+				f.watcher.OnLeadBusy(id) // synchronous alarm-check turn start
+				f.watcher.OnLeadTurnSettled(id, TurnSnapshot{AlarmCheckOnly: true})
+				f.watcher.OnLeadBusy(id) // newer real activity before delivery returns
+				f.tail += "newer"
+				f.watcher.OnLeadTurnSettled(id, TurnSnapshot{})
+				f.watcher.OnLeadIdle(id, IdleSnapshot{})
+				// Represent a newer delivery's check state: stale completion must not erase it.
+				f.watcher.mu.Lock()
+				f.watcher.sessions[id].checks = []string{"newer-check"}
+				f.watcher.mu.Unlock()
+				if fail {
+					return errors.New("late delivery failure")
+				}
+				return nil
+			}
+			f.external()
+			f.fire()
+			if !f.store.EvalPending("lead") {
+				t.Fatal("stale delivery cleared newer pending activity")
+			}
+			if got := f.watcher.sessions["lead"].checks; len(got) != 1 || got[0] != "newer-check" {
+				t.Fatal("stale delivery cleared newer checks", got)
+			}
+		})
+	}
+}
