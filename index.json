@@ -475,7 +475,14 @@
       "registered_at": "2026-12-03T05:31:53Z"
     },
     "261203-feat-companion-rig-studio-4pane-ai-workbench": {
-      "registered_at": "2026-12-03T14:00:20Z"
+      "registered_at": "2026-12-03T14:00:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T14:37:00Z"
+      }
     },
     "261203-feat-companion-weather-season-backdrop": {
       "registered_at": "2026-12-03T03:04:19Z"
