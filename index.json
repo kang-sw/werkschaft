@@ -471,19 +471,6 @@
     "261203-epic-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T05:41:54Z"
     },
-    "261203-feat-companion-rig-studio-4pane-ai-workbench": {
-      "registered_at": "2026-12-03T14:00:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T18:27:12Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/shut-aorta-wolf"
-        }
-      }
-    },
     "261203-feat-companion-weather-season-backdrop": {
       "registered_at": "2026-12-03T03:04:19Z"
     },
