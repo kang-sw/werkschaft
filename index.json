@@ -516,17 +516,7 @@
       "registered_at": "2026-12-02T22:42:50Z"
     },
     "261203-feat-session-rail-compact-row-layout": {
-      "registered_at": "2026-12-03T13:58:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T14:34:10Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/canal-truck-slate"
-        }
-      }
+      "registered_at": "2026-12-03T13:58:49Z"
     },
     "261203-feat-settings-appearance-fonts-and-messenger-themes": {
       "registered_at": "2026-12-03T14:12:37Z"
