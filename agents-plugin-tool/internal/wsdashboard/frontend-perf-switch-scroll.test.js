@@ -803,8 +803,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     },
     q: (sel, el) => (el || htmlRoot).querySelectorAll(sel),
     convoFramesSync() {}, convoFrameSwap() {},
-    frameNear: () => true, scheduleFrameViewports() {}, frameVpRaf: 0,
-  };
+    frameNear: () => true, };
   vm.createContext(fCtx);
   vm.runInContext(stageBlock[0] + '\n' + frameFuncs, fCtx);
 

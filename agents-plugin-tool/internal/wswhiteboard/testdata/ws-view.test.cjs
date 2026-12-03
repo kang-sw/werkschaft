@@ -144,15 +144,13 @@ test('article tone aliases normalize and translated chrome has an English fallba
   assert.equal(f.normalizeTone('injected class'),'default');
   assert.equal(f.normalizeTone(null,'blue'),'blue');
   for(const [key,value] of Object.entries(f.VIEW_I18N)) assert.equal(f.viewT(key),value);
-  assert.equal(f.viewT('js.wb.view.depth.count',2,4),'2/4 open');
-  assert.equal(f.viewT('js.wb.view.depth.count',0),'0/{1} open');
   assert.equal(f.viewT('unknown {0}/{1}',3,7),'unknown 3/7');
   h.ctx.wsT=key=>key;
   assert.equal(f.viewT('js.wb.view.term.close'),'Close','missing locale key falls back');
   h.ctx.wsT=()=>'';
-  assert.equal(f.viewT('js.wb.view.depth.count',1,4),'1/4 open','empty locale falls back');
-  h.ctx.wsT=(key,a,b)=>key==='js.wb.view.depth.count'?a+'/'+b+' 열림':key;
-  assert.equal(f.viewT('js.wb.view.depth.count',3,4),'3/4 열림');
+  assert.equal(f.viewT('js.wb.view.term.close'),'Close','empty locale falls back');
+  h.ctx.wsT=key=>key==='js.wb.view.term.close'?'닫기':key;
+  assert.equal(f.viewT('js.wb.view.term.close'),'닫기');
 });
 
 function cssRules(source) {
@@ -160,19 +158,15 @@ function cssRules(source) {
     .map(([,selector,body])=>({selector:selector.trim(),body}));
 }
 
-test('prose fills CJK measure and sticky article ancestors stay scroll-transparent', () => {
+test('prose fills CJK measure', () => {
   const files=['../assets/ws-view.css','../assets/page-items.css','../../wsdashboard/assets/dashboard-conversation.css'];
   const rules=files.flatMap(file=>cssRules(fs.readFileSync(path.join(__dirname,file),'utf8')));
   for(const {selector,body} of rules) {
     // Tables have their own bounded layout; prose may not use a Latin measure.
     if(/\.md(?![\w-])|\.wsv-(?:art-root|beat-prose-box|deep-rail|callout)(?![\w-])/.test(selector) &&
        !/\b(?:td|th)\b/.test(selector)) assert.doesNotMatch(body,/max-width\s*:[^;{}]*[\d.]ch\b/i,selector);
-    if(/^(?:\.wsv-view|\.wsv-art-root|\.wsv-beats-stack)\s*$/.test(selector)) {
-      if(/overflow\s*:\s*hidden\s*;/.test(body)) assert.match(body,/overflow\s*:\s*clip\s*;/,selector);
-    }
   }
   assert(rules.some(r=>r.selector==='.msg .bub.md'&&/word-break:\s*keep-all/.test(r.body)));
-  assert(rules.some(r=>r.selector==='.wsv-depth-sticky'&&/position:\s*sticky/.test(r.body)&&/top:\s*0/.test(r.body)));
 });
 
 test('inline SVG uses a narrow shape and attribute allowlist', () => {
@@ -449,4 +443,63 @@ test('kv scalar rows stay horizontal and body values stack only when compiled ch
   assert.match(body('.wsv-kv-v'),/text-align: right/);
   assert.match(body('.wsv-kv.wsv-kv-block'),/flex-direction: column; align-items: stretch; gap: 4px/);
   assert.match(body('.wsv-kv.wsv-kv-block .wsv-kv-v'),/text-align: left/);
+});
+
+test('flowchart 3-tier node sizing defaults to 340px, honors explicit w and treats h as minimum floor', () => {
+  const h = harness();
+  h.view();
+  const f = h.ctx.helpers;
+  const src = `<v:mermaid>
+flowchart LR
+  A --> B --> C --> D --> E
+  <v:node for="A" title="Rich" summary="Line two"><p>Body</p></v:node>
+  <v:node for="B" title="Summary only" summary="Line two"/>
+  <v:node for="C" title="Title only"/>
+  <v:node for="D" title="Wide floor" w="420" h="260"><p>Short</p></v:node>
+  <v:node for="E" title="Narrow clamped" w="90" h="40"><p>Body</p></v:node>
+</v:mermaid>`;
+  const prep = f.preprocessDsl(src);
+  assert.equal(prep.mmdBlocks.length, 1);
+  const byId = Object.fromEntries(prep.mmdBlocks[0].nodes.map(n => [n.id, n]));
+  assert.deepEqual({ explicitW: byId.A.explicitW, explicitH: byId.A.explicitH, w: byId.A.w, h: byId.A.h }, { explicitW: 0, explicitH: 0, w: 340, h: 140 });
+  assert.deepEqual({ explicitW: byId.B.explicitW, explicitH: byId.B.explicitH, w: byId.B.w, h: byId.B.h }, { explicitW: 0, explicitH: 0, w: 340, h: 74 });
+  assert.deepEqual({ explicitW: byId.C.explicitW, explicitH: byId.C.explicitH, w: byId.C.w, h: byId.C.h }, { explicitW: 0, explicitH: 0, w: 340, h: 52 });
+  assert.deepEqual({ explicitW: byId.D.explicitW, explicitH: byId.D.explicitH, w: byId.D.w, h: byId.D.h }, { explicitW: 420, explicitH: 260, w: 420, h: 260 });
+  assert.deepEqual({ explicitW: byId.E.explicitW, explicitH: byId.E.explicitH, w: byId.E.w, h: byId.E.h }, { explicitW: 90, explicitH: 40, w: 160, h: 140 });
+
+  const prepared = f.prepareMermaidSource(prep.mmdBlocks[0].source, prep.mmdBlocks[0].nodes);
+  assert.match(prepared, /data-wsv-node='A' style='display:block;width:284px;height:112px;'/);
+  assert.match(prepared, /data-wsv-node='D' style='display:block;width:364px;height:232px;'/);
+  assert.match(prepared, /data-wsv-node='E' style='display:block;width:104px;height:112px;'/);
+});
+
+test('flowchart Option A 3-tier CSS removes clipping/cues and retires flowchart detail panels in runtime', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const rules = cssRules(css);
+  const body = selector => {
+    const found = rules.find(r => r.selector === selector);
+    assert.ok(found, 'missing selector ' + selector);
+    return found.body;
+  };
+  assert.doesNotMatch(css, /\.wsv-tile-cue\b/, 'chevron cue retired from CSS');
+  assert.doesNotMatch(viewSource, /wsv-tile-cue/, 'chevron cue retired from JS');
+  for (const sel of ['.wsv-tile-title', '.wsv-tile-summary']) {
+    const b = body(sel);
+    assert.doesNotMatch(b, /white-space\s*:\s*nowrap/i, sel + ' must wrap');
+    assert.doesNotMatch(b, /text-overflow\s*:\s*ellipsis/i, sel + ' must not truncate');
+    assert.doesNotMatch(b, /overflow\s*:\s*hidden/i, sel + ' must not clip');
+  }
+  assert.match(body('.wsv-measure-host'), /visibility\s*:\s*hidden/);
+  assert.match(body('.wsv-measure-host'), /pointer-events\s*:\s*none/);
+  assert.match(body('.wsv-slot-item.wsv-slot-dim'), /opacity\s*:\s*0\.48/);
+  assert.match(body('.wsv-tile-detail'), /background\s*:\s*var\(--wsv-surface-well\)/);
+  for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
+    assert.ok(css.includes(theme) && css.includes('--wsv-surface-well: #15171b;'), theme + ' defines Option A dark well');
+  }
+  assert.match(viewSource, /var useDetailPanel = !flow && !hasBeats && hasDetailNodes;/);
+  assert.match(viewSource, /var tile = doc\.createElement\("div"\);\s*tile\.className = "wsv-tile " \+ toneClass\(n\.tone\);\s*tile\.setAttribute\("role", "button"\);\s*tile\.setAttribute\("tabindex", "0"\);/);
+  assert.match(viewSource, /t\.closest\("a\[href\], button, input, textarea, select, summary"\)/);
+  assert.doesNotMatch(viewSource, /if \(renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/, 'nested renderDiagram must not run inside enqueueMermaid lock');
+  assert.match(viewSource, /retryAfterQueue = true;[\s\S]*?\}\)\.then\(function \(\) \{[\s\S]*?if \(retryAfterQueue && renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/);
+  assert.match(viewSource, /if \(needsHeightRelayout\) \{\s*if \(heightSettleRetries < 3\) \{\s*heightSettleRetries\+\+;\s*renderPending = true;\s*\}\s*\} else \{\s*heightSettleRetries = 0;\s*\}/);
 });

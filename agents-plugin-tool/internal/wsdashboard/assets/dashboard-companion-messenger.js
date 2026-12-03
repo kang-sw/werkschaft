@@ -254,7 +254,6 @@
       S.threadEl.className = "ws-cm-thread";
       S.threadEl.setAttribute("role", "log");
       S.threadEl.setAttribute("aria-live", "polite");
-      S.threadEl.addEventListener("scroll", scheduleReplyViewports, { passive: true });
 
       // Typing / Choreography Indicator
       S.typingEl = doc.createElement("div");
@@ -390,7 +389,6 @@
         S.caret.dataset.side = rect.caretSide;
         S.caret.style.bottom = rect.caretBottom + "px";
       }
-      scheduleReplyViewports();
     }
 
     function renderConfirmCard(doc, card) {
@@ -619,32 +617,7 @@
 
     // Server-render authored views; user messages keep the plain Markdown path.
     const replyFrames = new Set();
-    const replyVpLast = new WeakMap();
-    let replyVpRaf = 0;
     let replyThemeObserver = null;
-    function flushReplyViewports() {
-      replyVpRaf = 0;
-      if (!S.threadEl || !replyFrames.size) return;
-      const tr = typeof S.threadEl.getBoundingClientRect === "function" ? S.threadEl.getBoundingClientRect() : null;
-      if (!tr) return;
-      for (const frame of replyFrames) {
-        if (!frame.isConnected) { replyFrames.delete(frame); continue; }
-        if (typeof frame.getBoundingClientRect !== "function") continue;
-        const fr = frame.getBoundingClientRect();
-        const top = Math.min(Math.ceil(fr.height), Math.max(0, Math.round(tr.top + (S.threadEl.clientTop || 0) - fr.top)));
-        if (replyVpLast.get(frame) === top) continue;
-        replyVpLast.set(frame, top);
-        frame.contentWindow?.postMessage({ wbDoc: "viewport", docKey: frame.getAttribute("data-doc-key"), top }, "*");
-      }
-    }
-    function scheduleReplyViewports() {
-      if (replyVpRaf || !replyFrames.size) return;
-      if (typeof global.requestAnimationFrame === "function") {
-        replyVpRaf = global.requestAnimationFrame(flushReplyViewports);
-      } else {
-        flushReplyViewports();
-      }
-    }
     function hydrateReply(bubble, message) {
       if (message.sender !== "companion" || !/^<ws:view(?:\s|>)/m.test(message.text || "") || !message.id) return;
       fetchImpl()("/api/companion/phone/render?message=" + encodeURIComponent(message.id), { signal: S.cancel?.signal })
@@ -661,8 +634,6 @@
             frame.style.cssText = "display:block;width:100%;border:0;height:240px";
             frame.addEventListener("load", () => {
               replyTheme(frame);
-              replyVpLast.delete(frame);
-              scheduleReplyViewports();
             });
             replyFrames.add(frame);
             p.replaceWith(frame);
@@ -681,17 +652,12 @@
         if (event.data.wbDoc === "height" && Number.isFinite(event.data.height) && event.data.height >= 0 && event.data.height < 100000) {
           frame.style.height = Math.ceil(event.data.height) + "px";
           replyTheme(frame);
-          replyVpLast.delete(frame);
-          scheduleReplyViewports();
         }
       }
     }
 
     function dispose() {
       mathLoading = false;
-      if (replyVpRaf && typeof global.cancelAnimationFrame === "function") global.cancelAnimationFrame(replyVpRaf);
-      replyVpRaf = 0;
-      S.threadEl?.removeEventListener?.("scroll", scheduleReplyViewports);
       global.removeEventListener?.("message", replyMessage);
       replyFrames.clear();
       replyThemeObserver?.disconnect();

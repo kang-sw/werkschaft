@@ -136,7 +136,7 @@ function world(spec, opt = {}) {
     keep: (n, o) => { C.d.keep.push(n); return { scroller: (o && o.scroller) || n, apply() {}, end() {} }; },
   };
   const g = {
-    console, Map, Set, WeakMap, WeakSet, scheduleFrameViewports() {}, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
+    console, Map, Set, WeakMap, WeakSet, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
       WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
     doc: { body: new El('body'), documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
@@ -146,8 +146,7 @@ function world(spec, opt = {}) {
       (function w(n) { n.children.forEach(ch => { if (parts.some(p => simple(ch, p))) out.push(ch); w(ch); }); })(box);
       return out;
     },
-    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, scheduleFrameViewports() {}, frameVpRaf: 0,
-    shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
+    boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
     requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
     cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
     getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },

@@ -1,4 +1,4 @@
-// TestArticleMathAndStickyHostsBrowser: no renderer replacement or relay injection.
+// TestArticleMathAndStickyHostsBrowser: production article and math rendering.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -11,7 +11,6 @@ async function contentFrame(locator) {
   const frame = await (await locator.elementHandle()).contentFrame();
   assert(frame, 'sandbox document mounted');
   await frame.locator('.wsv-art-root').waitFor();
-  await frame.locator('.wsv-depth-sticky').waitFor();
   await locator.evaluate(n => new Promise(resolve => {
     if (parseFloat(n.style.height) > 500) return resolve();
     const observer = new MutationObserver(() => {
@@ -24,49 +23,21 @@ async function contentFrame(locator) {
   return frame;
 }
 
-// Scroll the actual host, then observe the sandbox's production viewport relay.
-// Geometry is in frame-local coordinates; no forged postMessage sets the bar.
-async function stickyInHost(frame, locator, scroller, name) {
-  const natural = await frame.locator('.wsv-depth-sticky').evaluate(n => {
-    const transform = getComputedStyle(n).transform;
-    const dy = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
-    return n.getBoundingClientRect().top - dy;
-  });
-  for (const [phase, offset] of [['middle', natural + 120], ['article-end', null]]) {
-    const target = offset === null
-      ? await frame.locator('.wsv-art-root').evaluate(n => n.getBoundingClientRect().bottom - 10)
-      : offset;
-    const frameTop = await locator.evaluate(n => n.getBoundingClientRect().top);
-    await scroller.evaluate((n, target) => {
-      n.scrollTop += target.frameTop + target.top - n.getBoundingClientRect().top - n.clientTop;
-    }, { frameTop, top: target });
-    const clipTop = await scroller.evaluate(n => n.getBoundingClientRect().top + n.clientTop);
-    const frameRect = await locator.evaluate(n => ({ y: n.getBoundingClientRect().top }));
-    const visibleTop = Math.max(0, Math.round(clipTop - frameRect.y));
-    assert(visibleTop > natural + 50, name + ' host scrolled past article bar');
-    await frame.waitForFunction(({ visibleTop, natural }) => {
-      const bar = document.querySelector('.wsv-depth-sticky');
-      const article = document.querySelector('.wsv-art-root');
-      const b = bar.getBoundingClientRect(), a = article.getBoundingClientRect();
-      const expected = Math.max(natural, Math.min(visibleTop, a.bottom - b.height));
-      return Math.abs(b.top - expected) <= 2 && bar.style.transform !== '';
-    }, { visibleTop, natural }).catch(async error => {
-      console.error('STICKY FAILURE',name,phase,JSON.stringify({visibleTop,natural,
-        host:await scroller.evaluate(n=>({top:n.getBoundingClientRect().top,scroll:n.scrollTop,height:n.clientHeight,total:n.scrollHeight})),
-        frame:await locator.evaluate(n=>({top:n.getBoundingClientRect().top,height:n.clientHeight,parked:n.wbParked,vp:n.wbLastVpTop})),
-        inner:await frame.evaluate(()=>({top:document.querySelector('.wsv-depth-sticky').getBoundingClientRect().top,bottom:document.querySelector('.wsv-art-root').getBoundingClientRect().bottom,vp:window.__wbViewportTop}))}));
-      throw error;
-    });
-    const geometry = await frame.evaluate(() => {
-      const bar = document.querySelector('.wsv-depth-sticky').getBoundingClientRect();
-      const article = document.querySelector('.wsv-art-root').getBoundingClientRect();
-      return { barTop: bar.top, barBottom: bar.bottom, articleBottom: article.bottom };
-    });
-    assert(geometry.barBottom <= geometry.articleBottom + 2, name + ' bar is clamped to article');
-    if (phase === 'article-end') assert(Math.abs(geometry.barBottom - geometry.articleBottom) <= 2, name + ' host reached article-end clamp');
-    if (phase === 'middle') await locator.page().screenshot({ path: path.join(artifacts, name.replace(/[^a-z0-9]+/gi, '-') + '-sticky-middle.png') });
-    console.log('PASS sticky', name, phase, JSON.stringify({ visibleTop, ...geometry }));
-  }
+async function disclosureMath(frame, name) {
+  assert.equal(await frame.locator(['.wsv', 'depth', 'sticky'].join('-')).count(), 0, name + ' has no article bar');
+  const rail = frame.locator('.wsv-deep-rail').first();
+  const trigger = rail.locator('.wsv-deep-trigger');
+  const initial = await rail.getAttribute('data-open') === 'true';
+  await trigger.click();
+  assert.equal(await rail.getAttribute('data-open'), String(!initial));
+  assert.equal(await trigger.getAttribute('aria-expanded'), String(!initial));
+  if (initial) await trigger.click();
+  await rail.locator('math').first().waitFor({ state: 'attached' });
+  await trigger.click();
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+  await trigger.click();
+  await rail.locator('math').first().waitFor({ state: 'attached' });
+  console.log('PASS disclosure toggle and MathML', name);
 }
 
 async function plainMath(page, selector) {
@@ -176,7 +147,7 @@ async function compactCSS(page) {
       for (const details of n.querySelectorAll('details.entry-panel')) details.open = true;
     });
     // Warm the real footer frame first so its initial height publication does
-    // not move the board's reading anchor during the clamp measurement.
+    // not move the board's reading anchor during article interaction.
     await topic.locator('#p2 > .entry-body > .doc-frame').first().scrollIntoViewIfNeeded();
     await session.waitForFunction(()=>{
       const f=document.querySelector('#p2 > .entry-body > iframe.doc-frame');
@@ -188,21 +159,15 @@ async function compactCSS(page) {
     const boardFrame = topic.locator('#p1 > .entry-body > iframe.doc-frame:not(.doc-frame-next)');
     await boardFrame.waitFor();
     const boardArticle = await contentFrame(boardFrame);
-    await boardArticle.locator('.wsv-deep-rail math').first().waitFor({ state: 'attached' });
-    await stickyInHost(boardArticle, boardFrame, session.locator('#bcol'), 'board panel');
-    await host.screenshot({ path: path.join(artifacts, 'board-sticky.png') });
+    await disclosureMath(boardArticle, 'board panel');
+    await host.screenshot({ path: path.join(artifacts, 'board-article.png') });
 
     await topic.locator('#p1 > summary > .d-max').click();
     await boardArticle.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
     await boardArticle.locator('.doc-body').evaluate(n => { n.scrollTop = 240; });
-    await boardArticle.waitForFunction(() => {
-      const body = document.querySelector('.doc-body'), bar = document.querySelector('.wsv-depth-sticky');
-      return body.scrollTop >= 200 && bar.style.transform === '' &&
-        Math.abs(bar.getBoundingClientRect().top - body.getBoundingClientRect().top) <= 2;
-    });
-    assert.equal(await boardArticle.locator('.wsv-depth-sticky').evaluate(n => getComputedStyle(n).position), 'sticky');
-    console.log('PASS maximized panel native sticky, doc-body scroll and empty transform');
-    await host.screenshot({ path: path.join(artifacts, 'board-native-sticky.png') });
+    await boardArticle.waitForFunction(() => document.querySelector('.doc-body').scrollTop >= 200);
+    await disclosureMath(boardArticle, 'maximized board panel');
+    await host.screenshot({ path: path.join(artifacts, 'board-maximized.png') });
     await host.keyboard.press('Escape');
 
     if (!(await session.locator('#convo').isVisible())) await session.locator('[data-tab="chat"]').first().click();
@@ -211,8 +176,8 @@ async function compactCSS(page) {
     const chatFrame = session.locator('#r-entries iframe.doc-frame').first();
     await chatFrame.scrollIntoViewIfNeeded();
     const chatArticle = await contentFrame(chatFrame);
-    await stickyInHost(chatArticle, chatFrame, session.locator('#convo'), 'chat reply');
-    await host.screenshot({ path: path.join(artifacts, 'chat-sticky.png') });
+    await disclosureMath(chatArticle, 'chat reply');
+    await host.screenshot({ path: path.join(artifacts, 'chat-article.png') });
     assert(requests.length > 0, 'math pages request the content-hashed local KaTeX bundle');
 
     await host.evaluate(() => localStorage.setItem('ws.companion.messenger.size', JSON.stringify({ width: 320, height: 680 })));
@@ -232,13 +197,13 @@ async function compactCSS(page) {
     await companionArticle.locator('.wsv-term-inline-card math').waitFor({ state: 'attached' });
     assert.equal(await companionArticle.locator('.wsv-term-popover:not([hidden])').count(), 0, 'narrow term uses inline card');
     await companionArticle.locator('.wsv-term-inline-card [data-term-close]').click();
-    await stickyInHost(companionArticle, companionFrame, thread, '320px Companion bubble');
+    await disclosureMath(companionArticle, '320px Companion bubble');
     const plain = thread.locator('.ws-cm-bubble').filter({ hasText: 'Companion plain math' });
     await plain.locator('math').first().waitFor({ state: 'attached' });
     assert.equal(await plain.locator('math').count(), 2, 'plain Companion inline and display math hydrate');
     assert.equal(await plain.locator('.ws-math-block math').count(), 1);
     assert((await plain.innerText()).includes('$5 and $10'), 'Companion currency remains literal');
-    await host.screenshot({ path: path.join(artifacts, 'companion-320-sticky.png') });
+    await host.screenshot({ path: path.join(artifacts, 'companion-320-article.png') });
     assert.deepEqual(external, [], 'all article/math assets stay offline on the daemon origin');
     assert.deepEqual(errors, [], 'production hosts have no browser errors');
     console.log('PASS real 320px Companion article, inline term, plain MathML and currency');

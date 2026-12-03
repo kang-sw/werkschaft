@@ -79,12 +79,25 @@ const base = process.argv[2];
     assert.equal(await focused.locator('.wsv-focused-diagram .wsv-scene-btn').nth(1).getAttribute('data-ws-active'), 'true');
     const root = focused.locator('.wsv-focused-diagram');
     assert.equal(await root.locator('.wsv-tile').count(), 2, 'HTML tiles preserved alongside SVG edges');
-    const tileBoxes = await root.locator('.wsv-tile').evaluateAll(tiles => tiles.map(t => t.getBoundingClientRect().toJSON()));
+    assert.equal(await root.locator('.wsv-side-sheet').count(), 0, 'flowchart retires side-sheet');
+    assert.equal(await root.locator('.wsv-glass-popover').count(), 0, 'flowchart retires glass popover');
+    assert.equal(await root.locator('.wsv-tile-cue').count(), 0, 'flowchart retires chevron cue');
+    const alphaTile = root.locator('.wsv-tile').filter({ hasText: 'Alpha' });
+    assert.match(await alphaTile.locator('.wsv-tile-detail').textContent(), /Live Alpha detail\./, 'Tier 3 detail visible without clicking');
+    const tileBoxes = await root.locator('.wsv-tile').evaluateAll(tiles => tiles.map(t => {
+      const r = t.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, scrollHeight: t.scrollHeight, clientHeight: t.clientHeight };
+    }));
+    assert(tileBoxes[0].width > 100 && tileBoxes[0].height > 50, 'fullscreen flowchart measures non-zero card dimensions: ' + JSON.stringify(tileBoxes));
+    for (const tb of tileBoxes) {
+      assert(tb.scrollHeight <= tb.clientHeight + 2, 'fullscreen flowchart card does not clip vertically: ' + JSON.stringify(tb));
+    }
     assert(tileBoxes[0].right <= tileBoxes[1].left || tileBoxes[1].right <= tileBoxes[0].left,
       'live tiles retain distinct measured geometry in fullscreen: ' + JSON.stringify(tileBoxes));
-    await root.locator('.wsv-tile').filter({ hasText: 'Alpha' }).click();
-    await focused.waitForFunction(() => document.querySelector('.wsv-focused-diagram .wsv-side-sheet').textContent.includes('Live Alpha detail.'));
+    await alphaTile.click();
     assert.equal(await root.locator('.wsv-tile[data-ws-active="true"]').textContent().then(s => s.includes('Alpha')), true);
+    assert.equal(await root.locator('.wsv-slot-item.wsv-slot-dim').count(), 1, 'non-active sibling dims');
+    assert.equal(await root.locator('.wsv-side-sheet,.wsv-glass-popover').count(), 0, 'clicking flowchart card opens no side-sheet or popover');
     const world = root.locator('.wsv-cam-world');
     const beforeZoom = await world.getAttribute('style');
     await root.locator('[data-cam="in"]').click();
@@ -182,8 +195,12 @@ const base = process.argv[2];
     await root.locator('[data-cam="fit"]').click();
     await focused.locator('.wsv-focused-diagram').focus();
     await page.keyboard.press('Escape');
-    await focused.waitForFunction(() => document.querySelector('.wsv-focused-diagram').dataset.detailOpen === 'false');
-    assert.equal(await modal.count(), 1, 'first Escape consumed by detail');
+    await focused.waitForFunction(() => {
+      const a = document.querySelector('.wsv-focused-diagram .wsv-tile[data-node-id="A"]');
+      const sceneBtn = document.querySelectorAll('.wsv-focused-diagram .wsv-scene-btn')[1];
+      return a && a.getAttribute('data-ws-active') === 'false' && sceneBtn && sceneBtn.getAttribute('data-ws-active') === 'true';
+    });
+    assert.equal(await modal.count(), 1, 'first Escape consumed by active flowchart selection');
     await page.keyboard.press('Escape');
     await closed();
     console.log('PASS standalone flowchart: full viewport, live tiles, zoom, scene snapshot, layered Escape');

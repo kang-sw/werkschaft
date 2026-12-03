@@ -85,7 +85,7 @@ test('initial boot and swap complete all real pane/preview preparation before on
       location: { hash: '' }, load: () => null,
       setLayout() { write('layout'); c.revealPanes(); }, setInput() { write('input'); }, setExtraMotion() { write('motion'); },
       setTab() { write('tab'); c.revealPanes(); }, setCtab() { write('ctab'); c.revealPanes(); },
-      restoreOpen() { write('details'); }, postDoc() {}, scheduleFrameViewports() {}, bindCapsuleNotes() { write('notes'); }, boardBoxes: () => [], mountFramesPaced() {},
+      restoreOpen() { write('details'); }, postDoc() {}, bindCapsuleNotes() { write('notes'); }, boardBoxes: () => [], mountFramesPaced() {},
       bandBoard() {}, boardRestoreReload() { c.wsReadPhase(() => { w.read('board-size'); c.wsWritePhase(() => write('board-apply')); }); },
       applySent() { write('sent'); }, startDraftRecovery() {}, tlCount() { write('timeline'); }, apScan() {}, syncBadge() { write('badge'); },
       fmtTimes() { write('times'); }, mermaid() {}, math() {}, restoreSessionView() {}, entryJumpFromHash() {},
@@ -612,78 +612,6 @@ test('post-boot toolbar callbacks cannot cross teardown and standalone fitting s
   c.fitToolbar(true);
   assert.ok(w.log.slice(before).includes('r:toolbar:rect'));
   assert.equal(c.toolbar.getAttribute('data-toolbar-fit'), 'compact');
-});
-
-function viewportWorld() {
-  const w = world(), c = w.ctx, posts = [], frames = [];
-  let generation = 0;
-  const scroller = { nodeType: 1, parentNode: c.doc.documentElement, clientTop: 2,
-    getBoundingClientRect() { w.read('scroller:rect'); return { top: 10 }; } };
-  c.getComputedStyle = () => { w.read('scroller:style'); return { overflowY: 'auto' }; };
-  function frame(id, top, flags = {}) {
-    const f = { id, isConnected: true, hidden: false, parentNode: scroller, closest: () => null,
-      getBoundingClientRect() { w.read(id + ':rect'); return { top, width: 300, height: 100 }; }, ...flags };
-    frames.push(f); return f;
-  }
-  Object.assign(c, { shHidden: false, frameVpRaf: 0, frameVpEpoch: 0,
-    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(),
-    q: selector => selector === 'iframe.doc-frame' ? frames : [],
-    sessionCurrent() { const at = generation; return () => at === generation; },
-    postDoc(f, m) { posts.push([f.id, m.top]); w.write('post:' + f.id); },
-  });
-  for (const name of ['flushFrameViewports', 'scheduleFrameViewports', 'pauseDocFrames']) vm.runInContext(fn('dashboard-frames.js', name), c);
-  return { ...w, posts, frames, frame, nextSession() { generation++; }, get flushes() { return w.flushes; } };
-}
-
-test('sticky frame viewport relay shares geometry and preserves clipping, skips and cached tops', () => {
-  const w = viewportWorld(), c = w.ctx;
-  w.frame('above', -40); w.frame('below', 20); w.frame('max', 0, { closest: () => ({}) });
-  for (const flag of ['hidden', 'wbParked', 'wbNext']) w.frame(flag, -20, { [flag]: true });
-  w.frame('detached', -20, { isConnected: false });
-  w.frame('zero', 0, { getBoundingClientRect() { return { width: 0, height: 0 }; } });
-  c.scheduleFrameViewports(); c.scheduleFrameViewports();
-  assert.equal(c.lpReads.length, 1);
-  c.wsReadPhase(() => w.read('peer')); c.wsWritePhase(() => w.write('peer'));
-  c.wsLayoutFlush();
-  assert.equal(w.flushes, 1, 'relay and peers measure together before any post');
-  assert.deepEqual(w.posts, [['above', 52], ['below', 0], ['max', null]]);
-  assert.equal(w.log.filter(x => x === 'r:scroller:style').length, 1, 'shared ancestor geometry is cached');
-  assert.ok(w.log.findLastIndex(x => x.startsWith('r:')) < w.log.findIndex(x => x.startsWith('w:')));
-  c.scheduleFrameViewports(); c.wsLayoutFlush();
-  assert.equal(w.posts.length, 3, 'unchanged tops do not repost');
-  c.shHidden = true; c.scheduleFrameViewports();
-  assert.equal(c.frameVpRaf, 0, 'hidden pages do not schedule');
-});
-
-test('viewport pause and session cancellation reject stale work without blocking a fresh relay', () => {
-  const w = viewportWorld(), c = w.ctx, f = w.frame('live', -40);
-  c.scheduleFrameViewports();
-  const oldRead = c.lpReads[0];
-  c.pauseDocFrames(true); w.nextSession(); c.lpReset(); c.pauseDocFrames(false);
-  oldRead();
-  assert.equal(c.frameVpRaf, -1, 'old callback cannot clear a new pending read');
-  c.wsLayoutFlush();
-  assert.deepEqual(w.posts, [['live', 52]]);
-  f.wbLastVpTop = undefined; c.scheduleFrameViewports();
-  const read = c.lpReads.shift(); read();
-  const oldWrite = c.lpWrites.shift();
-  c.pauseDocFrames(true); w.nextSession(); oldWrite();
-  assert.equal(w.posts.length, 1, 'old snapshot is discarded at pause');
-  assert.equal(f.wbLastVpTop, undefined, 'discarding does not poison the cached top');
-  c.pauseDocFrames(false); c.wsLayoutFlush();
-  assert.equal(w.posts.length, 2, 'resume schedules a fresh valid snapshot');
-  f.wbLastVpTop = undefined; c.scheduleFrameViewports();
-  const staleSession = c.lpReads.shift(); w.nextSession(); staleSession();
-  assert.equal(w.posts.length, 2, 'session guard also rejects a stale read');
-});
-
-test('standalone viewport relay keeps its animation-frame fallback and pause cancellation', () => {
-  const w = viewportWorld(), c = w.ctx;
-  w.frame('fallback', -10); c.wsReadPhase = c.wsWritePhase = null;
-  c.scheduleFrameViewports(); assert.ok(c.frameVpRaf > 0);
-  c.pauseDocFrames(true); assert.equal(w.scheduler.frames.size, 0);
-  c.pauseDocFrames(false); w.scheduler.tick();
-  assert.deepEqual(w.posts, [['fallback', 22]]);
 });
 
 test('synchronous FOLLOW restore during boot retains phased reads and writes', () => {
