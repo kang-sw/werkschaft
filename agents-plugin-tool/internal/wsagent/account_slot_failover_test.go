@@ -9,7 +9,15 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func waitSlotFailover(t *testing.T, desc string, cond func() bool) {
+	t.Helper()
+	wstestutil.Wait(t, desc, func() (bool, string) {
+		return cond(), desc + " not yet observed"
+	})
+}
 
 func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.T) {
 	for _, mode := range []string{"2a-claude", "2b-agy"} {
@@ -72,7 +80,7 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 				t.Fatal(err)
 			}
 
-			waitWSCompact(t, "worker initial prompt", func() bool {
+			waitSlotFailover(t, "worker initial prompt", func() bool {
 				p := base.latest()
 				if p == nil {
 					return false
@@ -91,7 +99,7 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 				t.Fatalf("Compact = %+v, want queued", res)
 			}
 			p1.events <- Event{TurnEnd: true}
-			waitWSCompact(t, "native compact command sent", func() bool {
+			waitSlotFailover(t, "native compact command sent", func() bool {
 				_, cmds := p1.sent()
 				return len(cmds) == 1 && cmds[0].Name == "compact"
 			})
@@ -109,17 +117,23 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			}
 			p1.events <- Event{TurnEnd: true}
 
-			waitWSCompact(t, "reportable compaction continuation sent", func() bool {
+			waitSlotFailover(t, "reportable compaction continuation sent", func() bool {
 				sends, _ := p1.sent()
 				return len(sends) == 2 && strings.Contains(sends[1], "Continue the work that was pending.")
 			})
 
+			var preCompactInternal, preCont, preLastNonReportable, preLastInternal, preTurnOpen bool
 			c.do(func() {
-				if c.compactInternalTurn || !c.idleNudge.continuationTurn || c.idleNudge.lastTurnNonReportable || !c.idleNudge.lastTurnInternal || !c.rec.TurnOpen {
-					t.Fatalf("unexpected continuation state before 429: compactInternal=%v cont=%v lastNonReportable=%v lastInternal=%v turnOpen=%v",
-						c.compactInternalTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnNonReportable, c.idleNudge.lastTurnInternal, c.rec.TurnOpen)
-				}
+				preCompactInternal = c.compactInternalTurn
+				preCont = c.idleNudge.continuationTurn
+				preLastNonReportable = c.idleNudge.lastTurnNonReportable
+				preLastInternal = c.idleNudge.lastTurnInternal
+				preTurnOpen = c.rec.TurnOpen
 			})
+			if preCompactInternal || !preCont || preLastNonReportable || !preLastInternal || !preTurnOpen {
+				t.Fatalf("unexpected continuation state before 429: compactInternal=%v cont=%v lastNonReportable=%v lastInternal=%v turnOpen=%v",
+					preCompactInternal, preCont, preLastNonReportable, preLastInternal, preTurnOpen)
+			}
 
 			// Hit 429 during the reportable compaction continuation turn -> failover to slot-b.
 			p1.events <- Event{TurnStart: true}
@@ -130,7 +144,7 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			}}
 			p1.events <- Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"}
 
-			waitWSCompact(t, "failover successor started on slot-b", func() bool {
+			waitSlotFailover(t, "failover successor started on slot-b", func() bool {
 				starts, _, _ := base.snapshot()
 				if len(starts) < 2 {
 					return false
@@ -150,12 +164,17 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 				t.Fatalf("premature reports after failover continuation=%d", premature)
 			}
 
+			var postCompactInternal, postCont, postLastNonReportable, postTurnOpen bool
 			c.do(func() {
-				if c.compactInternalTurn || !c.idleNudge.continuationTurn || c.idleNudge.lastTurnNonReportable || !c.rec.TurnOpen {
-					t.Fatalf("failover successor turned non-reportable or lost continuation state: compactInternal=%v cont=%v lastNonReportable=%v turnOpen=%v",
-						c.compactInternalTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnNonReportable, c.rec.TurnOpen)
-				}
+				postCompactInternal = c.compactInternalTurn
+				postCont = c.idleNudge.continuationTurn
+				postLastNonReportable = c.idleNudge.lastTurnNonReportable
+				postTurnOpen = c.rec.TurnOpen
 			})
+			if postCompactInternal || !postCont || postLastNonReportable || !postTurnOpen {
+				t.Fatalf("failover successor turned non-reportable or lost continuation state: compactInternal=%v cont=%v lastNonReportable=%v turnOpen=%v",
+					postCompactInternal, postCont, postLastNonReportable, postTurnOpen)
+			}
 
 			// Complete the failover successor turn -> must settle and deliver the worker report.
 			p2 := base.latest()
@@ -163,7 +182,7 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			p2.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "completed after failover", Final: true}}
 			p2.events <- Event{TurnEnd: true}
 
-			waitWSCompact(t, "one worker completion report", func() bool {
+			waitSlotFailover(t, "one worker completion report", func() bool {
 				mu.Lock()
 				defer mu.Unlock()
 				return len(reports) == 1
@@ -174,12 +193,17 @@ func TestReportableCompactionContinuationQuotaFailoverDeliversReport(t *testing.
 			if rep.Result.Status != TurnDone || rep.Result.Message != "completed after failover" {
 				t.Fatalf("worker report = %+v, want TurnDone with completed after failover", rep.Result)
 			}
+			var settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal bool
 			c.do(func() {
-				if c.rec.TurnOpen || c.idleNudge.continuationTurn || c.idleNudge.lastTurnNonReportable || !c.idleNudge.lastTurnInternal {
-					t.Fatalf("unexpected settled state: turnOpen=%v cont=%v lastNonReportable=%v lastInternal=%v",
-						c.rec.TurnOpen, c.idleNudge.continuationTurn, c.idleNudge.lastTurnNonReportable, c.idleNudge.lastTurnInternal)
-				}
+				settledTurnOpen = c.rec.TurnOpen
+				settledCont = c.idleNudge.continuationTurn
+				settledLastNonReportable = c.idleNudge.lastTurnNonReportable
+				settledLastInternal = c.idleNudge.lastTurnInternal
 			})
+			if settledTurnOpen || settledCont || settledLastNonReportable || !settledLastInternal {
+				t.Fatalf("unexpected settled state: turnOpen=%v cont=%v lastNonReportable=%v lastInternal=%v",
+					settledTurnOpen, settledCont, settledLastNonReportable, settledLastInternal)
+			}
 		})
 	}
 }
