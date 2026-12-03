@@ -52,6 +52,103 @@ test('DMG builds from signed app, verifies mounted bundle and always detaches on
   assert.equal(fs.existsSync(path.join(work, 'dmg-source')), false);
 });
 
+test('verifyDmg: retries transient EAGAIN / Resource temporarily unavailable and fails fast on non-retryable errors', () => {
+  const dmg = '/tmp/Werkschaft-darwin-arm64.dmg';
+
+  // Retries transient stderr string, Buffer stderr, EAGAIN code, and EAGAIN message, then succeeds on attempt 5.
+  const transientErrors = [
+    Object.assign(new Error('Command failed: hdiutil verify'), {
+      stderr: 'hdiutil: verify: unable to recognize "Werkschaft.dmg" as a disk image. (Resource temporarily unavailable)\n',
+    }),
+    Object.assign(new Error('Command failed: hdiutil verify'), {
+      stderr: Buffer.from('hdiutil: verify failed - Resource temporarily unavailable\n'),
+    }),
+    Object.assign(new Error('spawn hdiutil failed'), { code: 'EAGAIN' }),
+    new Error('hdiutil verify returned EAGAIN'),
+  ];
+  let attempts = 0;
+  const sleeps = [];
+  const seenOptions = [];
+  mac.verifyDmg(dmg, {
+    attempts: 5,
+    delayMs: 100,
+    sleep: ms => { sleeps.push(ms); },
+    run: (exe, args, opts) => {
+      assert.equal(exe, 'hdiutil');
+      assert.deepEqual(args, ['verify', dmg]);
+      seenOptions.push(opts);
+      const err = transientErrors[attempts];
+      attempts += 1;
+      if (err) throw err;
+      return '';
+    },
+  });
+  assert.equal(attempts, 5);
+  assert.deepEqual(sleeps, [100, 200, 300, 400]);
+  assert.equal(seenOptions[0].encoding, 'utf8');
+  assert.deepEqual(seenOptions[0].stdio, ['ignore', 'pipe', 'pipe']);
+
+  // Exhausts bounded attempts on persistent Resource temporarily unavailable and rethrows.
+  let exhaustedAttempts = 0;
+  const exhaustedSleeps = [];
+  assert.throws(() => mac.verifyDmg(dmg, {
+    attempts: 5,
+    delayMs: 0,
+    sleep: ms => { exhaustedSleeps.push(ms); },
+    run: () => {
+      exhaustedAttempts += 1;
+      throw Object.assign(new Error('Command failed'), {
+        stderr: 'hdiutil: verify failed - Resource temporarily unavailable',
+      });
+    },
+  }), /Command failed/);
+  assert.equal(exhaustedAttempts, 5);
+  assert.deepEqual(exhaustedSleeps, [0, 0, 0, 0]);
+
+  // Non-retryable error fails fast on attempt 1 with zero sleeps.
+  let nonRetryAttempts = 0;
+  assert.throws(() => mac.verifyDmg(dmg, {
+    attempts: 5,
+    delayMs: 0,
+    sleep: () => { throw new Error('must not sleep on non-retryable error'); },
+    run: () => {
+      nonRetryAttempts += 1;
+      throw Object.assign(new Error('Command failed'), {
+        stderr: 'hdiutil: verify failed - image data corrupted',
+      });
+    },
+  }), /Command failed/);
+  assert.equal(nonRetryAttempts, 1);
+
+  // withMountedDmg recovers from transient verify EAGAIN and proceeds to attach + detach.
+  const calls = [];
+  let verifyCount = 0;
+  let visited = null;
+  const mountPoint = '/Volumes/Werkschaft';
+  const result = mac.withMountedDmg(dmg, (bundle, volume) => {
+    visited = { bundle, volume };
+    return 'ok';
+  }, (exe, args) => {
+    calls.push([exe, ...args]);
+    if (exe === 'hdiutil' && args[0] === 'verify') {
+      verifyCount += 1;
+      if (verifyCount < 3) {
+        throw Object.assign(new Error('Command failed'), {
+          stderr: 'hdiutil: verify failed - Resource temporarily unavailable',
+        });
+      }
+      return '';
+    }
+    if (exe === 'hdiutil' && args[0] === 'attach') {
+      return plist.serialize({ 'system-entities': [{ 'mount-point': mountPoint }] });
+    }
+  }, { delayMs: 0, sleep: () => {} });
+  assert.equal(result, 'ok');
+  assert.deepEqual(visited, { bundle: path.join(mountPoint, 'Werkschaft.app'), volume: mountPoint });
+  assert.equal(verifyCount, 3);
+  assert.deepEqual(calls.at(-1), ['hdiutil', 'detach', mountPoint]);
+});
+
 test('plist: parses Apple XML plists and round-trips through serialize', () => {
   const source = fs.readFileSync(path.join(desktop, 'Info.plist'));
   const info = plist.parse(source);

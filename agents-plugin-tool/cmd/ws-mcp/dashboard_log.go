@@ -19,7 +19,7 @@ const dashboardLogCap = 8 << 20
 type dashboardLog struct {
 	mu          sync.Mutex
 	path        string
-	file        *os.File
+	file        io.WriteCloser
 	size        int64
 	fallback    io.Writer
 	atLineStart bool
@@ -73,9 +73,22 @@ func (l *dashboardLog) rotate() error {
 	if err := wsstate.AtomicReplaceFile(l.path, l.path+".1"); err != nil {
 		return err
 	}
-	l.file, err = os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	l.file = f
 	l.size = 0
-	return err
+	return nil
+}
+
+func (l *dashboardLog) failFileLocked(op string, err error) {
+	fmt.Fprintf(l.fallback, "dashboard: %s log: %v\n", op, err)
+	if l.file != nil {
+		_ = l.file.Close()
+		l.file = nil
+	}
+	l.atLineStart = true
 }
 
 func (l *dashboardLog) Write(p []byte) (int, error) {
@@ -89,8 +102,8 @@ func (l *dashboardLog) Write(p []byte) (int, error) {
 		}
 		if l.size >= dashboardLogCap {
 			if err := l.rotate(); err != nil {
-				fmt.Fprintf(l.fallback, "dashboard: rotate log: %v\n", err)
-				return total, err
+				l.failFileLocked("rotate", err)
+				continue
 			}
 		}
 		if l.atLineStart {
@@ -101,16 +114,18 @@ func (l *dashboardLog) Write(p []byte) (int, error) {
 			prefix := []byte(now().UTC().Format("2006-01-02T15:04:05.000Z "))
 			if dashboardLogCap-l.size < int64(len(prefix)+1) {
 				if err := l.rotate(); err != nil {
-					return total, err
+					l.failFileLocked("rotate", err)
+					continue
 				}
 			}
 			n, err := l.file.Write(prefix)
 			l.size += int64(n)
-			if err != nil {
-				return total, err
+			if err == nil && n != len(prefix) {
+				err = io.ErrShortWrite
 			}
-			if n != len(prefix) {
-				return total, io.ErrShortWrite
+			if err != nil {
+				l.failFileLocked("write", err)
+				continue
 			}
 			l.atLineStart = false
 		}
@@ -126,11 +141,12 @@ func (l *dashboardLog) Write(p []byte) (int, error) {
 			l.atLineStart = p[n-1] == '\n'
 		}
 		p = p[n:]
-		if err != nil {
-			return total, err
+		if err == nil && n != count {
+			err = io.ErrShortWrite
 		}
-		if n != count {
-			return total, io.ErrShortWrite
+		if err != nil {
+			l.failFileLocked("write", err)
+			continue
 		}
 	}
 	return total, nil

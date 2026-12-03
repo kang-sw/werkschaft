@@ -25,6 +25,26 @@ test('DMG smoke keeps volume mounted through async launch and detaches on failur
   assert.equal(fs.existsSync(mount), false);
 });
 
+test('DMG smoke retries transient hdiutil verify EAGAIN before attaching', async () => {
+  let verifyAttempts = 0;
+  const report = await run({ app: '/release/Werkschaft-darwin-arm64.dmg' }, {
+    verifyDmgOptions: { delayMs: 0, sleep: () => {} },
+    command: (exe, args) => {
+      if (exe === 'hdiutil' && args[0] === 'verify') {
+        verifyAttempts += 1;
+        if (verifyAttempts < 3) {
+          throw Object.assign(new Error('Command failed'), {
+            stderr: 'hdiutil: verify failed - Resource temporarily unavailable',
+          });
+        }
+      }
+    },
+    launch: async () => ({ ok: true }),
+  });
+  assert.equal(report.ok, true);
+  assert.equal(verifyAttempts, 3);
+});
+
 test('portable smoke launches only the updater-extracted Werkschaft tree', async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-smoke-zip-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

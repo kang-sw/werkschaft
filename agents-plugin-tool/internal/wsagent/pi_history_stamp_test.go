@@ -430,3 +430,103 @@ func TestRetiredPiStampSegmentAppend(t *testing.T) {
 		t.Fatalf("archived rollback = %+v, %v", saved, err)
 	}
 }
+
+func TestRetiredPiSourceFingerprintLegacyRingMembership(t *testing.T) {
+	f := newRetiredPiStampFixture(t)
+	ring := wslive.RingDir(f.session)
+	if err := os.RemoveAll(ring); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ring, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeEntry := func(name, text string) {
+		t.Helper()
+		raw, err := json.Marshal(wslive.RingEntry{Kind: "reply", Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(ring, name)
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := f.now.Add(-3 * time.Second)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEntry("20261203T115901.000000000Z-0001.json", "oldest")
+	writeEntry("20261203T115902.000000000Z-0002.json", "middle")
+	writeEntry("20261203T115905.000000000Z-0005.json", "latest")
+
+	first := f.runner(t)
+	if err := first.archiveRetiredPiHistory(f.rec); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	before, err := retiredPiSourceFingerprint(f.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.RingSegmentCount != 3 {
+		t.Fatalf("RingSegmentCount = %d, want 3", before.RingSegmentCount)
+	}
+
+	// Simulate same-count eviction at RingHistoryCap: remove the oldest legacy
+	// entry and insert a delayed frozen entry sorting before the latest name,
+	// leaving count and latest-file stat completely unchanged.
+	if err := os.Remove(filepath.Join(ring, "20261203T115901.000000000Z-0001.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeEntry("20261203T115903.000000000Z-0003.json", "delayed frozen")
+
+	after, err := retiredPiSourceFingerprint(f.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RingSegmentCount != before.RingSegmentCount ||
+		after.RingLatestSize != before.RingLatestSize ||
+		after.RingLatestMtime != before.RingLatestMtime {
+		t.Fatalf("fixture did not preserve count/latest stat: before=%+v after=%+v", before, after)
+	}
+	if retiredPiFingerprintMatches(before, after) {
+		t.Fatalf("fingerprint ignored legacy ring membership change: before=%+v after=%+v", before, after)
+	}
+
+	// Full verification must run and archive the delayed frozen entry.
+	next := f.runner(t)
+	next.restoreRetiredPiHistory()
+	ioBefore := wsstate.FileIOCounters()
+	if err := next.archiveRetiredPiHistory(f.rec); err != nil {
+		t.Fatal(err)
+	}
+	if delta := retiredPiIODelta(ioBefore); retiredPiArchiveReadOps(delta) == 0 {
+		t.Fatalf("legacy membership change used fast path: %+v", delta)
+	}
+	saved, err := wslive.ReadRing(wslive.RingDir(f.archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDelayed := false
+	for _, entry := range saved {
+		if entry.Text == "delayed frozen" {
+			foundDelayed = true
+			break
+		}
+	}
+	if !foundDelayed {
+		t.Fatalf("archive ring missing delayed frozen entry: %+v", saved)
+	}
+
+	// Once re-stamped with the updated membership, subsequent checks hit the fast path again.
+	again := f.runner(t)
+	again.restoreRetiredPiHistory()
+	ioBefore = wsstate.FileIOCounters()
+	if err := again.archiveRetiredPiHistory(f.rec); err != nil {
+		t.Fatal(err)
+	}
+	if delta := retiredPiIODelta(ioBefore); retiredPiArchiveReadOps(delta) != 0 {
+		t.Fatalf("restamped legacy ring did not hit fast path: %+v", delta)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +75,8 @@ func retiredPiSourceFingerprint(source string) (wsmeta.RetiredPiArchiveStamp, er
 		return stamp, err
 	}
 	hasSegments, hasLegacy := false, false
+	var legacyNames []string
+	var latestName string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -84,12 +87,13 @@ func retiredPiSourceFingerprint(source string) (wsmeta.RetiredPiArchiveStamp, er
 			hasSegments = true
 		case !strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".json"):
 			hasLegacy = true
+			legacyNames = append(legacyNames, name)
 		default:
 			continue
 		}
 		stamp.RingSegmentCount++
-		if name > stamp.RingLatestName {
-			stamp.RingLatestName = name
+		if name > latestName {
+			latestName = name
 		}
 	}
 	// A rollback writer can replace one legacy entry while retaining the same
@@ -98,8 +102,8 @@ func retiredPiSourceFingerprint(source string) (wsmeta.RetiredPiArchiveStamp, er
 	if hasSegments && hasLegacy {
 		return stamp, errors.New("mixed retired Pi ring requires full verification")
 	}
-	if stamp.RingLatestName != "" {
-		info, err := wsstate.Lstat(filepath.Join(wslive.RingDir(source), stamp.RingLatestName))
+	if latestName != "" {
+		info, err := wsstate.Lstat(filepath.Join(wslive.RingDir(source), latestName))
 		if err != nil {
 			return stamp, err
 		}
@@ -107,6 +111,22 @@ func retiredPiSourceFingerprint(source string) (wsmeta.RetiredPiArchiveStamp, er
 			return stamp, errors.New("retired Pi ring segment is not regular")
 		}
 		stamp.RingLatestSize, stamp.RingLatestMtime = info.Size(), info.ModTime().UnixNano()
+		if hasLegacy {
+			// Legacy-only rings can insert a delayed entry sorting before the
+			// newest name while evicting the oldest entry at RingHistoryCap,
+			// leaving count and latest file stats identical. Fold the sorted
+			// legacy entry membership into RingLatestName so any membership
+			// change invalidates the cached stamp without altering the schema.
+			slices.Sort(legacyNames)
+			h := sha256.New()
+			for _, name := range legacyNames {
+				h.Write([]byte(name))
+				h.Write([]byte{0})
+			}
+			stamp.RingLatestName = fmt.Sprintf("%s#legacy:%x", latestName, h.Sum(nil))
+		} else {
+			stamp.RingLatestName = latestName
+		}
 	}
 	return stamp, nil
 }

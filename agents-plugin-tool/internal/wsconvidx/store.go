@@ -65,6 +65,8 @@ var (
 type Options struct {
 	Now  func() time.Time
 	Logf func(format string, args ...any)
+	// Observe, when set, receives every named stage reached.
+	Observe func(stage string)
 	// CheckpointIdle overrides CheckpointIdle; negative disables the background timer.
 	CheckpointIdle time.Duration
 	// CheckpointMaxDirtyAge defaults to five minutes; negative disables it.
@@ -284,7 +286,10 @@ func (s *Store) checkpointModeLocked(ctx context.Context, mode string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
+	if s.opts.Observe != nil {
+		s.opts.Observe("checkpoint")
+		s.opts.Observe("checkpoint_" + strings.ToLower(mode))
+	}
 	var busy, logFrames, checkpointed int
 	err := s.db.QueryRowContext(driverCtx(ctx), "PRAGMA wal_checkpoint("+mode+")").Scan(&busy, &logFrames, &checkpointed)
 	if err != nil {
