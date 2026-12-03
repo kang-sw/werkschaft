@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ab450219eb34bb5c
 sage-review-completeness-reviewed: ab450219eb34bb5c
+completed: 2026-12-03
 ---
 
 # ws:view 3-Tier Embedded Flowchart Cards, `depth-lock` Removal, and WhiteboardOnly Prompt Injection
@@ -100,3 +101,28 @@ Three related `ws:view` usability and authoring gaps were identified during whit
 4. **Verification:**
    - Run targeted Go tests (`./internal/wswhiteboard`, `./internal/wsdashboard`, `./internal/wsagent`, `./internal/wsi18n`, `./internal/wspackage`, `./internal/wsrsrc`, `./internal/wsdoc`, `./internal/mcp`), `python3 -m unittest discover agents-plugin-wsflow/tests`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, JS/Playwright suites (`ws-view.test.cjs`, `ws-view.browser.cjs`, `ws-view-fullscreen.browser.cjs`, `article-math-hosts.browser.cjs`, `session-swap-layout.test.cjs`) on `w5090`, and `GOOS=windows go vet ./...`.
    - **Visual reference comparison:** Capture rendered flowchart diagrams (both `Fit` overview and `100%` reading view, inline and fullscreen) and compare side by side against the approved mockup `ai-docs/assets/mockups/261203/ws-view-diagram-cards/index.html` (Option A — Tonal Inset `340px`), verifying `100%` zero-click full-text readability, `Fit` mode parity (zero overlap, clear Tier 1/2/3 separation and hierarchy), zero title/summary truncation, recessed Tier 3 tonal inset separation, and intact non-flowchart native SVG popovers.
+
+### Result (7f9d3523b) - 2026-12-03
+
+- **Landed:**
+  - `f8886c20f` — Removed `<v:article>` sticky `.wsv-depth-sticky` header bar, `setViewportTop` / `{wbDoc: "viewport"}` host-to-iframe relay (`doc-frame.js`, `dashboard-frames.js`, `dashboard-board-mount.js`, `dashboard-board-staging.js`, `dashboard-lifecycle.js`, `cards-sheet.js`, `dashboard-companion-messenger.js`), and all 8 `js.wb.view.depth.*` keys across all 11 locale tables and `VIEW_I18N`; kept standalone `<v:deep>` rail toggling (`data-open`, `aria-expanded`, lazy `hydrateViewMath`) and `ws_view_lint.go:14` `depth-lock` no-op tolerance (T0 transparent); updated all affected Go/Node/Chromium tests and VM harnesses.
+  - `3c364e0f5` — Replaced clipped click-gated `<v:mermaid>` flowchart tiles with Option A — Tonal Inset (`340px` card width, borderless recessed `#15171b` / `var(--wsv-surface-well)` Tier 3 well, wrappable Tier 1/2 typography, non-`<button>` `role="button" tabindex="0"` container with `<ws:wref>`/`<a href>` interactive guard, omitted `.wsv-tile-cue`, explicit `w` and minimum-height `h` floor), offscreen `.wsv-measure-host` mounted inside `.wsv-canvas-shell` (surviving `.wsv-focused` fullscreen) with calibrated Mermaid 11 block placeholders (`padX = 56, padY = 28`), Fit scale floor lowered to `0.14`, and `useDetailPanel = !flow && !hasBeats && hasDetailNodes` retiring flowchart popovers/side-sheets while keeping them intact for non-flowchart native SVG diagrams (`stateDiagram-v2`, `classDiagram`, `erDiagram`, `sequenceDiagram`, `gantt`).
+  - `e034ff535` — Preserved baseline `ad5bb60d2` (`composeLeadInstructions` 1-time WhiteboardOnly `ws-view.md` append, `whiteboard.md:20-30`, `manifest.json`, `TestLeadViewSyntaxInstructions`), updated `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md` and `ws_view_convention_test.go` to remove `depth-lock` and document embedded 3-tier flowchart cards, added `TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree` in `whiteboard_only_test.go`, and verified `manifest.json` + embedded package assets.
+  - `7f9d3523b` — Resolved both Important `code-review-lite` findings: released `sharedMermaid.lock` before running pending follow-up `renderDiagram()` calls (preventing shared Mermaid queue deadlock) and scoped `heightSettleRetries` per settling cycle (resetting on clean `mountSvgGeometry()`) instead of a permanent 3-update canvas budget, with regression tests for 4 separated Tier 3 growth batches and in-flight `renderPending` queue release.
+- **Verification:**
+  - `node agents-plugin-tool/internal/wswhiteboard/testdata/ws-view.test.cjs`: PASS (19/19).
+  - `WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright go test ./internal/wswhiteboard -run '^TestWSView' -count=1`: PASS (70.483s — covers `TestWSViewBrowser`, `TestWSViewFullscreenBrowser`, `TestWSViewRuntime`, `TestWSViewArticle*`, `TestWSViewReply*`; verified `box.w = 340`, `scrollH == clientH`, 0 overlaps, 4 separated growth batches, in-flight queue release, hidden reveal, fullscreen restoration, and native SVG popovers).
+  - `go test ./internal/wsdoc ./internal/wsrsrc ./internal/wspackage -count=1`: PASS (`wsdoc` 11.2s, `wsrsrc` 4.6s, `wspackage` 0.8s).
+  - `go test ./internal/wsagent -run 'TestLeadViewSyntaxInstructions|TestSetWhiteboardOnly|TestWhiteboardOnly' -count=1`: PASS (1.6s).
+  - `go test ./internal/mcp -run 'TestWhiteboard|TestPreferDiagram' -count=1`: PASS (51.4s).
+  - `node internal/wsdashboard/testdata/session-swap-layout.test.cjs`, `frontend-loaf-phase1.test.js`, `frontend-viewport-first-switch.test.js`, `frontend-perf-switch-scroll.test.js`, and `go test ./internal/wsdashboard -run '^TestBoardFramesMountLazily$' -count=1`: PASS.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `GOOS=windows go vet ./...`: PASS.
+  - Visual parity: compared live Chromium captures (inline & fullscreen Fit/100%, active selection, light theme, and `stateDiagram-v2` side-sheet) against `ai-docs/assets/mockups/261203/ws-view-diagram-cards/index.html` (Option A — Tonal Inset `340px`): match (exact `340px` width, `rgb(21, 23, 27)` dark Tier 3 well, zero overlap/truncation, intact non-flowchart side-sheet).
+- **Decisions & notes:**
+  - Preserved `ad5bb60d2` baseline prompt injection in `runner_instructions.go` and `whiteboard.md` without reverting; kept `ws_view_lint.go:14` `depth-lock` allowed for T0 compatibility.
+  - Pre-existing unrelated baseline failures observed outside this ticket's diff (not modified): `wsi18n` `gear.theme.auto`/`.sub` & `chip.bulk.*`/`chip.open` (zero `js.wb.view.depth.*` failures); `agents-plugin-wsflow/tests` `wschat/schema.go:165,174` downstream-neutrality test; `TestArticleMathAndStickyHostsBrowser` blocked in this pooled worktree by unbuilt gitignored `assets/generated/textfile-classic.mjs` (`window.WsTextFile` undefined before article assertions).
+
+
+## Resolution (2026-12-03)
+
+Completed Phase 1 on `impl/track/v0.55.1/decal-sleep-wing` (`f8886c20f`, `3c364e0f5`, `e034ff535`, `7f9d3523b`): retired the `<v:article>` sticky `depth-lock` bar, host viewport relay, and 8 `js.wb.view.depth.*` keys across 11 locales (preserving `<v:deep>` rail toggling and T0 `depth-lock` no-op tolerance); implemented Option A — Tonal Inset (`340px`) 3-tier embedded `<v:mermaid>` flowchart cards with offscreen real-DOM Dagre sizing and retired flowchart popovers/side-sheets while keeping them for non-flowchart native SVG diagrams; preserved `ad5bb60d2` WhiteboardOnly `ws-view.md` prompt injection, updated `ws-view.md` + convention/live-ambient tests, passed side-by-side Option A visual parity comparison, and resolved both `code-review-lite` Important findings.
