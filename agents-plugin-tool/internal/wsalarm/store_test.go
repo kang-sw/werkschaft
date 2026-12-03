@@ -310,3 +310,28 @@ func TestRuneBoundaryAndSessionScopedIDs(t *testing.T) {
 		t.Fatal("cross-session deletion")
 	}
 }
+
+func TestFirstMutationSchemaRollsBackTogether(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.openDB(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.write("INSERT INTO nonexistent VALUES(1)"); err == nil {
+		t.Fatal("expected failed transaction")
+	}
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='user_alarms'").Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if version != 0 || tables != 0 || s.Ops() != 0 || len(s.Sessions()) != 0 || !s.schemaPending {
+		t.Fatal(version, tables, s.Ops())
+	}
+	addTest(t, s, "x")
+	if s.schemaPending || s.Ops() != 1 {
+		t.Fatal("first add did not commit")
+	}
+}

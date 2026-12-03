@@ -2,6 +2,7 @@
 package wsalarm
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -16,8 +17,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wssqlite"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+const storeSchemaVersion = 1
 
 const (
 	StoreName                = "user-alarms.db"
@@ -43,10 +47,14 @@ type Alarm struct {
 	Condition string `json:"condition"`
 	CreatedAt string `json:"created_at"`
 }
+
+// ActivityFingerprint is RAM-only activity tracking; it is never persisted.
 type ActivityFingerprint struct {
 	RingTailName string
 	BoardVersion string
 }
+
+// RejectionRecord is RAM-only rejection memory, discarded on restart.
 type RejectionRecord struct {
 	AlarmID     string
 	Fingerprint ActivityFingerprint
@@ -71,17 +79,18 @@ func WithIDGenerator(f func() string) Option       { return func(s *Store) { s.i
 // Store is Type 2 small mutable state: held SQLite recovery storage with RAM reads.
 // Ops counts logical loads and committed mutations, not SQLite's internal syscalls.
 type Store struct {
-	mu       sync.Mutex
-	db       *sql.DB
-	path     string
-	closed   bool
-	sessions map[string]*SessionSnapshot
-	seq      int64
-	ops      int64
-	clock    func() time.Time
-	cooldown time.Duration
-	onChange func(string)
-	id       func() string
+	mu            sync.Mutex
+	db            *sql.DB
+	schemaPending bool
+	path          string
+	closed        bool
+	sessions      map[string]*SessionSnapshot
+	seq           int64
+	ops           int64
+	clock         func() time.Time
+	cooldown      time.Duration
+	onChange      func(string)
+	id            func() string
 }
 
 func randomID() string {
@@ -104,6 +113,13 @@ func Open(path string, opts ...Option) (*Store, error) {
 	if err := s.openDB(); err != nil {
 		return nil, err
 	}
+	if s.schemaPending {
+		if err := s.write("SELECT 1"); err != nil {
+			s.db.Close()
+			return nil, err
+		}
+		s.ops--
+	}
 	rows, err := s.db.Query("SELECT id,reply_id,condition,created_at,seq FROM user_alarms ORDER BY seq")
 	if err != nil {
 		s.db.Close()
@@ -114,6 +130,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 		var a Alarm
 		var seq int64
 		if err = rows.Scan(&a.ID, &a.ReplyID, &a.Condition, &a.CreatedAt, &seq); err != nil {
+			rows.Close()
 			s.db.Close()
 			return nil, err
 		}
@@ -125,6 +142,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 		}
 	}
 	if err = rows.Err(); err != nil {
+		rows.Close()
 		s.db.Close()
 		return nil, err
 	}
@@ -148,7 +166,7 @@ func (s *Store) openDB() error {
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 1 {
+	if version > storeSchemaVersion {
 		return fail(fmt.Errorf("%w: %d", ErrStoreNewer, version))
 	}
 	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=5000"} {
@@ -156,20 +174,7 @@ func (s *Store) openDB() error {
 			return fail(err)
 		}
 	}
-	if version < 1 {
-		tx, e := db.Begin()
-		if e != nil {
-			return fail(e)
-		}
-		_, e = tx.Exec("CREATE TABLE user_alarms(id TEXT NOT NULL,reply_id TEXT NOT NULL,condition TEXT NOT NULL,created_at TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(reply_id,id)); PRAGMA user_version=1")
-		if e != nil {
-			tx.Rollback()
-			return fail(e)
-		}
-		if e = tx.Commit(); e != nil {
-			return fail(e)
-		}
-	}
+	s.schemaPending = version < storeSchemaVersion
 	s.db = db
 	return nil
 }
@@ -198,20 +203,33 @@ func (s *Store) notify(reply string) {
 		s.onChange(reply)
 	}
 }
+
+const storeSchema = "CREATE TABLE user_alarms(id TEXT NOT NULL,reply_id TEXT NOT NULL,condition TEXT NOT NULL,created_at TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(reply_id,id)); PRAGMA user_version=1"
+
 func (s *Store) write(q string, args ...any) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(q, args...); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err == nil {
+	err := sqliteRetry(context.Background(), func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if s.schemaPending {
+			if _, err = tx.Exec(storeSchema); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(q, args...); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err == nil {
+		s.schemaPending = false
 		s.ops++
 	}
 	return err
 }
+
 func (s *Store) Add(reply, condition string, fp ActivityFingerprint) (a Alarm, list []Alarm, rev int64, err error) {
 	s.mu.Lock()
 	defer func() {
@@ -373,11 +391,8 @@ func (s *Store) Reconcile(exists func(string) bool) (int, error) {
 		s.mu.Unlock()
 		return 0, ErrStoreClosed
 	}
-	keys := make([]string, 0, len(s.sessions))
-	for k := range s.sessions {
-		keys = append(keys, k)
-	}
 	s.mu.Unlock()
+	keys := s.Sessions()
 	total := 0
 	for _, k := range keys {
 		if !exists(k) {
@@ -524,4 +539,42 @@ func (s *Store) Close() error {
 	}
 	_, err := s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
 	return errors.Join(err, s.db.Close())
+}
+
+const (
+	sqliteAttempts  = 8
+	sqliteBaseDelay = 10 * time.Millisecond
+	sqliteMaxDelay  = 120 * time.Millisecond
+)
+
+// sqliteRetry reruns fn on SQLITE_BUSY/LOCKED with bounded backoff.
+func sqliteRetry(ctx context.Context, fn func() error) error {
+	var err error
+	delay := sqliteBaseDelay
+	for attempt := 0; attempt < sqliteAttempts; attempt++ {
+		err = fn()
+		if !sqliteBusy(err) || attempt == sqliteAttempts-1 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, sqliteMaxDelay)
+	}
+	return err
+}
+
+func sqliteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		primary := sqliteErr.Code() & 0xff
+		return primary == sqlite3.SQLITE_BUSY || primary == sqlite3.SQLITE_LOCKED
+	}
+	text := strings.ToUpper(err.Error())
+	return strings.Contains(text, "SQLITE_BUSY") || strings.Contains(text, "SQLITE_LOCKED") || strings.Contains(text, "DATABASE IS LOCKED")
 }
