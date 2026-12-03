@@ -138,7 +138,7 @@ func TestDiscoveryPreservesFutureAndMalformedRecords(t *testing.T) {
 		if entry.Name == r.Generation()+".json" && !entry.Supported {
 			t.Fatal("unknown optional field broke v1 adapter")
 		}
-		if entry.Name != r.Generation()+".json" && (entry.Supported || entry.Authenticated) {
+		if entry.Name != r.Generation()+".json" && (entry.Supported || entry.Authenticated || entry.Dead) {
 			t.Fatal("unsupported record acquired adapter or authentication authority")
 		}
 	}
@@ -395,5 +395,108 @@ func TestBootstrapPublicationWinsEOF(t *testing.T) {
 	c, err = Attach(testContext(t), r)
 	if err != nil {
 		t.Fatalf("bootstrap EOF canceled published service: %v", err)
+	}
+}
+
+func TestDiscoveryDeadClassificationPreservesRecords(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(fmt.Sprint("live=", live), func(t *testing.T) {
+			root := t.TempDir()
+			dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := recordFixture(t)
+			r.PID = 2147483647
+			r.Port = 1
+			if live {
+				identity, err := queryProcessIdentity(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.PID, r.StartTicks = os.Getpid(), identity.ticks
+				r.StartedAt = identity.started.UTC().Format(time.RFC3339Nano)
+			} else if dead, err := processDeadOrReused(r, nil); err != nil || !dead {
+				t.Fatalf("dead fixture: %v %v", dead, err)
+			}
+			if err := publishRecord(dir, r, nil); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := Discover(testContext(t), DiscoveryOptions{CacheDir: root})
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("discover: %+v %v", entries, err)
+			}
+			if entries[0].Authenticated || entries[0].Dead == live {
+				t.Fatalf("classification: %+v", entries[0])
+			}
+			if _, err := os.Stat(filepath.Join(dir, r.Generation()+".json")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestManagerReclaimsOnlyDeadIncarnation(t *testing.T) {
+	root := t.TempDir()
+	dir, err := initializeDir(filepath.Join(root, "holders-go"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recordFixture(t)
+	r.PID, r.Port = 2147483647, 1
+	if dead, err := processDeadOrReused(r, nil); err != nil || !dead {
+		t.Fatalf("fixture: %v %v", dead, err)
+	}
+	if err := publishRecord(dir, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(EnsureOptions{CacheDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	start, err := acquireLock(testContext(t), filepath.Join(dir, r.Generation()+".start.lock"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.reclaimDead(testContext(t), r)
+	start.Close()
+	if _, err := os.Stat(filepath.Join(dir, r.Generation()+".json")); err != nil {
+		t.Fatal("busy startup record lost", err)
+	}
+	owner, err := acquireLock(testContext(t), filepath.Join(dir, r.Generation()+".owner.lock"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.reclaimDead(testContext(t), r)
+	owner.Close()
+	if _, err := os.Stat(filepath.Join(dir, r.Generation()+".json")); err != nil {
+		t.Fatal("busy owner record lost", err)
+	}
+	for _, invalid := range [][]byte{[]byte("{broken"), []byte(`{"schema":99}`)} {
+		if err := os.WriteFile(filepath.Join(dir, r.Generation()+".json"), invalid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		m.reclaimDead(testContext(t), r)
+		got, err := os.ReadFile(filepath.Join(dir, r.Generation()+".json"))
+		if err != nil || string(got) != string(invalid) {
+			t.Fatalf("invalid replacement lost: %s %v", got, err)
+		}
+	}
+	newer := r
+	newer.ID = strings.Repeat("a", 32)
+	if err := publishRecord(dir, newer, nil); err != nil {
+		t.Fatal(err)
+	}
+	m.reclaimDead(testContext(t), r)
+	if _, err := os.Stat(filepath.Join(dir, r.Generation()+".json")); err != nil {
+		t.Fatal("replacement record lost", err)
+	}
+	entries, err := m.Discover(testContext(t))
+	if err != nil || len(entries) != 1 || !entries[0].Dead {
+		t.Fatalf("discover: %+v %v", entries, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, r.Generation()+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dead record retained: %v", err)
 	}
 }
