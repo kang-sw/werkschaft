@@ -841,6 +841,104 @@ test("reply, tool, board update, final reply folds only the intermediate and cou
   assert.ok(clones(n.turn).every((c) => !c.hasAttribute("data-wb-folded")), "clones remain readable");
 });
 
+test("first and last completed replies around a user turn stay visible", () => {
+  const { ctx, box } = load({ stored: "on" });
+  const turn = box.appendChild(summary("tools", "r1 r2 r3", false));
+  const r1 = reply("r1", "first");
+  const r2 = reply("r2", "middle");
+  const r3 = reply("r3", "last");
+  box.insertBefore(new El("div", { class: "msg user", "data-entry": "user-1" }), turn);
+  box.appendChild(r1);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-2" }));
+  box.appendChild(r2);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-3" }));
+  box.appendChild(r3);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "user-2" }));
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(r1), false);
+  assert.equal(isFolded(r2), true);
+  assert.equal(isFolded(r3), false);
+  assert.equal(turn.querySelector("[data-conv-turn-folded-count]").textContent, " (1)");
+});
+
+test("first completed reply and tail reply stay visible without a following user", () => {
+  const { ctx, box } = load({ stored: "on" });
+  const turn = box.appendChild(summary("tools", "r1 r2 r3", false));
+  const r1 = reply("r1", "first");
+  const r2 = reply("r2", "middle");
+  const r3 = reply("r3", "tail");
+  box.insertBefore(new El("div", { class: "msg user", "data-entry": "user-1" }), turn);
+  box.appendChild(r1);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-2" }));
+  box.appendChild(r2);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-3" }));
+  box.appendChild(r3);
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(r1), false);
+  assert.equal(isFolded(r2), true);
+  assert.equal(isFolded(r3), false);
+  assert.equal(turn.querySelector("[data-conv-turn-folded-count]").textContent, " (1)");
+});
+
+test("two completed replies between users are both visible", () => {
+  const { ctx, box } = load({ stored: "on" });
+  const turn = box.appendChild(summary("tools", "r1 r2", false));
+  const r1 = reply("r1", "first");
+  const r2 = reply("r2", "last before user");
+  box.insertBefore(new El("div", { class: "msg user", "data-entry": "user-1" }), turn);
+  box.appendChild(r1);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-2" }));
+  box.appendChild(r2);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "user-2" }));
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(r1), false);
+  assert.equal(isFolded(r2), false);
+  assert.equal(turn.querySelector("[data-conv-turn-folded]").hidden, true);
+});
+
+test("an exec notice does not consume the first-after-user exemption", () => {
+  const { ctx, box } = load({ stored: "on" });
+  const turn = box.appendChild(summary("tools", "r1 r2 r3", false));
+  const notice = new El("div", { class: "msg fromlead exec-notice", "data-entry": "notice" });
+  const r1 = reply("r1", "first");
+  const r2 = reply("r2", "middle");
+  const r3 = reply("r3", "last");
+  box.insertBefore(new El("div", { class: "msg user", "data-entry": "user-1" }), turn);
+  box.insertBefore(notice, turn);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-1" }));
+  box.appendChild(r1);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-2" }));
+  box.appendChild(r2);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-3" }));
+  box.appendChild(r3);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "user-2" }));
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(r1), false);
+  assert.equal(isFolded(r2), true);
+  assert.equal(isFolded(r3), false);
+  assert.equal(turn.querySelector("[data-conv-turn-folded-count]").textContent, " (1)");
+});
+
+test("a reply-batch can be the first completed reply after a user", () => {
+  const { ctx, box } = load({ stored: "on" });
+  const turn = box.appendChild(summary("tools", "r1 r2 r3", false));
+  const r1 = new El("div", { class: "reply-batch", "data-entry": "r1" }, [reply("", "batch first")]);
+  const r2 = reply("r2", "middle");
+  const r3 = reply("r3", "last");
+  box.insertBefore(new El("div", { class: "msg user", "data-entry": "user-1" }), turn);
+  box.appendChild(r1);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-2" }));
+  box.appendChild(r2);
+  box.appendChild(new El("div", { class: "wbupdate", "data-entry": "tool-3" }));
+  box.appendChild(r3);
+  box.appendChild(new El("div", { class: "msg user", "data-entry": "user-2" }));
+  ctx.api.wbFoldSync();
+  assert.equal(isFolded(r1), false);
+  assert.equal(isFolded(r2), true);
+  assert.equal(isFolded(r3), false);
+  assert.equal(turn.querySelector("[data-conv-turn-folded-count]").textContent, " (1)");
+});
+
 test("a board update after the only reply folds it immediately", () => {
   const { ctx, box } = load({ stored: "on" });
   const turn = box.appendChild(summary("tools", "mid", false));
