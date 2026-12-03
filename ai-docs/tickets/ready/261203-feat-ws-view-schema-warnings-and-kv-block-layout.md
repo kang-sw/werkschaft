@@ -107,3 +107,39 @@ Implement all three coordinated changes:
 
 4. **Verification:**
    - Run targeted Go tests (`internal/wswhiteboard/...`, `internal/mcp/...`, `internal/wsdoc/...`) and relevant JS frontend tests on `w5090` (plus `GOOS=windows go vet ./...`).
+
+## Execution checkpoint - 2026-12-03
+
+Phase 1 implementation is retained on `impl/develop/feel-stash-stood` in
+`f02cf3b6a` and `8bee9d87a`; completion is blocked on broad verification.
+No phase Result is claimed and the ticket remains ready.
+
+- Implemented goldmark-scoped advisory schema diagnostics in the Apply diff path,
+  sharing the existing 16-warning budget and preserving authored source.
+- Added body-form KV stacking and concise composition guidance; scalar styles
+  remain unchanged. Oversized JS/CSS/store files shrink by 1/44/3 bytes.
+- Independent lite review artifact:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/c2e02b4f-01-findings.md`.
+  No Critical findings; both Important findings fixed in `8bee9d87a` with
+  regressions (scalar descendants count as content; interactive attributes are
+  accepted only on bound handlers). Lite policy permits no second review.
+- Pass: `go test ./internal/wswhiteboard -run 'Test(ViewSchema|WSView|Mermaid)' -count=1`;
+  33 Node tests across `ws-view.test.cjs` and `mermaid-init.test.cjs`;
+  `GOOS=windows go vet ./...`; `internal/wsdoc/...` in the broad package run;
+  diff whitespace, LF, file-size/net-growth, no new `:has(` or `typeof` checks.
+- Fail: `go test ./internal/wswhiteboard/...`: language assertions in
+  `TestRenderRegionsFollowsViewLanguage` plus Node history tests
+  `TestHistoryImageStampRefreshesRetainedFramesUnderNode` and
+  `TestHistoryLazyTargetAfterConcurrentPrefetchUnderNode` (async history test
+  did not complete). The language failure also reproduced with base files
+  restored through a Go overlay in the implementation delegate's diagnosis.
+  Its repeat in the full suite triggers the worker non-convergence stop.
+- Fail: `go test ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsdoc/...`:
+  MCP missing embedded `generated/inventory.json`, wording golden drift, cleanup
+  failures and 10-minute timeout; dashboard assembly/CSS collision, drawer,
+  extension-shadow, frontend-dump failures and 10-minute timeout. Logs retained
+  locally at `/tmp/view-package-tests.log` and `/tmp/view-whiteboard-tests.log`.
+  Shell jobs ended with exit 0 because `cat` followed Go; the Go results are FAIL.
+- Omitted: remote w5090 execution (lead requested macOS execution instead);
+  ticket closure and phase Result pending a clean verification resolution.
+  No visual reference was linked. No merge or push performed.
