@@ -373,7 +373,7 @@ function checkStrip(label, g) {
         });
         assert.equal(foot.retiredRfoot, 0, '.rfoot is retired from shell rail');
         assert.ok(foot.fits, 'bottom-left bar fits at 360px');
-        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn r-config-global', 'bot-btn settings-toggle'], 'bottom-left bar is Home, global settings, then #gear');
+        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle'], 'bottom-left bar is Home, memo, global settings, then #gear');
         await page.keyboard.press('Escape');
         await page.waitForTimeout(300);
 
