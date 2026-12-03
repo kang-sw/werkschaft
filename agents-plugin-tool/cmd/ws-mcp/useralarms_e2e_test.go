@@ -185,6 +185,9 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	if !ok {
 		t.Fatal("missing hosted lead record")
 	}
+	// The runner canonicalizes macOS /var symlinks. Board authority is keyed
+	// by that canonical root, so every fixture participant must use it too.
+	root, f.root = rec.Root, rec.Root
 	f.key = rec.WSKey
 	_, f.ring, ok = f.runner.TopLevelLeadTarget(f.id)
 	if !ok {
@@ -396,6 +399,11 @@ func TestUserAlarmE2ERejectLoopCooldownAndQueuedExit(t *testing.T) {
 			}
 			if fp != r.Fingerprint || fp == beforeFingerprint {
 				t.Fatalf("verification did not advance its evaluated fingerprint: %+v, rejection %+v", fp, r.Fingerprint)
+			}
+			if !queued {
+				if current := f.alarms.fingerprint(f.root, f.ring, f.id); current != fp {
+					t.Fatalf("idle verification fingerprint=%+v, current=%+v", fp, current)
+				}
 			}
 			if queued {
 				alarmE2EReceive(t, "queued turn busy", f.busy)
