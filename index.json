@@ -496,7 +496,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T12:16:39Z"
+        "touched_at": "2026-12-03T12:18:45Z",
+        "impl": {
+          "branch": "impl/develop/chimp-tilt-ruse"
+        }
       }
     },
     "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
