@@ -234,7 +234,7 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 		if modulePresent {
 			writeRigStudioAuthorModule(t, src, "export const author = true;")
 		}
-		html, _, err := renderCompanionRigStudioPage("en", "dark", "demo", "test")
+		html, _, err := renderCompanionRigStudioPage(companionRigStudioBoot{Lang: "en", Theme: "dark", PackID: "demo", Version: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,5 +272,47 @@ func TestCompanionRigStudioSentinelScriptFollowsTimeline(t *testing.T) {
 	timeline, sentinel := index("dashboard-companion-rig-studio-timeline.js"), index("dashboard-companion-rig-studio-sentinel.js")
 	if timeline < 0 || sentinel < timeline {
 		t.Fatalf("sentinel script must load after timeline: timeline=%d sentinel=%d", timeline, sentinel)
+	}
+}
+
+func TestCompanionRigStudioInitialTabAndActivePack(t *testing.T) {
+	SetDevAssets(nil)
+	f := newCompanionClipFixture(t, "")
+	// Use the same in-memory global config snapshot as the dashboard shell.
+	for _, selector := range []string{companionClipTestPack, "auto", "", "missing"} {
+		f.d.companion.snapshot.Store(&companionConfigSnapshot{config: CompanionConfig{Pack: selector}, wake: make(chan struct{})})
+		for _, tab := range []string{"timeline", "calibration", "sm", "simulator", "unknown", ""} {
+			w := companionTestRequest(f.d, f.cookie, "GET", companionRigStudioRoute+"?pack=inspected&tab="+tab, "")
+			if w.Code != 200 {
+				t.Fatalf("page: %d %s", w.Code, w.Body)
+			}
+			match := regexp.MustCompile(`(?s)window\.WsRigStudioBoot\s*=\s*(\{.*?\});`).FindStringSubmatch(w.Body.String())
+			if len(match) != 2 {
+				t.Fatal("missing boot JSON")
+			}
+			var boot companionRigStudioBoot
+			if err := json.Unmarshal([]byte(match[1]), &boot); err != nil {
+				t.Fatal(err)
+			}
+			want := tab
+			if tab == "simulator" {
+				want = "sm"
+			} else if tab == "unknown" {
+				want = ""
+			}
+			active := ""
+			if selector == companionClipTestPack || selector == "auto" {
+				active = companionClipTestPack
+			}
+			if boot.InitialTab != want || boot.ActivePackID != active || boot.PackID != "inspected" {
+				t.Fatalf("selector=%q tab=%q: %+v want tab=%q active=%q", selector, tab, boot, want, active)
+			}
+		}
+	}
+	empty := newCompanionRouteFixture(t)
+	empty.d.companion.snapshot.Store(&companionConfigSnapshot{config: CompanionConfig{Pack: "auto"}, wake: make(chan struct{})})
+	w := companionTestRequest(empty.d, empty.cookie, "GET", companionRigStudioRoute, "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), `"activePackId"`) {
+		t.Fatalf("empty auto: %d", w.Code)
 	}
 }
