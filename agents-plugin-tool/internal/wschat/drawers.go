@@ -40,7 +40,7 @@ func (s *Service) CreateDrawer(ctx context.Context, d Drawer) (Drawer, error) {
 	}
 	if s.runtime != nil {
 		snap, ok := s.runtime.Snapshot(d.PluginID)
-		if ok && (snap.Running || snap.Capabilities != nil) {
+		if ok && snap.Enabled && snap.Running && snap.Capabilities != nil {
 			c, err := ParseCapabilities(snap.Capabilities, snap.Limits)
 			if err != nil {
 				return d, err

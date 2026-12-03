@@ -338,6 +338,11 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	for _, ext := range result.Installed {
+		if installedSet[ext.ID] {
+			d.rememberExtChatPlugin(ext.ID, ext.Manifest.Name)
+		}
+	}
 	if d.extSupervisor != nil && len(installedSet) > 0 {
 		for _, ext := range result.Installed {
 			if !installedSet[ext.ID] {
@@ -557,6 +562,7 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 		companionOperationError(w, err)
 		return
 	}
+	d.forgetExtChatPlugin(id)
 	if d.extSupervisor != nil {
 		if err := d.extSupervisor.OnUninstall(r.Context(), id); err != nil {
 			companionWriteError(w, http.StatusInternalServerError, err.Error())
