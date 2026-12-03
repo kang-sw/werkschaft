@@ -8,7 +8,13 @@ import (
 	"github.com/google/uuid"
 )
 
+// ErrAgentReadNotOptedIn hides inaccessible agent proposal targets.
+var ErrAgentReadNotOptedIn = errors.New("conversation is not opted in for agent access")
+
 type CreateProposalInput struct {
+	RequireAgentReadOptIn bool `json:"-"`
+	// BeforeCommit must use RAM only: the cache transaction lock is held.
+	BeforeCommit       func() error    `json:"-"`
 	PluginID           string          `json:"plugin_id"`
 	WorkspaceID        string          `json:"workspace_id"`
 	ConversationExtID  string          `json:"conversation_ext_id"`
@@ -97,6 +103,21 @@ func approvalAllowed(ctx context.Context, tx *sql.Tx, p Proposal) error {
 	return err
 }
 func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (Proposal, error) {
+	if in.RequireAgentReadOptIn {
+		if err := validateTarget(ConversationTarget{in.WorkspaceID, in.ConversationExtID}); err != nil {
+			return Proposal{}, err
+		}
+		if in.PluginID == "" {
+			return Proposal{}, invalid("plugin_id is required")
+		}
+		allowed, err := s.AuthorizedConversationAllowed(ctx, []string{in.PluginID}, in.PluginID, in.WorkspaceID, in.ConversationExtID)
+		if err != nil {
+			return Proposal{}, err
+		}
+		if !allowed {
+			return Proposal{}, ErrAgentReadNotOptedIn
+		}
+	}
 	if in.Mode == "" {
 		in.Mode = "draft"
 	}
@@ -110,6 +131,20 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 		p.Status = "awaiting_owner_approval"
 	}
 	err = s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+		if in.RequireAgentReadOptIn {
+			allowed, err := authorizedConversationAllowedTx(ctx, tx, []string{in.PluginID}, in.PluginID, in.WorkspaceID, in.ConversationExtID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrAgentReadNotOptedIn
+			}
+		}
+		if in.BeforeCommit != nil {
+			if err := in.BeforeCommit(); err != nil {
+				return err
+			}
+		}
 		if err := approvalAllowed(ctx, tx, p); err != nil {
 			return err
 		}

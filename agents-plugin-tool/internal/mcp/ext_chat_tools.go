@@ -186,29 +186,5 @@ func (s *Server) handleExtChatTool(ctx context.Context, id json.RawMessage, name
 	if name == extChatListTool || name == extChatGetTool || name == extChatSearchTool {
 		return s.handleExtChatRead(ctx, id, name, args, svc)
 	}
-	plugin, _ := args["plugin_id"].(string)
-	workspace, _ := args["workspace_id"].(string)
-	conversation, _ := args["conv_id"].(string)
-	denied := func() response { return toolErrorTextResponse(id, name+": conversation is inaccessible") }
-	if plugin != "" && !slices.Contains(s.extChat.ExtChatAccess(s.conversation), plugin) {
-		return denied()
-	}
-	if conversation != "" {
-		prefs, err := svc.Prefs(ctx, plugin, wschat.ConversationTarget{WorkspaceID: workspace, ConversationExtID: conversation})
-		if err != nil || !prefs.AgentReadOptIn {
-			return denied()
-		}
-	}
-	// No external rows or proposals are released until their implementations
-	// are available. Recheck live policy after the asynchronous prefs read.
-	if refusal := s.extChatAccessRefusal(name); refusal != "" {
-		return toolErrorTextResponse(id, refusal)
-	}
-	if plugin != "" && !slices.Contains(s.extChat.ExtChatAccess(s.conversation), plugin) {
-		return denied()
-	}
-	if name == extChatMessageTool || name == extChatReactionTool {
-		return toolTextResponse(id, `<ext-chat-result trusted="false" status="authorized" proposal_created="false"></ext-chat-result>`, nil)
-	}
-	return toolTextResponse(id, `<ext-chat-result trusted="false"></ext-chat-result>`, nil)
+	return s.handleExtChatProposal(ctx, id, name, args, svc)
 }

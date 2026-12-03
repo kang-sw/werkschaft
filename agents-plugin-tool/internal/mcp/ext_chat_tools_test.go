@@ -49,7 +49,8 @@ func extChatTestHost(t *testing.T) *fakeExtChatHost {
 	if err := wschat.Register(context.Background(), cache, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	return &fakeExtChatHost{access: []string{"chat-test"}, service: wschat.NewService(cache, nil, nil, wschat.Options{})}
+	runtime := &extChatReadRuntime{snapshots: map[string]wsext.PluginSnapshot{"chat-test": {Enabled: true, Running: true, Capabilities: []string{"chat", "send", "reactions", "threads", "thread_broadcast", "quoted_replies", "mentions", "sync_backfill", "search_remote"}}}}
+	return &fakeExtChatHost{access: []string{"chat-test"}, service: wschat.NewService(cache, runtime, nil, wschat.Options{})}
 }
 func extChatTestServer(t *testing.T, host *fakeExtChatHost, listed []string, rec wsagent.Record) *Server {
 	t.Helper()
@@ -212,14 +213,20 @@ func TestExtChatOrdinaryAndCompanionIntersection(t *testing.T) {
 							continue
 						}
 						txt, isErr := invokeCompanionTestTool(t, s, name, args)
-						// List has no target. Until query handlers arrive its empty
-						// envelope discloses nothing, regardless of conversation opt-in.
+						// List has no target; an empty authorized result reveals no private rows.
 						want := allowed && (optIn || name == extChatListTool) && role != CompanionRoleBody
 						if isErr == want {
 							t.Fatalf("%s: %q error=%v wantAllowed=%v", name, txt, isErr, want)
 						}
-						if want && !strings.Contains(txt, `trusted="false"`) {
-							t.Fatalf("authorized response=%q", txt)
+						if want {
+							if name == extChatMessageTool || name == extChatReactionTool {
+								var result map[string]string
+								if err := json.Unmarshal([]byte(txt), &result); err != nil || result["proposal_id"] == "" || result["mode"] != "draft" || result["status"] != "draft_saved" || len(result) != 3 {
+									t.Fatalf("proposal response=%q %v", txt, err)
+								}
+							} else if !strings.Contains(txt, `trusted="false"`) {
+								t.Fatalf("authorized response=%q", txt)
+							}
 						}
 						if !want && (strings.Contains(txt, "private-channel") || strings.Contains(txt, "workspace")) {
 							t.Fatalf("private metadata leaked: %q", txt)
