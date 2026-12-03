@@ -944,13 +944,15 @@ function orderedHarness() {
   const { window } = makeHarness();
   const field = { value: '', selectionStart: 0, selectionEnd: 0,
     setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } };
+  const edits = [];
   const edit = (a, b, text) => {
+    edits.push([a, b, text]);
     field.value = field.value.slice(0, a) + text + field.value.slice(b);
     field.setSelectionRange(a + text.length, a + text.length);
   };
-  return { field, set(v, a = v.length, b = a) { field.value = v; field.setSelectionRange(a, b); },
+  return { edits, field, set(v, a = v.length, b = a) { field.value = v; field.setSelectionRange(a, b); },
     tab: out => window.WsInput.indentLines(field, out, edit),
-    enter() { const c = window.WsInput.listContinuation(field.value, field.selectionStart); edit(c.start, c.end, c.insert); } };
+    enter() { const c = window.WsInput.listContinuation(field.value, field.selectionStart); edit(c.start, c.end, c.insert); field.setSelectionRange(c.caret, c.caret); } };
 }
 
 test('ordered numbering follows indent siblings through the owner typing sequence', () => {
@@ -973,7 +975,7 @@ test('ordered numbering follows indent siblings through the owner typing sequenc
   assert.equal(h.field.value, '1. a\n  1. b\n2. c\n  1. d\n    1. e\n3. f\n  1. g');
 });
 
-test('ordered edits preserve digit-width offsets, selection, delimiters and untouched following lines', () => {
+test('ordered edits preserve digit-width offsets, selection, delimiters and trailing siblings', () => {
   const h = orderedHarness();
   h.set('10. foo', 5); h.tab(false);
   assert.equal(h.field.value, '  1. foo');
@@ -983,15 +985,15 @@ test('ordered edits preserve digit-width offsets, selection, delimiters and unto
   assert.equal(h.field.selectionStart, 16);
   h.set('1. parent\n9) a\n10) b\n11) c\n99. untouched', 10, 26);
   h.tab(false);
-  assert.equal(h.field.value, '1. parent\n  1) a\n  2) b\n  3) c\n99. untouched');
+  assert.equal(h.field.value, '1. parent\n  1) a\n  2) b\n  3) c\n2. untouched');
   assert.equal(h.field.selectionStart, 10);
   assert.equal(h.field.selectionEnd, 30);
   h.tab(true);
-  assert.equal(h.field.value, '1. parent\n2) a\n3) b\n4) c\n99. untouched');
+  assert.equal(h.field.value, '1. parent\n2) a\n3) b\n4) c\n5. untouched');
   assert.equal(h.field.selectionEnd, 24);
   for (const prefix of ['1. a\n  8. child\n2) b', '9) nine']) {
     h.set(prefix); h.enter();
-    assert.equal(h.field.value, prefix + (prefix.startsWith('9') ? '\n10) ' : '\n3) '));
+    assert.equal(h.field.value, prefix.replace('8. child', '1. child') + (prefix.startsWith('9') ? '\n10) ' : '\n3) '));
   }
 });
 
@@ -999,7 +1001,7 @@ test('blank, parent, fence and prose boundaries restart ordered indent numbering
   const h = orderedHarness();
   for (const boundary of ['', 'parent', '```', '~~~', '  prose']) {
     h.set('  8. prior\n' + boundary + '\n9. next'); h.tab(false);
-    assert.equal(h.field.value.split('\n').at(-1), '  1. next');
+    assert.equal(h.field.value.split('\n').at(-1), boundary === '  prose' ? '  9. next' : '  1. next');
   }
   for (const marker of ['- ', '* ', '- [ ] ', '> ']) {
     h.set(marker + 'item'); h.enter();
@@ -1007,4 +1009,105 @@ test('blank, parent, fence and prose boundaries restart ordered indent numbering
     h.enter();
     assert.equal(h.field.value, marker + 'item\n');
   }
+});
+
+test('middle structural edits canonically reindex the whole contiguous list block', () => {
+  const h = orderedHarness();
+  h.set('1. a\n  2. c\n3. e\n2. b\n3. d', 16);
+  h.tab(false);
+  assert.equal(h.field.value, '1. a\n  1. c\n  2. e\n2. b\n3. d');
+  h.set('1. a\n2. b\n3. c', 4);
+  h.enter();
+  assert.equal(h.field.value, '1. a\n2. \n3. b\n4. c');
+  assert.equal(h.field.selectionStart, 8);
+  h.tab(false);
+  assert.equal(h.field.value, '1. a\n  1. \n2. b\n3. c');
+  assert.equal(h.field.selectionStart, 10);
+  h.set('1. a\n  1. b\n  2. c\n  3. d\n2. e', 18);
+  h.tab(true);
+  assert.equal(h.field.value, '1. a\n  1. b\n2. c\n  1. d\n3. e');
+  h.set('1. a\n2. b\n3. c\n4. d\n5. e', 5, 14);
+  h.tab(false);
+  assert.equal(h.field.value, '1. a\n  1. b\n  2. c\n2. d\n3. e');
+  assert.equal(h.field.selectionEnd, 18);
+  h.tab(true);
+  assert.equal(h.field.value, '1. a\n2. b\n3. c\n4. d\n5. e');
+  assert.equal(h.field.selectionEnd, 14);
+});
+
+test('block boundaries, bullets, intentional starts, continuations and digit widths', () => {
+  const h = orderedHarness();
+  for (const boundary of ['\n', '```\n', '~~~\n', 'prose\n']) {
+    const value = '1. a\n2. b\n' + boundary + '8. other\n42. untouched';
+    h.set(value, 4); h.enter();
+    assert.equal(h.field.value, '1. a\n2. \n3. b\n' + boundary + '8. other\n42. untouched');
+  }
+  h.set('5) fifth\n99) next', 8); h.enter();
+  assert.equal(h.field.value, '5) fifth\n6) \n7) next');
+  h.set('- bullet\n  9) nested\n  continuation\n  4) sibling', 20); h.enter();
+  assert.equal(h.field.value, '- bullet\n  1) nested\n  2) \n  continuation\n  3) sibling');
+  h.set('9. a\n  10. foo\n2. trailing', 12); h.tab(true);
+  assert.equal(h.field.value, '9. a\n10. foo\n11. trailing');
+  assert.equal(h.field.selectionStart, 10);
+  h.set('1. a\n  10. earlier\n2. foo', 23); h.tab(false);
+  assert.equal(h.field.value, '1. a\n  1. earlier\n  2. foo');
+  assert.equal(h.field.selectionStart, 24, 'caret includes digit shrink before selected line');
+});
+
+
+test('real WsInput structural reindex is one managed undo step and input typing does not reindex', () => {
+  for (const action of ['Enter', 'Tab']) {
+    const { window, doc, FakeEvent, flushTimers } = makeHarness();
+    const field = doc.body.appendChild(doc.createElement('textarea'));
+    const before = action === 'Enter' ? '9. a\n10. b\n11. c' : '1. a\n10. foo\n3. c';
+    field.value = before;
+    const inst = window.WsInput.attach(field, { keymap: 'newline-only', smartTab: true });
+    field.focus();
+    field.setSelectionRange(action === 'Enter' ? 4 : 10, action === 'Enter' ? 4 : 10);
+    const event = key => Object.assign(new FakeEvent('keydown', { bubbles: true, cancelable: true }), { key });
+    field.dispatchEvent(event(action));
+    flushTimers();
+    const after = field.value;
+    assert.equal(after, action === 'Enter' ? '9. a\n10. \n11. b\n12. c' : '1. a\n  1. foo\n2. c');
+    inst.editor.dispatchEvent(Object.assign(event('z'), { ctrlKey: true }));
+    assert.equal(field.value, before, 'one undo restores structural action and all reindexing');
+    inst.editor.dispatchEvent(Object.assign(event('y'), { ctrlKey: true }));
+    assert.equal(field.value, after, 'one redo restores the entire structural edit');
+    field.value = '1. a\n77. b';
+    field.dispatchEvent(new FakeEvent('input', { bubbles: true }));
+    flushTimers();
+    assert.equal(field.value, '1. a\n77. b', 'ordinary input never reindexes');
+    inst.destroy();
+  }
+});
+
+
+test('structural changes use one minimal replacement including trailing number changes', () => {
+  const h = orderedHarness();
+  const before = 'intro\n\n1. a\n2. b\n3. c\n\noutro';
+  h.set(before, 11);
+  h.enter();
+  assert.equal(h.edits.length, 1);
+  const [start, end, insert] = h.edits[0];
+  assert.equal(h.field.value, before.slice(0, start) + insert + before.slice(end));
+  assert.ok(start >= 7 && end <= before.indexOf('\n\noutro'));
+  assert.notEqual(before[start], insert[0], 'common prefix excluded');
+  assert.notEqual(before[end - 1], insert.at(-1), 'common suffix excluded');
+});
+
+
+test('single-line WsInput selections retain whole-line indentation', () => {
+  const h = orderedHarness();
+  h.set('abc def', 1, 3);
+  h.tab(false);
+  assert.equal(h.field.value, '  abc def');
+  assert.equal(h.field.value.slice(h.field.selectionStart, h.field.selectionEnd), 'bc');
+});
+
+
+test('a caret at the ordered marker follows the marker when indented', () => {
+  const h = orderedHarness();
+  h.set('10. foo', 0); h.tab(false);
+  assert.equal(h.field.value, '  1. foo');
+  assert.equal(h.field.selectionStart, 2);
 });

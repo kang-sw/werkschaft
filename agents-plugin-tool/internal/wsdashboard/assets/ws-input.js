@@ -15,61 +15,121 @@
   // --- Shared editing helpers -----------------------------------------------
   function indentLines(field, out, editFn) {
     if (!field) return false;
-    var v = field.value, s = field.selectionStart, e = field.selectionEnd;
+    var change = listIndentEdit(field.value, field.selectionStart, field.selectionEnd, out, false);
     var apply = editFn || function (a, b, text) {
       field.setRangeText(text, a, b, "end");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    var start = s > 0 ? v.lastIndexOf("\n", s - 1) + 1 : 0;
-    if (!out && s === e && !/^[ \t]*\d+[.)] /.test(v.slice(start))) {
-      apply(s, e, "  ");
-      return true;
-    }
-    var ls = v.lastIndexOf("\n", s - 1) + 1;
-    var le = e > s && v.charAt(e - 1) === "\n" ? e - 1 : v.indexOf("\n", e);
-    if (le < 0) le = v.length;
-    var lines = v.slice(ls, le).split("\n"), firstDelta = 0, totalDelta = 0;
-    var prior = ls ? v.slice(0, ls - 1).split("\n") : [];
-    var next = lines.map(function (line, i) {
-      var original = line;
-      if (!out) line = "  " + line;
-      else line = line.replace(/^(?: {1,2}|\t)/, "");
-      var ordered = /^([ \t]*)(\d+)([.)] )/.exec(line);
-      if (line !== original && ordered) {
-        line = ordered[1] + orderedListNumber(prior, ordered[1].length) + line.slice(ordered[1].length + ordered[2].length);
-      }
-      prior.push(line);
-      var delta = line.length - original.length;
-      if (i === 0) firstDelta = delta;
-      totalDelta += delta;
-      return line;
-    }).join("\n");
-    if (next === v.slice(ls, le)) return true;
-    apply(ls, le, next);
-    var ns = s === ls ? ls : Math.max(ls, s + firstDelta);
-    var ne = s === e ? ns : Math.max(ns, e + totalDelta);
-    field.setSelectionRange(ns, ne);
+    if (change.start !== change.end || change.insert) apply(change.start, change.end, change.insert);
+    field.setSelectionRange(change.caret, change.selectionEnd);
     return true;
   }
 
-  // Blank lines end the typing run; nested lines do not interrupt siblings.
-  function orderedListNumber(lines, targetIndent) {
-    for (var i = lines.length - 1; i >= 0; i--) {
-      var line = lines[i];
-      if (!line.trim() || /^[ 	]*(?:`{3,}|~{3,})/.test(line)) break;
-      var indent = /^[ 	]*/.exec(line)[0].length;
-      if (indent > targetIndent) continue;
-      if (indent < targetIndent) break;
-      var m = /^[ 	]*(\d+)[.)][ 	]+/.exec(line);
-      return m ? parseInt(m[1], 10) + 1 : 1;
+  // Structural edits reindex only the surrounding contiguous list block.
+  // Blank lines, fences and root prose separate runs; typing never calls this.
+  function canonicalListEdit(value, start, end, insert, a, b, moved) {
+    var next = value.slice(0, start) + insert + value.slice(end);
+    function lineStart(at) { return at > 0 ? next.lastIndexOf("\n", at - 1) + 1 : 0; }
+    function lineEnd(at) { var n = next.indexOf("\n", at); return n < 0 ? next.length : n; }
+    function inBlock(line) {
+      return !!line.trim() && !/^[ \t]*(?:`{3,}|~{3,})/.test(line) &&
+        (/^[ \t]+/.test(line) || /^(?:\d+[.)]|[-*+])(?:[ \t]+|$)/.test(line));
     }
-    return 1;
+    var lo = lineStart(start), hi = lineEnd(Math.max(start, start + insert.length - 1));
+    while (lo > 0) {
+      var prev = lineStart(lo - 1);
+      if (!inBlock(next.slice(prev, lo - 1))) break;
+      lo = prev;
+    }
+    while (hi < next.length) {
+      var following = lineEnd(hi + 1);
+      if (!inBlock(next.slice(hi + 1, following))) break;
+      hi = following;
+    }
+    var stack = [], changes = [], parts = [], offset = lo;
+    next.slice(lo, hi).split("\n").forEach(function (line) {
+      var indent = /^[ \t]*/.exec(line)[0].length;
+      var ol = /^([ \t]*)(\d+)([.)])([ \t]+|$)/.exec(line);
+      var ul = /^[ \t]*[-*+](?:[ \t]+|$)/.test(line);
+      if (!inBlock(line)) stack = [];
+      // Continuation text leaves all active sibling counters intact.
+      else if (ol || ul) {
+        while (stack.length && stack[stack.length - 1].indent > indent) stack.pop();
+        var top = stack[stack.length - 1];
+        if (ul) {
+          while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+          stack.push({ indent: indent, kind: "ul" });
+        } else {
+          var number;
+          if (top && top.indent === indent && top.kind === "ol") number = ++top.count;
+          else {
+            if (top && top.indent === indent) stack.pop();
+            number = stack.length || (moved && moved[offset]) ? 1 : parseInt(ol[2], 10);
+            stack.push({ indent: indent, kind: "ol", count: number });
+          }
+          var digits = String(number);
+          if (digits !== ol[2]) changes.push({ start: offset + indent, end: offset + indent + ol[2].length, text: digits });
+        }
+      }
+      offset += line.length + 1;
+    });
+    function map(at) {
+      var delta = 0;
+      for (var i = 0; i < changes.length; i++) {
+        var c = changes[i];
+        if (at <= c.start) break;
+        if (at < c.end) return c.start + delta + Math.min(at - c.start, c.text.length);
+        delta += c.text.length - (c.end - c.start);
+      }
+      return at + delta;
+    }
+    var caret = map(a), selectionEnd = map(b), cursor = 0;
+    changes.forEach(function (c) { parts.push(next.slice(cursor, c.start), c.text); cursor = c.end; });
+    parts.push(next.slice(cursor));
+    next = parts.join("");
+    // The suffix outside the block is identical; bound diff work to the block.
+    var first = lo, oldEnd = hi - insert.length + end - start, newEnd = hi;
+    changes.forEach(function (c) { newEnd += c.text.length - (c.end - c.start); });
+    while (first < oldEnd && first < newEnd && value.charAt(first) === next.charAt(first)) first++;
+    while (oldEnd > first && newEnd > first && value.charAt(oldEnd - 1) === next.charAt(newEnd - 1)) { oldEnd--; newEnd--; }
+    return { start: first, end: oldEnd, insert: next.slice(first, newEnd), caret: caret, selectionEnd: selectionEnd };
+  }
+
+  function listIndentEdit(value, a, b, out, smart) {
+    var ls = a > 0 ? value.lastIndexOf("\n", a - 1) + 1 : 0;
+    var last = b > a && value.charAt(b - 1) === "\n" ? b - 1 : b;
+    var le = value.indexOf("\n", last);
+    if (le < 0) le = value.length;
+    var multi = value.slice(a, b).indexOf("\n") >= 0;
+    var line = value.slice(ls, le);
+    var ordered = /^[ \t]*\d+[.)](?:[ \t]+|$)/.test(line);
+    var inline = smart ? a !== b || (!ordered && !/^[ \t]*(?:[-*+] |> )/.test(line) && !/^[ \t]*$/.test(value.slice(ls, a))) : a === b && !ordered;
+    if (!out && !multi && inline) {
+      return { start: a, end: b, insert: "  ", caret: a + 2, selectionEnd: a + 2 };
+    }
+    var moved = {}, first = 0, total = 0, offset = ls;
+    var lines = line.split("\n").map(function (text, i) {
+      var drop = out ? (smart ? /^ {0,2}/ : /^(?: {1,2}|\t)?/).exec(text)[0].length : 0;
+      var delta = out ? -drop : (!smart || text ? 2 : 0);
+      var result = out ? text.slice(drop) : delta ? "  " + text : text;
+      if (delta) moved[offset] = true;
+      if (i === 0) first = delta;
+      total += delta;
+      offset += result.length + 1;
+      return result;
+    }).join("\n");
+    var na = a === ls && a !== b ? ls : Math.max(ls, a + first);
+    return canonicalListEdit(value, ls, le, lines, na, a === b ? na : Math.max(na, b + total), moved);
+  }
+  function listContinuation(value, caret) {
+    var change = listContinuationDraft(value, caret);
+    return change ? canonicalListEdit(value, change.start, change.end, change.insert, change.caret, change.caret) : null;
   }
 
   // listContinuation inspects the current line at caret and returns an edit
   // descriptor { start, end, insert, caret } to continue or exit a markdown
   // list or blockquote on Enter, or null when the line is not a list/quote.
-  function listContinuation(value, caret) {
+  function listContinuationDraft(value, caret) {
     if (typeof value !== "string" || caret < 0 || caret > value.length) return null;
     var ls = value.lastIndexOf("\n", caret - 1) + 1;
     var le = value.indexOf("\n", caret);
@@ -96,7 +156,7 @@
     m = /^([ \t]*)(\d+)([.)])([ \t]+)(.*)$/.exec(before);
     if (m) {
       if (!m[5].trim() && !after.trim()) return { start: ls, end: le, insert: "", caret: ls };
-      var nIns = "\n" + m[1] + orderedListNumber(value.slice(0, caret).split("\n"), m[1].length) + m[3] + m[4];
+      var nIns = "\n" + m[1] + (parseInt(m[2], 10) + 1) + m[3] + m[4];
       return { start: caret, end: caret, insert: nIns, caret: caret + nIns.length };
     }
     // Blockquote: > ...
