@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // The header model resolves observed > reported > configured and only reads:
@@ -157,5 +158,33 @@ func TestRailMessagesKeepUserAndAgentSides(t *testing.T) {
 	got = c.last("s", 2, dir)
 	if got.UserText != "next" || got.AgentText != "done it" || !got.AgentBeforeUser || !got.User {
 		t.Fatalf("newer user message = %+v", got)
+	}
+}
+
+func TestSessionHoverOpenAsks(t *testing.T) {
+	for _, tc := range []struct{ asks, children int }{{0, 0}, {0, 2}, {3, 0}, {3, 2}} {
+		row := railRow(railInput{Session: Session{CountPolicy: tc.asks}}, true, testNow)
+		row.Hover.Children = tc.children
+		html := renderNamed(t, "session-hover", row)
+		if row.Hover.OpenAsks != tc.asks || strings.Contains(html, `class="rhc-metric asks"`) != (tc.asks > 0) {
+			t.Fatalf("asks=%d children=%d: %s", tc.asks, tc.children, html)
+		}
+		if tc.asks > 0 {
+			contains(t, "open asks", html, `class="rhc-metrics"`, `<b>3</b>`)
+		}
+		if tc.asks > 0 && tc.children > 0 && strings.Index(html, `rhc-metric sub`) > strings.Index(html, `rhc-metric asks`) {
+			t.Fatal("asks precede children")
+		}
+	}
+	st := &wswhiteboard.State{Items: []wswhiteboard.Item{
+		{ID: 1, Class: wswhiteboard.ClassPolicy, Status: wswhiteboard.StatusOpen},
+		{ID: 2, Class: wswhiteboard.ClassCheck, Status: wswhiteboard.StatusOpen},
+	}}
+	for _, held := range [][]int{nil, {1}, {1, 2}} {
+		count := st.OpenAskCountExcluding(held)
+		row := railRow(railInput{Session: Session{CountPolicy: count}}, true, testNow)
+		if row.Hover.OpenAsks != 2-len(held) {
+			t.Fatalf("held=%v hover=%+v", held, row.Hover)
+		}
 	}
 }

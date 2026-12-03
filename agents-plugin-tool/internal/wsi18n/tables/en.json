@@ -297,6 +297,7 @@
   "hover.lastobserved": "Last observed",
   "hover.lastturn": "Last turn",
   "hover.metric.children": "subagents",
+  "hover.metric.open_asks": "open",
   "hover.metric.exec": "exec",
   "hover.model.tag.configured": "configured",
   "hover.model.tag.reported": "reported",

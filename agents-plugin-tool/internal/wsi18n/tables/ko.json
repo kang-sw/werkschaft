@@ -297,6 +297,7 @@
   "hover.lastobserved": "마지막 관측",
   "hover.lastturn": "지난 턴",
   "hover.metric.children": "하위",
+  "hover.metric.open_asks": "미결",
   "hover.metric.exec": "실행",
   "hover.model.tag.configured": "설정",
   "hover.model.tag.reported": "보고",

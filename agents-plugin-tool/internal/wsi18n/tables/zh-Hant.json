@@ -297,6 +297,7 @@
   "hover.lastobserved": "最近觀測",
   "hover.lastturn": "上一輪",
   "hover.metric.children": "子代理",
+  "hover.metric.open_asks": "未完成",
   "hover.metric.exec": "執行",
   "hover.model.tag.configured": "設定",
   "hover.model.tag.reported": "回報",

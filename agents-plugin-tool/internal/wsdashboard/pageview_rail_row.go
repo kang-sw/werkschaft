@@ -268,6 +268,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		ExecJobs:    in.ExecJobs,
 		OwnExecJobs: in.OwnExecJobs,
 	}
+	row.Hover.OpenAsks = row.CountPolicy
 	if !live {
 		row.Revive, row.ReviveBlocked = railRevive(in)
 	}

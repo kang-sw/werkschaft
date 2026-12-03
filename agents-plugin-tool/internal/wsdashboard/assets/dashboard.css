@@ -4,6 +4,7 @@
    sheet adds the live layer (agent tree, conversation, composer),
    the index rows, and the session page layout. */
 :root {
+  --wb-policy: #b25000; --wb-on-policy: #ffffff;
   --wb-ph-think: #6a4fc4;  --wb-on-ph-think: #ffffff;
   --wb-ph-reply: #0e7a83;  --wb-on-ph-reply: #ffffff;
   --wb-ph-tool: #2457c5;   --wb-on-ph-tool: #ffffff;
@@ -32,6 +33,7 @@
 }
 /* Dark variants: dark by default; data-theme="light" pins the light palette. */
 :root:not([data-theme="light"]) {
+  --wb-policy: #5b3a1c; --wb-on-policy: #f6d9bd;
   --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;
   --wb-ph-reply: #1b4a4f;  --wb-on-ph-reply: #c5ecef;
   --wb-ph-tool: #26385e;   --wb-on-ph-tool: #d2dcf6;
@@ -58,6 +60,7 @@
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }
 :root[data-theme="dark"] {
+  --wb-policy: #5b3a1c; --wb-on-policy: #f6d9bd;
   --wb-ph-think: #3d2f6b;  --wb-on-ph-think: #ddd3fb;
   --wb-ph-reply: #1b4a4f;  --wb-on-ph-reply: #c5ecef;
   --wb-ph-tool: #26385e;   --wb-on-ph-tool: #d2dcf6;

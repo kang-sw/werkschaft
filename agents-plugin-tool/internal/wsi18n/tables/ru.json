@@ -297,6 +297,7 @@
   "hover.lastobserved": "Последнее наблюдение",
   "hover.lastturn": "Прошлый ход",
   "hover.metric.children": "субагенты",
+  "hover.metric.open_asks": "открыто",
   "hover.metric.exec": "exec",
   "hover.model.tag.configured": "настроено",
   "hover.model.tag.reported": "сообщено",
