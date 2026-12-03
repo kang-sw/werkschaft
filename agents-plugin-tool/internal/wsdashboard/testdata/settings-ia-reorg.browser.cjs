@@ -19,7 +19,6 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     const search = () => frame().locator('[data-settings-search]');
     const open = async section => {
       await page.goto(origin + '/settings?section=' + section);
-      
       await frame().locator('[data-settings-section][aria-current=true]').waitFor();
     };
     const shot = async name => { if (captureDir) await page.screenshot({path: path.join(captureDir, name)}); };
