@@ -106,8 +106,12 @@ test('left client island is bounded by content and accepts input without ancesto
   assert.match(rule(desktop + '[data-fdim] .dwrap > .top > .top-left'), /pointer-events: none/);
 });
 test('empty titlebar space drags while search and iframe handles retain client hit targets', () => {
-  assert.match(rule(desktop + ' .dwrap > .top'), /-webkit-app-region: drag/);
-  for (const selector of [' .dwrap > .top', ' .dwrap > .top > .top-center']) {
+  assert.match(rule(desktop + ' .dwrap > .top'), /pointer-events: none/);
+  const strip = rule(desktop + ' .dwrap > .top > .desktop-drag-strip');
+  assert.match(strip, /pointer-events: auto/);
+  assert.match(strip, /-webkit-app-region: drag/);
+  assert.ok(strip.includes('var(--sh-right-w, 0px) + 34px'));
+  for (const selector of [' .dwrap > .top > .top-center']) {
     assert.match(rule(desktop + selector), /pointer-events: auto/);
     assert.match(rule(desktop + '[data-fdim]' + selector), /pointer-events: none/);
   }
@@ -115,11 +119,6 @@ test('empty titlebar space drags while search and iframe handles retain client h
   assert.match(template, /<button[^>]+id="tkqs"/);
   assert.match(css, /\.top :is\(button, a, input, select, textarea, \[role="button"\], \[contenteditable\]\) \{ -webkit-app-region: no-drag/);
   assert.match(rule(':root[data-shell] .dwrap > .top > .top-right'), /pointer-events: none/);
-  const handles = rule(desktop + ' .top-right::after');
-  // The bridge measures handle widths without their new 34px trigger inset;
-  // shell padding already clears caption controls to the right of this region.
-  assert.match(handles, /width: calc\(var\(--sh-right-w, 0px\) \+ 34px\)/);
-  assert.match(handles, /-webkit-app-region: no-drag/);
   assert.match(shellCSS, /\.top-center > \* \{ pointer-events: auto/);
   const bridge = fs.readFileSync(path.join(assets, 'dashboard-shell-bridge.js'), 'utf8');
   assert.ok(bridge.includes('if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }'));

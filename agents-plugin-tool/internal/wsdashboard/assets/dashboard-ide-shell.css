@@ -779,8 +779,9 @@
 :root[data-desktop-titlebar] .rail-menu-icon { display: none; }
 :root[data-desktop-titlebar] .rail-panel-icon { display: block; }
 :root[data-shell][data-desktop-titlebar] .dwrap > .top {
-  padding-right: calc(8px + var(--desktop-caption-inset, 0px)); -webkit-app-region: drag;
-  pointer-events: auto;
+  position: relative; isolation: isolate;
+  padding-right: calc(8px + var(--desktop-caption-inset, 0px));
+  pointer-events: none;
 }
 :root[data-shell][data-desktop-titlebar] .dwrap > .top > .top-center { pointer-events: auto; }
 :root[data-desktop-titlebar] .top :is(button, a, input, select, textarea, [role="button"], [contenteditable]) { -webkit-app-region: no-drag; }
@@ -800,11 +801,16 @@
 :root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top,
 :root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-left,
 :root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-center { pointer-events: none; }
-/* OS drag hit testing ignores stacking: reserve the frame-owned handles. */
-:root[data-shell][data-desktop-titlebar] .top-right { position: relative; -webkit-app-region: drag; }
-:root[data-shell][data-desktop-titlebar] .top-right::after {
-  content: ""; position: absolute; right: 0; top: 0; bottom: 0;
-  width: calc(var(--sh-right-w, 0px) + 34px); -webkit-app-region: no-drag;
+/* Electron needs a pointer-active drag surface. Keep its native rectangle clear
+   of frame handles, the remote trigger and caption buttons, regardless of z-order. */
+.desktop-drag-strip { display: none; }
+:root[data-shell][data-desktop-titlebar] .dwrap > .top > .desktop-drag-strip {
+  display: block; position: absolute; left: 0; top: 0; bottom: 0;
+  right: calc(8px + var(--desktop-caption-inset, 0px) + var(--sh-right-w, 0px) + 34px);
+  z-index: -1; pointer-events: auto; -webkit-app-region: drag;
+}
+:root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .dwrap > .top > .desktop-drag-strip {
+  pointer-events: none; -webkit-app-region: no-drag;
 }
 :root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top,
 :root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top * { -webkit-app-region: no-drag; }

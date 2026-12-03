@@ -50,6 +50,9 @@ func runShellTopbarBrowser(t *testing.T, unified bool) {
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	SetDevAssets(nil)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		if unified {
+			o.Tracker = extChatBrowserTracker{newFakeTracker()}
+		}
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"

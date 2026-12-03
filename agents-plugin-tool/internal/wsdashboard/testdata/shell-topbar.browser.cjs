@@ -157,8 +157,8 @@ function checkStrip(label, g) {
         const drag = await page.evaluate(() => {
           const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
           const top = document.querySelector('.dwrap > .top');
-          return {top: css(top), menu: css(document.getElementById('desktop-menu')),
-            reserved: getComputedStyle(document.getElementById('slot-top-right'), '::after').getPropertyValue('-webkit-app-region')};
+          return {top: css(top.querySelector('.desktop-drag-strip')), menu: css(document.getElementById('desktop-menu')),
+            reserved: getComputedStyle(document.getElementById('rc-trigger-btn')).getPropertyValue('-webkit-app-region')};
         });
         assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
         for (const attr of ['data-fpopover', 'data-fdim']) {
@@ -168,6 +168,27 @@ function checkStrip(label, g) {
             document.documentElement.removeAttribute(attr); return result;
           }, attr), 'no-drag');
         }
+        await page.waitForFunction(() => {
+          const f = document.querySelector('.sframe.on');
+          return f?.contentDocument.querySelector('#tkadd') && parseFloat(document.querySelector('.top').style.getPropertyValue('--sh-right-w')) > 0;
+        });
+        const hits = await page.evaluate(() => {
+          const frame = document.querySelector('.sframe.on'), doc = frame.contentDocument;
+          const hit = el => {
+            const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+            return document.elementFromPoint(x, y) === frame && !!doc.elementFromPoint(x, y)?.closest('#' + el.id);
+          };
+          const handles = [doc.querySelector('#tkadd'), doc.querySelector('[id^="tkh-"]')];
+          const btn = document.getElementById('rc-trigger-btn'), r = btn.getBoundingClientRect();
+          const strip = document.querySelector('.desktop-drag-strip'), b = strip.getBoundingClientRect();
+          let empty = false;
+          for (let x = b.left; x < b.right; x += 4) {
+            if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
+          }
+          return {handles: handles.map(el => !!el && hit(el)), bubble: !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#rc-trigger-btn'),
+            empty, pointer: getComputedStyle(strip).pointerEvents, drag: getComputedStyle(strip).getPropertyValue('-webkit-app-region')};
+        });
+        assert.deepEqual(hits, {handles: [true, true], bubble: true, empty: true, pointer: 'auto', drag: 'drag'});
         assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
         await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '138px');
