@@ -379,3 +379,71 @@ func TestDaemonCloseDrainsAsyncBoardHoldRereadBeforeMetaClose(t *testing.T) {
 		t.Fatalf("hydrated session after restart = %+v (ok=%v), want CountPolicy=1", s, ok)
 	}
 }
+
+func TestSessionIndexHydratedSkipWhenListingLagsBehindStatStamp(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	source := newFakeSource()
+	now := time.Now().Truncate(time.Millisecond)
+	const id = "laghydrate1"
+	reg := register(t, dir, id, project, now.Add(-time.Hour))
+	reg.Hosted = true
+	reg.EndedAt = stampFor(now.Add(-time.Minute))
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	ageRegistration(t, dir, id)
+	source.set(id, SessionData{
+		HasBoard:           true,
+		CountPolicy:        1,
+		OpenAskIDs:         "2",
+		Fingerprint:        "fp-1",
+		NonLiveFingerprint: "non-1",
+		Resumable:          true,
+		SnapshotUpdatedAt:  now.Add(-time.Hour),
+		SnapshotStaleAt:    now.Add(-time.Minute),
+		LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
+	})
+	first := NewIndex(IndexOptions{Dir: dir, Source: source, SessionIndex: meta})
+	first.Refresh()
+	// Re-age and refresh the single session via os.Stat (simulating a second
+	// SetFileTime or child update whose os.Stat stamp advances ahead of NTFS ReadDir).
+	ageRegistration(t, dir, id)
+	first.RefreshSession(id)
+	snap := loadIndexSnapshot(t, meta)
+	row := snap.SessionIndex[id]
+	if row.DirIdentity == "" || row.CountPolicy != 1 {
+		t.Fatalf("unexpected persisted row: %+v", row)
+	}
+
+	registrationCache.mu.Lock()
+	registrationCache.entries = nil
+	registrationCache.mu.Unlock()
+	coldSource := newFakeSource()
+	x2 := NewIndex(IndexOptions{Dir: dir, Source: coldSource, SessionIndex: meta})
+	x2.HydrateFromSnapshot(snap)
+
+	// Both a zeroed racy listing stamp and a stale older non-empty listing stamp
+	// must verify against os.Stat and keep the hydrated row without reading Source.
+	staleStamp := indexStamp(row)
+	staleStamp.MtimeNS -= int64(time.Minute)
+	for _, lagged := range []wsstate.DirStamp{{}, staleStamp} {
+		x2.refreshListed(reg, lagged, true, &RefreshSweep{})
+		s, ok := x2.Session(id)
+		if !ok || s.CountPolicy != 1 || s.Rev != 1 || coldSource.readCounts()[id] != 0 {
+			t.Fatalf("lagged stamp %+v caused reread: session=%+v ok=%v reads=%v", lagged, s, ok, coldSource.readCounts())
+		}
+	}
+
+	// A real offline change updating SessionDir's os.Stat stamp must still be
+	// detected even when ReadDir continues to return the stale stamp.
+	if err := WriteSessionHidden(dir, id, true); err != nil {
+		t.Fatal(err)
+	}
+	coldSource.set(id, SessionData{HasBoard: true, CountPolicy: 1, OpenAskIDs: "2", Fingerprint: "fp-1", NonLiveFingerprint: "non-1"})
+	x2.refreshListed(reg, staleStamp, true, &RefreshSweep{})
+	s, ok := x2.Session(id)
+	if !ok || !s.Hidden || s.Rev != 2 || coldSource.readCounts()[id] != 1 {
+		t.Fatalf("real change missed when listing lagged: session=%+v ok=%v reads=%v", s, ok, coldSource.readCounts())
+	}
+}

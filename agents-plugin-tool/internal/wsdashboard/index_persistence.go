@@ -197,13 +197,33 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed 
 	defer l.mu.Unlock()
 	x.mu.Lock()
 	entry := x.sessions[reg.ReplyID]
-	if x.opts.SessionIndex != nil && entry != nil && entry.observedStamp.Identity != "" && entry.observedStamp != stamp {
+	var observed, persisted wsstate.DirStamp
+	var retry, dirStampPersisted, persistPending bool
+	if entry != nil {
+		observed, persisted, retry = entry.observedStamp, entry.dirStamp, entry.retry
+		dirStampPersisted, persistPending = entry.dirStampPersisted, entry.persistPending
+	}
+	if x.opts.SessionIndex != nil && entry != nil && observed.Identity != "" && observed != stamp {
 		changed = true
 	}
 	x.mu.Unlock()
 	if !changed && (x.endedApplied(reg) || x.coldApplied(reg)) {
 		x.persistAgedStamp(reg.ReplyID, stamp)
 		return
+	}
+	// On Windows NTFS, os.ReadDir ($INDEX_ALLOCATION) can lag behind os.Stat
+	// ($STANDARD_INFORMATION) after SetFileTime/child updates, zeroing stamp
+	// inside the racy window or returning an older stamp than observedStamp.
+	// When an aged os.Stat stamp is already persisted and matches os.Stat, skip
+	// re-reading the session's stores from disk.
+	if x.opts.SessionIndex != nil && !retry && dirStampPersisted && !persistPending &&
+		observed.Identity != "" && observed == persisted && stamp != observed &&
+		(x.endedApplied(reg) || x.coldApplied(reg)) {
+		statStamp := x.readIndexStamp(reg.ReplyID)
+		if statStamp == observed && agedIndexStamp(statStamp, x.opts.Now()).Identity != "" &&
+			time.Since(time.Unix(0, statStamp.MtimeNS)) >= fileCacheRacyWindow {
+			return
+		}
 	}
 	x.readLaneLocked(reg.ReplyID, true, AllLiveStores, sweep)
 	x.persistAgedStamp(reg.ReplyID, stamp)
