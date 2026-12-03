@@ -16,8 +16,14 @@ coupling is the code itself:
   and each package's `runtime.json`
 
 For live tool schemas and current inventory, ask the runtime: use MCP
-`tools/list`, `ws/runtime.read`, `ws-mcp runtime capabilities`, or the source
-registry in `agents-plugin-tool/internal/mcp/server_schemas.go:11`.
+`tools/list` (narrowed to Tier 0 when `mcp.code_mode` is enabled), `ws/doc`
+for full catalog discovery, `ws/runtime.read`, `ws-mcp runtime capabilities`,
+or the TypeScript schema/metadata source-of-truth under
+`agents-plugin-tool/internal/mcp/toolsot/*.d.ts` (compiled by
+`agents-plugin-tool/cmd/ws-toolgen` into
+`agents-plugin-tool/internal/mcp/tools_generated.go` and indexed in
+`agents-plugin-tool/internal/mcp/tool_catalog.go:13`, with session-key
+postprocessing in `agents-plugin-tool/internal/mcp/server_schemas.go:12`).
 
 ## Tool Output Convention
 
@@ -27,7 +33,7 @@ caller needs stable machine parsing, protocol metadata, or a
 compatibility-preserving shape, and put it behind an explicit opt-in (a
 `format: "json"` argument) rather than making it the default. Nothing enforces
 this - `toolTextResponse` and `toolJSONResponse` are equally available at every
-dispatch site in `agents-plugin-tool/internal/mcp/server_dispatch.go:21` - so it has to be
+dispatch site in `agents-plugin-tool/internal/mcp/server_dispatch.go:39` - so it has to be
 applied when the tool is written.
 
 ## Hidden Call Summaries
@@ -1572,8 +1578,11 @@ Differences from a support conversation:
   is in the state and `host.backgroundTasks`; a subagent the lead's Agent
   call started takes its effort from an `effort-<level>` subagent type and
   its model and context size from its own assistant lines. Idle stop is
-  the profile's `idle_timeout_seconds`: absent defaults to 0 (off) for leads
-  and 600 seconds for workers; an explicit 0 disables it. Idle stop waits for
+  the profile's `idle_timeout_seconds`: when omitted on lead profiles, it
+  resolves `hosted.lead_idle_timeout_seconds` (default 900 seconds / 15 minutes;
+  `0` disables; `internal/wsagent/profile.go`,
+  `internal/wsagent/lead_idle_timeout.go`), and on worker profiles it defaults
+  to 600 seconds; an explicit `0` on the profile disables it. Idle stop waits for
   no running turn or pending input, a zero reported background task count,
   and no active spawned child (including a child's background work or held
   report).

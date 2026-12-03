@@ -225,6 +225,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
 
   let destroyed = false;
   let sessionGen = 0;
+  let getSeq = 0;
   let lastRev: number | null = null;
   let alarms: AlarmRecord[] = [];
   let isOpen = false;
@@ -553,24 +554,26 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
   const refreshInternal = (
     targetRev: number | null,
     quiet: boolean,
+    force = false,
   ): Promise<AlarmRecord[] | null> => {
     if (destroyed || !canAlarm()) return Promise.resolve(null);
     const targetRid = getRid();
     if (!targetRid) return Promise.resolve(null);
     const reqGen = sessionGen;
 
-    if (inflightGet && inflightGet.gen === reqGen && inflightGet.rid === targetRid) {
+    if (!force && inflightGet && inflightGet.gen === reqGen && inflightGet.rid === targetRid) {
       if (targetRev !== null && (inflightGet.targetRev === null || targetRev > inflightGet.targetRev)) {
         queuedWakeRev = queuedWakeRev === null ? targetRev : Math.max(queuedWakeRev, targetRev);
       }
       return inflightGet.promise;
     }
 
+    const reqGetSeq = ++getSeq;
     let promise!: Promise<AlarmRecord[] | null>;
     promise = (async (): Promise<AlarmRecord[] | null> => {
       try {
         const res = await requestJson("", { method: "GET" }, targetRid, reqGen);
-        if (res.stale) return null;
+        if (res.stale || reqGetSeq !== getSeq) return null;
         if (!res.ok) {
           const msg = res.data?.error || "HTTP " + res.status;
           if (!quiet) onWarn(t("js.alarm.err.load", msg));
@@ -579,17 +582,18 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
         applySnapshot(res.data?.alarms, res.data?.rev);
         return alarms.slice();
       } catch (err) {
-        if (!destroyed && reqGen === sessionGen && getRid() === targetRid && !quiet) {
+        if (!destroyed && reqGen === sessionGen && getRid() === targetRid && reqGetSeq === getSeq && !quiet) {
           onWarn(t("js.alarm.err.load", err instanceof Error ? err.message : String(err)));
         }
         return null;
       } finally {
-        if (inflightGet && inflightGet.promise === promise) {
+        const isCurrentInflight = Boolean(inflightGet && inflightGet.promise === promise);
+        if (isCurrentInflight) {
           inflightGet = null;
         }
-        const pendingRev = queuedWakeRev;
-        queuedWakeRev = null;
-        if (!destroyed && reqGen === sessionGen && getRid() === targetRid && pendingRev !== null) {
+        if (isCurrentInflight && !destroyed && reqGen === sessionGen && getRid() === targetRid && queuedWakeRev !== null) {
+          const pendingRev = queuedWakeRev;
+          queuedWakeRev = null;
           if (lastRev === null || pendingRev > lastRev) {
             void refreshInternal(pendingRev, true);
           }
@@ -602,10 +606,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
   };
 
   const refresh = (refreshOpts?: { force?: boolean }): Promise<AlarmRecord[] | null> => {
-    if (!refreshOpts?.force && inflightGet) {
-      return inflightGet.promise;
-    }
-    return refreshInternal(null, false);
+    return refreshInternal(null, false, Boolean(refreshOpts?.force));
   };
 
   const boot = (): void => {
