@@ -124,9 +124,9 @@ func TestRailLifecycle(t *testing.T) {
 	}
 	html := string(region.HTML)
 	for _, want := range []string{
-		`<div class="rfold" role="group" aria-label="접힌 세션" data-key="` + filepath.Clean("/w/repo") + `">`,
-		`class="rfh" data-k="arch" aria-haspopup="dialog" aria-expanded="false" title="보관된 세션 2개"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>보관 <span class="d-n">2</span></button>`,
-		`class="rfh" data-k="del" aria-haspopup="dialog" aria-expanded="false" title="삭제된 세션 3개"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>삭제됨 <span class="d-n">3</span></button>`,
+		`<span class="rficons" role="group"`,
+		`class="rfh" data-k="arch" data-label="보관" aria-haspopup="dialog" aria-expanded="false" title="보관된 세션 2개" aria-label="보관된 세션 2개" data-count="2" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg></button>`,
+		`class="rfh" data-k="del" data-label="삭제됨" aria-haspopup="dialog" aria-expanded="false" title="삭제된 세션 3개" aria-label="삭제된 세션 3개" data-count="3" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>`,
 		`<div class="rended" data-k="arch"><div class="rsessions"><div class="rs ended stopped archived hosted-row" data-rid="archived"`,
 		`<div class="rended" data-k="del"><div class="rsessions"><div class="rs ended" data-rid="deleted"`,
 		`<div class="rs stopped hosted-row" data-rid="hostexit"`,
@@ -155,14 +155,14 @@ func TestRailLifecycle(t *testing.T) {
 		t.Errorf("a terminal row offers archive or stop:\n%s", termRow)
 	}
 
-	// No archived rows: the archived half is disabled, the deleted one is not.
+	// Both header icons remain interactive even when one list is empty.
 	plain := RailView{Workspaces: []RailWorkspace{{Name: "repo", Path: "/w/repo", Repo: true, Worktrees: []RailWorktree{{Path: "/w/repo", Ended: []RailRow{{ReplyID: "gone"}}}}}}}
 	region, err = renderRailRegion(plain, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if html := string(region.HTML); !strings.Contains(html, `data-k="arch" aria-haspopup="dialog" aria-expanded="false" title="0 archived" disabled>`) || strings.Contains(html, `data-k="del" aria-haspopup="dialog" aria-expanded="false" title="1 deleted" disabled`) {
-		t.Errorf("an empty archived half must be disabled and the deleted half enabled:\n%s", html)
+	if html := string(region.HTML); !strings.Contains(html, `data-k="arch" data-label="Archived" aria-haspopup="dialog" aria-expanded="false" title="0 archived" aria-label="0 archived" data-count="0" data-empty="1">`) || !strings.Contains(html, `data-k="del" data-label="Deleted" aria-haspopup="dialog" aria-expanded="false" title="1 deleted" aria-label="1 deleted" data-count="1" data-empty="0"`) {
+		t.Errorf("both header icons must expose their counts without being disabled:\n%s", html)
 	}
 }
 
@@ -202,7 +202,13 @@ func TestRailLifecycleDragMarkup(t *testing.T) {
 		t.Fatal(err)
 	}
 	emptyHTML := string(emptyReg.HTML)
-	if !strings.Contains(emptyHTML, `<div class="rfold" role="group" aria-label="Folded sessions" data-key="`+repo+`" data-empty="1">`) {
+	if strings.Contains(emptyHTML, `class="rfold"`) || strings.Contains(emptyHTML, `class="rfh" disabled`) {
+		t.Fatalf("header lifecycle controls must remain interactive without a bottom row: %s", emptyHTML)
+	}
+	if !strings.Contains(emptyHTML, `<span class="rficons" role="group"`) {
+		t.Fatal("missing header lifecycle icon cluster")
+	}
+	if !strings.Contains(emptyHTML, `data-count="0" data-empty="1"`) {
 		t.Fatalf("expected 0/0 fold to include data-empty=1:\n%s", emptyHTML)
 	}
 	actSlice, _, _ := strings.Cut(strings.SplitN(emptyHTML, `<div class="rs hosted-row" data-rid="act" data-asks="" data-star="1">`, 2)[1], `data-rid="execown"`)
@@ -267,7 +273,7 @@ func TestRailLifecycleDragMarkup(t *testing.T) {
 		t.Fatal(err)
 	}
 	fullHTML := string(fullReg.HTML)
-	if !strings.Contains(fullHTML, `<div class="rfold" role="group" aria-label="Folded sessions" data-key="`+repo+`">`) {
+	if !strings.Contains(fullHTML, `data-count="1" data-empty="0"`) {
 		t.Errorf("non-empty fold must omit data-empty:\n%s", fullHTML)
 	}
 	if !strings.Contains(fullHTML, `<div class="rs ended stopped archived hosted-row" data-rid="archstar" data-asks=""><span class="drgrip" aria-hidden="true" data-drag="1" data-host="1" data-star-was="1">`) {

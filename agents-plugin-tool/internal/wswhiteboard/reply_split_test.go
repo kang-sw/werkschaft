@@ -33,6 +33,12 @@ func TestSplitReplySegments(t *testing.T) {
 		{"setext heading ends ticks", "Title `\n<ws:split/>\n---\nTail `", []string{"Title `", "---\nTail `"}},
 		{"setext heading with matching ticks", "Title `\n<ws:split/>\nTail `\n===\n<ws:split/>\nAfter", []string{"Title `\n<ws:split/>\nTail `\n===", "After"}},
 		{"fence interrupts ticks", "one `\n~~~\nclosing `\n~~~\n<ws:split/>\nend", []string{"one `\n~~~\nclosing `\n~~~", "end"}},
+		{"closed ws:view guards split", "<ws:view>\n<v:card>\n<ws:split/>\n</v:card>\n</ws:view>\n<ws:split/>\nAfter", []string{"<ws:view>\n<v:card>\n<ws:split/>\n</v:card>\n</ws:view>", "After"}},
+		{"ws:view with attrs and case", "<WS:VIEW state=\"a=1\">\n<ws:split/>\n</WS:VIEW >\n<ws:split/>\nTail", []string{"<WS:VIEW state=\"a=1\">\n<ws:split/>\n</WS:VIEW >", "Tail"}},
+		{"unclosed ws:view guards split", "Before\n<ws:split/>\n<ws:view>\n<v:card>\n<ws:split/>\nstill inside", []string{"Before", "<ws:view>\n<v:card>\n<ws:split/>\nstill inside"}},
+		{"single-line ws:view does not leak backtick", "<ws:view><v:card>`</v:card></ws:view>\n<ws:split/>\nAfter", []string{"<ws:view><v:card>`</v:card></ws:view>", "After"}},
+		{"ws:view in code fence does not guard later split", "```xml\n<ws:view>\n```\n<ws:split/>\nAfter", []string{"```xml\n<ws:view>\n```", "After"}},
+		{"indented ws:view does not guard split", "  <ws:view>\n<ws:split/>\n</ws:view>", []string{"  <ws:view>", "</ws:view>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := SplitReplySegments(tc.text); !slices.Equal(got, tc.want) {
@@ -68,7 +74,7 @@ func TestSplitReplySegmentsStreamingHoldback(t *testing.T) {
 			}
 		}
 	}
-	for _, suffix := range []string{tag + " \t", tag + "\r", tag + "\n", tag + "\n\ntwo", tag + "x", "    <ws:spl", "\t<ws:spl", "\\<ws:spl", "<ws:spl ", "~~~\n<ws:spl"} {
+	for _, suffix := range []string{tag + " \t", tag + "\r", tag + "\n", tag + "\n\ntwo", tag + "x", "    <ws:spl", "\t<ws:spl", "\\<ws:spl", "<ws:spl ", "~~~\n<ws:spl", "<ws:view>\n<ws:spl", "<ws:view>\n<ws:split/>"} {
 		text := "one\n" + suffix
 		if got, want := SplitReplySegmentsStreaming(text), SplitReplySegments(text); !slices.Equal(got, want) {
 			t.Errorf("%q: streaming %q, finished %q", text, got, want)

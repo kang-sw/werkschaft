@@ -35,15 +35,15 @@ func ticketReviewPathTools() []map[string]any {
 		},
 		{
 			"name":        "tickets.close",
-			"description": "Close a ticket to .done/ (status=done) or .dropped/ (status=dropped), writing the dated frontmatter field and optionally appending a ## Resolution section. Stages the change set atomically (frontmatter write -> git add -> git mv); does not commit. With the origin ticket ownership index, a lease held by another person (email) refuses the call unless dangerously_override_lease_status is true with a reason; a lease held by another clone or track proceeds with a warning, and the lease never moves.",
+			"description": "Close a ticket to .done/ (status=done) or .dropped/ (status=dropped), writing the dated frontmatter field and optionally appending a ## Resolution section. Stages the change set atomically (frontmatter write -> git add -> git mv); does not commit. With the origin ticket ownership index, a lease held by another person (email) or another clone refuses the call unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone proceeds with a warning, and the lease never moves.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"stem":                              stringProperty("Ticket stem (YYMMDD-category-name)."),
 					"status":                            stringProperty("Close target: done or dropped."),
 					"resolution":                        stringProperty("Append a ## Resolution (today) section with this text."),
-					"dangerously_override_lease_status": boolProperty("With the origin ticket ownership index, proceed although another person (email) holds the ticket's lease; the lease stays with its holder and the index records the actor and reason. Set only on the user's explicit instruction; requires reason. Ignored in a project without the index."),
-					"reason":                            stringProperty("Why the lease guard is overridden. Required with dangerously_override_lease_status."),
+					"dangerously_override_lease_status": boolProperty("With the origin ownership index, proceed although another person or clone holds the ticket's lease; it stays with its holder and the index records actor and reason. Only on the user's explicit instruction; needs a non-empty reason. Ignored without the index."),
+					"reason":                            stringProperty("Why the lease guard is overridden; required with the override."),
 				},
 				"required": []string{"stem", "status"},
 			},
@@ -75,14 +75,14 @@ func ticketReviewPathTools() []map[string]any {
 		},
 		{
 			"name":        "tickets.move",
-			"description": "Move a ticket along idea <-> todo <-> ready; stages atomically, does not commit. Ready rejects epic, research and workset tickets (board artifacts, never execution targets) and tickets with a ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement resolve sage-review posture from config; actionable todo is ungated. With the ownership index, a lease held by another person refuses unless dangerously_override_lease_status is true with a reason; a lease held by another clone or track warns; the lease never moves.",
+			"description": "Move a ticket along idea <-> todo <-> ready; stages atomically, does not commit. Ready rejects epic, research and workset tickets (board artifacts, never execution targets) and tickets with a ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement resolve sage-review posture from config; actionable todo is ungated. With the ownership index, a lease held by another person (email) or another clone refuses unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone warns; the lease never moves.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"stem":                              stringProperty("Ticket stem (YYMMDD-category-name)."),
 					"to":                                stringProperty("Target status: idea, todo, or ready."),
-					"dangerously_override_lease_status": boolProperty("With the origin ticket ownership index, proceed although another person (email) holds the ticket's lease; the lease stays with its holder and the index records the actor and reason. Set only on the user's explicit instruction; requires reason. Ignored in a project without the index."),
-					"reason":                            stringProperty("Why the lease guard is overridden. Required with dangerously_override_lease_status."),
+					"dangerously_override_lease_status": boolProperty("With the origin ownership index, proceed although another person or clone holds the ticket's lease; it stays with its holder and the index records actor and reason. Only on the user's explicit instruction; needs a non-empty reason. Ignored without the index."),
+					"reason":                            stringProperty("Why the lease guard is overridden; required with the override."),
 				},
 				"required": []string{"stem", "to"},
 			},

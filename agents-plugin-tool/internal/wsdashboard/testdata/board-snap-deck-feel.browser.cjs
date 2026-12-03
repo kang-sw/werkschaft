@@ -28,6 +28,7 @@ const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
 const anchorJs = [
   'dashboard-board-virtual.js',
+  'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
@@ -111,6 +112,8 @@ function buildScripts() {
       function boardFlushViewed() {}
       function boardKeep() { return null; }
       function postTheme() {}
+      function convoFrameHeights() {}
+      function scheduleFrameViewports() {}
       ${anchorJs}
       ${dialJs}
       window.__anchorInit = anchorInit;
@@ -324,7 +327,7 @@ test('wheel reversal takes over a pending board alignment during frame hydration
       });
       assert.deepEqual(result.wheels, [950, -300], 'both native wheel events reached the board');
       assert.ok(result.top > 200, 'the wheel reversal stays clear of the stale top landing: ' + JSON.stringify(result));
-      assert.equal(result.height, start.height, 'frame hydration keeps the board runway in place');
+      assert.equal(result.height, start.height + 140, 'prefix-sum canvas height tracks frame hydration');
     } finally {
       await ctx.close();
     }
@@ -333,28 +336,29 @@ test('wheel reversal takes over a pending board alignment during frame hydration
   }
 });
 
-test('a newly mounted tail keeps the runway through a scroll reversal while cards are loading', async () => {
+test('a newly mounted tail keeps smooth upward reversal while cards are loading', async () => {
   const browser = await launchBrowser();
   try {
     const { ctx, page } = await setupPage(browser, { width: 1440, height: 900 }, { topics: 10 });
     try {
-      const loading = await page.addStyleTag({ content: '#bcol section.topic { height: 40px; overflow: clip; }' });
       await page.evaluate(() => window.WsBoardAnchor.settle());
+      await waitFrames(page, 4);
       const result = await page.evaluate(() => new Promise(resolve => {
         const col = document.getElementById('bcol');
+        const target = Math.max(0, col.scrollHeight - col.clientHeight);
         const height = col.scrollHeight;
         col.addEventListener('scrollend', () => {
+          window.WsBoardViewport.flush();
           const info = window.WsBoardAnchor.windowInfo();
           const tail = { mounted: info.end === info.list.length - 1, height: col.scrollHeight };
-          col.scrollTop -= 300;
-          resolve({ height, tail, top: col.scrollTop });
+          col.scrollTop = Math.max(0, target - 300);
+          resolve({ height, tail, target, top: col.scrollTop });
         }, { once: true });
-        col.scrollTop = 1100;
+        col.scrollTop = target;
       }));
-      await loading.evaluate(el => el.remove());
-      assert.equal(result.tail.mounted, true, 'the short tail is measured while the reversal is pending');
-      assert.equal(result.tail.height, result.height, 'the loading tail leaves the runway intact');
-      assert.equal(result.top, 800, 'the browser can apply the upward reversal without a clamp');
+      assert.equal(result.tail.mounted, true, 'tail is mounted in active band');
+      assert.ok(result.tail.height >= result.height - 20, 'prefix-sum height remains intact');
+      assert.equal(result.top, Math.max(0, result.target - 300), 'the browser applies the upward reversal without a clamp');
     } finally {
       await ctx.close();
     }

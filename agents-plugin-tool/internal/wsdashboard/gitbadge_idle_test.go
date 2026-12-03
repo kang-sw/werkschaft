@@ -52,7 +52,12 @@ func TestIdleTouchesGitReadFanoutAndExternalEdits(t *testing.T) {
 		if b.State != gitOK || b.Branch != branch.Head || b.Upstream != branch.Upstream || b.Ahead != branch.Ahead || b.Behind != branch.Behind || b.Modified != counts.Modified || b.Staged != counts.Staged || b.Untracked != counts.Untracked {
 			t.Fatalf("%s: badge=%+v legacy=%+v counts=%+v", label, b, branch, counts)
 		}
-		if run.calls != 2 || legacy.calls != 6 {
+		// A tree with tracked changes adds the one line-count read.
+		want := 2
+		if b.Modified+b.Staged > 0 {
+			want = 3
+		}
+		if run.calls != want || legacy.calls != 6 {
 			t.Fatalf("%s command fanout %d -> %d", label, legacy.calls, run.calls)
 		}
 		t.Logf("%s: comparable read git spawns %d -> %d", label, legacy.calls, run.calls)

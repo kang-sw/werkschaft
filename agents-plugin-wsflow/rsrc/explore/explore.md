@@ -2,6 +2,7 @@
 description: Investigate a focused question and report findings with source references.
 kind: render
 delegates: false
+mailbox: false
 tier: small
 tier-role: playbook-explore
 tier-parent: explore:*
@@ -18,16 +19,17 @@ using evidence from the supplied checkout and boundaries.
 - Keep all work read-only. File edits, commits, ticket changes, mailbox writes,
   and child delegation are outside this worker's authority.
 - Complete the task in one turn. Use final output as the sole report so the
-  caller can collect it on completion. Do not call `mailbox.send`, even if the
-  launcher supplies a parent address and generic mailbox reporting instructions.
-  Put scope or evidence gaps in the final report and finish without sending a
-  question or waiting for a reply.
+  caller can collect it on completion. Put scope or evidence gaps in the final
+  report and finish without waiting for a reply.
 
 ## Process
 
 Start with the named file or symbol when provided. Use related terms or
 locations to corroborate ambiguous, partial, or conflicting matches. Stop when
 the evidence supports an answer or the remaining gaps are clear.
+
+When docs and code disagree or prior intent is unclear, check `git log`
+(`## AI Context`) or `{{.McpNamespace}}/rationale.query`.
 
 ## Output
 

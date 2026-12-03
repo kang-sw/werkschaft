@@ -39,6 +39,7 @@ function world(extra = {}) {
       style: new Proxy({ getPropertyValue: k => props.get(k) || '', setProperty(k, v) { props.set(k, v); write(id + ':style:' + k); } }, { set(o, k, v) { o[k] = v; write(id + ':style:' + k); return true; } }),
       getBoundingClientRect() { read(id + ':rect'); return { left: 100, top: 40, bottom: 540, width: 500, height: 500 }; },
       getClientRects() { read(id + ':visible'); return shown ? [1] : []; },
+      replaceChildren() { write(id + ":html"); },
       querySelector: () => null, closest: () => nodes.wrap,
     };
     Object.defineProperties(el, {
@@ -84,10 +85,12 @@ test('initial boot and swap complete all real pane/preview preparation before on
       location: { hash: '' }, load: () => null,
       setLayout() { write('layout'); c.revealPanes(); }, setInput() { write('input'); }, setExtraMotion() { write('motion'); },
       setTab() { write('tab'); c.revealPanes(); }, setCtab() { write('ctab'); c.revealPanes(); },
-      restoreOpen() { write('details'); }, postDoc() {}, bindCapsuleNotes() { write('notes'); }, boardBoxes: () => [], mountFramesPaced() {},
+      restoreOpen() { write('details'); }, postDoc() {}, scheduleFrameViewports() {}, bindCapsuleNotes() { write('notes'); }, boardBoxes: () => [], mountFramesPaced() {},
       bandBoard() {}, boardRestoreReload() { c.wsReadPhase(() => { w.read('board-size'); c.wsWritePhase(() => write('board-apply')); }); },
       applySent() { write('sent'); }, startDraftRecovery() {}, tlCount() { write('timeline'); }, apScan() {}, syncBadge() { write('badge'); },
-      fmtTimes() { write('times'); }, mermaid() {}, restoreSessionView() {}, entryJumpFromHash() {},
+      fmtTimes() { write('times'); }, mermaid() {}, math() {}, restoreSessionView() {}, entryJumpFromHash() {},
+      frag() { return { cloneNode() { return {}; } }; }, boardInputFull: () => ({}),
+      sessionAfterPaint() {},
       bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
       connect() { assert.equal(w.flushes, 1); assert.ok(w.log.includes('w:board-apply')); },
     });
@@ -279,7 +282,7 @@ test('toolbar height changes do not rearm fitting, while new widths and content 
   resize(600, 34); resize(600, 50);
   assert.equal(frames.length, 0, 'our fitting mode height changes do not request another fit');
   resize(400, 34); frames.shift()();
-  mutated([{ target: {} }]);
+  mutated([{ target: { closest: () => null } }]);
   resize(0, 0); frames.shift()();
   resize(400, 34); frames.shift()();
   assert.deepEqual(c.fits, [false, false, true, false, false], 'width, content and hidden-to-shown transitions still invalidate');
@@ -497,27 +500,52 @@ test('toolbar refits requested during a multi-frame probe run after commit with 
   assert.equal(c.toolbarFit.pending, false);
 });
 
-test('reset drops a queued board settle and clears its dedupe and measurement guards', () => {
+test('reset drops a queued board settle so the next board can schedule its own', () => {
   const w = world(), c = w.ctx;
-  c.anchorPhaseQueued = true; c.anchorBootReady = true; c.virtualPhaseQueued = true;
   c.wsReadPhase(() => assert.fail('old read'));
   c.wsWritePhase(() => assert.fail('old settle'));
   c.lpReset(); c.wsLayoutFlush();
-  assert.equal(c.anchorPhaseQueued, false);
-  assert.equal(c.anchorBootReady, false);
-  assert.equal(c.virtualPhaseQueued, false);
   let settled = false;
   c.wsWritePhase(() => { settled = true; }); c.wsLayoutFlush();
   assert.equal(settled, true, 'the next board can schedule a settle');
 });
 
-test('phased free-canvas rebasing uses the measured scroll offset after writes', () => {
-  const c = { anchorPhased: true, anchorBootScrollTop: 210, freeJump: { moving: false, top: 210 }, freeLastShift: 0, Math };
-  vm.createContext(c); vm.runInContext(fn('dashboard-board-free-canvas.js', 'freeShiftScroll'), c);
-  let result;
-  const col = { get scrollTop() { assert.fail('apply must reuse the scroll snapshot'); }, set scrollTop(v) { result = v; } };
-  c.freeShiftScroll(col, 75);
-  assert.equal(result, 285); assert.equal(c.freeLastShift, 75); assert.equal(c.freeJump.top, 285);
+test('BoardViewport flush writes scrollTop once in APPLY with zero post-write geometry reads', () => {
+  const w = world(), c = w.ctx;
+  const col = w.node('bcol'), board = w.node('r-board');
+  col.clientHeight = 600; col.clientWidth = 800;
+  col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
+  board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
+  // Real topic shape (a .tophead plus body) on a board taller than the band, so
+  // PUBLISH reaches the dial sync and virtualReconcile's off-band collapse.
+  const topics = Array.from({ length: 24 }, (_, i) => {
+    const t = w.node('t' + i), head = w.node('h' + i), body = w.node('b' + i);
+    t.tagName = 'SECTION'; t.nodeType = head.nodeType = body.nodeType = 1; t.setAttribute('data-topic', 't' + i); t.classList = { contains: k => k === 'topic', add() {}, remove() {} };
+    t.childNodes = [head, body]; head.parentNode = body.parentNode = t;
+    t.querySelector = s => (s === ':scope > .tophead' && t.childNodes.includes(head) ? head : null); t.querySelectorAll = () => []; t.closest = () => null;
+    t.removeChild = ch => { t.childNodes.splice(t.childNodes.indexOf(ch), 1); ch.parentNode = null; w.write(t.id + ':removeChild'); return ch; };
+    t.offsetHeight = 320; t.parentNode = board; board.children.push(t); return t;
+  });
+  const dial = [];
+  Object.assign(c, {
+    location: { pathname: '/s/test', search: '' }, topicKey: n => n && n.getAttribute && n.getAttribute('data-topic'),
+    getComputedStyle: () => { w.read('bcol:style'); return { overflowY: 'auto', paddingTop: '0px' }; },
+    doc: { hidden: false, body: w.node('body'), documentElement: w.node('root'), createElement: tag => w.node(tag) },
+    Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
+  });
+  for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
+    vm.runInContext(asset(f), c);
+  }
+  c.BoardViewport.bind(col);
+  c.BoardViewport.select(topics[3], { smooth: false });
+  const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
+  assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
+  assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');
+  assert.equal(c.BoardViewport.free(), true, 'the board is in free mode, so PUBLISH runs its free branch');
+  assert.ok(dial.length > 0 && dial.every(Number.isFinite), 'PUBLISH syncs the dial: ' + dial);
+  const collapsed = topics.filter(t => t.hasAttribute('data-wb-virtual'));
+  assert.ok(collapsed.length > 0 && collapsed.every(t => !c.BoardViewport.mountedSet().has(t)), 'PUBLISH collapses off-band topics only');
+  assert.ok(collapsed.every(t => t.childNodes.length === 1 && t.querySelector(':scope > .tophead')), 'collapse keeps each head');
 });
 
 test('initial module failure releases boot flags and flushes pending work on its first frame', () => {
@@ -531,4 +559,137 @@ test('initial module failure releases boot flags and flushes pending work on its
   let flushed = 0; c.lpReads = []; c.wsLayoutFlush = () => flushed++;
   frames.shift()();
   assert.equal(c.swapBoot, false); assert.equal(c.wsDashboardBooting, false); assert.equal(flushed, 1);
+});
+
+
+function toolbarWorld() {
+  const w = world(), c = w.ctx, toolbar = w.node('toolbar'), face = w.node('face'), row = w.node('row');
+  toolbar.firstChild = face; face.firstChild = row;
+  Object.assign(c, { toolbar, opt: {}, toolbarFit: { probing: false }, stateUI: null, toolbarFitSeq: 0, cardsPhasedLayout: false,
+    wsDashboardBooting: false, toolbarContentSig: () => 'counts', readStatePop: () => null, placeStatePop() {},
+    applyToolbarFit: mode => toolbar.setAttribute('data-toolbar-fit', mode),
+    toolbarRowFits() { w.read('fit'); return toolbar.getAttribute('data-toolbar-fit') === 'compact'; },
+  });
+  for (const name of ['fitToolbar', 'fitToolbarPhased']) vm.runInContext(fn('cards-toolbar.js', name), c);
+  return w;
+}
+
+test('post-boot audit and observer toolbar invalidations share reads and reuse the settled cache', () => {
+  const w = toolbarWorld(), c = w.ctx;
+  w.write('audit-mount');
+  const before = w.log.length;
+  c.fitToolbar(true); c.fitToolbar(false); c.fitToolbar(true);
+  assert.equal(w.log.length, before, 'invalidations neither measure nor prepare modes inline');
+  assert.equal(c.lpReads.length, 1, 'audit and observer calls coalesce');
+  c.wsReadPhase(() => w.read('peer')); c.wsWritePhase(() => w.write('peer'));
+  c.wsLayoutFlush();
+  assert.equal(w.flushes, 1);
+  assert.ok(w.log.indexOf('r:peer') < w.log.indexOf('w:toolbar:data-toolbar-fit'));
+  for (let i = 0; i < 6; i++) w.scheduler.tick();
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(c.toolbar.getAttribute('data-toolbar-fit'), 'compact');
+  const modes = w.log.filter(x => x === 'w:toolbar:data-toolbar-fit').length;
+  c.fitToolbar(false); c.fitToolbar(false); c.wsLayoutFlush();
+  assert.equal(w.log.filter(x => x === 'w:toolbar:data-toolbar-fit').length, modes, 'own resize uses cache without resetting widest mode');
+  assert.equal(c.toolbarFit.probing, false);
+  assert.equal(c.lpReads.length + c.lpWrites.length, 0, 'unchanged notifications settle without a probe loop');
+});
+
+test('post-boot toolbar callbacks cannot cross teardown and standalone fitting stays synchronous', () => {
+  const w = toolbarWorld(), c = w.ctx;
+  c.fitToolbar(true);
+  c.opt = null; c.toolbarFitSeq++; // cards-mount off() invalidates retained outer callbacks.
+  c.lpReset(); c.wsLayoutFlush();
+  assert.equal(w.log.length, 0, 'the kept old read has no effects after teardown');
+  c.opt = {}; c.toolbarFit = { probing: false }; c.fitToolbar(true);
+  for (let i = 0; i < 6; i++) w.scheduler.tick();
+  assert.equal(c.toolbarFit.probing, false, 'a fresh mount can fit');
+  c.wsReadPhase = c.wsWritePhase = null;
+  const before = w.log.length;
+  c.fitToolbar(true);
+  assert.ok(w.log.slice(before).includes('r:toolbar:rect'));
+  assert.equal(c.toolbar.getAttribute('data-toolbar-fit'), 'compact');
+});
+
+function viewportWorld() {
+  const w = world(), c = w.ctx, posts = [], frames = [];
+  let generation = 0;
+  const scroller = { nodeType: 1, parentNode: c.doc.documentElement, clientTop: 2,
+    getBoundingClientRect() { w.read('scroller:rect'); return { top: 10 }; } };
+  c.getComputedStyle = () => { w.read('scroller:style'); return { overflowY: 'auto' }; };
+  function frame(id, top, flags = {}) {
+    const f = { id, isConnected: true, hidden: false, parentNode: scroller, closest: () => null,
+      getBoundingClientRect() { w.read(id + ':rect'); return { top, width: 300, height: 100 }; }, ...flags };
+    frames.push(f); return f;
+  }
+  Object.assign(c, { shHidden: false, frameVpRaf: 0, frameVpEpoch: 0,
+    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(),
+    q: selector => selector === 'iframe.doc-frame' ? frames : [],
+    sessionCurrent() { const at = generation; return () => at === generation; },
+    postDoc(f, m) { posts.push([f.id, m.top]); w.write('post:' + f.id); },
+  });
+  for (const name of ['flushFrameViewports', 'scheduleFrameViewports', 'pauseDocFrames']) vm.runInContext(fn('dashboard-frames.js', name), c);
+  return { ...w, posts, frames, frame, nextSession() { generation++; }, get flushes() { return w.flushes; } };
+}
+
+test('sticky frame viewport relay shares geometry and preserves clipping, skips and cached tops', () => {
+  const w = viewportWorld(), c = w.ctx;
+  w.frame('above', -40); w.frame('below', 20); w.frame('max', 0, { closest: () => ({}) });
+  for (const flag of ['hidden', 'wbParked', 'wbNext']) w.frame(flag, -20, { [flag]: true });
+  w.frame('detached', -20, { isConnected: false });
+  w.frame('zero', 0, { getBoundingClientRect() { return { width: 0, height: 0 }; } });
+  c.scheduleFrameViewports(); c.scheduleFrameViewports();
+  assert.equal(c.lpReads.length, 1);
+  c.wsReadPhase(() => w.read('peer')); c.wsWritePhase(() => w.write('peer'));
+  c.wsLayoutFlush();
+  assert.equal(w.flushes, 1, 'relay and peers measure together before any post');
+  assert.deepEqual(w.posts, [['above', 52], ['below', 0], ['max', null]]);
+  assert.equal(w.log.filter(x => x === 'r:scroller:style').length, 1, 'shared ancestor geometry is cached');
+  assert.ok(w.log.findLastIndex(x => x.startsWith('r:')) < w.log.findIndex(x => x.startsWith('w:')));
+  c.scheduleFrameViewports(); c.wsLayoutFlush();
+  assert.equal(w.posts.length, 3, 'unchanged tops do not repost');
+  c.shHidden = true; c.scheduleFrameViewports();
+  assert.equal(c.frameVpRaf, 0, 'hidden pages do not schedule');
+});
+
+test('viewport pause and session cancellation reject stale work without blocking a fresh relay', () => {
+  const w = viewportWorld(), c = w.ctx, f = w.frame('live', -40);
+  c.scheduleFrameViewports();
+  const oldRead = c.lpReads[0];
+  c.pauseDocFrames(true); w.nextSession(); c.lpReset(); c.pauseDocFrames(false);
+  oldRead();
+  assert.equal(c.frameVpRaf, -1, 'old callback cannot clear a new pending read');
+  c.wsLayoutFlush();
+  assert.deepEqual(w.posts, [['live', 52]]);
+  f.wbLastVpTop = undefined; c.scheduleFrameViewports();
+  const read = c.lpReads.shift(); read();
+  const oldWrite = c.lpWrites.shift();
+  c.pauseDocFrames(true); w.nextSession(); oldWrite();
+  assert.equal(w.posts.length, 1, 'old snapshot is discarded at pause');
+  assert.equal(f.wbLastVpTop, undefined, 'discarding does not poison the cached top');
+  c.pauseDocFrames(false); c.wsLayoutFlush();
+  assert.equal(w.posts.length, 2, 'resume schedules a fresh valid snapshot');
+  f.wbLastVpTop = undefined; c.scheduleFrameViewports();
+  const staleSession = c.lpReads.shift(); w.nextSession(); staleSession();
+  assert.equal(w.posts.length, 2, 'session guard also rejects a stale read');
+});
+
+test('standalone viewport relay keeps its animation-frame fallback and pause cancellation', () => {
+  const w = viewportWorld(), c = w.ctx;
+  w.frame('fallback', -10); c.wsReadPhase = c.wsWritePhase = null;
+  c.scheduleFrameViewports(); assert.ok(c.frameVpRaf > 0);
+  c.pauseDocFrames(true); assert.equal(w.scheduler.frames.size, 0);
+  c.pauseDocFrames(false); w.scheduler.tick();
+  assert.deepEqual(w.posts, [['fallback', 22]]);
+});
+
+test('synchronous FOLLOW restore during boot retains phased reads and writes', () => {
+  const { h, log } = scrollWorld();
+  const tok = h.cs.captureAnchor();
+  h.cs.restoreAnchor(tok, true);
+  assert.deepEqual(log, []);
+  h.context.swapBoot = false; h.context.wsLayoutFlush();
+  assert.equal(h.top, h.max);
+  assert.equal(log.filter(x => x === 'write').length, 1);
+  assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
 });

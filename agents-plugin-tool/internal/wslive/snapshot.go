@@ -328,6 +328,17 @@ type Repo struct {
 	Modified  int `json:"modified,omitempty"`
 	Staged    int `json:"staged,omitempty"`
 	Untracked int `json:"untracked,omitempty"`
+
+	// The dashboard's own git read (wsdashboard gitbadge.go) alone fills
+	// these; a session's snapshot leaves them zero. Conflicted counts the
+	// unmerged entries Modified already includes; OpState names an
+	// operation in progress (merging, rebasing, cherry-picking, reverting,
+	// bisecting); AddedLines and DeletedLines sum the text lines of the
+	// tracked changes against HEAD, read only for a tree with such changes.
+	Conflicted   int    `json:"conflicted,omitempty"`
+	OpState      string `json:"opState,omitempty"`
+	AddedLines   int    `json:"addedLines,omitempty"`
+	DeletedLines int    `json:"deletedLines,omitempty"`
 }
 
 // Activity is what the lead and a subagent share: the batch view and the
@@ -586,5 +597,7 @@ func CleanRepo(r Repo) Repo {
 	r.Upstream = cleanLine(r.Upstream, RepoRunes)
 	r.Ahead, r.Behind = max(r.Ahead, 0), max(r.Behind, 0)
 	r.Modified, r.Staged, r.Untracked = max(r.Modified, 0), max(r.Staged, 0), max(r.Untracked, 0)
+	r.Conflicted, r.AddedLines, r.DeletedLines = max(r.Conflicted, 0), max(r.AddedLines, 0), max(r.DeletedLines, 0)
+	r.OpState = cleanLine(r.OpState, RepoRunes)
 	return r
 }

@@ -205,6 +205,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		files:           newFileListCache(),
 		support:         opts.Support,
 		holders:         opts.Holders,
+		boardAuditBackend: opts.BoardAudit,
 		ephemeralCalls:  opts.EphemeralCalls,
 		hireNow:         opts.hireNow,
 		auth:            localhostAuth{now: opts.authNow},
@@ -324,7 +325,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.loadMemosFromMeta(d.metaSnap)
 		d.loadLabelsFromMeta(d.metaSnap)
 		if d.metaSnap != nil {
-			d.bootstrap.load(d.metaSnap.BootstrapDismissals)
+			d.bootstrap.load(d.metaSnap.BootstrapDismissals, d.metaSnap.BootstrapStaleDismissals)
 		}
 		d.loadAckChecksFromMeta(d.metaSnap)
 		d.loadHiringFromMeta(d.metaSnap)
@@ -375,6 +376,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.index = NewIndex(idxOpts)
 	}
+	d.loadSessionRetention()
+	d.loadBootstrapAlarm()
 	d.openAudit(logw)
 	d.openConvIndex(logw)
 	d.openExtensions(logw)
@@ -414,11 +417,17 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.agentStarting.Store(false)
 	}
 	cleanupBeforePublish := func() {
+		close(d.stop)
 		if d.planUsage != nil {
 			d.planUsage.close(context.Background())
 		}
 		if d.agents != nil {
 			d.agents.Close()
+		}
+		// OnMetaReady may have opened daemon-owned stores before the runner
+		// started. Drain them under the singleton on publication failure too.
+		if d.beforeUnlock != nil {
+			d.beforeUnlock()
 		}
 		d.closeAudit()
 		d.closeConvIndex()
@@ -429,6 +438,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			metaStore = nil
 			d.meta = nil
 		}
+		d.closeCompanionMemory()
+		d.companionPresence.cancel()
+		d.closeCompanionMessengerRing()
 		_ = listener.Close()
 	}
 	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {

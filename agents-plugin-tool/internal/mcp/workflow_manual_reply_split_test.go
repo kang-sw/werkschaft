@@ -14,4 +14,7 @@ func TestWorkflowManualOmitsReplySplitGuidance(t *testing.T) {
 	if strings.Contains(manual, "<ws:split/>") {
 		t.Fatal("hosted Lead reply split guidance leaked into workflow_manual")
 	}
+	if strings.Contains(manual, "In hosted chat replies, <ws:view>") {
+		t.Fatal("hosted Lead article guidance leaked into workflow_manual")
+	}
 }

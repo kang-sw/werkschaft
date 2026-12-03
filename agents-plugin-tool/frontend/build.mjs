@@ -9,6 +9,7 @@
 //   node build.mjs --install  first run `npm ci` unless node_modules matches
 //                             package.json, package-lock.json, OS and CPU
 //                             (never with --check)
+//   node build.mjs --target=site  build only the standalone remote chat entry
 //
 // Type checking is `npm run typecheck` (tsc, browser and test configs);
 // esbuild only strips types, so a build never reports type errors by itself.
@@ -21,12 +22,14 @@ import { fileURLToPath } from "node:url";
 
 const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(frontendDir, "src");
-const outDir = path.resolve(frontendDir, "..", "internal", "wsdashboard", "assets", "generated");
-
 const args = new Set(process.argv.slice(2));
-const unknown = [...args].filter((a) => !["--check", "--watch", "--install"].includes(a));
+const siteTarget = args.has("--target=site");
+const outDir = siteTarget
+  ? path.resolve(frontendDir, "..", "..", "site", "remote")
+  : path.resolve(frontendDir, "..", "internal", "wsdashboard", "assets", "generated");
+const unknown = [...args].filter((a) => !["--check", "--watch", "--install", "--target=site"].includes(a));
 if (unknown.length > 0 || (args.has("--check") && args.has("--watch"))) {
-  console.error("usage: node build.mjs [--check | --watch] [--install]");
+  console.error("usage: node build.mjs [--check | --watch] [--install] [--target=site]");
   process.exit(2);
 }
 
@@ -74,6 +77,7 @@ function entryPoints() {
 function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
   keep.add("textfile-classic.mjs");
+  keep.add("macos-word-nav-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -95,9 +99,64 @@ try {
   process.exit(1);
 }
 
-const entries = entryPoints();
+// `import text from "worker-source:./path.ts"` yields that file bundled as a
+// classic-script IIFE, as a string, so a blob: Worker bootstrap (which cannot
+// import from the page's origin) ships inside the importing module. Classic,
+// because an opaque-origin document cannot start a module Worker.
+const workerSource = {
+  name: "worker-source",
+  setup(build) {
+    // Paths stay relative to frontendDir: esbuild prints them in output comments.
+    build.onResolve({ filter: /^worker-source:/ }, (args) => ({
+      path: path.relative(frontendDir, path.resolve(args.resolveDir, args.path.slice("worker-source:".length))).split(path.sep).join("/"),
+      namespace: "worker-source",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "worker-source" }, async (args) => {
+      const inner = await esbuild.build({
+        entryPoints: [path.resolve(frontendDir, args.path)],
+        absWorkingDir: frontendDir,
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        target: "es2022",
+        legalComments: "none",
+        write: false,
+        metafile: true,
+        logLevel: "silent",
+      });
+      return {
+        contents: `export default ${JSON.stringify(inner.outputFiles[0].text)};`,
+        loader: "js",
+        watchFiles: Object.keys(inner.metafile.inputs).map((input) => path.resolve(frontendDir, input)),
+      };
+    });
+  },
+};
+
+// The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
+// in their text would change how the HTML parser ends the element.
+const inlined = ["companion-state-machine-bridge.mjs"];
+let inlineFailed = false;
+const inlineGuard = {
+  name: "inline-guard",
+  setup(build) {
+    build.onEnd((result) => {
+      if (result.errors.length > 0) return;
+      for (const name of inlined) {
+        const file = (result.outputFiles ?? []).find((f) => path.basename(f.path) === name);
+        const text = file ? file.text : fs.existsSync(path.join(outDir, name)) ? fs.readFileSync(path.join(outDir, name), "utf8") : "";
+        if (/<!--|<\/script/i.test(text)) {
+          console.error(`frontend: ${name} contains "<!--" or "</script" and cannot be inlined into HTML`);
+          inlineFailed = true;
+        }
+      }
+    });
+  },
+};
+
+const entries = siteTarget ? [path.join(srcDir, "remote-chat.ts")] : entryPoints();
 const options = {
-  entryPoints: entries,
+  entryPoints: siteTarget ? { app: entries[0] } : entries,
   outdir: outDir,
   outExtension: { ".js": ".mjs" },
   bundle: true,
@@ -108,6 +167,7 @@ const options = {
   banner: { js: "// Generated from TypeScript sources. DO NOT EDIT." },
   logLevel: "info",
   write: !args.has("--check"),
+  plugins: siteTarget ? [] : [workerSource, inlineGuard],
 };
 
 // The legacy dashboard consumes the same typed helpers before its classic bundle.
@@ -119,22 +179,42 @@ const classicOptions = {
   globalName: "window.WsTextFile",
 };
 
+// The mention bundle carries macOS word navigation as a classic script ahead of
+// the capsule editor; the footer installs it on the document at load.
+const wordNavOptions = {
+  ...options,
+  entryPoints: { "macos-word-nav-classic": path.join(srcDir, "lib", "macos-word-nav.ts") },
+  format: "iife",
+  globalName: "window.WsMacWordNav",
+  footer: { js: "window.WsMacWordNav.install(document);" },
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
-  pruneStale(entries);
+  if (!siteTarget) pruneStale(entries);
   const ctx = await esbuild.context(options);
-  const classic = await esbuild.context(classicOptions);
   await ctx.watch();
-  await classic.watch();
+  if (!siteTarget) {
+    const classic = await esbuild.context(classicOptions);
+    const wordNav = await esbuild.context(wordNavOptions);
+    await classic.watch();
+    await wordNav.watch();
+  }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
   if (options.write) {
     fs.mkdirSync(outDir, { recursive: true });
-    pruneStale(entries);
+    if (!siteTarget) pruneStale(entries);
   }
   await esbuild.build(options);
-  await esbuild.build(classicOptions);
+  if (!siteTarget) {
+    await esbuild.build(classicOptions);
+    await esbuild.build(wordNavOptions);
+  }
+  if (inlineFailed) {
+    process.exit(1);
+  }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + 1} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 2)} bundle(s) in ${ms}ms`);
 }

@@ -59,8 +59,8 @@ mockups (`ai-docs/assets/mockups/`). All token values below are sourced from
 ## 2. Canonical Design Tokens (Light & Dark)
 
 Shared surface, ink, shadow, and typography tokens live in
-`wswhiteboard/assets/page.css` (`:root` for light; `@media (prefers-color-scheme: dark)`
-and `:root[data-theme="dark"]` for dark). Dashboard-specific status, phase, and
+`wswhiteboard/assets/page.css` (`:root` for light; `:root:not([data-theme="light"])`
+for dark, the default). Dashboard-specific status, phase, and
 HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
 
 ### Core Tonal Surface Ladder

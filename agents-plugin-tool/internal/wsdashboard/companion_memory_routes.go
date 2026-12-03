@@ -135,6 +135,10 @@ type companionSoulResponse struct {
 	// LaunchSheetBudgetBytes is the UTF-8 byte cap of the Characteristic Sheet
 	// a launch prompt embeds; the persona.md editor meters against it.
 	LaunchSheetBudgetBytes int `json:"launchSheetBudgetBytes"`
+	// LaunchSheetBytes is the UTF-8 size of the stored (or inherited) persona
+	// as the launch prompt embeds it: parsed, quoted and comment-neutralized.
+	// The editor meter anchors its live estimate on it.
+	LaunchSheetBytes int `json:"launchSheetBytes"`
 }
 
 func (d *Daemon) handleCompanionSoulGet(w http.ResponseWriter, r *http.Request) {
@@ -166,10 +170,11 @@ func (d *Daemon) handleCompanionSoulGet(w http.ResponseWriter, r *http.Request) 
 		snap.Souls = souls
 	}
 	resp := companionSoulResponse{
-		SoulSnapshot:   snap,
+		SoulSnapshot:           snap,
 		Presets:                CompanionPersonaPresetViews(),
 		ActivePresetID:         CompanionPersonaPresetDefault,
 		LaunchSheetBudgetBytes: CompanionLaunchSheetBudgetBytes,
+		LaunchSheetBytes:       len(formatCompanionLaunchSheet(ParseCharacteristicSheet(snap.Persona))),
 	}
 	if _, ok := companionPersonaPreset(snap.PersonaPreset); ok {
 		resp.ActivePresetID = snap.PersonaPreset

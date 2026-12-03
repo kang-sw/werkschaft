@@ -99,7 +99,7 @@ func accessExempt(r *http.Request) bool {
 		return true // each auth handler checks its own caller
 	case "/health":
 		return read && loopbackExemptCaller(r)
-	case ProxyPath, "/session-hire/roster":
+	case ProxyPath, "/session-hire/roster", SessionPeersPath:
 		return r.Method == http.MethodGet && loopbackExemptCaller(r)
 	case ProxyHTTPPath:
 		return loopbackExemptCaller(r) // any method: the route answers 405 itself

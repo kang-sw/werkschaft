@@ -115,7 +115,6 @@ async function saveDockShot(page, name) {
     const pageErrors = [];
     const consoleErrors = [];
     const badResponses = [];
-
     const page = await context.newPage();
     page.on('pageerror', e => pageErrors.push(e.message));
     page.on('console', msg => {
@@ -126,7 +125,12 @@ async function saveDockShot(page, name) {
     });
     page.on('response', res => {
       const p = new URL(res.url()).pathname;
-      if (res.status() >= 400 && p !== '/favicon.ico' && p !== '/tracker/stores') badResponses.push(`${res.status()} ${p}`);
+      if (res.status() < 400 || p === '/favicon.ico' || p === '/tracker/stores') return;
+      // The fixture daemon has no Brain or agents readback, so both answer 404.
+      // Only that status on these two paths is expected; the upgrade_required
+      // payload is verified directly after the run. Every other 4xx/5xx fails.
+      if (res.status() === 404 && (p === '/api/companion/brain' || p === '/api/companion/agents')) return;
+      badResponses.push(`${res.status()} ${p}`);
     });
     page.on('request', req => {
       const p = new URL(req.url()).pathname;
@@ -164,7 +168,7 @@ async function saveDockShot(page, name) {
     // 3. Load both VRM packs (1.0 and 0.x), verify borderless Digital Dissolve CSS,
     //    rendered pixels, 7 unified expressions, and settings modal 2D-wardrobe hiding.
     for (const pack of vrmPacks) {
-      await applyConfig({ enabled: true, director: 'rules', pack: pack.id, preset: '' });
+      await applyConfig({ enabled: true, director: 'rules', pack: pack.id, preset: '', stageScene: 'ocean' });
       try {
         await page.waitForFunction(id => {
           const st = window.WsCompanion.debugStage();
@@ -213,7 +217,8 @@ async function saveDockShot(page, name) {
           rlistRect: rectOf(rlist),
           railRect: rectOf(document.getElementById('rail')),
           panelRect: rectOf(document.querySelector('#rail .rail-session-panel')),
-          aboveRect: rectOf(rfoot || unreg || rlist),
+          // Only a rendered (laid-out) footer or unreg block counts; display:none ones have no client rects.
+          aboveRect: rectOf([rfoot, unreg].find(el => el && el.getClientRects().length > 0)),
           unregInsideRlist: !!(unreg && rlist && rlist.contains(unreg)),
           stage: window.WsCompanion.debugStage()
         };
@@ -231,12 +236,18 @@ async function saveDockShot(page, name) {
       assert.equal(visuals.slotHidden, false, '#rail-companion-slot must be visible at >= 1600px');
       assert.ok(visuals.slotRect && visuals.slotRect.width >= 220 && visuals.slotRect.width <= 360 && visuals.slotRect.height >= 160,
         `unexpected rail slot rect: ${JSON.stringify(visuals.slotRect)}`);
-      assert.ok(visuals.slotRect.top >= visuals.rlistRect.bottom - 1,
-        `slot (${JSON.stringify(visuals.slotRect)}) must sit below #rlist (${JSON.stringify(visuals.rlistRect)})`);
-      assert.ok(visuals.panelRect && visuals.slotRect.top >= visuals.panelRect.bottom - 1,
-        `slot (${JSON.stringify(visuals.slotRect)}) must sit below .rail-session-panel (${JSON.stringify(visuals.panelRect)})`);
-      assert.ok(visuals.aboveRect && visuals.slotRect.top >= visuals.aboveRect.bottom - 1,
-        `slot (${JSON.stringify(visuals.slotRect)}) must sit below unreg/footer (${JSON.stringify(visuals.aboveRect)})`);
+      // Variant A overlay (dashboard-rail.css): #rlist runs the full rail height and the slot floats inside it, flush at the bottom.
+      assert.ok(visuals.rlistRect && visuals.railRect && Math.abs(visuals.rlistRect.bottom - visuals.railRect.bottom) <= 1,
+        `#rlist must run the full rail height under the slot (${JSON.stringify(visuals.rlistRect)}, rail ${JSON.stringify(visuals.railRect)})`);
+      assert.ok(visuals.slotRect.top >= visuals.rlistRect.top - 1 && visuals.slotRect.bottom <= visuals.rlistRect.bottom + 1,
+        `slot (${JSON.stringify(visuals.slotRect)}) must float inside #rlist (${JSON.stringify(visuals.rlistRect)})`);
+      assert.ok(visuals.panelRect && visuals.slotRect.top >= visuals.panelRect.top - 1 && visuals.slotRect.bottom <= visuals.panelRect.bottom + 1,
+        `slot (${JSON.stringify(visuals.slotRect)}) must float inside .rail-session-panel (${JSON.stringify(visuals.panelRect)})`);
+      // The top-aligned unreg block and footer, when rendered, must clear the overlay.
+      if (visuals.aboveRect && visuals.aboveRect.height > 0) {
+        assert.ok(visuals.slotRect.top >= visuals.aboveRect.bottom - 1,
+          `slot (${JSON.stringify(visuals.slotRect)}) must sit below unreg/footer (${JSON.stringify(visuals.aboveRect)})`);
+      }
       assert.ok(visuals.railRect && Math.abs(visuals.slotRect.bottom - visuals.railRect.bottom) <= 1,
         `slot (${JSON.stringify(visuals.slotRect)}) must sit flush at #rail bottom (${JSON.stringify(visuals.railRect)})`);
       assert.ok(Math.abs(visuals.hitRect.left - visuals.slotRect.left) <= 2 &&
@@ -363,6 +374,11 @@ async function saveDockShot(page, name) {
       `rail-docked VRM must not detach on drag: before=${JSON.stringify(homeDockBefore)}, after=${JSON.stringify(dockAfterDrag)}`);
 
     // Right-click opens context menu in document.body to the right of the rail with zero clipping.
+    // A docked silhouette is pointer-events: none until a pointer over it sets
+    // data-body-hit (dashboard-companion-stage-layout.js); hover first, then click.
+    const charBox = await page.locator('.ws-companion-character').boundingBox();
+    await page.mouse.move(charBox.x + charBox.width / 2, charBox.y + charBox.height / 2);
+    await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.bodyHit === '1', null, { timeout: 3000 });
     await page.locator('.ws-companion-character').click({ button: 'right' });
     await page.locator('.ws-companion-menu:not([hidden])').waitFor({ timeout: 3000 });
     const menuCheck = await page.evaluate(() => {
@@ -517,6 +533,16 @@ async function saveDockShot(page, name) {
     await applyConfig({ enabled: true, director: 'rules', pack: '', preset: '' });
     await page.waitForFunction(() => window.WsCompanion.debugStage()?.renderer === 'none', null, { timeout: 5000 });
 
+    // Verify the expected-absent answers from inside the page's session (the
+    // daemon requires it): the daemon's own 404 upgrade_required payload.
+    for (const path of ['/api/companion/brain', '/api/companion/agents']) {
+      const reply = await page.evaluate(async p => {
+        const r = await fetch(p, { credentials: 'same-origin' });
+        return { status: r.status, body: await r.text() };
+      }, path);
+      assert.equal(reply.status, 404, `${path} must answer 404 when unbound`);
+      assert.match(reply.body, /"code"\s*:\s*"upgrade_required"/, `${path} must answer upgrade_required`);
+    }
     assert.deepEqual(badResponses, [], `unexpected 4xx/5xx responses: ${badResponses}`);
     assert.deepEqual(pageErrors, [], 'unexpected page errors');
     assert.deepEqual(consoleErrors, [], 'unexpected console errors');

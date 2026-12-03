@@ -1,0 +1,45 @@
+package execjob
+
+import (
+	"errors"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+)
+
+// HolderGoneDurable provides the Core ack boundary. The ordinary event path
+// already updated the in-memory row; a failed terminal write is retried here.
+// Core retains the exit until this method confirms a successful store write.
+func (h *Hosted) HolderGoneDurable(desc wsholder.Descriptor, exit wsholder.Exit) error {
+	id, ok := ExecHolderID(desc.Session)
+	if !ok {
+		return nil
+	}
+	h.mu.Lock()
+	j := h.jobs[id]
+	_, deleting := h.deleting[id]
+	if j == nil {
+		h.mu.Unlock()
+		if deleting {
+			return errors.New("exec row deletion is not durable yet")
+		}
+		return nil
+	}
+	if j.row.HolderID == "" {
+		h.mu.Unlock()
+		return errors.New("exec holder binding is not recorded yet")
+	}
+	if j.row.HolderID != desc.ID {
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+	h.HolderGone(desc, exit)
+	h.mu.Lock()
+	if !j.row.Terminal() {
+		h.mu.Unlock()
+		return errors.New("exec row has no terminal status")
+	}
+	row, rev := h.snapLocked(j)
+	h.mu.Unlock()
+	return h.save(j, row, rev)
+}

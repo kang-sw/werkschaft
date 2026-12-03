@@ -141,10 +141,6 @@
     tabList.forEach(function (tab) { if (tab.t && tab.t.term) tab.t.term.options.theme = t; });
   }
   new MutationObserver(retheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-  if (window.matchMedia) {
-    var mq = window.matchMedia("(prefers-color-scheme: dark)");
-    if (mq.addEventListener) mq.addEventListener("change", retheme);
-  }
 
   // --- sizes -----------------------------------------------------------------
   // PAD is what the body holds besides the rows: the emulator's padding

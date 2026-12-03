@@ -17,6 +17,13 @@
     knock_startle: { loop: false, prop: "none",       beat: "glass knock" },
     wakeup_jolt:   { loop: false, prop: "none",       beat: "wake from doze" }
   });
+  // Sentinels with a real built-in std clip; the daemon seeds an override from
+  // the mapped ref. Other sentinels are procedural and seed the default v1
+  // skeleton (makeDefaultClip).
+  const SENTINEL_STD_SEED = Object.freeze({
+    idle: "std:pose/idle-relaxed",
+    laptop_work: "std:motion/laptop_work"
+  });
   const BUILTIN_PROPS = Object.freeze({
     smartphone: Object.freeze(["grip", "screen"]),
     laptop: Object.freeze(["keyboard", "screen"])
@@ -439,6 +446,7 @@
     rigStudio: {
       SENTINEL_KEYS,
       SENTINEL_DEFAULTS,
+      SENTINEL_STD_SEED,
       BUILTIN_PROPS,
       COMMON_BONES,
       EASING_OPTIONS,

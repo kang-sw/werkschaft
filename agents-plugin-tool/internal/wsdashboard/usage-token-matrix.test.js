@@ -554,6 +554,12 @@ test('telemetry retains one share meter across repeated range switches', async (
     const meters = rows.map(row => row.querySelector('.up-tv-d-share'));
     const fills = meters.map(meter => meter.children[0]);
     const colors = ['var(--k-claude)', 'var(--k-codex)', 'var(--k-agyg)', 'var(--m1)', 'var(--m4)'];
+    for (const row of nodes(pop.el, '.up-tv-d-model')) {
+      const slot = row.querySelector('.up-tv-d-share');
+      assert.ok(slot, 'detail rows reserve a track slot');
+      assert.equal(slot.getAttribute('aria-hidden'), 'true');
+      assert.ok(slot.className.includes('is-reserved'));
+    }
     const before = { ...env.ops };
     for (const range of ['3h', '24h', '7d', '35d', '3h']) {
       nodes(pop.el, '.up-tv-control').find(button => button.getAttribute('data-range') === range).emit('click');

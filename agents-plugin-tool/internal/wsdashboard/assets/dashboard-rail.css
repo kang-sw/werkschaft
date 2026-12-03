@@ -10,12 +10,11 @@
    starred rows, and collapses workspaces (.col). A store page (tk-paged)
    mounts inside .dbody and takes the hidden grid's column, one window tall. */
 :root { --scrim: rgb(0 0 0 / .28); --star: #c98a00; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; } }
-:root[data-theme="dark"] { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
+:root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
 .dbody { display: contents; }
 .rail { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
-.rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.rail .rail-session-panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.rail .rail-session-panel { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
 .rscrim { display: none; }
 @media (min-width: 1600px) {
   .dwrap:not(.narrow) { max-width: none; }
@@ -59,7 +58,7 @@
 .rail .rref:disabled { cursor: default; color: var(--wb-muted-fg); background: transparent; }
 .rail .rref:disabled > .i { opacity: .4; }
 html:not([data-sysopen]) .rail .rsleep { display: none; }
-.rail .rlist { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: 12px; scroll-padding-bottom: 12px; display: flex; flex-direction: column; }
+.rail .rlist { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; padding-bottom: 12px; scroll-padding-bottom: 12px; display: flex; flex-direction: column; }
 .rail[data-companion-dock="rail-slot"] .rlist,
 .rail[data-companion-dock="unregistered"] .rlist,
 .rail[data-companion-dock="footer"] .rlist { padding-bottom: calc(var(--companion-slot, 0px) + 28px); scroll-padding-bottom: calc(var(--companion-slot, 0px) + 28px); }
@@ -67,17 +66,18 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail-companion-window { position: relative; margin-top: auto; border-radius: 8px; flex: none; height: var(--companion-slot, 0px); overflow: hidden; pointer-events: none; }
 .rail-companion-window > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .rail .rlist > .empty { padding: 10px 12px; font-size: 12.5px; color: var(--wb-muted-fg); }
+.rail .rws { min-width: 0; max-width: 100%; }
 .rail .rws + .rws { margin-top: 8px; }
-.rail .wsbar { display: flex; align-items: center; gap: 8px; padding: 3px 12px; min-height: 28px; background: var(--wb-topic); color: var(--wb-on-topic); cursor: pointer; user-select: none; }
-.rail .wstog { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; background: transparent; color: inherit; cursor: pointer; }
+.rail .wsbar { display: flex; align-items: center; gap: 8px; padding: 3px 12px; min-height: 28px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--wb-topic); color: var(--wb-on-topic); cursor: pointer; user-select: none; }
+.rail .wstog { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 0; border: 0; border-radius: 4px; font: inherit; text-align: left; background: transparent; color: inherit; cursor: pointer; }
 .rail .wstog:focus-visible { outline: 1.5px solid currentColor; outline-offset: 2px; }
 .rail .wsbar .wsi { display: inline-flex; flex: none; opacity: .8; margin-right: -2px; }
-.rail .wsbar .nm { font-size: 13px; font-weight: 700; white-space: nowrap; }
-.rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.rail .wsbar .nm { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1e6 auto; }
 .rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
 .rail .rws.col .wsbody { display: none; }
-/* the + buttons (a worktree row's new session among them), forget, and a
-   worktree row's delete: quiet until their line is hovered or they are
+/* the + buttons (a worktree row's new session among them) and forget:
+   quiet until their line is hovered or they are
    focused (faint always on touch screens), full on hover and while their
    popover is open */
 .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
@@ -89,58 +89,52 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rpwt.on, .rail .rpwt[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rpwt.on:hover, .rail .rpwt[aria-pressed="true"]:hover { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
 .rail .rpwt:disabled { cursor: progress; }
-.rail .rdel:hover { color: var(--wb-fail); }
+.rail .wthd .rdel { opacity: .6; color: var(--wb-muted-fg); }
+.rail .wthd .rdel:hover, .rail .wthd .rdel:focus-visible { opacity: 1; color: var(--wb-fail); background: var(--wb-muted); }
 .rail .rforget:disabled { cursor: progress; }
 /* A plain folder's way forward stays visible even before hover. */
 .rail .rgit { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: .6; cursor: pointer; transition: opacity .12s; }
 .rail .rgit .i { width: 13px; height: 13px; stroke-width: 1.8; }
 .rail .rgit:hover, .rail .rgit:focus-visible, .rail .rgit[aria-expanded="true"] { opacity: 1; background: rgb(127 127 127 / .22); }
 .rail .rgit:focus-visible { outline: 1.5px solid currentColor; outline-offset: 1px; }
-.rail .wsbody { padding-top: 2px; }
-.rail .rwt { padding: 4px 0 2px; }
+.rail .wsbody { padding-top: 2px; min-width: 0; max-width: 100%; }
+.rail .rwt { padding: 4px 0 2px; min-width: 0; max-width: 100%; }
 /* a branch with no sessions carries .empty, which the global .empty placeholder
    (dashboard.css: 8px margin, 1px dashed border) also matches; drop both so its
    gaps equal a branch with sessions */
 .rail .rwt.empty { margin: 0; border: 0; }
 .rail .rwt.empty .wthd { opacity: .6; }
-.rail .wthd { display: flex; align-items: center; gap: 6px; padding: 2px 12px 2px 28px; font-size: 12px; font-weight: 800; color: var(--wb-muted-fg); min-width: 0; }
+.rail .wthd { display: flex; align-items: center; gap: 3px; padding: 2px 8px 2px 28px; font-size: 12px; font-weight: 800; color: var(--wb-muted-fg); min-width: 0; max-width: 100%; box-sizing: border-box; outline-offset: -2px; }
 .rail .wthd { cursor: grab; -webkit-user-select: none; user-select: none; }
 .rail .wthd .i { width: 12px; height: 12px; }
 .rail .wthd .wtroot { display: inline-flex; flex: 0 0 auto; }
 .rail .wthd .wtroot .i { width: 10px; height: 10px; }
-.rail .wthd .br { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+/* Bound labels separately so actions never compete with folder text. */
+.rail .wthd .wt-label { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.rail .wthd > .i { flex: none; }
+.rail .wthd .br { flex: 0 0 auto; max-width: 100%; font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .rail .wthd .gs { margin-left: auto; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rail .wthd .rpwt { order: 1; margin-left: auto; }
+.rail .wthd .rficons { margin-left: auto; }
+.rail .wthd .rpwt { opacity: .7; }
 .rail .wsbody > .rsessions { margin-top: 4px; }
 /* the hierarchy reads in three columns: the workspace icon at 12px, the
    branch icon at 28px with the worktree's guide line under it, and the
    harness icon at 49px; a row's grip takes the 14px between the guide line
    and its harness icon */
-.rail .rsessions { margin: 0 8px 0 33px; padding-left: 0; border-left: 2px solid var(--wb-muted); }
-/* the fold row under a group's live rows: two buttons, archived and ended,
-   each opening a popup of its rows (.rfpop, below); the .rended lists beside
-   the row are only the popup's hidden source and never show */
-.rail .rfold { display: flex; align-items: stretch; padding: 4px 8px 2px 14px; font-size: 11.5px; color: var(--wb-muted-fg); }
-.rail .rfh { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
-.rail .rfh + .rfh { padding-left: 10px; border-left: 1px solid var(--wb-muted); }
-.rail .rfh .i { width: 12px; height: 12px; stroke-width: 1.7; }
-.rail .rfh .d-n { font-variant-numeric: tabular-nums; }
-.rail .rfh::after { content: "\25b8"; margin-left: 1px; }
-.rail .rfh[aria-expanded="true"]::after { content: "\25be"; }
-.rail .rfh:hover:not(:disabled) { color: var(--wb-primary); }
-.rail .rfh:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; border-radius: 3px; }
-.rail .rfh[aria-expanded="true"] { color: var(--wb-fg); font-weight: 700; }
-.rail .rfh:disabled { opacity: .5; cursor: default; }
-.rail .rfh:disabled::after { content: none; }
-.rail .rfold[data-empty="1"] { display: none; }
-:root[data-can-control].rdragging-life .rail .rsessions.d-rlife-src > .rfold[data-empty="1"] { display: flex; margin-top: 10px; }
-:root[data-can-control].rdragging-life .rail .rsessions.d-rlife-src > .rfold > .rfh:disabled { opacity: .82; }
+.rail .rsessions { margin: 0 8px 0 33px; padding-left: 0; border-left: 2px solid var(--wb-muted); min-width: 0; max-width: 100%; }
+/* Header lifecycle actions remain available for empty-list drops. */
+.rail .rficons { display: inline-flex; flex: none; gap: 2px; }
+.rail .rfh { width: 22px; height: 22px; flex: none; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.rail .rfh .i { width: 13px; height: 13px; stroke-width: 1.8; }
+.rail .rfh[data-empty="1"] { opacity: .55; }
+.rail .rfh:hover, .rail .rfh[aria-expanded="true"] { opacity: 1; color: var(--wb-fg); background: var(--wb-muted); }
+.rail .rfh:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .rail .rfh.d-rdrop-arch, .rail .rfh.d-rdrop-del { border-radius: 5px; opacity: 1; }
 .rail .rfh.d-rdrop-arch { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
 .rail .rfh.d-rdrop-del { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent); }
 .rail .rended { display: none; }
-.rail .rs { position: relative; display: flex; align-items: flex-start; gap: 0; padding-left: 14px; border-radius: 6px; }
+.rail .rs { position: relative; display: flex; align-items: flex-start; gap: 0; padding-left: 14px; border-radius: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .rail .rs:hover { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
 /* Active session row (decision 1709=a): calm tonal fill with a left primary
    accent bar. Uses ::before (excluding .attn so unread pulse is never
@@ -210,7 +204,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    branch tag names its worktree when that is not its parent's. During a
    drag the valid parent under the pointer's middle is the child zone
    (rdkid): an accent outline and tint and a trailing arrow, no line. */
-.rail .rkids { margin-left: 14px; border-left: 2px solid var(--wb-muted); }
+.rail .rkids { margin-left: 14px; border-left: 2px solid var(--wb-muted); min-width: 0; max-width: 100%; }
 /* the overlay rail's step, after the rule it overrides (the pinned
    column's overlay, with its higher specificity, sits in its own block) */
 @media (max-width: 1599.98px) { .rail .rkids { margin-left: 10px; } }
@@ -232,7 +226,7 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .drmeta > .drmsg .s2 { margin-top: 0; }
 .rail .rbt { display: inline-flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; max-width: 45%; font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); white-space: nowrap; }
 .rail .rbt .i { width: 10px; height: 10px; flex: none; }
-.rail .rbt span { overflow: hidden; text-overflow: ellipsis; }
+.rail .rbt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rail .rs.rdkid { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
 .rail .rs.rdkid::after { content: "\21b3"; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 14px; font-weight: 800; color: var(--wb-primary); pointer-events: none; }
 .rdragging .rail .rs .dracts { display: none; }
@@ -248,13 +242,13 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rrev.busy { opacity: .55; cursor: progress; }
 /* the name (.rl, the one tab stop), first-line tail (.drtail), and message
    (.drmsg) all open the session; a rename input goes before the tail */
-.rail .drbody { flex: 1 1 auto; min-width: 0; }
-.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; padding: 5px 0; color: inherit; text-decoration: none; border-radius: 6px; }
+.rail .drbody { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px; margin-left: -5px; color: inherit; text-decoration: none; border-radius: 6px; }
 .rail .rl:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
-.rail .s1 { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rail .s1 { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .rail .s1 [hidden] { display: none; }
-.rail .drtail { flex: 1 1 0; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px 5px 0; color: inherit; text-decoration: none; }
-.rail .drmsg { display: block; margin-top: -4px; padding: 0 8px 5px 0; color: inherit; text-decoration: none; }
+.rail .drtail { flex: 1 1 0; min-width: 0; overflow: hidden; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px 5px 0; color: inherit; text-decoration: none; }
+.rail .drmsg { display: block; min-width: 0; overflow: hidden; margin-top: -4px; padding: 0 8px 5px 0; color: inherit; text-decoration: none; }
 /* the time slot on the first line's right edge, wide enough for the hover
    pencil and clipboard that take it (the time hides), so neither the name
    nor the badges move */
@@ -373,6 +367,9 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 .rail-empty-guide {
   margin: 24px 14px 16px;
   padding: 18px 14px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border-radius: 10px;
   border: 1px dashed color-mix(in srgb, var(--wb-muted-fg) 42%, transparent);
   background: color-mix(in srgb, var(--wb-muted) 28%, var(--wb-card));
@@ -387,8 +384,8 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
   background: var(--wb-muted); color: var(--wb-muted-fg);
 }
 .rail-empty-icon .i { width: 17px; height: 17px; }
-.rail-empty-title { font-size: 13px; font-weight: 700; color: var(--wb-fg); }
-.rail-empty-sub { font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); margin: 0; }
+.rail-empty-title { font-size: 13px; font-weight: 700; color: var(--wb-fg); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.rail-empty-sub { font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); margin: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .rail-empty-add {
   margin-top: 2px;
   display: inline-flex; align-items: center; gap: 5px;
@@ -477,3 +474,14 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .rail .rforget.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
 }
+
+:root[data-companion-resizing="1"] { cursor: ns-resize; user-select: none; }
+:root[data-companion-resizing="1"] :is(.frames, #rlist, .ws-companion-character) { pointer-events: none; }
+
+/* Remote binding marks survive region swaps through the shell's directory map. */
+.rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #56d364; }
+:root[data-theme="light"] .rail .rs[data-remote-binding="remote_bound"] { --rc-remote-green: #2ea043; }
+.rail .rs[data-remote-binding="remote_bound"] .hosted { --hosted-fill: var(--rc-remote-green); color: var(--rc-remote-green); }
+.rail .rs:not(.hosted-row)[data-remote-binding="remote_bound"] .hiw::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--rc-remote-green); box-shadow: 0 0 0 1.5px var(--rs-ground); }
+.rail .rs:has(.rc-rail-more) .drslot { min-width: 66px; }
+.rail .rs.hosted-row:has(.rc-rail-more) .drslot { min-width: 88px; }

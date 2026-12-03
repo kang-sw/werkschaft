@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -97,9 +98,11 @@ func readGitBadge(root string) GitBadge {
 	return readGitBadgeWith(ctx, &gitBadgeRunner{}, root)
 }
 
-// One porcelain read covers both refs and working-tree state. HEAD/index
-// metadata alone cannot prove freshness: the watcher retains a forced complete
-// safety read for in-place edits/untracked contents and explicit refresh.
+// One porcelain read covers both refs and working-tree state, unmerged
+// entries included. HEAD/index metadata alone cannot prove freshness: the
+// watcher retains a forced complete safety read for in-place edits/untracked
+// contents and explicit refresh. A clean read spawns git twice; a tree with
+// tracked changes adds one numstat for its line counts.
 func readGitBadgeWith(ctx context.Context, run wsgit.Runner, root string) GitBadge {
 	badge := GitBadge{State: gitOK, Root: root}
 	out, err := run.RunGit(ctx, root, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal")
@@ -113,8 +116,11 @@ func readGitBadgeWith(ctx context.Context, run wsgit.Runner, root string) GitBad
 		}
 		return badge
 	}
-	if top, err := run.RunGit(ctx, root, "rev-parse", "--show-toplevel"); err == nil {
-		badge.TopLevel = strings.TrimSuffix(string(top), "\n")
+	// The same spawn names this worktree's own git directory, where an
+	// operation in progress keeps its marker files (gitOpState).
+	gitDir := ""
+	if top, err := run.RunGit(ctx, root, "rev-parse", "--show-toplevel", "--absolute-git-dir"); err == nil {
+		badge.TopLevel, gitDir, _ = strings.Cut(strings.TrimSuffix(string(top), "\n"), "\n")
 	}
 	st := wsgit.ParseStatus(out)
 	if st.Branch.OID == "(initial)" || st.Branch.OID == "" {
@@ -139,7 +145,10 @@ func readGitBadgeWith(ctx context.Context, run wsgit.Runner, root string) GitBad
 			badge.Untracked++
 		case file.Status == "!":
 		case x == "U" || y == "U" || file.Status == "AA" || file.Status == "DD":
+			// Modified keeps counting an unmerged entry, as the Git page's
+			// change count always has; Conflicted names it apart.
 			badge.Modified++
+			badge.Conflicted++
 		default:
 			if x != "." && x != "" {
 				badge.Staged++
@@ -149,7 +158,75 @@ func readGitBadgeWith(ctx context.Context, run wsgit.Runner, root string) GitBad
 			}
 		}
 	}
+	badge.OpState = gitOpState(gitDir)
+	// A clean tree spawns nothing more: only tracked changes have lines.
+	if badge.Modified > 0 || badge.Staged > 0 {
+		if numstat, err := run.RunGit(ctx, root, "--no-optional-locks", "diff", "--numstat", "--no-ext-diff", "--no-textconv", "HEAD", "--"); err == nil {
+			badge.AddedLines, badge.DeletedLines = sumNumstat(numstat)
+		}
+	}
 	return badge
+}
+
+// gitOpStates maps the marker an operation in progress leaves in its
+// worktree's git directory to the state the badge names, in git's own
+// precedence (a rebase stopped on a pick is still rebasing).
+var gitOpStates = [...]struct{ marker, state string }{
+	{"rebase-merge", "rebasing"},
+	{"rebase-apply", "rebasing"},
+	{"MERGE_HEAD", "merging"},
+	{"CHERRY_PICK_HEAD", "cherry-picking"},
+	{"REVERT_HEAD", "reverting"},
+	{"BISECT_LOG", "bisecting"},
+}
+
+// gitOpState names the operation in progress in gitDir (a linked worktree's
+// own directory under the common one, which keeps its markers apart), empty
+// when none or when gitDir is unknown. One listing of the directory's names
+// reads every marker at once, never a file's contents.
+func gitOpState(gitDir string) string {
+	if gitDir == "" {
+		return ""
+	}
+	dir, err := os.Open(gitDir)
+	if err != nil {
+		return ""
+	}
+	names, _ := dir.Readdirnames(-1)
+	dir.Close()
+	present := make(map[string]bool, len(gitOpStates))
+	for _, name := range names {
+		present[name] = true
+	}
+	for _, op := range gitOpStates {
+		if present[op.marker] {
+			return op.state
+		}
+	}
+	return ""
+}
+
+// sumNumstat sums git diff --numstat's added and deleted line counts. A
+// binary file's "-" counts and any malformed line count nothing.
+func sumNumstat(out []byte) (added, deleted int) {
+	for _, line := range strings.Split(string(out), "\n") {
+		a, rest, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		d, _, ok := strings.Cut(rest, "\t")
+		if !ok {
+			continue
+		}
+		na, errA := strconv.Atoi(a)
+		nd, errD := strconv.Atoi(d)
+		if errA != nil || errD != nil || na < 0 || nd < 0 {
+			continue
+		}
+		added += na
+		deleted += nd
+	}
+	return added, deleted
 }
 
 // gitBadgeRunner runs git as wsgit.ExecRunner does, but in the C locale, so
@@ -349,10 +426,12 @@ func (g *gitWatcher) follow(root, replyID string, repo wslive.Repo) {
 }
 
 // followRepo is r in the form follow compares: as a snapshot keeps it, and
-// without the folder, which the badge never reads.
+// without the folder, which the badge never reads, or the figures only the
+// badge reads (conflicts, operation, line counts), which no snapshot brings.
 func followRepo(r wslive.Repo) wslive.Repo {
 	r = wslive.CleanRepo(r)
 	r.Folder = ""
+	r.Conflicted, r.OpState, r.AddedLines, r.DeletedLines = 0, "", 0, 0
 	return r
 }
 

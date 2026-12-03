@@ -268,11 +268,11 @@ func TestNeedsOverride(t *testing.T) {
 		{OpAcquire, ownerA, ownerA, false},
 		{OpClose, ownerA, ownerB, true},
 		{OpClose, ownerA, ownerAT, false},
-		{OpClose, ownerA, ownerA2, false},
-		// A move registers; like close, only a different email needs one.
+		{OpClose, ownerA, ownerA2, true},
+		// A move registers; like close, another email or clone needs one.
 		{OpRegister, ownerA, ownerB, true},
 		{OpRegister, ownerA, ownerAT, false},
-		{OpRegister, ownerA, ownerA2, false},
+		{OpRegister, ownerA, ownerA2, true},
 		{OpRegister, ownerA, ownerA, false},
 	}
 	for _, tc := range cases {
@@ -302,8 +302,7 @@ func TestReplayMoveOverride(t *testing.T) {
 }
 
 // Live close never changes a different person's lease without an override
-// naming that holder: the lease stays, and the outcome warns instead of
-// refusing.
+// naming that holder: the lease stays and the outcome refuses.
 func TestLiveCloseLeavesDifferentEmailLease(t *testing.T) {
 	third := Owner{Email: "z@example.com", CloneID: "cz", Track: "develop"}
 	for name, e := range map[string]PendingEntry{
@@ -312,10 +311,10 @@ func TestLiveCloseLeavesDifferentEmailLease(t *testing.T) {
 	} {
 		idx := leased(ownerB, PhaseActive)
 		out := (&Applier{Now: t0}).Live(idx, e)
-		if out.Refusal != nil || len(out.Audit) != 0 || !strings.Contains(out.Warning, "b@example.com") {
-			t.Fatalf("%s: outcome = %+v, want a warning naming the holder and no audit", name, out)
+		if out.Refusal == nil || len(out.Audit) != 0 || !strings.Contains(out.Refusal.Message, "b@example.com") {
+			t.Fatalf("%s: outcome = %+v, want a refusal naming the holder and no audit", name, out)
 		}
-		if named := strings.Contains(out.Warning, "the override named z@example.com"); named != (e.Override != nil) {
+		if named := strings.Contains(out.Refusal.Message, "the override named z@example.com"); named != (e.Override != nil) {
 			t.Fatalf("%s: warning = %q, want it to name the stale override holder exactly when one was given", name, out.Warning)
 		}
 		if l := idx.Registrations[stemX].Lease; l.Owner() != ownerB || l.Phase != PhaseActive {

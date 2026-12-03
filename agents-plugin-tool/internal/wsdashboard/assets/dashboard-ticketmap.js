@@ -1167,7 +1167,7 @@
       e.stopImmediatePropagation();
       // The search palette's keys (lifecycle's shell hotkeys, qShortcut).
       var k = key.toLowerCase() === "k", space = e.code === "Space" || key === " ";
-      var palette = !e.altKey && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : e.ctrlKey && (k || space));
+      var palette = !e.altKey && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : e.ctrlKey && k);
       if (key === "Escape") { escape(); done = true; }
       else if (palette) {
         if (E.full.hidden) focusSearch();

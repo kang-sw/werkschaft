@@ -108,7 +108,7 @@ flushAnimationFrames();
 var s = sockets[0];
 check("the body is watched for appended popovers and for hidden/open toggles, neither observe() overwriting the other",
   [bodyWatch.some(function (o) { return o.childList && !o.subtree; }), bodyWatch.some(function (o) { return o.subtree && o.attributes && o.attributeFilter.indexOf("hidden") >= 0; })], [true, true]);
-check("a framed session page opts into topic and tree rows without the rail", s.url, "ws://localhost:1234/s/rid1/events?h=&frame=1&topics=1&treerows=1&entryrows=1&panelrows=1&display=1");
+check("a framed session page opts into topic and tree rows without the rail", s.url, "ws://localhost:1234/s/rid1/events?h=&frame=1&topics=1&itemstates=1&treerows=1&entryrows=1&panelrows=1&display=1");
 s.onopen({});
 function fromShell(m, src) { m.wsShell = m.wsShell || "shown"; listeners.message.forEach(function (fn) { fn({ source: src || parentWin, origin: location.origin, data: m }); }); flushAnimationFrames(); }
 fromShell({ wsShell: "settings", layout: "tabs", input: "mod" }, otherWin);
@@ -322,7 +322,7 @@ func TestShellSwitchesFramesThroughItsGlue(t *testing.T) {
 }
 
 // TestShellHotkeyForwarderLeavesSearchKeysToTerminals pins the shell
-// document's keydown forwarder (dashboard.js shShellInit): Ctrl+K, Ctrl+Space
+// document's keydown forwarder (dashboard.js shShellInit): Ctrl+K
 // and Cmd+K open the shown frame's palette except from a terminal target
 // (tracker.js qShortcut's rule), and `/` skips any typing target. Runs under node when
 // it is installed.
@@ -344,11 +344,11 @@ function target(sel) { return { closest: function (s) { return s.split(", ").som
 function fire(e, sel) { searched = 0; e.preventDefault = function () {}; e.target = target(sel); handler(e); return searched; }
 function check(what, got, want) { if (got !== want) bad.push(what + ": got " + got + ", want " + want); }
 check("Ctrl+K on the body opens", fire({ ctrlKey: true, key: "k" }, "body"), 1);
-check("Ctrl+Space on the body opens", fire({ ctrlKey: true, key: " ", code: "Space" }, "body"), 1);
+check("Ctrl+Space does not search", fire({ ctrlKey: true, key: " ", code: "Space" }, "body"), 0);
 check("Cmd+K on the body opens", fire({ metaKey: true, key: "k" }, "body"), 1);
 check("Cmd+Space is left to the system", fire({ metaKey: true, key: " ", code: "Space" }, "body"), 0);
 check("Ctrl+K in a textarea opens", fire({ ctrlKey: true, key: "k" }, "textarea"), 1);
-check("Ctrl+Space in a textarea opens", fire({ ctrlKey: true, key: " ", code: "Space" }, "textarea"), 1);
+check("Ctrl+Space in a textarea does not search", fire({ ctrlKey: true, key: " ", code: "Space" }, "textarea"), 0);
 check("Cmd+K in an input opens", fire({ metaKey: true, key: "k" }, "input"), 1);
 check("Ctrl+K in a contenteditable opens", fire({ ctrlKey: true, key: "k" }, "ce"), 1);
 check("Ctrl+K in the terminal is left to it", fire({ ctrlKey: true, key: "k" }, ".xterm"), 0);

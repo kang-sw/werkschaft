@@ -12,7 +12,7 @@ import (
 )
 
 // persistHolderExit records lead-holder exits without creating or taking over a row.
-func persistHolderExit(dir string) func(wsholder.Descriptor, wsholder.Exit) error {
+func persistHolderExit(dir string, listings ...func() wsholder.Listing) func(wsholder.Descriptor, wsholder.Exit) error {
 	return func(desc wsholder.Descriptor, exit wsholder.Exit) error {
 		var session struct {
 			Kind    string `json:"kind"`
@@ -38,16 +38,27 @@ func persistHolderExit(dir string) func(wsholder.Descriptor, wsholder.Exit) erro
 		}
 		// A restarted lead has a newer holder even before that holder has
 		// exited. Do not attach an old holder's outcome to that process.
-		entries, err := os.ReadDir(filepath.Join(dir, wsholder.DirName))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || entry.Name() == desc.ID || !wsholder.ValidID(entry.Name()) {
-				continue
+		var others []wsholder.Info
+		if len(listings) > 0 {
+			others = listings[0]().Holders
+		} else {
+			entries, err := os.ReadDir(filepath.Join(dir, wsholder.DirName))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
-			other, err := wsholder.ReadDescriptor(filepath.Join(dir, wsholder.DirName, entry.Name()))
-			if err != nil || other.StartedAt <= desc.StartedAt {
+			for _, entry := range entries {
+				if !entry.IsDir() || entry.Name() == desc.ID || !wsholder.ValidID(entry.Name()) {
+					continue
+				}
+				other, err := wsholder.ReadDescriptor(filepath.Join(dir, wsholder.DirName, entry.Name()))
+				if err != nil {
+					continue
+				}
+				others = append(others, wsholder.Info{ID: other.ID, Session: other.Session, StartedAt: int64(other.StartedAt * 1000)})
+			}
+		}
+		for _, other := range others {
+			if other.ID == desc.ID || other.StartedAt <= int64(desc.StartedAt*1000) {
 				continue
 			}
 			var otherSession struct {

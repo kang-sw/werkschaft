@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -88,6 +89,12 @@ func NewLeadMailbox(dir string) *LeadMailbox {
 // Call it before the runner uses m.
 func (m *LeadMailbox) WithLabels(labels MailLabelFunc) *LeadMailbox {
 	m.server.mailLabels = labels
+	return m
+}
+
+// WithRemote installs daemon-owned hooks before the runner uses m.
+func (m *LeadMailbox) WithRemote(peers wsremote.PeerHooks, claims wsremote.ClaimHook) *LeadMailbox {
+	m.server.remotePeers, m.server.remoteClaims = peers, claims
 	return m
 }
 
@@ -205,7 +212,13 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 	relations := make([]string, len(drained))
 	for i, env := range drained {
 		senders[i] = m.server.mailSenderReplyID(env, entry.root)
-		if relation != nil {
+		if addr, err := wsmailbox.ParseAddress(mailboxSender(env)); err == nil && addr.Kind == wsmailbox.RemotePeer {
+			// Remote provenance never inherits project peer-lead authority.
+			relations[i] = "remote"
+			if peer, err := m.server.validateRemotePeer(key, mailboxAddressString(addr)); err == nil {
+				relations[i] = remotePeerRelation(peer)
+			}
+		} else if relation != nil {
 			relations[i] = relation(senders[i])
 		}
 	}
@@ -340,7 +353,7 @@ func parseMailText(text string) wsmailbox.Envelope {
 
 // relationLines are the lines formatMailEnvelope opens a body with, one per
 // relation the daemon's delivery computes.
-var relationLines = []string{"[relation: parent]\n", "[relation: child]\n", "[relation: peer]\n"}
+var relationLines = []string{"[relation: parent]\n", "[relation: child]\n", "[relation: peer]\n", "[relation: remote]\n", "[relation: remote-owner]\n", "[relation: remote-room]\n"}
 
 // trimRelationLine is content without the relation line a delivery opened
 // it with.

@@ -26,12 +26,12 @@ func TestPreloadCommandsFromShippedSkills(t *testing.T) {
 					t.Errorf("%s has no description", cmd.Name)
 				}
 			}
-			for _, want := range []string{"lead-run", "lead-discuss", "lead-ticket", "lead-review", "lead-mockup"} {
+			for _, want := range []string{"lead-run", "lead-ticket", "lead-review", "lead-mockup"} {
 				if !slices.Contains(names, want) {
 					t.Errorf("%s is not a command: %q", want, names)
 				}
 			}
-			for _, absent := range []string{"lead-revive", "lead-proceed"} {
+			for _, absent := range []string{"lead-revive", "lead-proceed", "lead-discuss"} {
 				if slices.Contains(names, absent) {
 					t.Errorf("%s is a command: %q", absent, names)
 				}

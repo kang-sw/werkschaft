@@ -138,7 +138,7 @@ async function mint(next = '/s/livesession') {
       await page.locator('#lg-copy').waitFor();
       assert.equal(await page.getAttribute('html', 'data-theme'), theme);
       await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
-      assert.equal(await page.getAttribute('html', 'data-theme'), theme, 'explicit theme cookie overrides OS');
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme, 'theme cookie ignores OS');
       await idleClipboard(f);
       await capture(page, theme, 'A');
       fs.writeFileSync(cfg.clipboard + '.unavailable', '1');
@@ -360,16 +360,57 @@ async function mint(next = '/s/livesession') {
       await idleClipboard(f, before);
       await capture(page, theme, 'stream-rotated');
       assert.equal(nativeClipboardContents(), nativeBeforeReentry, 'POST and stream recovery never invoke native writer');
+      assert.equal(await page.locator('.desktop-fallback').isVisible(), false);
+      assert.equal(await page.locator('#desktop-caps').isVisible(), false);
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
+        window.titlebarCmds = [];
+        window.__wsDesktopTitlebar = {
+          popup: p => {window.titlebarPopup = p;},
+          minimize: () => {window.titlebarCmds.push('minimize');},
+          toggleMaximize: () => {window.titlebarCmds.push('toggleMaximize');},
+          close: () => {window.titlebarCmds.push('close');},
+        };
+        window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}}));
+      });
+      assert.equal(await page.locator('.desktop-fallback').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps').isVisible(), false);
+      assert.equal(await page.locator('.desktop-fallback').evaluate(el => el.getBoundingClientRect().height), 36);
+      await page.locator('#desktop-menu').click();
+      assert.ok(await page.evaluate(() => window.titlebarPopup.y <= 36));
+      for (const width of [1680, 1280, 960, 800]) {
+        await page.setViewportSize({width, height: 900});
+        await capture(page, theme, 'unified-titlebar-' + width);
+      }
+      await page.setViewportSize({width: 1280, height: 900});
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-desktop-titlebar', 'linux');
+        window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: true}}));
+      });
+      assert.equal(await page.locator('#desktop-caps').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Restore');
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), false);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Maximize');
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), true);
+      assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
+      await page.locator('#desktop-caps .desktop-cap.min').click();
+      await page.locator('#desktop-caps .desktop-cap.max').click();
+      await page.locator('#desktop-caps .desktop-cap.close').click();
+      assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
+      await page.screenshot({ path: path.join(cfg.shots, `${theme}-unified-titlebar-linux-1280.png`) });
       await context.close();
     }
 
-    progress('OS theme fallback: no theme cookie follows dark then light media changes');
-    const automatic = await fixture('dark', true, false);
+    progress('theme default: no theme cookie renders dark whatever the OS prefers');
+    const automatic = await fixture('light', true, false);
     const nativeBeforeAuto = nativeClipboardContents();
     await gate(automatic.page, '/');
     await automatic.page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    await automatic.page.emulateMedia({ colorScheme: 'dark' });
     await automatic.page.emulateMedia({ colorScheme: 'light' });
-    await automatic.page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    assert.equal(await automatic.page.getAttribute('html', 'data-theme'), 'dark', 'OS media never selects the theme');
     await idleClipboard(automatic);
     assert.equal(nativeClipboardContents(), nativeBeforeAuto, 'OS theme gate load never writes native clipboard');
     await automatic.context.close();

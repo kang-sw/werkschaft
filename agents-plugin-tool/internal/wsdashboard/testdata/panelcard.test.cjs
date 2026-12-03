@@ -354,7 +354,7 @@ function boot({ initialHTML = [], stored = null, historyFetch = null } = {}) {
   ctx.WsPanelCard.setup({
     mountFrames: el => {
       mountCalls.push(el);
-      // Simulate dashboard-frames.js mountFrame turning div.doc-frame into iframe.doc-frame
+      // Simulate mountFrame turning div.doc-frame into iframe.doc-frame
       for (const p of el.querySelectorAll('div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]')) {
         const f = document.createElement('iframe');
         for (const a of p.attributes) if (a.name !== 'data-sandbox') f.setAttribute(a.name, a.value);
@@ -405,7 +405,7 @@ test('.ppin injects only on current HasBody panels and toggles pin without toggl
   assert.equal(histArt.querySelector('.ppin'), null, 'historical panel does NOT get .ppin');
   assert.equal(msgArt.querySelector('.ppin'), null, 'recap-only (.msg) panel does NOT get .ppin');
 
-  // Click .ppin -> prevents default & stops propagation, pins card in gallery, no duplicates
+  // Click .ppin -> default prevented, propagation stopped, card pinned once
   const ev = { type: 'click', target: ppin };
   ppin.dispatchEvent(ev);
   assert.equal(ev.defaultPrevented, true, 'clicking .ppin prevents details toggle');
@@ -440,7 +440,7 @@ test('unpinning via .bc-pin or undock closes panel card instead of moving to #bc
   assert.equal(board.querySelector('.bcard[data-kind="panel"]'), null);
   assert.equal(ppin.getAttribute('aria-pressed'), 'false');
 
-  // Pin again, then call card.pin(false) directly (same path as undock) -> closes cleanly
+  // Pin again, then card.pin(false) (same path as undock) -> closes cleanly
   ppin.dispatchEvent({ type: 'click', target: ppin });
   assert.equal(ctx.WsCards.list('panel').length, 1);
   ctx.WsCards.list('panel')[0].pin(false);
@@ -901,7 +901,7 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
     mountFrames: () => {},
     fmtTimes: () => {},
     sweepOutImgs: () => {},
-    mermaid: () => {},
+    mermaid: () => {}, math: () => {},
     window: {
       WsCards: {
         decorate: el => { callOrder.push('decorate'); return origDecorate(el); },
@@ -940,7 +940,7 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
     bandBoard: () => {},
     restoreOpen: () => {},
     mountFrames: () => {},
-    mermaid: () => {},
+    mermaid: () => {}, math: () => {},
     window: {
       wbHistory: { init: () => {} },
       WsCards: {

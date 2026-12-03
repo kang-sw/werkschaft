@@ -7,6 +7,8 @@
   // at the avatar level.
   var BODY_KEYS = [
     "dashboard.companion_stage_scene",
+    "dashboard.companion_window_mode",
+    "dashboard.companion_stage_scene_view",
     "dashboard.companion_stage_scene_tod",
     "dashboard.companion_stage_scene_quality",
     "dashboard.companion_director",
@@ -396,6 +398,15 @@
       var spec = ctx.specFor(key);
       if (!entry || !spec || !ctx.matches(entry, spec)) continue;
       var row = ctx.renderRow(entry, spec);
+      if (key === "dashboard.companion_stage_scene_view") {
+        var views = window.WsCompanionScenes?.viewsFor(effectiveValue(ctx, "dashboard.companion_stage_scene")) || [];
+        row.classList.add("cs-coupled");
+        dim(row, views.length <= 1);
+      }
+      if (key === "dashboard.companion_window_mode") {
+        row.classList.add("cs-coupled");
+        dim(row, effectiveValue(ctx, "dashboard.companion_stage_scene") === "off");
+      }
       if (COUPLED_KEYS.has(key)) row.classList.add("cs-coupled");
       if (key === "dashboard.companion_stage_scene_tod" || key === "dashboard.companion_stage_scene_quality") {
         row.classList.add("cs-coupled");
@@ -527,7 +538,7 @@
   }
 
   window.WsSettingsCompanion = {
-    stageSceneLabels: {
+    stageSceneLabels: window.WsCompanionScenes?.SCENE_LABELS || {
       off: "js.settings.key.dashboard.companion_stage_scene.off",
       ocean: "js.settings.key.dashboard.companion_stage_scene.ocean",
       midwater: "js.settings.key.dashboard.companion_stage_scene.midwater",
@@ -538,6 +549,12 @@
       earth: "js.settings.key.dashboard.companion_stage_scene.earth",
       colosseum: "js.settings.key.dashboard.companion_stage_scene.colosseum",
       moraine: "js.settings.key.dashboard.companion_stage_scene.moraine"
+    },
+    windowModeLabels: {
+      bottom: "js.settings.key.dashboard.companion_window_mode.bottom",
+      "scene-front": "js.settings.key.dashboard.companion_window_mode.scene-front",
+      "menu-slot": "js.settings.key.dashboard.companion_window_mode.menu-slot",
+      "menu-full": "js.settings.key.dashboard.companion_window_mode.menu-full"
     },
     stageSceneTodLabels: {
       auto: "js.settings.key.dashboard.companion_stage_scene_tod.auto",

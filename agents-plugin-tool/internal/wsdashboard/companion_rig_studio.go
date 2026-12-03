@@ -24,15 +24,20 @@ const companionRigStudioRoute = "/companion/studio"
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
 	"hold-confirm.js",
+	// The built-in scenario table: the Event Simulator's built-in engine and
+	// the catalog the state-machine sandbox validates intents against.
+	"dashboard-companion-builtins.js",
 	"dashboard-companion-packs.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
 	"dashboard-companion-vrm-props-paint.js",
 	"dashboard-companion-vrm-props-stickers.js",
 	"dashboard-companion-vrm-props-models.js",
+	"dashboard-companion-vrm-props-math.js",
 	"dashboard-companion-vrm-props.js",
 	"dashboard-companion-vrm-badge.js",
 	"dashboard-companion-vrm-variants.js",
+	"dashboard-companion-vrm-pose-beats.js",
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
@@ -42,10 +47,12 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-rig-studio-pip.js",
 	"dashboard-companion-rig-studio-preview.js",
+	"dashboard-companion-rig-studio-stage-gizmos.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
 	"dashboard-companion-rig-studio-history.js",
 	"dashboard-companion-rig-studio-timeline.js",
+	"dashboard-companion-rig-studio-sentinel.js",
 	"dashboard-companion-rig-studio-inspector.js",
 	"dashboard-companion-rig-studio.js",
 }
@@ -61,14 +68,15 @@ type companionRigStudioBoot struct {
 }
 
 type companionRigStudioPageData struct {
-	Lang     string
-	Theme    string
-	Nonce    string
-	Title    string
-	CSS      template.CSS
-	BootJSON template.JS
-	I18nJS   template.JS
-	StudioJS template.JS
+	Lang         string
+	Theme        string
+	Nonce        string
+	Title        string
+	TitlebarLogo template.HTML
+	CSS          template.CSS
+	BootJSON     template.JS
+	I18nJS       template.JS
+	StudioJS     template.JS
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {
@@ -159,15 +167,17 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 		return "", "", fmt.Errorf("parse studio template: %w", err)
 	}
 
+	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
 	data := companionRigStudioPageData{
-		Lang:     lang,
-		Theme:    theme,
-		Nonce:    nonce,
-		Title:    wsi18n.T(lang, "js.companion.rig_studio.page_title"),
-		CSS:      template.CSS(cssBytes),
-		BootJSON: template.JS(bootBytes),
-		I18nJS:   wsi18n.SubsetScript(lang, "js.companion.rig_studio."),
-		StudioJS: template.JS(jsBuf.String()),
+		TitlebarLogo: desktopTitlebarLogo(string(logo)),
+		Lang:         lang,
+		Theme:        theme,
+		Nonce:        nonce,
+		Title:        wsi18n.T(lang, "js.companion.rig_studio.page_title"),
+		CSS:          template.CSS(cssBytes),
+		BootJSON:     template.JS(bootBytes),
+		I18nJS:       wsi18n.SubsetScript(lang, "js.companion.rig_studio."),
+		StudioJS:     template.JS(jsBuf.String()),
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {

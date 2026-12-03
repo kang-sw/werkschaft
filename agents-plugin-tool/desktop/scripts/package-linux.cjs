@@ -18,11 +18,12 @@ const EXE = 'werkschaft-desktop';
 // - If chrome-sandbox is root-owned SUID (e.g. an extracted tree configured by
 //   an administrator), let Chromium use the SUID sandbox directly.
 // - Otherwise (standard AppImage squashfs/FUSE mount or unprivileged extract),
-//   probe whether unprivileged user namespaces are permitted for this process
-//   via `unshare -Ur true` (covering Ubuntu 23.10+/24.04 AppArmor userns
-//   restriction, kernel.unprivileged_userns_clone=0, and container/seccomp
-//   filters), falling back to /proc/sys/kernel/{unprivileged_userns_clone,
-//   apparmor_restrict_unprivileged_userns} if `unshare` is unavailable.
+//   first check /proc/sys/kernel/{unprivileged_userns_clone,
+//   apparmor_restrict_unprivileged_userns} (overridable via WS_APPRUN_PROC_SYS
+//   in tests) so Ubuntu 23.10+/24.04 AppArmor restrictions on arbitrary
+//   AppImage Electron binaries are never bypassed by an unconfined
+//   /usr/bin/unshare profile, then probe `unshare -Ur true` when available
+//   (covering container/seccomp filters and other runtime restrictions).
 //   Pass --disable-setuid-sandbox when userns is permitted, or fall back to
 //   --no-sandbox when userns is unavailable so Chromium does not abort.
 const APP_RUN = [
@@ -32,7 +33,7 @@ const APP_RUN = [
   '# - ELECTRON_RUN_AS_NODE set: run as Node.js without Chromium sandbox flags.',
   '# - Caller passed --no-sandbox: forward "$@" unchanged.',
   '# - Root-owned SUID chrome-sandbox present: let Chromium use the SUID sandbox.',
-  '# - Unprivileged userns allowed (unshare -Ur true or sysctl fallback):',
+  '# - Unprivileged userns allowed (sysctl restriction checks + unshare -Ur true):',
   '#   pass --disable-setuid-sandbox so Chromium uses the userns sandbox.',
   '# - Userns restricted (e.g. Ubuntu 24.04 AppArmor userns, unprivileged_userns_clone=0,',
   '#   or container/seccomp): fall back to --no-sandbox instead of aborting.',
@@ -66,19 +67,20 @@ const APP_RUN = [
   '}',
   '',
   'userns_available() {',
+  '  _ws_proc_sys=${WS_APPRUN_PROC_SYS:-/proc/sys/kernel}',
+  '  if [ -r "$_ws_proc_sys/unprivileged_userns_clone" ]; then',
+  '    _ws_val=',
+  '    read -r _ws_val < "$_ws_proc_sys/unprivileged_userns_clone" 2>/dev/null || true',
+  '    [ "$_ws_val" = "0" ] && return 1',
+  '  fi',
+  '  if [ -r "$_ws_proc_sys/apparmor_restrict_unprivileged_userns" ]; then',
+  '    _ws_val=',
+  '    read -r _ws_val < "$_ws_proc_sys/apparmor_restrict_unprivileged_userns" 2>/dev/null || true',
+  '    [ "$_ws_val" = "1" ] && return 1',
+  '  fi',
   '  if command -v unshare >/dev/null 2>&1; then',
   '    unshare -Ur true >/dev/null 2>&1',
   '    return $?',
-  '  fi',
-  '  if [ -r /proc/sys/kernel/unprivileged_userns_clone ]; then',
-  '    _ws_val=',
-  '    read -r _ws_val < /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || true',
-  '    [ "$_ws_val" = "0" ] && return 1',
-  '  fi',
-  '  if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then',
-  '    _ws_val=',
-  '    read -r _ws_val < /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true',
-  '    [ "$_ws_val" = "1" ] && return 1',
   '  fi',
   '  return 0',
   '}',

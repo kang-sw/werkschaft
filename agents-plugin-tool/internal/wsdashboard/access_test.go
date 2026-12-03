@@ -245,6 +245,33 @@ func TestLANModeServesTheMermaidScriptToAll(t *testing.T) {
 	}
 }
 
+func TestLANModeServesTheKaTeXScriptToAll(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	katex, data := wswhiteboard.KaTeXAsset()
+	stranger := viewer{name: "foreign peer, no token", peer: "192.168.7.30:50000", host: "192.168.7.20:" + strconv.Itoa(f.d.Endpoint().Port)}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := serve(f.d, stranger, method, "/s/"+katex, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s katex script without the token = %d, want 200", method, rec.Code)
+		}
+		if method == http.MethodGet && rec.Body.Len() != len(data) {
+			t.Errorf("katex script body = %d bytes, want %d", rec.Body.Len(), len(data))
+		}
+		if len(rec.Result().Cookies()) != 0 {
+			t.Errorf("the katex script set a cookie")
+		}
+	}
+	for _, target := range []struct{ method, path string }{
+		{http.MethodPost, "/s/" + katex},
+		{http.MethodGet, "/s/" + katex + "x"},
+		{http.MethodGet, "/s/livesession/" + katex},
+	} {
+		if rec := serve(f.d, stranger, target.method, target.path, ""); !refusedByGuard(rec) {
+			t.Errorf("%s %s without the token = %d, want the guard's 401", target.method, target.path, rec.Code)
+		}
+	}
+}
+
 // TestLANModeGuardsEveryRoute pins the LAN access rule on every route: a
 // loopback peer that addressed a loopback Host passes with its localhost cookie; a
 // loopback peer with a foreign Host, and a foreign peer with a loopback
@@ -255,7 +282,7 @@ func TestLANModeGuardsEveryRoute(t *testing.T) {
 		o.Worktrees = &fakeWorktrees{}
 		// A real manager over an empty directory: it starts no holder, and
 		// with it the daemon serves the terminal routes.
-		o.Holders = wsholder.New(wsholder.Options{Dir: filepath.Join(t.TempDir(), wsholder.DirName)})
+		o.Holders = newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 		o.Agents = &startOrderAgents{}
 	})
 	if err := os.WriteFile(filepath.Join(f.project, "shot.png"), []byte("png"), 0o644); err != nil {

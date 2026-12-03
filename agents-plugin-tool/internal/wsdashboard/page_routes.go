@@ -59,6 +59,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "board/audit" {
+		d.handleBoardAudit(w, r, replyID)
+		return
 	} else if sub == "board/mermaid-error" {
 		d.handleMermaidError(w, r, replyID)
 		return
@@ -162,6 +165,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveMermaid(w)
 		return
 	}
+	if name, _ := wswhiteboard.KaTeXAsset(); rest == name {
+		serveKaTeX(w)
+		return
+	}
 	if data, ctype, ok := wswhiteboard.FrameAsset(rest); ok {
 		serveFrameAsset(w, data, ctype)
 		return
@@ -178,16 +185,16 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveHarnessFont(w)
 		return
 	}
-	if data, ok := GuideAsset(rest); ok {
-		serveGuideAsset(w, data)
-		return
-	}
 	if rest == companionRigStudioAuthorModule || strings.HasPrefix(rest, "companion-rig-studio-author-") {
 		serveCompanionRigStudioAuthorModule(w, r, rest)
 		return
 	}
 	if rest == companionClipV2Module || strings.HasPrefix(rest, "companion-clip-v2-") {
 		serveCompanionClipV2Module(w, r, rest)
+		return
+	}
+	if rest == companionStateMachineModule || strings.HasPrefix(rest, "companion-state-machine-") {
+		serveCompanionStateMachineModule(w, r, rest)
 		return
 	}
 	if strings.HasPrefix(rest, "companion-scene-") {
@@ -214,6 +221,24 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "topbar-git-diff-") {
+		if name, data := topbarGitDiffAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "board-audit-") {
+		if name, data := boardAuditAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "remote-chat-") {
+		if name, data := remoteChatAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}
@@ -379,6 +404,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
 		EphemeralCalls: d.ephemeralCallsOffered() && localViewer(r),
+		RemoteBridge:   d.remoteBridge.Load() != nil,
 		MemoCount:      d.GlobalMemoCount(),
 	}
 	if view != nil {

@@ -26,7 +26,7 @@ function harness() {
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
   const ctx=vm.createContext(context);
-  const source=viewSource.replace('  global.WsView = {', '  global.helpers={parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid};\n  global.WsView = {');
+  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS};\n  global.WsView = {');
   return {ctx,view:()=>vm.runInContext(source,ctx),static:()=>vm.runInContext(staticSource,ctx)};
 }
 
@@ -106,7 +106,17 @@ test('both script orders share one evaluation-time lock; re-evaluation retains p
 });
 
 test('runtime keeps wheel propagation and calm focus styling',()=>{
-  assert.doesNotMatch(viewSource,/addEventListener\(\s*["']wheel["']/);
+  const wheel = viewSource.match(/viewport\.addEventListener\("wheel", function \(ev\) \{([\s\S]*?)\n      \}, \{ passive: false \}\);/);
+  assert(wheel, 'focused diagram wheel handler');
+  for (const focusedMode of [false, true]) {
+    const calls = [];
+    const context = { focusedMode, Math,
+      viewport: { clientHeight: 800, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      zoomCamera: () => calls.push('zoom'),
+      ev: { deltaY: -100, deltaMode: 0, clientX: 400, clientY: 200, preventDefault: () => calls.push('prevent') } };
+    vm.runInNewContext('(function(ev){' + wheel[1] + '})(ev)', context);
+    assert.deepEqual(calls, focusedMode ? ['prevent', 'zoom'] : [], 'inline wheel stays native; fullscreen zooms');
+  }
   const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
   assert.doesNotMatch(css,/filter:\s*drop-shadow|text-shadow:\s*0 0/i);
   assert.match(css,/opacity:\s*0\.60/);
@@ -121,4 +131,275 @@ test('raw DSL attributes decode entities once and preserve inert literal markup'
   assert.equal(attrs.title, '<ws:view> & "x" \'y\' < >');
   assert.equal(attrs.summary, '&lt;script&gt;');
   assert.equal(attrs.subtitle, '<b>literal</b>');
+});
+
+
+test('article tone aliases normalize and translated chrome has an English fallback', () => {
+  const h=harness();h.view();const f=h.ctx.helpers;
+  for(const [alias,tone] of Object.entries({danger:'red',accent:'blue',ok:'green',warn:'amber'})) {
+    assert.equal(f.normalizeTone(alias),tone);
+    assert.equal(f.normalizeTone('  '+alias.toUpperCase()+'  '),tone);
+  }
+  for(const tone of ['blue','amber','green','purple','red','muted','default']) assert.equal(f.normalizeTone(tone),tone);
+  assert.equal(f.normalizeTone('injected class'),'default');
+  assert.equal(f.normalizeTone(null,'blue'),'blue');
+  for(const [key,value] of Object.entries(f.VIEW_I18N)) assert.equal(f.viewT(key),value);
+  assert.equal(f.viewT('js.wb.view.depth.count',2,4),'2/4 open');
+  assert.equal(f.viewT('js.wb.view.depth.count',0),'0/{1} open');
+  assert.equal(f.viewT('unknown {0}/{1}',3,7),'unknown 3/7');
+  h.ctx.wsT=key=>key;
+  assert.equal(f.viewT('js.wb.view.term.close'),'Close','missing locale key falls back');
+  h.ctx.wsT=()=>'';
+  assert.equal(f.viewT('js.wb.view.depth.count',1,4),'1/4 open','empty locale falls back');
+  h.ctx.wsT=(key,a,b)=>key==='js.wb.view.depth.count'?a+'/'+b+' 열림':key;
+  assert.equal(f.viewT('js.wb.view.depth.count',3,4),'3/4 열림');
+});
+
+function cssRules(source) {
+  return [...source.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([,selector,body])=>({selector:selector.trim(),body}));
+}
+
+test('prose fills CJK measure and sticky article ancestors stay scroll-transparent', () => {
+  const files=['../assets/ws-view.css','../assets/page-items.css','../../wsdashboard/assets/dashboard-conversation.css'];
+  const rules=files.flatMap(file=>cssRules(fs.readFileSync(path.join(__dirname,file),'utf8')));
+  for(const {selector,body} of rules) {
+    // Tables have their own bounded layout; prose may not use a Latin measure.
+    if(/\.md(?![\w-])|\.wsv-(?:art-root|beat-prose-box|deep-rail|callout)(?![\w-])/.test(selector) &&
+       !/\b(?:td|th)\b/.test(selector)) assert.doesNotMatch(body,/max-width\s*:[^;{}]*[\d.]ch\b/i,selector);
+    if(/^(?:\.wsv-view|\.wsv-art-root|\.wsv-beats-stack)\s*$/.test(selector)) {
+      if(/overflow\s*:\s*hidden\s*;/.test(body)) assert.match(body,/overflow\s*:\s*clip\s*;/,selector);
+    }
+  }
+  assert(rules.some(r=>r.selector==='.msg .bub.md'&&/word-break:\s*keep-all/.test(r.body)));
+  assert(rules.some(r=>r.selector==='.wsv-depth-sticky'&&/position:\s*sticky/.test(r.body)&&/top:\s*0/.test(r.body)));
+});
+
+test('inline SVG uses a narrow shape and attribute allowlist', () => {
+  const h=harness();h.view();const f=h.ctx.helpers;
+  for(const tag of ['svg','g','path','circle','ellipse','rect','line','polyline','polygon','text','tspan']) assert(f.SVG_SAFE_TAGS.has(tag),tag);
+  for(const tag of ['foreignobject','script','image','use','a','animate','set']) assert(!f.SVG_SAFE_TAGS.has(tag),tag);
+  assert(f.DANGEROUS_TAGS.has('foreignobject'),'discard foreignObject subtree');
+  for(const attr of ['viewbox','d','cx','fill','stroke-width','stroke-dasharray','font-size','text-anchor','transform']) assert(f.SVG_SAFE_ATTRS.test(attr),attr);
+  for(const attr of ['href','xlink:href','style','onclick','onload','onerror','srcdoc']) assert(!f.SVG_SAFE_ATTRS.test(attr),attr);
+  assert.match(viewSource,/if \(DANGEROUS_TAGS\.has\(tag\)\) return null/);
+  assert.match(viewSource,/if \(svgTag\) return;/,'SVG URL attributes are never copied');
+});
+
+
+test('term block bodies stay outside the HTML parser until compiled as definitions', () => {
+  const h=harness();h.view();
+  const body='<p>definition</p><svg viewBox="0 0 10 10"><circle r="2"/></svg>';
+  const p=h.ctx.helpers.preprocessDsl('<p>before <v:term label="term">'+body+'</v:term> after</p><v:mermaid>flowchart LR; A-->B<v:node for="A"><v:term label="nested">detail</v:term></v:node></v:mermaid>');
+  assert.deepEqual(Array.from(p.termBodies),[body]);
+  assert.match(p.html,/<p>before <v:term label="term" data-wsv-term-idx="0"><\/v:term> after<\/p>/);
+  assert.doesNotMatch(p.html,/<svg|definition/);
+  assert.match(p.mmdBlocks[0].nodes[0].detailHtml,/<v:term label="nested">detail<\/v:term>/);
+
+  // Self-closing terms and quoted '>' attributes must not swallow following terms or text.
+  const sc=h.ctx.helpers.preprocessDsl('<p>Self <v:term label="a" title="x > 0" formula="x^2" data-wsv-term-idx="0"/> text <v:term label="b" title="p > q"><p>def</p></v:term> end</p>');
+  assert.deepEqual(Array.from(sc.termBodies),['<p>def</p>']);
+  assert.equal(sc.html,'<p>Self <v:term label="a" title="x > 0" formula="x^2"></v:term> text <v:term label="b" title="p > q" data-wsv-term-idx="0"></v:term> end</p>');
+});
+
+test('dark view emphasis follows semantic tokens without neon overrides', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
+  for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
+    assert.ok(css.includes(theme + ' :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover) {\n  transform: none;'));
+    assert.ok(css.includes(theme + ' .wsv-em-red {\n  background: color-mix(in srgb, var(--wsv-red) 11%, transparent);'));
+  }
+});
+
+test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
+  const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
+  const rules=cssRules(css);
+  // Top-level custom bullets must only target direct children so 2nd/3rd-level <ul> and nested <ol> keep native markers alone.
+  assert.equal(rules.some(r=>/\.wsv-scannable-list\s+li\b/.test(r.selector)),false,'no descendant .wsv-scannable-list li rules');
+  assert.equal(rules.some(r=>/\.wsv-scannable-list\s*>\s*li::before\b/.test(r.selector)),true,'direct-child .wsv-scannable-list > li::before');
+  const scannableNested=rules.find(r=>r.selector.includes('.wsv-scannable-list ul')&&r.selector.includes('.wsv-scannable-list ol'));
+  assert.ok(scannableNested,'nested ul/ol spacing rule inside .wsv-scannable-list');
+  assert.doesNotMatch(scannableNested.body,/list-style\s*:\s*none/i);
+  assert.match(scannableNested.body,/padding-left\s*:/);
+
+  assert.equal(rules.some(r=>/\.wsv-card-body\s+ul\s+li\b/.test(r.selector)),false,'no descendant .wsv-card-body ul li rules');
+  assert.equal(rules.some(r=>/\.wsv-card-body\s*>\s*ul\s*>\s*li::before\b/.test(r.selector)),true,'direct-child .wsv-card-body > ul > li::before');
+  const cardNested=rules.find(r=>r.selector.includes('.wsv-card-body :is(ul, ol) :is(ul, ol)'));
+  assert.ok(cardNested,'nested ul/ol spacing rule inside .wsv-card-body');
+  assert.equal(cardNested.body !== undefined, true);
+  assert.doesNotMatch(cardNested.body,/list-style\s*:\s*none/i);
+  assert.match(cardNested.body,/padding-left\s*:/);
+});
+
+test('camera and fullscreen VIEW_I18N keys resolve and focusDiagram handles rejection cleanly', async () => {
+  const h = harness();
+  h.view();
+  const f = h.ctx.helpers;
+  for (const key of [
+    'js.wb.view.cam.reset',
+    'js.wb.view.cam.reset_title',
+    'js.wb.view.cam.zoomout',
+    'js.wb.view.cam.fit',
+    'js.wb.view.cam.fit_title',
+    'js.wb.view.cam.zoomin',
+    'js.wb.view.cam.expand',
+    'js.wb.view.cam.fullscreen',
+    'js.wb.view.cam.exit_fullscreen',
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(f.VIEW_I18N, key), key);
+    assert.equal(f.viewT(key), f.VIEW_I18N[key], key);
+  }
+
+  // Exercise focusDiagram rejection handling and doc-frame diagram-init catch path.
+  const rootClasses = new Set();
+  const makeClassList = (set) => ({
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    contains: (c) => set.has(c),
+  });
+  const docEl = {
+    getAttribute: () => 'dark',
+    classList: makeClassList(rootClasses),
+  };
+  const makeNode = (tag) => {
+    const classes = new Set();
+    const children = [];
+    const detach = (c) => {
+      if (c.parentNode && c.parentNode.children) {
+        const idx = c.parentNode.children.indexOf(c);
+        if (idx !== -1) c.parentNode.children.splice(idx, 1);
+      }
+    };
+    return {
+      tagName: tag,
+      style: {},
+      classList: makeClassList(classes),
+      children,
+      parentNode: null,
+      get nextSibling() {
+        if (!this.parentNode || !this.parentNode.children) return null;
+        const i = this.parentNode.children.indexOf(this);
+        return i >= 0 && i + 1 < this.parentNode.children.length ? this.parentNode.children[i + 1] : null;
+      },
+      setAttribute() {},
+      getAttribute() { return ''; },
+      hasAttribute() { return false; },
+      appendChild(c) { detach(c); c.parentNode = this; children.push(c); return c; },
+      insertBefore(c, ref) {
+        detach(c);
+        c.parentNode = this;
+        if (!ref) {
+          children.push(c);
+          return c;
+        }
+        const idx = children.indexOf(ref);
+        if (idx === -1) throw new Error('NotFoundError');
+        children.splice(idx, 0, c);
+        return c;
+      },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  };
+  const beforeShell = makeNode('p');
+  const shellEl = makeNode('div');
+  const afterShell = makeNode('p');
+  const viewEl = makeNode('div');
+  const beforeView = makeNode('p');
+  const afterView = makeNode('p');
+  const mountParent = makeNode('div');
+  mountParent.appendChild(beforeView);
+  mountParent.appendChild(viewEl);
+  mountParent.appendChild(afterView);
+  viewEl.appendChild(beforeShell);
+  viewEl.appendChild(shellEl);
+  viewEl.appendChild(afterShell);
+  const bodyEl = makeNode('body');
+  const ctx2 = vm.createContext({
+    document: {
+      documentElement: docEl,
+      body: bodyEl,
+      querySelectorAll: (sel) => sel === '.wsv-canvas-shell' ? [shellEl] : [],
+      createElement: (tag) => makeNode(tag),
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    console,
+    Promise,
+    Set,
+    setTimeout,
+    mermaid: { startOnLoad: false },
+    MutationObserver: class { observe() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'system-ui' }),
+  });
+  ctx2.window = ctx2;
+  const instrumented = viewSource.replace(
+    '  global.WsView = {',
+    '  global.__testActiveViews = activeViews;\n  global.WsView = {'
+  );
+  vm.runInContext(instrumented, ctx2);
+  ctx2.__testActiveViews.push({
+    el: viewEl,
+    state: {},
+    diagrams: [{ el: shellEl, focus: () => Promise.reject(new Error('focus boom')) }],
+    ready: Promise.resolve(),
+    sync() {},
+  });
+  const ok = await ctx2.WsView.focusDiagram({ diagramIndex: 0 });
+  assert.equal(ok, false);
+  assert.equal(rootClasses.has('wsv-focused'), false);
+  assert.equal(viewEl.classList.contains('wsv-focus-root'), false);
+  assert.equal(shellEl.classList.contains('wsv-focused-diagram'), false);
+  assert.deepEqual(viewEl.children, [beforeShell, shellEl, afterShell], 'shell restored to exact original sibling order');
+  assert.deepEqual(mountParent.children, [beforeView, viewEl, afterView], 'viewEl restored to exact original sibling order');
+  assert.equal(bodyEl.children.length, 0, 'viewEl removed from document.body');
+  assert.equal(shellEl.parentNode, viewEl);
+  assert.equal(viewEl.parentNode, mountParent);
+
+  const docFrameSource = fs.readFileSync(path.join(__dirname, '../assets/doc-frame.js'), 'utf8');
+  const posted = [];
+  const winListeners = {};
+  const parentWin = { postMessage: (msg) => posted.push(msg) };
+  const dfCtx = vm.createContext({
+    window: null,
+    parent: parentWin,
+    document: {
+      documentElement: { getAttribute: () => 'dark', setAttribute() {}, hasAttribute: () => false, toggleAttribute() {} },
+      querySelector: (sel) => sel === '.doc-body' ? { getBoundingClientRect: () => ({ height: 100 }) } : sel === 'meta[name="wb-doc-key"]' ? { getAttribute: () => 'k1' } : null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    CustomEvent: class {},
+    navigator: { userAgent: '' },
+    Promise,
+    Set,
+    setTimeout,
+    clearTimeout,
+    wbWatchChanges() {},
+  });
+  dfCtx.window = dfCtx;
+  dfCtx.window.parent = parentWin;
+  dfCtx.window.addEventListener = (k, fn) => { (winListeners[k] = winListeners[k] || []).push(fn); };
+  dfCtx.window.WsView = { focusDiagram: () => Promise.reject(new Error('init boom')) };
+  vm.runInContext(docFrameSource, dfCtx);
+  for (const [label, fn] of [
+    ['rejected focusDiagram', () => Promise.reject(new Error('init boom'))],
+    ['synchronous throw in focusDiagram', () => { throw new Error('sync boom'); }],
+    ['false result from focusDiagram', () => Promise.resolve(false)],
+  ]) {
+    posted.length = 0;
+    dfCtx.window.WsView = { focusDiagram: fn };
+    winListeners.message.forEach(h => h({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-close', docKey: 'k1' }], label);
+  }
+  posted.length = 0;
+  dfCtx.window.WsView = { focusDiagram: () => Promise.resolve(true) };
+  winListeners.message.forEach(h => h({ source: parentWin, data: { docKey: 'k1', wbDoc: 'diagram-init', theme: 'dark', snapshot: { diagramIndex: 0 } } }));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ wbDoc: 'diagram-focused', docKey: 'k1' }]);
 });

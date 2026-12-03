@@ -10,13 +10,11 @@
   --d-tm-scrim: rgb(0 0 0 / .45);
   --d-tm-insp: 340px;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --d-tm-sim: #a68cff; --d-tm-idea: #c9a55a;
-    --d-tm-cl-s: 62%; --d-tm-cl-l: 66%;
-    --d-tm-canvas: #111215; --d-tm-cl-a: .085; --d-tm-sk-l: 80%;
-    --d-tm-on-hc: #0c1424;
-  }
+:root:not([data-theme="light"]) {
+  --d-tm-sim: #a68cff; --d-tm-idea: #c9a55a;
+  --d-tm-cl-s: 62%; --d-tm-cl-l: 66%;
+  --d-tm-canvas: #111215; --d-tm-cl-a: .085; --d-tm-sk-l: 80%;
+  --d-tm-on-hc: #0c1424;
 }
 :root[data-theme="dark"] {
   --d-tm-sim: #a68cff; --d-tm-idea: #c9a55a;

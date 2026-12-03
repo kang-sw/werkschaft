@@ -275,6 +275,7 @@ func (c *conv) settleTurn(status, errText string, mark uint64) error {
 		} else {
 			c.hold(&res)
 		}
+		c.endRemoteTurn()
 		res.collectionMember.terminalTurn()
 		c.reply = ""
 		c.refreshShellHold()
@@ -288,6 +289,7 @@ func (c *conv) settleTurn(status, errText string, mark uint64) error {
 	if err := c.publish(res, false); err != nil {
 		return err
 	}
+	c.endRemoteTurn()
 	c.reply = ""
 	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionTurnEnd != nil {
 		c.r.opts.OnCompanionTurnEnd(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, status, errText)

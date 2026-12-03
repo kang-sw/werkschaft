@@ -41,11 +41,62 @@
     var legacy = bselections.filter(function (s) { return !usedSelections[s.key]; }).map(sendSel);
     return { text: selectionPrefix(legacy) + text.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), notes: notes, mentions: said.concat(bmentions), picks: picks.concat(wpicks), consoles: consoles.concat(wconsoles) };
   }
+  // Flush intent lives only until this session's sends are acknowledged.
+  var composerFlush = null;
+  function cancelComposerFlush() { composerFlush = null; }
+  if (typeof onSessionReset === "function") onSessionReset(cancelComposerFlush);
+  function composerHasDraft() {
+    return !!(ctext.value.trim() || cmdSel || chipList().length || topicNotes().length ||
+      bselections.length || bmentions.length || closeRequests.length || wpicks.length ||
+      wconsoles.length || imgs.length || (typeof textRefs !== "undefined" && textRefs.length) ||
+      (typeof textFiles !== "undefined" && textFiles.length));
+  }
+  function sendAndSteerAll() {
+    if (composerFlush) return;
+    var draft = composerHasDraft();
+    if (!liveMode) { if (draft) sendMessage(); return; }
+    if (!draft && !outboxUnsent()) {
+      if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
+      return;
+    }
+    composerFlush = { rid: rid, draft: draft, sending: false };
+    pumpComposerFlush();
+  }
+  function pumpComposerFlush() {
+    var pending = composerFlush;
+    if (!pending) return;
+    if (pending.rid !== rid || !liveMode || outbox.some(function (m) { return !m.acked && m.paused; })) {
+      cancelComposerFlush(); return;
+    }
+    if (pending.sending || outboxUnsent()) return;
+    if (pending.draft) {
+      pending.sending = true;
+      sendMessage(function (accepted) {
+        if (composerFlush !== pending) return;
+        if (!accepted) { cancelComposerFlush(); return; }
+        pending.draft = false;
+        pending.sending = false;
+        pumpComposerFlush();
+      });
+      return;
+    }
+    cancelComposerFlush();
+    // The message acknowledgement can precede its SSE-held bubble.
+    steerAllHeld(steerAllBtn);
+  }
   var studioSendPending = false;
-  function sendMessage() {
+  function sendMessage(done) {
+    var origin = typeof rid === "undefined" ? null : rid;
+    var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
+    function run() {
+      if ((origin !== null && origin !== rid) || (epoch !== null && epoch !== composerInputEpoch)) return;
+      var before = typeof deliverySequence === "number" ? deliverySequence : 0;
+      sendMessageNow();
+      if (done) done(deliverySequence !== before);
+    }
     // Only Studio waits. Ordinary composer sends remain synchronous.
-    if (typeof location === "undefined" || !/(?:^|[?&])studio=1(?:&|$)/.test(location.search || "")) return sendMessageNow();
-    if (studioSendPending) return;
+    if (typeof location === "undefined" || !/(?:^|[?&])studio=1(?:&|$)/.test(location.search || "")) return run();
+    if (studioSendPending) { if (done) done(false); return; }
     studioSendPending = true;
     var timer;
     var deadline = new Promise(function (_, reject) {
@@ -54,8 +105,9 @@
     Promise.race([deadline, import("/s/companion-rig-studio-author.mjs").then(function (author) {
       return author.requestStudioBeforeSend();
     })]).then(function () {
-      sendMessageNow();
+      run();
     }).catch(function (error) {
+      if (done) done(false);
       var message = error && error.message || "Studio save failed";
       noteWarn(message);
       try { window.parent.postMessage({ wsCompanionCompact: "save-error", error: message }, location.origin); } catch (_) {}
@@ -463,6 +515,7 @@
     });
   }
   function pauseDeliveries(m, state) {
+    cancelComposerFlush();
     m.recoveryState = state;
     outbox.forEach(function (entry) {
       if (entry.acked) return;
@@ -499,7 +552,7 @@
   function outboxPump() {
     if (outboxPosting || draftDetached) return;
     var m = outbox.find(function (x) { return !x.acked && !x.paused; });
-    if (!m) return;
+    if (!m) { pumpComposerFlush(); return; }
     outboxPosting = true;
     var previous = m.recoveryState, settled = false, wait = null;
     m.recoveryState = "posting";
@@ -609,6 +662,7 @@
     m.pics.forEach(function (p) { if (imgs.indexOf(p) < 0 && imgTrash[p.n] !== p) release(p); });
   }
   function outboxFail(res) {
+    cancelComposerFlush();
     var saved = outboxReturn(outbox.filter(function (m) { return !m.acked && !m.paused; }));
     noteWarn(wsT("js.send.fail", res));
     if (res === "board-replaced") {
@@ -620,6 +674,7 @@
     m.own.forEach(function (k) { if (!outbox.some(function (o) { return o.own.indexOf(k) >= 0; })) delete boardOwn[k]; });
   }
   function cancelSkewedTextFileEntry(m, id) {
+    cancelComposerFlush();
     var originRid = typeof rid === "undefined" ? null : rid;
     var url = originRid === null ? "cancel" : "/s/" + originRid + "/cancel";
     m.id = id;
@@ -659,6 +714,7 @@
     return Promise.resolve(saveDraft());
   }
   function outboxCancel(m) {
+    cancelComposerFlush();
     if (m.acked || m.cancel || outbox.indexOf(m) < 0) return;
     if (m.sent) { m.cancel = true; outboxUnrow(m); return; }
     outboxReturn([m]);

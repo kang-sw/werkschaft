@@ -147,8 +147,8 @@ async function captureReference(browser, mode, width, out) {
         if (mode === 'matrix') await expand.click();
       }
     }
-    for (const lang of ['en', 'ko']) {
-      const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: 'dark' });
+    for (const lang of ['en', 'ko']) for (const theme of ['dark', 'light']) {
+      const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: theme });
       await pricingCtx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       const pricingPage = await pricingCtx.newPage();
       pricingPage.on('pageerror', e => errors.push(e.message));
@@ -190,6 +190,22 @@ async function captureReference(browser, mode, width, out) {
           await pricingPage.setViewportSize({ width: width + 16, height: 1000 });
           await assertNoHorizontalOverflow(pricingPage, 'telemetry-' + variant, width);
           await assertFitsViewport(pricingPop);
+          const shares = await view.evaluate(node => [...node.querySelectorAll('.up-tv-d-share-layout')].map(cell => {
+            const label = cell.querySelector('.up-tv-d-share-text');
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const text = range.getBoundingClientRect(), bar = cell.querySelector('.up-tv-d-share').getBoundingClientRect();
+            return { right: text.right, gap: bar.left - text.right, track: bar.left, width: bar.width, text: label.textContent };
+          }));
+          assert.ok(shares.length > 5);
+          assert.ok(shares.some(share => share.text === '100.0%'));
+          for (const share of shares) {
+            assert.ok(share.gap >= 7, JSON.stringify({ lang, theme, width, share }));
+            assert.ok(Math.abs(share.right - shares[0].right) <= 1, 'percentage right edges align');
+            assert.ok(Math.abs(share.track - shares[0].track) <= 1, 'track slots align');
+            assert.equal(share.width, 36);
+          }
+
           if (out) {
             await pricingPop.screenshot({ path: path.join(out, 'pricing-' + lang + '-' + variant + '-' + width + '.png') });
             if (width === 420) {

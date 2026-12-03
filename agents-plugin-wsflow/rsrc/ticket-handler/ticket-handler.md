@@ -5,7 +5,7 @@ delegates: true
 role: worker
 tier: large
 tier-role: ticket-handler
-tier-parent: implement:*
+tier-parent: orchestrate:*
 variables:
   - SpawnIdiom
   - WorkflowLang
@@ -52,6 +52,8 @@ to it as a report, and you resume on its reply.
 - A populator correction may change facts (paths, names, citations, current
   behavior). A choice between alternatives is a decision: it goes to the
   queue, never settled from evidence alone.
+- For refactoring or replacement tickets, verify obsolete code to retire
+  is named (structural fix over patchwork); queue any unsettled choice.
 
 Trace every change (a lead reply, a reviewer fix, a populator correction, a
 `proposed_resolution:`):
@@ -113,8 +115,8 @@ On a capability miss use the bundled launch fallback in
 
 For native delegation or the hosted fallback, use
 `{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` and launch
-with its path and tier through {{.SpawnIdiom}}. Use `tier_override` for a
-chosen size. A native prompt starts with `Read <rendered-path> as your system prompt.`
+with its path and tier through {{.SpawnIdiom}}. Write a chosen size as
+`<stem>:<size>` in `name`. A native prompt starts with `Read <rendered-path> as your system prompt.`
 
 1. Ground (`promote`: every actionable member; `epic-review`: the epic):
    - Spawn `ticket-fact-populator` once per ticket, with

@@ -68,7 +68,7 @@ function readSysctl(file) {
   try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
 }
 
-function runAppRunFixture(t, { unshareExit = null, args = [], extraEnv = {}, appDirName = 'Werkschaft.AppDir', suidSandbox = false, mockRootSuid = false } = {}) {
+function runAppRunFixture(t, { unshareExit = null, procSys = undefined, args = [], extraEnv = {}, appDirName = 'Werkschaft.AppDir', suidSandbox = false, mockRootSuid = false } = {}) {
   const { tree, work } = assembled(t);
   const appDir = appDirName === 'Werkschaft.AppDir' ? tree : path.join(work, appDirName);
   if (appDir !== tree) fs.renameSync(tree, appDir);
@@ -86,6 +86,19 @@ function runAppRunFixture(t, { unshareExit = null, args = [], extraEnv = {}, app
     envPath = `${bin}${path.delimiter}${process.env.PATH || ''}`;
   }
   const env = { ...process.env, PATH: envPath, ...extraEnv };
+  // Isolate /proc/sys/kernel for mock-unshare or explicit sysctl fixtures so
+  // Ubuntu 24.04 hosts with apparmor_restrict_unprivileged_userns=1 remain deterministic.
+  const effectiveProcSys = procSys !== undefined ? procSys : (unshareExit !== null ? {} : null);
+  if (effectiveProcSys !== null) {
+    const procDir = path.join(work, 'proc-sys-kernel');
+    fs.mkdirSync(procDir);
+    for (const [k, v] of Object.entries(effectiveProcSys)) {
+      fs.writeFileSync(path.join(procDir, k), `${v}\n`);
+    }
+    env.WS_APPRUN_PROC_SYS = procDir;
+  } else if (!Object.prototype.hasOwnProperty.call(extraEnv, 'WS_APPRUN_PROC_SYS')) {
+    delete env.WS_APPRUN_PROC_SYS;
+  }
   if (!Object.prototype.hasOwnProperty.call(extraEnv, 'APPDIR')) delete env.APPDIR;
   if (!Object.prototype.hasOwnProperty.call(extraEnv, 'ELECTRON_RUN_AS_NODE')) delete env.ELECTRON_RUN_AS_NODE;
   const appRun = path.join(appDir, 'AppRun');
@@ -102,6 +115,32 @@ test('AppRun probes userns availability, avoids duplicate --no-sandbox, and hand
   assert.deepEqual(
     runAppRunFixture(t, { unshareExit: 1, args: ['--foo', 'bar baz'] }),
     ['--no-sandbox', '--foo', 'bar baz'],
+  );
+  // AppArmor or kernel userns sysctl restrictions must force --no-sandbox even
+  // when /usr/bin/unshare exits 0 (e.g. Ubuntu 24.04 unconfined unshare profile).
+  assert.deepEqual(
+    runAppRunFixture(t, {
+      unshareExit: 0,
+      procSys: { apparmor_restrict_unprivileged_userns: '1', unprivileged_userns_clone: '1' },
+      args: ['--apparmor-restricted'],
+    }),
+    ['--no-sandbox', '--apparmor-restricted'],
+  );
+  assert.deepEqual(
+    runAppRunFixture(t, {
+      unshareExit: 0,
+      procSys: { apparmor_restrict_unprivileged_userns: '0', unprivileged_userns_clone: '0' },
+      args: ['--clone-restricted'],
+    }),
+    ['--no-sandbox', '--clone-restricted'],
+  );
+  assert.deepEqual(
+    runAppRunFixture(t, {
+      unshareExit: 0,
+      procSys: { apparmor_restrict_unprivileged_userns: '0', unprivileged_userns_clone: '1' },
+      args: ['--sysctls-allow'],
+    }),
+    ['--disable-setuid-sandbox', '--sysctls-allow'],
   );
   for (const unshareExit of [0, 1]) {
     assert.deepEqual(

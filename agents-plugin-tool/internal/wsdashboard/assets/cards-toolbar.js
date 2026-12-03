@@ -1,3 +1,31 @@
+  var auditSlot = null, auditUI = null, auditLoad = null, auditEpoch = 0, auditSnapshot = null;
+  // Capture connection hydration while the lazy module is loading.
+  doc.addEventListener("ws-board-audit", function (e) {
+    var state = e.detail;
+    if (!state || state.rid !== doc.documentElement.getAttribute("data-rid")) return;
+    auditSnapshot = state;
+    if (auditUI) auditUI.update(state);
+  });
+  function auditStop(preserveSnapshot) {
+    auditEpoch++;
+    if (auditUI) auditUI.dispose();
+    auditUI = null;
+    if (!preserveSnapshot) auditSnapshot = null;
+    if (auditSlot) auditSlot.hidden = true;
+  }
+  function auditStart() {
+    auditStop(true);
+    var root = doc.documentElement, rid = root.getAttribute("data-rid"), url = root.getAttribute("data-board-audit-module");
+    if (auditSnapshot && auditSnapshot.rid !== rid) auditSnapshot = null;
+    if (!auditSlot || !rid || !url || root.getAttribute("data-mode") !== "live" || !root.hasAttribute("data-sysopen")) return;
+    var epoch = auditEpoch;
+    if (!auditLoad) auditLoad = import(url).catch(function () { auditLoad = null; return null; });
+    auditLoad.then(function (module) {
+      if (!module || epoch !== auditEpoch || !opt) return;
+      auditUI = module.mount({ slot: auditSlot, rid: rid, t: wsT, changed: function () { fitToolbar(true); } });
+      if (auditSnapshot) auditUI.update(auditSnapshot);
+    });
+  }
   function buildToolbar() {
     toolbar = mk("div", "board-toolbar");
     toolbar.setAttribute("role", "toolbar");
@@ -55,6 +83,10 @@
     var actsDiv = mk("span", "board-acts-vdiv");
     actsDiv.setAttribute("aria-hidden", "true");
     acts.appendChild(actsDiv);
+    auditSlot = mk("span", "board-audit-slot");
+    auditSlot.id = "board-audit-slot";
+    auditSlot.hidden = true;
+    acts.appendChild(auditSlot);
     stack.appendChild(acts);
     stack.appendChild(buildStateFilter());
     row.appendChild(stack);
@@ -78,10 +110,12 @@
       }).observe(toolbar);
     }
     if (window.MutationObserver) {
+      var clockCh = 4;
       new window.MutationObserver(function (records) {
-        for (var i = 0; i < records.length; i++) {
-          if (!stateUI || !stateUI.root.contains(records[i].target)) { fitToolbar(true); return; }
-        }
+        if (records.some(function (r) {
+          var c = r.target.closest(".board-audit-clock"), was = clockCh;
+          return c ? (clockCh = Math.max(4, c.textContent.length)) !== was : !stateUI || !stateUI.root.contains(r.target);
+        })) fitToolbar(true);
       }).observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     }
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitToolbar(true); });
@@ -327,7 +361,7 @@
     if (!opt) return;
     if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) return;
     if (toolbarFit.probing) { toolbarFit.pending = true; toolbarFit.pendingForce = toolbarFit.pendingForce || !!force; return; }
-    if (window.wsDashboardBooting && window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(function () {}); return; }
+    if (window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(null, force); return; }
     var face = toolbar.firstChild, row = face.firstChild;
     var width = toolbar.getBoundingClientRect().width;
     if (!width) return;
@@ -370,15 +404,16 @@
       placeStatePop();
     }
   }
-  // A swap prepares the widest mode with its initial DOM writes. Failed
-  // probes advance one mode per rendering frame; each frame reads once,
+  // A swap prepares the widest mode with its initial DOM writes. Later
+  // invalidations check the cached width/content in the shared read pass first.
+  // Failed probes advance one mode per rendering frame; each frame reads once,
   // then applies, preserving the synchronous fitter's exact mode order.
   var toolbarFitSeq = 0;
-  function fitToolbarPhased(prepare) {
+  function fitToolbarPhased(prepare, force) {
     var seq = ++toolbarFitSeq;
     toolbarFit.probing = true;
     cardsPhasedLayout = true;
-    try { prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
+    try { if (prepare) prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
     finally { cardsPhasedLayout = false; }
     // This full probe measures all preparation writes, including countTopics
     // requests raised by arrange. Only later changes need another probe.
@@ -389,7 +424,6 @@
     var wasNarrow = !!(ui && ui.inline.hidden);
     var inFilter = !!(ui && active && (ui.inline.contains(active) || active === ui.trigger || ui.pop.contains(active)));
     var modes = ui ? toolbarFit.modes : ["", "compact", "tight"], index = 0;
-    applyToolbarFit(modes[0]);
     function measure() {
       if (seq !== toolbarFitSeq || toolbar !== current) return;
       var width = toolbar.getBoundingClientRect().width;
@@ -446,7 +480,13 @@
         });
       });
     }
-    window.wsReadPhase(measure);
+    if (prepare) {
+      applyToolbarFit(modes[0]);
+      window.wsReadPhase(measure);
+    } else {
+      toolbarFit.pendingForce = !!force;
+      pendingRefit();
+    }
   }
   function filtered(n, hide) {
     var has = n.hasAttribute("data-state-filtered");
@@ -557,12 +597,11 @@
   // first, so the kept ones that stay in order are never moved (moving a
   // frame reloads it). A fixed node already in el is never moved either:
   // the nodes standing before it that are wanted after it move past it.
-  // A node already in el moves with Element.moveBefore where the browser
-  // has it, which keeps its frames loaded; so does a node moving in from
-  // another container on the page (the pin list and the board). A new
-  // node, or a browser without it, takes insertBefore. Either way the same
-  // nodes move. A child in skip is not stale: another container wants it
-  // and takes it from here.
+  // A node already in el, or moving in from another container on the page
+  // (the pin list and the board), moves with Element.moveBefore where the
+  // browser has it, which keeps its frames loaded; a new node, or a browser
+  // without it, takes insertBefore. A child in skip is not stale: another
+  // container wants it and takes it from here.
   function settle(el, want, fixed, skip) {
     var keep = new Set(want);
     function put(n, ref) {
@@ -595,10 +634,9 @@
   }
 
   // --- topics among the units ---------------------------------------------------
-  // A topic's record: name, pinned (its pin order, 0 when unpinned), at (a
-  // hand-moved topic's place in the flow, 0 for none), bar (its bar time
-  // when it was moved, so its own update ends the move), el (its node: the
-  // last one the board served, kept while pinned).
+  // A topic's record: name, pinned (pin order, 0 when unpinned), at (a
+  // hand-moved topic's place in the flow, 0 for none), bar (its bar time when
+  // moved, so its own update ends the move), el (its last served node).
   function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
   function tidy(r) { if (!r.pinned && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
   // units are the cards and the topics that place themselves: pinned, or
@@ -613,8 +651,7 @@
   function refOf(u) { return isCard(u.el) || u instanceof Card ? "c:" + u.id : "t:" + u.name; }
   function nodeRef(n) { return isCard(n) ? "c:" + n.getAttribute("data-card") : "t:" + topicName(n); }
   // sync writes the gallery's flat pin orders to the units (0: not docked),
-  // so every reader of pinned keeps working, and drops a topic record that
-  // no longer holds anything.
+  // so every pinned reader keeps working, and drops an empty topic record.
   function sync() {
     var o = G.ordinals(gal);
     cards.forEach(function (c) { c.pinned = o["c:" + c.id] || 0; });
@@ -632,9 +669,8 @@
 
   // claim reads the board's own nodes (a board update's): each pinned or
   // hand-moved topic takes its node from them, a hand move whose topic
-  // updated or closed (or left the board) lapses, and the rest stay in the
-  // board's order. A pinned topic the board no longer serves keeps the node
-  // it had.
+  // updated, closed or left the board lapses, and the rest stay in the
+  // board's order. A pinned topic the board no longer serves keeps its node.
   function claim(base) {
     var seen = {};
     var rest = base.filter(function (n) {

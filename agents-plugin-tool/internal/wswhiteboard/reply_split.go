@@ -40,9 +40,17 @@ func splitReplySegments(text string, streaming bool) []string {
 	var listIndents []int
 	var backticks BacktickClosers
 	split := false
+	inView := false
 	for pos := 0; pos < len(text); {
 		line, _, more := strings.Cut(text[pos:], "\n")
 		end := pos + len(line)
+		if inView {
+			if viewClose.MatchString(line) {
+				inView = false
+			}
+			pos = end + 1
+			continue
+		}
 		if fenceLen > 0 {
 			body, inside := removeMarkdownIndent(line, 0, fenceIndent)
 			if inside || strings.Trim(line, " \t\r") == "" {
@@ -59,6 +67,13 @@ func splitReplySegments(text string, streaming bool) []string {
 			var body string
 			var indent int
 			body, indent, listIndents = replyListLine(line, listIndents)
+			if viewOpen.MatchString(line) {
+				if !viewClose.MatchString(line) {
+					inView = true
+				}
+				pos = end + 1
+				continue
+			}
 			if ch, n, _, ok := ParseFenceOpen(body); ok {
 				fenceChar, fenceLen, fenceIndent = ch, n, indent
 			} else if replySplitLine(line, streaming && !more) {

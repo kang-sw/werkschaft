@@ -41,7 +41,7 @@ func TestLaunchExitCopySurvivesCleanup(t *testing.T) {
 		}
 	})
 	copyPath := filepath.Join(t.TempDir(), "exec-exits", "job.json")
-	id, err := m.LaunchWith(LaunchSpec{Session: json.RawMessage(`{"kind":"test"}`), ExitCopy: copyPath})
+	id, err := m.historicalLaunchWith(LaunchSpec{Session: json.RawMessage(`{"kind":"test"}`), ExitCopy: copyPath})
 	if err != nil {
 		t.Fatalf("LaunchWith: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestSpawnDeliversFiniteInput(t *testing.T) {
 		{"exits before reading", "import sys; sys.exit(3)", long, "", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			id, err := m.Launch(json.RawMessage(`{"kind":"test"}`))
+			id, err := m.historicalLaunch(json.RawMessage(`{"kind":"test"}`))
 			if err != nil {
 				t.Fatalf("Launch: %v", err)
 			}
@@ -176,7 +176,7 @@ func inputUntilRefused(t *testing.T, data []byte) int {
 	t.Helper()
 	dir := testHoldersDir(t)
 	m := testManager(t, dir, newCollector())
-	id, err := m.Launch(json.RawMessage(`{"kind":"test"}`))
+	id, err := m.historicalLaunch(json.RawMessage(`{"kind":"test"}`))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}

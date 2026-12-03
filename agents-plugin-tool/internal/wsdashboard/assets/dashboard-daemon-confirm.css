@@ -1,4 +1,5 @@
-/* Top-level shell 1-click confirmation banner for mutating ws/daemon.* calls.
+/* Top-level shell 1-click confirmation banner & active-TTL grant indicators
+   for mutating ws/daemon.* calls and proactive daemon.request_permission.
    Dedicated slot independent of [data-openai-consent] / :root[data-account-banner];
    both stack cleanly in .dwrap and sum their offsets for .frames and docked .rail. */
 .daemon-confirm-banner {
@@ -15,6 +16,7 @@
   box-shadow: inset 3px 0 var(--wb-warn), inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 30%, transparent), var(--wb-shadow-hi);
   color: var(--wb-fg);
   font-size: 12px;
+  word-break: keep-all;
 }
 .daemon-confirm-banner[hidden] { display: none; }
 :root[data-daemon-confirm] { --daemon-confirm-space: calc(var(--daemon-confirm-height, 0px) + 8px); }
@@ -29,104 +31,291 @@
     margin-block-start: calc(-1 * (var(--toph) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px)));
   }
 }
-.daemon-confirm-copy { flex: 1 1 420px; min-width: 0; }
-.daemon-confirm-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.daemon-confirm-hd strong { font-size: 13px; color: var(--wb-fg); }
-.daemon-confirm-badge {
-  font: 700 11px var(--wb-mono);
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+
+/* Header, pills, caller/queue badges, timer */
+.daemon-confirm-copy {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.daemon-confirm-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  min-width: 0;
+}
+.daemon-confirm-hd strong {
+  font-size: 12.8px;
+  font-weight: 800;
+  letter-spacing: -.01em;
   color: var(--wb-fg);
-  max-width: 100%;
+  white-space: nowrap;
+}
+.dc-ttl-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.dc-caller-badge {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 140px;
+  height: 19px;
+  line-height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card));
+  color: var(--wb-muted-fg);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.dc-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-card));
+  color: var(--wb-fg);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .daemon-confirm-timer {
+  margin-left: auto;
   font-size: 11px;
   font-weight: 700;
   color: var(--wb-muted-fg);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.daemon-confirm-timer[data-urgent="1"] {
+  color: var(--wb-warn);
+}
+
+/* Single target badge & bundle reason/scope chips */
+.dc-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.daemon-confirm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--wb-well, color-mix(in srgb, var(--wb-bg) 75%, var(--wb-card)));
+  color: var(--wb-fg);
+  font: 700 11px/1.35 var(--wb-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-kind-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--wb-warn);
+}
+.dc-kind-dot[data-kind="ui"] { background: var(--wb-primary); }
+.dc-kind-dot[data-kind="curl"] { background: var(--wb-warn); }
+.dc-kind-dot[data-kind="mcp"] { background: var(--wb-ok); }
 .daemon-confirm-summary {
-  margin: 3px 0 0;
+  margin: 0;
+  font-size: 11.8px;
   line-height: 1.45;
   color: var(--wb-muted-fg);
   overflow-wrap: anywhere;
 }
-.daemon-confirm-error {
-  margin: 4px 0 0;
-  color: var(--wb-fail);
-  font-weight: 600;
+.dc-reason-box {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-well, color-mix(in srgb, var(--wb-bg) 75%, var(--wb-card))) 82%, transparent);
+  font-size: 11.8px;
+  line-height: 1.48;
+  color: var(--wb-fg);
+  word-break: keep-all;
 }
+.dc-scope-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.dc-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--wb-well, color-mix(in srgb, var(--wb-bg) 75%, var(--wb-card)));
+  color: var(--wb-fg);
+  font: 600 10.6px/1.35 var(--wb-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.daemon-confirm-error {
+  margin: 0;
+  color: var(--wb-fail);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+/* Controls bar (1-row default for shell & wide pane > 400px) */
 .daemon-confirm-controls {
   margin-inline-start: auto;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dc-ctl-primary,
+.dc-ctl-secondary {
+  display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+.dc-ctl-secondary {
+  margin-left: auto;
+}
+.dc-ctl-hint {
+  display: none;
+  font-size: 10.8px;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .daemon-confirm-controls .btn {
-  min-height: 28px;
-  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
   border: 0;
   border-radius: 8px;
   background: var(--wb-muted);
   color: var(--wb-fg);
-  font: 700 11.5px var(--wb-sans);
+  font: 700 11.8px/1 var(--wb-sans);
+  white-space: nowrap;
   cursor: pointer;
+  transition: background .12s, color .12s, filter .12s, opacity .12s;
 }
 .daemon-confirm-controls .btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-muted));
+  background: color-mix(in srgb, var(--wb-fg) 11%, var(--wb-muted));
 }
 .daemon-confirm-controls .btn:focus-visible {
   outline: 1.5px solid var(--wb-primary);
   outline-offset: 1px;
 }
+.daemon-confirm-controls .btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
 .daemon-confirm-controls .btn.pri {
   background: var(--wb-primary);
   color: var(--wb-primary-fg);
 }
-.daemon-confirm-controls .btn.pri:hover:not(:disabled) { background: var(--wb-primary); filter: brightness(1.06); }
-.daemon-confirm-controls .btn:disabled { opacity: .48; cursor: not-allowed; }
-.daemon-confirm-controls .daemon-confirm-close { padding: 0; width: 28px; font-size: 16px; }
+.daemon-confirm-controls .btn.pri:hover:not(:disabled) {
+  background: var(--wb-primary);
+  filter: brightness(1.07);
+}
+.daemon-confirm-controls .btn.ttl {
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: color-mix(in srgb, var(--wb-primary) 86%, var(--wb-fg));
+}
+.daemon-confirm-controls .btn.ttl:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-primary) 27%, var(--wb-card));
+}
+.daemon-confirm-controls .btn.deny {
+  background: transparent;
+  color: var(--wb-muted-fg);
+}
+.daemon-confirm-controls .btn.deny:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-fail) 16%, transparent);
+  color: var(--wb-fail);
+}
+.daemon-confirm-controls .btn.daemon-confirm-close {
+  width: 30px;
+  min-width: 30px;
+  padding: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 16px;
+  line-height: 1;
+}
+.daemon-confirm-controls .btn.daemon-confirm-close:hover:not(:disabled) {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
 
-/* Inline docking (dc- classes): the same card is hosted by an open Companion
-   Messenger ([data-dc-dock="messenger"], a flex child above its composer, so it
-   never covers the header or its buttons) or by a fixed overlay over the visible
-   conversation pane (.dc-pane-host / [data-dc-dock="pane"]). The `html:root`
-   prefix outranks the shell's rail-reserve margin rules. Tonal, borderless:
-   --wb-card + a warn wash and accent bar; every token follows the theme. */
+/* Inline docking (dc- classes): hosted by an open Companion Messenger
+   ([data-dc-dock="messenger"], flex child above its grant strip & composer) or
+   by a fixed overlay over the visible conversation pane (.dc-pane-host /
+   [data-dc-dock="pane"]). The html:root prefix outranks rail-reserve margins. */
 .dc-pane-host {
   position: fixed;
   z-index: var(--z-panels, 40);
   display: flex;
   align-items: flex-end;
+  justify-content: center;
   box-sizing: border-box;
-  padding: 8px;
+  padding: 8px 4px;
   pointer-events: none;
   overflow: hidden;
 }
+.dc-pane-host[data-has-grants="1"] {
+  padding-bottom: 18px;
+}
 html:root .daemon-confirm-banner[data-dc-dock] {
+  display: flex;
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: stretch;
-  gap: 8px;
+  gap: 9px;
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   margin: 0;
-  pointer-events: auto;
+  padding: 10px 11px 10px 13px;
+  border: 0;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--wb-warn) 11%, var(--wb-card));
+  box-shadow:
+    inset 3px 0 var(--wb-warn),
+    inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 26%, transparent),
+    var(--wb-shadow-hi);
+  color: var(--wb-fg);
   font-size: 12px;
-  background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
-}
-html:root .daemon-confirm-banner[data-dc-dock="messenger"] {
-  flex: none;
-  max-height: 46%;
-  margin: 0 8px 8px;
-  border-radius: 12px;
+  pointer-events: auto;
+  word-break: keep-all;
 }
 html:root .daemon-confirm-banner[data-dc-dock="pane"] {
   flex: 0 1 auto;
@@ -135,9 +324,19 @@ html:root .daemon-confirm-banner[data-dc-dock="pane"] {
   max-height: 100%;
   margin: 0 auto;
 }
-/* Long summaries scroll inside the copy; Approve/Deny/Dismiss stay pinned. */
+html:root .daemon-confirm-banner[data-dc-dock="messenger"] {
+  flex: none;
+  margin: 0 8px 8px;
+  border-radius: 12px;
+  max-height: 54%;
+}
+html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
+  background: color-mix(in srgb, var(--wb-warn) 9%, var(--wb-card));
+}
+/* Long summaries/scopes scroll inside the copy; decision controls stay pinned. */
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-copy {
   flex: 0 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
@@ -146,28 +345,416 @@ html:root .daemon-confirm-banner[data-dc-dock="pane"] {
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-badge { flex: 0 1 auto; min-width: 0; }
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls {
   flex: none;
-  flex-wrap: nowrap;
   margin: 0;
+}
+
+/* Narrow dock (<= 400px pane or [data-dc-dock="messenger"]): 2-row controls */
+.daemon-confirm-banner[data-dc-dock="messenger"] .daemon-confirm-hd,
+.daemon-confirm-banner[data-dc-narrow="1"] .daemon-confirm-hd {
+  gap: 4px 5px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-caller-badge,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-caller-badge {
+  max-width: 104px;
+  padding: 0 6px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-queue-badge,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-queue-badge {
+  padding: 0 6px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .daemon-confirm-controls,
+.daemon-confirm-banner[data-dc-narrow="1"] .daemon-confirm-controls {
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
 }
-.daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls .btn {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 34px;
-  padding: 0 10px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-primary,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-primary {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 6px;
+  width: 100%;
 }
-.daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls .daemon-confirm-close {
-  flex: 0 0 38px;
-  width: 38px;
+.daemon-confirm-banner[data-dc-dock="messenger"][data-dc-mode="bundle"] .dc-ctl-primary,
+.daemon-confirm-banner[data-dc-narrow="1"][data-dc-mode="bundle"] .dc-ctl-primary {
+  display: flex;
+  gap: 6px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"][data-dc-mode="bundle"] .dc-ctl-primary .btn.pri,
+.daemon-confirm-banner[data-dc-narrow="1"][data-dc-mode="bundle"] .dc-ctl-primary .btn.pri {
+  flex: 1 1 auto;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"][data-dc-mode="bundle"] .dc-ctl-primary .btn.ttl,
+.daemon-confirm-banner[data-dc-narrow="1"][data-dc-mode="bundle"] .dc-ctl-primary .btn.ttl {
+  flex: 0 0 auto;
+  min-width: 78px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-primary .btn,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-primary .btn {
+  min-height: 33px;
+  padding: 0 10px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-secondary,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-secondary {
+  margin-left: 0;
+  width: 100%;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-top: 2px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-hint,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-hint {
+  display: block;
+  margin-right: auto;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-secondary .btn,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-secondary .btn {
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 11.4px;
+}
+.daemon-confirm-banner[data-dc-dock="messenger"] .dc-ctl-secondary .btn.daemon-confirm-close,
+.daemon-confirm-banner[data-dc-narrow="1"] .dc-ctl-secondary .btn.daemon-confirm-close {
+  width: 32px;
+  min-width: 32px;
   padding: 0;
 }
+
+/* Active-TTL Grant Pill (.composer > .cbadges), Slim Strip (Companion Messenger)
+   and Shell Fallback Dock */
+@keyframes dc-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .45; transform: scale(.86); }
+}
+.dc-grant-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.cbadges > .dc-grant-slot {
+  grid-column: 2;
+  justify-self: end;
+}
+.composer:has(.dc-grant-pop),
+.cbadges:has(.dc-grant-pop) {
+  z-index: var(--z-popovers, 60);
+}
+:root[data-shell][data-dc-grant-pop] .frames {
+  z-index: var(--z-popovers, 60);
+}
+.dc-grant-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 3px 0 0;
+  border-radius: 999px;
+  background: var(--wb-card);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--wb-ok) 46%, transparent),
+    var(--wb-shadow-hi);
+  color: var(--wb-fg);
+  font-size: 11.3px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: box-shadow .14s, background .14s;
+}
+.dc-grant-pill[data-expiring="1"] {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--wb-warn) 56%, transparent),
+    var(--wb-shadow-hi);
+}
+.dc-grant-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px 0 9px;
+  border: 0;
+  border-radius: 999px 0 0 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dc-grant-trigger:hover,
+.dc-grant-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-ok) 11%, transparent);
+}
+.dc-grant-pill[data-expiring="1"] .dc-grant-trigger:hover,
+.dc-grant-pill[data-expiring="1"] .dc-grant-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-warn) 12%, transparent);
+}
+.dc-grant-trigger:focus-visible,
+.dc-grant-revoke:focus-visible,
+.dc-pop-all-revoke:focus-visible,
+.dc-pop-item-revoke:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+.dc-grant-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--wb-ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-ok) 22%, transparent);
+  animation: dc-pulse 2s ease-in-out infinite;
+}
+.dc-grant-pill[data-expiring="1"] .dc-grant-dot,
+.dc-grant-strip[data-expiring="1"] .dc-grant-dot {
+  background: var(--wb-warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-warn) 26%, transparent);
+}
+.dc-grant-sep { opacity: .42; }
+.dc-grant-time {
+  font-family: var(--wb-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wb-ok);
+}
+.dc-grant-pill[data-expiring="1"] .dc-grant-time,
+.dc-grant-strip[data-expiring="1"] .dc-grant-time {
+  color: var(--wb-warn);
+}
+.dc-grant-caret {
+  font-size: 9px;
+  color: var(--wb-muted-fg);
+  transition: transform .14s;
+}
+.dc-grant-trigger[aria-expanded="true"] .dc-grant-caret {
+  transform: rotate(180deg);
+}
+.dc-grant-divider {
+  width: 1px;
+  height: 12px;
+  background: var(--wb-line);
+  flex: none;
+}
+.dc-grant-revoke {
+  height: 19px;
+  padding: 0 8px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 10.8px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.dc-grant-revoke:hover {
+  background: color-mix(in srgb, var(--wb-fail) 18%, transparent);
+  color: var(--wb-fail);
+}
+
+/* Companion Messenger 360px slim strip directly above .ws-cm-composer */
+.dc-grant-strip-wrap {
+  flex: none;
+  position: relative;
+}
+.dc-grant-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px 4px 10px;
+  background: color-mix(in srgb, var(--wb-ok) 9%, var(--ws-cm-header, var(--wb-card)));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-ok) 22%, transparent);
+  color: var(--wb-fg);
+  font-size: 11.4px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dc-grant-strip[data-expiring="1"] {
+  background: color-mix(in srgb, var(--wb-warn) 11%, var(--ws-cm-header, var(--wb-card)));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-warn) 26%, transparent);
+}
+.dc-grant-strip .dc-grant-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border-radius: 7px;
+  justify-content: flex-start;
+}
+.dc-grant-strip .dc-grant-revoke {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-fg) 7%, transparent);
+  color: var(--wb-fg);
+}
+.dc-grant-strip .dc-grant-revoke:hover {
+  background: color-mix(in srgb, var(--wb-fail) 20%, transparent);
+  color: var(--wb-fail);
+}
+
+/* Shell fallback grant dock (visible when neither pane .cbadges nor messenger is open) */
+.dc-grant-fallback-dock {
+  position: fixed;
+  right: 14px;
+  bottom: calc(var(--botbar-h, 26px) + 12px);
+  z-index: var(--z-panels, 40);
+  display: inline-flex;
+  align-items: center;
+  pointer-events: auto;
+}
+.dc-grant-fallback-dock .dc-grant-pop {
+  right: 0;
+  bottom: calc(100% + 8px);
+}
+
+/* Borderless upward Active-Grant Scope Popover */
+.dc-grant-pop {
+  position: absolute;
+  z-index: var(--z-popovers, 60);
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: 316px;
+  max-width: calc(100vw - 36px);
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dc-grant-strip-wrap .dc-grant-pop {
+  left: 8px;
+  right: 8px;
+  width: auto;
+  bottom: calc(100% + 6px);
+}
+.dc-pop-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dc-pop-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+.dc-pop-count {
+  font: 700 10.5px/1 var(--wb-mono);
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 16%, transparent);
+  color: var(--wb-ok);
+}
+.dc-pop-all-revoke {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-fail);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dc-pop-all-revoke:hover {
+  background: color-mix(in srgb, var(--wb-fail) 15%, transparent);
+}
+.dc-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 204px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.dc-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: var(--wb-well, color-mix(in srgb, var(--wb-bg) 75%, var(--wb-card)));
+}
+.dc-pop-item-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dc-pop-item-scope {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 700 11px/1.3 var(--wb-mono);
+  color: var(--wb-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-pop-item-sub {
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-pop-item-ttl {
+  flex: none;
+  font: 700 11px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-ok);
+  white-space: nowrap;
+}
+.dc-pop-item-ttl[data-expiring="1"] {
+  color: var(--wb-warn);
+}
+.dc-pop-item-revoke {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dc-pop-item-revoke:hover {
+  background: color-mix(in srgb, var(--wb-fail) 18%, transparent);
+  color: var(--wb-fail);
+}
+.dc-pop-foot {
+  font-size: 10.8px;
+  color: var(--wb-muted-fg);
+  line-height: 1.4;
+}
+
 @keyframes dc-dock-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .daemon-confirm-banner[data-dc-dock] { animation: dc-dock-in .18s cubic-bezier(.22, 1, .36, 1); }
+  .dc-grant-pop { animation: dc-dock-in .14s cubic-bezier(.22, 1, .36, 1); }
+}
+:root[data-animation-paused] .dc-grant-dot { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .daemon-confirm-banner[data-dc-dock],
+  .dc-grant-dot,
+  .dc-grant-pop {
+    animation: none !important;
+    transition: none !important;
+  }
 }

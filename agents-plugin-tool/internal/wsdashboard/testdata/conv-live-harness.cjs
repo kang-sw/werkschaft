@@ -40,11 +40,13 @@ class El {
     const self = this;
     this.classList = {
       list: () => (self.attrs.get("class") || "").split(/\s+/).filter(Boolean),
+      toggle: (c, on) => { const want = on === undefined ? !self.classList.contains(c) : on; if (want) self.classList.add(c); else self.classList.remove(c); return want; },
       contains: (c) => self.classList.list().includes(c),
       add: (c) => { if (!self.classList.contains(c)) self.attrs.set("class", self.classList.list().concat(c).join(" ")); },
       remove: (c) => self.attrs.set("class", self.classList.list().filter((x) => x !== c).join(" ")),
     };
   }
+  addEventListener(type, fn) { (this.listeners ||= {})[type] = fn; }
   get className() { return this.attrs.get("class") || ""; }
   set className(v) { this.attrs.set("class", v); }
   get title() { return this.getAttribute("title") || ""; }

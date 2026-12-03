@@ -14,16 +14,6 @@ Read at every session start, before other action:
 - **No performative agreement.** Restate the requirement, verify, then act or push back.
 - **Actions over words.** Prefer "Fixed. [what changed]" or the diff. Skip filler.
 
-## Code Standards
-
-<!-- Project-wide code quality rules. -->
-
-1. **Simplicity.** Write the simplest complete implementation that satisfies the spec.
-2. **Surgical changes.** Change only what the task requires; follow existing style.
-3. **Responsibility check.** Keep module roles clean; split when responsibility drifts.
-4. **Testability.** Prefer explicit dependencies, minimal hidden state, pure logic over side effects.
-5. **[Project-specific rule].** [Description.]
-
 ## Workflow
 
 ### Approval Protocol
@@ -187,13 +177,13 @@ Adapt structure to the project; this is a starting point, not a schema.
 - v0026: [obsoleted by v0048]
 - v0027: [obsoleted by v0048]
 - v0028: [obsoleted by v0048]
-- v0029: If `ai-docs/tickets/wip/` exists, `git mv` tickets to `todo/`, remove empty `wip/`, add `## Ticket Queue` if absent, then use `wsflow:lead-discuss` to agree order.
+- v0029: If `ai-docs/tickets/wip/` exists, `git mv` tickets to `todo/`, remove empty `wip/`, add `## Ticket Queue` if absent, then discuss and agree order using the workflow manual's `### Discussion` posture.
 - v0030: Rename archive dirs to dot-prefix via `git mv`: `tickets/done` -> `.done`, `tickets/dropped` -> `.dropped`, `ai-docs/plans` -> `.plans`; update references.
 - v0031: If `ai-docs/deps/` exists, archive it to `ai-docs/ref/deps-old`; local API documentation cache data belongs under `ai-docs/.deps/`.
 - v0032: If `AGENTS.md` is absent and `CLAUDE.md` exists, create `AGENTS.md` from current `CLAUDE.md`.
 - v0033: Replace `CLAUDE.md` body with `@AGENTS.md`.
 - v0034: Treat `AGENTS.md` as the canonical managed template target.
-- v0035: Create `ai-docs/tickets/ready/` if absent. Move existing non-`epic`, non-`research`, non-`workset` implementation-ready tickets from `todo/` to `ready/` with `git mv` when they have spec addressing; keep `epic`, `research`, legacy `workset`, missing-spec-address, and uncertain tickets in `todo/`; recreate/keep an empty `todo/` directory when needed; treat `ready/` as the implementation queue and `## Ticket Queue` source; promote scoped `idea/` tickets to `todo/` through `wsflow:lead-discuss`.
+- v0035: Create `ai-docs/tickets/ready/` if absent. Move existing non-`epic`, non-`research`, non-`workset` implementation-ready tickets from `todo/` to `ready/` with `git mv` when they have spec addressing; keep `epic`, `research`, legacy `workset`, missing-spec-address, and uncertain tickets in `todo/`; recreate/keep an empty `todo/` directory when needed; treat `ready/` as the implementation queue and `## Ticket Queue` source; promote scoped `idea/` tickets to `todo/` through discussion using the workflow manual's `### Discussion` posture.
 - v0036: If `ai-docs/WORKFLOW.md` is absent, create it from the bootstrap workflow guide source. If `AGENTS.md` lacks the workflow-guide Project Knowledge bullet, add it without expanding root context into convention detail. The guide is explanatory only and does not override ws or wsflow runtime or MCP parser behavior.
 - v0037: Add `ai-docs/.deps/` to `.gitignore` if absent; API documentation cache contents are runtime-managed local data, not project memory.
 - v0038: Create `ai-docs/.old/` as the tracked project archive for files kept only as possible future reference and hidden from default listings. Move legacy spec archives with `git mv`: `ai-docs/ref/old-spec` or `ai-docs/old-spec` -> `ai-docs/.old/spec`; move `ai-docs/old` -> `ai-docs/.old/misc` when present and not already project-specific.
@@ -303,6 +293,11 @@ Adapt structure to the project; this is a starting point, not a schema.
   `title:` uses `workflow.lang` when set, otherwise English; the rest of the
   ticket is English. Preserve other project-specific guidance. Do not rewrite
   existing tickets.
+- v0052: Remove the generic `## Code Standards` defaults (Simplicity,
+  Surgical changes, Responsibility check, Testability). Keep only
+  concrete project-specific rules (move path-scoped rules to manuals
+  under `### Implementation Conventions`), drop the section if empty,
+  and remove stale references to it.
 -->
 
-<!-- Template Version: v0051 -->
+<!-- Template Version: v0052 -->

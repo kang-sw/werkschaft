@@ -694,12 +694,16 @@ func TestCompanionMemoryHTTPRoutesAndGuards(t *testing.T) {
 
 	// 2b. Saving persona.md makes it the user's; reset removes it and the
 	// Soul inherits the official persona again. Only persona.md resets.
-	w := postJSON(companionSoulRoute, `{"target":"persona.md","content":"# Mine\n\n## Voice\nDry and brief.\n"}`, companionTestOrigin)
+	w := postJSON(companionSoulRoute, `{"target":"persona.md","content":"# Mine\n\n## Voice\nDry and brief.\n\n## Archetype\nQuiet tester\n"}`, companionTestOrigin)
 	if w.Code != http.StatusOK {
 		t.Fatalf("persona save = %d: %s", w.Code, w.Body.String())
 	}
 	if got := getSoul(); got.PersonaSource != CompanionPersonaSourceUser || got.PersonaInherited || !strings.HasPrefix(got.Persona, "# Mine") {
 		t.Fatalf("customized soul = %+v", got)
+	}
+	if got := getSoul(); got.LaunchSheetBytes != len(formatCompanionLaunchSheet(ParseCharacteristicSheet(got.Persona))) ||
+		got.LaunchSheetBytes <= 0 || got.LaunchSheetBytes == len(got.Persona) {
+		t.Fatalf("launchSheetBytes = %d, want the formatted sheet size (raw persona is %d bytes)", got.LaunchSheetBytes, len(got.Persona))
 	}
 	if w = postJSON(companionSoulRoute, `{"action":"reset","target":"profile.md"}`, companionTestOrigin); w.Code != http.StatusBadRequest {
 		t.Fatalf("profile reset = %d, want 400", w.Code)

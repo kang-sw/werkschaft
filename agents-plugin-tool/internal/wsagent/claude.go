@@ -39,6 +39,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:    true,
 		Permission:       claudePermissionPolicy(),
 		Lifecycle: LifecyclePolicy{
+			AsyncResumeErrors:        true,
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
 			// Without a route a Claude lead runs the same server over stdio
@@ -221,7 +222,12 @@ func claudeLeadArgs(spec StartSpec) ([]string, error) {
 		// process/delegation tools so an inherited grant cannot bypass path checks.
 		args = append(args, "--restricted", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
 			"--tools", "Read,Grep,Glob,Edit,Write,MultiEdit")
-		return append(args, "--allowedTools", "mcp__"+claudeNamePart(ReservedMCPServer)+"__convention_read"), nil
+		prefix := "mcp__" + claudeNamePart(ReservedMCPServer) + "__"
+		var allowed []string
+		for _, tool := range RigStudioPreapprovedTools {
+			allowed = append(allowed, prefix+strings.ReplaceAll(tool, ".", "_"))
+		}
+		return append(args, "--allowedTools", strings.Join(allowed, ",")), nil
 	}
 	return append(args, "--allowedTools", "mcp__"+claudeNamePart(ReservedMCPServer)), nil
 }

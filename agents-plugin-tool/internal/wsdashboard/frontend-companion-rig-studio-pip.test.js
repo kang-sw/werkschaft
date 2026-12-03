@@ -41,6 +41,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     isEmpty() { return false; }
     union() { return this; }
   }
+  const deskProps = [new Object3D("ws-colead-laptop"), new Object3D("ws-colead-phone")];
   let createdTransform = null;
   let createdGizmosGroup = null;
   const canvasListeners = {};
@@ -102,7 +103,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
         },
         vrmCoLeadProps: {
           createCoLeadProps: () => ({
-            layoutProp() {}, setCalibration() {}, getPropObjects: () => [], updateVisuals() {},
+            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() {},
             getPropAnchorWorld: () => ({ x: 0.1, y: 1.1, z: 0.2 }), dispose() {}
           })
         },
@@ -128,6 +129,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
@@ -171,6 +173,13 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   assert.equal(gizmoSelections.length, 0, "hidden non-editable IK gizmo must not select on pointerdown");
 
   // Prop mode remains visible, attached, and selectable even when clipEditable=false.
+  stage.setProp("smartphone");
+  // The desk laptop stays up while the phone is held (Live parity).
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
+  stage.setProp("laptop");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
+  stage.setProp("none");
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
   stage.setProp("smartphone");
   stage.setMode("prop");
   assert.equal(propHandle.visible, true);
@@ -432,7 +441,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     console
   });
   for (const f of [
-    "dashboard-companion-vrm-variants.js", "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
+    "dashboard-companion-vrm-variants.js", "dashboard-companion-vrm-pose-beats.js", "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
     "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
     "dashboard-companion-rig-studio-timeline.js", "dashboard-companion-rig-studio-inspector.js",
     "dashboard-companion-rig-studio.js"

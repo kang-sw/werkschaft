@@ -458,9 +458,10 @@ func TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff(t *testing.
 			},
 		}
 		pool := NewEphemeralPool(EphemeralPoolOptions{
-			Backends:      map[string]Backend{"claude": fb},
-			ScratchRoot:   t.TempDir(),
-			SweepInterval: -1,
+			Backends:       map[string]Backend{"claude": fb},
+			ScratchRoot:    t.TempDir(),
+			SweepInterval:  -1,
+			StartupTimeout: 30 * time.Millisecond,
 		})
 		defer pool.Close()
 		rec := newTransitionRecorder(pool.CallLog())

@@ -41,6 +41,8 @@ Capture, so a fresh worker invents no product, API, or verification decision:
 - constraints
 - verification expectations
 - the manuals that apply
+- for refactoring or replacement work, what obsolete code to retire
+  (preferring structural fixes over patchwork)
 - an approved visual reference: prefer text (HTML, SVG); link mockups at their
   tracked `ai-docs/assets/mockups/YYMMDD/<topic name>/` location, store
   binaries in `<ticket root>/assets/<stem>/`; verification compares a result
@@ -187,9 +189,8 @@ Handler loop:
    <!-- ws:hosted-only:end -->
 
    For native delegation or the hosted fallback, call
-   `{{.McpNamespace}}/playbook.render(name: "ticket-handler", session_key:
-   <your key>)`. For `revise`, pass `root_override: <worktree>` and
-   `tier_override`, and pass the same `worktree` on a hosted spawn. Use its
+   `{{.McpNamespace}}/playbook.render(name: "ticket-handler[:<size>]", session_key:
+   <your key>)`. For `revise`, pass `root_override: <worktree>`, and pass the same `worktree` on a hosted spawn. Use its
    path and tier through {{.SpawnIdiom}}. A native prompt starts with
    `Read <rendered-path> as your system prompt.`
 

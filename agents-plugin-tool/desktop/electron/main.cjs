@@ -54,7 +54,7 @@ function optional(name) {
 
 const state = {
   pin: null, // pinned dashboard origin (navigation.rs `dashboard`)
-  main: null, // { window, contents, view, strip, cards }
+  main: null, // { window, contents, strip, cards }
   secondaries: new Set(),
   connecting: null,
   ownConnect: false,
@@ -74,7 +74,7 @@ let speech = null;
 let caps = null;
 let showDaemonNotice = null;
 let localPages = null;
-// Developer tools: development runs and evaluation builds only (set in start()).
+// Dashboard developer tools are enabled for every build (set in start()).
 let devTools = false;
 
 if (!app.requestSingleInstanceLock()) {
@@ -94,27 +94,9 @@ const alive = (thing) => !!thing && !(typeof thing.isDestroyed === 'function' &&
 const mainContents = () => (state.main && alive(state.main.contents) ? state.main.contents : null);
 const urlOf = (contents) => { try { return alive(contents) ? contents.getURL() : ''; } catch { return ''; } };
 
-// What other modules see as "the main window": the BrowserWindow itself, or,
-// when the Windows title strip moved the dashboard into a WebContentsView, a
-// facade whose webContents is that view's.
+// Every consumer receives the native BrowserWindow, including Electron dialogs.
 function handleFor(host) {
-  if (!host || !alive(host.window)) return null;
-  if (host.contents === host.window.webContents) return host.window;
-  if (!host.facade) {
-    const { window } = host;
-    const facade = {
-      get webContents() { return host.contents; },
-      get contentView() { return window.contentView; },
-      isDestroyed: () => !alive(window) || !alive(host.contents),
-    };
-    for (const name of ['show', 'hide', 'focus', 'restore', 'minimize', 'close', 'isMinimized', 'isVisible',
-      'isFocused', 'isFullScreen', 'setFullScreen', 'getTitle']) {
-      facade[name] = (...args) => window[name](...args);
-    }
-    facade.setTitle = (text) => setTitle(text);
-    host.facade = facade;
-  }
-  return host.facade;
+  return host && alive(host.window) ? host.window : null;
 }
 const mainHandle = () => handleFor(state.main);
 const allHandles = () => [mainHandle(), ...state.secondaries].filter(alive);
@@ -134,38 +116,20 @@ function sendDashboard(channel, payload) {
 }
 
 function createMainWindow() {
-  const chrome = PLATFORM === 'win32' ? optional('window-chrome') : null;
+  const chrome = PLATFORM === 'win32' || PLATFORM === 'linux' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
   const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
-  let view = null;
-  if (ownTitleStrip) {
-    // The window's own webContents stays blank under the strip and the
-    // dashboard view; it gets no preload.
-    options.webPreferences = { ...options.webPreferences, preload: undefined };
-    view = new WebContentsView({ webPreferences: policy.webPreferences({ preload: PRELOAD, devTools }) });
-  }
   const window = new BrowserWindow(options);
-  const host = { window, view, contents: view ? view.webContents : window.webContents, strip: null, cards: null };
+  const host = { window, contents: window.webContents, strip: null, cards: null };
   state.main = host;
-  if (view) {
-    window.contentView.addChildView(view);
-    const fill = () => {
-      try {
-        const { width, height } = window.getContentBounds();
-        view.setBounds({ x: 0, y: 0, width, height });
-      } catch {}
-    };
+  if (ownTitleStrip) {
     try {
       host.strip = chrome.attachTitleStrip({
-        // The window's own 'minimize' event tears speech down (below).
-        window, dashboard: view, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
+        isTitlebarSender: (url) => navigation.destination(url, state.pin) === Destination.Dashboard,
+        window, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
       });
     } catch (error) {
       log(`Could not attach the title strip: ${error && error.message ? error.message : error}`);
-    }
-    if (!host.strip) {
-      fill();
-      window.on('resize', fill);
     }
   }
 
@@ -177,7 +141,6 @@ function createMainWindow() {
         dashboard: host.contents,
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
-        contentOffset: host.strip ? () => host.strip.contentOffset() : undefined,
       });
       host.cards.setZoom(zoom.current());
     } catch (error) {
@@ -202,7 +165,6 @@ function createMainWindow() {
   window.on('closed', () => {
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
-    if (view) { try { view.webContents.close(); } catch {} }
     if (state.main === host) state.main = null;
   });
 
@@ -271,10 +233,12 @@ function openExternal(url) {
 
 function applyZoom(contents) {
   try { contents.setZoomFactor(zoom.current()); } catch {}
+  if (state.main?.contents === contents) state.main.strip?.syncTitlebar();
 }
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(contents, isMainWindow) {
+  if (isMainWindow) require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
     const verdict = policy.navigationVerdict({ url: target, pin: state.pin, isMainWindow });
@@ -361,7 +325,7 @@ function loadLocal(page) {
   contents.loadURL(navigation.localView(page)).catch(() => {});
 }
 
-function connect(intent) {
+function connect(intent, { reload = false } = {}) {
   if (state.connecting) return state.connecting;
   if (!runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
   setTitle(policy.MAIN_TITLE_CONNECTING);
@@ -376,7 +340,7 @@ function connect(intent) {
       showFailure(error);
       return { ok: false, error: error && error.message ? error.message : String(error) };
     }
-    attach(result);
+    attach(result, { reload });
     return { ok: true };
   })();
   state.connecting = attempt;
@@ -409,7 +373,7 @@ function waitForConnection() {
   return state.connecting;
 }
 
-function attach(result) {
+function attach(result, { reload = false } = {}) {
   state.pin = result.origin || navigation.originOf(result.url);
   const notice = policy.connectNotice(result);
   const contents = mainContents();
@@ -418,6 +382,12 @@ function attach(result) {
   const onDashboard = navigation.destination(current, state.pin) === Destination.Dashboard;
   const target = result.keepDocument && onDashboard ? current : policy.attachTarget(current, result.url);
   if (target === current && onDashboard) {
+    if (reload) {
+      state.pendingNotice = notice;
+      setTitle(notice ? notice.title : policy.TITLE);
+      contents.reloadIgnoringCache();
+      return;
+    }
     state.pendingNotice = null;
     if (notice) presentNotice(contents, notice);
     else setTitle(policy.TITLE);
@@ -467,9 +437,11 @@ function menuAction(id, focused) {
   const { MENU } = trayMenu;
   switch (id) {
     case MENU.CHECK_UPDATES: menuCheck(); break;
-    case MENU.RETRY: connect('connect'); break;
+    case MENU.RETRY: connect('connect', { reload: true }); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
+    // The application menu is the sole DevTools accelerator handler, including
+    // Windows hidden titlebars. Child-view focus still targets the dashboard.
     case MENU.DEVTOOLS:
     case MENU.DEVTOOLS_F12: {
       if (!devTools) break; // the items are not even built then
@@ -484,6 +456,7 @@ function menuAction(id, focused) {
       if (step === null || step === undefined) break;
       zoom.change(step, (level) => {
         for (const contents of shellContents()) { try { contents.setZoomFactor(level); } catch {} }
+        state.main?.strip?.syncTitlebar();
         if (state.main && state.main.cards) { try { state.main.cards.setZoom(level); } catch {} }
         return true;
       });
@@ -570,7 +543,7 @@ function installPermissions(ses) {
 async function start() {
   const ses = session.defaultSession;
   const updaterSettings = packageUpdater();
-  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: updaterSettings.evaluation });
+  devTools = policy.devToolsAllowed();
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
   speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
@@ -665,7 +638,7 @@ async function start() {
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
   });
   caps = policy.buildCaps({
-    shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
     update: !!(updater && updater.available()), tray: !!menus.tray,
   });
 

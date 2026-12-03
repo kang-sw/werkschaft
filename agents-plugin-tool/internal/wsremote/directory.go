@@ -1,0 +1,163 @@
+package wsremote
+
+import (
+	"encoding/json"
+	"sort"
+	"time"
+)
+
+// SessionDirectoryProvider reads cached daemon metadata without filesystem or
+// process work. Implementations must be safe for concurrent readers.
+type SessionDirectoryProvider interface {
+	ListSessions() []SessionDirectoryEntry
+	GetSession(replyID string) (SessionDirectoryEntry, bool)
+}
+
+type SessionDirectoryEntry struct {
+	SessionReplyID string       `json:"session_reply_id"`
+	SessionLabel   string       `json:"session_label"`
+	DirName        string       `json:"dir_name"`
+	BranchName     string       `json:"branch_name"`
+	Harness        string       `json:"harness"`
+	Hosted         bool         `json:"hosted"`
+	BindingMode    BindingMode  `json:"binding_mode"`
+	DeliveryMode   SessionClass `json:"delivery_mode"`
+	TurnState      string       `json:"turn_state"`
+	Status         string       `json:"status"`
+	UpdatedAt      time.Time    `json:"updated_at"`
+}
+
+func FilterRemoteSessions(entries []SessionDirectoryEntry) []SessionDirectoryEntry {
+	out := make([]SessionDirectoryEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.BindingMode == RemoteBound {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// DiffSessionDirectories compares entries by reply ID. Input order never causes
+// spurious updates; output is sorted for deterministic snapshots and clients.
+func DiffSessionDirectories(before, after []SessionDirectoryEntry) (upsert []SessionDirectoryEntry, remove []string) {
+	old := make(map[string]SessionDirectoryEntry, len(before))
+	for _, entry := range before {
+		old[entry.SessionReplyID] = entry
+	}
+	upsert, remove = []SessionDirectoryEntry{}, []string{}
+	for _, entry := range after {
+		if prior, ok := old[entry.SessionReplyID]; !ok || prior != entry {
+			upsert = append(upsert, entry)
+		}
+		delete(old, entry.SessionReplyID)
+	}
+	for id := range old {
+		remove = append(remove, id)
+	}
+	sort.Slice(upsert, func(i, j int) bool { return upsert[i].SessionReplyID < upsert[j].SessionReplyID })
+	sort.Strings(remove)
+	return
+}
+
+type MessageEnvelope struct {
+	V              int              `json:"v"`
+	Type           string           `json:"type"`
+	EventID        string           `json:"event_id"`
+	ConvID         string           `json:"conv_id"`
+	ConvKind       ConversationKind `json:"conv_kind"`
+	SessionReplyID string           `json:"session_reply_id"`
+	RoomTitle      string           `json:"room_title"`
+	Sender         string           `json:"sender"`
+	Members        string           `json:"members"`
+	Text           string           `json:"text"`
+	TS             string           `json:"ts"`
+}
+
+type PushSubscription struct {
+	Endpoint        string          `json:"endpoint"`
+	P256DH          string          `json:"p256dh"`
+	Auth            string          `json:"auth"`
+	VAPIDPublicKey  string          `json:"vapid_public_key"`
+	VAPIDPrivateJWK json.RawMessage `json:"vapid_private_jwk"`
+}
+
+func (PushSubscription) String() string     { return "PushSubscription{credentials redacted}" }
+func (p PushSubscription) GoString() string { return p.String() }
+
+type PushSubscribeEnvelope struct {
+	V    int              `json:"v"`
+	Type string           `json:"type"`
+	Push PushSubscription `json:"push"`
+	TS   string           `json:"ts"`
+}
+
+func (PushSubscribeEnvelope) String() string     { return "PushSubscribeEnvelope{credentials redacted}" }
+func (p PushSubscribeEnvelope) GoString() string { return p.String() }
+
+type PushUnsubscribeEnvelope struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	TS   string `json:"ts"`
+}
+
+type ReplyEnvelope struct {
+	V              int    `json:"v"`
+	Type           string `json:"type"`
+	EventID        string `json:"event_id"`
+	ConvID         string `json:"conv_id"`
+	Handle         string `json:"handle"`
+	SessionReplyID string `json:"session_reply_id"`
+	Text           string `json:"text"`
+	TS             string `json:"ts"`
+	Seq            int64  `json:"seq,omitempty"`
+}
+
+type ReceiptEnvelope struct {
+	V              int    `json:"v"`
+	Type           string `json:"type"`
+	EventID        string `json:"event_id"`
+	OrigEventID    string `json:"orig_event_id"`
+	ConvID         string `json:"conv_id"`
+	SessionReplyID string `json:"session_reply_id"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason"`
+	TS             string `json:"ts"`
+	Seq            int64  `json:"seq,omitempty"`
+}
+
+type TurnStatusEnvelope struct {
+	V              int    `json:"v"`
+	Type           string `json:"type"`
+	EventID        string `json:"event_id"`
+	ConvID         string `json:"conv_id"`
+	SessionReplyID string `json:"session_reply_id"`
+	Status         string `json:"status"`
+	TS             string `json:"ts"`
+	Seq            int64  `json:"seq,omitempty"`
+}
+
+type SystemNoticeEnvelope struct {
+	V              int    `json:"v"`
+	Type           string `json:"type"`
+	EventID        string `json:"event_id"`
+	ConvID         string `json:"conv_id"`
+	SessionReplyID string `json:"session_reply_id"`
+	Text           string `json:"text"`
+	TS             string `json:"ts"`
+	Seq            int64  `json:"seq,omitempty"`
+}
+
+type DirectorySnapshotEnvelope struct {
+	V       int                     `json:"v"`
+	Type    string                  `json:"type"`
+	Entries []SessionDirectoryEntry `json:"entries"`
+	TS      string                  `json:"ts"`
+}
+
+type DirectoryDeltaEnvelope struct {
+	V      int                     `json:"v"`
+	Type   string                  `json:"type"`
+	Upsert []SessionDirectoryEntry `json:"upsert"`
+	Remove []string                `json:"remove"`
+	TS     string                  `json:"ts"`
+}

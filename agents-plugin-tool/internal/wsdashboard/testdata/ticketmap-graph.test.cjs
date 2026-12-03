@@ -262,3 +262,101 @@ test('the hit resolver lets a star under a soup word win', () => {
   assert.equal(geo.resolveHit(edge, [edge, node]), edge);
   assert.equal(geo.resolveHit(bg, []), bg);
 });
+
+// --- date filter (assets/dashboard-ticketmap-date.js) --------------------------
+const dateSrc = fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'dashboard-ticketmap-date.js'), 'utf8');
+function loadDate() {
+  const dctx = vm.createContext({ ticketMap: {}, wsT: k => k });
+  vm.runInContext(dateSrc, dctx);
+  return dctx.ticketMap.date;
+}
+const NOW = new Date(2026, 11, 3, 12, 0, 0).getTime(); // local 2026-12-03
+
+test('date parsers read the stem YYMMDD and the closed YYYY-MM-DD, NaN otherwise', () => {
+  const d = loadDate();
+  assert.equal(d.stemDay('261203-feat-x') - d.stemDay('261202-feat-x'), 1);
+  assert.equal(d.stemDay('261203-feat-x'), d.closedDay('2026-12-03'));
+  for (const bad of ['', 'feat-x', '26-12-03', undefined]) assert.ok(Number.isNaN(d.stemDay(bad)), String(bad));
+  for (const bad of ['', '12/03/2026', undefined]) assert.ok(Number.isNaN(d.closedDay(bad)), String(bad));
+});
+
+test('impossible and malformed dates never parse; a real leap day does', () => {
+  const d = loadDate();
+  for (const bad of ['2026-11-33', '2026-02-29', '2026-00-10', '2026-01-00', '2026-13-01', '2026-12-03abc', ' 2026-12-03']) assert.ok(Number.isNaN(d.closedDay(bad)), bad);
+  for (const bad of ['261133-feat-x', '260229-feat-x', '260010-feat-x', '260100-feat-x']) assert.ok(Number.isNaN(d.stemDay(bad)), bad);
+  assert.ok(Number.isFinite(d.closedDay('2024-02-29')));
+  assert.ok(Number.isFinite(d.stemDay('240229-feat-x')));
+  assert.equal(d.match({ stem: '261133-feat-x', closed: '2026-11-33' }, '1d', NOW), false);
+});
+
+test('1d / 7d / 30d match by creation day or close day; all matches every node', () => {
+  const d = loadDate();
+  const mk = (stem, closed) => ({ stem, closed });
+  const today = mk('261203-feat-a'), yest = mk('261202-feat-a'), wk = mk('261126-feat-a'), old = mk('260101-feat-a');
+  const oldClosedToday = mk('260101-feat-a', '2026-12-03'), oldClosedMonth = mk('260101-feat-a', '2026-11-10');
+  const m = (n, r) => d.match(n, r, NOW);
+  assert.deepEqual([today, yest, wk, old].map(n => m(n, '1d')), [true, true, false, false]);
+  assert.deepEqual([today, yest, wk, old].map(n => m(n, '7d')), [true, true, true, false]);
+  assert.deepEqual([wk, old, oldClosedMonth].map(n => m(n, '30d')), [true, false, true]);
+  assert.equal(m(oldClosedToday, '1d'), true);
+  assert.equal(m(oldClosedMonth, '7d'), false);
+  assert.equal(m(mk('261204-feat-a'), '1d'), true); // one day ahead: timezone slack
+  assert.equal(m(mk('270101-feat-a'), '30d'), false);
+  assert.equal(m(mk('nonsense'), '30d'), false);
+  for (const n of [today, old, mk('nonsense')]) assert.equal(m(n, 'all'), true);
+});
+
+test('the radio defaults to all, switches by click and arrow keys, and notifies once per change', () => {
+  const els = [];
+  const dctx = vm.createContext({
+    wsT: k => k,
+    ticketMap: {
+      el: (tag, cls) => { const e = fakeEl(tag, cls); return e; },
+      button: (cls, text) => { const e = fakeEl('button', cls); e.text = text; els.push(e); return e; },
+    },
+  });
+  vm.runInContext(dateSrc, dctx);
+  const d = dctx.ticketMap.date;
+  const parent = fakeEl('div', '');
+  let calls = 0;
+  d.radio(parent, () => { calls++; });
+  const group = parent.kids[0];
+  assert.equal(group.attrs.role, 'radiogroup');
+  assert.equal(group.attrs['aria-label'], 'js.tmap.date.aria');
+  assert.deepEqual(els.map(e => e.text), ['js.tmap.date.1d', 'js.tmap.date.7d', 'js.tmap.date.30d', 'js.tmap.date.all']);
+  assert.equal(d.get(), 'all');
+  assert.deepEqual(els.map(e => e.attrs['aria-checked']), ['false', 'false', 'false', 'true']);
+  assert.deepEqual(els.map(e => e.tabIndex), [-1, -1, -1, 0]);
+  els[1].fire('click');
+  assert.equal(d.get(), '7d');
+  els[1].fire('click');
+  assert.equal(calls, 1);
+  els[1].fire('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(d.get(), '30d');
+  els[2].fire('keydown', { key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(d.get(), '7d');
+  assert.equal(calls, 3);
+});
+
+test('a date range hides edges with a hidden endpoint and shrinks the visible edge count', () => {
+  const d = loadDate();
+  const nodes = [{ stem: '261203-feat-a' }, { stem: '261202-feat-b' }, { stem: '260101-feat-c' }, { stem: '260102-feat-d', closed: '2026-12-03' }];
+  const edges = [[0, 1], [0, 2], [2, 3], [1, 3]];
+  const visible = r => edges.filter(([a, b]) => d.match(nodes[a], r, NOW) && d.match(nodes[b], r, NOW)).length;
+  assert.equal(visible('all'), 4);
+  assert.equal(visible('1d'), 2); // 0-1 and 1-3 (3 closed today)
+  assert.equal(visible('30d'), 2);
+});
+
+// fakeEl is the least DOM the radio needs.
+function fakeEl(tag, cls) {
+  const h = {};
+  return {
+    tag, cls, kids: [], attrs: {}, tabIndex: 0,
+    setAttribute(k, v) { this.attrs[k] = v; },
+    appendChild(c) { this.kids.push(c); return c; },
+    addEventListener(t, f) { h[t] = f; },
+    focus() {},
+    fire(t, ev) { h[t](ev); },
+  };
+}

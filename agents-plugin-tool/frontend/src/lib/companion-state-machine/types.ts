@@ -1,0 +1,241 @@
+// Contract spine for the pack-replaceable companion state machine.
+//
+// A pack's state-machine.js and the built-in engine both export
+// onEvent(event, ctx) and tick(dtMs, ctx), each returning a CompanionIntent or
+// null (null falls through to the built-in engine). The host builds ctx and
+// event from allowlisted metadata only and validates every returned intent;
+// scripts run inside an opaque-origin bridge iframe's blob: module Worker.
+
+export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error" | "idle";
+export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
+export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
+export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
+
+export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying", "permission", "error", "idle"];
+export const TOOL_KINDS: readonly ToolKind[] = ["none", "read", "edit", "exec", "search", "mcp", "other"];
+export const HOVER_ZONES: readonly HoverZone[] = ["none", "stage", "rail", "composer", "whiteboard"];
+export const TIMES_OF_DAY: readonly TimeOfDay[] = ["morning", "afternoon", "evening", "night"];
+
+/**
+ * A prop reference: a bare prop ID, or the built-in scenario prop object
+ * (dashboard-companion-builtins.js subagent/mail beats). Every field is an ID
+ * string; the host drops unknown keys.
+ */
+export type CompanionPropSpec = {
+  id: string;
+  motion?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+};
+export type CompanionProp = string | CompanionPropSpec;
+
+export type CompanionIntentStep = {
+  ms: number;
+  pose?: string;
+  expression?: string;
+  gesture?: string;
+  gaze?: string;
+  fx?: string;
+  clip?: string;
+  stage?: string;
+  prop?: CompanionProp;
+};
+
+export type CompanionIntent = {
+  /**
+   * Optional bookkeeping label (timing-ID shaped). The host uses it as the
+   * runner entry id, so a built-in scenario id (for example the reply beat)
+   * keeps the runner's id-keyed behavior.
+   */
+  id?: string;
+  pose?: string;
+  expression?: string;
+  gesture?: string;
+  gaze?: string;
+  fx?: string;
+  /** Optional v2 clip ID from the pack's clips-v2 / manifest catalog. */
+  clip?: string;
+  durationMs?: number;
+  /** Sanitized by the 140-code-point quip rule. */
+  speech?: string;
+  /** Host clamps script intents to SCRIPT_PRIORITY_MIN..SCRIPT_PRIORITY_MAX. */
+  priority?: number;
+  stage?: string;
+  prop?: CompanionProp;
+  steps?: CompanionIntentStep[];
+};
+
+export type StateMachineContext = {
+  apiVersion: 1;
+  lead: {
+    sessionId: string;
+    harness: string;
+    model: string;
+    phase: LeadPhase;
+    openAsks: number;
+    runningSubagents: number;
+    inactive: boolean;
+    lastToolKind: ToolKind;
+  };
+  rail: {
+    pendingApprovals: number;
+    failures: number;
+    completions: number;
+    activeSessions: number;
+  };
+  ui: {
+    composerTyping: boolean;
+    scrollVelocity: number;
+    windowMode: string;
+    clockMs: number;
+    timeOfDay: TimeOfDay;
+    hover: HoverZone;
+  };
+  messenger: {
+    unreadCount: number;
+  };
+  catalog: {
+    clips: string[];
+    expressions: string[];
+    gestures: string[];
+  };
+  rngSeed: number;
+  /** Worker-local helpers only; never crosses postMessage. */
+  builtin?: StateMachineModule;
+};
+
+export type StateMachineEvent =
+  | { kind: "lead:state_change"; atMs: number; payload: { phase: LeadPhase; inactive: boolean } }
+  | { kind: "lead:tool_activity"; atMs: number; payload: { toolKind: ToolKind; runningSubagents: number } }
+  | { kind: "lead:turn_done"; atMs: number; payload: { phase: LeadPhase } }
+  | { kind: "lead:error"; atMs: number; payload: { failures: number } }
+  | { kind: "lead:permission_wait"; atMs: number; payload: { openAsks: number; pendingApprovals: number } }
+  | { kind: "rail:other_session"; atMs: number; payload: { pendingApprovals: number; failures: number; completions: number; activeSessions: number } }
+  | { kind: "ui:window_mode"; atMs: number; payload: { windowMode: string } }
+  | { kind: "ui:scroll"; atMs: number; payload: { scrollVelocity: number } }
+  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone } }
+  | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
+  | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
+  | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
+
+export type StateMachineEventKind = StateMachineEvent["kind"];
+
+/** Strict per-kind payload allowlist; unlisted keys are stripped before postMessage. */
+export const EVENT_PAYLOAD_KEYS: { readonly [K in StateMachineEventKind]: readonly string[] } = {
+  "lead:state_change": ["phase", "inactive"],
+  "lead:tool_activity": ["toolKind", "runningSubagents"],
+  "lead:turn_done": ["phase"],
+  "lead:error": ["failures"],
+  "lead:permission_wait": ["openAsks", "pendingApprovals"],
+  "rail:other_session": ["pendingApprovals", "failures", "completions", "activeSessions"],
+  "ui:window_mode": ["windowMode"],
+  "ui:scroll": ["scrollVelocity"],
+  "ui:pointer": ["hover"],
+  "ui:idle": ["idleMs"],
+  "messenger:unread": ["unreadCount"],
+  "timer:tick": ["dtMs"],
+};
+
+export type StateMachineModule = {
+  onEvent(event: StateMachineEvent, ctx: StateMachineContext): CompanionIntent | null;
+  tick(dtMs: number, ctx: StateMachineContext): CompanionIntent | null;
+};
+
+/**
+ * Built-in scenario table entry: the shape of
+ * dashboard-companion-builtins.js "scenarios" values (and pack manifest
+ * scenario overrides). Fields the engine does not read pass through.
+ */
+export type BuiltinScenario = {
+  on?: string | string[];
+  priority?: number;
+  cooldownMs?: number;
+  durationMs?: number;
+  disabled?: boolean;
+  when?: { routeKind?: string; pose?: string; idleMs?: number; streak?: number; windowMs?: number; hourRange?: [number, number] };
+  pose?: string;
+  expression?: string;
+  gesture?: string;
+  gaze?: string;
+  fx?: string;
+  stage?: string;
+  prop?: CompanionProp;
+  steps?: Array<Partial<CompanionIntentStep> & { ms: number }>;
+};
+export type BuiltinScenarioTable = { [id: string]: BuiltinScenario };
+
+// Arbitration and budgets.
+export const API_VERSION = 1;
+export const SCRIPT_PRIORITY_MIN = 1;
+export const SCRIPT_PRIORITY_MAX = 55;
+/** dashboard-companion-scenarios.js directedPriority; scripts stay strictly below. */
+export const DIRECTED_PRIORITY = 62;
+export const QUIP_LIMIT = 140;
+export const SELF_BUDGET_MS = 5;
+/**
+ * The pack script's own init window: from the Worker's "booted" report (its
+ * bootstrap ran and the script import is next) to its "ready".
+ */
+export const INIT_TIMEOUT_MS = 200;
+/**
+ * Sandbox startup before that window opens: the bridge frame's load and hello
+ * plus the Worker spawn and bootstrap, which is host and browser work the
+ * script does not control, so it is never charged to the script; missing it
+ * still falls back. The host counts responsive main-thread time against it.
+ */
+export const BRIDGE_STARTUP_TIMEOUT_MS = 2000;
+export const CALL_TIMEOUT_MS = 50;
+export const HARD_STALL_MS = 250;
+export const STRIKE_LIMIT = 3;
+export const TICK_INTERVAL_MS = 250;
+export const SCRIPT_MAX_BYTES = 65536;
+
+// Host <-> bridge iframe <-> Worker protocol. The bridge relays verbatim in
+// both directions; the host accepts only messages whose event.source is the
+// bridge iframe's contentWindow and whose generationId is the active one.
+export type HostToBridge =
+  | {
+      type: "init";
+      generationId: number;
+      /** Pack state-machine.js text, or "" to run the built-in engine only. */
+      scriptText: string;
+      initialCtx: StateMachineContext;
+      /** Merged scenario table backing ctx.builtin inside the Worker. */
+      builtinScenarios: BuiltinScenarioTable;
+    }
+  | { type: "event"; generationId: number; seq: number; event: StateMachineEvent; ctx: StateMachineContext }
+  | { type: "tick"; generationId: number; seq: number; dtMs: number; ctx: StateMachineContext }
+  /** Test/diagnostic probe: the Worker answers with a "probe" reply describing its globals. */
+  | { type: "probe"; generationId: number; seq: number }
+  | { type: "dispose"; generationId: number };
+
+export type WorkerProbe = {
+  origin: string;
+  /** typeof of each neutered or absent global, keyed by name. */
+  globals: { [name: string]: string };
+};
+
+export type BridgeToHost =
+  /**
+   * generationId 0 is the bridge's own hello: posted once its listener is
+   * installed (ok: true) or, from the daemon's stand-in page, when the bridge
+   * module is unavailable (ok: false). The host posts "init" only after it.
+   */
+  | { type: "ready"; generationId: number; ok: boolean; error?: string; durationMs: number }
+  /**
+   * The Worker's bootstrap is running and about to import the pack script;
+   * the host starts the INIT_TIMEOUT_MS window here.
+   */
+  | { type: "booted"; generationId: number }
+  /**
+   * error: the handler threw (a strike). protocolError: the Worker could not
+   * hand the return value over (for example it is not structured-cloneable),
+   * a protocol violation like a wrong-typed intent.
+   */
+  | { type: "result"; generationId: number; seq: number; intent: unknown; durationMs: number; error?: string; protocolError?: string }
+  | { type: "probe"; generationId: number; seq: number; probe: WorkerProbe };
+
+/** Names of the generated ES modules the daemon serves (frontend/src/<stem>.ts entries). */
+export const BRIDGE_MODULE = "companion-state-machine-bridge.mjs";
+export const HOST_MODULE = "companion-state-machine.mjs";

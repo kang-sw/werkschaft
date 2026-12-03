@@ -11,9 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gofrs/flock"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/mcp"
@@ -22,6 +25,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type replacementTestLog struct{ test *testing.T }
@@ -151,6 +156,7 @@ func werkReplacementResponse(item map[string]any) (*http.Response, error) {
 type werkDaemonFixture struct {
 	t                 *testing.T
 	state, home, root string
+	coreExecutable    wsholdergo.ExecutableIdentity
 	config            wsconfig.Options
 	reports           chan wsagent.TurnReport
 	credential        wscred.Source
@@ -168,6 +174,11 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 		credential: fixtureWerkCredential{}, configured: func(string) (bool, error) { return true, nil }}
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", f.home)
+	var err error
+	f.coreExecutable, err = wsholdergo.HashExecutable(buildDashboardTestBin(t, ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.root = initGitFixtureForHookTest(t)
 	f.config = wsconfig.Options{ConfigHome: f.home}
 	resolver := wsconfig.NewResolver(f.config, nil, nil, nil)
@@ -177,7 +188,45 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.config, "small", "", "vendor/fixture", wsagent.BackendWerk, "medium"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(sync.OnceFunc(f.cleanupHolders))
 	return f
+}
+
+// Daemon.Close detaches holders during replacement. Cleanup must authenticate
+// through a fresh manager after every opening has released its clients.
+func (f *werkDaemonFixture) cleanupHolders() {
+	t := f.t
+	t.Helper()
+	holders := newDashboardHoldersWithCore(f.state, io.Discard, &hostedExecLink{}, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
+	result, release := holders.StopAllFenced()
+	release()
+	holders.Close()
+	if len(result.Remaining) != 0 {
+		t.Errorf("fixture holder cleanup survivors: %+v", result.Remaining)
+		return
+	}
+	paths, err := filepath.Glob(filepath.Join(f.state, "holders-go", "*.owner.lock"))
+	if err != nil {
+		t.Errorf("find fixture owner locks: %v", err)
+		return
+	}
+	for _, path := range paths {
+		func(path string) {
+			lock := flock.New(path)
+			defer func() {
+				if err := lock.Close(); err != nil {
+					t.Errorf("close fixture owner lock: %v", err)
+				}
+			}()
+			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+				ok, err := lock.TryLock()
+				if err != nil {
+					t.Fatalf("acquire fixture owner lock: %v", err)
+				}
+				return ok, filepath.Base(path)
+			})
+		}(path)
+	}
 }
 
 type werkDaemonOpening struct {
@@ -208,12 +257,12 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	t := f.t
 	t.Helper()
 	link := &hostedExecLink{}
-	holders := newDashboardHolders(f.state, io.Discard, link)
+	holders := newDashboardHoldersWithCore(f.state, io.Discard, link, wsholdergo.EnsureOptions{CacheDir: f.state, Executable: f.coreExecutable})
 	keys := mcp.NewAgentKeyStore()
 	backends := wsagent.WithProviderCredentials(wsagent.BuiltinBackendRegistrations(), f.credential, f.configured)
 	r := wsagent.NewRunner(wsagent.Options{
 		Dir: f.state, Config: f.config, Keys: keys, LeadKeys: keys, Log: f.log, Backends: backends, DaemonMCP: agentDaemonMCP,
-		Holders: wsagent.ManagerHost{Manager: holders},
+		Holders: holders,
 		Report:  func(rep wsagent.TurnReport) { f.reports <- rep },
 	})
 	r.ExpectExecJobs()
@@ -225,17 +274,15 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	}
 	t.Cleanup(d.Close)
 	host.live.Store(d)
-	jobs := openHostedExec(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
+	jobs := openHostedExecWithHolders(f.state, holders, r, link, io.Discard, r.ExecJobsChanged)
 	if jobs == nil {
 		t.Fatal("hosted exec jobs unavailable")
 	}
 	t.Cleanup(func() {
-		// The fixture owns this isolated holder manager and all its jobs.
-		for _, h := range holders.List().Holders {
-			_ = holders.Stop(h.ID)
-		}
 		d.Close()
-		_ = jobs.Close()
+		if err := jobs.Close(); err != nil {
+			t.Errorf("close fixture exec jobs: %v", err)
+		}
 	})
 	host.exec.Store(jobs)
 	r.BindExecJobs(jobs)

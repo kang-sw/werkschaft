@@ -50,7 +50,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 		"path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
 		"config.resolve_agent", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
 		"git.status", "git.merge_base", "git.merge_plan", "api.list", "project_tree", "runtime.read", "compact",
-		"review.marker",
+		"review.marker", "agent.spawn_playbook",
 		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.recipients", "todo.list", "todo.read", "todo.add",
 		"todo.check", "todo.erase", "todo.clear", "todo.reorder",
 	} {
@@ -211,6 +211,50 @@ func TestClaudeChildSafeMCPToolsArgs(t *testing.T) {
 			t.Fatalf("lead --allowedTools = %v, want [mcp__ws]", got)
 		}
 	})
+}
+
+// TestReadOnlyChildrenMaySpawnPlaybookOnly: a read-only Claude or Codex child
+// is admitted agent.spawn_playbook (its authority is capped at read-only by the
+// spawn gate) while every write, commit, ticket, worktree, and raw-spawn tool
+// stays excluded.
+func TestReadOnlyChildrenMaySpawnPlaybookOnly(t *testing.T) {
+	const tool = "agent.spawn_playbook"
+	claudeSpec := StartSpec{
+		Root:            "/work",
+		Profile:         builtinProfile(t, AgentWorkerProfile(BackendClaude)),
+		WSMCP:           &MCPCommand{Command: "/bin/ws-mcp"},
+		PermissionLevel: PermissionReadOnly,
+		RemoveSubagents: true,
+	}
+	args, err := claudeArgs(claudeSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := args[slices.Index(args, "--allowedTools")+1:]
+	if !slices.Contains(allowed, claudeMCPToolName(ReservedMCPServer, tool)) {
+		t.Errorf("claude read-only --allowedTools missing %s: %v", tool, allowed)
+	}
+	for _, excluded := range testMutatingAndExcludedWSTools {
+		if slices.Contains(allowed, claudeMCPToolName(ReservedMCPServer, excluded)) {
+			t.Errorf("claude read-only allows %q", excluded)
+		}
+	}
+
+	cfg := codexThreadConfig(StartSpec{
+		Root:            "/work",
+		Profile:         builtinProfile(t, AgentWorkerProfile(BackendCodex)),
+		MCPSession:      &MCPSession{URL: "http://127.0.0.1:9999/mcp/session"},
+		PermissionLevel: PermissionReadOnly,
+	})
+	tools := cfg["mcp_servers"].(map[string]any)["ws"].(map[string]any)["tools"].(map[string]any)
+	if entry, ok := tools[tool].(map[string]any); !ok || entry["approval_mode"] != "approve" {
+		t.Errorf("codex read-only ws.tools[%s] = %v, want approve", tool, tools[tool])
+	}
+	for _, excluded := range testMutatingAndExcludedWSTools {
+		if _, ok := tools[excluded]; ok {
+			t.Errorf("codex read-only allows %q", excluded)
+		}
+	}
 }
 
 func TestCodexThreadConfigJSONRoundTrip(t *testing.T) {

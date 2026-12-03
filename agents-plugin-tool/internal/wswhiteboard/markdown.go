@@ -49,9 +49,18 @@ import (
 //go:embed assets/mermaid/mermaid.min.js
 var mermaidJS []byte
 
+// katexJS is the vendored KaTeX build (assets/katex/README.md). Pages load it
+// on demand under KaTeXAsset's content-hashed name only when math is present.
+//
+//go:embed assets/katex/katex.min.js
+var katexJS []byte
+
 var (
 	mermaidOnce sync.Once
 	mermaidName string
+
+	katexOnce sync.Once
+	katexName string
 
 	drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
@@ -67,6 +76,16 @@ func MermaidAsset() (name string, data []byte) {
 	return mermaidName, mermaidJS
 }
 
+// KaTeXAsset returns the shared KaTeX script's content-hashed file name and
+// embedded bytes. Pages and frames load it on demand only when math is present.
+func KaTeXAsset() (name string, data []byte) {
+	katexOnce.Do(func() {
+		sum := sha256.Sum256(katexJS)
+		katexName = "wb-katex-" + hex.EncodeToString(sum[:])[:12] + ".js"
+	})
+	return katexName, katexJS
+}
+
 // markdown holds a page's goldmark pipelines; all resolve item references
 // and link targets against that page.
 type markdown struct {
@@ -74,7 +93,8 @@ type markdown struct {
 	inlineText    goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
-	raw, panel, reply goldmark.Markdown
+	raw, panel, reply              goldmark.Markdown
+	viewArticle, viewArticleInline goldmark.Markdown
 }
 
 func newMarkdown(p *pageData) *markdown {
@@ -107,6 +127,13 @@ func newMarkdown(p *pageData) *markdown {
 	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain}
 }
 
+type blockMarkdownOpts struct {
+	rawHTML        bool
+	panel          bool
+	noIndentedCode bool
+	keepSingleP    bool
+}
+
 // blockMarkdown is the block pipeline with hard-wrapped lines. Without
 // rawHTML it has goldmark's default block parsers minus the HTML block parser,
 // which would also let a line starting with a tag swallow the markdown after
@@ -115,31 +142,49 @@ func newMarkdown(p *pageData) *markdown {
 // parser, and html.WithUnsafe are on, so typed HTML is written as is (but for
 // a framed body's raw <img> paths, rawHTMLRenderer).
 func blockMarkdown(p *pageData, rawHTML bool, panel ...bool) goldmark.Markdown {
+	return blockMarkdownWith(p, blockMarkdownOpts{
+		rawHTML: rawHTML,
+		panel:   len(panel) > 0 && panel[0],
+	})
+}
+
+func blockMarkdownWith(p *pageData, opts blockMarkdownOpts) goldmark.Markdown {
+	paragraph := parser.NewParagraphParser()
+	if opts.noIndentedCode {
+		paragraph = indentedParagraphParser{paragraph}
+	}
 	blocks := []util.PrioritizedValue{
 		util.Prioritized(parser.NewSetextHeadingParser(), 100),
 		util.Prioritized(parser.NewThematicBreakParser(), 200),
 		util.Prioritized(parser.NewListParser(), 300),
 		util.Prioritized(parser.NewListItemParser(), 400),
-		util.Prioritized(parser.NewCodeBlockParser(), 500),
 		util.Prioritized(parser.NewATXHeadingParser(), 600),
 		util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized(mathBlockParser{}, 750),
 		util.Prioritized(parser.NewBlockquoteParser(), 800),
-		util.Prioritized(parser.NewParagraphParser(), 1000),
+		util.Prioritized(paragraph, 1000),
+	}
+	if !opts.noIndentedCode {
+		blocks = append(blocks, util.Prioritized(parser.NewCodeBlockParser(), 500))
 	}
 	options := []renderer.Option{
 		html.WithHardWraps(),
-		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p}, 100)),
+		renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, keepSingleP: opts.keepSingleP}, 100)),
 	}
-	inlineTags := !rawHTML && !p.noInlineTags
+	inlineTags := !opts.rawHTML && !p.noInlineTags
 	parserOptions := []parser.Option{
-		parser.WithInlineParsers(inlineParsers(rawHTML, inlineTags, true)...),
+		parser.WithInlineParsers(inlineParsers(opts.rawHTML, inlineTags, true)...),
 		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 	}
-	if rawHTML {
-		blocks = append(blocks, util.Prioritized(newRawTextHTMLBlockParser(), 900))
+	if opts.rawHTML {
+		htmlBlock := newRawTextHTMLBlockParser()
+		if opts.noIndentedCode {
+			htmlBlock = indentedRawTextHTMLBlock{rawTextHTMLBlock{parser.NewHTMLBlockParser()}}
+		}
+		blocks = append(blocks, util.Prioritized(htmlBlock, 900))
 		options = append(options, html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(&rawHTMLRenderer{page: p}, 100)))
 	}
-	if len(panel) > 0 && panel[0] {
+	if opts.panel {
 		blocks = append(blocks, util.Prioritized(wsViewParser{}, 50))
 		options = append(options, renderer.WithNodeRenderers(util.Prioritized(&wsViewRenderer{page: p}, 50)))
 	}
@@ -170,7 +215,10 @@ func inlineParsers(rawHTML, inlineTags, emphasis bool) []util.PrioritizedValue {
 		util.Prioritized(parser.NewAutoLinkParser(), 300),
 	}
 	if emphasis {
-		list = append(list, util.Prioritized(NewCJKEmphasisParser(), 500))
+		list = append(list,
+			util.Prioritized(mathInlineParser{}, 150),
+			util.Prioritized(NewCJKEmphasisParser(), 500),
+		)
 	}
 	list = append(list, bareLinkParsers()...)
 	if rawHTML {
@@ -204,6 +252,28 @@ func (p *pageData) panelMarkdown() goldmark.Markdown {
 		md.panel = blockMarkdown(p, true, true)
 	}
 	return md.panel
+}
+
+// viewArticleMarkdown is rawMarkdown without indented code blocks, so
+// pretty-printed prose or HTML inside <v:article> never turns into <pre><code>.
+// Single-paragraph runs keep <p> so flex-column <v:*> containers stay inline.
+func (p *pageData) viewArticleMarkdown() goldmark.Markdown {
+	md := p.markdown()
+	if md.viewArticle == nil {
+		md.viewArticle = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true, keepSingleP: true})
+	}
+	return md.viewArticle
+}
+
+// viewArticleInlineMarkdown drops single-paragraph <p> wrappers inside
+// phrasing-only <v:*> tags (<v:lead>, <v:em>, <v:term>, <v:badge>, <v:trigger>,
+// <v:kv>, <v:metric>).
+func (p *pageData) viewArticleInlineMarkdown() goldmark.Markdown {
+	md := p.markdown()
+	if md.viewArticleInline == nil {
+		md.viewArticleInline = blockMarkdownWith(p, blockMarkdownOpts{rawHTML: true, noIndentedCode: true})
+	}
+	return md.viewArticleInline
 }
 
 // renderDoc renders a topic body: block markdown with raw HTML written as
@@ -351,7 +421,11 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 			return ast.WalkContinue, nil
 		})
 	}
-	refs := prepareReferenceText(s, p.References, protected)
+	var refParser parser.Parser
+	if md == p.markdown().viewArticle || md == p.markdown().viewArticleInline {
+		refParser = md.Parser()
+	}
+	refs := prepareReferenceText(s, p.References, protected, refParser)
 	prefix := refs.prefix
 	if prefix == "" && p.replyViewKey != "" {
 		prefix = "WSWREFTOKEN"
@@ -630,8 +704,9 @@ func (p *pageData) fileHref(path, suffix string) string {
 // mdRenderer overrides goldmark's HTML renderer for every node that carries
 // a destination, for mermaid fences, for item references, and for paragraphs.
 type mdRenderer struct {
-	page   *pageData
-	inline bool
+	page        *pageData
+	inline      bool
+	keepSingleP bool
 }
 
 func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -640,6 +715,8 @@ func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindAutoLink, r.autoLink)
 	reg.Register(ast.KindImage, r.image)
 	reg.Register(ast.KindFencedCodeBlock, r.fencedCode)
+	reg.Register(kindMathInline, r.mathInline)
+	reg.Register(kindMathBlock, r.mathBlock)
 	reg.Register(kindChange, renderChange)
 	reg.Register(kindInlineTag, renderInlineTag)
 	reg.Register(kindInlineBreak, renderInlineBreak)
@@ -655,7 +732,7 @@ func (r *mdRenderer) paragraph(w util.BufWriter, _ []byte, n ast.Node, entering 
 		}
 		return ast.WalkContinue, nil
 	}
-	if n.Parent().Kind() == ast.KindDocument && n.PreviousSibling() == nil && n.NextSibling() == nil {
+	if !r.keepSingleP && n.Parent().Kind() == ast.KindDocument && n.PreviousSibling() == nil && n.NextSibling() == nil {
 		return ast.WalkContinue, nil
 	}
 	if entering {

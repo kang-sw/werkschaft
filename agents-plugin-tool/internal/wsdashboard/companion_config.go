@@ -15,6 +15,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+var companionShellSettingsKeepPrefixes = []string{
+	"js.settings.key.dashboard.companion_stage_scene.",
+	"js.settings.key.dashboard.companion_stage_scene_view.",
+	"js.settings.key.dashboard.companion_window_mode.",
+}
+
 const (
 	// CompanionLevelKey is the three-state companion activation (off |
 	// messenger | avatar); CompanionEnabledKey and CompanionModeKey are its
@@ -26,6 +32,8 @@ const (
 	CompanionStageSceneTodKey     = "dashboard.companion_stage_scene_tod"
 	CompanionStageSceneQualityKey = "dashboard.companion_stage_scene_quality"
 	CompanionStageSceneKey        = "dashboard.companion_stage_scene"
+	CompanionWindowModeKey        = "dashboard.companion_window_mode"
+	CompanionStageSceneViewKey    = "dashboard.companion_stage_scene_view"
 	CompanionPresetKey            = "dashboard.companion_preset"
 	CompanionOutfitKey            = "dashboard.companion_outfit"
 	CompanionHairKey              = "dashboard.companion_hair"
@@ -72,7 +80,7 @@ func CompanionLevelValid(raw string) (string, bool) {
 
 func IsCompanionConfigKey(key string) bool {
 	switch key {
-	case CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey, CompanionStageSceneTodKey, CompanionStageSceneQualityKey,
+	case CompanionWindowModeKey, CompanionLevelKey, CompanionEnabledKey, CompanionModeKey, CompanionDirectorKey, CompanionPackKey, CompanionPresetKey, CompanionStageSceneKey, CompanionStageSceneViewKey, CompanionStageSceneTodKey, CompanionStageSceneQualityKey,
 		CompanionOutfitKey, CompanionHairKey, CompanionEyesKey, CompanionAttachmentsKey, CompanionPaletteKey,
 		CompanionAgentCooldownKey, CompanionAgentHourlyCapKey, CompanionSourcesKey,
 		CompanionSoulKey, CompanionSoulDirKey:
@@ -86,7 +94,7 @@ func IsCompanionConfigKey(key string) bool {
 // SendCompanionConfigChange) after committing a change: the companion keys
 // and the runner's global keys. The wire route keeps its companion name.
 func IsDaemonGlobalConfigKey(key string) bool {
-	return IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang
+	return IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang || key == wsconfig.ItemBootstrapAlarm
 }
 
 func isAgentGlobalConfigKey(key string) bool {
@@ -122,6 +130,8 @@ type CompanionConfig struct {
 	Pack                 string `json:"pack"`
 	Preset               string `json:"preset"`
 	StageScene           string `json:"stageScene"`
+	WindowMode           string `json:"windowMode"`
+	StageSceneView       string `json:"stageSceneView"`
 	StageSceneTod        string `json:"stageSceneTod"`
 	StageSceneQuality    string `json:"stageSceneQuality"`
 	Outfit               string `json:"outfit"`
@@ -197,7 +207,7 @@ func (s *companionState) current() companionConfigSnapshot {
 	if snapshot := s.snapshot.Load(); snapshot != nil {
 		return *snapshot
 	}
-	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
+	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
 }
 
 // refreshCompanion reads the persisted global layer after a write or at daemon
@@ -291,6 +301,7 @@ func (d *Daemon) refreshMatchingCompanion(configID string) error {
 		return nil
 	}
 	// The notification names no key: every in-memory global value rereads.
+	d.loadBootstrapAlarm()
 	d.reloadAgentGlobalConfig()
 	return d.refreshCompanion()
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // The terminals: shells the dashboard page shows as cards. Each one is the
-// PTY child of its own session holder (internal/wsholder), so a shell
+// PTY child of a detached holder, so a shell
 // outlives this daemon; the next daemon finds the holder by its descriptor
 // and attaches again. The daemon keeps no output of its own: the holder's
 // ring is the only buffer, and a viewer that needs earlier output has the
@@ -61,15 +61,15 @@ type terminalSession struct {
 	Label string `json:"label,omitempty"`
 }
 
-// TerminalHost is the holder manager as the terminals use it
-// (*wsholder.Manager): a HolderHost that also starts a holder, hands out
-// its attach connection, takes another sink for its events, and scans for
-// the holders a predecessor left on request.
+// TerminalHost addresses detached PTY children by id across Go and legacy holders.
 type TerminalHost interface {
 	HolderHost
 	Scan()
 	Launch(session json.RawMessage) (string, error)
-	Client(id string) *wsholder.Client
+	Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error)
+	Input(id string, data []byte, eof bool) error
+	ReplayFrom(id string, from uint64) error
+	Resize(id string, rows, cols int) error
 	AddSink(sink wsholder.Sink)
 }
 
@@ -185,6 +185,9 @@ func (ts *terminals) sync() {
 		}
 		t.mu.Lock()
 		t.attached, t.safe = h.Attached, h.RestartSafe
+		if h.StartedAt > 0 {
+			t.started = h.StartedAt
+		}
 		if h.Child != nil && h.Child.State == "exited" && !t.exited {
 			t.exited, t.exitCode, t.signal = true, h.Child.ExitCode, h.Child.Signal
 		}
@@ -194,13 +197,13 @@ func (ts *terminals) sync() {
 		t.mu.Unlock()
 	}
 	for id, t := range ts.byID {
-		if !seen[id] {
+		if !seen[id] && !listing.Incomplete {
 			delete(ts.byID, id)
 			ended = append(ended, t)
 		}
 	}
 	for id := range ts.plain {
-		if !seen[id] {
+		if !seen[id] && !listing.Incomplete {
 			delete(ts.plain, id)
 		}
 	}
@@ -259,20 +262,22 @@ func (ts *terminals) create(replyID, cwd string, shell terminalShell, rows, cols
 		return TerminalInfo{}, err
 	}
 	t := ts.get(id)
-	conn := ts.host.Client(id)
-	if t == nil || conn == nil {
+	if t == nil {
 		_ = ts.host.Stop(id)
 		ts.sync()
 		return TerminalInfo{}, errTerminalLost
 	}
-	t.mu.Lock()
-	t.rows, t.cols = rows, cols
-	t.mu.Unlock()
-	if _, err := conn.Spawn(wsholder.SpawnSpec{Argv: shell.Argv, Cwd: cwd, Env: shell.Env, Mode: "pty", Rows: rows, Cols: cols}); err != nil {
+	if _, err := ts.host.Spawn(id, wsholder.SpawnSpec{Argv: shell.Argv, Cwd: cwd, Env: shell.Env, Mode: "pty", Rows: rows, Cols: cols}); err != nil {
 		_ = ts.host.Stop(id)
 		ts.sync()
 		return TerminalInfo{}, fmt.Errorf("start %s: %w", shell.Argv[0], err)
 	}
+	t.mu.Lock()
+	t.rows, t.cols = rows, cols
+	t.mu.Unlock()
+	// Go admission replaces the reserved placeholder with its attached child.
+	// Refresh that status before returning the terminal to the creating page.
+	ts.sync()
 	fmt.Fprintf(ts.log, "dashboard: terminal %s opened from %s in %s (%s)\n", id, replyID, cwd, shell.Argv[0])
 	return t.info(), nil
 }
@@ -490,10 +495,7 @@ func (t *terminal) replay() {
 		// By the time the holder's answer is here, the reader has passed
 		// on every record the holder sent before it: from the answer on,
 		// the stream is the replayed one.
-		err := errTerminalLost
-		if conn := t.host.Client(t.id); conn != nil {
-			_, _, err = conn.Replay(low)
-		}
+		err := t.host.ReplayFrom(t.id, low)
 		t.mu.Lock()
 		if err != nil {
 			// The viewers the replay was for connect again and ask anew.
@@ -590,17 +592,9 @@ func (t *terminal) input(v *termViewer, data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	conn := t.host.Client(t.id)
-	if conn == nil {
+	err := t.host.Input(t.id, data, false)
+	if errors.Is(err, wsholder.ErrDetached) {
 		return errTerminalLost
-	}
-	err := conn.Input(data, false)
-	if err != nil {
-		select {
-		case <-conn.Done():
-			return errTerminalLost
-		default:
-		}
 	}
 	return err
 }
@@ -656,8 +650,7 @@ func (t *terminal) applySizeLocked(rows, cols int) {
 	if same {
 		return
 	}
-	conn := t.host.Client(t.id)
-	if conn == nil || conn.Resize(rows, cols) != nil {
+	if t.host.Resize(t.id, rows, cols) != nil {
 		return
 	}
 	t.mu.Lock()

@@ -101,7 +101,13 @@ func TestDocFrameDesktopModifiedClickGoesToHost(t *testing.T) {
 	}
 	js := string(data)
 	from, to := "  var desktop = ", "  d.addEventListener(\"keydown\""
-	i, j := strings.Index(js, from), strings.Index(js, to)
+	i := strings.Index(js, from)
+	j := -1
+	if i >= 0 {
+		if rel := strings.Index(js[i:], to); rel >= 0 {
+			j = i + rel
+		}
+	}
 	if i < 0 || j < i {
 		t.Fatalf("doc-frame.js lacks the span from %q to %q", from, to)
 	}

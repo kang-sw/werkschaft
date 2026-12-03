@@ -105,7 +105,8 @@ type TicketInfo struct {
 	Plans              []string          `json:"plans,omitempty"`
 	Skeletons          []string          `json:"skeletons,omitempty"`
 	Completed          string            `json:"completed,omitempty"`
-	ResultPresent      bool              `json:"result_present"`
+	Dropped            string            `json:"dropped,omitempty"`
+	ResultPresent     bool              `json:"result_present"`
 	UnresolvedPhases   []string          `json:"unresolved_phases,omitempty"`
 	Phases             []TicketPhase     `json:"phases,omitempty"`
 	MatchingSnippets   []string          `json:"matching_snippets,omitempty"`
@@ -646,6 +647,7 @@ func readTicketFromBytes(relPath, status, text string) TicketInfo {
 	info.Skeletons = scalarList(fm["skeletons"])
 	info.Assignee = scalarList(fm["assignee"])
 	info.Completed, _ = fm["completed"].(string)
+	info.Dropped, _ = fm["dropped"].(string)
 	info.RouteFactsPresent, info.RouteFacts = ticketRouteFacts(text)
 	info.BlockedHeadings = blockedHeadings(text)
 	for _, phase := range phases {

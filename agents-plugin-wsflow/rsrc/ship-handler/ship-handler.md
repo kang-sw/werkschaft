@@ -5,7 +5,7 @@ delegates: false
 role: delegate
 tier: small
 tier-role: ship-handler
-tier-parent: implement:*
+tier-parent: orchestrate:*
 includes:
   - delegate-report
 ---

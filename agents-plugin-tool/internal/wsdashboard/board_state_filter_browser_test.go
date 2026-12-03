@@ -321,3 +321,10 @@ State filter frame identity sentinel.</wb:body><wb:panel recap="Panel history">P
 		t.Fatalf("isolated board state filter browser: %v", runErr)
 	}
 }
+
+func (*stateFilterTerminalHost) Spawn(string, wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
+	return wsholder.ChildStatus{}, wsholder.ErrDetached
+}
+func (*stateFilterTerminalHost) Input(string, []byte, bool) error { return wsholder.ErrDetached }
+func (*stateFilterTerminalHost) ReplayFrom(string, uint64) error  { return wsholder.ErrDetached }
+func (*stateFilterTerminalHost) Resize(string, int, int) error    { return wsholder.ErrDetached }

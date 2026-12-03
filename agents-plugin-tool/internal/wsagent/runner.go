@@ -138,6 +138,9 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// RemoteMail observes only trusted mail submitted to the active model turn.
+	RemoteMail RemoteMailHooks
+
 	// ParentHarness reads an external CLI lead's harness from the daemon's
 	// in-memory session index. It must not read session files.
 	ParentHarness func(replyID string) string
@@ -318,6 +321,11 @@ type Options struct {
 	// conversation closes or its backend process exits unexpectedly
 	// (reason: "close" or "crash"). Must not block on the runner.
 	OnCompanionClose func(role, replyID, wsKey, reason string)
+	// OnRevokeDaemonGrants, when not nil, is called whenever a session's timed
+	// daemon-control auto-approval grants must be revoked immediately: on
+	// setDashboardControlAccess(false), conversation close (finishClose), and
+	// every process exit (processEnded). Must not block on the runner.
+	OnRevokeDaemonGrants func(replyID string)
 	// LiveHost is the daemon's in-memory snapshot hand-off. The daemon sets
 	// it before Start; nil keeps the legacy file-only projection.
 	LiveHost wsdashboard.LiveHost
@@ -439,6 +447,7 @@ type Runner struct {
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
 	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
 	compactionSummary CompactionSummaryWiring
+	supervisorRunning bool // under mu; one serial supervisor batch across ticks
 	supervisor        SupervisorWiring
 	supervisorDiff    func(ctx context.Context, dir string) string
 
@@ -584,6 +593,12 @@ type Runner struct {
 	// token, and mcpTokenOf by conversation id.
 	mcpTokens  map[string]*mcpToken
 	mcpTokenOf map[string]string
+	// mcpPending tracks persisted session tokens scheduled for startup
+	// reattach before their process/holder restoration settles, keyed by
+	// token, with mcpPendingByID indexing conversation reply-id -> token.
+	// Guarded by mu.
+	mcpPending     map[string]*mcpPendingRecovery
+	mcpPendingByID map[string]string
 	// mcpWaitMisses correlates early timeouts with later worker restoration.
 	// It holds only bounded, ephemeral digests under mu.
 	mcpWaitMisses map[[32]byte]struct{}

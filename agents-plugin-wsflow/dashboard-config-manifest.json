@@ -56,6 +56,14 @@
       "description": "Most stored size, in KiB, of each tool input, tool output or raw line in the audit record, measured as written to disk. A longer body is stored as its first and last halves with a marker giving its full size; the middle is not kept and cannot be searched. Secrets are masked over the whole body before it is cut. It must stay at most 1/16 of the effective per-session cap (see dashboard.audit_session_cap_mib). Only the global value applies; read when the daemon starts."
     },
     {
+      "key": "dashboard.session_retention_days",
+      "type": "integer",
+      "minimum": 1,
+      "default": 30,
+      "default_scope": "global",
+      "description": "Days closed or deleted sessions and their conversation history are kept after their last activity. Only the global value applies; read when the daemon starts and checked hourly."
+    },
+    {
       "key": "dashboard.audit_retention_days",
       "type": "integer",
       "minimum": 1,
@@ -107,6 +115,26 @@
       "default": "off",
       "default_scope": "global",
       "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
+    },
+    {
+      "key": "dashboard.companion_window_mode",
+      "type": "enum",
+      "enum": [
+        "bottom",
+        "scene-front",
+        "menu-slot",
+        "menu-full"
+      ],
+      "default": "bottom",
+      "default_scope": "global",
+      "description": "How the companion scene window sits in the left rail while a scene is on: inline at the bottom, a fixed scenic bay in front of the list, or behind floating workspace cards. Only the global value applies."
+    },
+    {
+      "key": "dashboard.companion_stage_scene_view",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Camera viewpoint ID for the active 3D companion scenic window. Leave empty for the scene's default view; unrecognized or cross-scene IDs fall back to the active scene's default without modifying the stored value. Only the global value applies."
     },
     {
       "key": "dashboard.companion_stage_scene_tod",

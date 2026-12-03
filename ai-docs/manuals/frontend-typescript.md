@@ -42,6 +42,8 @@ Run from `agents-plugin-tool/frontend/`:
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
 | `node build.mjs --check` | Compile in memory, write nothing, never installs. |
+| `node build.mjs --target=site` | Build the standalone remote-chat PWA into git-ignored `site/remote/app.mjs`. |
+| `node build.mjs --target=site --check` | Check the standalone PWA compilation in memory without writing output. |
 
 A full build takes tens of milliseconds.
 

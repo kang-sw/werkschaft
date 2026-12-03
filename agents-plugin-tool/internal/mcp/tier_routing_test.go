@@ -365,7 +365,13 @@ func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
 	if want := "recommended-tier: large\nrecommended-model: codex-large\nrecommended-reasoning-effort: high"; daemon != want {
 		t.Fatalf("default-chain daemon metadata = %q, want %q", daemon, want)
 	}
+	// ticket-reviewer-design sits under critique: re-pointing review leaves
+	// it on the caller, re-pointing critique moves it.
 	setRouting(t, f.s, `{"nodes":{"review":{"*":"claude.*"}}}`)
+	if again := metadata(renderResponse(t, f.s, f.leadKey, "ticket-reviewer-design", codexInitDaemon, nil)); again != daemon {
+		t.Fatalf("review routing moved a critique role: %q", again)
+	}
+	setRouting(t, f.s, `{"nodes":{"critique":{"*":"claude.*"}}}`)
 	if daemon = metadata(renderResponse(t, f.s, f.leadKey, "ticket-reviewer-design", codexInitDaemon, nil)); !strings.HasPrefix(daemon, "recommended-tier: claude.large\nrecommended-model: sonnet") {
 		t.Fatalf("mapped daemon metadata = %q", daemon)
 	}

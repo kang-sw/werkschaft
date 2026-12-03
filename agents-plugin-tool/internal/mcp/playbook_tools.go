@@ -28,7 +28,7 @@ func printPlaybook(s *Server, rsrcRoot fs.FS, name string, callerContext map[str
 // printPlaybookForCaller is printPlaybook for the caller holding callerKey
 // and selecting profile (see renderPlaybookBodyForCaller).
 func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, workflowLang string, overrideLookup overrideLookupFn) (string, string, error) {
-	// playbook.read exposes no tier_override arg — always "" (frontmatter tier).
+	// playbook.read takes no tier spec — always "" (frontmatter tier).
 	body, recommendedTier, err := renderPlaybookBodyForCaller(s, callerKey, profile, rsrcRoot, name, callerContext, configOpts, "", "", workflowLang, overrideLookup, "", true)
 	if err != nil {
 		return "", "", err
@@ -81,6 +81,13 @@ func renderPlaybook(s *Server, rsrcRoot fs.FS, worktreeRoot, name string, caller
 // caller's session key and profile its playbook profile (see
 // renderPlaybookBodyForCaller).
 func renderPlaybookWithPlan(s *Server, callerKey, profile string, rsrcRoot fs.FS, worktreeRoot, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, planStem string) (promptPath string, planPath string, recommendedTier string, err error) {
+	return renderPlaybookWithPlanGrouped(s, callerKey, profile, rsrcRoot, worktreeRoot, name, "", callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, planStem)
+}
+
+// renderPlaybookWithPlanGrouped is renderPlaybookWithPlan with an explicit tier
+// group. name must be the pure stem: it keys the loader, the wsflow context
+// bridge, and the tmp file name, and a ':' in a file name is invalid on Windows.
+func renderPlaybookWithPlanGrouped(s *Server, callerKey, profile string, rsrcRoot fs.FS, worktreeRoot, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, planStem string) (promptPath string, planPath string, recommendedTier string, err error) {
 	templateContext := callerContext
 	var renderContext map[string]string
 	if s.noAgentMode() && wsflowRenderEligibleStems[name] && len(callerContext) > 0 {
@@ -93,7 +100,7 @@ func renderPlaybookWithPlan(s *Server, callerKey, profile string, rsrcRoot fs.FS
 		}
 		templateContext, renderContext = splitDeclaredRenderContext(callerContext, declared)
 	}
-	body, recommendedTier, err := renderPlaybookBodyForCaller(s, callerKey, profile, rsrcRoot, name, templateContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, false)
+	body, recommendedTier, err := renderPlaybookBodyGrouped(s, callerKey, profile, rsrcRoot, name, group, templateContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, false)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -192,6 +199,17 @@ func splitDeclaredRenderContext(callerContext map[string]string, declared map[st
 // knob variants and recommended tier, without the trailing newline the tool
 // result adds.
 func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]string) (string, error) {
+	// Old installed skill shims still read this stem from a newer daemon.
+	// Resolve skillRef after the connection's namespace/command selection;
+	// the retired resource must not be needed to serve this T0 redirect.
+	if name == "lead-discuss" {
+		return fmt.Sprintf("# Discuss (Retired)\n\n"+
+			"`%s` has been retired into the workflow manual's\n"+
+			"`### Discussion` section. Apply `### Discussion` and `### Asking the user`\n"+
+			"from the manual already in your lead instructions (or load it via\n"+
+			"`%s/workflow_manual` if absent); no separate playbook read is\n"+
+			"needed.", s.skillRef(name), s.runtimeNamespace()), nil
+	}
 	rsrcRoot, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return "", err
@@ -223,7 +241,7 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if err != nil {
 		return "", err
 	}
-	// The remaining manual/discussion knob variants run after rendering;
+	// The remaining manual knob variants run after rendering;
 	// ticket knob markers resolve in the shared render core.
 	knobResolver := s.sessionResolver(keyStr, builtinConfigDefaults())
 	whiteboardOn, err := s.whiteboardEnabled(&knobResolver, keyStr)

@@ -317,17 +317,12 @@
     })
   });
 
-  // Explicit :root[data-theme] wins; otherwise follow prefers-color-scheme
-  // (matching dashboard CSS), defaulting to dark when media queries are absent.
-  function resolveThemeMode(doc, win) {
+  // :root[data-theme="light"] is light; anything else (dark, unpinned, auto,
+  // system, empty) is dark, matching dashboard CSS.
+  function resolveThemeMode(doc) {
     const root = doc?.documentElement || null;
     const attr = root?.getAttribute?.("data-theme") || root?.dataset?.theme || "";
-    if (attr === "light" || attr === "dark") return attr;
-    try {
-      const mq = typeof win?.matchMedia === "function" ? win.matchMedia("(prefers-color-scheme: dark)") : null;
-      if (mq && typeof mq.matches === "boolean") return mq.matches ? "dark" : "light";
-    } catch (_) { /* ignore */ }
-    return "dark";
+    return attr === "light" ? "light" : "dark";
   }
 
   function makeStudioEnvScene(THREE) {
@@ -404,7 +399,6 @@
     let themeChanges = 0;
     let sceneOverride = false;
     let observer = null;
-    let mediaQuery = null;
     let envTarget = null;
     let envTexture = null;
     let envFailed = false;
@@ -492,11 +486,6 @@
         observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
       } catch (_) { observer = null; }
     }
-    try {
-      mediaQuery = typeof win?.matchMedia === "function" ? win.matchMedia("(prefers-color-scheme: dark)") : null;
-      if (mediaQuery?.addEventListener) mediaQuery.addEventListener("change", refresh);
-      else if (mediaQuery?.addListener) mediaQuery.addListener(refresh);
-    } catch (_) { mediaQuery = null; }
     refresh();
 
     function ensureEnvironment() {
@@ -568,7 +557,6 @@
         themeChanges,
         sceneOverride,
         observing: !!observer,
-        followsMedia: !!mediaQuery,
         keyIntensity: key ? key.intensity : p.key.intensity,
         fillIntensity: fill ? fill.intensity : p.fill.intensity,
         rimIntensity: rim ? rim.intensity : p.rim.intensity,
@@ -584,12 +572,7 @@
     function dispose() {
       sceneOverride = false;
       try { observer?.disconnect?.(); } catch (_) { /* ignore */ }
-      try {
-        if (mediaQuery?.removeEventListener) mediaQuery.removeEventListener("change", refresh);
-        else if (mediaQuery?.removeListener) mediaQuery.removeListener(refresh);
-      } catch (_) { /* ignore */ }
       observer = null;
-      mediaQuery = null;
       if (scene) for (const l of lights) scene.remove(l);
       for (const m of envMaterials) { if (m.envMap === envTexture) m.envMap = null; }
       envMaterials.clear();
@@ -697,10 +680,14 @@
   // Size against the docked 280 CSS px height, retaining authored ratios until
   // the 1.1..1.5 device-pixel safety clamp. Studio scales proportionally.
   const normalizedOutlines = new WeakSet();
-  function normalizeOutline(mat) {
+  function normalizeOutline(mat, renderer) {
     if (!mat.isOutline || mat.outlineWidthMode === "none" || normalizedOutlines.has(mat)) return false;
     normalizedOutlines.add(mat);
-    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const rawDpr = renderer?.getPixelRatio?.();
+    const maxDpr = C.MAX_STAGE_DPR || 1.5;
+    const dpr = Number.isFinite(rawDpr) && rawDpr > 0
+      ? rawDpr
+      : Math.min(maxDpr, Math.max(1, window.devicePixelRatio || 1));
     const ratio = Number.isFinite(mat.outlineWidthFactor) ? mat.outlineWidthFactor / 0.0008 : 1;
     mat.outlineWidthFactor = clamp(1.5 * ratio, 1.1, 1.5) / (140 * dpr);
     // The MToon setter itself increments material.version (needsUpdate).
@@ -734,7 +721,7 @@
       if (!mat || seenMats.has(mat)) return;
       seenMats.add(mat);
       if (mat.isOutline) {
-        if (normalizeOutline(mat)) stats.outlinesNormalized++;
+        if (normalizeOutline(mat, renderer)) stats.outlinesNormalized++;
         return;
       }
       if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {

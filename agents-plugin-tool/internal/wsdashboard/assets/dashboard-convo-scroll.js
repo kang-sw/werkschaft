@@ -265,7 +265,10 @@
     }
     function restoreAnchor(tok, sync) {
       if (!tok || !convo) return;
-      if (mode === FOLLOW) queuePin();
+      if (mode === FOLLOW) {
+        // Boot owns a phased geometry snapshot; ordinary swaps must pin before paint.
+        if (sync && !(typeof swapBoot !== "undefined" && swapBoot)) pin(); else queuePin();
+      }
       else if (mode === READING) { if (sync) compensate(); else queueComp(); }
       queueBtn();
     }

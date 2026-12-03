@@ -140,17 +140,19 @@ test('state pushes apply maximized, focus, title, theme and hover states', () =>
   const s = load();
   const set = s.subscribed.state;
   assert.equal(set, s.ctx.werkschaftStrip.set);
-  set({ maximized: true, focused: false, title: 'Doc', theme: 'dark', maxHover: true, maxPressed: true });
+  set({ maximized: true, focused: false, title: 'Doc', theme: 'dark', maxHover: true, maxPressed: true, customCaps: true });
   assert.ok(s.rootEl.classList.contains('maximized'));
   assert.ok(s.rootEl.classList.contains('unfocused'));
+  assert.ok(s.rootEl.classList.contains('custom-caps'));
   assert.equal(s.max.attrs.get('aria-label'), 'Restore');
   assert.equal(s.title.textContent, 'Doc');
   assert.equal(s.title.title, 'Doc');
   assert.equal(s.rootEl.dataset.theme, 'dark');
   assert.ok(s.max.classList.contains('is-hover') && s.max.classList.contains('is-pressed'));
-  set({ maximized: false, focused: true, theme: 'sepia', maxHover: false, maxPressed: false });
+  set({ maximized: false, focused: true, theme: 'sepia', maxHover: false, maxPressed: false, customCaps: false });
   assert.ok(!s.rootEl.classList.contains('maximized'));
   assert.ok(!s.rootEl.classList.contains('unfocused'));
+  assert.ok(!s.rootEl.classList.contains('custom-caps'));
   assert.equal(s.max.attrs.get('aria-label'), 'Maximize');
   assert.equal(s.rootEl.dataset.theme, undefined);
   set({ title: 5 });
@@ -173,4 +175,103 @@ test('context menu is suppressed; werkschaftStrip is frozen and fixed', () => {
   assert.ok(prevented);
   assert.ok(Object.isFrozen(s.ctx.werkschaftStrip));
   assert.throws(() => vm.runInContext("'use strict'; window.werkschaftStrip = 1", s.ctx), /read only/);
+});
+
+test('bundled fallback pages declare capability and gate all titlebar and Linux caption layout', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const name of ['index.html', 'python-missing.html']) {
+    const html = fs.readFileSync(path.join(__dirname, '../ui', name), 'utf8');
+    assert.match(html, /name="ws-unified-titlebar" content="1"/);
+    assert.match(html, /class="local-titlebar"/);
+    assert.match(html, /id="desktop-menu"/);
+    assert.match(html, /aria-label="Application menu"/);
+    assert.match(html, /id="desktop-caps"/);
+    assert.match(html, /data-cap="minimize"/);
+    assert.match(html, /data-cap="toggle-maximize"/);
+    assert.match(html, /data-cap="close"/);
+    assert.match(html, /titlebar.js/);
+  }
+  const css = fs.readFileSync(path.join(__dirname, '../ui/titlebar.css'), 'utf8');
+  assert.match(css, /\.local-titlebar, \.desktop-caps \{ display: none/);
+  assert.match(css, /:root\[data-desktop-titlebar\]/);
+  assert.match(css, /:root\[data-desktop-titlebar="linux"\] \.desktop-caps/);
+  assert.match(css, /width: 46px; height: 36px/);
+  const stripCss = fs.readFileSync(path.join(__dirname, '../ui/strip.css'), 'utf8');
+  assert.match(stripCss, /:root\.custom-caps \.caps \{ visibility: visible/);
+});
+
+test('local fallback titlebar.js wires Linux caption commands and maximized state without redundant writes', () => {
+  const titlebarSource = fs.readFileSync(path.join(UI, 'titlebar.js'), 'utf8');
+  const attrs = new Map();
+  const props = new Map();
+  let propWrites = 0;
+  const maxAttrs = new Map();
+  const rootEl = {
+    hasAttribute: (k) => attrs.has(k),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    style: {
+      getPropertyValue: (k) => props.get(k) || '',
+      setProperty: (k, v) => { props.set(k, v); propWrites++; },
+    },
+  };
+  const listeners = {};
+  const maxBtn = { setAttribute: (k, v) => maxAttrs.set(k, v) };
+  const menuBtn = {
+    addEventListener: (_t, fn) => { listeners.menu = fn; },
+    getBoundingClientRect: () => ({ left: 40, bottom: 36 }),
+  };
+  const caps = { addEventListener: (_t, fn) => { listeners.caps = fn; } };
+  const calls = [];
+  const win = {
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    __wsDesktopTitlebar: {
+      popup: (pt) => calls.push(['popup', pt]),
+      minimize: () => calls.push(['minimize']),
+      toggleMaximize: () => calls.push(['toggleMaximize']),
+      close: () => calls.push(['close']),
+    },
+  };
+  const ctx = {
+    window: win,
+    document: {
+      documentElement: rootEl,
+      querySelector: (sel) => (sel === '.desktop-cap.max' ? maxBtn : menuBtn),
+      getElementById: (id) => (id === 'desktop-caps' ? caps : null),
+    },
+    Number,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(titlebarSource, ctx);
+
+  // Inert without data-desktop-titlebar.
+  listeners['ws-titlebar-change']({ detail: { inset: 138, maximized: true } });
+  listeners.caps({ target: { closest: () => ({ getAttribute: () => 'minimize' }) } });
+  assert.equal(propWrites, 0);
+  assert.deepEqual(calls, []);
+
+  // Active on Linux: updates inset/maximized and fires commands.
+  attrs.set('data-desktop-titlebar', 'linux');
+  listeners['ws-titlebar-change']({ detail: { inset: 138, maximized: true } });
+  assert.equal(props.get('--desktop-caption-inset'), '138px');
+  assert.equal(propWrites, 1);
+  assert.equal(attrs.get('data-desktop-maximized'), '1');
+  assert.equal(maxAttrs.get('aria-label'), 'Restore');
+  listeners['ws-titlebar-change']({ detail: { inset: 138, maximized: false } });
+  assert.equal(propWrites, 1, 'same inset does not rewrite CSS variable');
+  assert.equal(attrs.has('data-desktop-maximized'), false);
+  assert.equal(maxAttrs.get('aria-label'), 'Maximize');
+
+  for (const cap of ['minimize', 'toggle-maximize', 'close']) {
+    listeners.caps({ target: { closest: () => ({ getAttribute: () => cap }) } });
+  }
+  listeners.menu({ currentTarget: menuBtn });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['minimize'], ['toggleMaximize'], ['close'], ['popup', { x: 40, y: 36 }]]);
+
+  // Windows mode ignores Linux caption clicks.
+  attrs.set('data-desktop-titlebar', 'win32');
+  listeners.caps({ target: { closest: () => ({ getAttribute: () => 'close' }) } });
+  assert.equal(calls.length, 4);
 });

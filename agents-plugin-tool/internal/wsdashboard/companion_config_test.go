@@ -73,13 +73,15 @@ func TestCompanionConfigNotificationRequiresMachineCredential(t *testing.T) {
 	}
 }
 
-// The shell drops all js.settings.* strings (they live in the Settings page
-// bundle) while keeping the companion stage and quick-menu strings.
+// The shell keeps scene/view settings labels for the quick menu and drops
+// every other settings string.
 func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 	for _, lang := range wsi18n.Languages() {
-		script := string(wsi18n.ScriptExcept(lang.Code, "js.settings."))
+		script := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
 		for _, dropped := range []string{
 			"js.settings.save",
+			"js.settings.key.dashboard.companion_stage_scene_tod.label",
+			"js.settings.key.dashboard.companion_stage_scene_quality.label",
 			"js.settings.key.dashboard.lan_enabled.label",
 			"js.settings.key.dashboard.companion_pack.label",
 			"js.settings.companion.group.core.title",
@@ -88,7 +90,16 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 				t.Errorf("%s: the shell keeps settings-page string %s", lang.Code, dropped)
 			}
 		}
-		for _, id := range []string{"js.companion.settings", "js.companion.return_home", "js.companion.reset_size", "js.companion.hide", "js.companion.reload"} {
+		for id := range wsi18n.Table(lang.Code) {
+			if !strings.HasPrefix(id, "js.settings.") {
+				continue
+			}
+			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
+			if strings.Contains(script, strconv.Quote(id)) != keep {
+				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
+			}
+		}
+		for _, id := range []string{"js.settings.key.dashboard.companion_stage_scene.label", "js.settings.key.dashboard.companion_stage_scene.colosseum", "js.settings.key.dashboard.companion_stage_scene.moraine", "js.settings.key.dashboard.companion_stage_scene.off", "js.settings.key.dashboard.companion_stage_scene_view.label", "js.settings.key.dashboard.companion_stage_scene_view.grand-rim", "js.settings.key.dashboard.companion_stage_scene_view.sunbeam", "js.settings.key.dashboard.companion_stage_scene_view.arch-portal", "js.settings.key.dashboard.companion_stage_scene_view.facade", "js.settings.key.dashboard.companion_stage_scene_view.sky-crown", "js.settings.key.dashboard.companion_stage_scene_view.outlook", "js.companion.settings", "js.companion.return_home", "js.companion.reset_size", "js.companion.hide", "js.companion.reload"} {
 			if !strings.Contains(script, strconv.Quote(id)) {
 				t.Errorf("%s: the shell lacks companion string %s", lang.Code, id)
 			}
@@ -143,7 +154,7 @@ func TestGlobalConfigNotificationReloadsTheAgentHost(t *testing.T) {
 	if !d.NotifyCompanionConfigChange(d.dir, path) || agents.reloads != 2 {
 		t.Fatalf("in-process notification: reloads %d", agents.reloads)
 	}
-	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns} {
+	for _, key := range []string{CompanionEnabledKey, CompanionDirectorKey, wsconfig.ItemAgentKeepAwakeDuringTurns, wsconfig.ItemBootstrapAlarm} {
 		if !IsDaemonGlobalConfigKey(key) {
 			t.Errorf("%s is not a daemon global key", key)
 		}

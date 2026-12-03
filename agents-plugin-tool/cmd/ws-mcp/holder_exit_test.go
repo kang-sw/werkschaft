@@ -106,3 +106,36 @@ func TestPersistHolderExit(t *testing.T) {
 		t.Fatalf("foreign row changed: %+v", got)
 	}
 }
+
+func TestPersistCoreHolderExitUsesMemoryListing(t *testing.T) {
+	dir := t.TempDir()
+	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{ReplyID: "abc", Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	session := json.RawMessage(`{"kind":"lead","reply_id":"abc"}`)
+	old := wsholder.Descriptor{ID: "gc-old-1", StartedAt: 10, Session: session}
+	listing := func() wsholder.Listing {
+		return wsholder.Listing{Holders: []wsholder.Info{{ID: "gc-new-1", StartedAt: 20000, Session: session}}}
+	}
+	save := persistHolderExit(dir, listing)
+	if err := save(old, wsholder.Exit{Reason: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := wsdashboard.ReadRegistration(dir, "abc")
+	if err != nil || row.HostExitReason != "" {
+		t.Fatalf("new Core lead overwritten: %+v %v", row, err)
+	}
+	// A regular file at holders/ makes any legacy directory read fail. The
+	// supplied memory view must still allow the current Core exit to persist.
+	if err := os.WriteFile(filepath.Join(dir, "holders"), []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	empty := func() wsholder.Listing { return wsholder.Listing{} }
+	if err := persistHolderExit(dir, empty)(old, wsholder.Exit{Reason: "child_exited", StoppedAt: "2026-12-02T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err = wsdashboard.ReadRegistration(dir, "abc")
+	if err != nil || row.HostExitReason != "child_exited" {
+		t.Fatalf("Core exit absent: %+v %v", row, err)
+	}
+}

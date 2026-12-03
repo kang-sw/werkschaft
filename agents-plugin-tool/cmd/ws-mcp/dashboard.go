@@ -14,12 +14,14 @@ import (
 	"syscall"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -221,8 +223,18 @@ func dashboardCommand(args []string) {
 		}
 		return ""
 	}
+	revokeDaemonGrants := func(replyID string) {
+		if host != nil {
+			if d := host.live.Load(); d != nil {
+				d.RevokeDaemonGrantsForSession(replyID)
+			}
+		}
+	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	remoteMail := newRemoteMailbox(logw)
+	remoteBridge := newRemoteBridge(logw)
+	companionHooks.remote = remoteMail
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -254,7 +266,7 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -266,6 +278,7 @@ func dashboardCommand(args []string) {
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
+			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
 			d.Index().Reread(wsmailbox.ReplyID(key))
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
@@ -345,10 +358,17 @@ func dashboardCommand(args []string) {
 		SessionForgotten: func(id string) { cron.sessionForgotten(agents, id) },
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
+		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			if err := remoteMail.open(dir, d, agents); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
+			}
+			if err := remoteBridge.open(dir, d, remoteMail); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge unavailable: %v\n", err)
+			}
 			hiredFn := d.RecordHired
 			onHired.Store(&hiredFn)
 		},
@@ -385,8 +405,18 @@ func dashboardCommand(args []string) {
 			run(closePool)
 			run(companion.Close)
 			wg.Wait()
+			if err := remoteBridge.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote bridge close: %v\n", err)
+			}
+			if err := remoteMail.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: remote mailbox close: %v\n", err)
+			}
 		},
 	})
+	if err != nil {
+		_ = remoteBridge.close()
+		_ = remoteMail.close()
+	}
 	if errors.Is(err, wsdashboard.ErrLocked) {
 		closePool()
 		closeTracker()
@@ -403,6 +433,13 @@ func dashboardCommand(args []string) {
 	// first mailbox call.
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
+	}
+	daemon.Index().Refresh()
+	if err := remoteMail.reconcile(context.Background()); err != nil {
+		fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
+	}
+	if err := remoteBridge.start(context.Background()); err != nil {
+		fmt.Fprintf(logw, "dashboard: remote bridge start: %v\n", err)
 	}
 	stopMailboxSweep := startMailboxSweep(logw)
 	// The export for a previous version runs under the dashboard lock: an
@@ -451,7 +488,7 @@ func dashboardCommand(args []string) {
 	defer execjob.SetActiveObserver(nil)
 	// Under the lock and with the runner started: a completion notice for
 	// a conversation the runner does not know yet would be dropped.
-	hostedExec := openHostedExec(dir, holders, agents, execLink, logw, execJobsChanged)
+	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	host.exec.Store(hostedExec)
 	// Settled either way (nil when unavailable): a cutover connection that
 	// arrived during the start lists its exec tools now, or learns there are none.
@@ -806,16 +843,38 @@ func credentialStatus(store *wscred.Store) func(provider string) (bool, error) {
 	}
 }
 
-func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *wsholder.Manager {
+func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink) *holderhub.Hub {
+	return newDashboardHoldersWithCore(dir, logw, execLink, wsholdergo.EnsureOptions{CacheDir: dir})
+}
+
+func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
+	var hub *holderhub.Hub
+	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
+		if hub == nil {
+			return wsholder.Listing{}
+		}
+		return hub.Snapshot()
+	}))
+
 	holders := wsholder.New(wsholder.Options{
 		Dir:          filepath.Join(dir, wsholder.DirName),
-		Python:       os.Getenv(wsholder.PythonEnv),
 		Log:          logw,
-		OnExit:       execLink.onExit(persistHolderExit(dir)),
+		OnExit:       onExit,
 		AuditChannel: true,
 	})
-	holders.AddSink(execLink)
-	return holders
+	coreManager, err := wsholdergo.NewManager(opts)
+	if err != nil {
+		panic(err)
+	} // dir is the daemon's already resolved absolute state directory.
+	ptyOpts := opts
+	ptyOpts.Kind = "pty"
+	ptyManager, err := wsholdergo.NewManager(ptyOpts)
+	if err != nil {
+		panic(err)
+	}
+	hub = holderhub.New(holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit})
+	hub.AddSink(execLink)
+	return hub
 }
 
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {

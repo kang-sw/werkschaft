@@ -1,3 +1,8 @@
+  function railHome() {
+    if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
+    railOpen(false);
+    go("/");
+  }
   // --- session rail ------------------------------------------------------------
   // The rail (r-rail) is one render shared by every session page, in the
   // order, tree, and with the stars of the daemon's rail layout (a drag or
@@ -32,7 +37,7 @@
     } catch (_) {}
     return false;
   }
-  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
+  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
   var RAIL_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null;
   var RAIL_SCROLL_KEY = "ws.dashboard.railscroll";
   // rp is the open rail popover (the next blocks): its controller P, kind,
@@ -135,6 +140,7 @@
     var r = region("rail");
     if (!r || !WsRail) return;
     WsRail.marks(r, railSets, rid);
+    if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
     railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
     q(".wthd", r).forEach(function (hd) {
@@ -742,9 +748,7 @@
         var home = t.closest && t.closest(".rail-home");
         if (home) {
           e.preventDefault();
-          if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-          railOpen(false);
-          go("/");
+          railHome();
           return;
         }
         var memo = t.closest && t.closest(".memo-count");
@@ -886,9 +890,7 @@
       var home = t.closest && t.closest(".rail-home");
       if (home) {
         e.preventDefault();
-        if (!shell) { saveDraft(); if (memoPad) memoPad.remember(); }
-        railOpen(false);
-        go("/");
+        railHome();
         return;
       }
       var revealJump = t.closest && t.closest(".conv-reveal-jump");
@@ -1201,9 +1203,7 @@
       if (grp && railEl.contains(grp)) {
         var box = WsRail.activeRowsBox(grp);
         if (box) {
-          var fold = box.querySelector(":scope > .rfold");
-          var fr = fold ? fold.getBoundingClientRect() : null;
-          if (!fr || !fr.height || y < fr.top) {
+          {
             var topRows = WsRail.activeTopRows(box);
             var frac = 0;
             if (topRows.length) {
@@ -1229,9 +1229,7 @@
     } else if (box) {
       var br = box.getBoundingClientRect();
       left = br.left; width = br.width;
-      var fold = box.querySelector(":scope > .rfold");
-      var fr = fold ? fold.getBoundingClientRect() : null;
-      top = Math.round(((fr && fr.height) ? fr.top : br.top) - 1);
+      top = Math.round(br.top - 1);
     } else {
       rdLine(null);
       return;
@@ -1347,7 +1345,7 @@
       if (!item || rdPeers(item).length < 2) return;
     }
     var touch = e.pointerType === "touch";
-    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
+    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, nativeCandidate: shell && !grip && !touch && !!rcRailPayload(t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
     if (rdrag.hold) rdrag.timer = setTimeout(function () { if (rdrag && !rdrag.on) rdBegin(); }, RD_HOLD);
   }
   function rdBegin() {
@@ -1385,6 +1383,9 @@
     d.releaseTimer = 0;
     if (!d.on) {
       if (Math.abs(e.clientX - d.x0) <= RD_SLOP && Math.abs(e.clientY - d.y0) <= RD_SLOP) return;
+      // Horizontal body drags stay native for crossing into the chat drawer.
+      // Vertical moves and grip presses retain pointer-based rail reordering.
+      if (d.nativeCandidate && Math.abs(e.clientX - d.x0) > Math.abs(e.clientY - d.y0)) return;
       // A touch on a bar that moves before its hold is a scroll.
       if (d.hold) { rdEnd(null); return; }
       d.x = e.clientX;
@@ -1525,7 +1526,20 @@
     // still has focus; that must not cancel a drag over the rail.
     window.addEventListener("blur", function () { if (!doc.hasFocus()) rdEnd(null); });
     railEl.addEventListener("click", function (e) { if (rdragged) { e.preventDefault(); e.stopPropagation(); } }, true);
-    railEl.addEventListener("dragstart", function (e) { if (e.target.closest && e.target.closest(".rs, .wsbar, .wthd")) e.preventDefault(); });
+    railEl.addEventListener("dragstart", function (e) {
+      var source = e.target.closest && e.target.closest(".rs, .wsbar, .wthd");
+      if (!source) return;
+      var origin = rcDragOrigin && source && source.contains(rcDragOrigin) ? rcDragOrigin : e.target;
+      var payload = shell && rcRailPayload(origin);
+      if (!payload || !e.dataTransfer || (rdrag && (rdrag.on || !rdrag.nativeCandidate))) { e.preventDefault(); return; }
+      rdEnd(null);
+      e.dataTransfer.setData("application/x-ws-drag", JSON.stringify(payload));
+      e.dataTransfer.effectAllowed = "copy";
+      if (typeof rmCancel === "function") rmCancel(null);
+      rcStartRailDrag(payload);
+    });
+    railEl.addEventListener("dragend", function () { if (shell) rcEndRailDrag(); });
+    railEl.addEventListener("pointerdown", function (e) { rcDragOrigin = e.target; }, true);
     // A dragged touch is a drag, not a scroll or the long-press menu.
     railEl.addEventListener("touchmove", function (e) { if (rdrag && rdrag.on) e.preventDefault(); }, { passive: false });
     railEl.addEventListener("contextmenu", function (e) { if (rdrag && rdrag.touch) e.preventDefault(); });

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -31,6 +32,11 @@ type ConfigBackend struct {
 	// LoadAuditLimits reads the audit store knobs once at daemon start,
 	// clamped to a valid set with one warning per change.
 	LoadAuditLimits func() (wsauditstore.Limits, []string, error)
+	// LoadSessionRetention is read once at daemon start, like the audit knobs.
+	LoadSessionRetention func() time.Duration
+	// LoadBootstrapAlarmOff reads the global bootstrap_alarm setting ("off" ->
+	// true) at daemon start and on global config invalidation.
+	LoadBootstrapAlarmOff func() bool
 	// TierRouting describes the agent.tier_routing graph of scope (global or
 	// project; opts is the request's resolved options) for draft (nil: the
 	// scope's stored value; JSON null: cleared) with traces for the caller
@@ -531,6 +537,9 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	}
 	if isAgentGlobalConfigKey(mutation.Key) {
 		d.reloadAgentGlobalConfig()
+	}
+	if mutation.Key == wsconfig.ItemBootstrapAlarm {
+		d.loadBootstrapAlarm()
 	}
 	if IsCompanionConfigKey(mutation.Key) || mutation.Key == wsconfig.ItemWorkflowLang {
 		if err := d.refreshCompanion(); err != nil {

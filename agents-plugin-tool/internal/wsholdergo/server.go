@@ -337,6 +337,9 @@ func (s *Service) reserve() (string, error) {
 	if s.state != "accepting" {
 		return "", refusal("draining", "holder is draining")
 	}
+	if holderKind(s.endpoint.Kind).isPTY() && s.active+s.pending+s.unconsumed >= s.opts.Limits.TerminalEntries {
+		return "", refusal("capacity", "unacknowledged PTY result capacity reached")
+	}
 	if s.active+s.pending >= s.opts.Limits.LiveEntries {
 		return "", refusal("capacity", "live/reserved capacity reached")
 	}
@@ -365,7 +368,10 @@ func (s *Service) lookupLocked(id string) (*child, error) {
 	return nil, refusal("not_found", "unknown child")
 }
 func (s *Service) statusLocked(c *child) Status {
-	v := Status{ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	v := Status{StartedAt: c.startedAt, Acked: c.acked, ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	if c.skip != nil {
+		v.Audit = 1
+	}
 	if c.exit != nil {
 		e := *c.exit
 		v.Exit = &e
@@ -440,7 +446,7 @@ func (s *Service) evictTerminalLocked() {
 	for count > s.opts.Limits.TerminalEntries {
 		var victim *child
 		for _, c := range s.children {
-			if c.state != "exited" {
+			if c.state != "exited" || holderKind(s.endpoint.Kind).isPTY() && !c.acked {
 				continue
 			}
 			if victim == nil || (c.acked && !victim.acked) || (c.acked == victim.acked && c.terminalAt < victim.terminalAt) {

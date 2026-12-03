@@ -25,6 +25,8 @@ type companionStudioBinding struct {
 	context    companionStudioContext
 	validation map[string]string
 	observed   map[string]companionStudioFile
+	// previewWaiters wakes studio.preview callers when the browser acks a command.
+	previewWaiters map[string]chan struct{}
 }
 
 // Ephemeral Studio data has no recovery store; Type 5 pack files are authoritative.

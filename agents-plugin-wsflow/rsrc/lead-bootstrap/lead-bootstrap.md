@@ -11,7 +11,7 @@ Mode: user request
 - Template sources are `AGENTS.template.md` and `WORKFLOW.md` in this skill directory; read both before any action.
 - Canonical downstream workflow context is `AGENTS.md`.
 - `CLAUDE.md` is a compatibility shim whose body is `@AGENTS.md`.
-- Never overwrite project-specific sections: Architecture Rules, custom Code Standards entries, custom Project Knowledge entries.
+- Never overwrite project-specific sections: Architecture Rules, custom Project Knowledge entries, and any project-specific rules a project keeps under a legacy `## Code Standards` (v0052 removes only the generic defaults).
 - Merge surgically; flag unresolved conflicts inline with `<!-- CONFLICT: ... -->`.
 - Every migration item is idempotent; re-running on an already-migrated project produces no changes.
 - Index health checks are legacy/coexistence-only, apply only when a project still has `ai-docs/_index.md`, and are advisory; first pass reads `_index.md` only.
@@ -125,16 +125,16 @@ not have one. This flow only runs when a project still has one (gated by
 
 | Finding | Route |
 |---------|-------|
-| Source-derived detail | Compact to source pointers; use `{{.SkillNamespace}}:lead-discuss` if meaning is unclear |
+| Source-derived detail | Compact to source pointers; discuss unclear meaning using the workflow manual's `### Discussion` posture |
 | Behavior inventory | Compact to the tests and source that already state the behavior |
 | Modification knowledge | Prescriptive convention to `ai-docs/manuals/`; site-specific trap to a code comment at the site |
 | Static reference material | Compact to `ai-docs/ref/` or API-doc pointers |
 | Procedure or how-to content (has a one-line applicability description) | Move to `ai-docs/manuals/` with a `summary:` frontmatter line equal to that description |
-| Project reading map | `AGENTS.md`'s `## Project Orientation` section, or `{{.SkillNamespace}}:lead-discuss` when mixed with status claims |
+| Project reading map | `AGENTS.md`'s `## Project Orientation` section; discuss material mixed with status claims using the workflow manual's `### Discussion` posture |
 | Focus or ticket ordering | the lead-ticket procedure |
 | Work history | Compact to Git history, ticket archives, or roadmap pointers |
 | Duplicated doc map | Compact to start-here pointers |
-| Ambiguous project direction | `{{.SkillNamespace}}:lead-discuss` |
+| Ambiguous project direction | The workflow manual's `### Discussion` posture |
 
 ## On: user approves index cleanup
 

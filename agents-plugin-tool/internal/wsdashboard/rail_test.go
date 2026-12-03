@@ -1120,11 +1120,32 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("the worktree rows lack %s:\n%s", want, body)
 		}
 	}
-	if !strings.Contains(body, `<span class="wf">· root</span><button type="button" class="rnew"`) || !strings.Contains(body, `aria-expanded="false"><svg`) || !strings.Contains(body, `</svg></button><span class="gs"`) {
-		t.Errorf("the new-session button must be the icon alone, between the row's label and its change count:\n%s", body)
+	rnewPos := strings.Index(body, `<span class="wf">· root</span></span><button type="button" class="rnew"`)
+	if rnewPos < 0 || !strings.Contains(body, `aria-expanded="false"><svg`) || strings.Index(body, `<span class="gs"`) < rnewPos {
+		t.Errorf("rnew must follow .wt-label before .gs:\n%s", body)
 	}
 	if n := strings.Count(body, `class="rnew"`); n != 2 {
 		t.Errorf("new-session buttons under the repository = %d, want one per worktree row", n)
+	}
+	for _, path := range []string{"/w/repo", "/w/repo-wt"} {
+		start := strings.Index(body, `<div class="wthd" tabindex="0" role="link" title="`+path+`">`)
+		if start < 0 {
+			t.Fatalf("missing worktree header for %s:\n%s", path, body)
+		}
+		relEnd := strings.Index(body[start:], `</div>`)
+		if relEnd < 0 {
+			t.Fatalf("unterminated worktree header for %s:\n%s", path, body[start:])
+		}
+		head := body[start : start+relEnd+len(`</div>`)]
+		rnew := strings.Index(head, `class="rnew"`)
+		gear := strings.Index(head, `class="r-config-gear"`)
+		rfold := strings.Index(head, `class="rficons"`)
+		if rnew < 0 || gear < 0 || rfold < 0 {
+			t.Fatalf("%s header controls missing (rnew=%d gear=%d rficons=%d):\n%s", path, rnew, gear, rfold, head)
+		}
+		if !strings.Contains(head, `</button><button type="button" class="r-config-gear"`) || !strings.Contains(head, `</button><span class="rficons"`) {
+			t.Errorf("%s header controls are not ordered rnew, gear, rficons:\n%s", path, head)
+		}
 	}
 	// A plain folder's bar carries the new-session button for the folder
 	// itself: its root is the folder, with no branch.

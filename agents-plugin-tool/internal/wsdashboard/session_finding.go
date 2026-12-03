@@ -29,10 +29,8 @@ var findingTmpl = template.Must(template.New("finding").Parse(`<!DOCTYPE html>
 {{.PWA}}
 <title>{{.Finding}}</title>
 <style>
-:root{color-scheme:light dark;--bg:` + themeColorLight + `;--fg:#1f2328;--dim:#656d76}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:` + themeColorDark + `;--fg:#e6edf3;--dim:#8b949e}}
-:root[data-theme=dark]{color-scheme:dark;--bg:` + themeColorDark + `;--fg:#e6edf3;--dim:#8b949e}
-:root[data-theme=light]{color-scheme:light}
+:root{color-scheme:dark;--bg:` + themeColorDark + `;--fg:#e6edf3;--dim:#8b949e}
+:root[data-theme=light]{color-scheme:light;--bg:` + themeColorLight + `;--fg:#1f2328;--dim:#656d76}
 html,body{height:100%;margin:0;background:var(--bg)}
 body{display:flex;align-items:center;justify-content:center;color:var(--fg);font:15px system-ui,sans-serif}
 #finding{display:flex;align-items:center;gap:12px;color:var(--dim)}

@@ -24,7 +24,7 @@ func TestDocFrameHandsRailKey(t *testing.T) {
 }
 
 // TestDocFrameHandsSearchKey runs the frame's half of the host palette's
-// shortcut: Ctrl+K, Ctrl+Space and Cmd+K pressed in a topic body frame reach
+// shortcut: Ctrl+K and Cmd+K pressed in a topic body frame reach
 // only the frame's document, so the frame posts {wbDoc: "search"} (wsdashboard
 // TestSearchKeyFromDocFrame). A body has no terminal, the only target that
 // keeps them (tracker.js qShortcut), so an editor in the body hands them on
@@ -50,10 +50,10 @@ func TestDocFrameHandsSearchKey(t *testing.T) {
 var d = { addEventListener: function (t, fn) { if (t === "keydown") handler = fn; } };
 function post(m) { if (m.wbDoc === "search") posted++; }
 ` + m[1] + `
-function fire(e) { posted = 0; e.preventDefault = function () {}; e.target = { closest: function () { return {}; } }; handler(e); return posted; }
+function fire(e) { posted = 0; e.preventDefault = function () {}; e.target = { closest: function () { return null; } }; handler(e); return posted; }
 function check(what, got, want) { if (got !== want) bad.push(what + ": got " + got + ", want " + want); }
 check("Ctrl+K", fire({ ctrlKey: true, key: "k" }), 1);
-check("Ctrl+Space", fire({ ctrlKey: true, key: " ", code: "Space" }), 1);
+check("Ctrl+Space does not search", fire({ ctrlKey: true, key: " ", code: "Space" }), 0);
 check("Cmd+K", fire({ metaKey: true, key: "k" }), 1);
 check("Cmd+Space stays the system's", fire({ metaKey: true, key: " ", code: "Space" }), 0);
 check("Ctrl+Cmd+K", fire({ ctrlKey: true, metaKey: true, key: "k" }), 0);

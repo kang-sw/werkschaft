@@ -4,7 +4,8 @@
   // closes, whatever the session registered (dashboard-session-scope.js)
   // is disposed of newest first, every module's reset hook runs, and the
   // per-session state the page keeps in its own variables starts over. The
-  // regions and slots stay as they are until the swap writes the next
+  // regions and slots, except the board content BoardViewport.reset drops,
+  // stay as they are until the swap writes the next
   // session's over them; what it reads from them at boot is the next
   // session's. It runs to the end however often it is called (a second
   // call finds nothing left to dispose of), and every name a page variant
@@ -28,6 +29,7 @@
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     resetSessionDoc();
     if (typeof resetBoardCards === "function") resetBoardCards();
+    BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
     resetSessionState();
@@ -79,6 +81,7 @@
     if (typeof cvPending !== "undefined") cvPending = [];
     topicNear = {};
     if (typeof ConvoScroll !== "undefined" && ConvoScroll && ConvoScroll.reset) ConvoScroll.reset();
+    if (window.wbHistory && window.wbHistory.reset) window.wbHistory.reset();
     if (typeof boardRevealRaf !== "undefined" && boardRevealRaf) { cancelAnimationFrame(boardRevealRaf); boardRevealRaf = 0; }
     if (typeof stubState !== "undefined" && stubState) {
       if (stubState.drain && typeof cancelAnimationFrame === "function") cancelAnimationFrame(stubState.drain);
@@ -130,8 +133,6 @@
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
     boardPaged = Object.create(null); swapDotPending = Object.create(null);
     boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
-    // Its queued settle went with the layout phases' queue (lpReset).
-    if (typeof anchorPhaseQueued !== "undefined") anchorPhaseQueued = false;
     deferred = headHeld = boardOverviewHeld = boardDragHeld = null;
     openState = {};
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;
@@ -151,7 +152,7 @@
   // bindSession takes the next session's identity from the page's address
   // and <html> attributes, which the swap has already rewritten: every
   // variable a page load reads from them once.
-  function bindSession(boot) {
+  function bindSession(boot, boardInput) {
     rid = boot.rid;
     boardIncarnation = root.getAttribute("data-board-incarnation");
     cardIdentity = worktree ? "wt:" + worktree : rid;
@@ -163,5 +164,5 @@
     if (typeof ucmdAttemptKey !== "undefined") ucmdAttemptKey = "ws.ucmd.attempt." + rid;
     if (typeof WBONLY_KEY !== "undefined") WBONLY_KEY = "ws.dashboard.whiteboardFirst." + rid;
     // The board's served state is its new record (boardSeed, dashboard-board.js).
-    if (typeof boardSeed === "function") boardSeed();
+    if (typeof boardSeed === "function") boardSeed(boardInput);
   }

@@ -50,7 +50,11 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		unconsumed = max(DefaultUnconsumedGrace, idle)
 	}
 	// The CLI takes a cache ROOT, not its holders-go child directory.
-	args := []string{"holder", "serve", "--kind=core", "--cache-dir=" + filepath.Dir(dir), "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	root := filepath.Dir(dir)
+	if holderKind(o.Kind).isPTY() {
+		root = filepath.Dir(root)
+	}
+	args := []string{"holder", "serve", "--kind=" + string(holderKind(o.Kind)), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
 	newCommand := func() *exec.Cmd {
 		cmd := exec.Command(o.Executable.Path, args...)
 		// Caller-owned *os.File handles survive a failed Start: os/exec only
@@ -73,7 +77,12 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	joined := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(joined); closeControl() })
+	stop := context.AfterFunc(ctx, func() {
+		defer close(joined)
+		closeControl()
+		// A non-conforming image may keep readiness open after control EOF.
+		readyRead.Close()
+	})
 	defer func() {
 		if !stop() {
 			<-joined
@@ -96,14 +105,24 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	select {
 	case <-exited:
 	case <-ctx.Done():
-		// A conforming service self-aborts before publication on pipe EOF.
-		// Join its waiter instead of guessing from a transient missing record.
-		<-exited
+		// A renamed record can outlive a failed readiness write. Preserve any
+		// published generation, including unreadable records we cannot disprove.
+		if unpublishedCore(dir, o) {
+			_ = cmd.Process.Kill()
+			<-exited
+		}
 	}
 	if ctx.Err() != nil {
 		return Record{}, ctx.Err()
 	}
 	return Record{}, errors.New("holder startup ended without valid private readiness")
+}
+
+// Only a missing generation record proves this failed startup is unpublished.
+// Invalid or unreadable records remain available for explicit recovery.
+func unpublishedCore(dir string, o EnsureOptions) bool {
+	_, err := readRecord(filepath.Join(dir, o.Executable.generation(holderKind(o.Kind))+".json"), o.Observe)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, with breakaway on the first

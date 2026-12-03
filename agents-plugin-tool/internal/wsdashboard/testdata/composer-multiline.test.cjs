@@ -19,10 +19,10 @@ function slice(src, from, to) {
 }
 
 const inputBlock = slice(dashboardJS, '  var INPUT_KEY = "ws.dashboard.input"', '  function setTab(t) {');
-const keyboardBlock = slice(dashboardJS, '  if (ctext) {\n    var csend = $("csend");', '    // The form script\'s own listeners');
+const keyboardBlock = slice(dashboardJS, '  var chordModal = ', "    // The form script's own listeners");
 const bangKeyBlock = slice(dashboardJS, '  function bangSendKeyLabel() {', '  // --- trigger badge & popup UI');
 const bangSyncModeBlock = slice(dashboardJS, '  function bangHistSyncMode() {', '  function histCreateRowEl(cmd) {');
-const sendMessageBlock = slice(dashboardJS, '  function sendMessage() {', '  // --- outbox');
+const sendMessageBlock = slice(dashboardJS, '  function sendMessage(done) {', '  // --- outbox');
 const cexecAckBlock = slice(dashboardJS, '  function cexecAcknowledged(text, track) {', '  // cexecSend takes the composer\'s raw text');
 
 function makeElement(id) {
@@ -544,4 +544,35 @@ test('template and CSS follow Variant B without touching .cfoot or nesting butto
   );
   assert.match(dashboardCSS, /\.csend\.is-multiline \{[^}]*width: 48px;[^}]*flex-direction: column;/);
   assert.match(dashboardCSS, /\.csend-revert \{[^}]*position: absolute;/);
+});
+
+for (const mode of ['enter', 'mod']) {
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    test(mode + ' flush chord with ' + modifier, () => {
+      const h = createHarness({ initialInputMode: mode });
+      let flushed = 0;
+      h.ctx.sendAndSteerAll = () => flushed++;
+      h.keydown({ [modifier]: true, shiftKey: true });
+      assert.equal(flushed, 1);
+      for (const guard of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }, { repeat: true }]) {
+        h.keydown({ [modifier]: true, shiftKey: true, ...guard });
+      }
+      assert.equal(flushed, 1);
+    });
+  }
+}
+test('flush respects autocomplete and temporary multiline mode', () => {
+  const h = createHarness();
+  let flushed = 0;
+  h.ctx.sendAndSteerAll = () => flushed++;
+  h.keydown({ shiftKey: true });
+  assert.equal(h.ctx.effectiveInputMode(), 'mod');
+  h.keydown({ ctrlKey: true, shiftKey: true });
+  h.keydown({ metaKey: true, shiftKey: true });
+  assert.equal(flushed, 2);
+  for (const popup of [{ mention: true }, { slash: true }, { bangHist: true }]) {
+    h.setPopup(popup);
+    h.keydown({ ctrlKey: true, shiftKey: true });
+  }
+  assert.equal(flushed, 2);
 });

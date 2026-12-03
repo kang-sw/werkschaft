@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ws:view 다이어그램 카드 3단 계층 비교 목업</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="mk-app">
+    <header class="mk-topbar" role="banner">
+      <div class="mk-brand">
+        <div class="mk-brand-row">
+          <h1 class="mk-title">&lt;ws:view&gt; <code>&lt;v:mermaid&gt;</code> 비절단 3단 임베디드 다이어그램 카드</h1>
+          <span class="mk-pill-tag">3-Tier Static Height · Zero Popover</span>
+        </div>
+        <p class="mk-subtitle">
+          실제 DOM 크기 사전 측정 + 정적 3단 정보 계층(제목·상태 → 요약 → 임베디드 상세 본문)으로 호버·클릭 없이 <code>Fit</code> 조망과 <code>100%</code> 정독을 동시에 지원
+        </p>
+      </div>
+
+      <div class="mk-controls" role="toolbar" aria-label="다이어그램 보기 설정">
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">계층 스타일</span>
+          <div class="mk-seg" role="group" aria-label="계층 스타일 선택">
+            <button type="button" class="mk-seg-btn" data-action="option" data-value="option-a" aria-pressed="true">Option A · 톤 분리형 (추천)</button>
+            <button type="button" class="mk-seg-btn" data-action="option" data-value="option-b" aria-pressed="false">Option B · 구분선 에디토리얼</button>
+            <button type="button" class="mk-seg-btn" data-action="option" data-value="option-c" aria-pressed="false">Option C · 밀도 적응형 + 좌측 레일</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">비교</span>
+          <div class="mk-seg" role="group" aria-label="Before vs After 비교">
+            <button type="button" class="mk-seg-btn" data-action="compare" data-value="after" aria-pressed="true">개선안 단독</button>
+            <button type="button" class="mk-seg-btn" data-action="compare" data-value="side-by-side" aria-pressed="false">Before vs After</button>
+            <button type="button" class="mk-seg-btn" data-action="compare" data-value="before" aria-pressed="false">Before 현행</button>
+          </div>
+        </div>
+
+        <div class="mk-ctrl-group">
+          <span class="mk-ctrl-label">배율</span>
+          <div class="mk-seg" role="group" aria-label="캔버스 배율 전환">
+            <button type="button" class="mk-seg-btn" data-action="zoom" data-value="fit" aria-pressed="true">Fit 전체 조망</button>
+            <button type="button" class="mk-seg-btn" data-action="zoom" data-value="100%" aria-pressed="false">100% 정독</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="mk-matrix" aria-label="대안별 구조 및 트레이드오프 요약">
+      <button type="button" class="mk-matrix-card is-active" data-option="option-a">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option A · 톤 분리형 (Tonal Inset)</span>
+          <span class="mk-matrix-tag is-rec">추천 · 340px</span>
+        </div>
+        <p class="mk-matrix-desc">
+          Tier 1+2는 카드 표면(<code>#1e2024</code>)에 두고 Tier 3만 테두리 없는 리세스 웰(<code>#15171b</code>)로 한 단 내려 <code>Fit</code> 배율에서도 요약과 상세 경계가 즉시 분리됨
+        </p>
+      </button>
+
+      <button type="button" class="mk-matrix-card" data-option="option-b">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option B · 구분선 에디토리얼 (Hairline Editorial)</span>
+          <span class="mk-matrix-tag">360px · 단일 면</span>
+        </div>
+        <p class="mk-matrix-desc">
+          단일 평면 카드 위에 <code>1px</code> 미세 헤어라인과 타이포그래피 명도·크기 차등만 사용해 시각적 무게가 가장 가볍지만, 밀도가 높은 <code>Fit</code> 뷰에서는 Tier 2/3 경계가 다소 약해짐
+        </p>
+      </button>
+
+      <button type="button" class="mk-matrix-card" data-option="option-c">
+        <div class="mk-matrix-head">
+          <span class="mk-matrix-name">Option C · 밀도 적응형 + 좌측 레일 (Adaptive + Rail)</span>
+          <span class="mk-matrix-tag">280 / 380px</span>
+        </div>
+        <p class="mk-matrix-desc">
+          간결한 노드는 <code>280px</code>, 상세 노드는 <code>380px</code>로 폭을 조절하고 Tier 3 좌측에 톤 레일을 배치해 수직 스캔은 선명하나 <code>Fit</code> 축소 시 열 정렬 불균형 발생 가능
+        </p>
+      </button>
+    </section>
+
+    <main class="mk-stage" id="mk-stage" data-compare="after" aria-live="polite"></main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

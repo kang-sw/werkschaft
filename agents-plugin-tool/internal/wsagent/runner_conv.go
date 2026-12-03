@@ -257,7 +257,10 @@ type conv struct {
 	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
 	// One ACP dead-session continuation per logical turn; never persisted.
-	acpRecoveryRetried bool
+	acpRecoveryRetried    bool
+	resumeFallbackRetried bool
+	sessionConfirmed      bool
+	resumeInputs          []string
 	// deferRecordPersist suppresses disk record writes under wmu while an
 	// in-place harness switch launches the target process before atomic commit.
 	deferRecordPersist bool
@@ -455,9 +458,16 @@ type conv struct {
 	// crossHarnessRetiring is a matched cross-harness holder whose stop failed; each
 	// heartbeat's checkReattach retries it until it ends.
 	crossHarnessRetiring bool
-	mcpChecking          bool
-	mcpAgain             bool
-	mcpAgainNames        []string
+	// rejoinIncompleteLogged limits checkReattach's incomplete-census wait
+	// message to one line per conversation instead of one per heartbeat;
+	// rejoinIncompleteSince tracks when the incomplete-census wait began;
+	// rejoinIncompleteTimeoutLogged limits the live-process deadline notice.
+	rejoinIncompleteLogged        bool
+	rejoinIncompleteTimeoutLogged bool
+	rejoinIncompleteSince         time.Time
+	mcpChecking            bool
+	mcpAgain               bool
+	mcpAgainNames          []string
 	// retry is the API request retry under way; alerted that the running
 	// turn brought a typed failure, so its end clears none.
 	retry   *wslive.Retry

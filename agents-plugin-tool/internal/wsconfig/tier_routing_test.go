@@ -379,7 +379,7 @@ func TestTierRoutingNodesListing(t *testing.T) {
 	for _, n := range nodes {
 		names = append(names, string(n.Kind)+":"+n.Name)
 	}
-	want := "group:explore group:implement group:review role:playbook-explore role:ticket-reviewer-design role:ticket-worker user:mine"
+	want := "group:critique group:design group:explore group:implement group:orchestrate group:review role:playbook-explore role:ticket-reviewer-design role:ticket-worker user:mine"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("nodes = %s, want %s", got, want)
 	}

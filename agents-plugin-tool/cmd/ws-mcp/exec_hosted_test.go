@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 )
 
 // allowSessions is a HostedSessions that runs every call at once.
@@ -144,6 +145,30 @@ func TestHostedExecLinkRoutesExecHoldersOnly(t *testing.T) {
 	}
 }
 
+// A Core exec holder's exit is retried while the hosted exec store may still
+// bind, but once opening it failed no store ever will: the exit is then
+// acknowledged rather than failing forever (an unacknowledged child would
+// also keep a fenced full stop from draining its Core generation).
+func TestHostedExecLinkAcksCoreExecExitWhenStoreUnavailable(t *testing.T) {
+	link := &hostedExecLink{}
+	hook := link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+	coreExec := wsholder.Descriptor{ID: "gc-0123456789abcdef-1", Session: json.RawMessage(`{"kind":"exec","exec_id":"exec_a-b-c"}`)}
+	if err := hook(coreExec, wsholder.Exit{Reason: "stop"}); err == nil {
+		t.Fatal("a Core exec exit was acknowledged before the store could bind")
+	}
+	// The state directory is a file, so the hosted store cannot open.
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(state, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if h := openHostedExecWithHolders(state, nil, nil, link, io.Discard, nil); h != nil {
+		t.Fatal("hosted exec opened under a file")
+	}
+	if err := hook(coreExec, wsholder.Exit{Reason: "stop"}); err != nil {
+		t.Fatalf("Core exec exit still fails with the store unavailable: %v", err)
+	}
+}
+
 // TestHostedExecSurvivesAnOldDaemonAndReopens is the T0 holder check: a new
 // daemon starts a job under a holder with an exit copy and goes; an older
 // daemon, which knows no exec holders, attaches it, and its stop and
@@ -159,15 +184,15 @@ func TestHostedExecSurvivesAnOldDaemonAndReopens(t *testing.T) {
 	state := t.TempDir()
 	holdersDir := filepath.Join(state, wsholder.DirName)
 	exits := filepath.Join(state, hostedExecExitsName)
-	open := func() (*execjob.Hosted, *wsholder.Manager, *hostedExecLink) {
+	open := func() (*execjob.Hosted, *wsholdertest.Host, *hostedExecLink) {
 		link := &hostedExecLink{}
-		m := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
+		m := wsholdertest.New(wsholder.Options{Dir: holdersDir, Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
 		m.AddSink(link)
 		store, err := execjob.OpenHostedStore(filepath.Join(state, hostedExecStoreName))
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: allowSessions{}, ExitDir: exits, Window: 100 * time.Millisecond})
+		h, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: allowSessions{}, ExitDir: exits, Window: 100 * time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +262,7 @@ func TestHostedExecSurvivesAnOldDaemonAndReopens(t *testing.T) {
 // holders directory of state, with real session holders.
 type hostedExecDaemon struct {
 	hosted   *execjob.Hosted
-	holders  *wsholder.Manager
+	holders  *wsholdertest.Host
 	sessions *recordingSessions
 }
 
@@ -266,7 +291,7 @@ func openHostedExecDaemonWith(t *testing.T, state string, window time.Duration, 
 		t.Fatalf("python3: %v", err)
 	}
 	link := &hostedExecLink{}
-	m := wsholder.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
+	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: link.onExit(func(wsholder.Descriptor, wsholder.Exit) error { return nil })})
 	m.AddSink(link)
 	// The manager scans, and attaches, before the jobs bind: as in the
 	// daemon, where the first scan runs inside StartDaemon.
@@ -276,7 +301,7 @@ func openHostedExecDaemonWith(t *testing.T, state string, window time.Duration, 
 		t.Fatal(err)
 	}
 	sessions, _ := owner.(*recordingSessions)
-	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: owner, ExitDir: filepath.Join(state, hostedExecExitsName), Window: window})
+	h, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: owner, ExitDir: filepath.Join(state, hostedExecExitsName), Window: window})
 	if err != nil {
 		t.Fatal(err)
 	}

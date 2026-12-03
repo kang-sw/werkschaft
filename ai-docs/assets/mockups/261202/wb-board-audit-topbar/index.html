@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>화이트보드 상단 바 정합성 점검 UI 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline SVG Sprites (lifted from wswhiteboard/sprite.svg, wsdashboard/sprite.svg & lucide/icons) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <!-- Whiteboard icons -->
+    <symbol id="i-reload" viewBox="0 0 16 16"><path d="M14.3 2.8v3.9h-3.9"/><path d="M13 10.2a5.4 5.4 0 1 1-1.3-5.6l2.6 2.1"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 16 16"><path d="M10.4 2.8l2.8 2.8-7.6 7.6H2.8v-2.8z"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 16 16"><path d="M6 6.2a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3v.4"/><circle cx="8" cy="12.3" r=".6" fill="currentColor"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6"/><path d="M2.6 4.6L8 8.8l5.4-4.2"/></symbol>
+    <symbol id="i-st-impl" viewBox="0 0 16 16"><circle cx="8" cy="9.1" r="4.9"/><path d="M8 6.6v2.5l1.7 1.1M6.3 2.2h3.4M8 2.2v2"/></symbol>
+    <symbol id="i-ticket" viewBox="0 0 16 16"><path d="M2.5 4.8a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.7a1.5 1.5 0 0 0 0 3v1.7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.5a1.5 1.5 0 0 0 0-3z"/><path d="M10.2 4.6v1.2M10.2 7.4v1.2M10.2 10.2v1.2"/></symbol>
+    <symbol id="i-app-window" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M1.8 6.3h12.4"/><path d="M4.5 4.6h.01M6.8 4.6h.01"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.6 14 13H2z"/><path d="M8 6.8v3M8 11.6v.1"/></symbol>
+    <!-- Vendored Lucide icons -->
+    <symbol id="l-chevrons-down-up" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></symbol>
+    <symbol id="l-square-terminal" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></symbol>
+    <symbol id="l-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+    <symbol id="l-download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="l-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="l-list-filter" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></symbol>
+    <symbol id="l-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="l-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="l-arrow-up-to-line" viewBox="0 0 24 24"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></symbol>
+    <symbol id="l-maximize-2" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></symbol>
+  </svg>
+
+  <div class="mock-shell">
+    <!-- Separated Preview Control Bar -->
+    <section class="mock-controls" aria-label="목업 프리뷰 제어">
+      <div class="mock-ctrl-top">
+        <div class="mock-ctrl-brand">
+          <span class="mock-ctrl-badge">PREVIEW</span>
+          <span class="mock-ctrl-title">화이트보드 상단 바 · 보드 정합성 점검 UI</span>
+        </div>
+        <span class="mock-ctrl-hint">상단 바의 ↻ 버튼이나 아래 토픽 헤더의 ↻ 버튼을 클릭하면 4초 실시간 점검을 시뮬레이션합니다.</span>
+      </div>
+
+      <div class="mock-ctrl-groups">
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">상태 프리셋</span>
+          <div class="mock-seg" role="group" aria-label="상태 프리셋">
+            <button type="button" class="mock-seg-btn" data-preset="idle" aria-pressed="true"><span class="mock-dot"></span>대기 (Idle)</button>
+            <button type="button" class="mock-seg-btn" data-preset="running" aria-pressed="false"><span class="mock-dot run"></span>전체 점검 중</button>
+            <button type="button" class="mock-seg-btn" data-preset="topic-running" aria-pressed="false"><span class="mock-dot topic"></span>개별 토픽 점검 중</button>
+            <button type="button" class="mock-seg-btn" data-preset="clean" aria-pressed="false"><span class="mock-dot clean"></span>이상 없음</button>
+            <button type="button" class="mock-seg-btn" data-preset="proposals" aria-pressed="false"><span class="mock-dot prop"></span>정리 제안 2건</button>
+            <button type="button" class="mock-seg-btn" data-preset="error" aria-pressed="false"><span class="mock-dot err"></span>오류/재시도</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">배지 패턴</span>
+          <div class="mock-seg" role="group" aria-label="배지 전환 패턴">
+            <button type="button" class="mock-seg-btn" data-pattern-opt="in-place" aria-pressed="true">A안 · 제자리 확장형</button>
+            <button type="button" class="mock-seg-btn" data-pattern-opt="sibling" aria-pressed="false">B안 · 고정 ↻ + 우측 칩</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">클릭 시 완료 결과</span>
+          <div class="mock-seg" role="group" aria-label="시뮬레이션 완료 결과">
+            <button type="button" class="mock-seg-btn" data-outcome-opt="proposals" aria-pressed="true">제안 2건</button>
+            <button type="button" class="mock-seg-btn" data-outcome-opt="clean" aria-pressed="false">이상 없음</button>
+            <button type="button" class="mock-seg-btn" data-outcome-opt="error" aria-pressed="false">오류</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">폭</span>
+          <div class="mock-seg" role="group" aria-label="뷰포트 폭">
+            <button type="button" class="mock-seg-btn" data-width-opt="full" aria-pressed="true">전체 폭</button>
+            <button type="button" class="mock-seg-btn" data-width-opt="1100" aria-pressed="false">1100px</button>
+            <button type="button" class="mock-seg-btn" data-width-opt="760" aria-pressed="false">760px</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">테마</span>
+          <div class="mock-seg" role="group" aria-label="테마">
+            <button type="button" class="mock-seg-btn" data-theme-opt="dark" aria-pressed="true">다크</button>
+            <button type="button" class="mock-seg-btn" data-theme-opt="light" aria-pressed="false">라이트</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mocked Whiteboard Stage -->
+    <div class="mock-stage-wrap">
+      <div class="mock-stage" id="mock-stage">
+        <div class="mock-stage-meta">
+          <span>실제 화이트보드 컬럼 (<code>#bcol</code>) 상단 바 미러링</span>
+          <span>툴바 폭: <strong id="stage-width-label">—</strong> · fit 모드: <strong id="stage-fit-label">normal</strong></span>
+        </div>
+
+        <div class="mock-stage-frame">
+          <div class="mock-bcol" id="bcol">
+            <!-- ACTUAL CURRENT WHITEBOARD TOP TOOLBAR (.board-toolbar) -->
+            <div class="board-toolbar" id="board-toolbar" role="toolbar" aria-label="보드 작업">
+              <div class="board-toolbar-face" id="board-toolbar-face">
+                <div class="board-tools" id="board-tools">
+                  <!-- Left full-height Overview anchor (38x44px) -->
+                  <button type="button" class="board-action board-overview" aria-pressed="false" title="한 눈에 보기 (Ctrl+Q)" aria-label="한 눈에 보기">
+                    <svg class="li" aria-hidden="true"><use href="#l-chevrons-down-up"/></svg>
+                    <span class="board-label">한 눈에 보기</span>
+                  </button>
+
+                  <!-- Right 2-row grid stack -->
+                  <div class="board-stack">
+                    <!-- Row 1 left: existing board actions + divider + NEW audit control -->
+                    <div class="board-acts">
+                      <span class="board-term-slot" id="board-term-slot">
+                        <button type="button" class="board-action tnew" title="새 터미널 열기" aria-label="새 터미널">
+                          <svg class="li" aria-hidden="true"><use href="#l-square-terminal"/></svg>
+                          <span class="board-label">터미널</span>
+                          <span class="term-arrow" aria-hidden="true">▾</span>
+                        </button>
+                      </span>
+                      <span class="board-web-slot" id="board-web-slot">
+                        <button type="button" class="board-action wnew" title="새 웹 카드 열기" aria-label="새 웹 카드" aria-haspopup="dialog" aria-expanded="false">
+                          <svg class="li" aria-hidden="true"><use href="#l-globe"/></svg>
+                          <span class="board-label">웹</span>
+                        </button>
+                      </span>
+                      <button type="button" class="board-action board-download" title="이 보드를 zip으로 다운로드" aria-label="다운로드" aria-haspopup="menu" aria-expanded="false">
+                        <svg class="li" aria-hidden="true"><use href="#l-download"/></svg>
+                        <span class="board-label">다운로드</span>
+                      </button>
+                      <button type="button" class="board-action board-files" title="파일 (Ctrl+E)" aria-label="파일" aria-expanded="false">
+                        <svg class="li" aria-hidden="true"><use href="#l-folder-open"/></svg>
+                        <span class="board-label">파일</span>
+                      </button>
+
+                      <span class="board-acts-vdiv" aria-hidden="true"></span>
+
+                      <!-- NEW: Board Audit Refresh Slot -->
+                      <span class="board-audit-slot" id="board-audit-slot" data-pattern="in-place">
+                        <!-- Option A: single button morphing between compact ↻ and active pill -->
+                        <button type="button" class="board-action board-audit-btn" id="audit-btn-a" data-state="idle" title="보드 정합성 점검" aria-label="보드 정합성 점검"></button>
+
+                        <!-- Option B: fixed ↻ button + adjacent tonal status chip -->
+                        <button type="button" class="board-action board-audit-trigger" id="audit-trigger-b" data-running="false" title="보드 정합성 점검" aria-label="보드 정합성 점검" hidden></button>
+                        <button type="button" class="board-audit-chip" id="audit-chip-b" data-state="idle" hidden></button>
+
+                        <!-- Anchored Proposal Summary Popover (read-only) -->
+                        <div class="audit-pop" id="audit-pop" role="dialog" aria-label="보드 정합성 점검 정리 제안" hidden>
+                          <div class="audit-pop-hd">
+                            <span class="audit-pop-hd-ico" aria-hidden="true">
+                              <svg class="i"><use href="#i-mail"/></svg>
+                            </span>
+                            <span class="audit-pop-title" id="audit-pop-title">정리 제안 2건</span>
+                            <span class="audit-pop-scope" id="audit-pop-scope">전체 보드</span>
+                            <button type="button" class="audit-pop-close" id="audit-pop-close" title="닫기" aria-label="닫기">×</button>
+                          </div>
+                          <div class="audit-pop-list" id="audit-pop-list"></div>
+                          <div class="audit-pop-foot">
+                            <span class="audit-lead-badge">
+                              <svg class="i" aria-hidden="true"><use href="#i-check"/></svg>
+                              리드에게 메일 전달됨
+                            </span>
+                            <button type="button" class="audit-pop-ack" id="audit-pop-ack">닫기</button>
+                          </div>
+                        </div>
+                      </span>
+                    </div>
+
+                    <!-- Row 1 right & Row 2: Exact state filter chips & B-2 powerline pipeline -->
+                    <div class="board-state-filter">
+                      <div class="board-state-inline" id="board-state-inline" role="radiogroup" aria-label="토픽 상태 필터">
+                        <div class="board-state-meta" id="board-state-meta">
+                          <button type="button" class="board-state-radio board-state-chip" role="radio" data-filter="all" aria-checked="true" tabindex="0">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">전체</span>
+                            <span class="board-state-count">18</span>
+                          </button>
+                          <span class="board-state-vdiv" aria-hidden="true"></span>
+                          <button type="button" class="board-state-radio board-state-chip" role="radio" data-filter="asks" aria-checked="false" tabindex="-1">
+                            <span class="board-state-glyph">?</span>
+                            <span class="board-state-label">미결</span>
+                            <span class="board-state-count">3</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-chip" role="radio" data-filter="closed" aria-checked="false" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">종료</span>
+                            <span class="board-state-count">9</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-chip" role="radio" data-filter="cards" aria-checked="false" tabindex="-1">
+                            <span class="board-state-icon"><svg class="li" aria-hidden="true"><use href="#i-app-window"/></svg></span>
+                            <span class="board-state-label">카드</span>
+                            <span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-chip" role="radio" data-filter="tickets" aria-checked="false" tabindex="-1">
+                            <span class="board-state-icon"><svg class="li" aria-hidden="true"><use href="#i-ticket"/></svg></span>
+                            <span class="board-state-label">열린 티켓</span>
+                            <span class="board-state-count">4</span>
+                          </button>
+                        </div>
+
+                        <div class="board-state-pipeline" id="board-state-pipeline">
+                          <button type="button" class="board-state-radio board-state-seg" role="radio" data-filter="researching" aria-checked="false" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">연구 중</span>
+                            <span class="board-state-count">1</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-seg" role="radio" data-filter="discussing" aria-checked="false" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">논의 중</span>
+                            <span class="board-state-count">4</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-seg" role="radio" data-filter="waiting" aria-checked="false" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">대기 중</span>
+                            <span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-seg" role="radio" data-filter="implementing" aria-checked="false" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">진행 중</span>
+                            <span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-radio board-state-seg" role="radio" data-filter="awaiting-confirmation" aria-checked="false" data-zero="" tabindex="-1">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">확인 대기</span>
+                            <span class="board-state-count">0</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Narrow responsive dropdown trigger (shown automatically in dropdown/tight fit modes) -->
+                      <button type="button" class="board-action board-state-trigger" id="board-state-trigger" data-filter="all" aria-label="토픽 상태 필터: 전체 18" aria-haspopup="dialog" aria-expanded="false" hidden>
+                        <svg class="li" aria-hidden="true"><use href="#l-list-filter"/></svg>
+                        <span class="board-state-dot"></span>
+                        <span class="board-state-label">전체</span>
+                        <span class="board-state-count">18</span>
+                        <span class="term-arrow" aria-hidden="true">▾</span>
+                      </button>
+
+                      <div class="tpop board-state-pop" id="board-state-pop" role="dialog" aria-label="토픽 상태 필터" hidden>
+                        <div class="lb">토픽 상태 필터</div>
+                        <div class="board-state-options" role="radiogroup" aria-label="토픽 상태 필터">
+                          <button type="button" class="board-state-option" role="radio" data-filter="all" aria-checked="true">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">전체</span><span class="board-state-count">18</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="asks" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-glyph">?</span><span class="board-state-label">미결사항 있는 토픽</span><span class="board-state-count">3</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="researching" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">연구 중</span><span class="board-state-count">1</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="discussing" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">논의 중</span><span class="board-state-count">4</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="waiting" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">대기 중</span><span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="implementing" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">진행 중</span><span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-option" role="radio" data-filter="closed" aria-checked="false">
+                            <span class="board-state-ring"></span><span class="board-state-dot"></span><span class="board-state-label">종료</span><span class="board-state-count">9</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Minimal Collapsible Topic Card Header Snippet (illustrating topic ↻ left of ✎) -->
+            <div class="mock-topic-context">
+              <div class="mock-topic-ctx-head">
+                <span>연동 위치 참고 · 개별 토픽 헤더 (연필 <code>✎</code> 왼쪽의 <code>↻</code> 클릭 시 상단 바가 개별 토픽 점검 모드로 전환)</span>
+                <button type="button" class="mock-topic-ctx-toggle" id="mock-topic-toggle" aria-expanded="true">접기</button>
+              </div>
+
+              <section class="topic" id="mock-topic-snippet" data-topic="electron-unified-titlebar">
+                <div class="tophead">
+                  <div class="tbar">
+                    <span class="wb-state-pill impl">
+                      <svg class="i" aria-hidden="true"><use href="#i-st-impl"/></svg>
+                      <span>진행 중</span>
+                    </span>
+                    <span class="tlead">
+                      <span class="tname" title="electron-unified-titlebar">electron-unified-titlebar</span>
+                    </span>
+                    <time class="tago">3분 전</time>
+                    <span class="chip policy" title="미결 1">
+                      <svg class="i" aria-hidden="true"><use href="#i-ask"/></svg>
+                      <span>미결</span>
+                      <span class="n">1</span>
+                    </span>
+                    <button type="button" class="ibtn tpin" aria-pressed="false" title="고정"><svg class="li" aria-hidden="true"><use href="#l-pin"/></svg></button>
+                    <button type="button" class="ibtn t-fold" aria-expanded="true" title="접기"><svg class="li" aria-hidden="true"><use href="#l-chevron-down"/></svg></button>
+                    <button type="button" class="ibtn t-raise" title="맨 위로"><svg class="li" aria-hidden="true"><use href="#l-arrow-up-to-line"/></svg></button>
+                    <button type="button" class="ibtn d-max" title="최대화"><svg class="li" aria-hidden="true"><use href="#l-maximize-2"/></svg></button>
+                    <!-- NEW: Topic-level audit refresh button immediately LEFT of pencil (✎) -->
+                    <button type="button" class="btn mini wb-topic-audit" id="topic-audit-btn" data-active="false" title="이 토픽 정합성 점검" aria-label="이 토픽 정합성 점검">
+                      <svg class="i" aria-hidden="true"><use href="#i-reload"/></svg>
+                    </button>
+                    <button type="button" class="btn mini tnote-toggle" title="토픽 메모"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg></button>
+                    <button type="button" class="btn mini wb-topic-close" title="토픽 닫기"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

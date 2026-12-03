@@ -290,7 +290,7 @@
   }
   function attach(field) {
     if (!field || field.wsc) return field && field.wsc;
-    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0;
+    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false;
     var nativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
     // Board snapshots clone DOM, not expando properties or event handlers.
     if (field.nextElementSibling && field.nextElementSibling.classList.contains("wsc-editor")) field.nextElementSibling.remove();
@@ -316,7 +316,6 @@
     // attaching to the live DOM so initial mount does not trigger a
     // connected-node style invalidation cascade.
     attrs();
-    field.classList.add("wsc-backing"); field.insertAdjacentElement("afterend", editor);
     new MutationObserver(attrs).observe(field, { attributes: true });
     // Reading the editable DOM emits canonical text, never the displayed label.
     // Block boundaries also handle native IME/undo mutations without rewriting them.
@@ -392,7 +391,7 @@
     }
     function select(a, b) {
       selection = [Math.max(0, Math.min(text.length, a)), Math.max(0, Math.min(text.length, b))];
-      if (!focused(field)) return;
+      if (!mounted || !focused(field)) return;
       var start = point(selection[0]), end = point(selection[1]), r = doc.createRange(), sel = window.getSelection();
       r.setStart(start[0], start[1]); r.setEnd(end[0], end[1]); sel.removeAllRanges(); sel.addRange(r);
     }
@@ -409,7 +408,7 @@
     }
     function render() {
       cache();
-      if (!focused(field)) {
+      if (mounted && !focused(field)) {
         // Clearing children under a live unfocused Range collapses it to (editor, 0); a later
         // focus would read that as the caret. The cached selection is authoritative here.
         var live = typeof window.getSelection === "function" ? window.getSelection() : null;
@@ -770,7 +769,13 @@
         return { x: ed.left, top: ed.top, bottom: ed.bottom };
       }
     };
-    render(); return api;
+    // Initial content is ready before hiding the textarea and mounting its
+    // replacement. Focus/selection probes on that new DOM would force layout
+    // once per note; there is no editor selection to restore before mount.
+    render();
+    field.classList.add("wsc-backing"); field.insertAdjacentElement("afterend", editor);
+    mounted = true;
+    return api;
   }
   function topicPicker(field, source) {
     if (!field || !window.wsMention) return null;

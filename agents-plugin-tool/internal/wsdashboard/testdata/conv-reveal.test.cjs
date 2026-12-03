@@ -255,7 +255,7 @@ function makeConvEnv(pagesByBefore = {}) {
     },
     sweepOutImgs() {},
     scrollRestore: new Set(),
-    mermaid() {},
+    mermaid() {}, math() {},
     emitAuditEvent() {},
     reducedMotion: () => false,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },

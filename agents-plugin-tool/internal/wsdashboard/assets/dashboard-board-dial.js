@@ -382,8 +382,12 @@
       dialVtierPos = NaN;
       return;
     }
-    var cur = anchorCurrent();
-    var idx = cur ? list.indexOf(cur) : 0;
+    var cur = anchorCurrent(), idx = cur ? list.indexOf(cur) : 0, frac = NaN;
+    var col = $("bcol");
+    if (col && BoardViewport.free()) {
+      frac = BoardViewport.model().fractionalIndex(col.scrollTop, anchorSized.inset);
+      idx = Math.max(0, Math.min(list.length - 1, Math.round(frac)));
+    }
     if (idx < 0) idx = 0;
     dialActive = idx;
     var win;
@@ -395,6 +399,7 @@
       win = boardDialWindow(list.length, idx, DIAL_MAX);
     }
     dialPaintWindow(win.start, win.end, win.moreUp, win.moreDown, idx);
+    if (!dialScrubbing && isFinite(frac)) { dialApplyTrack(frac); dialUpdateVtiers(frac, dialVtierPos); }
   }
 
   // Smooth fractional scroll sync called from free-canvas scroll ticks.

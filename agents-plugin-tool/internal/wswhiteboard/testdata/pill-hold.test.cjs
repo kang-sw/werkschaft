@@ -73,6 +73,8 @@ function makePillHarness(itemSpecs, opts = {}) {
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     hasAttribute(k) { return k in this.attrs; }
+    get parentNode() { return this.parent; }
+    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parent = null; return c; }
     appendChild(c) { c.parent = this; this.children.push(c); return c; }
     insertBefore(c) { c.parent = this; this.children.unshift(c); return c; }
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
@@ -165,6 +167,8 @@ function makePillHarness(itemSpecs, opts = {}) {
     createElement: tag => new El(tag)
   };
   const win = {
+    wsReadPhase: opts.wsReadPhase,
+    wsWritePhase: opts.wsWritePhase,
     localStorage: storage,
     fetch: fetchImpl,
     IntersectionObserver: function () { this.observe = () => {}; this.disconnect = () => {}; },
@@ -182,7 +186,7 @@ function makePillHarness(itemSpecs, opts = {}) {
     Set, Map, Array, Object, JSON, Math, String, Number, parseInt, encodeURIComponent,
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: () => {},
-    getComputedStyle: () => ({ overflowY: 'visible' }),
+    getComputedStyle: () => { opts.onStyle?.(); return { overflowY: 'visible' }; },
     wsT: k => k
   });
 
@@ -969,4 +973,22 @@ test('in-card find keeps a frame as one capped index segment whatever count it r
   assert.equal(api.state.index, 99999);
   api.onFrameResult(frame, 6, 5); // stale search
   assert.equal(api.state.total, 100000);
+});
+
+test('dashboard pill boot captures its scroll root in the shared read phase and cancels obsolete setup', () => {
+  const reads = [], writes = [];
+  let styles = 0;
+  const h = makePillHarness([{id: 1, top: -100}], {wsReadPhase: f => reads.push(f), wsWritePhase: f => writes.push(f), onStyle: () => styles++});
+  assert.equal(styles, 0);
+  h.run(); // a second wbForm supersedes the queued first setup
+  assert.equal(reads.length, 2);
+  reads.shift()();
+  assert.equal(styles, 0);
+  reads.shift()();
+  assert.equal(styles, 1);
+  while (reads.length) reads.shift()();
+  assert.equal(h.shown(h.pill(0)), null, 'labels wait until geometry readers finish');
+  while (writes.length) writes.shift()();
+  h.flush();
+  assert.deepEqual(h.shown(h.pill(0)), [['open', 'js.pill.open', '1']]);
 });

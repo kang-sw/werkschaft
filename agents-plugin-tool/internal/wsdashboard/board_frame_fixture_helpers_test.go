@@ -8,4 +8,5 @@ function convoFrameAllowed() { return false; }
 function convoFrameSwap() {}
 function convoFramesSync() {}
 function convoFrameHeights() {}
+function scheduleFrameViewports() {}
 `

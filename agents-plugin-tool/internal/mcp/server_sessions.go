@@ -311,18 +311,23 @@ func parseCapabilityScope(raw any) toolRole {
 }
 
 func (s *Server) resolveToolRoot(arguments map[string]any, meta map[string]any) (string, error) {
+	root, _, err := s.resolveToolRootEntry(arguments, meta)
+	return root, err
+}
+
+func (s *Server) resolveToolRootEntry(arguments map[string]any, meta map[string]any) (string, sessionEntry, error) {
 	// Session-key branch: highest priority. When present, the key authoritatively
 	// resolves the root, bypassing every fallback in the chain below.
 	if key, ok := arguments["session_key"].(string); ok && strings.TrimSpace(key) != "" {
 		entry, found := s.lookupSession(key)
 		if !found {
-			return "", fmt.Errorf("unknown_session: session key not found; " +
+			return "", sessionEntry{}, fmt.Errorf("unknown_session: session key not found; " +
 				"if you are the lead, re-bootstrap your session per ws:workflow-manual with your known root and retry the call")
 		}
-		return entry.root, nil
+		return entry.root, entry, nil
 	}
 
-	return "", fmt.Errorf("mandatory_session_key: root-aware ws tools require a session_key; if you are the lead, obtain one per ws:workflow-manual and pass it")
+	return "", sessionEntry{}, fmt.Errorf("mandatory_session_key: root-aware ws tools require a session_key; if you are the lead, obtain one per ws:workflow-manual and pass it")
 }
 
 // canonicalGitRoot resolves root's worktree top level with runner's git

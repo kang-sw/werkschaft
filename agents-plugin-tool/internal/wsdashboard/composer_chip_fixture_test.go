@@ -64,7 +64,7 @@ func TestComposerChipHandoffFixture(t *testing.T) {
 	if remove == "" {
 		t.Fatal("missing production mention removal action")
 	}
-	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "lockMention", "addMention")
+	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "lockMention", "saveMention", "refreshSelectionChip", "releaseSelection", "autoMention", "dropAutoMention", "addMention")
 	page := `<!doctype html><html lang="en" data-theme="light" data-rid="chip-fixture"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">

@@ -11,7 +11,8 @@ function deferred() {
 }
 
 function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer } = {}) {
-  let preset = "off", tod = "auto", quality = "balanced", paints = 0, contexts = 0, runtimes = 0;
+  let windowMode = "bottom";
+  let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
   const doc = { createElement: tag => element(tag) };
   function element(tag) {
@@ -65,12 +66,13 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
-    tod: () => tod, quality: () => quality, setLighting: snap => lighting.push(snap)
+    windowMode: () => windowMode, tod: () => tod, quality: () => quality, view: () => view, setLighting: snap => lighting.push(snap)
   });
   return {
     stage, rail, list, imports, mounts, lighting, THREE,
+    mode(next) { windowMode = next; stage.sync(); },
     select(next) { preset = next; stage.sync(); },
-    options(t, q) { tod = t; quality = q; stage.sync(); },
+    options(t, q, v = view) { tod = t; quality = q; view = v; stage.sync(); },
     get canvas() { return list.children[0]?.children[0]; },
     get paints() { return paints; }, get contexts() { return contexts; }, get runtimes() { return runtimes; }
   };
@@ -108,7 +110,7 @@ test("legacy imports only its module, and legacy/3D switches replace the context
   assert.deepEqual(f.lighting.at(-1), { value: 1 });
   assert.equal(f.stage.debugState().frames, 17);
   f.options("golden", "high");
-  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high" });
+  assert.deepEqual(world.handle.options.at(-1), { tod: "golden", quality: "high", view: "", mode: "bottom" });
   f.select("moraine");
   assert.equal(f.canvas, second);
   assert.equal(world.handle.disposed, 0);
@@ -165,7 +167,7 @@ test("pending mount receives the latest preset/options before binding", async ()
   gate.resolve(f.mounts[0].handle); await flush();
   const handle = f.mounts[0].handle;
   assert.deepEqual(handle.presets, ["moraine"]);
-  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low" });
+  assert.deepEqual(handle.options.at(-1), { tod: "blue", quality: "low", view: "", mode: "bottom" });
   assert.equal(handle.binds.length, 1);
   f.stage.dispose();
 });
@@ -261,4 +263,46 @@ test("a synchronous import error clears pending and leaves a painted fallback", 
   assert.equal(stage.debugState().pending, false);
   assert.equal(f.paints, 1);
   stage.dispose();
+});
+
+test("view is mounted, changed alone, and unchanged values are ignored", async () => {
+  const f = fixture();
+  f.options("auto", "balanced", "grand-rim");
+  f.select("colosseum"); await flush();
+  assert.equal(f.mounts[0].options.view, "grand-rim");
+  f.options("auto", "balanced", "sunbeam");
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "sunbeam", mode: "bottom" }]);
+  f.options("auto", "balanced", "sunbeam");
+  assert.equal(f.mounts[0].handle.options.length, 1);
+  f.stage.dispose();
+});
+test("view changed during mount is forwarded before binding", async () => {
+  const gate = deferred(), f = fixture({ mount: () => gate.promise });
+  f.select("colosseum"); await flush();
+  f.options("auto", "balanced", "facade");
+  gate.resolve(f.mounts[0].handle); await flush();
+  assert.deepEqual(f.mounts[0].handle.options, [{ tod: "auto", quality: "balanced", view: "facade", mode: "bottom" }]);
+  f.stage.dispose();
+});
+
+test("rail window mode follows active bay guards and normalizes unknown modes", () => {
+  const f = fixture();
+  f.mode("menu-full");
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.select("ocean");
+  for (const mode of ["bottom", "scene-front", "menu-slot", "menu-full"]) {
+    f.mode(mode);
+    assert.equal(f.rail.dataset.companionWindowMode, mode);
+  }
+  f.mode("future-mode");
+  assert.equal(f.rail.dataset.companionWindowMode, "bottom");
+  f.select("off");
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.select("ocean");
+  f.rail.dataset.companionDock = "free"; f.stage.sync();
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.rail.dataset.companionDock = "rail-slot"; f.stage.sync();
+  f.rail.style.getPropertyValue = () => "0px"; f.stage.sync();
+  assert.equal(f.rail.dataset.companionWindowMode, undefined);
+  f.stage.dispose();
 });

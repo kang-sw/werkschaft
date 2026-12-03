@@ -2,7 +2,7 @@
   function materialize(root, id, beforeGeometry) {
     var node = find(root, id);
     if (node) { if (beforeGeometry) beforeGeometry(node); return node; }
-    var deferred = Array.from(root.querySelectorAll('template[data-history-topic]')).find(function (t) {
+    var deferred = deferredTemplates(root, false).find(function (t) {
       return !!find(t.content, id) || gaps(t.content).some(function (g) { return !!find(payload(g), id); });
     });
     if (deferred) {
@@ -118,6 +118,11 @@
   }
   function capture(root) {
     return histories(root).map(function (h) {
+      var key = topicKeyOf(h), live = h.querySelector && h.querySelector('.history-live');
+      var reserved = live && live.getAttribute ? (parseFloat(live.getAttribute('data-wb-reserved-h')) || 0) : 0;
+      var pendingLazy = !!(h._wbFillPending || unfilled.has(key) || (h.querySelector && h.querySelector('.history-gap[data-lazy]')));
+      if (reserved > 0) recordLastHeight(h, Math.max(reserved, lastHeights.get(key) || 0));
+      else if (!pendingLazy && h._wbHistoryHeight > 0) recordLastHeight(h, h._wbHistoryHeight);
       var seen = kit.seen(h.closest('.topic') || h);
       return carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
         panels: panelState ? panelState.capture(h) : [],
@@ -160,7 +165,7 @@
     (snapshot || []).forEach(function (saved) {
       var h = histories(root).find(function (n) { return n.getAttribute('data-history') === saved.key; });
       if (!h) {
-        var deferred = Array.from((root || document).querySelectorAll('template[data-history-topic]')).find(function (t) { return t.getAttribute('data-history-topic') === saved.key; });
+        var deferred = deferredTemplates(root || document, false, saved.key)[0];
         if (deferred && lazy(deferred)) { rehydrate(root, saved); return; }
         if (deferred) {
           var fragment = deferred.content.cloneNode(true), topic = fragment.querySelector('.topic');
@@ -210,11 +215,16 @@
   // The initial view always holds at least the bottom WINDOW_PX of history,
   // cut like the expand button: whole rows from the bottom up, including the
   // row that crosses the line. Server folds mark where a gap may start; only
-  // this client-side measure decides how much below it stays visible. A host
-  // that is not laid out yet (zero heights) retries from the resize observer.
+  // this client-side measure decides how much below it stays visible. Offscreen
+  // topics defer via fillLater instead of speculatively inserting rows.
   function fill(h) {
     var live = h.querySelector('.history-live');
     if (!live || h._wbHistoryPending.length) return;
+    if (!topicVisible(h, initialSnap)) {
+      h._wbHistoryFilling = true;
+      fillLater(h);
+      return;
+    }
     var acc = 0, kids = Array.from(live.children);
     for (var i = kids.length - 1; i >= 0; i--) {
       var n = kids[i];
@@ -226,7 +236,6 @@
         var op = { gap: n, direction: 'up', fallback: null, height: acc, row: null };
         h._wbHistoryPending.push(op);
         progress(h, op);
-        if (op.done && op.height < WINDOW_PX) fill(h); // gap exhausted; continue above it
         return;
       }
       if (n.matches('.timeline-row')) {
@@ -237,26 +246,129 @@
       }
     }
     h._wbHistoryFilling = false;
+    if (acc > 0 && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, Math.max(h._wbHistoryHeight || 0, acc));
+    if (h._wbFillPending && !h._wbHistoryPending.length) {
+      h._wbFillPending = false;
+      clearPlaceholder(h, false);
+    }
   }
-  // fillLater fetches the history of h's topic when the topic comes within
-  // 800px of the view, then lets fill() take the rest of its window, so a
-  // topic shows the rows an eager page would while a page far from the
-  // view fetches nothing.
+  // fillLater watches a topic via the shared 800px visibility band: on reveal
+  // it mounts a reserved-height spinner placeholder strictly inside
+  // section.topic (.wb-history), hydrates lazy gaps over sliced tasks, and
+  // fills the bottom WINDOW_PX before clearing the placeholder.
   function fillLater(h) {
     if (h._wbFillWatch) return;
     var topic = h.closest('section.topic') || h;
-    h._wbFillWatch = kit.watch(topic, { margin: '800px', onChange: function (r) {
-      if (!r.visible || !h._wbFillWatch) return;
-      kit.unwatch(h._wbFillWatch);
-      hydrateTopic(topic).then(function () {
-        h._wbFillWatch = null;
-        // Another path may have fetched the topic first; fill once no gap
-        // is still lazy.
-        if (h.isConnected === false || h._wbHistoryPending.length || h.querySelector('.history-gap[data-lazy]')) return;
+    var epoch = historyEpoch;
+    h._wbFillWatch = trackWatch(kit.watch(topic, { margin: '800px', onChange: function (r) {
+      if (!r.visible || !h._wbFillWatch || epoch !== historyEpoch) return;
+      if (topicBlocked(topic)) return;
+      dropWatch(h._wbFillWatch);
+      h._wbFillWatch = null;
+      h._wbRevealed = true;
+      if (h.isConnected === false) return;
+      if (lazyIn(topic)) {
+        h._wbFillPending = true;
+        hydrateTopic(topic).then(function () {
+          if (epoch !== historyEpoch || h.isConnected === false) {
+            h._wbFillPending = false;
+            clearPlaceholder(h, false);
+            return;
+          }
+          // Another path may have fetched the topic first; fill once no gap
+          // is still lazy.
+          if (h.querySelector('.history-gap[data-lazy]')) {
+            h._wbFillPending = false;
+            clearPlaceholder(h, false);
+            return;
+          }
+          if (!h._wbHistoryPending.length) {
+            h._wbHistoryFilling = true;
+            fill(h);
+          }
+          if (!h._wbHistoryPending.length && !h._wbHistoryFilling) {
+            h._wbFillPending = false;
+            clearPlaceholder(h, false);
+          }
+        }, function () {
+          h._wbFillPending = false;
+          clearPlaceholder(h, false);
+        });
+        return;
+      }
+      if (!h._wbHistoryPending.length) {
         h._wbHistoryFilling = true;
         fill(h);
-      });
-    } });
+      }
+    } }));
+  }
+  // Bottom-reach hydration for deferred template[data-history-topic][data-lazy]:
+  // a <template> renders no box, so watch its existing rendered host (never
+  // insert a sibling placeholder div directly under #r-board, which would
+  // escape BoardViewport free-canvas positioning).
+  function deferredHost(tpl) {
+    if (!tpl) return null;
+    var closedDetails = tpl.closest && tpl.closest('details:not([open])');
+    if (closedDetails) {
+      var sum = Array.from(closedDetails.children || []).find(function (n) { return n.tagName === 'SUMMARY'; });
+      return sum || closedDetails;
+    }
+    var parent = tpl.parentElement;
+    if (!parent) return null;
+    for (var prev = tpl.previousElementSibling; prev; prev = prev.previousElementSibling) {
+      if (!prev || prev.tagName === 'TEMPLATE') continue;
+      if (prev.hasAttribute && prev.hasAttribute('data-wb-history-placeholder')) continue;
+      return prev;
+    }
+    return parent.nodeType === 1 ? parent : null;
+  }
+  function hydrateDeferredTpls(tpls, fallbackScope) {
+    var liveTpls = (tpls || []).filter(function (t) { return t && t.isConnected !== false && lazy(t); });
+    if (!liveTpls.length) return Promise.resolve(0);
+    var names = Array.from(new Set(liveTpls.map(function (t) { return t.getAttribute('data-history-topic') || ''; }).filter(Boolean)));
+    if (!names.length) return Promise.resolve(0);
+    var epoch = historyEpoch;
+    var container = (fallbackScope && fallbackScope.isConnected !== false) ? fallbackScope : (liveTpls[0].parentElement || document);
+    return fetchNames(names).promise.then(function (topics) {
+      if (epoch !== historyEpoch || container.isConnected === false) return 0;
+      return enqueueHydrate(container, topics);
+    });
+  }
+  function watchDeferred(root) {
+    var scope = root || document;
+    if (!scope) return;
+    var list = deferredTemplates(scope, true);
+    if (scope.tagName !== 'TEMPLATE' && scope !== document && scope.parentElement && scope.parentElement.nodeType === 1) {
+      var sibs = deferredTemplates(scope.parentElement, true);
+      if (sibs.length) list = Array.from(new Set(list.concat(sibs)));
+    }
+    if (!list.length) return;
+    var byHost = new Map(), resolved = new Map();
+    list.forEach(function (tpl) {
+      // Consecutive inert templates share a host; resolve each chain once.
+      var prev = tpl.previousElementSibling;
+      var host = resolved.has(prev) ? resolved.get(prev) : deferredHost(tpl);
+      resolved.set(tpl, host);
+      if (!host) return;
+      if (!byHost.has(host)) byHost.set(host, []);
+      byHost.get(host).push(tpl);
+    });
+    var epoch = historyEpoch;
+    byHost.forEach(function (tpls, host) {
+      if (!host._wbDeferredTpls) host._wbDeferredTpls = new Set();
+      tpls.forEach(function (tpl) { host._wbDeferredTpls.add(tpl); });
+      if (host._wbDeferredWatch) return;
+      host._wbDeferredWatch = trackWatch(kit.watch(host, { margin: '800px', onChange: function (r) {
+        if (!r.visible || !host._wbDeferredWatch || epoch !== historyEpoch) return;
+        if (topicBlocked(host)) return;
+        dropWatch(host._wbDeferredWatch);
+        host._wbDeferredWatch = null;
+        var liveTpls = Array.from(host._wbDeferredTpls || []);
+        if (host._wbDeferredTpls) host._wbDeferredTpls.clear();
+        var container = (host.contains && liveTpls.every(function (t) { return host.contains(t); })) ? host : (host.parentElement || document);
+        hydrateDeferredTpls(liveTpls, container);
+      } }));
+    });
   }
   function init(root) {
     if (window.wbAgo) window.wbAgo(root || document);
@@ -278,20 +390,29 @@
     // The server folds every row except the current state and latest batch;
     // fill() then cuts the visible bottom window client-side. Batch disclosure
     // writes before any result reads and share one capture per scroller.
-    var kept = new Map();
-    fresh.forEach(function (h) {
-      var scroller = kit.keep(h, { capture: false }).scroller;
-      if (!kept.has(scroller)) kept.set(scroller, kit.keep(h));
+    var snap = fresh.length && kit.snapshot ? kit.snapshot() : null;
+    var visibleFresh = fresh.filter(function (h) { return typeof topicVisible === 'function' ? topicVisible(h, snap) : true; });
+    var scrollerFirst = new Map(), kept = new Map();
+    visibleFresh.forEach(function (h) {
+      var scroller = snap && snap.scroller ? snap.scroller(h) : kit.keep(h, { capture: false }).scroller;
+      if (!scrollerFirst.has(scroller)) scrollerFirst.set(scroller, h);
     });
+    if (kit.own && scrollerFirst.size) kit.own(Array.from(scrollerFirst.keys()));
+    scrollerFirst.forEach(function (h, scroller) { kept.set(scroller, kit.keep(h, scroller ? { scroller: scroller } : undefined)); });
     if (panelState) fresh.forEach(function (h) { h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore); });
-    fresh.forEach(function (h) { h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height); });
+    visibleFresh.forEach(function (h) {
+      h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
+      if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
+    });
     // Fill inside the shared capture: each fill's own keep() joins it, so
     // N histories cost one capture per scroller, not one per history.
     initialOps = [];
+    initialSnap = snap;
     fresh.forEach(function (h) { h._wbHistoryFilling = true; fill(h); });
-    var pending = initialOps; initialOps = null;
+    var pending = initialOps; initialOps = null; initialSnap = null;
     progressBatch(pending);
     kept.forEach(function (k) { k.apply(); });
+    if (typeof watchDeferred === 'function') watchDeferred(root || document);
     fresh.forEach(function (h) {
       h.addEventListener('focusin', function (e) {
         var node = e.target, live = h.querySelector('.history-live');
@@ -341,10 +462,10 @@
     var topic = h.closest('.topic');
     if (!topic || !h._wbGapShell) return;
     h._wbHistoryOut = false;
-    kit.watch(topic, {
+    trackWatch(kit.watch(topic, {
       onChange: function (r) { if (r.visible) h._wbHistoryOut = false; },
       onOut: function () { h._wbHistoryOut = true; collapse(h); }
-    });
+    }));
   }
   function collapse(h) {
     window.clearTimeout(h._wbHistoryFoldRetry); h._wbHistoryFoldRetry = 0;
@@ -403,4 +524,198 @@
       run.forEach(function (n) { if (n !== gap && n.matches('.history-gap')) n.remove(); });
       refresh(gap);
     }
+  }
+  // Session-scoped slice scheduler, reveal visibility helpers, inside-topic
+  // reserved-height placeholders, and session reset.
+  function pagePaused() {
+    var html = document && document.documentElement;
+    if (html && html.hasAttribute && html.hasAttribute('data-animation-paused')) return true;
+    if (document && document.hidden) {
+      try {
+        var top = window.top;
+        if (top && top !== window && typeof top.wsTopVisible === 'function') return !top.wsTopVisible();
+      } catch (e) {}
+      if (typeof window.wsTopVisible === 'function') return !window.wsTopVisible();
+      return true;
+    }
+    return false;
+  }
+  function cancelSlice(h) {
+    if (!h || h.done) return;
+    h.done = true;
+    sliceHandles.delete(h);
+    if (h.kind === 'ric' && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(h.id);
+    else if (h.kind === 'mc' && h.ch) {
+      h.ch.port1.onmessage = null;
+      if (h.ch.port1.close) h.ch.port1.close();
+      if (h.ch.port2.close) h.ch.port2.close();
+    } else if (h.kind === 'raf' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(h.id);
+    else if (h.kind === 'to' && typeof window.clearTimeout === 'function') window.clearTimeout(h.id);
+  }
+  function scheduleSlice(fn, opt) {
+    var epoch = historyEpoch, immediate = !!(opt && opt.immediate);
+    var handle = { done: false, kind: '', id: 0, ch: null };
+    var run = function () {
+      if (handle.done) return;
+      handle.done = true;
+      sliceHandles.delete(handle);
+      if (epoch !== historyEpoch) return;
+      if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return; }
+      fn();
+    };
+    if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return handle; }
+    sliceHandles.add(handle);
+    if (typeof window.requestIdleCallback === 'function') {
+      handle.kind = 'ric';
+      handle.id = window.requestIdleCallback(run, { timeout: 50 });
+    } else if (typeof MessageChannel === 'function') {
+      handle.kind = 'mc';
+      var ch = new MessageChannel();
+      handle.ch = ch;
+      ch.port1.onmessage = function () {
+        ch.port1.onmessage = null;
+        if (ch.port1.close) ch.port1.close();
+        if (ch.port2.close) ch.port2.close();
+        run();
+      };
+      ch.port2.postMessage(0);
+    } else if (typeof window.requestAnimationFrame === 'function') {
+      handle.kind = 'raf';
+      handle.id = window.requestAnimationFrame(run);
+    } else if (typeof window.setTimeout === 'function') {
+      handle.kind = 'to';
+      handle.id = window.setTimeout(run, 0);
+    } else {
+      sliceHandles.delete(handle);
+      Promise.resolve().then(run);
+    }
+    return handle;
+  }
+  function flushPausedSlices() {
+    if (pagePaused() || !pausedSlices.length) return;
+    var list = pausedSlices.splice(0);
+    list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn); });
+  }
+  if (document && document.addEventListener) {
+    document.addEventListener('visibilitychange', flushPausedSlices);
+    document.addEventListener('ws-page-visibility', flushPausedSlices);
+  }
+  function trackWatch(handle) {
+    if (!handle) return handle;
+    activeWatches.add(handle);
+    return handle;
+  }
+  function dropWatch(handle) {
+    if (!handle) return;
+    activeWatches.delete(handle);
+    if (kit && kit.unwatch) kit.unwatch(handle);
+  }
+  function sweepHistory() {
+    Array.from(activeWatches).forEach(function (handle) {
+      if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
+    });
+    if (kit && kit.sweep) kit.sweep();
+  }
+  function topicKeyOf(h) {
+    if (!h || !h.getAttribute) return '';
+    var k = h.getAttribute('data-history');
+    if (k) return k;
+    var topic = h.closest && h.closest('section.topic[data-topic]');
+    return topic && topic.getAttribute ? (topic.getAttribute('data-topic') || '') : '';
+  }
+  function recordLastHeight(h, height) {
+    var k = topicKeyOf(h);
+    if (k && typeof height === 'number' && isFinite(height) && height > 0) lastHeights.set(k, Math.ceil(height));
+  }
+  function topicBlocked(topic) {
+    if (!topic) return false;
+    if (topic.hidden) return true;
+    if (topic.hasAttribute && (topic.hasAttribute('data-wb-virtual') || topic.hasAttribute('data-state-filtered'))) return true;
+    var off = topic.getAttribute && topic.getAttribute('data-wb-offwindow');
+    if (off === 'hidden' || off === 'parked') return true;
+    return !!(topic.closest && topic.closest('details:not([open])'));
+  }
+  function topicVisible(h, snap) {
+    if (!h || h.isConnected === false) return false;
+    var topic = h.closest && h.closest('section.topic');
+    if (topic && topicBlocked(topic)) return false;
+    if (h._wbRevealed) return true;
+    var target = topic || h;
+    var seen = kit.seen && (kit.seen(target, '800px') || kit.seen(target));
+    if (seen) return !!seen.visible;
+    if (snap && snap.visible) return !!snap.visible(target);
+    if (kit.rendered && !kit.rendered(target)) return false;
+    return true;
+  }
+  // Reserved-height spinner placeholder mounts strictly INSIDE section.topic's
+  // .wb-history (never as a sibling in #r-board) and clears only once real
+  // history rows replace it in the live DOM (never while inert in <template>).
+  function mountPlaceholder(h) {
+    if (!h || h.isConnected === false) return;
+    var topic = h.closest && h.closest('section.topic');
+    if (!topic || topic.isConnected === false || topicBlocked(topic)) return;
+    var live = h.querySelector && h.querySelector('.history-live');
+    if (!live) return;
+    var reserved = lastHeights.get(topicKeyOf(h)) || 0;
+    if (reserved > 0) {
+      live.style.minHeight = reserved + 'px';
+      live.setAttribute('data-wb-reserved-h', String(reserved));
+    }
+    h.setAttribute('data-loading', '1');
+    if (!h.querySelector('[data-wb-history-placeholder]')) {
+      var ph = document.createElement('div');
+      ph.setAttribute('class', 'wb-history-placeholder');
+      ph.setAttribute('data-wb-history-placeholder', '1');
+      ph.setAttribute('aria-hidden', 'true');
+      var sp = document.createElement('span');
+      sp.setAttribute('class', 'wb-history-spin');
+      sp.setAttribute('aria-hidden', 'true');
+      ph.appendChild(sp);
+      h.appendChild(ph);
+    }
+  }
+  function clearPlaceholder(h, inKeep) {
+    if (!h) return;
+    var live = h.querySelector && h.querySelector('.history-live');
+    var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
+    var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
+    if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
+    var kept = !inKeep && hadReserved && h.isConnected !== false ? kit.keep(h) : null;
+    if (ph) {
+      if (ph.remove) ph.remove();
+      else if (ph.parentNode) ph.parentNode.removeChild(ph);
+    }
+    if (live && hadReserved) {
+      if (live.style) live.style.minHeight = '';
+      if (live.removeAttribute) live.removeAttribute('data-wb-reserved-h');
+    }
+    if (h.removeAttribute) h.removeAttribute('data-loading');
+    if (kept) kept.apply();
+  }
+  function resetHistory() {
+    historyEpoch++;
+    Array.from(sliceHandles).forEach(cancelSlice);
+    sliceHandles.clear();
+    pausedSlices.length = 0;
+    cancelSlice(hydrateSliceHandle);
+    hydrateSliceHandle = null;
+    hydrateScheduled = '';
+    var pendingHydrates = hydrateQueue.splice(0);
+    pendingHydrates.forEach(function (job) { if (job.onDone) job.onDone(0, true); });
+    Array.from(activeWatches).forEach(dropWatch);
+    activeWatches.clear();
+    if (resumeRafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(resumeRafId);
+    resumeRafId = 0;
+    resumeHistories.clear();
+    resumeFrame = false;
+    lastHeights.clear();
+    unfilled.clear();
+    targets.clear();
+    fetching.clear();
+    namesInFlight.clear();
+    nameBatch = null;
+    imageStamp = null;
+    imageRefreshing = null;
+    imageRefreshed = null;
+    if (imageRetry) { window.clearTimeout(imageRetry); imageRetry = 0; }
   }

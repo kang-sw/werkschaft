@@ -10,6 +10,23 @@ import (
 
 const companionStudioEventCap = 24
 
+// SSE event names. The publisher names each event explicitly; it is never
+// derived from the payload, so a non-clip event cannot be mislabelled.
+const (
+	companionStudioClipUpdated = "clip-v2-updated"
+	companionStudioClipError   = "clip-v2-error"
+	companionStudioSMUpdated   = "state-machine-updated"
+	companionStudioSMError     = "state-machine-error"
+)
+
+// companionStudioClipEventName keeps the clip-event naming by outcome.
+func companionStudioClipEventName(event companionStudioEvent) string {
+	if event.Error != "" {
+		return companionStudioClipError
+	}
+	return companionStudioClipUpdated
+}
+
 type companionStudioEvent struct {
 	PackID string          `json:"pack_id"`
 	Key    string          `json:"key"`
@@ -58,17 +75,11 @@ func (h *companionStudioEventHub) since(seq int64) (int64, []companionStudioEven
 	return h.seq, records, h.wake
 }
 
-func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
-	name := "clip-v2-updated"
-	if event.Error != "" {
-		name = "clip-v2-error"
-	}
-	data, err := json.Marshal(event)
-	if err != nil {
-		return
-	}
-	h := d.companionStudioHub(event.PackID)
+// publish appends one named record and wakes every stream. It reports the
+// connected stream count at publication time.
+func (h *companionStudioEventHub) publish(name string, data []byte) int {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.seq++
 	h.ring = append(h.ring, companionStudioEventRecord{h.seq, name, data})
 	if len(h.ring) > companionStudioEventCap {
@@ -76,7 +87,15 @@ func (d *Daemon) publishCompanionStudio(event companionStudioEvent) {
 	}
 	close(h.wake)
 	h.wake = make(chan struct{})
-	h.mu.Unlock()
+	return h.clients
+}
+
+func (d *Daemon) publishCompanionStudio(name string, event companionStudioEvent) {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	d.companionStudioHub(event.PackID).publish(name, data)
 	state := &d.companionStudio
 	state.mu.Lock()
 	if binding := state.byPack[event.PackID]; binding != nil {
@@ -107,7 +126,7 @@ func (d *Daemon) clearCompanionStudioValidation(id, path string) {
 }
 
 func (d *Daemon) companionStudioScanFailed(id, rev string, err error) error {
-	d.publishCompanionStudio(companionStudioEvent{
+	d.publishCompanionStudio(companionStudioClipError, companionStudioEvent{
 		PackID: id, Path: companionClipsV2DirName + "/", ETag: rev, Source: "agent", Error: err.Error(),
 	})
 	return err
@@ -127,7 +146,7 @@ func (d *Daemon) companionStudioSaved(id, key, source string) {
 		return
 	}
 	if clip := pack.clips[companionClipV2File(key)]; clip != nil {
-		d.publishCompanionStudio(companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip})
+		d.publishCompanionStudio(companionStudioClipUpdated, companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip})
 	}
 }
 

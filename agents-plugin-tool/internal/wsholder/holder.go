@@ -1,7 +1,7 @@
 // Package wsholder is the daemon's side of the session holders: small
 // Python processes (holder.py, embedded here) that each own one child
 // process, an agent over pipes or a shell over a PTY, and outlive the
-// dashboard daemon. The daemon stages the script, starts a holder detached,
+// dashboard daemon. The daemon drains retained holders: it
 // finds running holders through their descriptor files, attaches to each
 // over loopback TCP, and stops one through the protocol or, when it cannot
 // attach, with a kill guarded by the holder's recorded start time.
@@ -30,9 +30,8 @@ const (
 	// DirName is the holders directory inside the dashboard state directory:
 	// one directory per holder, named by its id, plus the staged scripts.
 	DirName = "holders"
-	// PythonEnv names the interpreter that runs a holder. The plugin
-	// launcher sets it to its own interpreter when it starts the daemon;
-	// without it the daemon uses python3 on PATH.
+	// PythonEnv is the retired launch setting, retained for source
+	// compatibility. The production drain manager never resolves Python.
 	PythonEnv = "WS_MCP_HOLDER_PYTHON"
 	// DefaultRescanInterval is how often a running manager looks for
 	// holders again.
@@ -52,15 +51,13 @@ const (
 	orphanDirGrace = 10 * time.Minute
 )
 
-// protocolVersion is the attach protocol this daemon speaks natively. It
-// also attaches to a holder that reports the version before it. A variable
-// so a test can stand in for a later daemon.
+// protocolVersion models the daemon's advertised current version in tests.
+// Legacy admission is fixed independently at the retained v1 wire contract.
 var protocolVersion = 1
 
-// supportedProtocol reports whether this daemon can attach to a holder that
-// reports protocol v: the current version and the one before it.
+// supportedProtocol admits only implemented legacy wire versions, permanently.
 func supportedProtocol(v int) bool {
-	return v >= 1 && (v == protocolVersion || v == protocolVersion-1)
+	return v == 1
 }
 
 // Descriptor is a holder's registration, the descriptor.json it writes
@@ -127,38 +124,10 @@ func stagedScriptName(hash string) string {
 	return "holder-" + hash + ".py"
 }
 
-// StageScript writes the embedded holder script into holdersDir's script
-// directory under a name taken from its content, reusing a copy already
-// there, and returns its path. A running holder keeps the file it was
-// started from, so an update never rewrites a script in use.
+// StageScript is retained for source compatibility. Production never stages
+// scripts for new legacy holders.
 func StageScript(holdersDir string) (string, error) {
-	binDir := filepath.Join(holdersDir, scriptDirName)
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		return "", err
-	}
-	target := filepath.Join(binDir, stagedScriptName(ScriptHash()))
-	if existing, err := os.ReadFile(target); err == nil && string(existing) == string(script) {
-		return target, nil
-	}
-	tmp, err := os.CreateTemp(binDir, filepath.Base(target)+".*.tmp")
-	if err != nil {
-		return "", err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(script); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	if err := os.Rename(name, target); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	return target, nil
+	return "", ErrLegacyLaunchDisabled
 }
 
 // pruneStagedScripts removes every staged script that no hash in keep

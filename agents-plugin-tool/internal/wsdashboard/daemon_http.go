@@ -82,14 +82,18 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/config/tier-routing", d.handleTierRouting)
 	mux.HandleFunc("/api/config/tier-routing/preview", d.handleTierRouting)
 	mux.HandleFunc(DaemonBridgeReplyPath, d.handleDaemonBridgeReply)
+	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
+	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)
 	d.registerCompanionPackRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
 	d.registerExtensionIngressRoutes(mux)
+	d.registerRemoteChatRoutes(mux)
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
 	mux.HandleFunc(worktreeParallelModeRoute, d.handleWorktreeParallelMode)
 	mux.HandleFunc(railLayoutRoute, d.handleRailLayout)
 	mux.HandleFunc(railAdmissionRoute, d.handleRailAdmission)
+	mux.HandleFunc(SessionPeersPath, d.handleSessionPeers)
 	mux.HandleFunc(hireRoute, d.handleSessionHire)
 	mux.HandleFunc(hireRoute+"/", d.handleSessionHire)
 	mux.HandleFunc(railEventsRoute, d.handleRailEvents)
@@ -122,9 +126,9 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/", d.handleIndex)
 	guarded := d.accessGuard(mux)
 	if d.lan {
-		return guarded
+		return d.remoteChatGuard(guarded)
 	}
-	return hostGuard(guarded)
+	return d.remoteChatGuard(hostGuard(guarded))
 }
 
 // hostGuard refuses a request whose Host header is not a loopback name. A

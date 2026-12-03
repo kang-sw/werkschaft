@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -165,7 +166,7 @@ func assertExploreWorkerContract(t *testing.T, body string) {
 		"You are a read-only exploration worker",
 		"Stop immediately if the task requests a mutation",
 		"Use final output as the sole report",
-		"Do not call `mailbox.send`",
+		"report and finish without waiting for a reply.",
 		"checkout-relative `path:line`",
 		"## Answer\n## Evidence\n## Assumptions / Gaps\n## Omitted / Deferred\n## Follow-ups",
 	)
@@ -415,29 +416,34 @@ func TestPlaybookDocumentAuditProducts(t *testing.T) {
 	}
 }
 
-// TestPlaybookPrintGoldenLeadDiscuss verifies lead-discuss resolves from the
-// real rsrc tree, keeps its conversation-only boundary, and routes capture and
-// execution at the collapsed names. delegates:true (exploration spawn) — tip
-// must appear, and the ExploreAgent variable must be substituted.
-func TestPlaybookPrintGoldenLeadDiscuss(t *testing.T) {
-	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
-	s := newTestServerWithHarness(t, "claude")
-
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-discuss", nil, wsconfig.Options{}, "", nil)
-	if err != nil {
-		t.Fatalf("printPlaybook: %v", err)
-	}
-	for _, want := range []string{"ws:lead-delegate", "ws:lead-ticket", "ws:lead-run"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing lead-discuss text %q:\n%s", want, body)
+// TestRetiredLeadDiscussRead keeps old skill shims working without the retired
+// resource, including namespaced skills and hosted slash commands.
+func TestRetiredLeadDiscussRead(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		for _, commands := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/commands=%t", namespace, commands), func(t *testing.T) {
+				t.Setenv(envNamespace, namespace)
+				s := newTestServerWithHarness(t, "claude")
+				t.Cleanup(s.Close)
+				s.descriptor.playbookCommands = commands
+				body, err := s.readPlaybook("lead-discuss", "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref := namespace + ":lead-discuss"
+				if commands {
+					ref = "/lead-discuss"
+				}
+				for _, want := range []string{"# Discuss (Retired)", "`" + ref + "`", "### Discussion", "### Asking the user", s.runtimeNamespace() + "/workflow_manual"} {
+					if !strings.Contains(body, want) {
+						t.Errorf("redirect missing %q:\n%s", want, body)
+					}
+				}
+				if strings.Contains(body, "{{") || strings.Contains(body, "Continuity tip") {
+					t.Fatalf("redirect must be rendered without delegation: %s", body)
+				}
+			})
 		}
-	}
-	if strings.Contains(body, "{{.ExploreAgent}}") {
-		t.Errorf("body %q: ExploreAgent left unsubstituted", body)
-	}
-	// delegates:true (exploration spawn) — tip must appear.
-	if !strings.Contains(body, "Continuity tip") {
-		t.Errorf("body %q: expected delegation tip for delegates:true playbook", body)
 	}
 }
 
@@ -545,7 +551,7 @@ func TestSkillsCallEnterTools(t *testing.T) {
 func TestPhase3bSkillRepoint(t *testing.T) {
 	skillsRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills")
 
-	for _, skill := range []string{"lead-discuss", "lead-run", "lead-ticket"} {
+	for _, skill := range []string{"lead-run", "lead-ticket"} {
 		t.Run(skill, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(skillsRoot, skill, "SKILL.md"))
 			if err != nil {

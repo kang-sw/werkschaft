@@ -39,12 +39,7 @@ function buildFixtureHtml(opts = {}) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = [
-    'dashboard-board-virtual.js',
-    'dashboard-board-free-canvas.js',
-    'dashboard-board-scroll.js',
-    'dashboard-board-anchor.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
 
   const makeLines = (prefix, count, lastText) => {
     const out = [];
@@ -159,12 +154,7 @@ function buildBootstrapScript() {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = [
-    'dashboard-board-virtual.js',
-    'dashboard-board-free-canvas.js',
-    'dashboard-board-scroll.js',
-    'dashboard-board-anchor.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   return [
     galleryJs,
     cardsJs,

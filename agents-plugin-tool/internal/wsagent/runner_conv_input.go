@@ -230,6 +230,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 			return false
 		}
 		c.compactionAmbientSettled(true)
+		c.submittedRemoteMail(m.Text)
 		c.modelWaitSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 		return true
@@ -241,9 +242,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 	c.steerSeq++
 	seq := c.steerSeq
 	steered := steeredReport{Text: text, Seq: seq}
-	if text != m.Text {
-		steered.Mail = m.Text
-	}
+	steered.Mail = m.Text
 	c.steered = append(c.steered, steered)
 	c.saveSteered()
 	var err error
@@ -848,13 +847,13 @@ func (c *conv) kickInput() {
 		c.syncAwake()
 		c.passiveTook = nil
 		if cmd == nil {
-			err = c.proc.Send(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
+			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
 		} else if text, ok := c.playbookTurn(*cmd); ok {
 			// The runner expands a playbook command itself: the harness
 			// has no such command, and the turn carries the playbook's
 			// body.
 			ordinary = true
-			err = c.proc.Send(c.turnInput(text, whiteboard))
+			err = c.sendNativePrompt(c.turnInput(text, whiteboard))
 		} else {
 			err = c.runCommand(*cmd)
 		}
@@ -961,6 +960,11 @@ func (c *conv) kickInput() {
 			c.settleTurn(TurnFailed, c.lastError(), mark)
 		}
 		return
+	}
+	if !durable {
+		c.submittedRemoteMail(mail...)
+		// Reports can contain requeued mail; the hook requires exact daemon envelopes.
+		c.submittedRemoteMail(reports...)
 	}
 	if ordinary {
 		c.compactNote = ""

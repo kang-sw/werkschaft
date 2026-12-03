@@ -8,9 +8,8 @@ import (
 	"strings"
 )
 
-// RigStudioPermissionMode refuses adapters without native approval and a proved
-// per-write mode and native file tools. Pi has no approval transport; Werk's
-// file tools and Codex's reads require tools outside Studio's narrow inventory.
+// RigStudioPermissionMode refuses adapters without native per-write approval.
+// Pi has no native approval transport; claude, agy, codex, and werk all support it.
 func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 	reg, ok := r.opts.Backends[backend]
 	if ok && reg.Catalog != nil && reg.Permission.RigStudioMode != "" {
@@ -19,40 +18,132 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 			return reg.Permission.RigStudioMode, nil
 		}
 	}
-	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude or agy", backend)
+	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude, agy, codex, or werk", backend)
+}
+
+// RigStudioPreapprovedTools are the read-only ws tools a Rig Studio harness
+// runs without a per-call approval prompt.
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect"}
+
+// RigStudioToolset names the ws tools a Rig Studio session lists. A held
+// process whose MCP binding predates this list is recycled at attach.
+var RigStudioToolset = []string{
+	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview",
+}
+
+func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
+	name := strings.ToLower(strings.TrimSpace(tool))
+	switch {
+	case strings.HasPrefix(name, ReservedMCPServer+"/"):
+		name = strings.TrimPrefix(name, ReservedMCPServer+"/")
+	case strings.HasPrefix(name, "wsflow/"):
+		name = strings.TrimPrefix(name, "wsflow/")
+	case strings.HasPrefix(name, "mcp__"+ReservedMCPServer+"__"):
+		rest := strings.TrimPrefix(name, "mcp__"+ReservedMCPServer+"__")
+		if rest == "" || strings.Contains(rest, "__") {
+			return "", false, false
+		}
+		name = rest
+	case strings.HasPrefix(name, "mcp__wsflow__"):
+		rest := strings.TrimPrefix(name, "mcp__wsflow__")
+		if rest == "" || strings.Contains(rest, "__") {
+			return "", false, false
+		}
+		name = rest
+	case strings.HasPrefix(name, "mcp_"+ReservedMCPServer+"_"):
+		name = strings.TrimPrefix(name, "mcp_"+ReservedMCPServer+"_")
+	case strings.HasPrefix(name, "mcp_wsflow_"):
+		name = strings.TrimPrefix(name, "mcp_wsflow_")
+	}
+	switch name {
+	case "convention.read", "convention_read":
+		return "convention.read", false, true
+	case "fs.read", "fs_read":
+		return "fs.read", false, true
+	case "fs.list", "fs_list":
+		return "fs.list", false, true
+	case "fs.grep", "fs_grep":
+		return "fs.grep", false, true
+	case "fs.edit", "fs_edit":
+		return "fs.edit", true, true
+	case "fs.write", "fs_write":
+		return "fs.write", true, true
+	case "studio.std_list", "studio_std_list":
+		return "studio.std_list", false, true
+	case "studio.std_read", "studio_std_read":
+		return "studio.std_read", false, true
+	case "studio.inspect", "studio_inspect":
+		return "studio.inspect", false, true
+	case "studio.unpack", "studio_unpack":
+		return "studio.unpack", true, true
+	case "studio.preview", "studio_preview":
+		return "studio.preview", false, true
+	}
+	return "", false, false
+}
+
+// rigStudioPackBound reports a studio.* tool. It names no path: the daemon
+// binds every call to the session's own pack, so no path check applies.
+func rigStudioPackBound(tool string) bool {
+	canonical, _, ok := rigStudioWSMCPTool(tool)
+	return ok && strings.HasPrefix(canonical, "studio.")
 }
 
 func rigStudioTool(tool string) (known, write bool) {
+	if canonical, w, ok := rigStudioWSMCPTool(tool); ok {
+		if canonical == "convention.read" {
+			return false, false
+		}
+		return true, w
+	}
 	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "read", "read_file", "view_file", "view_file_outline", "list_dir", "list_directory", "grep", "glob", "grep_search", "find_by_name", "search_files", "fs.read", "fs.list", "fs.grep":
+	case "read", "read_file", "view_file", "view_file_outline", "list_dir", "list_directory", "grep", "glob", "grep_search", "find_by_name", "search_files":
 		return true, false
-	case "edit", "write", "multiedit", "multi_edit", "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "fs.write", "fs.edit", "item/filechange/requestapproval", "filechange":
+	case "edit", "write", "multiedit", "multi_edit", "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "item/filechange/requestapproval", "filechange":
 		return true, true
 	}
 	return false, false
 }
 
 func rigStudioConvention(tool string) bool {
-	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "convention.read", "ws/convention.read", "mcp__ws__convention_read", "mcp_ws_convention_read":
-		return true
-	}
-	return false
+	canonical, _, ok := rigStudioWSMCPTool(tool)
+	return ok && canonical == "convention.read"
 }
 
-func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
-	if rigStudioConvention(a.Tool) {
-		return true
-	}
-	if isWSMCPTool(a.Tool) {
+func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
+	if isShellRequest(a) || !filepath.IsAbs(rec.Root) {
 		return false
 	}
-	known, write := rigStudioTool(a.Tool)
-	if !known || isShellRequest(a) || !filepath.IsAbs(rec.Root) {
+	toolName := a.Tool
+	rawInput := a.Input
+	if policy.ParseRigStudioMCPApproval != nil {
+		if parsedTool, parsedInput, handled := policy.ParseRigStudioMCPApproval(a); handled {
+			canonical, _, valid := rigStudioWSMCPTool(parsedTool)
+			if !valid {
+				return false
+			}
+			toolName = canonical
+			rawInput = parsedInput
+		}
+	}
+	if rigStudioConvention(toolName) || rigStudioPackBound(toolName) {
+		return true
+	}
+	canonicalMCP, mcpWrite, isStudioMCP := rigStudioWSMCPTool(toolName)
+	if !isStudioMCP && isWSMCPTool(toolName) {
+		return false
+	}
+	known, write := rigStudioTool(toolName)
+	if isStudioMCP {
+		known, write = true, mcpWrite
+		toolName = canonicalMCP
+	}
+	if !known {
 		return false
 	}
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(a.Input, &obj) != nil || obj == nil {
+	if json.Unmarshal(rawInput, &obj) != nil || obj == nil {
 		return false
 	}
 	// Permission expansions authorize future calls, not this inspected write.
@@ -62,7 +153,7 @@ func rigStudioApprovalAllows(rec Record, a ApprovalRequest) bool {
 		}
 	}
 	paths, ok := rigStudioPaths(obj)
-	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(a.Tool, obj) {
+	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(toolName, obj) {
 		return false
 	}
 	root, err := filepath.EvalSymlinks(rec.Root)
@@ -148,7 +239,7 @@ func rigStudioPaths(obj map[string]json.RawMessage) ([]string, bool) {
 				return nil, false
 			}
 			paths = append(paths, p)
-		case "paths", "files", "locations", "edits":
+		case "paths", "files", "locations":
 			var list []json.RawMessage
 			if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
 				return nil, false
@@ -172,9 +263,54 @@ func rigStudioPaths(obj map[string]json.RawMessage) ([]string, bool) {
 					paths = append(paths, more...)
 				}
 			}
+		case "edits":
+			var list []json.RawMessage
+			if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+				return nil, false
+			}
+			for _, item := range list {
+				var child map[string]json.RawMessage
+				if json.Unmarshal(item, &child) != nil {
+					return nil, false
+				}
+				if !hasRigStudioPathKey(child) {
+					// A path-less edit inherits its call's own path; with
+					// none to inherit, the edit has no judged target.
+					if !rigStudioHasOwnPath(obj) {
+						return nil, false
+					}
+					continue
+				}
+				more, ok := rigStudioPaths(child)
+				if !ok || len(more) == 0 {
+					return nil, false
+				}
+				paths = append(paths, more...)
+			}
 		}
 	}
 	return paths, len(paths) > 0
+}
+
+// rigStudioHasOwnPath reports a direct single-path field on the call itself.
+func rigStudioHasOwnPath(obj map[string]json.RawMessage) bool {
+	for key := range obj {
+		switch strings.ToLower(key) {
+		case "path", "file_path", "filepath", "targetfile", "target_file", "absolute_path", "absolutepath":
+			return true
+		}
+	}
+	return false
+}
+
+func hasRigStudioPathKey(obj map[string]json.RawMessage) bool {
+	for key := range obj {
+		switch strings.ToLower(key) {
+		case "path", "file_path", "filepath", "targetfile", "target_file", "absolute_path", "absolutepath", "directorypath", "directory_path", "searchdirectory", "searchpath", "target_directory", "directory", "old_path", "new_path", "destination", "movepath", "move_path", "paths", "files", "locations", "edits":
+			return true
+		}
+	}
+	return false
 }
 
 const rigStudioClaudeSettings = `{"permissions":{"allow":[],"deny":[],"ask":["Read","Grep","Glob","Edit","Write","MultiEdit"]}}`

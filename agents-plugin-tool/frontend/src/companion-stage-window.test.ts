@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mount } from "./companion-stage-window.ts";
+import { projection, type WindowMode } from "./companion-stage/window-geometry.ts";
 
 // Drives the real mount() frame loop on virtual time. rAF fires on rounded 60 Hz
 // boundaries like a browser; a Proxy GL context counts draws through uTime.
@@ -153,4 +154,204 @@ test("stage window clamps frame dt across a long stall", (t) => {
   assert.ok(Math.abs(dts[dts.length - 1]! - 0.2) < 1e-9, `stall dt clamped to 0.2, got ${dts[dts.length - 1]}`);
   h.advance(1000);
   assert.ok(h.draws() - before >= 29, "cadence resumes after the stall");
+});
+
+type Rect = { top: number; bottom: number; height: number; width: number };
+const rect = (top: number, bottom: number, width = 300): Rect => ({ top, bottom, height: bottom - top, width });
+
+// Synchronous geometry harness: refresh draws immediately, so uWin/uProjection and
+// observer roots are read without advancing any clock.
+function modes(mode: WindowMode | undefined, { bind = true } = {}) {
+  let contexts = 0;
+  const uniforms: Record<string, number[]> = {};
+  const gl = new Proxy({}, {
+    get: (_t, key: string) => {
+      if (/^[A-Z][A-Z_0-9]*$/.test(key)) return 1;
+      if (key === "getExtension") return () => ({ loseContext() {} });
+      if (key === "getUniformLocation") return (_p: unknown, name: string) => name;
+      if (key === "uniform4f") return (loc: string, ...value: number[]) => { uniforms[loc] = value; };
+      return () => true;
+    },
+  });
+  class Box extends EventTarget {
+    box = rect(0, 900);
+    clientHeight = 900; scrollHeight = 900; scrollTop = 0;
+    getBoundingClientRect() { return this.box; }
+  }
+  const doc = { hidden: false, documentElement: { classList: { contains: () => false } }, addEventListener() {} };
+  const panel = new Box(), list = new Box();
+  const bay = Object.assign(new Box(), { ownerDocument: doc, parentElement: panel as Box | null });
+  bay.box = rect(580, 900);
+  const canvas = { width: 0, height: 0, getContext: () => { contexts++; return gl; }, addEventListener() {} };
+  const observers: { root: unknown; disconnected: boolean }[] = [];
+  let id = 0, frameTime = 2000;
+  const queue = new Map<number, (t: number) => void>();
+  const stubs = {
+    matchMedia: (query: string) => ({ matches: query.includes("min-width"), addEventListener() {} }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class {
+      record: { root: unknown; disconnected: boolean };
+      constructor(_f: unknown, options: { root: unknown }) { this.record = { root: options.root, disconnected: false }; observers.push(this.record); }
+      observe() {} disconnect() { this.record.disconnected = true; }
+    },
+    devicePixelRatio: 1,
+    requestAnimationFrame: (cb: (t: number) => void) => { queue.set(++id, cb); return id; },
+    cancelAnimationFrame: (key: number) => { queue.delete(key); }, clearTimeout() {},
+    window: { setTimeout: () => ++id },
+    performance: { now: () => 1000 },
+  };
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries(stubs)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+  const stage = mount({ bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => false, activity() {}, mode }, "meadow");
+  if (bind) stage.bind(list as never);
+  return {
+    stage, panel, list, bay, observers, uniforms,
+    get contexts() { return contexts; },
+    live: () => observers.filter(o => !o.disconnected),
+    // A scroll event only schedules one animation frame; `scroll` runs it, as the next browser frame would.
+    scrollEvent(top: number) { list.scrollTop = top; list.dispatchEvent(new Event("scroll")); },
+    get pendingFrames() { return queue.size; },
+    flush() {
+      frameTime += 20;
+      for (const [key, cb] of [...queue]) { queue.delete(key); cb(frameTime); }
+    },
+    scroll(top: number) { this.scrollEvent(top); this.flush(); },
+    dispose() {
+      try { stage.dispose(); } finally {
+        for (const [name, descriptor] of saved) {
+          if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+          else delete (globalThis as Record<string, unknown>)[name];
+        }
+      }
+    },
+  };
+}
+
+// Each harness replaces the globals, so harnesses never overlap.
+function within(h: ReturnType<typeof modes>, run: () => void) {
+  try { run(); } finally { h.dispose(); }
+}
+
+test("pinned modes drive uWin.w over the full scroll range and keep the horizon framed", () => {
+  for (const mode of ["scene-front", "menu-slot", "menu-full"] as const) {
+    const h = modes(mode);
+    within(h, () => {
+      h.bay.box = mode === "menu-full" ? rect(0, 900) : rect(580, 900);
+      h.list.scrollHeight = 1700;
+      const ph = 300 / 1.25; // pinned tall panes keep the 1.25 dock's horizontal span
+      for (const [top, elevation] of [[800, 0], [600, 0.25], [400, 0.5], [0, 1], [-30, 1], [830, 0], [400, 0.5]] as const) {
+        h.scroll(top);
+        assert.deepEqual(h.uniforms.uWin, [300, ph, 0, elevation], `${mode} scrollTop ${top}`);
+        assert.deepEqual(h.uniforms.uProjection, projection(300, h.bay.box.height, 300, ph, 0), "projection uses a zero offset");
+      }
+      h.list.scrollHeight = 900;
+      h.scroll(0);
+      assert.deepEqual(h.uniforms.uWin, [300, ph, 0, 0], "a list without overflow stays at elevation 0");
+    });
+  }
+});
+
+test("the inline bottom window keeps the legacy aperture curve and horizon offset", () => {
+  for (const mode of [undefined, "bottom"] as const) {
+    const h = modes(mode);
+    within(h, () => {
+      h.list.scrollHeight = 1700;
+      for (const [top, distance, elevation] of [[800, 0, 0], [640, 160, 0.5], [400, 400, 1]] as const) {
+        h.scroll(top);
+        assert.deepEqual(h.uniforms.uWin, [300, 320, distance, elevation]);
+        assert.deepEqual(h.uniforms.uProjection, projection(300, 320, 300, 320, distance));
+      }
+    });
+  }
+});
+
+test("a burst of scroll events schedules one animation frame and draws the latest altitude once", () => {
+  const h = modes("menu-slot");
+  within(h, () => {
+    h.list.scrollHeight = 1700;
+    h.flush();
+    let draws = 0;
+    const before = h.uniforms.uWin;
+    for (let top = 800; top >= 400; top -= 4) { h.scrollEvent(top); draws++; }
+    assert.ok(draws > 90, "a long burst");
+    assert.equal(h.pendingFrames, 1, "one frame for the whole burst");
+    assert.equal(h.uniforms.uWin, before, "no synchronous draw from scroll events");
+    h.flush();
+    assert.deepEqual(h.uniforms.uWin, [300, 300 / 1.25, 0, 0.5], "the frame reads the latest scrollTop");
+    assert.equal(h.pendingFrames <= 1, true);
+  });
+});
+
+test("pinned modes clip against the bay's panel, so a bay outside the list still renders", () => {
+  // The list ends at 500 while the pinned bay covers 580-900 of the panel.
+  const shrink = (h: ReturnType<typeof modes>) => {
+    h.list.box = rect(0, 500); h.list.clientHeight = 500; h.list.scrollHeight = 1300; h.list.scrollTop = 400;
+  };
+  const fixedBay = modes("menu-slot", { bind: false });
+  within(fixedBay, () => {
+    shrink(fixedBay);
+    fixedBay.stage.bind(fixedBay.list as never);
+    assert.deepEqual(fixedBay.uniforms.uWin, [300, 240, 0, 0.5]);
+    assert.equal(fixedBay.observers[0]!.root, fixedBay.panel);
+  });
+  const fullRail = modes("menu-full", { bind: false });
+  within(fullRail, () => {
+    shrink(fullRail);
+    fullRail.bay.box = rect(0, 900);
+    fullRail.stage.bind(fullRail.list as never);
+    assert.deepEqual(fullRail.uniforms.uWin, [300, 240, 0, 0.5]);
+    assert.equal(fullRail.observers[0]!.root, fullRail.panel);
+  });
+  const inline = modes("bottom", { bind: false });
+  within(inline, () => {
+    shrink(inline);
+    inline.stage.bind(inline.list as never);
+    assert.equal(inline.uniforms.uWin, undefined, "the inline window is scrolled out of view");
+    inline.bay.parentElement = null;
+    inline.stage.setOptions({ mode: "scene-front" });
+    assert.equal(inline.uniforms.uWin, undefined, "without a panel the list remains the clip host");
+    assert.equal(inline.live()[0]!.root, inline.list);
+  });
+});
+
+test("crossing inline and pinned modes rebuilds the observer; pinned-to-pinned keeps it and the context", () => {
+  const h = modes("bottom");
+  within(h, () => {
+    assert.deepEqual(h.live().map(o => o.root), [h.list]);
+    h.stage.setOptions({ mode: "bottom" });
+    h.stage.setOptions({});
+    assert.equal(h.observers.length, 1, "an unchanged mode is a no-op");
+    h.stage.setOptions({ mode: "scene-front" });
+    assert.equal(h.observers.length, 2);
+    assert.deepEqual(h.live().map(o => o.root), [h.panel]);
+    h.list.scrollHeight = 1700; h.list.scrollTop = 400;
+    for (const mode of ["menu-slot", "menu-full", "scene-front"] as const) {
+      h.stage.setOptions({ mode });
+      assert.equal(h.observers.length, 2, `${mode} reuses the panel observer`);
+    }
+    assert.deepEqual(h.uniforms.uWin, [300, 240, 0, 0.5]);
+    h.stage.setOptions({ mode: "bottom" });
+    assert.deepEqual(h.live().map(o => o.root), [h.list]);
+    assert.deepEqual(h.uniforms.uWin, [300, 320, 400, 1]);
+    h.scroll(800);
+    assert.deepEqual(h.uniforms.uWin, [300, 320, 0, 0], "the rebound list still drives scroll");
+    assert.equal(h.contexts, 1, "mode switches never re-create the GL context");
+  });
+});
+
+test("mode changes before bind or after dispose are safe", () => {
+  const h = modes("bottom", { bind: false });
+  within(h, () => {
+    h.stage.setOptions({ mode: "menu-full" });
+    assert.equal(h.observers.length, 0);
+    h.stage.bind(h.list as never);
+    assert.deepEqual(h.live().map(o => o.root), [h.panel]);
+    h.stage.dispose();
+    h.stage.setOptions({ mode: "bottom" });
+    assert.equal(h.observers.length, 1);
+  });
 });

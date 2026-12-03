@@ -34,6 +34,7 @@ func (m *Manager) Scan() {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	m.scan()
+	m.wakeRun()
 }
 
 func (m *Manager) scan() {
@@ -127,7 +128,7 @@ func (m *Manager) scanOne(id string) scanEntryResult {
 		if m.cleanup(desc, "unknown") == nil {
 			return scanEntryResult{id: id, seen: false}
 		}
-		return scanEntryResult{id: id, seen: true}
+		return scanEntryResult{id: id, seen: true, incomplete: true}
 	}
 	// A holder that died without removing its directory (a reboot, a
 	// kill) leaves a descriptor whose PID the OS hands to another
@@ -141,6 +142,7 @@ func (m *Manager) scanOne(id string) scanEntryResult {
 		if m.cleanup(desc, "unknown") == nil {
 			return scanEntryResult{id: id, seen: false}
 		}
+		return scanEntryResult{id: id, seen: true, incomplete: true}
 	}
 	return scanEntryResult{id: id, seen: true}
 }

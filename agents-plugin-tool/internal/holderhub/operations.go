@@ -1,0 +1,559 @@
+package holderhub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entries[id]
+	if e == nil {
+		if IsPTYID(id) {
+			return nil, nil, 0, wsholder.ErrDetached
+		}
+		if h.incomplete {
+			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
+		}
+		return nil, nil, 0, wsholder.ErrUnknownHolder
+	}
+	c := e.generation.client
+	if c == nil || c.Err() != nil {
+		return nil, nil, 0, wsholder.ErrDetached
+	}
+	return e, c, e.status.AttachmentEpoch, nil
+}
+
+// stopTarget keeps Stop's inventory contract separate from consumer detachment.
+func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entries[id]
+	if e == nil {
+		if h.incomplete {
+			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
+		}
+		return nil, nil, 0, wsholder.ErrUnknownHolder
+	}
+	c := e.generation.client
+	if c == nil || c.Err() != nil {
+		return nil, nil, 0, wsholder.ErrDetached
+	}
+	return e, c, e.status.AttachmentEpoch, nil
+}
+
+// Only the current, complete inventory can establish that a PTY result is gone.
+// A refusal from an old connection must not retire a rediscovered child.
+func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
+	var protocol *core.Error
+	if IsPTYID(id) && errors.As(err, &protocol) &&
+		(protocol.Code == "not_found" || protocol.Code == "result_expired") {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.incomplete || e.generation.client != c || c.Err() != nil || (h.entries[id] != nil && h.entries[id] != e) {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		h.retireEntryLocked(e)
+		return wsholder.ErrUnknownHolder
+	}
+	return consumerError(id, c, err)
+}
+
+// withEpoch runs op with the child's attachment epoch, once more when Core
+// refused it before admission because this hub itself attached the child again
+// on the same connection (resync, a reconnect census) after the epoch was read.
+// An epoch taken over by any other attachment still fails.
+func (h *Hub) withEpoch(e *entry, c *core.Client, epoch uint64, op func(uint64) error) error {
+	err := op(epoch)
+	var refused *core.Error
+	if !errors.As(err, &refused) || refused.Code != "detached" || !refused.PreAdmission {
+		return err
+	}
+	// An attach in flight holds transportMu until its new epoch is recorded.
+	e.transportMu.Lock()
+	h.mu.Lock()
+	current := e.status.AttachmentEpoch
+	ours := e.generation.client == c && e.attachedClient == c
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	if !ours || current <= epoch {
+		return err
+	}
+	return op(current)
+}
+func (h *Hub) Input(id string, data []byte, eof bool) error {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ErrDetached
+		}
+		return legacyError(c, c.Input(data, eof))
+	}
+	e, c, epoch, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	write := func(chunk []byte, eof bool) error {
+		return h.withEpoch(e, c, epoch, func(current uint64) error {
+			epoch = current
+			_, err := c.Stdin(ctx, e.raw, current, chunk, eof)
+			return consumerError(id, c, err)
+		})
+	}
+	// Legacy accepts large writes; Core caps each accepted input operation.
+	for len(data) > core.MaxInputBytes {
+		if err = write(data[:core.MaxInputBytes], false); err != nil {
+			return err
+		}
+		data = data[core.MaxInputBytes:]
+	}
+	return write(data, eof)
+}
+func (h *Hub) Status(id string) (wsholder.AttachInfo, error) {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.AttachInfo{}, wsholder.ErrDetached
+		}
+		st, err := c.Status()
+		return st, legacyError(c, err)
+	}
+	e, c, epoch, err := h.target(id)
+	if err != nil {
+		return wsholder.AttachInfo{}, err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	st, err := c.Status(ctx, e.raw)
+	if err != nil {
+		return wsholder.AttachInfo{}, consumerError(id, c, err)
+	}
+	h.mu.Lock()
+	e.updateStatusLocked(st)
+	st = e.status
+	h.mu.Unlock()
+	return wsholder.AttachInfo{Protocol: 1, Child: childStatus(st), FirstSeq: st.FirstSeq, NextSeq: st.NextSeq, Audit: st.Audit, Conn: epoch}, nil
+}
+func (h *Hub) Replay(id string) error { return h.ReplayFrom(id, 0) }
+
+func (h *Hub) ReplayFrom(id string, from uint64) error {
+	if IsPTYID(id) {
+		return h.replayPTY(id, from)
+	}
+	return h.replayCore(id, from)
+}
+
+func (h *Hub) replayCore(id string, from uint64) error {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ErrDetached
+		}
+		_, _, err := c.Replay(from)
+		return legacyError(c, err)
+	}
+	e, c, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	// Serialize with attach/resync on transportMu and record a fence-bounded
+	// replay barrier:
+	// - When the child is overflowed (or awaiting resync), frames on the old
+	//   epoch would be dropped by enqueueLocked, so arming e.replay with
+	//   epoch=0 lets resync reattach from the requested sequence on a fresh
+	//   epoch and bind the barrier to that attach's (epoch, fence).
+	// - When needsReattach is set (e.g. after a failed resync), reattach
+	//   immediately from the requested sequence and bind to its (epoch, fence).
+	// - Otherwise keep the existing attachment and call Replay on it; bind the
+	//   barrier to the returned (epoch, fence) so queued pre-replay records
+	//   keep their order, rewind happens on the matching epoch, and the
+	//   matching replay_done fence clears the barrier even for empty/forward
+	//   or server-coalesced replays.
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	h.mu.Lock()
+	if e.generation.client != c || c.Err() != nil {
+		h.mu.Unlock()
+		return wsholder.ErrDetached
+	}
+	epoch := e.status.AttachmentEpoch
+	needsReattach := e.needsReattach
+	overflowed := (e.overflowClient == c && epoch <= e.overflowEpoch) || e.resyncPending
+	if overflowed && !needsReattach {
+		if e.replay == nil || !e.replay.reset {
+			e.replay = &replayBarrier{from: from, reset: true}
+		} else {
+			e.replay.epoch = 0
+			e.replay.fence = 0
+			e.replay.order = 0
+			if from < e.replay.from {
+				e.replay.from = from
+			}
+		}
+		h.mu.Unlock()
+		return nil
+	}
+	if needsReattach {
+		replayFrom := from
+		if e.replay != nil && e.replay.reset && e.replay.from < replayFrom {
+			replayFrom = e.replay.from
+		}
+		h.mu.Unlock()
+		f, err := c.Attach(ctx, e.raw, replayFrom)
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		if e.generation.client == c {
+			e.updateStatusLocked(f.Status)
+			e.attachedClient = c
+			e.attachedNext = f.NextSeq
+			e.needsReattach = false
+			if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+				e.replay = &replayBarrier{from: replayFrom, reset: true}
+			} else {
+				e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: replayFrom, fence: f.NextSeq, order: f.ReplyOrder, reset: true}
+			}
+		}
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+	f, err := c.Replay(ctx, e.raw, epoch, from)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if e.generation.client == c {
+		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+			e.replay = &replayBarrier{from: from, reset: true}
+		} else {
+			e.replay = &replayBarrier{epoch: f.AttachmentEpoch, from: from, fence: f.NextSeq, order: f.ReplyOrder, reset: true}
+		}
+	}
+	h.mu.Unlock()
+	return nil
+}
+func (h *Hub) AuditAttach(id string) (wsholder.Event, bool) {
+	if !isGoID(id) {
+		return h.opts.Legacy.AuditAttach(id)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entries[id]
+	if e == nil || e.status.Audit == 0 || e.status.AttachmentEpoch == 0 || e.needsReattach {
+		return wsholder.Event{}, false
+	}
+	return wsholder.Event{Event: wsholder.EventAuditAttached, Next: e.status.NextSeq, Conn: e.status.AttachmentEpoch}, true
+}
+func (h *Hub) CaptureNote(id, text string) (bool, error) {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return false, wsholder.ErrDetached
+		}
+		captured, err := c.CaptureNote(text)
+		return captured, legacyError(c, err)
+	}
+	e, c, _, err := h.target(id)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	captured, err := c.CaptureNote(ctx, e.raw, text)
+	return captured, consumerError(id, c, err)
+}
+func (h *Hub) Stop(id string) error {
+	if !isGoID(id) {
+		return h.opts.Legacy.Stop(id)
+	}
+	e, c, epoch, err := h.stopTarget(id)
+	if err != nil {
+		return err
+	}
+	if IsPTYID(id) {
+		// A previously delivered exit does not prove a current replay drained.
+		e.replayMu.Lock()
+		defer e.replayMu.Unlock()
+	}
+	h.mu.Lock()
+	reserved := e.status.State == "reserved"
+	h.mu.Unlock()
+	if reserved {
+		h.mu.Lock()
+		h.retireEntryLocked(e)
+		h.mu.Unlock()
+		return nil
+	} // No owned process; the remote reservation expires.
+	ctx, cancel := callContext()
+	defer cancel()
+	if err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Stop(ctx, e.raw, current) }); err != nil {
+		return h.stopError(id, e, c, err)
+	}
+	select {
+	case <-e.exitDelivered:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-h.done:
+		return wsholder.ErrDetached
+	}
+	return h.stopError(id, e, c, h.persistExit(e))
+}
+func (h *Hub) RequestStop(id string) error {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ErrDetached
+		}
+		return legacyError(c, c.Stop())
+	}
+	e, c, epoch, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	return consumerError(id, c, h.withEpoch(e, c, epoch, func(current uint64) error { return c.RequestStop(ctx, e.raw, current) }))
+}
+func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
+	st := e.status
+	child := childStatus(st)
+	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
+	pid := st.PID
+	if st.State == "exited" {
+		pid = 0
+	}
+	attached := e.generation.client != nil && e.generation.client.Err() == nil && st.AttachmentEpoch != 0 && !e.needsReattach
+	return wsholder.Info{ID: id, PID: pid, Attached: attached, Protocol: 1, StartedAt: started.UnixMilli(), RestartSafe: e.generation.record.IsRestartSafe(), Session: st.Session, Child: &child}
+}
+func (h *Hub) Snapshot() wsholder.Listing { return h.list(false) }
+func (h *Hub) List() wsholder.Listing     { return h.list(true) }
+func (h *Hub) list(retryExits bool) wsholder.Listing {
+	result := h.opts.Legacy.List()
+	h.mu.Lock()
+	result.Incomplete = result.Incomplete || h.incomplete
+	var retry []*entry
+	for id, e := range h.entries {
+		if e.status.Acked {
+			continue
+		}
+		result.Holders = append(result.Holders, h.infoLocked(id, e))
+		if retryExits && e.generation.record.Kind != "pty" && e.exitSeen && e.persistErr != nil {
+			retry = append(retry, e)
+		}
+	}
+	for id, g := range h.generations {
+		if g.err != nil {
+			result.Incomplete = true
+			result.Holders = append(result.Holders, wsholder.Info{ID: id, PID: g.record.PID, RestartSafe: g.record.IsRestartSafe()})
+		}
+	}
+	h.mu.Unlock()
+	// A listing retries failed durable writes, without rescanning discovery.
+	for _, e := range retry {
+		_ = h.persistExit(e)
+	}
+	return result
+}
+func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	h.mu.Lock()
+	h.stopping = true
+	h.mu.Unlock()
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	result, releaseLegacy := h.opts.Legacy.StopAllFenced()
+	release := func() { releaseLegacy(); h.mu.Lock(); h.stopping = false; h.mu.Unlock() }
+	h.Scan()
+	h.mu.Lock()
+	entries := map[string]*entry{}
+	for id, e := range h.entries {
+		if !e.status.Acked && e.status.State != "reserved" {
+			entries[id] = e
+		}
+	}
+	gens := make(map[string]*generation, len(h.generations))
+	for id, g := range h.generations {
+		gens[id] = g
+	}
+	h.mu.Unlock()
+	// Stop children while generations remain accepting. Shutdown is irreversible,
+	// so no generation is drained if any child or durable exit cannot complete.
+	for id, e := range entries {
+		err := h.Stop(id)
+		h.mu.Lock()
+		acked := e.status.Acked
+		gone := IsPTYID(id) && h.entries[id] == nil &&
+			errors.Is(err, wsholder.ErrUnknownHolder) && !errors.Is(err, wsholder.ErrUnknownHolderIncomplete)
+		h.mu.Unlock()
+		if err != nil && !acked && !gone {
+			h.mu.Lock()
+			info := h.infoLocked(id, e)
+			h.mu.Unlock()
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: info, Error: err.Error()})
+		} else {
+			result.Stopped = append(result.Stopped, id)
+		}
+	}
+	for id, g := range gens {
+		h.mu.Lock()
+		err, c := g.err, g.client
+		h.mu.Unlock()
+		if err != nil || c == nil {
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: "Go holder inventory is unavailable"})
+		}
+	}
+	if len(result.Remaining) > 0 {
+		return result, release
+	}
+	// Validate every generation before draining any of them. A failed preflight
+	// must leave the entire collection accepting after fence release.
+	for id, g := range gens {
+		h.mu.Lock()
+		c := g.client
+		h.mu.Unlock()
+		ctx, cancel := callContext()
+		err := finalInventory(ctx, c)
+		cancel()
+		if err != nil {
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
+		}
+	}
+	if len(result.Remaining) > 0 {
+		return result, release
+	}
+	for id, g := range gens {
+		h.mu.Lock()
+		c := g.client
+		h.mu.Unlock()
+		ctx, cancel := callContext()
+		stopped, err := c.Shutdown(ctx, core.ShutdownOptions{})
+		cancel()
+		if err == nil && (!stopped.ShuttingDown || len(stopped.Remaining) > 0) {
+			err = errors.New("Go holder shutdown is incomplete")
+		}
+		if err != nil {
+			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
+		}
+	}
+	return result, release
+}
+
+func finalInventory(ctx context.Context, c *core.Client) error {
+	for after := ""; ; {
+		inv, err := c.List(ctx, core.ListOptions{After: after})
+		if err != nil {
+			return err
+		}
+		for _, st := range inv.Children {
+			if st.State != "reserved" && (st.State != "exited" || !st.Acked) {
+				return fmt.Errorf("Go child %s remains live or unacknowledged", mappedKind(c.Endpoint().Kind, st.ChildID))
+			}
+		}
+		if inv.Next == "" {
+			return nil
+		}
+		after = inv.Next
+	}
+}
+
+func (h *Hub) Client(id string) *wsholder.Client { return h.opts.Legacy.Client(id) }
+
+func (h *Hub) RetainsExits() bool { return true }
+
+// legacyError preserves protocol errors while giving id-addressed consumers the
+// same transport-loss signal as Go children.
+func legacyError(c *wsholder.Client, err error) error {
+	if err != nil {
+		select {
+		case <-c.Done():
+			return errors.Join(wsholder.ErrDetached, err)
+		default:
+		}
+	}
+	return err
+}
+
+func consumerError(id string, c *core.Client, err error) error {
+	if err == nil || !IsPTYID(id) {
+		return err
+	}
+	var protocol *core.Error
+	if c == nil || c.Err() != nil || (errors.As(err, &protocol) &&
+		(protocol.Code == "detached" || protocol.Code == "result_expired" || protocol.Code == "not_found" || protocol.Code == "closed" || protocol.Code == "disconnected")) {
+		return errors.Join(wsholder.ErrDetached, err)
+	}
+	return err
+}
+
+func (h *Hub) Resize(id string, rows, cols int) error {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ErrDetached
+		}
+		return legacyError(c, c.Resize(rows, cols))
+	}
+	e, c, epoch, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.Resize(ctx, e.raw, current, rows, cols) })
+	return consumerError(id, c, err)
+}
+
+// replayPTY uses a fresh attachment to separate queued live frames from the
+// requested range. The bounded delivery queue owns completion, not the reply
+// reader: replay_done follows every replay record through the sinks.
+func (h *Hub) replayPTY(id string, from uint64) error {
+	e, _, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	e.replayMu.Lock()
+	defer e.replayMu.Unlock()
+	_, c, _, err := h.target(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	e.transportMu.Lock()
+	f, err := c.Attach(ctx, e.raw, from)
+	if err != nil {
+		e.transportMu.Unlock()
+		return consumerError(id, c, err)
+	}
+	r := &replayBarrier{epoch: f.AttachmentEpoch, from: from, reset: true, done: make(chan struct{})}
+	h.mu.Lock()
+	e.updateStatusLocked(f.Status)
+	e.attachedClient, e.attachedNext = c, f.NextSeq
+	e.needsReattach = false
+	e.replay = r
+	h.mu.Unlock()
+	e.transportMu.Unlock()
+	select {
+	case <-r.done:
+		return nil
+	case <-c.Done():
+		return wsholder.ErrDetached
+	case <-e.done:
+		return wsholder.ErrDetached
+	case <-h.done:
+		return wsholder.ErrDetached
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

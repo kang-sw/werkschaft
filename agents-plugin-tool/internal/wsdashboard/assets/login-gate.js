@@ -1,10 +1,7 @@
 (function () {
   "use strict";
-  var cfg = window.wsLogin, root = document.documentElement, osTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  if (!root.hasAttribute("data-theme")) {
-    function theme() { root.setAttribute("data-theme", osTheme.matches ? "dark" : "light"); }
-    theme(); osTheme.addEventListener("change", theme);
-  }
+  var cfg = window.wsLogin, root = document.documentElement;
+  if (root.getAttribute("data-theme") !== "light") root.setAttribute("data-theme", "dark");
   var input = document.getElementById("lg-input"), go = document.getElementById("lg-go"), clip = document.getElementById("lg-clip"), hint = document.getElementById("lg-hint");
   var native = document.getElementById("lg-native"), copy = document.getElementById("lg-copy"), again = document.getElementById("lg-again"), divider = document.getElementById("lg-or");
   var busy = false, copyBusy = false, raw = "", shown = "";
@@ -133,4 +130,34 @@
   fetch("/auth/status", {cache:"no-store"}).then(function (r) {
     if (r.ok && !busy && !copyBusy) continueTo(cfg.next);
   }).catch(function () {});
+})();
+
+
+(function () {
+  var root = document.documentElement, menu = document.getElementById("desktop-menu"), caps = document.getElementById("desktop-caps");
+  var maxBtn = caps ? caps.querySelector(".desktop-cap.max") : null, lastMaximized = null;
+  var commands = { minimize: "minimize", "toggle-maximize": "toggleMaximize", close: "close" };
+  if (menu) menu.addEventListener("click", function () {
+    if (!root.hasAttribute("data-desktop-titlebar") || !window.__wsDesktopTitlebar) return;
+    var r = menu.getBoundingClientRect();
+    window.__wsDesktopTitlebar.popup({ x: r.left, y: r.bottom });
+  });
+  if (caps) caps.addEventListener("click", function (e) {
+    if (root.getAttribute("data-desktop-titlebar") !== "linux" || !window.__wsDesktopTitlebar) return;
+    var btn = e.target && e.target.closest ? e.target.closest(".desktop-cap[data-cap]") : null;
+    var fn = btn ? commands[btn.getAttribute("data-cap")] : null;
+    if (fn && typeof window.__wsDesktopTitlebar[fn] === "function") window.__wsDesktopTitlebar[fn]();
+  });
+  window.addEventListener("ws-titlebar-change", function (e) {
+    if (!root.hasAttribute("data-desktop-titlebar")) return;
+    var detail = e.detail || {};
+    var inset = Number(detail.inset), value = inset + "px";
+    if (Number.isFinite(inset) && inset >= 0 && root.style.getPropertyValue("--desktop-caption-inset") !== value) root.style.setProperty("--desktop-caption-inset", value);
+    if (typeof detail.maximized === "boolean" && detail.maximized !== lastMaximized) {
+      lastMaximized = detail.maximized;
+      if (detail.maximized) root.setAttribute("data-desktop-maximized", "1");
+      else root.removeAttribute("data-desktop-maximized");
+      if (maxBtn) maxBtn.setAttribute("aria-label", detail.maximized ? "Restore" : "Maximize");
+    }
+  });
 })();

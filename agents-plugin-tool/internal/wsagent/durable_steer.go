@@ -137,6 +137,7 @@ func (c *conv) acceptDurableSteer(id string) {
 	if pos < 0 {
 		return
 	}
+	c.submittedRemoteMail(c.rec.DurableSteers[pos].Mail)
 	c.compactionAmbientSteerAccepted(id)
 	mark := max(c.turnMark, c.rec.DurableSteers[pos].Mark)
 	err := c.commitDurableRecord(func(rec *Record) {

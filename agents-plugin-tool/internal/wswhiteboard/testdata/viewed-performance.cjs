@@ -10,30 +10,32 @@ const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs
 const assets = path.join(__dirname, '../assets');
 assert(process.argv.length === 2 || (process.argv.length === 4 && process.argv[2] === '--source'));
 let source = process.argv[3] ? fs.readFileSync(process.argv[3], 'utf8') : readAssetSource('wswhiteboard', 'stream.js');
-function instrument(needle, replacement) {
-  assert.equal(source.split(needle).length, 2, `unique instrumentation site: ${needle}`);
-  source = source.replace(needle, replacement);
+function instrument(pattern, replacement) {
+  const matches = source.match(new RegExp(pattern.source, 'g')) || [];
+  assert.equal(matches.length, 1, `unique instrumentation site: ${pattern}`);
+  source = source.replace(pattern, replacement);
 }
-instrument('function viewport(scroller) {', 'function viewport(scroller) { window.work.viewport++;');
-instrument('function reading(scroller) {', `function reading(scroller) {
+instrument(/function viewport\([^)]*\) \{/, '$& window.work.viewport++;');
+instrument(/function reading\(([^)]*)\) \{/, `function reading($1) {
   var before = Object.assign({}, window.work);
   window.work.reading++;
-  try { return measuredReading(scroller); }
+  try { return measuredReading($1); }
   finally {
     ['viewport', 'rect', 'style'].forEach(function (key) {
       window.work.max[key] = Math.max(window.work.max[key], window.work[key] - before[key]);
     });
   }
 }
-function measuredReading(scroller) {`);
+function measuredReading($1) {`);
 
 // 100 topics, 1200 chronological entries, 300 open panels, rendered as the
 // server renders a timeline (15e44e235): whole rows, half of each topic
 // behind an inert gap the initial window fill opens. Keep the original large
 // single-column board: a tiny mock hides the repeated sticky-head scan. One
-// gap row holds an open panel whose frame has no height yet, so its window
-// stays pending until "late frame height" sizes it.
-const LATE_TOPIC = 50;
+// gap row in a revealed topic holds an open panel whose frame has no height
+// yet, so its window stays pending until "late frame height" sizes it
+// (offscreen topics stay deferred in their gap template until revealed).
+const LATE_TOPIC = 0;
 let topics = '';
 for (let i = 0; i < 100; i++) {
   const row = (id, late) => {

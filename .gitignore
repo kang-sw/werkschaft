@@ -26,6 +26,7 @@ agents-plugin-tool/dist/
 agents-plugin-tool/internal/wspackage/generated/*
 !agents-plugin-tool/internal/wspackage/generated/PLACEHOLDER
 agents-plugin-tool/frontend/node_modules/
+site/remote/app.mjs
 agents-plugin-tool/internal/wsdashboard/assets/generated/*
 !agents-plugin-tool/internal/wsdashboard/assets/generated/PLACEHOLDER
 ai-docs/presentation/

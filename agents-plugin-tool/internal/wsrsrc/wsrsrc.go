@@ -23,6 +23,8 @@ type PlaybookMeta struct {
 	Kind string
 	// Delegates indicates whether this playbook delegates to a sub-agent.
 	Delegates bool
+	// Mailbox allows mailbox tools; omitted frontmatter defaults to true.
+	Mailbox bool
 	// Role is the delegation role of this playbook.
 	// Values: lead | worker | delegate | leaf | implementer | reviewer.
 	// Empty when absent from frontmatter.

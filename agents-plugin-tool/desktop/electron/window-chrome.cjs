@@ -1,23 +1,5 @@
 'use strict';
-// strip.rs / strip_msg.rs / accelerator.rs port: the Windows title strip.
-//
-// On Windows the main window is frameless (windowOptions). A bundled page
-// (ui/strip.html) in its own WebContentsView across the top 34 px draws the
-// icon, the title, the menu labels and the caption buttons; the dashboard view
-// fills the rest. This module builds that view, lays both out, pushes window
-// state into the page and answers its few commands (STRIP_CHANNELS), from the
-// strip's own webContents only. macOS and Linux keep the native title bar.
-//
-// Differences from the WebView2 strip: the window is dragged by CSS
-// `-webkit-app-region: drag` (a native caption, so double-click maximizes and
-// Aero Snap work), and the maximize button is page DOM, so the Windows 11
-// Snap Layouts flyout on hover is not available.
-//
-// attachTitleStrip({ window, dashboard, WebContentsView, ipcMain, Menu,
-//   platform, nativeTheme, onMenu, onMinimize, log, preload?, page? })
-//   -> null (not Windows) | { view, setTitle, setTheme, openMenu,
-//      contentOffset, layout, state, dispose }
-
+// Windows OS overlay and Linux frameless custom controls, with a legacy strip fallback negotiated per document.
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { safeSend, logger } = require('./bridge-util.cjs');
@@ -26,7 +8,7 @@ const STRIP_HEIGHT = 34;
 const CAPTION_WIDTH = 46;
 const COORD_MAX = 16384;
 // The menu labels, in strip order. F10 and a lone Alt open the first.
-const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Help', 'Connection', 'View']);
+const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Connection', 'View']);
 const BACKGROUND = Object.freeze({ dark: '#141518', light: '#f3f3f0' });
 const STRIP_CHANNELS = Object.freeze({
   POPUP: 'ws:strip:popup',
@@ -40,9 +22,11 @@ const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PAGE = nodePath.join(UI_DIR, 'strip.html');
 const PRELOAD = nodePath.join(__dirname, 'strip-preload.cjs');
 
-// The BrowserWindow options the main window needs for the strip.
+// The BrowserWindow options the main window needs for unified/legacy chrome.
 function windowOptions({ platform = process.platform } = {}) {
-  return platform === 'win32' ? { frame: false } : {};
+  if (platform === 'win32') return { titleBarStyle: 'hidden', titleBarOverlay: { height: STRIP_HEIGHT } };
+  if (platform === 'linux') return { frame: false };
+  return {};
 }
 
 // The menu Alt plus `letter` opens: each menu's first letter, all distinct.
@@ -68,8 +52,8 @@ class AltTap {
 // strip_msg.rs State: what the strip page shows. `update` answers the patch
 // of changed keys (null when nothing changed).
 class StripState {
-  constructor(title = 'Werkschaft') {
-    this.value = { maximized: false, focused: true, title, theme: null };
+  constructor(title = 'Werkschaft', { customCaps = false } = {}) {
+    this.value = { maximized: false, focused: true, title, theme: null, customCaps: customCaps === true };
   }
   json() { return { ...this.value }; }
   update(change) {
@@ -125,17 +109,23 @@ function applicationSubmenu(Menu, name) {
 }
 
 function attachTitleStrip({
-  window, dashboard, WebContentsView, ipcMain, Menu, platform = process.platform, nativeTheme,
-  onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
+  window, WebContentsView, ipcMain, Menu, platform = process.platform,
+  isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
 } = {}) {
-  if (platform !== 'win32') return null;
+  if (platform !== 'win32' && platform !== 'linux') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
   const say = logger(log);
+  // Suppress the native menu row without enabling Electron's Alt auto-hide path.
+  try { window.setMenuBarVisibility(false); } catch {}
   const pageUrl = pathToFileURL(page).href;
-  const dark = () => { try { return !!(nativeTheme && nativeTheme.shouldUseDarkColors); } catch { return false; } };
+  let unified = false;
+  let attached = false;
+  let reported = false;
+  let menuAnchor = null;
+  let theme = null;
   let title = 'Werkschaft';
   try { title = window.getTitle() || title; } catch {}
-  const state = new StripState(title);
+  const state = new StripState(title, { customCaps: platform === 'linux' });
   try {
     state.value.maximized = !!window.isMaximized();
     state.value.focused = typeof window.isFocused === 'function' ? !!window.isFocused() : true;
@@ -144,16 +134,18 @@ function attachTitleStrip({
   const view = new WebContentsView({
     webPreferences: {
       preload, contextIsolation: true, sandbox: true, nodeIntegration: false,
+      // Internal title strip only: app-menu inspection targets the dashboard.
       devTools: false, spellcheck: false, webviewTag: false, navigateOnDragDrop: false,
     },
   });
   const strip = view.webContents;
-  const dashboardContents = () => (dashboard && dashboard.webContents) || window.webContents || null;
+  require('./companion-shortcut.cjs').attachCompanionShortcut(strip, window.webContents, platform);
+  const dashboardContents = () => window.webContents || null;
   const focusDashboard = () => {
     try { const contents = dashboardContents(); if (contents && !contents.isDestroyed()) contents.focus(); } catch {}
   };
   const paint = (theme) => {
-    try { view.setBackgroundColor(BACKGROUND[theme || (dark() ? 'dark' : 'light')]); } catch {}
+    try { view.setBackgroundColor(BACKGROUND[theme === 'light' ? 'light' : 'dark']); } catch {}
   };
   paint(null);
 
@@ -163,16 +155,47 @@ function attachTitleStrip({
     if (patch) send(STRIP_CHANNELS.STATE, patch);
   };
 
-  // Layout: the strip across the top, the dashboard below it.
+  // A hidden child can still contribute a native Windows drag region. Keep
+  // the fallback detached until a document needs it, and remove it entirely
+  // for unified chrome. The dashboard stays in the window's own webContents.
   function layout() {
+    const fallback = !unified && reported;
+    try {
+      if (fallback && !attached) {
+        window.contentView.addChildView(view);
+        attached = true;
+      } else if (!fallback && attached) {
+        window.contentView.removeChildView(view);
+        attached = false;
+      }
+    } catch (error) { say(`Could not update the title strip: ${error && error.message ? error.message : error}`); }
+    if (!attached) return;
     let bounds;
     try { bounds = window.getContentBounds(); } catch { return; }
-    const width = Math.max(0, bounds.width);
-    const height = Math.max(0, bounds.height);
-    try { view.setBounds({ x: 0, y: 0, width, height: Math.min(STRIP_HEIGHT, height) }); } catch {}
-    if (dashboard && typeof dashboard.setBounds === 'function') {
-      try { dashboard.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) }); } catch {}
+    try { view.setBounds({ x: 0, y: 0, width: Math.max(0, bounds.width), height: STRIP_HEIGHT }); } catch {}
+  }
+
+  const titlebarState = () => {
+    let zoom = 1;
+    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+    // Linux caption controls are page DOM and scale with zoom; Windows OS overlay stays in DIPs.
+    const inset = platform === 'linux' ? 3 * CAPTION_WIDTH : 3 * CAPTION_WIDTH / zoom;
+    return { inset, height: 36, maximized: state.value.maximized };
+  };
+  function syncTitlebar() {
+    const value = titlebarState();
+    if (platform === 'win32') {
+      let zoom = 1;
+      try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+      const tone = theme === 'light' ? 'light' : 'dark';
+      try { window.setTitleBarOverlay({
+        height: unified ? Math.round(36 * zoom) : STRIP_HEIGHT,
+        color: unified ? (tone === 'dark' ? '#111216' : '#e7e7e2') : BACKGROUND[tone],
+        symbolColor: tone === 'dark' ? '#a2a6ad' : '#5f646b',
+      }); } catch {}
     }
+    if (unified) safeSend(dashboardContents(), 'ws:titlebar:state', value);
+    return value;
   }
 
   // Hardening: a fixed bundled document. No navigation away, no new windows,
@@ -184,14 +207,33 @@ function attachTitleStrip({
     listeners.push([emitter, name, fn]);
   };
   try { strip.setWindowOpenHandler(() => ({ action: 'deny' })); } catch {}
-  try { strip.setVisualZoomLevelLimits(1, 1); } catch {}
+  // Electron's setVisualZoomLevelLimits resolves against RenderFrameMain and
+  // rejects asynchronously if the frame is swapped or disposed first; suppress
+  // only expected transient disposal/destroyed errors and re-apply on load.
+  const isTransientZoomError = (error) => {
+    try { if (strip.isDestroyed()) return true; } catch { return true; }
+    const message = String(error && error.message ? error.message : error || '');
+    return /render frame was disposed|frame.*disposed|object has been destroyed|was destroyed/i.test(message);
+  };
+  const reportZoomError = (error) => {
+    if (isTransientZoomError(error)) return;
+    say(`Could not lock the title strip zoom: ${error && error.message ? error.message : error}`);
+  };
+  const applyZoomLimits = () => {
+    try { if (strip.isDestroyed()) return; } catch { return; }
+    try { Promise.resolve(strip.setVisualZoomLevelLimits(1, 1)).catch(reportZoomError); } catch (error) { reportZoomError(error); }
+  };
+  applyZoomLimits();
   listen(strip, 'will-navigate', (event, url) => {
     const target = typeof url === 'string' ? url : event && event.url;
     if (target !== pageUrl) event.preventDefault();
   });
   listen(strip, 'will-redirect', (event) => event.preventDefault());
   listen(strip, 'zoom-changed', () => { try { strip.setZoomLevel(0); } catch {} });
-  listen(strip, 'did-finish-load', () => send(STRIP_CHANNELS.STATE, state.json()));
+  listen(strip, 'did-finish-load', () => {
+    applyZoomLimits();
+    send(STRIP_CHANNELS.STATE, state.json());
+  });
 
   // Keys: a lone Alt tap, F10 and Alt+letter open a menu, from either view.
   const tap = new AltTap();
@@ -207,12 +249,75 @@ function attachTitleStrip({
   if (dash && dash !== strip) listen(dash, 'before-input-event', onKey);
 
   listen(window, 'resize', layout);
-  listen(window, 'maximize', () => { update((s) => { s.maximized = true; }); layout(); });
-  listen(window, 'unmaximize', () => { update((s) => { s.maximized = false; }); layout(); });
+  listen(window, 'maximize', () => { update((s) => { s.maximized = true; }); layout(); syncTitlebar(); });
+  listen(window, 'unmaximize', () => { update((s) => { s.maximized = false; }); layout(); syncTitlebar(); });
   listen(window, 'focus', () => update((s) => { s.focused = true; }));
   listen(window, 'blur', () => update((s) => { s.focused = false; }));
   listen(window, 'enter-full-screen', layout);
   listen(window, 'leave-full-screen', layout);
+
+  // A report is accepted only from this view's current top frame. Local
+  // pages use a separate init channel; the dashboard is pinned by ws:init.
+  const fromDashboard = (event) => {
+    try {
+      const wc = dashboardContents();
+      return !!wc && !wc.isDestroyed() && !!event && event.sender === wc && event.senderFrame === wc.mainFrame &&
+        (localUrls.includes(event.senderFrame.url) || isTitlebarSender(event.senderFrame.url));
+    } catch { return false; }
+  };
+  const localUrls = ['index.html', 'python-missing.html'].map((name) => pathToFileURL(nodePath.join(UI_DIR, name)).href);
+  const localInit = (event) => {
+    event.returnValue = fromDashboard(event) && localUrls.includes(event.senderFrame.url) ? { platform } : null;
+  };
+  ipcMain.on('ws:titlebar:local-init', localInit);
+  const anchorReport = (event, point) => {
+    if (fromDashboard(event) && unified && point && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= COORD_MAX)) menuAnchor = { x: point.x, y: point.y };
+  };
+  const themeReport = (event, value) => {
+    if (!fromDashboard(event) || !['dark', 'light'].includes(value)) return;
+    theme = value;
+    paint(value);
+    update((s) => { s.theme = value; });
+    syncTitlebar();
+  };
+  ipcMain.on('ws:titlebar:anchor', anchorReport);
+  ipcMain.on('ws:titlebar:theme', themeReport);
+  ipcMain.handle('ws:titlebar:report', (event, marker) => {
+    if (!fromDashboard(event)) return null;
+    reported = true;
+    unified = marker === true;
+    layout();
+    return { platform, unified, ...syncTitlebar() };
+  });
+  ipcMain.handle('ws:titlebar:popup', (event, payload) => {
+    if (!fromDashboard(event) || !unified) return false;
+    if (!payload || ![payload.x, payload.y].every((v) => Number.isFinite(v) && v >= 0 && v <= COORD_MAX)) return false;
+    const menu = Menu && Menu.getApplicationMenu();
+    if (!menu) return false;
+    let zoom = 1;
+    try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+    focusDashboard();
+    menu.popup({ window, x: Math.round(payload.x * zoom), y: Math.round(payload.y * zoom) });
+    return true;
+  });
+  // did-navigate is main-frame, cross-document commit only. A provisional
+  // navigation may be cancelled, become a download, or return 204: in those
+  // cases the current document and its unified attribute remain alive.
+  // The preload reports at DOMContentLoaded, after this commit notification.
+  // BrowserCards are closed by wireContents on cross-document navigation
+  // start, so no surviving cards need an offset update here.
+  listen(dash, 'did-navigate', () => {
+    unified = false;
+    reported = false;
+    menuAnchor = null;
+    theme = null;
+    layout();
+    syncTitlebar();
+  });
+  listen(dash, 'dom-ready', () => {
+    if (!reported) { unified = false; reported = true; layout(); }
+    syncTitlebar();
+  });
 
   // Commands, from the strip's own webContents only.
   const fromStrip = (event) => {
@@ -231,19 +336,33 @@ function attachTitleStrip({
     }
     return applicationSubmenu(Menu, name);
   };
-  const handlers = {
-    [STRIP_CHANNELS.MINIMIZE]: () => {
+  const actions = {
+    minimize: () => {
       if (typeof onMinimize === 'function') { try { onMinimize('minimized'); } catch {} }
       focusDashboard();
       window.minimize();
     },
-    [STRIP_CHANNELS.TOGGLE_MAXIMIZE]: () => {
+    'toggle-maximize': () => {
       focusDashboard();
       if (window.isMaximized()) window.unmaximize();
       else window.maximize();
     },
     // The window's usual close path, which hides the app to the tray.
-    [STRIP_CHANNELS.CLOSE]: () => window.close(),
+    close: () => window.close(),
+  };
+  ipcMain.handle('ws:titlebar:command', (event, command) => {
+    if (platform !== 'linux' || !unified || !fromDashboard(event)) return false;
+    const fn = typeof command === 'string' && Object.prototype.hasOwnProperty.call(actions, command) ? actions[command] : null;
+    if (!fn) return false;
+    try { fn(); return true; } catch (error) {
+      say(`Titlebar command ${command} failed: ${error && error.message ? error.message : error}`);
+      return false;
+    }
+  });
+  const handlers = {
+    [STRIP_CHANNELS.MINIMIZE]: actions.minimize,
+    [STRIP_CHANNELS.TOGGLE_MAXIMIZE]: actions['toggle-maximize'],
+    [STRIP_CHANNELS.CLOSE]: actions.close,
   };
   const onCommand = {};
   for (const [channel, fn] of Object.entries(handlers)) {
@@ -277,12 +396,22 @@ function attachTitleStrip({
   // the popup like a click does.
   function openMenu(name) {
     if (!MENUS.includes(name)) return false;
+    if (unified) {
+      const menu = Menu && Menu.getApplicationMenu();
+      if (!menu) return false;
+      focusDashboard();
+      const anchor = menuAnchor || { x: 0, y: 36 };
+      const zoom = dashboardContents().getZoomFactor?.() || 1;
+      menu.popup({ window, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) });
+      return true;
+    }
     return send(STRIP_CHANNELS.OPEN, name);
   }
 
-  try { window.contentView.addChildView(view); } catch (error) { say(`Could not add the title strip: ${error && error.message ? error.message : error}`); }
   layout();
-  try { strip.loadFile(page); } catch (error) { say(`Could not load the title strip: ${error && error.message ? error.message : error}`); }
+  syncTitlebar();
+  const reportLoadError = (error) => say(`Could not load the title strip: ${error && error.message ? error.message : error}`);
+  try { Promise.resolve(strip.loadFile(page)).catch(reportLoadError); } catch (error) { reportLoadError(error); }
 
   let disposed = false;
   return {
@@ -290,22 +419,31 @@ function attachTitleStrip({
     state,
     layout,
     openMenu,
-    contentOffset: () => ({ x: 0, y: disposed ? 0 : STRIP_HEIGHT }),
+    syncTitlebar,
     setTitle: (text) => { if (typeof text === 'string') update((s) => { s.title = text; }); },
-    setTheme: (theme) => {
-      const value = theme === 'light' || theme === 'dark' ? theme : null;
+    setTheme: (next) => {
+      const value = next === 'light' || next === 'dark' ? next : null;
+      theme = value;
       update((s) => { s.theme = value; });
       paint(value);
+      syncTitlebar();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      ipcMain.removeListener('ws:titlebar:local-init', localInit);
+      ipcMain.removeListener('ws:titlebar:anchor', anchorReport);
+      ipcMain.removeListener('ws:titlebar:theme', themeReport);
+      ipcMain.removeHandler('ws:titlebar:report');
+      ipcMain.removeHandler('ws:titlebar:popup');
+      ipcMain.removeHandler('ws:titlebar:command');
       for (const [channel, fn] of Object.entries(onCommand)) { try { ipcMain.removeListener(channel, fn); } catch {} }
       try { ipcMain.removeHandler(STRIP_CHANNELS.POPUP); } catch {}
       for (const [emitter, name, fn] of listeners) {
         try { (emitter.removeListener || emitter.off).call(emitter, name, fn); } catch {}
       }
-      try { window.contentView.removeChildView(view); } catch {}
+      try { if (attached) window.contentView.removeChildView(view); } catch {}
+      attached = false;
       try { if (!strip.isDestroyed()) strip.close(); } catch {}
     },
   };

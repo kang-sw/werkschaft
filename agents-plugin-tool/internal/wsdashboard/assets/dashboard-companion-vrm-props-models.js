@@ -508,7 +508,46 @@
     return { triangles: Math.round(acc.tris), drawCalls: acc.draws };
   }
 
+  // Palm-fitted smartphone grip shared by Live (syncPhoneToHand) and the clip/v2
+  // rig. The palm frame comes from computePalmFrame (world joint positions, so
+  // VRM 0.x and 1.0 give the same frame): palmY wrist->middle knuckle, palmZ out
+  // of the palm, center at 55% of the way to the knuckle.
+  const GRIP_PALM_DEPTH = 0.774, GRIP_SCALE = 5.248;
+  const GRIP_PITCH = 0.3094, GRIP_TILT = 0.3654, GRIP_ROLL = 1.2888;
+  const PHONE_BEVEL = 0.0038, PHONE_BACK_DEPTH = 0.024;
+
+  function createPhoneGrip(THREE) {
+    const { Matrix4, Quaternion, Euler, Vector3 } = THREE;
+    const basis = new Matrix4(), ax = new Vector3(), ay = new Vector3(), az = new Vector3();
+    const left = new Quaternion().setFromEuler(new Euler(GRIP_PITCH, GRIP_TILT, GRIP_ROLL, "ZYX"));
+    const right = new Quaternion().setFromEuler(new Euler(GRIP_PITCH, -GRIP_TILT, -GRIP_ROLL, "ZYX"));
+    // Support of the tilted phone along the palm normal. Roll is in-plane.
+    const tiltCos = Math.cos(GRIP_TILT);
+    const depth = (PHONE_DIMS.w * 0.5 + PHONE_BEVEL) * Math.sin(GRIP_TILT) +
+      (PHONE_DIMS.h * 0.5 + PHONE_BEVEL) * tiltCos * Math.sin(GRIP_PITCH) +
+      PHONE_BACK_DEPTH * tiltCos * Math.cos(GRIP_PITCH);
+    // out: { position: Vector3, quaternion: Quaternion }; returns the phone scale.
+    function solve(frame, calScale, out) {
+      const { palmX: px, palmY: py, palmZ: pz, center: pc } = frame;
+      const isRight = frame.side === "right";
+      basis.makeBasis(ax.set(px.x, px.y, px.z), ay.set(py.x, py.y, py.z), az.set(pz.x, pz.y, pz.z));
+      out.quaternion.setFromRotationMatrix(basis).multiply(isRight ? right : left);
+      const scale = frame.length * GRIP_SCALE * calScale;
+      const lift = frame.width * GRIP_PALM_DEPTH + depth * scale;
+      const across = frame.length * (isRight ? -0.312 : 0.312);
+      const along = frame.length * -0.166;
+      out.position.set(
+        pc.x + px.x * across + py.x * along + pz.x * lift,
+        pc.y + px.y * across + py.y * along + pz.y * lift,
+        pc.z + px.z * across + py.z * along + pz.z * lift
+      );
+      return scale;
+    }
+    return { solve };
+  }
+
   C.vrmPropModels = {
+    createPhoneGrip,
     HEX,
     PHONE_DIMS,
     CREST_Y,

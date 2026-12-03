@@ -4,10 +4,117 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
+
+// workerRejoinIncompleteWait bounds how long checkReattach waits on an
+// incomplete holder census that covers the conversation's own holder group
+// before settling the holder as gone, preventing an indefinite wait on a
+// permanently unreachable or stale holder generation while never prematurely
+// assuming a live worker is dead on transient incomplete scans.
+var workerRejoinIncompleteWait = 30 * time.Second
+
+// coreHolderGeneration extracts the Core holder generation prefix from a
+// holderhub Core child ID ("gc-<gen>-<digits>"). Returns ("", false) for
+// legacy per-process holder IDs or generation placeholder records.
+func coreHolderGeneration(id string) (string, bool) {
+	rest, ok := strings.CutPrefix(id, "gc-")
+	if !ok {
+		return "", false
+	}
+	sep := strings.LastIndexByte(rest, '-')
+	if sep <= 0 || sep == len(rest)-1 {
+		return "", false
+	}
+	for i := sep + 1; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return "", false
+		}
+	}
+	return rest[:sep], true
+}
+
+// isFailedCoreGeneration reports whether info is a holderhub placeholder entry
+// representing a Core generation that failed to attach during List().
+func isFailedCoreGeneration(info wsholder.Info) bool {
+	return !info.Attached && info.Child == nil && len(info.Session) == 0 &&
+		info.ID != "" && !strings.HasPrefix(info.ID, "gc-")
+}
+
+// matchingFailedCorePIDAlive reports whether a failed Core generation
+// placeholder matching holder id reports a still-running Core process PID.
+func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive func(int) bool) bool {
+	if alive == nil {
+		return false
+	}
+	gen, isCore := coreHolderGeneration(id)
+	if !isCore {
+		return false
+	}
+	for _, info := range inventory.Holders {
+		if !isFailedCoreGeneration(info) {
+			continue
+		}
+		if info.ID == gen || strings.ReplaceAll(info.ID, ":", "-") == gen {
+			if info.PID > 0 && alive(info.PID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// incompleteCensusCoversHolder reports whether an incomplete holder listing
+// could still hide holder id. While inventory.Incomplete is true, an attached
+// sibling in the same generation cannot prove completeness (holderhub clears
+// g.err before starting a paginated rescan, and a global discovery error can
+// coexist with unrelated failed placeholders). Absence is only treated as
+// proven during an incomplete census when unrelated/dead Core failure records
+// are present and the worker's own process (and any matching failed Core
+// generation PID) is provably dead.
+func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Listing, alive func(int) bool) bool {
+	if !inventory.Incomplete {
+		return false
+	}
+	var failedCoreGens []wsholder.Info
+	for _, info := range inventory.Holders {
+		if isFailedCoreGeneration(info) {
+			failedCoreGens = append(failedCoreGens, info)
+		}
+	}
+	// No failed-generation placeholders at all means incompleteness came from
+	// a global discovery error, a first-time Core attach error, or a legacy
+	// incomplete scan that could hide any holder.
+	if len(failedCoreGens) == 0 {
+		return true
+	}
+	if gen, isCore := coreHolderGeneration(id); isCore {
+		// Check own-generation failure placeholders first: mid-pagination
+		// failures leave earlier siblings attached while still emitting a
+		// failed placeholder for gen. Only settle immediately when both the
+		// failed Core generation PID and the recorded worker PID are provably dead.
+		for _, fg := range failedCoreGens {
+			if fg.ID == gen || strings.ReplaceAll(fg.ID, ":", "-") == gen {
+				if fg.PID > 0 && alive != nil && !alive(fg.PID) && (hostPID <= 0 || !alive(hostPID)) {
+					return false
+				}
+				return true
+			}
+		}
+	}
+	// Never let an attached sibling in the same generation override
+	// inventory.Incomplete while the worker's own process is alive or its
+	// liveness is unknown: settle immediately only when hostPID is provably dead.
+	if hostPID > 0 && alive != nil && !alive(hostPID) {
+		return false
+	}
+	return true
+}
 
 // Reattaching to a process that kept running under its holder: rejoin, replay end, and recovery probes.
 
@@ -24,6 +131,7 @@ func (c *conv) reattach() {
 		// ended (retireCrossHarnessWorker); a mismatched one is never
 		// stopped. The record closes after retirement.
 		c.crossHarnessRejoin = true
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), true })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s refused: %v\n", rec.ReplyID, rec.HolderID, err)
 		if c.r.opts.Holders == nil {
@@ -47,6 +155,7 @@ func (c *conv) reattach() {
 		err = c.startWorker(rec, def, true)
 	}
 	if err != nil {
+		c.r.clearPendingMCPRecovery(rec.ReplyID)
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 		if !rec.Lead {
@@ -129,6 +238,7 @@ func (c *conv) checkReattach() {
 					c.crossHarnessRejoin && c.r.holders.isRejected(id) {
 					// Never stop a holder that failed the ownership check.
 					c.r.holders.reject(id)
+					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
 					hp.Detach()
 					c.setStatus(func() { c.proc = nil })
 					c.events = nil
@@ -172,13 +282,45 @@ func (c *conv) checkReattach() {
 		}
 	}
 	if !listed {
-		if c.crossHarnessRejoin && inventory.Incomplete {
-			return
+		if incompleteCensusCoversHolder(id, c.rec.HostPID, inventory, c.r.opts.Alive) {
+			// An incomplete census covering this holder's group cannot yet
+			// prove absence: wait up to workerRejoinIncompleteWait before
+			// re-evaluating liveness. Never call processGone() while the
+			// worker or its Core generation is still alive (or liveness cannot
+			// be disproved), or queued work would start a duplicate process.
+			now := c.r.opts.Now()
+			if c.rejoinIncompleteSince.IsZero() {
+				c.rejoinIncompleteSince = now
+			}
+			if now.Sub(c.rejoinIncompleteSince) < workerRejoinIncompleteWait {
+				if !c.rejoinIncompleteLogged {
+					c.rejoinIncompleteLogged = true
+					fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s is not listed by an incomplete holder census; the rejoin waits for a complete scan\n", c.rec.ReplyID, id)
+				}
+				return
+			}
+			provablyDead := c.rec.HostPID > 0 && c.r.opts.Alive != nil &&
+				!c.r.opts.Alive(c.rec.HostPID) &&
+				!matchingFailedCorePIDAlive(id, inventory, c.r.opts.Alive)
+			if !provablyDead {
+				if !c.rejoinIncompleteTimeoutLogged {
+					c.rejoinIncompleteTimeoutLogged = true
+					fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s remains unlisted by an incomplete holder census past %s while process may still be alive (pid %d); preserving holder association until census recovers\n", c.rec.ReplyID, id, workerRejoinIncompleteWait, c.rec.HostPID)
+				}
+				return
+			}
+			fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s remained unlisted by an incomplete holder census past %s with dead pid %d; settling as gone\n", c.rec.ReplyID, id, workerRejoinIncompleteWait, c.rec.HostPID)
 		}
+		c.rejoinIncompleteSince = time.Time{}
+		c.rejoinIncompleteLogged = false
+		c.rejoinIncompleteTimeoutLogged = false
 		c.processGone()
 		c.crossHarnessRetired()
 		return
 	}
+	c.rejoinIncompleteSince = time.Time{}
+	c.rejoinIncompleteLogged = false
+	c.rejoinIncompleteTimeoutLogged = false
 	if !attached {
 		return
 	}

@@ -1,20 +1,8 @@
   // --- viewport-first board stubs ---------------------------------------------
-  // The framed page draws the board's far topics as stubs (frame_window.go):
-  // the open tag and head, marked data-wb-virtual (a collapsed card) and
-  // data-wb-stub (its body still on the server). One batched fetch of the
-  // shared render (/s/<id>/board/topics) fills them, at idle or at once when
-  // a stub is wanted (scrolled near, jumped to, searched). Each body arrives
-  // as the collapsed card's stashed body, so the board's virtualization mounts
-  // it as it mounts any collapsed card; a near or wanted one mounts at once. A
-  // stream update to a stub replaces or stashes it as for any collapsed card
-  // (morphBoard), and an unchanged one keeps its stub (data-th), so no update
-  // is dropped. The canonical board inputs take the full bytes, so staging
-  // compares against the topic, not its stub. Stubs are fetched nearest the
-  // board's current card first; an answer's wanted, near and docked stubs
-  // install at once, the rest in STUB_SLICE_MS slices, one per frame
-  // (stubDrain), so a large board never parses in one long task.
+  // Far topics start as stubs (data-wb-virtual + data-wb-stub) and fill via
+  // /s/<id>/board/topics in priority order (wanted, visible, mounted, outward).
   var stubState;
-  var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 512, STUB_SLICE_MS = 6;
+  var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 64, STUB_SLICE_MS = 6;
   function stubSt() { return stubState || (stubState = { want: new Set(), load: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0 }); }
   function boardStubs() {
     return doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("section.topic[data-wb-stub]")) : [];
@@ -30,17 +18,23 @@
     if (st.queued.has(k)) Promise.resolve().then(function () { stubFlush(k); });
     else boardStubLoadAll();
   }
-  // stubOrder sorts names by board distance from the current card (its saved
-  // key before the anchor restores; the first topic without one): wanted
-  // first, then docked, then nearest outward.
+  // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
+  // membership, then outward distance from the viewport reading index (never
+  // selection).
   function stubOrder(names) {
-    var st = stubSt(), board = typeof region === "function" ? region("board") : null, at = new Map(), a = 0, k = anchorKey;
-    var all = board && board.querySelectorAll ? board.querySelectorAll("section.topic[data-topic]") : [];
-    for (var i = 0; i < all.length; i++) at.set(topicKey(all[i]), i);
-    if (k === null) try { k = window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) { k = null; }
-    if (typeof k === "string" && k.indexOf("t:") === 0 && at.has(k.slice(2))) a = at.get(k.slice(2));
+    var st = stubSt(), board = typeof region === "function" ? region("board") : null, at = new Map(), a = 0;
+    var info = BoardViewport.windowInfo(), live = info.active;
+    var all = info.list.length ? info.list : (board && board.querySelectorAll ? board.querySelectorAll("section.topic[data-topic]") : []);
+    for (var i = 0; i < all.length; i++) { var tk = topicKey(all[i]); if (tk !== null) at.set(tk, i); }
+    if (live && info.anchorIdx >= 0) a = info.anchorIdx;
+    else {
+      var sv = null; try { sv = window.sessionStorage.getItem(ANCHOR_STORE); } catch (e) { /* storage unavailable */ }
+      if (sv && sv.indexOf("t:") === 0 && at.has(sv.slice(2))) a = at.get(sv.slice(2));
+    }
     return names.map(function (n, j) {
-      return { n: n, j: j, d: st.want.has(n) ? -2 : at.has(n) ? Math.abs(at.get(n) - a) : -1 };
+      var idx = at.has(n) ? at.get(n) : -1;
+      var d = st.want.has(n) ? -4 : idx < 0 ? -3 : live && idx >= info.visStart && idx <= info.visEnd ? -2 : live && idx >= info.start && idx <= info.end ? -1 : Math.abs(idx - a);
+      return { n: n, j: j, d: d };
     }).sort(function (x, y) { return x.d - y.d || x.j - y.j; }).map(function (x) { return x.n; });
   }
   function boardStubSchedule(delay) {
@@ -69,12 +63,14 @@
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
+    var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (ans) {
       st.load = null; st.fails = 0;
+      if (BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
       if (boardStubs().some(function (s) { var k = topicKey(s); return names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -17,24 +18,22 @@ type AgentPlaybookSpawnRequest struct {
 	Label     string `json:"label,omitempty"`
 }
 
-// AgentPlaybookRef is a bare resource stem and an optional fixed size.
+// AgentPlaybookRef is a bare resource stem with an optional tier group and size.
 type AgentPlaybookRef struct {
-	Stem string
-	Size string
+	Stem  string
+	Group string
+	Size  string
 }
 
 func (req *AgentPlaybookSpawnRequest) Validate() (AgentPlaybookRef, error) {
 	const tool = AgentSpawnPlaybookTool
-	stem, size, explicit := strings.Cut(req.Playbook, ":")
-	if stem == "" || stem == "." || strings.Contains(stem, "..") || strings.ContainsAny(stem, "/\\ \t\r\n\x00") {
-		return AgentPlaybookRef{}, badRequest("%s: playbook must be a bare stem or <stem>:<size>", tool)
+	spec, err := ParsePlaybookSpec(req.Playbook)
+	if err != nil {
+		return AgentPlaybookRef{}, badRequest("%s: %v", tool, err)
 	}
-	if explicit {
-		switch size {
-		case "small", "medium", "large", "xlarge":
-		default:
-			return AgentPlaybookRef{}, badRequest("%s: playbook size must be small, medium, large, or xlarge", tool)
-		}
+	stem := spec.Stem
+	if stem == "." || strings.Contains(stem, "..") || strings.ContainsAny(stem, "/\\ \t\r\n\x00") {
+		return AgentPlaybookRef{}, badRequest("%s: playbook must be a bare stem, <stem>[:<group>][:<size>]", tool)
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
 		return AgentPlaybookRef{}, badRequest("%s: prompt is required", tool)
@@ -47,7 +46,7 @@ func (req *AgentPlaybookSpawnRequest) Validate() (AgentPlaybookRef, error) {
 	if strings.TrimSpace(req.Cwd) != "" && strings.TrimSpace(req.Worktree) != "" {
 		return AgentPlaybookRef{}, badRequest("%s: give cwd or worktree, not both", tool)
 	}
-	return AgentPlaybookRef{Stem: stem, Size: size}, nil
+	return AgentPlaybookRef{Stem: stem, Group: spec.Group, Size: spec.Size}, nil
 }
 
 // PlaybookCredential records the scope and policy lineage chosen at mint.
@@ -62,6 +61,20 @@ type PlaybookCredential struct {
 type AgentPlaybook struct {
 	Role string
 	Bind func(key string) string
+}
+
+// PlaybookNoMailboxMarker carries the playbook's opt-out through inline and
+// file renders. The existing persisted system prompt retains it across restarts;
+// older runners ignore this Markdown comment (T0).
+const PlaybookNoMailboxMarker = "<!-- ws:playbook mailbox=false -->"
+
+func playbookProfile(p Profile, system string) Profile {
+	if slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker) {
+		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
+			return strings.HasPrefix(name, "mailbox.")
+		})
+	}
+	return p
 }
 
 // AgentPlaybookRenderer resolves the route from playbook metadata, then renders

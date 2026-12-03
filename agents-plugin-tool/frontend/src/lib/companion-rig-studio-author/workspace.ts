@@ -8,9 +8,13 @@ import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
 import { serializeStudioContext } from "./context.ts";
 import type { StudioTweak } from "./context.ts";
+import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
 import type { StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
+import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
+import { createIntentPlayer } from "./sm-stage-player.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
@@ -33,10 +37,23 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const baselines = new Map<string, ClipV2Document>();
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
+  // The simulator's intents play on the Studio's own 3D stage through its clip
+  // selection and transport; the driver restores the owner's state afterwards.
+  const driver = createStageDriver({
+    has: name => state.items.get(name)?.kind === "clip-v2" || !!state.boot.stdRefs?.includes(name),
+    open: openForStage(key => state.items.has(key), key => S.selectClip(key), ref => previewStd(ref)),
+    snapshot: () => ({ key: state.selectedKey, playTime: state.playTime, v2Total: state.v2Total, playing: state.playing }),
+    selectedKey: () => state.selectedKey,
+    seek(playTime, v2Total) { state.playTime = playTime; state.v2Total = v2Total; S.evaluateCurrentPose(); },
+    play: on => S.setPlaying(on),
+    busy: () => gesture,
+  }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); });
+  const player = createIntentPlayer(driver.deps);
+  const simulator = mountStudioSimulator({ ...browserSimDeps(), player });
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
-  let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined;
+  let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let eventWork: Promise<void> = Promise.resolve();
   const gestureWaiters: (() => void)[] = [];
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
@@ -73,6 +90,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   function begin() {
     const item = current(); if (!item || item.readOnly) return;
+    // An edit owns the stage: simulator playback must not switch clips under it.
+    // The edit's clip stays selected: nothing is restored over it.
+    driver.manual(); simulator.stop();
     clearTimeout(saveTimer); gesture = true;
     gestureItem = item; gestureBase = item.clip ?? undefined;
     history.beginTx({ kind: "item", key: item.key });
@@ -158,29 +178,51 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
   }
   function time() {
-    const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
-    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-    if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
+    const item = current();
+    if (item?.clip && item.kind === "clip-v2") {
+      const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+      if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
+    }
+    // Every pack state, a deselection included, reaches the agent's context.
     if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
   }
   let contextWork: Promise<void> = Promise.resolve();
-  function context(): Promise<void> {
-    contextWork = contextWork.catch(() => {}).then(postContext);
+  function context(previewAck?: string): Promise<void> {
+    contextWork = contextWork.catch(() => {}).then(() => postContext(previewAck));
     return contextWork;
   }
-  async function postContext() {
-    const item = current(); if (!item?.clip || !state.packInfo || !editable()) return;
-    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+  function contextBody(packId: string, none: boolean, previewAck?: string) {
+    const item = none ? undefined : current();
+    const clip = item?.kind === "clip-v2" ? item.clip : undefined;
+    const group = clip ? selectTimelineGroup(groupTimeline(clip), state.playTime) : undefined;
     const cue = group?.cues.find(cue => cue.stepIndex === selectedStep) ?? group?.cues[0];
-    const body = serializeStudioContext({ packId: state.packInfo.id, clipKey: item.clip.key,
-      sourceKind: item.stdRef ? "std" : "pack", ...(item.stdRef ? { clipPath: item.stdRef } : {}),
-      playheadS: state.playTime, selectedAtS: group?.atS ?? 0, selectedCueIndex: cue?.cueIndex ?? -1,
-      selectedTarget: cue ? cue.opcode + (typeof item.clip.steps[cue.stepIndex]?.[1] === "string" ? ":" + item.clip.steps[cue.stepIndex]![1] : "") : "",
-      recentUserTweaks: tweaks });
-    ambient.textContent = state.packInfo.id + " · " + item.clip.key + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
+    const meta = state.vrmMeta;
+    return serializeStudioContext({ packId, clipKey: clip?.key ?? "", selectionState: clip ? item!.stdRef ? "std" : "pack" : "none",
+      sourceKind: item?.stdRef && clip ? "std" : "pack", ...(item?.stdRef && clip ? { clipPath: item.stdRef } : {}),
+      playheadS: Math.max(0, Math.min(600, state.playTime || 0)), playing: !!state.playing, durationS: item?.v2Asset?.duration ?? 0,
+      selectedAtS: group?.atS ?? 0, selectedCueIndex: cue?.cueIndex ?? -1,
+      selectedTarget: clip && cue ? cue.opcode + (typeof clip.steps[cue.stepIndex]?.[1] === "string" ? ":" + clip.steps[cue.stepIndex]![1] : "") : "",
+      recentUserTweaks: tweaks, validationErrors: [...errors].map(([key, error]) => key + ": " + error),
+      vrm: meta ? { name: meta.name ?? "", specVersion: meta.metaVersion ?? "", bones: meta.bones ?? [], expressions: meta.expressions ?? [] } : null,
+      ...(previewAck ? { previewAck } : {}) });
+  }
+  async function postContext(previewAck?: string) {
+    if (!state.packInfo || !editable()) return;
+    const item = current(), clip = item?.kind === "clip-v2" ? item.clip : undefined;
+    const body = contextBody(state.packInfo.id, false, previewAck);
+    ambient.textContent = state.packInfo.id + " · " + (clip?.key ?? "—") + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
     const response = await fetch("/api/companion/studio/context", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body });
     if (!response.ok) throw new Error("Studio context failed (" + response.status + ")");
   }
+  // Unloading a pack clears its selection so the agent never reads a stale clip.
+  function clearContext(packId: string) {
+    try {
+      void fetch("/api/companion/studio/context", { method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "Content-Type": "application/json" }, body: contextBody(packId, true) }).catch(() => {});
+    } catch { /* best effort */ }
+  }
+  let boundPack = "";
+  window.addEventListener("pagehide", () => { if (boundPack) clearContext(boundPack); });
   function pose() {
     const item = current(); if (!item?.clip || item.kind !== "clip-v2") { S.stage?.setAuthorGizmo(null); return; }
     if (gesture) return;
@@ -191,6 +233,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
   }
   function selection() {
+    if (driver.manual(state.selectedKey)) simulator.stop();
     const item = current(); selectedStep = -1; selectedSlot = "target";
     byId("studioUnpack").hidden = !editable() || !item?.stdRef;
     if (item?.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);
@@ -255,6 +298,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       item = { key, kind: "clip-v2", clip: null, v2Asset: null, saved: true,
         rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false };
     }
+    // A v2 clip bound under clips_v2.sentinels replaces the built-in placeholder.
+    if (item.isSentinel && item.kind === "builtin") Object.assign(item, { kind: "clip-v2", saved: true, rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false });
     history.beginTx({ kind: "item", key });
     item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
     state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);
@@ -303,6 +348,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (metadata) refresh();
   }
   async function pack() {
+    if (boundPack && boundPack !== state.packInfo?.id) clearContext(boundPack);
+    boundPack = "";
     const gen = ++packGeneration; events?.close(); events = undefined;
     gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
@@ -317,6 +364,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         details.append(studioButton(ref.slice(ref.indexOf("/") + 1), () => { void previewStd(ref).catch(showError); }, "rsa-library-clip"));
       } library.append(details);
     }
+    // liveRev: clip saves and clip-v2 SSE move state.rev; "Start from built-in" must match it.
+    simulator.pack(state.packInfo ? { id: state.packInfo.id, rev: state.rev, manifest: state.manifest, editable: editable(), liveRev: () => state.rev } : null);
     if (!editable()) return;
     const id = state.packInfo!.id;
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
@@ -329,6 +378,37 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (typeof data.etag === "string") { state.rev = etag(data.etag); state.revEpoch = (state.revEpoch ?? 0) + 1; }
       eventWork = eventWork.then(async () => { if (gen === packGeneration) await applyEvent(data, type === "clip-v2-error"); }).catch(showError);
     });
+    // state-machine.js revisions hot-swap the simulator's sandbox, which
+    // smoke-tests them, reports to the daemon, and tells the docked stage.
+    for (const type of ["state-machine-updated", "state-machine-error"]) events.addEventListener(type, event => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as Record<string, unknown>;
+      if (gen !== packGeneration || data.pack_id !== id) return;
+      // Both carry the pack revision: a rejected file still moved it.
+      if (typeof data.etag === "string") { state.rev = etag(data.etag); state.revEpoch = (state.revEpoch ?? 0) + 1; }
+      if (type === "state-machine-error") simulator.error(String(data.error || data.path || type), state.rev);
+      else if (typeof data.etag === "string") simulator.updated(state.rev);
+    });
+    events.addEventListener("studio-preview", event => {
+      const command = parseStudioPreview((event as MessageEvent<string>).data, id, Date.now());
+      if (!command || gen !== packGeneration) return;
+      eventWork = eventWork.then(async () => {
+        if (gen !== packGeneration) return;
+        let applied = false;
+        try {
+          await applyStudioPreview(command, {
+            selectClip: key => S.selectClip(key), selectStd: previewStd, setPlaying: value => S.setPlaying(value), seek,
+            async reload() { await reconcile(); refresh(); }
+          }, { clip: key => state.items.get(key)?.kind === "clip-v2", std: ref => !!state.boot.stdRefs?.includes(ref),
+            duration: () => current()?.v2Asset?.duration ?? 0 });
+          applied = true;
+        } catch (error) { showError(error); }
+        clearTimeout(contextTimer); contextTimer = 0;
+        // A failed command still reports the unchanged selection but never
+        // acks, so studio.preview returns acked:false instead of a false success.
+        if (gen === packGeneration) await context(applied ? command.id : undefined);
+      }).catch(showError);
+    });
+    boundPack = id;
     try {
       const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
       if (gen !== packGeneration) return;
@@ -384,17 +464,20 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       else byId("studioBanner").hidden = true;
     },
     gizmoState(dragging) {
-      const item = current(); if (!item?.clip || item.readOnly || selectedStep < 0) return;
+      // The drag's target is fixed when it starts; the selection may move before it ends.
+      const item = dragging ? current() : dragItem;
+      if (!item?.clip || item.readOnly || (dragging && selectedStep < 0)) return;
       if (dragging) {
+        dragItem = item;
         const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
         drag = createGizmoDrag(item.clip, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding)); lastEdit = undefined; begin();
       } else {
         if (drag && lastEdit) { const result = drag.finish(lastEdit); install(item, result.document); if (!result.ok) showError(result.error); }
-        drag = undefined; end(); pose();
+        drag = undefined; dragItem = undefined; end(); pose();
       }
     },
     gizmoMove() {
-      const item = current(); const edit = S.stage?.getAuthorEdit();
+      const item = dragItem; const edit = S.stage?.getAuthorEdit();
       if (!item || !drag || !edit) return;
       lastEdit = edit; const result = drag.preview(edit);
       if (result.ok) install(item, result.document); else showError(result.error);

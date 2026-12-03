@@ -90,7 +90,7 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		t.Fatalf("AppendRing archived: %v", err)
 	}
 
-	// Pre-populate a closed lead (within 7-day retention) and an expired closed lead (>7 days).
+	// Pre-populate a closed lead (within session retention) and an expired closed lead (past retention).
 	closedID := "leadclosed00001"
 	writeTestReg(t, dir, Registration{
 		ReplyID:      closedID,
@@ -112,8 +112,8 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		Project:      wsA,
 		Harness:      "claude",
 		Hosted:       true,
-		RegisteredAt: time.Now().Add(-10 * 24 * time.Hour).UTC().Format(time.RFC3339),
-		EndedAt:      time.Now().Add(-8 * 24 * time.Hour).UTC().Format(time.RFC3339),
+		RegisteredAt: time.Now().Add(-RegistryRetention - 2*24*time.Hour).UTC().Format(time.RFC3339),
+		EndedAt:      time.Now().Add(-RegistryRetention - 24*time.Hour).UTC().Format(time.RFC3339),
 	})
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, expiredID)), []wslive.RingEntry{
 		{Kind: "reply", Text: "ancient pruned needle token"},
@@ -394,7 +394,7 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		t.Fatalf("ConvRevealSession live revive = %+v (err=%v)", liveRev, err)
 	}
 
-	// 7. 7-day prune via PruneRegistrationsFor + handleMetaPrune deletes expiredID's FTS rows!
+	// 7. Retention prune via PruneRegistrationsFor + handleMetaPrune deletes expiredID's FTS rows!
 	prePrune, err := d.ConvSearch(ctx, ConvSearchRequest{CallerWorkspace: wsA, Query: "ancient pruned needle"})
 	if err != nil || len(prePrune.Hits) != 1 {
 		t.Fatalf("pre-prune search for expired session = %+v (err=%v)", prePrune, err)

@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="{{.Lang}}" data-mode="rig-studio" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
 <head>
-<meta charset="utf-8">
+<meta name="ws-unified-titlebar" content="1"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Werkschaft</title>
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
-<body>
+<body><header class="desktop-fallback"><a href="/" aria-label="Home">{{.TitlebarLogo}}</a><button type="button" id="desktop-menu" aria-label="Application menu">☰</button><span>Werkschaft</span></header><div class="desktop-caps" id="desktop-caps" aria-label="Window controls"><button type="button" class="desktop-cap min" tabindex="-1" data-cap="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button><button type="button" class="desktop-cap max" tabindex="-1" data-cap="toggle-maximize" aria-label="Maximize"><svg class="maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2"/><rect x=".5" y="2.5" width="7" height="7"/></svg></button><button type="button" class="desktop-cap close" tabindex="-1" data-cap="close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" shape-rendering="geometricPrecision"/></svg></button></div>
 <div class="rs-app" id="studioApp" data-right-layout="split" data-right-tab="inspector">
   <header class="rs-topbar">
     <div class="rs-brand">
@@ -24,6 +24,7 @@
     <span class="rs-kitchip" id="kitChip" hidden></span>
     <span class="rs-sumbadge" id="sumBadge" hidden></span>
     <span class="rs-grow"></span>
+    <button type="button" class="rs-tbtn" id="studioSimToggle" aria-pressed="false" aria-controls="studioSim">{{t "js.companion.rig_studio.author.sim.toggle"}}</button>
     <span class="rs-undo-grp" role="group" aria-label="{{t "js.companion.rig_studio.history_group"}}">
       <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="{{t "js.companion.rig_studio.undo_title"}}" aria-label="{{t "js.companion.rig_studio.undo"}}" disabled>↶</button>
       <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="{{t "js.companion.rig_studio.redo_title"}}" aria-label="{{t "js.companion.rig_studio.redo"}}" disabled>↷</button>
@@ -171,6 +172,7 @@
     </aside>
     </section>
   </main>
+  <aside class="rs-card rsa-sim" id="studioSim" aria-label="{{t "js.companion.rig_studio.author.sim.title"}}" hidden></aside>
 </div>
 
 <div class="rs-scrim" id="exportScrim" hidden>

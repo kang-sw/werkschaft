@@ -16,7 +16,6 @@ const PACK = "dashboard.companion_pack";
 const ENABLED = "dashboard.companion_enabled";
 const LEVEL = "dashboard.companion_level";
 const CHAPTER_IDS = ["harness", "vrm", "tour"];
-const STEPS = ["open", "workspace", "new", "ask", "board", "answer", "files", "settings"];
 
 function routes(over) {
   return Object.assign({
@@ -27,17 +26,7 @@ function routes(over) {
     "/api/companion/packs": { packs: [] }
   }, over || {});
 }
-// guide builds the landing's server-rendered "Getting started" article.
-function guide(doc, ids) {
-  const items = (ids || STEPS).map((id) => h(doc, `li.dstep[data-step=${id}]`, [
-    Object.assign(h(doc, "h3"), { textContent: "T-" + id }),
-    Object.assign(h(doc, "p"), { textContent: "P-" + id }),
-    h(doc, "figure.dshot", [h(doc, `img.dshot-d[src=/s/d-${id}.webp][alt=${id}][loading=lazy]`), h(doc, `img.dshot-l[src=/s/l-${id}.webp][alt=${id}][loading=lazy]`)])
-  ]));
-  const head = h(doc, "header", [Object.assign(h(doc, "h2"), { textContent: "Getting started" }), Object.assign(h(doc, "p"), { textContent: "Hint" })]);
-  return h(doc, "article.dguide", [head, h(doc, "ol", items)]);
-}
-function landing(doc, ids) { return h(doc, "div#guide.dlanding", [h(doc, "div.dlogo"), guide(doc, ids)]); }
+function landing(doc) { return h(doc, "div.dlanding", [h(doc, "div.dlogo")]); }
 // A parent window apart from the page (the vm hands the page its own global
 // proxy for the sandbox, so the sandbox itself never equals window.parent);
 // without WsShell the page still counts as unframed.
@@ -47,7 +36,7 @@ function open(opts) {
   return page({
     mode: opts.mode || "index", local: opts.local, frame: opts.frame, pathname: opts.pathname, search: opts.search, routes: routes(opts.routes), parent: opts.parent,
     build: (doc, win) => {
-      if (opts.home !== false) doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc, opts.steps)]));
+      if (opts.home !== false) doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc)]));
       if (opts.build) opts.build(doc, win);
     },
     files: ONBOARDING_FILES
@@ -127,9 +116,9 @@ test("boot mounts only on a local Home, the shell arms the tour runner, and Home
 test("the card draws at once beside the logo with a one-group TOC and opens on the first unfinished step", async () => {
   const p = open();
   const land = q(p, ".dlanding");
-  assert.equal(land.getAttribute("data-onboarding"), "card", "the card replaces the guide at once");
+  assert.equal(land.getAttribute("data-onboarding"), "card", "the card mounts at once");
   assert.equal(land.children[1].getAttribute("data-onboarding"), "card", "the card sits right under the logo");
-  assert.ok(q(p, "#guide .dguide"), "the guide stays in the DOM, hidden by CSS");
+  assert.equal(!!q(p, ".dguide"), false, "no legacy landing guide");
   assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
   assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["setup", 3]]);
   assert.equal(q(p, ".wob-loading").getAttribute("role"), "status", "the chapter waits for the reads");
@@ -207,8 +196,8 @@ test("any chapter opens from the TOC at any time and the user's pick wins over t
   assert.equal(q(p, ".wob-next").hidden, true, "the last chapter has no Next");
   q(p, ".wob-back").click();
   assert.equal(chapter(p), "vrm");
-  NS(p).open("guide-sessions");
-  assert.equal(chapter(p), "harness", "a stale Guide chapter id falls back to the first step");
+  NS(p).open("unknown-chapter");
+  assert.equal(chapter(p), "harness", "an unknown chapter id falls back to the first step");
   item(p, "harness").click();
   assert.equal(chapter(p), "harness");
   assert.equal(q(p, ".wob-back").hidden, true);
@@ -711,8 +700,8 @@ test("a failed completion save keeps the setup unfinished", async () => {
 });
 
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {
-  const files = ["dashboard-onboarding.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
-    "dashboard-onboarding-guide.js", "dashboard-onboarding.css", "dashboard-home-rail.css", "shell.js", "dashboard-daemon-guide-intro.js"];
+  const files = ["dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
+    "dashboard-onboarding.css", "dashboard-home-rail.css", "shell.js", "dashboard-daemon-guide-intro.js"];
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
@@ -724,6 +713,6 @@ test("budgets: every onboarding source stays under 40,960 bytes and keeps litera
   assert.equal((js.match(/setInterval\(/g) || []).length, 1, "the only interval is the sign-in poll");
   const order = fs.readFileSync(path.join(__dirname, "..", "pages.go"), "utf8");
   const at = (n) => order.indexOf("\"" + n + "\"");
-  ["harness", "vrm", "tour", "guide"].forEach((m) => assert.ok(at("dashboard-onboarding-" + m + ".js") > 0 && at("dashboard-onboarding-" + m + ".js") < at("dashboard-onboarding.js"), m + " loads before the orchestrator"));
+  ["tiers", "harness", "vrm", "tour"].forEach((m) => assert.ok(at("dashboard-onboarding-" + m + ".js") > 0 && at("dashboard-onboarding-" + m + ".js") < at("dashboard-onboarding.js"), m + " loads before the orchestrator"));
   assert.ok(at("dashboard-onboarding.css") < at("dashboard-home-rail.css"), "the Home rail rules load after the card's");
 });

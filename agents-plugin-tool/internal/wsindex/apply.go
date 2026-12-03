@@ -21,7 +21,7 @@ const (
 
 // SameOwner reports whether two triples are the same owner.
 func SameOwner(a, b Owner) bool {
-	return sameEmail(a.Email, b.Email) && a.CloneID == b.CloneID && a.Track == b.Track && a.Track != ""
+	return sameEmail(a.Email, b.Email) && a.CloneID != "" && a.CloneID == b.CloneID && a.Track == b.Track && a.Track != ""
 }
 
 func sameEmail(a, b string) bool {
@@ -29,12 +29,12 @@ func sameEmail(a, b string) bool {
 }
 
 // Relate classifies holder against caller by the owner-conflict matrix rows.
-// A caller with no resolvable track never matches a lease.
+// A missing clone ID is remote; a caller without a track never matches a lease.
 func Relate(holder, caller Owner) Relation {
 	switch {
 	case !sameEmail(holder.Email, caller.Email):
 		return RelDifferentEmail
-	case holder.CloneID != caller.CloneID:
+	case holder.CloneID == "" || caller.CloneID == "" || holder.CloneID != caller.CloneID:
 		return RelSameEmailDifferentClone
 	case holder.Track != caller.Track || caller.Track == "":
 		return RelSameCloneDifferentTrack
@@ -45,15 +45,15 @@ func Relate(holder, caller Owner) Relation {
 
 // NeedsOverride reports whether op by caller against holder is refused
 // without the override flag: acquire for every other owner triple,
-// move and close only in the different-email row.
+// move and close for another email or clone.
 func NeedsOverride(op string, holder, caller Owner) bool {
 	if SameOwner(holder, caller) {
 		return false
 	}
 	switch Relate(holder, caller) {
-	case RelDifferentEmail:
+	case RelDifferentEmail, RelSameEmailDifferentClone:
 		return true
-	case RelSameCloneDifferentTrack, RelSameEmailDifferentClone:
+	case RelSameCloneDifferentTrack:
 		return op == OpAcquire
 	}
 	return false
@@ -64,6 +64,9 @@ func NeedsOverride(op string, holder, caller Owner) bool {
 type RefusalError struct {
 	Stem    string
 	Message string
+	// Soft refusals leave the index unchanged but are reported as a warning
+	// by Submit, not an error (a close whose guard read a stale view).
+	Soft bool
 }
 
 func (e *RefusalError) Error() string { return e.Message }
@@ -74,6 +77,9 @@ type Outcome struct {
 	Effect  Effect
 	Warning string
 	Audit   []string
+	// Declined marks a live op that changed nothing and was not an error;
+	// Warning says why. It is never recorded in the pending log.
+	Declined bool
 }
 
 // Effect names what an applied operation did to the stem's record.
@@ -161,13 +167,23 @@ func (a *Applier) apply(idx *Index, e PendingEntry, replay bool) Outcome {
 	}
 	switch e.Op {
 	case OpRegister:
+		var lease *Lease
+		if reg := idx.Registrations[e.Stem]; reg != nil {
+			lease = reg.Lease
+		}
+		if lease != nil && NeedsOverride(OpRegister, lease.Owner(), e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "" || !SameOwner(lease.Owner(), e.Override.Holder)) {
+			return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: fmt.Sprintf("%s is held by %s; moving against another person or clone needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction", e.Stem, holderString(lease))}}
+		}
 		idx.Register(e.Stem, at)
 		out := Outcome{Effect: EffectRegistered}
 		if e.Override != nil {
 			lease := idx.Registrations[e.Stem].Lease
+			if strings.TrimSpace(e.Override.Reason) == "" {
+				return Outcome{Refusal: &RefusalError{Stem: e.Stem, Message: "dangerously_override_lease_status needs a non-empty reason"}}
+			}
 			if replay && (lease == nil || !SameOwner(lease.Owner(), e.Override.Holder)) {
 				// The holder the offline move overrode no longer holds: a new
-				// different-email holder is a conflict, anything else is a
+				// remote holder is a conflict, anything else is a
 				// plain registration.
 				if lease != nil && NeedsOverride(OpRegister, lease.Owner(), e.Owner) {
 					return Outcome{Refusal: a.conflict(e, lease)}
@@ -319,21 +335,22 @@ func (a *Applier) close(idx *Index, e PendingEntry, at time.Time, replay bool) O
 		if e.Override != nil && !SameOwner(holder, e.Override.Holder) {
 			return Outcome{Refusal: a.conflict(e, reg.Lease)}
 		}
-		if e.Override == nil && Relate(holder, e.Owner) == RelDifferentEmail {
+		if NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "") {
 			return Outcome{Refusal: a.conflict(e, reg.Lease)}
 		}
 	}
-	if !replay && NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || !SameOwner(holder, e.Override.Holder)) {
+	if !replay && NeedsOverride(OpClose, holder, e.Owner) && (e.Override == nil || strings.TrimSpace(e.Override.Reason) == "" || !SameOwner(holder, e.Override.Holder)) {
 		// The caller's guard read a cached view; the fresh tip shows a
-		// different person holding the lease with no override naming them.
-		// Their lease stays untouched; the write still registers, flushes,
-		// and prunes.
-		why := "changing another person's lease needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction"
+		// different person or clone holding the lease with no override naming them.
+		// Their lease stays untouched and the index write is refused.
+		why := "changing another person's or clone's lease needs dangerously_override_lease_status: true with a non-empty reason, set only on the user's explicit instruction"
 		if e.Override != nil {
 			why = fmt.Sprintf("the override named %s, who no longer holds it", e.Override.Holder)
 		}
-		return Outcome{Effect: EffectRegistered, Warning: fmt.Sprintf(
-			"%s is held by %s; the close left that lease unchanged (%s)", e.Stem, holderString(reg.Lease), why)}
+		// Soft: Submit turns it into a warning so the write still commits
+		// the replayed pending entries; the host close (the file) stands.
+		return Outcome{Refusal: &RefusalError{Stem: e.Stem, Soft: true, Message: fmt.Sprintf(
+			"%s is held by %s; the close left that lease unchanged (%s)", e.Stem, holderString(reg.Lease), why)}}
 	}
 	reg.Lease.Phase = PhaseClosed
 	audit := fmt.Sprintf("close %s: lease of %s set closed", e.Stem, holderString(reg.Lease))

@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -575,8 +575,9 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
   const C = companion();
   // The helper closes over its own window, so load it with a storage-backed window.
-  const context = vm.createContext({window: {WsCompanion: C, localStorage: storage}});
-  for (const name of ["stage-signals", "stage-layout", "stage"]) {
+  let raf;
+  const context = vm.createContext({requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; }, window: {WsCompanion: C, localStorage: storage}});
+  for (const name of ["stage-signals", "stage-geometry", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, `assets/dashboard-companion-${name}.js`), "utf8"), context);
   }
   const grip = {addEventListener: (name, fn) => { listeners[name] = fn; }, setAttribute: (name, value) => { attrs[name] = value; }, setPointerCapture: id => captures.push(id)};
@@ -586,6 +587,8 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const event = (id, x, y) => ({pointerId: id, clientX: x, clientY: y, button: 0, preventDefault() {}});
   listeners.pointerdown(event(7, 100, 100));
   listeners.pointermove(event(7, 300, 100));
+  assert.equal(size, 220, "moves wait for rAF");
+  raf();
   assert.equal(size, 360);
   assert.equal(data.size, 0);
   assert.deepEqual(captures, [7]);
@@ -603,7 +606,21 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   listeners.pointermove(event(8, -1000, 100));
   listeners.pointerup(event(8, -1000, 100));
   assert.equal(data.get("ws.companion.vrmHeight"), "152");
-  control.reset();
+  listeners.pointerdown(event(9, 100, 100));
+  listeners.pointermove(event(9, 900, 100));
+  listeners.pointercancel(event(9, 900, 100));
+  assert.equal(size, 152);
+  assert.equal(data.get("ws.companion.vrmHeight"), "152");
+  listeners.pointerdown(event(10, 100, 100));
+  listeners.pointermove(event(10, 180, 100)); raf();
+  listeners.keydown({key: "Escape"});
+  assert.equal(size, 152, "Escape reverts an applied live resize");
+  assert.equal(data.get("ws.companion.vrmHeight"), "152");
+  listeners.keydown({key: "End", preventDefault() {}});
+  assert.equal(size, 360);
+  listeners.keydown({key: "Home", preventDefault() {}});
+  assert.equal(size, 152);
+  listeners.dblclick();
   assert.equal(data.size, 0);
   assert.equal(size, 220);
   assert.ok(changes >= 4);
@@ -1142,4 +1159,144 @@ test("companion focus ignores refusals, a gone stream, an older daemon and netwo
     reporter.show("rid2", "default");
     assert.equal(calls.length, 2, "later state changes still report");
   }
+});
+
+test("scene metadata matches TypeScript, manifest order, and every locale", async () => {
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-scenes.js"), "utf8"), {window});
+  const registry = window.WsCompanionScenes;
+  const {pathToFileURL} = require("node:url");
+  const meta = await import(pathToFileURL(path.join(__dirname, "../../frontend/src/companion-scene/views.ts")).href);
+  assert.deepEqual(JSON.parse(JSON.stringify(registry.VIEWS)), meta.SCENE_VIEWS);
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../../../agents-plugin-wsflow/dashboard-config-manifest.json"), "utf8"));
+  assert.deepEqual(Array.from(registry.SCENES), manifest.keys.find(k => k.key === "dashboard.companion_stage_scene").enum);
+  const tables = path.join(__dirname, "../wsi18n/tables");
+  const locales = fs.readdirSync(tables).filter(f => f.endsWith(".json"));
+  assert.equal(locales.length, 11);
+  for (const file of locales) {
+    const table = JSON.parse(fs.readFileSync(path.join(tables, file), "utf8"));
+    for (const key of [...Object.values(registry.SCENE_LABELS), ...Object.values(registry.VIEWS).flat().map(v => v.labelKey)]) assert.ok(table[key]?.trim(), `${file}: ${key}`);
+  }
+  assert.equal(registry.resolveView("colosseum", "outlook").id, "grand-rim");
+});
+
+test("quick menu gates scene choices, preserves foreign views and reports failed writes", async () => {
+  const doc = makeStageElement("document");
+  doc.documentElement = {hasAttribute: () => writable};
+  doc.createElement = makeStageElement;
+  let writable = false, cfg = {stageScene: "colosseum", stageSceneView: "outlook"};
+  const window = {}, toasts = [], writes = [];
+  window.WsToast = {show: (...args) => toasts.push(args)};
+  const C = companion({window, document: doc, wsT: k => k});
+  const node = makeStageElement("div"), hit = makeStageElement("button"), menu = makeStageElement("div");
+  node.append(hit, menu);
+  const controls = C.quickMenu(node, hit, menu, {signal: {aborted: false}}, {
+    getConfig: () => cfg, setConfig: async (key, value) => {writes.push({key, value}); throw Error();},
+    returnHome() {}, resetSize() {}, mute() {}
+  });
+  const selects = () => menu.all().filter(n => n.tagName === "SELECT");
+  controls.rebuild(); assert.equal(selects().length, 0);
+  writable = true; controls.rebuild();
+  assert.deepEqual(selects()[0].children.map(o => o.value), Array.from(window.WsCompanionScenes.SCENES));
+  assert.equal(selects()[1].children.length, 5);
+  assert.equal(selects()[1].value, "grand-rim");
+  assert.equal(cfg.stageSceneView, "outlook");
+  selects()[0].value = "moraine";
+  await selects()[0].listeners.change[0]();
+  assert.deepEqual(writes, [{key: "dashboard.companion_stage_scene", value: "moraine"}]);
+  assert.equal(toasts[0][0], "js.companion.settings_failed");
+  assert.equal(selects()[0].value, "colosseum");
+  for (const scene of ["moraine", "off", "ocean"]) {
+    cfg = {...cfg, stageScene: scene}; controls.rebuild(); assert.equal(selects().length, scene === "off" ? 1 : 2);
+  }
+  cfg = {...cfg, stageScene: "ocean"}; controls.rebuild();
+  const modeSelect = selects()[1];
+  assert.equal(modeSelect.dataset.configKey, "dashboard.companion_window_mode");
+  modeSelect.value = "menu-full";
+  await modeSelect.listeners.change[0]();
+  assert.deepEqual(writes.at(-1), {key: "dashboard.companion_window_mode", value: "menu-full"});
+  assert.equal(toasts.at(-1)[0], "js.companion.settings_failed");
+  let focused = false; hit.focus = () => {focused = true;};
+  hit.listeners.keydown[0]({key: "F10", shiftKey: true, preventDefault() {}});
+  doc.listeners.keydown[0]({key: "Escape"});
+  assert.equal(menu.hidden, true); assert.equal(focused, true);
+  menu.hidden = false; doc.listeners.pointerdown[0]({target: {}}); assert.equal(menu.hidden, true);
+});
+
+test("quick menu preserves select focus across changes and rebuilds without stale value flash", async () => {
+  const doc = makeStageElement("document");
+  doc.documentElement = {hasAttribute: () => true};
+  doc.createElement = tag => {
+    const el = makeStageElement(tag);
+    el.focus = () => { doc.activeElement = el; };
+    return el;
+  };
+  let cfg = {stageScene: "colosseum", stageSceneView: "grand-rim"};
+  let failWrite = false;
+  const window = {}, toasts = [];
+  window.WsToast = {show: (...args) => toasts.push(args)};
+  const C = companion({window, document: doc, wsT: k => k});
+  const node = makeStageElement("div"), hit = makeStageElement("button"), menu = makeStageElement("div");
+  menu.hidden = false;
+  node.append(hit, menu);
+  const controls = C.quickMenu(node, hit, menu, {signal: {aborted: false}}, {
+    getConfig: () => cfg,
+    setConfig: async () => { if (failWrite) throw new Error("fail"); },
+    returnHome() {}, resetSize() {}, mute() {}
+  });
+  const selects = () => menu.all().filter(n => n.tagName === "SELECT");
+  controls.rebuild();
+  const sceneSel = selects()[0];
+  sceneSel.focus();
+  sceneSel.value = "moraine";
+  // Successful write before SSE arrives keeps the chosen value and focus without reverting to stale config.
+  await sceneSel.listeners.change[0]();
+  assert.equal(sceneSel.value, "moraine");
+  assert.equal(sceneSel.disabled, false);
+  assert.equal(doc.activeElement, sceneSel);
+
+  // Live SSE rebuild while View select has focus preserves focus on View, or falls back to Scene when View disappears.
+  const viewSel = selects()[1];
+  viewSel.focus();
+  cfg = {stageScene: "colosseum", stageSceneView: "sunbeam"};
+  controls.rebuild();
+  assert.equal(doc.activeElement, selects()[1]);
+  assert.equal(selects()[1].value, "sunbeam");
+
+  cfg = {stageScene: "moraine", stageSceneView: "sunbeam"};
+  controls.rebuild();
+  assert.equal(selects().length, 2);
+  assert.equal(doc.activeElement, selects()[0]);
+
+  const modeSel = selects()[1];
+  modeSel.focus(); modeSel.value = "menu-full";
+  await modeSel.listeners.change[0]();
+  cfg = {...cfg, windowMode: "menu-full"}; controls.rebuild();
+  assert.equal(doc.activeElement, selects()[1]);
+  assert.equal(selects()[1].value, "menu-full");
+
+  // Failed write reverts value and restores focus to the rebuilt select.
+  failWrite = true;
+  selects()[0].focus();
+  selects()[0].value = "colosseum";
+  await selects()[0].listeners.change[0]();
+  assert.equal(selects()[0].value, "moraine");
+  assert.equal(doc.activeElement, selects()[0]);
+  assert.equal(toasts.length, 1);
+});
+
+test("stage scene writes use the global config endpoint and reject HTTP failures", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
+  const method = source.match(/async setConfig\(key, value\) \{[\s\S]*?\n      \}/)[0];
+  const calls = [];
+  let ok = true;
+  const writer = vm.runInNewContext("({" + method + "})", {fetch: async (...args) => {calls.push(args); return {ok};}});
+  await writer.setConfig("dashboard.companion_stage_scene", "moraine");
+  assert.equal(calls[0][0], "/api/config/set");
+  assert.equal(calls[0][1].method, "POST");
+  assert.deepEqual(JSON.parse(calls[0][1].body), {scope: "global", key: "dashboard.companion_stage_scene", value: "moraine"});
+  await writer.setConfig("dashboard.companion_window_mode", "menu-full");
+  assert.deepEqual(JSON.parse(calls[1][1].body), {scope: "global", key: "dashboard.companion_window_mode", value: "menu-full"});
+  ok = false;
+  await assert.rejects(writer.setConfig("dashboard.companion_stage_scene_view", "outlook"));
 });

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsindex"
@@ -509,12 +510,26 @@ func (s *Server) handlePlaybookRead(id json.RawMessage, args map[string]any) res
 }
 
 func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]any) response {
-	// Phase 2c: name + context + root_override; child-key mint for lead callers.
-	name, _ := args["name"].(string)
+	// name is <stem>[:<group>][:<size>]; everything below uses only the pure
+	// stem (loader, plan reservation, tmp file name: Windows forbids ':').
+	rawName, _ := args["name"].(string)
+	spec, err := wsagent.ParsePlaybookSpec(rawName)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("playbook.render: %w", err))
+	}
+	name, group := spec.Stem, spec.Group
 	callerContext := stringMapArgument(args["context"])
 	rootOverride, _ := args["root_override"].(string)
 	rootOverride = strings.TrimSpace(rootOverride)
+	// tier_override is the unadvertised legacy size argument (T0): it applies
+	// only when the name carries no group or size of its own.
 	tierOverride, _ := args["tier_override"].(string)
+	if spec.Explicit() && strings.TrimSpace(tierOverride) != "" {
+		return toolTextResponse(id, "", fmt.Errorf("playbook.render: name %q already carries a group or size; drop tier_override", rawName))
+	}
+	if spec.Size != "" {
+		tierOverride = spec.Size
+	}
 
 	// Determine worktree root: root_override (when set) or session-bound root.
 	var worktreeRoot string
@@ -587,8 +602,9 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	path, planPath, recommendedTier, err := renderPlaybookWithPlan(s, strings.TrimSpace(renderSessionKey), renderProfile, rsrcRoot, worktreeRoot, name, callerContext, s.configOptions(), mintRoot, parentKey, renderWorkflowLangRV.Value, renderOverrideLookup, tierOverride, planStem)
-	text := s.withRecommendedRenderBindingFor(path, s.currentHarness(), recommendedTier, s.configOptions(), s.tierLeadHarnessForKey(s.playbookHarness(), renderSessionKey))
+	path, planPath, recommendedTier, err := renderPlaybookWithPlanGrouped(s, strings.TrimSpace(renderSessionKey), renderProfile, rsrcRoot, worktreeRoot, name, group, callerContext, s.configOptions(), mintRoot, parentKey, renderWorkflowLangRV.Value, renderOverrideLookup, tierOverride, planStem)
+	harness := s.playbookHarness()
+	text := s.withRecommendedRenderBindingFor(path, harness, recommendedTier, s.configOptions(), s.tierLeadHarnessForKey(harness, renderSessionKey))
 	if planPath != "" {
 		text += "\n" + planPathLinePrefix + planPath
 	}

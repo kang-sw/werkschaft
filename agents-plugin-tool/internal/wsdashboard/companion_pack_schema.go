@@ -39,6 +39,8 @@ type companionManifest struct {
 	Schema    string
 	AutoMatch companionAutoMatch
 	Persona   *CompanionPersona
+	// StateMachine is the optional flat .js script filename of a VRM pack.
+	StateMachine string
 }
 
 // CompanionPersona is a pack's optional character voice. The agent director

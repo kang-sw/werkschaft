@@ -20,7 +20,7 @@ const (
 	MetaUnregisterCheckPath  = "/meta/unregister-check"
 	MetaPrunePath            = "/meta/prune"
 
-	metaBodyLimit          = 64 << 10
+	metaBodyLimit           = 64 << 10
 	defaultMetaLineageDepth = 16
 	maxMetaLineageDepth     = 64
 )
@@ -232,9 +232,9 @@ func (d *Daemon) handleMetaPrune(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
-	retention := RegistryRetention
+	retention := d.sessionRetention()
 	if req.RetentionNS > 0 {
-		retention = time.Duration(req.RetentionNS)
+		retention = max(retention, time.Duration(req.RetentionNS))
 	}
 	pruned := d.pruneRegistrationsInMeta(time.Now(), retention)
 	writeJSON(w, http.StatusOK, metaPruneResponse{Pruned: pruned})
@@ -253,7 +253,7 @@ func (d *Daemon) PruneRegistrationsFor(stateDir string, now time.Time, retention
 		return 0, true
 	}
 	defer d.leaveMeta()
-	return d.pruneRegistrationsInMeta(now, retention), true
+	return d.pruneRegistrationsInMeta(now, max(retention, d.sessionRetention())), true
 }
 
 func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration) int {

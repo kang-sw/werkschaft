@@ -3,8 +3,7 @@
    shadows instead of 1px lines, pill controls, and the theme's own dark
    values. The card is permanent on a local viewer's Home and fits the
    viewport: the landing never scrolls, the chapter body scrolls inside the
-   card. The no-JS landing guide stays hidden while the card shows. */
-.dlanding[data-onboarding="card"] > .dguide { display: none; }
+   card. */
 .dlanding[data-onboarding="card"] { overflow: hidden; padding-bottom: calc(28px + var(--dl-y)); }
 @media (max-height: 800px) { .dlanding[data-onboarding="card"] { padding-top: 24px; padding-bottom: calc(20px + var(--dl-y)); } .dlanding[data-onboarding="card"] .wob { margin-top: 16px; } }
 .wob { --wob-wash: color-mix(in srgb, var(--wb-fg) 5%, transparent);
@@ -127,6 +126,51 @@
 .wob-pi-name { font-size: 13px; font-weight: 650; }
 .wob-opt { padding: 2px 8px; border-radius: 999px; background: var(--wob-wash-hi); color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; }
 
+/* ---- Setup 1: Option A inline tier & effort drawer ------------------------ */
+.wob-card[data-tier-open="true"] { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 50%, transparent), var(--wb-shadow); }
+.wob-card-digest { margin: 0; color: var(--wb-muted-fg); font: 500 11.5px/1.4 var(--wb-mono, ui-monospace, monospace); word-break: break-word; }
+.wob-card-tier-btn { min-height: 28px; padding: 0 11px; font-size: 12px; }
+.wob-card-tier-btn[aria-expanded="true"] { background: var(--wob-pri-wash); color: var(--wb-primary); }
+.wob-tiers-slot { margin-top: 12px; }
+.wob-ht-drawer { padding: 14px 16px; border-radius: var(--wb-radius, 12px); background: var(--wob-wash); box-shadow: var(--wb-shadow); animation: wob-step .18s ease both; }
+.wob-ht-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.wob-ht-titlebox { flex: 1 1 auto; min-width: 170px; }
+.wob-ht-title { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--wb-fg); }
+.wob-ht-tabs { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 999px; background: var(--wob-wash-hi); }
+.wob-ht-tab { min-height: 26px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); font: 600 11.5px/1 var(--wb-sans, system-ui, sans-serif); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.wob-ht-tab[data-active="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.wob-ht-close { min-height: 26px; padding: 0 10px; font-size: 11.5px; }
+.wob-ht-notice { margin: 10px 0 0; padding: 9px 12px; border-radius: 9px; background: var(--wob-pri-wash); color: var(--wb-fg); font-size: 12px; line-height: 1.5; }
+.wob-ht-subnote { margin: 8px 0 0; padding: 8px 12px; border-radius: 9px; background: color-mix(in srgb, var(--wb-warn) 12%, transparent); color: var(--wb-fg); font-size: 12px; line-height: 1.45; }
+.wob-ht-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.wob-ht-row { display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(150px, 1.2fr) minmax(96px, .7fr) auto; align-items: center; gap: 8px 10px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wb-card) 72%, var(--wob-wash)); }
+.wob-ht-row[data-dirty="true"] { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.wob-ht-info { min-width: 0; }
+.wob-ht-top { display: flex; align-items: center; gap: 6px; }
+.wob-ht-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--wob-wash-hi); color: var(--wb-fg); font: 700 11px/1 var(--wb-mono, ui-monospace, monospace); }
+.wob-ht-badge[data-tier="xlarge"] { background: var(--wob-pri-wash); color: var(--wb-primary); }
+.wob-ht-tag { font-size: 12px; font-weight: 650; color: var(--wb-fg); }
+.wob-ht-desc { margin: 3px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--wb-muted-fg); }
+.wob-ht-def { margin: 2px 0 0; font: 500 11px/1.3 var(--wb-mono, ui-monospace, monospace); color: var(--wb-muted-fg); word-break: break-word; }
+.wob-ht-locked-note { margin: 2px 0 0; font-size: 11px; color: var(--wb-warn); }
+.wob-ht-ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.wob-ht-lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.wob-ht-select { width: 100%; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--wob-wash-hi); color: var(--wb-fg); font: 500 12px/1 var(--wb-mono, ui-monospace, monospace); cursor: pointer; }
+.wob-ht-select:disabled { opacity: .5; cursor: not-allowed; }
+.wob-ht-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.wob-ht-state { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--wob-wash); color: var(--wb-muted-fg); font: 600 11px/1 var(--wb-sans, system-ui, sans-serif); white-space: nowrap; }
+.wob-ht-state[data-tone="custom"] { background: color-mix(in srgb, var(--wb-ok) 15%, transparent); color: var(--wb-ok); }
+.wob-ht-state[data-tone="dirty"] { background: var(--wob-pri-wash); color: var(--wb-primary); }
+.wob-ht-state[data-tone="locked"] { background: color-mix(in srgb, var(--wb-warn) 15%, transparent); color: var(--wb-warn); }
+.wob-ht-reset { min-width: 28px; min-height: 28px; padding: 0 8px; font-size: 13px; line-height: 1; }
+.wob-ht-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; padding-top: 10px; }
+.wob-ht-status { flex: 1 1 auto; min-width: 120px; font-size: 12px; font-weight: 600; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+.wob-ht-status[data-kind="dirty"] { color: var(--wb-primary); }
+.wob-ht-status[data-kind="ok"] { color: var(--wb-ok); }
+.wob-ht-status[data-kind="err"] { color: var(--wb-fail); }
+.wob-ht-foot-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.wob-ht-foot-acts .wob-btn { min-height: 30px; padding: 0 14px; font-size: 12px; }
+
 /* ---- Setup 2: the Companion: what it is, the level, then the avatar tiers ---- */
 .wob-tier { margin-top: 20px; transition: opacity .2s ease, filter .2s ease; }
 .wob-tier:first-of-type { margin-top: 4px; }
@@ -200,6 +244,9 @@
   .wob-shell { grid-template-columns: 200px minmax(0, 1fr); }
   .wob-main { padding: 22px 22px 18px; }
   .wob-toc { padding: 22px 10px 18px; }
+  .wob-ht-row { grid-template-columns: 1fr 1fr; }
+  .wob-ht-info { grid-column: 1 / -1; }
+  .wob-ht-acts { grid-column: 1 / -1; justify-content: space-between; }
 }
 /* A very narrow card stacks: the contents become one scrolling row of
    chapter chips above the chapter. */
@@ -232,7 +279,7 @@
 :root[data-animation-paused] .wob-attempt-text::before,
 :root[data-animation-paused] .wob-pulse { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .wob, .wob-step, .wob-mini, .wob-done-mark { animation: none; }
+  .wob, .wob-step, .wob-mini, .wob-done-mark, .wob-ht-drawer { animation: none; }
   .wob-pulse, .wob-attempt-text::before, .wob-loading::before { animation: none; }
-  .wob-btn, .wob-toc-item, .wob-toc-n, .wob-seg-btn, .wob-tier, .wob-card, .wob-link-pill { transition: none; }
+  .wob-btn, .wob-toc-item, .wob-toc-n, .wob-seg-btn, .wob-tier, .wob-card, .wob-link-pill, .wob-ht-tab { transition: none; }
 }

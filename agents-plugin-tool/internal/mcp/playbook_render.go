@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -122,6 +123,18 @@ func renderPlaybookBody(s *Server, rsrcRoot fs.FS, name string, callerContext ma
 // prompt rendered for another process (playbook.render): only that text
 // takes a PreferNativeSubagent lead's native-first wording.
 func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	group := ""
+	if len(inline) > 0 {
+		group = inline[0].group
+	}
+	return renderPlaybookBodyGrouped(s, callerKey, profile, rsrcRoot, name, group, callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, selfExecuted, inline...)
+}
+
+// renderPlaybookBodyGrouped is renderPlaybookBodyForCaller with an explicit
+// tier group (from a <stem>:<group>[:<size>] spec). name is always the pure
+// stem. A non-empty group replaces the playbook's tier role in the recommended
+// tier; the size still comes from tierOverride or the playbook's own tier.
+func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
 	descriptor, err := s.connectionDescriptorWithError()
 	if err != nil {
 		return "", "", err
@@ -130,9 +143,8 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	if harness == "" {
 		harness = descriptor.manualHarness
 	}
-	// A hosted lead with no ws skills (playbookCommands) is under the
-	// native-subagent removal policy (wsagent.RemovesSubagents): it
-	// delegates through agent.spawn, where its connection allows it.
+	// Hosted leads with playbook commands and agent.spawn children delegate
+	// through the daemon, where their effective tool surface allows it.
 	daemonAgents := false
 	if s.agentListed() && s.toolAllowed("agent.spawn") && s.toolAllowed("mailbox.send") {
 		if (s.connectionOf(harness).ClientDaemonAgents && s.clientPiDaemonAgents()) || descriptor.playbookCommands {
@@ -196,6 +208,11 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	}
 	if inlineSize != "" {
 		recommendedTier = inlineSize
+	}
+	if group != "" {
+		if err := requirePlaybookSize(name, group, recommendedTier); err != nil {
+			return "", "", err
+		}
 	}
 
 	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
@@ -264,10 +281,14 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 		return "", "", err
 	}
 
+	if !selfExecuted && !pb.Meta.Mailbox {
+		body = wsagent.PlaybookNoMailboxMarker + "\n" + body
+	}
+
 	// A daemon-agent caller is recommended the playbook's role tier, which
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
-	return selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
+	return selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents), groupRecommendedTier(daemonAgents, group, pb.Meta.TierRole, recommendedTier), nil
 }
 
 func playbookCredential(key, use string) string {

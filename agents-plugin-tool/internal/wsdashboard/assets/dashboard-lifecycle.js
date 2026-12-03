@@ -30,7 +30,8 @@
       restoreOpen(doc);
       // A body frame that posted its height before the listener above existed
       // posts it again.
-      q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
+      q("iframe.doc-frame").forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
+      scheduleFrameViewports();
       if (typeof boardGestureInit === "function") boardGestureInit($("bcol"));
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes();
@@ -41,7 +42,7 @@
       // the viewport bands watch through.
       boardBoxes().forEach(bandBoard);
       mountFramesPaced(doc);
-      if (cardBoard) mountBoardOverview();
+      if (cardBoard) sessionAfterPaint(mountBoardOverview);
       boardRestoreReload();
     });
     step("bootComposer", function () {
@@ -57,6 +58,7 @@
     step("bootFormat", function () {
       fmtTimes(doc);
       mermaid();
+      math();
     });
     step("bootScroll", function () {
       if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();

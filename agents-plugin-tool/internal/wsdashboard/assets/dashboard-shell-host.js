@@ -13,6 +13,119 @@
   var shFrames = [], shOn = null, shWant = null, shLeaving = null, shHeadHtml = null, shSeq = 0, shTrackerRev = null;
   var shIndex = 0, shRestoring = null, shRestoreNav = null, shRestoreTimer = null;
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
+  var shCaptionInset = 0, shTitlebarMaximized = null;
+  if (shell) {
+    var desktopHome = $("desktop-home"), desktopMenu = $("desktop-menu"), desktopCaps = $("desktop-caps");
+    var desktopMaxBtn = desktopCaps && desktopCaps.querySelector ? desktopCaps.querySelector(".desktop-cap.max") : null;
+    var desktopCapCommands = { minimize: "minimize", "toggle-maximize": "toggleMaximize", close: "close" };
+    var modalDialogs = [];
+    var isLinuxTitlebar = function () {
+      return typeof root.getAttribute === "function" && root.getAttribute("data-desktop-titlebar") === "linux";
+    };
+    var syncDesktopCapsLayer = function () {
+      if (!desktopCaps) return;
+      modalDialogs = modalDialogs.filter(function (d) { return d && d.isConnected && d.open; });
+      var body = typeof doc !== "undefined" && doc ? doc.body : null;
+      if (!isLinuxTitlebar()) {
+        if (typeof desktopCaps.hidePopover === "function") try { desktopCaps.hidePopover(); } catch (x) {}
+        if (desktopCaps.hasAttribute && desktopCaps.hasAttribute("popover")) desktopCaps.removeAttribute("popover");
+        if (body && desktopCaps.parentNode !== body) body.appendChild(desktopCaps);
+        return;
+      }
+      var topDialog = modalDialogs.length ? modalDialogs[modalDialogs.length - 1] : null;
+      if (topDialog) {
+        if (desktopCaps.parentNode !== topDialog) topDialog.appendChild(desktopCaps);
+        if (typeof desktopCaps.showPopover === "function") {
+          if (desktopCaps.getAttribute("popover") !== "manual") desktopCaps.setAttribute("popover", "manual");
+          if (typeof desktopCaps.hidePopover === "function") try { desktopCaps.hidePopover(); } catch (x) {}
+          try { desktopCaps.showPopover(); } catch (x) {}
+        }
+      } else {
+        if (typeof desktopCaps.hidePopover === "function") try { desktopCaps.hidePopover(); } catch (x) {}
+        if (desktopCaps.hasAttribute && desktopCaps.hasAttribute("popover")) desktopCaps.removeAttribute("popover");
+        if (body && desktopCaps.parentNode !== body) body.appendChild(desktopCaps);
+      }
+    };
+    if (desktopHome) desktopHome.addEventListener("click", function () {
+      if (root.hasAttribute("data-desktop-titlebar")) railHome();
+    });
+    if (desktopMenu) desktopMenu.addEventListener("click", function () {
+      if (!root.hasAttribute("data-desktop-titlebar") || !window.__wsDesktopTitlebar) return;
+      var r = desktopMenu.getBoundingClientRect();
+      window.__wsDesktopTitlebar.popup({ x: r.left, y: r.bottom });
+    });
+    if (desktopCaps && desktopCaps.addEventListener) {
+      desktopCaps.addEventListener("click", function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (!isLinuxTitlebar() || !window.__wsDesktopTitlebar) return;
+        var btn = e && e.target && e.target.closest ? e.target.closest(".desktop-cap[data-cap]") : null;
+        var fn = btn ? desktopCapCommands[btn.getAttribute("data-cap")] : null;
+        if (fn && typeof window.__wsDesktopTitlebar[fn] === "function") window.__wsDesktopTitlebar[fn]();
+      });
+      if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype) {
+        var origShowModal = HTMLDialogElement.prototype.showModal;
+        var origClose = HTMLDialogElement.prototype.close;
+        if (typeof origShowModal === "function" && !origShowModal.__wsDesktopCapsWrapped) {
+          var wrappedShowModal = function () {
+            var res = origShowModal.apply(this, arguments);
+            if (this && this.open) {
+              var idx = modalDialogs.indexOf(this);
+              if (idx >= 0) modalDialogs.splice(idx, 1);
+              modalDialogs.push(this);
+              syncDesktopCapsLayer();
+            }
+            return res;
+          };
+          wrappedShowModal.__wsDesktopCapsWrapped = true;
+          HTMLDialogElement.prototype.showModal = wrappedShowModal;
+        }
+        if (typeof origClose === "function" && !origClose.__wsDesktopCapsWrapped) {
+          var wrappedClose = function () {
+            var idx = modalDialogs.indexOf(this);
+            if (idx >= 0) modalDialogs.splice(idx, 1);
+            if (desktopCaps.parentNode === this) syncDesktopCapsLayer();
+            var res = origClose.apply(this, arguments);
+            syncDesktopCapsLayer();
+            return res;
+          };
+          wrappedClose.__wsDesktopCapsWrapped = true;
+          HTMLDialogElement.prototype.close = wrappedClose;
+        }
+        if (typeof doc !== "undefined" && doc && doc.addEventListener) {
+          doc.addEventListener("close", function (e) {
+            var target = e && e.target;
+            var idx = modalDialogs.indexOf(target);
+            if (idx >= 0) modalDialogs.splice(idx, 1);
+            syncDesktopCapsLayer();
+          }, true);
+        }
+      }
+    }
+    window.addEventListener("ws-titlebar-change", function (e) {
+      if (!root.hasAttribute("data-desktop-titlebar")) return;
+      var detail = e.detail || {};
+      if (typeof detail.maximized === "boolean" && detail.maximized !== shTitlebarMaximized) {
+        shTitlebarMaximized = detail.maximized;
+        if (detail.maximized) {
+          if (typeof root.setAttribute === "function") root.setAttribute("data-desktop-maximized", "1");
+        } else {
+          root.removeAttribute("data-desktop-maximized");
+        }
+        if (desktopMaxBtn) desktopMaxBtn.setAttribute("aria-label", detail.maximized ? "Restore" : "Maximize");
+      }
+      if (desktopCaps && modalDialogs.length && isLinuxTitlebar() && desktopCaps.parentNode !== modalDialogs[modalDialogs.length - 1]) {
+        syncDesktopCapsLayer();
+      }
+      var inset = Number(detail.inset);
+      if (!Number.isFinite(inset) || inset < 0 || inset === shCaptionInset) return;
+      shCaptionInset = inset;
+      root.style.setProperty("--desktop-caption-inset", inset + "px");
+      if (shTop) shTop.style.transform = "";
+      root.removeAttribute("data-fscrolled");
+      shFrames.forEach(shSettings);
+      if (shSettingsEntry) shSettings(shSettingsEntry);
+    });
+  }
   var shSettingsDialog = $("workflow-settings"), shSettingsEntry = null;
   // shCompanion is the avatar level's stage (the only one that targets a
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
@@ -231,7 +344,7 @@
       railPopClose(false);
       var entry = { el: frame, href: dest.href, focus: focus };
       frame.addEventListener("load", function () {
-        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") || "" });
+        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
       });
       shSettingsEntry = entry;
       frame.src = dest.src;
@@ -636,7 +749,7 @@
       ent.settingsSent = true;
       shSettings(ent);
       if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent);
-      if (ent.cached) shSend(ent, "theme", { theme: root.getAttribute("data-theme") || "" });
+      if (ent.cached) shSend(ent, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
       ent.cached = false;
     }
     var gen = ++shShowGen;
@@ -693,7 +806,9 @@
   // document starts without the inset, and every float change already
   // reaches each frame in shFrames (shCompanionEntryPlace), cached ones too.
   function shSettings(ent) {
-    shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion });
+    var settings = { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion };
+    if (root.hasAttribute("data-desktop-titlebar")) settings.titlebarInset = shCaptionInset;
+    shSend(ent, "settings", settings);
     if (shCompanionFloat) shCompanionEntrySend(ent);
   }
   function shReload() {
@@ -741,6 +856,11 @@
   // as a whole, as its own would move: the header scrolls away, and the
   // rail rises with it until it stands at the wrap's top padding.
   function shScroll(ent) {
+    if (root.hasAttribute("data-desktop-titlebar")) {
+      if (shTop.style.transform) shTop.style.transform = "";
+      if (root.hasAttribute("data-fscrolled")) root.removeAttribute("data-fscrolled");
+      return;
+    }
     var y = Math.max(0, ent.y || 0);
     shTop.style.transform = y ? "translateY(" + -y + "px)" : "";
     if (y > 2) root.setAttribute("data-fscrolled", "");

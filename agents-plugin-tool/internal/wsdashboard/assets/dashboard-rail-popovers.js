@@ -393,7 +393,7 @@
     else if (rp.kind === "holders") found = botBarEl && botBarEl.querySelector(".hd-trigger");
     else if (rp.kind === "row" || rp.kind === "confirm") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
-      found = row && row.querySelector(".rl");
+      found = row && row.querySelector(rp.more ? ".rc-rail-more" : ".rl");
     } else if (rp.kind === "fold") {
       if (r) q(".rfh", r).forEach(function (b) { if (rpKey("fold", b) === rp.ws) found = b; });
     } else if (r) q(rp.kind === "lead" ? ".rnew" : '.radd[data-add="' + rp.kind + '"]', r).forEach(function (b) {
@@ -448,11 +448,14 @@
     if (rp.kind === "fold") {
       // the archived/deleted popup is as wide as the rail it hangs from
       var rail = railEl.getBoundingClientRect();
-      el.style.width = Math.max(260, Math.round(rail.width - 12)) + "px";
+      el.style.width = Math.max(0, Math.min(vw - 16, Math.round(rail.width - 12))) + "px";
+      // Fit on one side of the header so its toggle remains clickable.
+      el.style.maxHeight = Math.max(0, Math.floor(Math.max(vh - a.bottom - 12, a.top - 12))) + "px";
+      el.style.overflowY = "auto";
       a = { top: a.top, bottom: a.bottom, left: rail.left + 6, right: rail.right - 6 };
     } else if (rp.kind === "row") {
       var rr = b.closest(".rs").getBoundingClientRect(), o = rp.at;
-      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rr;
+      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rp.more ? a : rr;
     } else if (rp.kind === "usage") {
       // plan usage hangs centered under the header's center handle and clamps height to viewport space
       var uGap = 4, uMargin = 8;
@@ -484,7 +487,7 @@
       if (!b) { railPopClose(false); return; }
       dirty = true;
     }
-    if (rp.kind !== "row" && rp.kind !== "confirm" && b.getAttribute("aria-expanded") !== "true") {
+    if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm")) && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
     if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
@@ -501,7 +504,7 @@
     P.el.hidden = true;
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
-      if (!row) b.setAttribute("aria-expanded", "false");
+      if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
       if (refocus) b.focus();
     }
   }
@@ -509,7 +512,7 @@
     if (root && root.classList) root.classList.toggle("rpop-open", !!on);
   }
   // --- rail: the archived and deleted lists' popup -------------------------------
-  // A group's fold row (.rfold) holds a button for its archived rows and one
+  // A group's header holds a button for its archived rows and one
   // for its deleted ones. The rows themselves stay in the rendered rail as a
   // hidden source (.rended, never shown); a click on a button opens this
   // popup, a header, the two lists as tabs, a live filter, and a bounded
@@ -551,7 +554,7 @@
       title.textContent = (nm ? nm.textContent : "") + (tag ? " · " + tag : "");
       el.setAttribute("aria-label", title.textContent);
     }
-    // drawTabs sets the two tabs from the fold row's buttons (their icon,
+    // drawTabs sets the two tabs from the header's buttons (their icon,
     // label, and live count); a tab with no rows is disabled.
     function drawTabs() {
       ["arch", "del"].forEach(function (k) {
@@ -562,9 +565,9 @@
           t.setAttribute("data-k", k);
         }
         t.setAttribute("aria-selected", String(k === P.k));
-        t.disabled = !h || h.disabled;
+        t.disabled = !h;
         t.textContent = "";
-        if (h) Array.prototype.forEach.call(h.childNodes, function (n) { t.appendChild(n.cloneNode(true)); });
+        if (h) { t.appendChild(gIcon(k === "arch" ? "archive" : "trash")); t.appendChild(doc.createTextNode(h.getAttribute("data-label") + " " + h.getAttribute("data-count"))); }
       });
     }
     function filter() {
@@ -574,7 +577,7 @@
         o.el.hidden = !ok;
         if (ok) n++;
       });
-      none.hidden = !P.rows.length || n > 0;
+      none.hidden = n > 0;
     }
     // fill redraws the list from the source of the open tab, keeping the
     // scroll position and the focused row's button.
@@ -636,7 +639,7 @@
       list.scrollTop = 0;
     });
     P.open = function (ws, name, btn) {
-      P.f = btn.parentNode;
+      P.f = btn.closest(".rwt, .rws");
       P.k = btn.getAttribute("data-k") === "del" ? "del" : "arch";
       P.q = qin.value = "";
       head(btn);
@@ -648,7 +651,7 @@
     // popup belongs to in the new render. A list that emptied shows the
     // other one; both empty closes it (null).
     P.sync = function (b) {
-      P.f = b.parentNode;
+      P.f = b.closest(".rwt, .rws");
       head(b);
       if (b.disabled) {
         var o = half(P.k === "arch" ? "del" : "arch");
@@ -903,7 +906,7 @@
       return b;
     }
     function items(box) {
-      return Array.prototype.filter.call(box.children, function (b) { return b.getAttribute("role") === "menuitem" && !b.hidden; });
+      return Array.prototype.filter.call(box.children, function (b) { return (b.getAttribute("role") === "menuitem" || b.getAttribute("role") === "menuitemcheckbox") && !b.hidden; });
     }
     function subShow(on) {
       sub.hidden = !on;
@@ -955,6 +958,17 @@
         railPopClose(true);
         if (c) copyText(c.getAttribute("data-copy") || "");
       });
+      if (shell && !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived")) {
+        var remoteOn = remoteBindingByRid.get(id) === "remote_bound";
+        var remoteToggle = item(list, "chat", wsT("js.remote.rail.toggle"), function (r) {
+          railPopClose(true);
+          rcToggleBinding(r);
+        });
+        remoteToggle.setAttribute("role", "menuitemcheckbox");
+        remoteToggle.setAttribute("aria-checked", String(remoteOn));
+        var pill = remoteToggle.appendChild(mk("span", "rc-rail-switch", remoteOn ? "ON" : "OFF"));
+        pill.setAttribute("data-on", String(remoteOn));
+      }
       if (row.hasAttribute("data-star")) {
         var on = WsRail.starred(row);
         var favorite = item(list, "pin", wsT(on ? "js.rail.menu.unstar" : "js.rail.menu.star"), function (r) {
@@ -1017,6 +1031,15 @@
       } else if (P.sess) P.sess.close();
       idDraw(id, row);
     };
+    P.remoteSync = function () {
+      var toggle = list.querySelector('[role="menuitemcheckbox"]');
+      if (!toggle) return;
+      var on = remoteBindingByRid.get(P.rid) === "remote_bound";
+      toggle.setAttribute("aria-checked", String(on));
+      var pill = toggle.querySelector(".rc-rail-switch");
+      pill.textContent = on ? "ON" : "OFF";
+      pill.setAttribute("data-on", String(on));
+    };
     // back closes a layer the session's cards have open (a list, a tip),
     // else the open "move under" list, the focus back on its item; false
     // when none is open.
@@ -1047,7 +1070,7 @@
   // none, under the row. On the row whose menu is open it only moves it to
   // pt: a long touch and the contextmenu event a browser sends for it, or
   // Shift+F10 and the one some browsers send after it, open it once.
-  function railRowMenu(row, pt) {
+  function railRowMenu(row, pt, anchor) {
     var id = row.getAttribute("data-rid") || "", link = row.querySelector(".rl");
     if (!id || !link) return;
     var rr = row.getBoundingClientRect(), at = pt ? { dx: pt.x - rr.left, dy: pt.y - rr.top } : null;
@@ -1058,7 +1081,8 @@
     railPopClose(false);
     var P = rpRow || (rpRow = rpRowMake());
     if (!P.el.parentNode) doc.body.appendChild(P.el);
-    rp = { P: P, kind: "row", ws: id, btn: link, at: at, placeClean: false };
+    rp = { P: P, kind: "row", ws: id, btn: anchor || link, more: !!anchor, at: at, placeClean: false };
+    if (anchor) anchor.setAttribute("aria-expanded", "true");
     railPopRootState(true);
     P.open(id, row);
     P.el.hidden = false;
@@ -1072,6 +1096,12 @@
     rmHold = null;
   }
   if (railEl && WsRail) {
+    railEl.addEventListener("click", function (e) {
+      var button = e.target.closest && e.target.closest(".rc-rail-more");
+      if (!button) return;
+      e.preventDefault(); e.stopPropagation();
+      railRowMenu(button.closest(".rs"), null, button);
+    });
     // A right click on a row opens its menu at the pointer (one the
     // keyboard sends, with no point in the row, under the row). A press on
     // a grip is the drag's (its long touch opens nothing).
@@ -1207,7 +1237,7 @@
   }
 
   // --- rail worktree delete ----------------------------------------------------
-  // A linked worktree row's trash button (.rdel) opens the delete modal: a
+  // A linked worktree row's delete button (.rdel) opens the delete modal: a
   // <dialog> shown modal, made once outside the rail region (which every
   // update replaces). It reads the daemon's check (the preview route) and
   // shows it: the folder, the branch the delete keeps, the changed files, a

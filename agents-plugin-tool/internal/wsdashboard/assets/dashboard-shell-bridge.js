@@ -1,3 +1,12 @@
+  function shEscape() {
+    var modal = doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])');
+    if (modal) {
+      if (typeof modal.requestClose === "function") modal.requestClose();
+      else modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    if (!rcEscape() && railShown()) railOpen(false);
+  }
   function overviewButton(d) {
     var b = d && d.querySelector(".board-overview");
     return b && b.getClientRects().length ? b : null;
@@ -103,9 +112,39 @@
     }
     messenger.keyboardToggle();
   }
+  function shCtrlSpace() {
+    if (!shell && shHidden) return;
+    if (!shell && typeof framed !== "undefined" && framed) { shPost("key", { key: "ctrl-space" }); return; }
+    doc.dispatchEvent(new CustomEvent("ws-ctrl-space", { cancelable: true }));
+  }
+  window.werkschaftDesktop?.onCompanionShortcut?.(companionShortcut);
+  doc.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
+    if (e.target?.closest?.(".xterm, .tm-host")) return;
+    e.preventDefault();
+    shCtrlSpace();
+  }, true);
   // Keyboard events do not cross the session iframe. The rail forwards to
   // the shown frame; both paths activate the same visible control or toggle.
   doc.addEventListener("keydown", function (e) {
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (!shell && shHidden) return;
+      e.preventDefault();
+      companionShortcut();
+      return;
+    }
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+      if (!shell && shHidden) return;
+      e.preventDefault();
+      companionShortcut();
+      return;
+    }
     if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 &&
         (e.code === "Space" || e.key === " ") && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       var target = e.target;
@@ -160,7 +199,9 @@
         // keys still count as presence for the companion away detector.
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
-        if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        if (m.wsShell === "key" && m.key === "ctrl-space") shCtrlSpace();
+        else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
+        else if (m.wsShell === "key" && m.key === "remote-chat") rcToggle();
         else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
@@ -214,9 +255,11 @@
         case "nav": if (on) shOpen(m.href, true); break;
         case "key":
           if (!on) break;
-          if (m.key === "companion") companionShortcut();
+          if (m.key === "ctrl-space") shCtrlSpace();
+          else if (m.key === "companion") companionShortcut();
+          else if (m.key === "remote-chat") rcToggle();
           else if (m.key === "rail") railKey();
-          else if (m.key === "esc" && railShown()) railOpen(false);
+          else if (m.key === "esc") shEscape();
           break;
         case "press":
           if (on) {
@@ -239,7 +282,7 @@
         case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
         case "theme":
           setTheme(m.theme, true);
-          shBroadcastTheme(root.getAttribute("data-theme") || "", ent);
+          shBroadcastTheme(root.getAttribute("data-theme") === "light" ? "light" : "dark", ent);
           break;
         case "settings":
           var broadcastSettings = false;
@@ -280,12 +323,12 @@
     });
     // The shell's hotkeys besides the rail's: the search palette's keys
     // (tracker.js qShortcut) open the shown frame's palette; Ctrl+K,
-    // Ctrl+Space and Cmd+K stay with a terminal by qShortcut's target rule.
+    // and Cmd+K stay with a terminal by qShortcut's target rule.
     doc.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
       var t = e.target, typing = !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])"));
       var term = !!(t && t.closest && t.closest(".xterm")), k = (e.key || "").toLowerCase() === "k";
-      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k || e.code === "Space" || e.key === " ") : e.key === "/" && !typing) {
+      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k) : e.key === "/" && !typing) {
         e.preventDefault();
         shSearch();
       }
@@ -325,7 +368,8 @@
     }
     // dim is the alpha of the backdrop the page shows over the whole
     // window: a modal dialog's, or an overlay's (the item and git windows,
-    // the image viewer, a maximized card's scrim, the ticket map).
+    // the image viewer, fullscreen diagram modal, a maximized card's scrim, the
+    // ticket map).
     function dim() {
       var a = window.WsOverview && window.WsOverview.active() ? 0.72 : 0;
       q("dialog[open]").forEach(function (d) {
@@ -333,7 +377,7 @@
         try { modal = d.matches(":modal"); } catch (x) { modal = false; }
         if (modal) a = Math.max(a, window.WsShell.alpha(getComputedStyle(d, "::backdrop").backgroundColor));
       });
-      q(".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden])").forEach(function (el) {
+      q(".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden])").forEach(function (el) {
         if (el.getClientRects().length) a = Math.max(a, window.WsShell.alpha(getComputedStyle(el).backgroundColor));
       });
       return Math.round(a * 100) / 100;
@@ -431,7 +475,8 @@
       // rail's own handler is the shell's).
       doc.addEventListener("keydown", function (e) {
         if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) { e.preventDefault(); railKey(); }
-        else if (e.key === "Escape" && !e.defaultPrevented) shPost("key", { key: "esc" });
+        else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
+          && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
       });
       // A press in the page reaches the shell, whose rail popovers and row
       // menu close on one (capture: the page's own handlers may stop it).
@@ -499,7 +544,12 @@
         tkSearch();
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
-      } else if (m.wsShell === "settings") { setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
+      } else if (m.wsShell === "settings") {
+        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) {
+          var captionInset = m.titlebarInset + "px";
+          if (root.style.getPropertyValue("--desktop-caption-inset") !== captionInset) root.style.setProperty("--desktop-caption-inset", captionInset);
+        }
+        setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
@@ -555,3 +605,14 @@
     if (settings) shOpenSettings(address);
   }
 
+  function shEditableTarget(target) {
+    return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
+      || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
+  }
+  if (framed) doc.addEventListener("keydown", function (event) {
+    if (!event.defaultPrevented && !event.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+      if (shEditableTarget(event.target) || shEditableTarget(doc.activeElement)) return;
+      event.preventDefault(); shPost("key", { key: "remote-chat" });
+    }
+  });

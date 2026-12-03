@@ -18,7 +18,7 @@ function loadThree() {
 
 const DEG = Math.PI / 180;
 const ASSETS = path.join(__dirname, "assets");
-const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead"];
+const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
 
 // Recording 2D context: methods are counted no-ops; stroke/fill snapshot the
 // style, line width and shadow color in effect at draw time.
@@ -401,6 +401,20 @@ test("deep under-desk swap: anticipation, deep duck + reach, invisible trough, h
     // VRM 0.x conjugation [-x, y, -z] keeps magnitudes: no flips.
     assert.ok(Math.abs(-rot[0]) === Math.abs(rot[0]));
   }
+});
+
+test("co-lead exposes the calibrated smartphone scale that Live's clip rig consumes", async () => {
+  const THREE = await loadThree();
+  const { C } = loadModules();
+  const co = C.createVrmCoLead({ THREE, scene: new THREE.Scene(), camera: makeCamera(THREE) });
+  assert.equal(typeof co.getPhoneScale, "function", "co-lead API exposes getPhoneScale");
+  const base = co.getPhoneScale();
+  co.setCalibration({ props: { smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1.4 } } });
+  assert.equal(co.getPhoneScale(), 1.4);
+  assert.notEqual(co.getPhoneScale(), base);
+  // Live wires the clip rig's phoneScale through this accessor.
+  const live = fs.readFileSync(path.join(ASSETS, "dashboard-companion-vrm.js"), "utf8");
+  assert.match(live, /phoneScale:\s*\(\)\s*=>\s*S\.coLead\?\.getPhoneScale\?\.\(\)/);
 });
 
 test("co-lead swaps the laptop look invisibly at the trough and recalls sessions", async () => {

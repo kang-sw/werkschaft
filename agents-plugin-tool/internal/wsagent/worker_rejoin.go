@@ -20,6 +20,9 @@ func workerHolderMatches(rec Record, meta holderSession, child *wsholder.ChildSt
 func (c *conv) clearWorkerRejoin() {
 	c.workerRejoined = false
 	c.workerMCPEnv = nil
+	c.rejoinIncompleteLogged = false
+	c.rejoinIncompleteTimeoutLogged = false
+	c.rejoinIncompleteSince = time.Time{}
 }
 
 // Restore only after the holder identity, including its harness PID, matches.
@@ -55,6 +58,7 @@ func (c *conv) restoreWorkerMCP() {
 		}
 		return
 	}
+	c.r.clearPendingMCPRecovery(rec.ReplyID)
 	c.mcpStale = true
 }
 

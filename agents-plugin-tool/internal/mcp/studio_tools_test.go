@@ -1,0 +1,239 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+)
+
+type fakeStudioHost struct {
+	replyIDs []string
+	unpack   [3]string
+	overw    bool
+	preview  wsdashboard.CompanionStudioPreviewCommand
+}
+
+func (f *fakeStudioHost) CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip {
+	return []wsdashboard.CompanionStudioStdClip{{Ref: "std:motion/nod", Key: "nod", Steps: 2}}
+}
+
+func (f *fakeStudioHost) CompanionStudioStdRead(ref string) ([]byte, error) {
+	if ref != "std:motion/nod" {
+		return nil, errors.New("unknown std ref")
+	}
+	return []byte(`{"key":"nod"}`), nil
+}
+
+func (f *fakeStudioHost) CompanionStudioUnpack(replyID, ref, targetKey string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error) {
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.unpack, f.overw = [3]string{replyID, ref, targetKey}, overwrite
+	if targetKey == "taken" && !overwrite {
+		return wsdashboard.CompanionStudioUnpackResult{}, errors.New("already exists")
+	}
+	return wsdashboard.CompanionStudioUnpackResult{Ref: ref, Key: targetKey, Path: "clips-v2/" + targetKey + ".clip2.json"}, nil
+}
+
+func (f *fakeStudioHost) CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error) {
+	f.replyIDs = append(f.replyIDs, replyID)
+	return wsdashboard.CompanionStudioInspect{PackID: "pack-1", LocalClips: []string{"wave"}}, nil
+}
+
+func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error) {
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.preview = cmd
+	return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
+}
+
+func hostedStudioServer(root, key, harness string, host StudioHost) *Server {
+	return NewServerWithOptions(ServerOptions{
+		Root: root, Version: "test", Harness: harness, Conversation: wsmailbox.ReplyID(key), Studio: host,
+		Env: []string{wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key},
+	})
+}
+
+func TestStudioToolsOnRigStudioConnection(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
+	for _, harness := range []string{wsagent.BackendAgy, wsagent.BackendCodex, wsagent.BackendWerk, wsagent.BackendClaude} {
+		host := &fakeStudioHost{}
+		s := hostedStudioServer(root, key, harness, host)
+		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"ref":"std:motion/nod"`) {
+			t.Fatalf("%s std_list json = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.std_list", map[string]any{}); failed || strings.HasPrefix(text, "[") || !strings.Contains(text, "std:motion/nod key=nod") {
+			t.Fatalf("%s std_list text = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.std_read", map[string]any{"ref": "std:motion/nod"}); failed || text != `{"key":"nod"}` {
+			t.Fatalf("%s std_read = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.std_read", map[string]any{"ref": "std:../x"}); !failed || !strings.Contains(text, "unknown std ref") {
+			t.Fatalf("%s std_read bad ref = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine"}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "key mine") {
+			t.Fatalf("%s unpack text = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine", "overwrite": true, "format": "json"}); failed || !strings.Contains(text, `"key":"mine"`) {
+			t.Fatalf("%s unpack json = %v %s", harness, failed, text)
+		}
+		if host.unpack != [3]string{wsmailbox.ReplyID(key), "std:motion/nod", "mine"} || !host.overw {
+			t.Fatalf("%s unpack args = %v %v", harness, host.unpack, host.overw)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "taken"}); !failed || !strings.Contains(text, "already exists") {
+			t.Fatalf("%s unpack collision = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"local_clips_v2":["wave"]`) {
+			t.Fatalf("%s inspect json = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "local_clips_v2: wave") {
+			t.Fatalf("%s inspect text = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5, "format": "json"}); failed || !strings.Contains(text, `"connected":false`) {
+			t.Fatalf("%s preview json = %v %s", harness, failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "connected=false") {
+			t.Fatalf("%s preview text = %v %s", harness, failed, text)
+		}
+		if host.preview.Action != "seek" || host.preview.TimeSec == nil || *host.preview.TimeSec != 1.5 {
+			t.Fatalf("%s preview cmd = %+v", harness, host.preview)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": "soon"}); !failed {
+			t.Fatalf("%s preview string time_sec accepted: %s", harness, text)
+		}
+		for _, id := range host.replyIDs {
+			if id != wsmailbox.ReplyID(key) {
+				t.Fatalf("%s studio call bound to %q, want connection reply id", harness, id)
+			}
+		}
+		// M2: a supplied key naming any other session cannot switch the binding.
+		other := mintCompanionTestKey(t, NewServer(root, "test"), t.TempDir(), CompanionRoleRigStudio)
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"session_key": other}); !failed {
+			t.Fatalf("%s foreign session_key accepted: %s", harness, text)
+		}
+	}
+}
+
+func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	base := NewServer(root, "test")
+	for _, role := range []string{"", CompanionRoleBody, CompanionRoleWork} {
+		key := mintCompanionTestKey(t, base, root, role)
+		host := &fakeStudioHost{}
+		s := hostedStudioServer(root, key, wsagent.BackendClaude, host)
+		aliases := s.connectionDescriptor().aliases
+		for _, tool := range s.filteredTools() {
+			if name := aliases.canonical(tool["name"].(string)); isStudioTool(name) {
+				t.Fatalf("role %q lists %s", role, name)
+			}
+		}
+		entry, _ := s.lookupSession(key)
+		for name := range discoveryToolNames(s.callDiscoveryTools(key, entry, true)) {
+			if isStudioTool(name) {
+				t.Fatalf("role %q discovers %s", role, name)
+			}
+		}
+		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview"} {
+			if text, failed := rigStudioCallTool(t, s, name, map[string]any{"ref": "std:motion/nod", "action": "play"}); !failed {
+				t.Fatalf("role %q called %s: %s", role, name, text)
+			}
+		}
+		if len(host.replyIDs) != 0 {
+			t.Fatalf("role %q reached the studio host: %v", role, host.replyIDs)
+		}
+	}
+	// A keyless unhosted connection cannot reach the studio host either.
+	host := &fakeStudioHost{}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Studio: host})
+	if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); !failed || len(host.replyIDs) != 0 {
+		t.Fatalf("keyless studio.inspect = %v %s", failed, text)
+	}
+}
+
+// M1/M2/M6: the hosted Studio connection's own binding confines every fs call,
+// whatever key, padding, or symlink the caller supplies.
+func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	parent := t.TempDir()
+	pack := filepath.Join(parent, "pack")
+	otherRoot := filepath.Join(parent, "other")
+	for _, dir := range []string{filepath.Join(pack, "clips-v2"), otherRoot, filepath.Join(parent, "outdir")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(parent, "x")
+	if err := os.WriteFile(secret, []byte("top-secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherRoot, "o.txt"), []byte("other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "outdir"), filepath.Join(pack, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "missing-target"), filepath.Join(pack, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	base := NewServer(pack, "test")
+	key := mintCompanionTestKey(t, base, pack, CompanionRoleRigStudio)
+	otherLead := mintCompanionTestKey(t, base, otherRoot, "")
+	s := hostedStudioServer(pack, key, wsagent.BackendClaude, &fakeStudioHost{})
+
+	if text, failed := rigStudioCallTool(t, s, "fs.write", map[string]any{"path": "clips-v2/ok.clip2.json", "content": "{}"}); failed {
+		t.Fatalf("hosted keyless write = %s", text)
+	}
+	if text, failed := rigStudioCallTool(t, s, "fs.read", map[string]any{"path": "clips-v2/ok.clip2.json", "session_key": key}); failed {
+		t.Fatalf("hosted own-key read = %s", text)
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		// M2: another valid session's key cannot switch root.
+		{"fs.read", map[string]any{"session_key": otherLead, "path": "o.txt"}},
+		{"fs.list", map[string]any{"session_key": otherLead, "path": "."}},
+		{"fs.write", map[string]any{"session_key": otherLead, "path": "o.txt", "content": "x"}},
+		// M1: padded paths are refused before wsfs trims them.
+		{"fs.read", map[string]any{"path": " ../x"}},
+		{"fs.write", map[string]any{"path": " ../x", "content": "x"}},
+		{"fs.write", map[string]any{"path": "../x ", "content": "x"}},
+		{"fs.edit", map[string]any{"path": "\t../x", "edits": []map[string]string{{"oldText": "top", "newText": "bot"}}}},
+		// M6: symlinked directories and dangling links that leave the pack.
+		{"fs.write", map[string]any{"path": "dirlink/new.txt", "content": "x"}},
+		{"fs.list", map[string]any{"path": "dirlink"}},
+		{"fs.write", map[string]any{"path": "dangling", "content": "x"}},
+		{"fs.grep", map[string]any{"path": "dirlink", "pattern": "."}},
+	} {
+		if text, failed := rigStudioCallTool(t, s, tc.tool, tc.args); !failed {
+			t.Fatalf("%s(%v) unexpectedly succeeded: %s", tc.tool, tc.args, text)
+		}
+	}
+	for _, path := range []string{filepath.Join(parent, "outdir", "new.txt"), filepath.Join(parent, "missing-target")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("escape wrote %s: %v", path, err)
+		}
+	}
+	if data, _ := os.ReadFile(secret); string(data) != "top-secret\n" {
+		t.Fatalf("secret mutated: %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(otherRoot, "o.txt")); string(data) != "other\n" {
+		t.Fatalf("other root mutated: %q", data)
+	}
+	// Authority: everything outside the Studio set stays refused on the
+	// hosted connection, with or without a key.
+	for _, tool := range []string{"exec.shell", "exec.run", "git.status", "git.commit", "tickets.query", "agent.spawn", "agent.spawn_playbook", "mailbox.send", "mailbox.recv", "whiteboard.update", "worktree.acquire", "note.query", "call"} {
+		for _, args := range []map[string]any{{}, {"session_key": key}} {
+			if text, failed := rigStudioCallTool(t, s, tool, args); !failed {
+				t.Fatalf("%s(%v) unexpectedly succeeded on Rig Studio: %s", tool, args, text)
+			}
+		}
+	}
+}

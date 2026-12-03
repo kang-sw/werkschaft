@@ -58,9 +58,61 @@
 .rsa-rows .rsa-number-label { flex: 1; max-width: none; }
 .rsa-source { padding: 9px 0; color: var(--wb-muted-fg); font-size: 11px; }
 .rsa-source summary { cursor: pointer; }
-.rsa-json { display: block; width: 100%; min-height: 240px; margin: 8px 0; padding: 8px; border: 0; border-radius: 8px; resize: vertical; background: var(--wb-well); color: var(--wb-fg); font: 10px/1.5 var(--wb-mono); }
+.rsa-json, .rsa-sim-json { display: block; width: 100%; min-height: 240px; margin: 8px 0; padding: 8px; border: 0; border-radius: 8px; resize: vertical; background: var(--wb-well); color: var(--wb-fg); font: 10px/1.5 var(--wb-mono); }
 .rsa-expose { display: flex; align-items: center; gap: 6px; padding: 8px 0; }
 .rsa-marker { min-width: 52px; padding: 2px 5px; height: 20px; transform: translateX(-50%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 10px var(--wb-mono); }
+/* Event Simulator: a floating tonal sheet over the right dock (both themes via --wb-* tokens). */
+.rs-tbtn[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
+.rsa-sim { position: fixed; z-index: 50; top: 58px; right: 14px; bottom: 14px; width: min(440px, calc(100vw - 28px)); display: flex; flex-direction: column; box-shadow: var(--wb-shadow-hi); overflow: hidden; font-size: 12px; }
+.rsa-sim-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 14px; }
+.rsa-sim-head b { flex: 1; font-size: 13px; }
+.rsa-sim-status { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; background: var(--wb-muted); color: var(--wb-muted-fg); }
+.rsa-sim-status[data-status="active"] { background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card)); color: var(--wb-ok); }
+.rsa-sim-status[data-status="loading"] { background: color-mix(in srgb, var(--wb-think) 16%, var(--wb-card)); color: var(--wb-think); }
+.rsa-sim-status[data-status="builtin"] { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
+.rsa-sim-status[data-status="fallback"] { background: color-mix(in srgb, var(--wb-fail) 16%, var(--wb-card)); color: var(--wb-fail); }
+.rsa-sim-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.rsa-sim-engine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--wb-well); color: var(--wb-muted-fg); }
+.rsa-sim-engine-text { flex: 1 1 180px; }
+.rsa-sim-engine .rs-tbtn, .rsa-sim-tools .rs-tbtn, .rsa-sim-custom .rs-tbtn { height: 26px; font-size: 11.5px; }
+.rsa-sim-title { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wb-muted-fg); text-transform: uppercase; }
+.rsa-sim-group { display: grid; grid-template-columns: 64px 1fr; gap: 6px; align-items: start; margin-bottom: 6px; }
+.rsa-sim-group-label { padding-top: 5px; font-size: 10.5px; color: var(--wb-muted-fg); }
+.rsa-sim-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.rs-tbtn.rsa-sim-chip { height: 24px; padding: 0 8px; font-size: 11px; font-weight: 550; box-shadow: none; background: var(--wb-muted); }
+.rs-tbtn.rsa-sim-chip:hover:not(:disabled) { background: var(--wb-hover); color: var(--wb-primary); }
+.rsa-sim button:disabled { opacity: .55; cursor: default; }
+.rsa-sim-json { min-height: 86px; margin: 0 0 6px; }
+.rsa-sim-reject { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: var(--wb-warn); font-size: 11px; }
+.rsa-sim-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; color: var(--wb-muted-fg); font: 11px var(--wb-mono); }
+.rsa-sim-source { color: var(--wb-primary); }
+.rsa-sim-flag { color: var(--wb-fail); }
+.rsa-sim-pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--wb-well); color: var(--wb-fg); font: 10.5px/1.5 var(--wb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rsa-sim-pre[data-empty="true"] { color: var(--wb-muted-fg); }
+.rsa-sim-warnings { margin: 4px 0 0; padding-left: 16px; color: var(--wb-warn); font-size: 11px; }
+.rsa-sim-ctx { margin-top: 6px; color: var(--wb-muted-fg); font-size: 11px; }
+.rsa-sim-ctx summary { cursor: pointer; padding: 2px 0 4px; }
+.rsa-sim-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.rsa-sim-verdict[data-ok="true"] { color: var(--wb-ok); }
+.rsa-sim-verdict[data-ok="false"] { color: var(--wb-fail); }
+.rsa-sim-table { width: 100%; border-collapse: collapse; font: 10.5px var(--wb-mono); }
+.rsa-sim-table th { text-align: left; font: 600 10px var(--wb-sans); color: var(--wb-muted-fg); padding: 3px 4px; }
+.rsa-sim-table td { padding: 3px 4px; vertical-align: top; overflow-wrap: anywhere; }
+.rsa-sim-table tbody tr:nth-child(odd) { background: var(--wb-wash); }
+.rsa-sim-table td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; }
+.rsa-sim-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
+.rsa-sim-row-fallback td { color: var(--wb-fail); }
+.rsa-sim-table tbody tr[data-playable="true"] { cursor: pointer; }
+.rsa-sim-table tbody tr[data-playable="true"]:hover { background: var(--wb-hover); }
+.rsa-sim-table tbody tr[data-active="true"] { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-fg); font-weight: 600; }
+.rsa-sim-playing { color: var(--wb-primary); font-size: 11px; }
+.rsa-sim-summary { flex-basis: 100%; color: var(--wb-muted-fg); font-size: 11px; }
+.rsa-sim-log { margin: 0; padding: 6px 8px 6px 26px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--wb-well); font: 10.5px/1.55 var(--wb-mono); }
+.rsa-sim-log li { overflow-wrap: anywhere; }
+.rsa-sim-log-info { color: var(--wb-muted-fg); }
+.rsa-sim-log-intent { color: var(--wb-fg); }
+.rsa-sim-log-warning { color: var(--wb-warn); }
+.rsa-sim-log-error, .rsa-sim-log-fallback { color: var(--wb-fail); }
 @media (max-width: 1350px) {
   .rs-work, .rsa-chat-collapsed .rs-work { grid-template-columns: 232px minmax(280px, 1fr) 368px; }
   .rsa-right-dock { display: flex; flex-direction: column; gap: 8px; min-height: 0; }

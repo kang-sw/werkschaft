@@ -24,7 +24,7 @@ func WorkflowLanguageInstruction(lang string) string {
 		return ""
 	}
 	return "Respond to the user in " + lang +
-		". Write ticket frontmatter titles in that language. Keep all internal reasoning, subagent prompts, code comments, and other AI-authored artifacts in English."
+		". Write ticket frontmatter titles and user-facing agent labels in that language. Keep all internal reasoning, subagent prompts, code comments, and other AI-authored artifacts in English."
 }
 
 func ambientBlock(instruction string) string {

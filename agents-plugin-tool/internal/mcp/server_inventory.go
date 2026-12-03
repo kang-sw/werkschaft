@@ -99,6 +99,9 @@ func companionBodyPhonePostureAllows(name string) bool {
 // while never seeing or reaching companion.phone_*, companion.delegate_work,
 // or delegation.report.
 func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) string {
+	if isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
+		return fmt.Sprintf("tool not available outside a rig-studio %s MCP profile: %s", s.runtimeNamespace(), name)
+	}
 	switch entry.companionRole {
 	case "":
 		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
@@ -106,7 +109,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleRigStudio:
-		if name != "convention.read" {
+		if !rigStudioAllowsTool(name) {
 			return fmt.Sprintf("tool not available in rig-studio %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -270,9 +273,13 @@ func (s *Server) companionWorkApprovalGate(ctx context.Context, entry sessionEnt
 		return formatCompanionDeniedError(name, "no_active_tab", fmt.Sprintf("%s denied: no dashboard confirmation host is available.", name))
 	}
 	res := s.daemonControl.RequestDaemonConfirmation(ctx, wsdashboard.DaemonConfirmRequest{
-		Tool:           name,
-		Summary:        companionApprovalSummary(name, args),
-		CompanionPause: true,
+		CallerSessionID: s.conversation,
+		Tool:            name,
+		Kind:            "mcp",
+		Scope:           "mcp:" + name,
+		ScopeLabel:      "mcp · " + name,
+		Summary:         companionApprovalSummary(name, args),
+		CompanionPause:  true,
 	})
 	if res.Approved {
 		return ""
@@ -304,8 +311,9 @@ func leadToolNames(getenv func(string) string) []string {
 	names := make([]string, 0, len(tools()))
 	for _, tool := range tools() {
 		name, _ := tool["name"].(string)
-		if permanentlyHiddenTool(name) || name == "call" {
-			// call is connection-descriptor-only, not a default runtime tool.
+		if permanentlyHiddenTool(name) || isStudioTool(name) || name == "call" {
+			// call is connection-descriptor-only and studio.* is Rig Studio
+			// binding-only; neither is a default runtime tool.
 			continue
 		}
 		if envFlagOn(getenv(envNoAgent)) && noAgentHiddenTool(name) {
@@ -326,12 +334,7 @@ func leadToolNames(getenv func(string) string) []string {
 }
 
 func (s *Server) filteredTools() []map[string]any {
-	var hostedEntry sessionEntry
-	if hostedKey := s.hostedSessionKey(); hostedKey != "" {
-		if entry, ok := s.lookupSession(hostedKey); ok {
-			hostedEntry = entry
-		}
-	}
+	hostedEntry, _ := s.hostedSessionEntry()
 	return s.filteredToolsFor(hostedEntry, true)
 }
 
@@ -342,7 +345,11 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
-		if permanentlyHiddenTool(name) && !s.cutoverListed(name) {
+		if permanentlyHiddenTool(name) && !s.cutoverListedForRole(name, markerEntry) {
+			continue
+		}
+		if isStudioTool(name) && markerEntry.companionRole != CompanionRoleRigStudio {
+			// Pack tools exist only for a Rig Studio binding.
 			continue
 		}
 		if userCommandTool(name) && !s.userCommandsListed() {

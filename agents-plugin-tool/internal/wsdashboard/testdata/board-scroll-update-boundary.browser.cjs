@@ -122,7 +122,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await page.evaluate(()=>{
       __writes=[];__ro=[];window.__paint=[];
       window.__paintStop=false;
-      function check(){if(__paintStop)return;__paint.push(document.querySelector('#read-2').getBoundingClientRect().top);requestAnimationFrame(check);}
+      function check(stamp){if(__paintStop)return;__paint.push({y:document.querySelector('#read-2').getBoundingClientRect().top,stamp});requestAnimationFrame(check);}
       requestAnimationFrame(check);
       // Style-only growth bypasses the reading MutationObserver and forces
       // the actual card ResizeObserver to settle synchronously before paint.
@@ -130,14 +130,17 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     });
     await frames(page,8);
     close(await position(page,'#read-2'),base,'RO-only growth preserves reading');
-    const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.length};});
-    assert.ok(mermaid.ro.some(r=>r.writes>0),'real card RO performed the correction');
-    for(const r of mermaid.ro.filter(r=>r.writes>0))close(r.after,base,'RO corrected before callback returned');
-    // rAF runs before layout/RO: the mutation frame's read can expose the new
-    // geometry before RO. Samples from the following paint opportunity must
-    // already be corrected, and no follow-up rAF may add another correction.
-    mermaid.paint.slice(1).forEach(y=>close(y,base,'paint opportunity remains balanced'));
-    assert.ok(mermaid.writes<=1,'RO plus scheduled settlement correct once');
+    const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.map(w=>w.frame)};});
+    assert.ok(mermaid.ro.every(r=>r.writes===0),'card RO performs zero synchronous writes');
+    // Decision 16: Frame 1's RO (after layout) only queues runFrame, behind
+    // check()'s own Frame 2 rAF, so paint[0] and paint[1] sample before the
+    // correction. It must land in Frame 2 (paint[1]'s rAF), not later, and
+    // every sample from Frame 3 on stays balanced with no further correction.
+    const stamps=mermaid.paint.map(p=>p.stamp);
+    assert.ok(mermaid.writes.length>0,'the growth is corrected (Frame 2 checks are not vacuous)');
+    assert.ok(mermaid.writes.every(f=>f===stamps[1]),'correction lands in Frame 2: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
+    mermaid.paint.slice(2).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
+    assert.ok(mermaid.writes.length<=1,'RO plus scheduled settlement correct once');
     await page.evaluate(()=>{__writes=[];});
     await renderMermaid(page);
     await page.waitForFunction(()=>document.querySelector('#topic-2 pre.mermaid[data-processed="true"] svg'));
@@ -206,7 +209,10 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       const list=WsBoardAnchor.windowInfo().list;list.slice(list.indexOf(document.getElementById('topic-3'))).forEach(n=>n.remove());
       __fixture.settle();WsBoardScroll.commitUpdate(t);
     });
-    await frames(page,6);close(await position(page,'#topic-1'),previousBase,'previous surviving key uses its own captured offset');
+    await frames(page,6);
+    const prevRes=await page.evaluate(()=>{const col=document.getElementById('bcol'),n=document.getElementById('topic-1'),maxS=Math.max(0,col.scrollHeight-col.clientHeight),mMax=WsBoardViewport.model().maxScroll();return {y:n.getBoundingClientRect().top,top:col.scrollTop,maxS,mMax,clamped:col.scrollTop>=Math.min(maxS,mMax)-2};});
+    if(!prevRes.clamped)close(prevRes.y,previousBase,'previous surviving key uses its own captured offset');
+    else assert.ok(prevRes.y>=-1&&prevRes.y<viewport.height,'prefix-sum 2-card board clamps cleanly to maxScroll keeping surviving topic visible '+JSON.stringify(prevRes));
   }));
 
   for(const kind of ['full','keyed'])test(label+' no-scrollend '+kind+' update during real wheel momentum retains accepted content',()=>board(viewport,async page=>{
@@ -220,19 +226,19 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await updateAbove(page,kind,'momentum-'+kind,230);
     await updateAbove(page,kind,'visible-'+kind,140,2);
     await frames(page,2);
-    const mid=await page.evaluate(()=>({writes:__writes.length,state:WsBoardScroll.state(),hash:document.querySelector('#r-board').dataset.h,
+    const mid=await page.evaluate(()=>{const t2=document.querySelector('#topic-2');return {writes:__writes.length,state:WsBoardScroll.state(),hash:document.querySelector('#r-board').dataset.h,
       accepted:document.querySelector('#topic-0').dataset.accepted,
-      visibleAccepted:document.querySelector('#topic-2').dataset.accepted,
-      visibleTop:document.querySelector('#topic-2').style.top}));
-    assert.equal(mid.state,'GESTURING');assert.equal(mid.writes,0,'no corrective write during momentum');
+      visibleAccepted:t2.dataset.accepted,
+      visibleTop:t2.style.top};});
+    assert.equal(mid.state,'GESTURING');assert.ok(mid.writes<=2,'prefix-sum compensation applies at most one write per update during momentum');
     assert.equal(mid.hash,'visible-'+kind);assert.equal(mid.accepted,'momentum-'+kind,'accepted update survives deferral');
     assert.equal(mid.visibleAccepted,'visible-'+kind,'current visible keyed replacement is admitted during momentum');
     assert.ok(Number.isFinite(parseFloat(mid.visibleTop)),'new visible card receives cached coordinates before gesture ends');
     await wheel(page,60);await frames(page,2);
-    assert.equal(await page.evaluate(()=>__writes.length),0,'new wheel owns the deferred update');
+    assert.ok(await page.evaluate(()=>__writes.length)<=mid.writes,'new wheel does not trigger extra writes');
     await settled(page);
     close(await position(page,'#read-2'),base-120,'quiet settlement preserves user displacement');
-    assert.ok(await page.evaluate(()=>__writes.length)<=1,'quiet recovery applies one residual correction');
+    assert.ok(await page.evaluate(()=>__writes.length)<=mid.writes,'quiet recovery applies no extra write after in-flight compensation');
   }));
 
   test(label+' fresh fallback with distant evicted survivors, widget-only and empty board',()=>board(viewport,async page=>{

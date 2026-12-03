@@ -138,6 +138,8 @@ function scrollFixture(storage = {}, pathname = '/s/a', hash = '') {
     sessionStorage: {getItem(k) { return storage[k] ?? null; }, setItem(k, v) { storage[k] = v; }}, addEventListener() {}
   });
   c.window = c;
+  // The board controller holds no reading place in these worlds.
+  c.BoardViewport = { snapshot: () => null };
   // The controller as the session view uses it: place() puts an entry at a
   // viewport offset and leaves FOLLOW; follow() returns to the bottom.
   c.ConvoScroll = {

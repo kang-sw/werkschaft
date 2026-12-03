@@ -63,6 +63,7 @@
       mounted: false,
       disposed: false,
       paused: false,
+      docHidden: false,
       contextLost: false,
       container: null,
       canvasWrap: null,
@@ -118,6 +119,20 @@
     let lastSpeechSample = silentSample;
     let speechMouthOnly = false;
     let listenersCancel = null;
+    let visDocRef = null;
+
+    // Hidden tabs draw nothing; on wake the next render must not see a huge dt.
+    function onVisibilityChange() {
+      const hidden = !!(S.container?.ownerDocument || globalThis.document)?.hidden;
+      if (hidden === S.docHidden) return;
+      S.docHidden = hidden;
+      if (hidden) {
+        if (lightingFrame) cancelAnimationFrame(lightingFrame);
+        lightingFrame = 0;
+      } else {
+        lastSeconds = 0;
+      }
+    }
     let lightingFrame = 0;
 
     function safeIsSpeaking() {
@@ -168,6 +183,7 @@
     }
 
     function disposeVrmOnly() {
+      S.parseSeq = (S.parseSeq || 0) + 1;
       setScrollBounce(0);
       clipRig?.dispose();
       clipRig = null;
@@ -177,7 +193,9 @@
       S.badge?.detach();
       if (S.vrm && S.scene && S.runtime) {
         S.scene.remove(S.vrm.scene);
-        try { S.runtime.VRMUtils.deepDispose(S.vrm.scene); } catch (_) { /* ignore */ }
+        const dispose = C.vrmAvatar?.disposeVrmScene;
+        if (dispose) dispose(S.vrm.scene, S.runtime.VRMUtils);
+        else try { S.runtime.VRMUtils.deepDispose(S.vrm.scene); } catch (_) { /* ignore */ }
       }
       S.vrm = null;
       vp.resetVrmBounds();
@@ -264,6 +282,7 @@
       clipRig ||= C.createClipRig(engine, {
         THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
         getProps: () => S.coLead?.getPropObjects?.(),
+        phoneScale: () => S.coLead?.getPhoneScale?.(),
         propPoint: (id, anchor) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor),
         framing: avatar.getCameraFraming,
         pose: bones => S.clipBase.follow(bones),
@@ -338,7 +357,7 @@
     }
 
     function renderTick(dt, currentGaze, physics, extra) {
-      if (S.disposed || S.paused || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
+      if (S.disposed || S.paused || S.docHidden || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
       if (lightingFrame) cancelAnimationFrame(lightingFrame);
       lightingFrame = 0;
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
@@ -348,7 +367,6 @@
       // authored spring gravity, without a visible bob or rebound.
       const kick = C.clamp(velocity * 0.04 + acceleration * 0.05, -0.06, 0.06);
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
-      const previousBounce = S.scrollBounceY;
       setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
       if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
@@ -376,18 +394,10 @@
         exprCtrl.applyEyeSmile();
         if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
-      const bounce = C.clamp(-velocity * 0.002 - acceleration * 0.0025, -0.003, 0.003);
-      setScrollBounce(bounce);
-      if (bounce !== previousBounce) vp.invalidateBounds();
-      if (bounce) S.coLead?.offsetHeldPhone?.(bounce);
-      try {
-        const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
-        vp.renderFrame(R, bounds);
-        if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
-        vp.syncCharBoundsAfterRender(primaryBounds);
-      } finally {
-        if (bounce) S.coLead?.offsetHeldPhone?.(-bounce);
-      }
+      const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
+      vp.renderFrame(R, bounds);
+      if (!S.container?.ownerDocument?.documentElement?.hasAttribute?.("data-companion-resizing")) avatar.maybeCalibrateHeadroom(R, bounds);
+      vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
       vp.renderDizzyFxOverlay(coState);
       framesRendered++;
@@ -434,8 +444,8 @@
       S.renderer.shadowMap.enabled = false;
       S.renderer.setClearColor(0x000000, 0);
 
-      // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme /
-      // prefers-color-scheme) with a prop-only PMREM env; avatar MToon untouched.
+      // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme)
+      // with a prop-only PMREM env; avatar MToon untouched.
       S.studio = C.vrmStudio?.createStudioLighting?.({ THREE, scene: S.scene, renderer: S.renderer }) || null;
       S.studio?.setSceneLightingOverride?.(S.sceneLighting);
       // Werkschaft CI lapel pin: raycast-fitted once per VRM load (avatar.js).
@@ -568,6 +578,10 @@
 
       listenersCancel = new AbortController();
       const sig = { signal: listenersCancel.signal };
+      const visDoc = S.container.ownerDocument || globalThis.document;
+      S.docHidden = !!visDoc?.hidden;
+      visDoc?.addEventListener?.("visibilitychange", onVisibilityChange, sig);
+      visDocRef = visDoc;
       S.canvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
         S.contextLost = true;
@@ -855,6 +869,7 @@
       dispose() {
         if (S.disposed) return;
         S.disposed = true;
+        S.parseSeq = (S.parseSeq || 0) + 1;
         S.sceneLighting = null;
         rigApi.stopSpeech();
         if (activeVrmRig === rigApi) activeVrmRig = null;
@@ -862,6 +877,9 @@
         loadCancel.abort();
         listenersCancel?.abort();
         listenersCancel = null;
+        visDocRef?.removeEventListener?.("visibilitychange", onVisibilityChange);
+        visDocRef = null;
+        S.docHidden = false;
         ridObserver?.disconnect();
         ridObserver = null;
         clipRt?.dispose?.();

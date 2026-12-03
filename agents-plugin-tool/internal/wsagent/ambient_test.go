@@ -40,7 +40,7 @@ func (s *ambientKeyStore) GetOverride(string, string) (string, bool) {
 }
 
 func TestWorkflowLanguageInstruction(t *testing.T) {
-	if got := WorkflowLanguageInstruction("  Korean  "); got != "Respond to the user in Korean. Write ticket frontmatter titles in that language. Keep all internal reasoning, subagent prompts, code comments, and other AI-authored artifacts in English." {
+	if got := WorkflowLanguageInstruction("  Korean  "); got != "Respond to the user in Korean. Write ticket frontmatter titles and user-facing agent labels in that language. Keep all internal reasoning, subagent prompts, code comments, and other AI-authored artifacts in English." {
 		t.Fatalf("instruction = %q", got)
 	}
 	if got := WorkflowLanguageInstruction("  "); got != "" {

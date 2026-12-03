@@ -14,9 +14,10 @@ func dashboardFuncs(t *testing.T, names ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	norm := strings.ReplaceAll(string(board), "\r\n", "\n")
 	src := ""
 	for _, name := range names {
-		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(string(board))
+		f := regexp.MustCompile(`(?s)\n  function ` + regexp.QuoteMeta(name) + `\([^\n]*\{[^\n]*\}\n|\n  function ` + regexp.QuoteMeta(name) + `\(.*?\n  \}\n`).FindString(norm)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
 		}
@@ -151,7 +152,7 @@ function requestAnimationFrame() {}
 // is mounted before it goes in when the old frame was mounted, so it never
 // shows blank; the next of an unmounted one takes its place as a
 // placeholder. The kept section takes the new section's attributes.
-// Under the viewport bands a jump keeps its target in place (wbHistory.keep).
+// A jump opens no unfinished keep session, with or without the viewport bands.
 // The cases execute under node when it is installed.
 func TestBoardFramesMountLazily(t *testing.T) {
 	if testing.Short() {
@@ -214,15 +215,15 @@ check("boardJump refuses an id it cannot find", hit === undefined && placeholder
 $ = function (id) { return id === "p2" ? Object.assign(versions.childNodes[0], { id: "p2" }) : null; };
 boardJump("p2"); tick();
 check("boardJump's opens mount", mounted(C));
-// Under the viewport bands a jump keeps its target where it landed while
-// the frames around it mount; without them (no bands) it starts no session.
+// A jump starts no keep session, with or without the bands; the viewport
+// pin holds the target while the frames around it mount.
 var kept = [];
 window.wbHistory = { loadTarget: function () { return null; }, keep: function (n) { kept.push(n); } };
 boardJump("p2");
 check("a jump without bands keeps nothing", kept.length === 0);
 window.wbHistory.bands = true;
 boardJump("p2");
-check("a jump under the bands keeps its target", kept.length === 1 && kept[0] === versions.childNodes[0]);
+check("a jump under the bands opens no unfinished keep", kept.length === 0);
 window.wbHistory = null;
 
 // A swap's inserted section mounts what it shows.
@@ -249,7 +250,7 @@ var frameShow = function () {}, frameRevealMs = 1500;
 function frameReveal() {}
 var g1 = graft(true);
 check("the next frame of a mounted frame goes in mounted, beside the old", mounted(g1.nf) && g1.od.childNodes[0] === g1.of && g1.od.childNodes[1] === g1.f);
-check("the next frame is pending, and the graft holds the frame, not the placeholder", g1.f.wbNext === true && g1.f.wbOld === g1.of && g1.of.wbOut === true && (g1.f.listeners.load || []).length === 1 && g1.nf.wbNext === undefined);
+check("the next frame is pending, and the graft holds the frame, not the placeholder", g1.f.wbNext === true && g1.f.wbOld === g1.of && g1.of.wbOut === true && (g1.f.listeners.load || []).length === 2 && g1.nf.wbNext === undefined);
 check("the kept section drops old attributes", !g1.old.hasAttribute("data-old"));
 var g2 = graft(false);
 check("the next frame of an unmounted frame takes its place as a placeholder", placeholder(g2.nf) && g2.od.childNodes.length === 1 && g2.od.childNodes[0] === g2.nf && !g2.nf.wbNext);

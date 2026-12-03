@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"maps"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -21,6 +22,10 @@ type PermissionPolicy struct {
 	// RigStudioMode is an adapter-proved mode that asks before each native write.
 	// Empty refuses Studio launches; approval support alone is insufficient.
 	RigStudioMode string
+	// ParseRigStudioMCPApproval extracts (canonicalizable tool name, args, handled)
+	// from adapter-specific MCP approval requests. When handled is true and tool
+	// is empty, the approval is refused fail-closed.
+	ParseRigStudioMCPApproval func(ApprovalRequest) (tool string, input json.RawMessage, handled bool)
 	// NativeModes maps a common lead level to the native mode a launch opens
 	// in for it. Empty: the backend derives no native mode from a level, and
 	// its native mode is never observed or reconciled against a selection.
@@ -100,6 +105,9 @@ type LifecyclePolicy struct {
 	// RestoreUsage gives a reattached holder or durable loop's mapper the
 	// usage and limits the live state last observed (StartSpec.restoredUsage).
 	RestoreUsage bool
+	// AsyncResumeErrors marks a backend that may accept input before reporting
+	// a missing saved session through startup events instead of Start's error.
+	AsyncResumeErrors bool
 	// TurnActivity marks a backend whose settled hosted turn signals
 	// Options.AgyActivity (a usage refresh), outside replay and compaction.
 	TurnActivity bool

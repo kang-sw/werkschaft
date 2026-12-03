@@ -250,7 +250,9 @@
     var slashPop = null;
     var ownsTopicPop = false;
 
+    var freshCapsule = false;
     if (features.capsules && window.WsCapsules) {
+      freshCapsule = !field.wsc;
       wsc = window.WsCapsules.attach(field);
     }
 
@@ -349,7 +351,7 @@
       });
     }
 
-    function attachMarkdown() {
+    function attachMarkdown(initialSelection) {
       if (mdEditor) {
         if (typeof mdEditor.detach === "function") mdEditor.detach();
         mdEditor = null;
@@ -358,6 +360,7 @@
       var editorEl = wsc && wsc.editor ? wsc.editor : null;
       if (!editorEl) return;
       mdEditor = window.WsMdEditor.attach(editorEl, {
+        initialSelection: initialSelection,
         getMentions: function () { return mentions; },
         isBang: isBangActive,
         isComposing: function () { return composing; },
@@ -703,7 +706,9 @@
     field.addEventListener("paste", onPaste);
     field.addEventListener("blur", onBlur);
 
-    attachMarkdown();
+    // Only the capsule just created above starts with the known logical
+    // caret [0,0]. Reconfiguration of an existing editor captures its range.
+    attachMarkdown(freshCapsule ? [0, 0] : null);
     attachMentionPopup();
     attachTopicPopup();
     attachSlashPopup();

@@ -56,7 +56,7 @@ export function findBlock(text: string): PreloadBlock | undefined {
   return { playbook: m[1] as string, start: m.index, end: m.index + m[0].length, fallback: (m[2] as string).trim() }
 }
 
-/** The skill's name without its plugin namespace (`ws:lead-discuss` -> `lead-discuss`). */
+/** The skill's name without its plugin namespace (`ws:lead-ticket` -> `lead-ticket`). */
 export function bareSkill(skill: string, plugin: string): string {
   return skill.startsWith(`${plugin}:`) ? skill.slice(plugin.length + 1) : skill
 }

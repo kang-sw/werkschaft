@@ -1,0 +1,67 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const assets = path.join(__dirname, '../assets');
+const railCSS = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+const popCSS = fs.readFileSync(path.join(assets, 'dashboard-rail-popovers.css'), 'utf8');
+
+const rule = (css, selector) => {
+  const found = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(m => m[1].trim().split(/,\s*/).includes(selector));
+  assert.ok(found.length, selector);
+  return found.map(m => m[2]).join(' ');
+};
+
+test('rail list prevents horizontal scroll and constrains descendant widths', () => {
+  const rlist = rule(railCSS, '.rail .rlist');
+  assert.match(rlist, /overflow-x:\s*hidden;/);
+  assert.match(rlist, /overflow-y:\s*auto;/);
+  assert.match(rlist, /min-width:\s*0;/);
+
+  const nm = rule(railCSS, '.rail .wsbar .nm');
+  assert.match(nm, /min-width:\s*0;/);
+  assert.match(nm, /overflow:\s*hidden;/);
+  assert.match(nm, /text-overflow:\s*ellipsis;/);
+  assert.match(nm, /white-space:\s*nowrap;/);
+
+  assert.match(rule(railCSS, '.rail .wstog'), /overflow:\s*hidden;/);
+
+  const wthd = rule(railCSS, '.rail .wthd');
+  assert.match(wthd, /min-width:\s*0;/);
+  assert.match(wthd, /max-width:\s*100%;/);
+  assert.match(wthd, /box-sizing:\s*border-box;/);
+  assert.match(wthd, /outline-offset:\s*-2px;/);
+
+  for (const sel of ['.rail .rl', '.rail .drtail', '.rail .drmsg']) {
+    const body = rule(railCSS, sel);
+    assert.match(body, /min-width:\s*0;/, sel);
+    assert.match(body, /overflow:\s*hidden;/, sel);
+  }
+  assert.match(rule(railCSS, '.rail .rl'), /flex:\s*0 1 auto;/);
+  assert.match(rule(railCSS, '.rail .drtail'), /flex:\s*1 1 0;/);
+
+  assert.match(rule(popCSS, '.rail .unreg-filter'), /box-sizing:\s*border-box;/);
+});
+
+test('session links leave badge overhang room while retaining their clipping boundary', () => {
+  const rl = rule(railCSS, '.rail .rl');
+  assert.match(rl, /overflow:\s*hidden;/, 'session link still clips its row contents');
+  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the qdot ring and hstar overhang');
+  assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
+
+  const qdot = rule(railCSS, '.rail .qdot');
+  assert.match(qdot, /left:\s*-3px;/);
+  assert.match(qdot, /box-shadow:\s*0 0 0 1\.5px/);
+  assert.match(rule(railCSS, '.rail .hstar'), /left:\s*-4px;/);
+});
+
+test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {
+  assert.ok(Buffer.byteLength(railCSS) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railCSS)} B`);
+  assert.ok(Buffer.byteLength(popCSS) < 40960, `dashboard-rail-popovers.css is ${Buffer.byteLength(popCSS)} B`);
+  assert.equal((railCSS.match(/:has\(/g) || []).length, 5);
+  assert.equal((popCSS.match(/:has\(/g) || []).length, 0);
+});

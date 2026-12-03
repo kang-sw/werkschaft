@@ -1,0 +1,88 @@
+// Run by TestCompanionRigStudioPhoneParityBrowser: scrubs std:motion/phone_check
+// in Rig Studio on real VRM packs and asserts the held phone is palm-fitted and
+// the desk laptop stays visible. Optional shots dir receives QA PNGs.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+
+const [base, shots, ...ids] = process.argv.slice(2);
+const key = 'phone_parity_qa';
+const dur = 2.74;
+const clip = {
+  schema: 'ws-companion-clip/v2', key, dur,
+  steps: [['at', 0], ['blend', 'std:motion/phone_check', { dur }]],
+};
+const times = (process.env.WS_PHONE_TIMES || '0.55,1.05').split(',').map(Number);
+
+async function stage(page, id) {
+  await page.evaluate(async ({ id, clip }) => {
+    const root = '/api/companion/packs/' + id;
+    const { packs } = await (await fetch('/api/companion/packs')).json();
+    const rev = packs.find(p => p.id === id).rev;
+    const res = await fetch(root + '/clips-v2/' + clip.key, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': '"' + rev + '"' },
+      body: JSON.stringify({ clip, entry: { key: clip.key, expose: true } }),
+    });
+    if (!res.ok) throw new Error(res.status + ' ' + await res.text());
+  }, { id, clip });
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
+  const errors = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push('page: ' + error.message));
+    await page.goto(base + '/s/alpha01');
+    await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+    for (const id of ids) {
+      await stage(page, id);
+      const studio = await context.newPage();
+      studio.on('pageerror', error => errors.push(id + ' studio: ' + error.message));
+      // Optional probe fetches (404/503) log "Failed to load resource"; script errors are real.
+      studio.on('console', msg => {
+        if (msg.type() === 'error' && !/^Failed to load resource/.test(msg.text())) errors.push(id + ' console: ' + msg.text());
+      });
+      const manifest = await (await page.request.get(base + '/api/companion/packs/' + id + '/pack.json')).json();
+      const calibrated = manifest.calibration?.props?.smartphone?.scale ?? manifest.calibration?.smartphone?.scale;
+      const expectedScale = typeof calibrated === 'number' ? calibrated : 1;
+      await studio.goto(base + '/companion/studio?pack=' + id);
+      await studio.locator('.rs-clip-row[data-clip-key="' + key + '"]').click({ timeout: 30_000 });
+      await studio.waitForFunction(() => !document.getElementById('btnPlay').disabled);
+      for (const time of times) {
+        const lane = await studio.locator('#lane').boundingBox();
+        await studio.mouse.click(lane.x + lane.width * (time / dur), lane.y + lane.height / 2);
+        // Event-driven: wait (bounded) until the scrubbed pose shows the phone.
+        await studio.waitForFunction(() => {
+          const visible = window.WsRigStudio.getState().stage?.propsVisible;
+          return visible?.['ws-colead-phone'] === true && visible?.['ws-colead-laptop'] === true;
+        }, undefined, { timeout: 30_000 });
+        const seen = await studio.evaluate(() => {
+          const state = window.WsRigStudio.getState();
+          return { props: state.stage?.propsVisible, phoneScale: state.stage?.phoneScale };
+        });
+        assert.equal(seen.phoneScale, expectedScale, id + ' phone grip scale follows calibration: ' + JSON.stringify(seen));
+        assert.equal(seen.props?.['ws-colead-laptop'], true, id + ' laptop stays visible with the phone: ' + JSON.stringify(seen));
+        assert.equal(seen.props?.['ws-colead-phone'], true, id + ' phone visible: ' + JSON.stringify(seen));
+        if (shots) {
+          const dir = shots;
+          fs.mkdirSync(dir, { recursive: true });
+          await studio.locator('#studioCanvas').screenshot({ path: path.join(dir, id + '-' + time.toFixed(2) + 's.png') });
+        }
+      }
+      await studio.close();
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

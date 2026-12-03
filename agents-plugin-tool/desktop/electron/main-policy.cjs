@@ -14,12 +14,10 @@ const BASE_FEATURES = Object.freeze([
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
 ]);
 
-// Developer tools only in development runs (`app.isPackaged === false`) and
-// evaluation builds (`werkschaft.evaluation: true` in the packaged
-// package.json); a packaged production build gets none: no webPreferences
-// devTools, no View menu items, no F12. Anything unclear is production.
-function devToolsAllowed({ isPackaged, evaluation } = {}) {
-  return isPackaged === false || evaluation === true;
+// Dashboard inspection is available in every build, including packaged releases.
+// Evaluation metadata remains an updater/packaging concern.
+function devToolsAllowed() {
+  return true;
 }
 
 // Every shell window renders remote dashboard pages: isolated, sandboxed, no
@@ -45,7 +43,7 @@ function webPreferences({ preload, spellcheck = true, devTools = false } = {}) {
 
 // main.rs build_webview: the main window shows at once with the connecting
 // title; a secondary stays hidden until its page is set (open_secondary).
-// On Windows the main window draws its own title strip (strip.rs) when the
+// On Windows and Linux the main window draws its own title strip when the
 // window-chrome module is there.
 function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck, devTools = false } = {}) {
   const options = {
@@ -59,17 +57,22 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
     webPreferences: webPreferences({ preload, spellcheck, devTools }),
   };
   if (icon && platform !== 'darwin') options.icon = icon;
-  if (main && platform === 'win32' && ownTitleStrip) options.frame = false;
+  if (main && (platform === 'win32' || platform === 'linux') && ownTitleStrip) {
+    Object.assign(options, require('./window-chrome.cjs').windowOptions({ platform }));
+    options.autoHideMenuBar = false;
+  }
   return options;
 }
 
-function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false }) {
+function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false, platform = process.platform }) {
   // No configured updater (empty pubkey / unknown bundle): omit update.v1.
   const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
+  if (platform === 'win32' || platform === 'linux') features.push('titlebar.v1');
   if (speech) features.push('speech.v1');
   if (tray) features.push('tray.v1');
   return Object.freeze({
     shell: 'electron',
+    platform,
     apiVersion,
     shellVersion: String(shellVersion),
     features: Object.freeze(features),

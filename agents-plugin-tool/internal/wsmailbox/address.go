@@ -23,6 +23,9 @@ func IsValidName(raw string) bool {
 // reply-id channel directly (Decision 12), e.g. "id:ambertidefoxriver".
 const ReplyIDPrefix = "id:"
 
+// Only the daemon registers remote handles. Parsing does not authorize a send.
+var remotePeerPattern = regexp.MustCompile(`^remote-[a-z0-9]{8,24}$`)
+
 // replyIDPattern bounds four concatenated full-pool words (at most nine
 // letters each). Word boundaries are intentionally not validated.
 var replyIDPattern = regexp.MustCompile(`^[a-z]{1,36}$`)
@@ -50,12 +53,12 @@ func ParseSlugScope(raw string) (name string, scope Scope, err error) {
 }
 
 // Address is a parsed polymorphic "to:" value (Decision 12): exactly one of
-// the Slug or ReplyID forms is populated, discriminated by Kind.
+// the slug, local reply ID or remote peer forms is populated by Kind.
 type Address struct {
 	Kind    AddressKind
 	Name    string // Kind == AddressSlug only
 	Scope   Scope  // Kind == AddressSlug only
-	ReplyID string // Kind == AddressReplyID only
+	ReplyID string // Kind == AddressReplyID or RemotePeer (body without id:)
 }
 
 type AddressKind string
@@ -63,16 +66,20 @@ type AddressKind string
 const (
 	AddressSlug    AddressKind = "slug"
 	AddressReplyID AddressKind = "id"
+	RemotePeer     AddressKind = "remote"
 )
 
 // ParseAddress parses send's polymorphic "to:" argument: "slug@scope" or
-// "id:<reply-id>".
+// "id:<reply-id>" or "id:remote-<token>".
 func ParseAddress(raw string) (Address, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return Address{}, fmt.Errorf("wsmailbox: to is required")
 	}
 	if rest, ok := strings.CutPrefix(raw, ReplyIDPrefix); ok {
+		if remotePeerPattern.MatchString(rest) {
+			return Address{Kind: RemotePeer, ReplyID: rest}, nil
+		}
 		if !IsValidReplyID(rest) {
 			return Address{}, fmt.Errorf("wsmailbox: %q is not a valid reply-id handle", raw)
 		}

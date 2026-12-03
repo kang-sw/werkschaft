@@ -406,13 +406,14 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   }
   setLazyTree('A', [{ id: 'a1', label: 'alpha', harness: 'codex', state: 'thinking' }]);
 
+  const nop = () => {};
   const ctx = {
     console, Promise, Object, Array, Map, Set, Number, String, JSON, Date, Math, Error, CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
     AbortController,
     setTimeout, clearTimeout,
     requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
     SVGNS: 'http://www.w3.org/2000/svg',
-    doc, document: doc, root, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: false, handedPage: false,
+    doc, document: doc, root, isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: false, handedPage: false,
     $: id => doc.$(id),
     q: (sel, inside) => (inside || doc).querySelectorAll(sel),
     region: name => regions[name] || null,
@@ -424,11 +425,12 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     showRegions: () => {}, pageHidden: () => false, shUnstage: () => {},
     shPost: (t, d) => shPosts.push([t, d]),
     connect: () => {}, stopMainStream: () => {}, boardSeed: () => {}, tickTimes: () => {},
-    fmtTimes: () => {}, mermaid: () => {}, startDraftRecovery: () => {}, tlCount: () => {}, apScan: () => {},
-    restoreSessionView: () => {}, nearTop: () => {}, revealPanes: () => {}, restoreOpen: () => {},
-    bindCapsuleNotes: () => {}, boardBoxes: () => [], bandBoard: () => {}, postDoc: () => {}, boardQ: () => [], boardItem: () => null, mountBoardOverview: () => {}, boardRestoreReload: () => {},
-    ConvoScroll: { pinPhased: () => {}, reset: () => {} },
-    setLayout: () => {}, setInput: () => {}, setExtraMotion: () => {}, setTab: () => {}, setCtab: () => {},
+    fmtTimes: () => {}, mermaid: () => {}, math: () => {}, startDraftRecovery: () => {}, tlCount: () => {}, apScan: () => {},
+    restoreSessionView: nop, nearTop: nop, revealPanes: nop, restoreOpen: nop,
+    bindCapsuleNotes: nop, boardBoxes: () => [], bandBoard: nop, postDoc: nop, scheduleFrameViewports: nop, boardQ: () => [], boardItem: () => null, mountBoardOverview: nop, boardRestoreReload: nop,
+    ConvoScroll: { pinPhased: nop, reset: nop },
+    BoardViewport: { reset: nop },
+    setLayout: nop, setInput: nop, setExtraMotion: nop, setTab: nop, setCtab: nop,
     gmenu: null, live: true, cardBoard: false, INPUT_KEY: 'in', EXTRA_MOTION_KEY: 'em',
     syncChead: () => {}, shStaged: false, swapBoot: false, swapGen: 0, swapping: false, swapReset: false, modeHash: '', hiddenRegions: {},
     SWAP_ROOT: ['data-rid', 'data-board-incarnation', 'data-can-edit-settings', 'data-handed'], compact: false,
@@ -693,7 +695,7 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
     SVGNS: 'http://www.w3.org/2000/svg',
     Event: class { constructor(t) { this.type = t; } },
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
-    doc, document: doc, root, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: true, handedPage: false, sseOn: true,
+    doc, document: doc, root, isMacPlatform: false, rid: 'A', worktree: '', framed: true, mode: 'live', hostedPage: true, handedPage: false, sseOn: true,
     convo,
     $: id => doc.$(id),
     q: (sel, inside) => (inside || doc).querySelectorAll(sel),

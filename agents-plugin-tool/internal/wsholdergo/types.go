@@ -1,4 +1,4 @@
-// Package wsholdergo implements the independent v1 multiplexed pipe holder.
+// Package wsholdergo implements the independent v1 multiplexed holders.
 // All child state is volatile. A client disconnect never stops a child.
 package wsholdergo
 
@@ -33,6 +33,26 @@ type Endpoint struct {
 	Token           string `json:"-"`
 }
 
+type holderType string
+
+const (
+	holderCore holderType = "core"
+	holderPTY  holderType = "pty"
+	modePTY               = "pty"
+)
+
+func holderKind(kind string) holderType {
+	if kind == "" {
+		return holderCore
+	}
+	return holderType(kind)
+}
+func (k holderType) isPTY() bool { return k == holderPTY }
+func validKind(kind string) bool {
+	k := holderType(kind)
+	return k == holderCore || k == holderPTY
+}
+
 func validHex(s string, n int) bool {
 	if len(s) != n {
 		return false
@@ -42,7 +62,7 @@ func validHex(s string, n int) bool {
 }
 
 func (e Endpoint) validate(address bool) error {
-	if !validHex(e.ID, 32) || !validHex(e.BinaryHash, 64) || !validHex(e.Token, 64) || e.Kind != "core" || e.ProtocolVersion != ProtocolVersion {
+	if !validHex(e.ID, 32) || !validHex(e.BinaryHash, 64) || !validHex(e.Token, 64) || !validKind(e.Kind) || e.ProtocolVersion != ProtocolVersion {
 		return refusal("identity", "invalid holder identity")
 	}
 	if address {
@@ -143,6 +163,14 @@ type Process interface {
 	SignalTree(string) error
 	Close() error
 }
+
+// ProcessResizer is optional; pipe-only Process implementations need not resize.
+type ProcessResizer interface{ Resize(rows, cols int) error }
+
+// ProcessOutputFinisher closes the producer after root exit while readers drain.
+// ConPTY requires this before its output pipe can reach EOF.
+type ProcessOutputFinisher interface{ FinishOutput() }
+
 type Starter interface {
 	Start(context.Context, SpawnSpec) (Process, error)
 }
@@ -183,22 +211,34 @@ type Options struct {
 // environment and encodes as []; nil encodes as null and is rejected. Env is a
 // complete KEY=value block, never inherited from the shared holder process.
 type SpawnSpec struct {
-	ChildID   string          `json:"child_id"`
-	Kind      string          `json:"kind"`
-	Session   json.RawMessage `json:"session,omitempty"`
-	Argv      []string        `json:"argv"`
-	Cwd       string          `json:"cwd"`
-	Env       []string        `json:"env"`
-	Mode      string          `json:"mode,omitempty"`
-	Input     []byte          `json:"input,omitempty"`
-	InputEOF  bool            `json:"input_eof,omitempty"`
-	RingBytes int64           `json:"ring_bytes,omitempty"`
+	Rows         int             `json:"rows,omitempty"`
+	Cols         int             `json:"cols,omitempty"`
+	ChildID      string          `json:"child_id"`
+	Kind         string          `json:"kind"`
+	Session      json.RawMessage `json:"session,omitempty"`
+	Argv         []string        `json:"argv"`
+	Cwd          string          `json:"cwd"`
+	Env          []string        `json:"env"`
+	Mode         string          `json:"mode,omitempty"`
+	Input        []byte          `json:"input,omitempty"`
+	InputEOF     bool            `json:"input_eof,omitempty"`
+	RingBytes    int64           `json:"ring_bytes,omitempty"`
+	RingSkip     string          `json:"ring_skip,omitempty"`
+	RingPulse    string          `json:"ring_pulse,omitempty"`
+	HTTP2Capture *HTTP2Capture   `json:"http2_capture,omitempty"`
+	Coalesce     bool            `json:"coalesce,omitempty"`
+}
+
+type HTTP2Capture struct {
+	Path     string `json:"path"`
+	MaxBytes int64  `json:"max_bytes,omitempty"`
 }
 
 type ExitStatus struct {
-	Code   int    `json:"code"`
-	Signal string `json:"signal,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	StoppedAt string `json:"stopped_at,omitempty"`
+	Code      int    `json:"code"`
+	Signal    string `json:"signal,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 type Totals struct {
 	Stdout   uint64 `json:"stdout"`
@@ -206,6 +246,9 @@ type Totals struct {
 	Combined uint64 `json:"combined"`
 }
 type Status struct {
+	StartedAt       string          `json:"started_at,omitempty"`
+	Audit           int             `json:"audit,omitempty"`
+	Acked           bool            `json:"acked,omitempty"`
 	ChildID         string          `json:"child_id"`
 	Kind            string          `json:"kind"`
 	Session         json.RawMessage `json:"session,omitempty"`
@@ -223,8 +266,23 @@ type Fence struct {
 	FirstSeq        uint64 `json:"first_seq"`
 	NextSeq         uint64 `json:"next_seq"`
 	AttachmentEpoch uint64 `json:"attachment_epoch"`
+	// ReplyOrder is a client-local monotonic counter incremented each time
+	// Client reads an RPC reply frame from the wire (never serialized). Since
+	// the server activates a subscription only after writing the Attach/Replay
+	// reply, events from this call arrive with Event.StreamOrder >= ReplyOrder,
+	// whereas earlier events arrive with Event.StreamOrder < ReplyOrder.
+	ReplyOrder uint64 `json:"-"`
 }
 type Event struct {
+	At              int64       `json:"at,omitempty"`
+	Anchor          uint64      `json:"anchor,omitempty"`
+	Index           uint64      `json:"index,omitempty"`
+	Next            uint64      `json:"next,omitempty"`
+	Through         uint64      `json:"through,omitempty"`
+	Sent            uint64      `json:"tee_count_sent,omitempty"`
+	Dropped         uint64      `json:"dropped_count,omitempty"`
+	Final           bool        `json:"final,omitempty"`
+	LostBefore      uint64      `json:"lost_before,omitempty"`
 	Op              string      `json:"op"`
 	ChildID         string      `json:"child_id"`
 	AttachmentEpoch uint64      `json:"attachment_epoch"`
@@ -238,6 +296,9 @@ type Event struct {
 	ToSeq           uint64      `json:"to_seq,omitempty"`
 	Totals          *Totals     `json:"totals,omitempty"`
 	Exit            *ExitStatus `json:"exit,omitempty"`
+	// StreamOrder is the client-local ReplyOrder at the moment Client decoded
+	// this event from the wire (never serialized).
+	StreamOrder uint64 `json:"-"`
 }
 type ListOptions struct {
 	After string `json:"after,omitempty"`

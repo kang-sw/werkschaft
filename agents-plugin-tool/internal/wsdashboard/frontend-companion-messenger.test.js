@@ -144,7 +144,7 @@ function loadCompanionWithMessenger(globals = {}) {
   });
   // Keep globalThis aliases consistent with browser window.
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
@@ -1869,7 +1869,7 @@ test("Messenger exposes a refused Brain (401/403) so companion write reports sto
   M.dispose();
 });
 
-test("floating messenger popup keeps a static gradient-rim elevation halo", () => {
+test("floating messenger popup uses canonical matte dark elevation", () => {
   const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
   assert.match(css, /\.ws-cm-popup\s*\{[^}]*box-shadow:\s*var\(--ws-cm-elev\)/);
   const rim = css.match(/\.ws-cm-popup::after\s*\{([^}]*)\}/);
@@ -1877,4 +1877,102 @@ test("floating messenger popup keeps a static gradient-rim elevation halo", () =
   assert.match(rim[1], /pointer-events:\s*none/);
   assert.match(rim[1], /exclude/);
   assert.doesNotMatch(css, /backdrop-filter/);
+  assert.doesNotMatch(css, /90px 12px|primary\) 75%/);
+  assert.match(css, /--ws-cm-elev: var\(--wb-shadow-hi\)/);
+  assert.match(css, /:root\[data-theme="dark"\] \.ws-cm-popup::after \{ display: none; \}/);
+});
+
+test("Messenger bubbles parse inline $...$ and display $$...$$ math with Pandoc currency boundaries and DOM-only XSS safety", () => {
+  const { M, popup } = makeMessengerHarness({ window: {} });
+  const samples = [
+    "Energy $E = mc^2$ and product $a_1 * b_2$ plus `$x$` and \\$y$",
+    "Prices: $5, $100, $5 and $10, ($5) and ($10), cost $50.",
+    "Before\n$$F = ma$$\n$$\n\\int_0^1 x^2 \\, dx\n$$\n```\n$$not math$$\n```",
+    "XSS $<img src=x onerror=alert(1)>$"
+  ];
+  M.applySnapshot(snapshotWith(samples.map((text, i) => ({ id: "math-" + i, sender: "companion", text, createdAt: 10 + i }))));
+  const bubbles = popup.all().filter(el => el.className === "ws-cm-bubble ws-cm-md");
+  assert.equal(bubbles.length, 4);
+
+  // 1. Inline math parses before emphasis and preserves code spans and escaped \$.
+  const inlineSpans = bubbles[0].all().filter(el => el.className === "ws-math ws-math-inline");
+  assert.deepEqual(inlineSpans.map(el => el.textContent), ["E = mc^2", "a_1 * b_2"]);
+  assert.ok(inlineSpans.every(el => el.tagName === "SPAN" && el.getAttribute("data-ws-math") === "inline"));
+  assert.equal(bubbles[0].all().filter(el => el.tagName === "EM").length, 0, "* and _ inside $...$ must not become emphasis");
+  assert.equal(bubbles[0].all().find(el => el.className === "ws-cm-md-code")?.textContent, "$x$");
+  assert.ok(textOf(bubbles[0]).includes("$y$"), "escaped \\$ must stay literal text");
+
+  // 2. Pandoc currency non-false-positives stay literal text with zero math nodes.
+  assert.equal(bubbles[1].all().filter(el => (el.className || "").includes("ws-math")).length, 0);
+  assert.equal(textOf(bubbles[1]), "Prices: $5, $100, $5 and $10, ($5) and ($10), cost $50.");
+
+  // 3. Single-line and multi-line $$...$$ blocks interrupt paragraphs while fenced code stays literal.
+  const blockDivs = bubbles[2].all().filter(el => el.className === "ws-math ws-math-block");
+  assert.deepEqual(blockDivs.map(el => el.textContent), ["F = ma", "\\int_0^1 x^2 \\, dx"]);
+  assert.ok(blockDivs.every(el => el.tagName === "DIV" && el.getAttribute("data-ws-math") === "block"));
+  assert.equal(bubbles[2].all().find(el => el.tagName === "P")?.children.map(textOf).join(""), "Before");
+  assert.equal(bubbles[2].all().find(el => el.tagName === "PRE")?.children[0].textContent, "$$not math$$");
+
+  // 4. HTML inside math stays inert textContent (never innerHTML).
+  const xssMath = bubbles[3].all().filter(el => el.className === "ws-math ws-math-inline");
+  assert.equal(xssMath.length, 1);
+  assert.equal(xssMath[0].textContent, "<img src=x onerror=alert(1)>");
+  assert.equal(bubbles[3].all().filter(el => el.tagName === "IMG").length, 0);
+  M.dispose();
+});
+
+test("Messenger lazily loads KaTeX once only when unrendered .ws-math exists, retries on error, and reuses loaded WsMath", () => {
+  let wbMathCalls = 0;
+  const renderedRoots = [];
+  const { M, doc, win } = makeMessengerHarness({
+    window: {
+      wbKatexFile: "/s/wb-katex-test123.js",
+      wbMath() { wbMathCalls++; }
+    }
+  });
+  doc.head = makeFakeElement("head", doc);
+
+  // 1. Math-free message: zero script fetch and zero wbMath calls.
+  M.applySnapshot(snapshotWith([{ id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 }], { seq: 1 }));
+  assert.equal(doc.head.children.length, 0, "math-free message must not fetch KaTeX");
+  assert.equal(wbMathCalls, 0);
+
+  // 2. First math message appends one <script>; second while loading appends no duplicate.
+  M.applySnapshot(snapshotWith([
+    { id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 },
+    { id: "m1", sender: "companion", text: "Euler $e^{i\\pi} + 1 = 0$", createdAt: 2 }
+  ], { seq: 2 }));
+  assert.equal(doc.head.children.length, 1);
+  const s1 = doc.head.children[0];
+  assert.equal(s1.tagName, "SCRIPT");
+  assert.equal(s1.src, "/s/wb-katex-test123.js");
+
+  M.applySnapshot(snapshotWith([
+    { id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 },
+    { id: "m1", sender: "companion", text: "Euler $e^{i\\pi} + 1 = 0$", createdAt: 2 },
+    { id: "m2", sender: "companion", text: "$$a^2 + b^2 = c^2$$", createdAt: 3 }
+  ], { seq: 3 }));
+  assert.equal(doc.head.children.length, 1, "concurrent math bubble must not append a duplicate script");
+
+  // 3. Failed script load resets loading state and removes the failed tag so a later bubble retries.
+  s1.onerror();
+  assert.equal(s1.removed, true);
+  M.applySnapshot(snapshotWith([
+    { id: "m3", sender: "companion", text: "$x + y$", createdAt: 4 }
+  ], { seq: 4 }));
+  assert.equal(doc.head.children.length, 2, "retry after onerror appends a new script");
+  const s2 = doc.head.children[1];
+  s2.onload();
+  assert.equal(wbMathCalls, 1, "onload invokes wbMath()");
+
+  // 4. Once window.katex + WsMath are present, new math bubbles render directly without fetching.
+  win.katex = { renderToString: () => "<math></math>" };
+  win.WsMath = { render(root) { renderedRoots.push(root); } };
+  M.applySnapshot(snapshotWith([
+    { id: "m3", sender: "companion", text: "$x + y$", createdAt: 4 },
+    { id: "m4", sender: "companion", text: "$\\alpha + \\beta$", createdAt: 5 }
+  ], { seq: 5 }));
+  assert.equal(doc.head.children.length, 2, "already-loaded katex must not append another script");
+  assert.equal(renderedRoots.length, 1, "loaded WsMath.render runs on the new math bubble");
+  M.dispose();
 });

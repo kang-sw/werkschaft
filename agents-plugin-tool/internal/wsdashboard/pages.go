@@ -96,6 +96,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-ticketmap.js",
 	"dashboard-ticketmap-viewb.js",
 	"dashboard-ticketmap-geom.js",
+	"dashboard-ticketmap-date.js",
 	"dashboard-ticketmap-graph.js",
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
@@ -120,6 +121,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-rail.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
+	"dashboard-remote-chat.js",
 	"dashboard-rail-forget.js",
 	"dashboard-holders.js",
 	"dashboard-ephemeral.js",
@@ -150,19 +152,22 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
+	"dashboard-vrm-discovery.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
-	"dashboard-onboarding-guide.js",
 	"dashboard-onboarding.js",
 }
 
 var companionScriptFiles = []string{
 	"dashboard-companion-builtins.js",
+	"dashboard-companion-scenes.js",
 	"dashboard-companion-packs.js",
 	"dashboard-companion-focus.js",
 	"dashboard-companion-compositor.js",
 	"dashboard-companion-scenarios.js",
+	"dashboard-companion-state-machine.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
 	"dashboard-companion-guide.js",
@@ -174,9 +179,11 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-props-paint.js",
 	"dashboard-companion-vrm-props-stickers.js",
 	"dashboard-companion-vrm-props-models.js",
+	"dashboard-companion-vrm-props-math.js",
 	"dashboard-companion-vrm-props.js",
 	"dashboard-companion-vrm-badge.js",
 	"dashboard-companion-vrm-variants.js",
+	"dashboard-companion-vrm-pose-beats.js",
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
@@ -184,10 +191,14 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-clip-solvers.js",
 	"dashboard-companion-vrm-clip-rig.js",
 	"dashboard-companion-vrm-phone-tap.js",
+	"dashboard-companion-vrm-colead-state.js",
+	"dashboard-companion-vrm-colead-frame.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",
 	"dashboard-companion-vrm-expr.js",
+	"dashboard-companion-vrm-viewport-bounds.js",
 	"dashboard-companion-vrm-viewport.js",
+	"dashboard-companion-vrm-textures.js",
 	"dashboard-companion-vrm-avatar.js",
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
@@ -197,7 +208,9 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
+	"dashboard-companion-stage-geometry.js",
 	"dashboard-companion-stage-layout.js",
+	"dashboard-companion-stage-bay.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -209,6 +222,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion-messenger-cards.css",
 	"dashboard-companion-messenger-host.css",
 	"dashboard-companion-guide.css",
+	"dashboard-companion-window-modes.css",
 }
 
 var dashboardStyleFiles = []string{
@@ -223,10 +237,12 @@ var dashboardStyleFiles = []string{
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
+	"dashboard-board-audit.css",
 	"dashboard-layout.css",
 	"dashboard-files-write.css",
 	"dashboard-drawer.css",
 	"dashboard-ticketmap.css",
+	"dashboard-ticketmap-date.css",
 	"dashboard-workpanel.css",
 	"dashboard-git.css",
 	"dashboard-gitpage.css",
@@ -246,6 +262,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-remote-chat.css",
+	"dashboard-topbar-git-diff.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -668,6 +686,8 @@ type pageAssetsData struct {
 	AnswersScript      template.JS
 	MermaidInit        template.JS
 	MermaidFile        string
+	MathInit           template.JS
+	KaTeXFile          string
 	ViewerScript       template.JS
 	// SelectAllScript is shared with standalone whiteboards, separate from
 	// the assembled dashboard script and loaded once in every page kind.
@@ -708,6 +728,9 @@ type pageAssetsData struct {
 	TextFileScript     template.JS
 	TextFileFile       string
 	WrefHoverFile      string
+	TopbarGitDiffFile  string
+	BoardAuditFile     string
+	RemoteChatFile     string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -738,7 +761,8 @@ type pageAssetsData struct {
 	// Logo is the Werkschaft lockup the index page centres (the landing):
 	// both theme variants inline, the stylesheet showing the one that reads
 	// on the page's theme (dlogo-d on dark, dlogo-l on light).
-	Logo template.HTML
+	Logo         template.HTML
+	TitlebarLogo template.HTML
 	// ID is the assets' identity (assetID), which the page roots carry
 	// (data-assets) and every stream sends first (sse.go), so an open page
 	// can tell that the daemon now serves different assets than it runs.
@@ -784,6 +808,26 @@ func SetDevAssets(root *wsdevassets.Root) {
 	wswhiteboard.SetDevAssets(root)
 }
 
+// macWordNavModule is the compiled classic-script build of the macOS word
+// navigation module the mention bundle carries ahead of the capsule editor.
+const macWordNavModule = "macos-word-nav-classic.mjs"
+
+// readWithWordNav serves macWordNavModule from the generated modules and treats
+// a missing build as an empty script, as a checkout without the frontend build
+// ships no other generated module either.
+func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		if name != macWordNavModule {
+			return read(name)
+		}
+		raw, err := generatedAsset(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return raw, err
+	}
+}
+
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
 func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAssets, error) {
@@ -815,11 +859,15 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		return nil, wferr
 	}
 	mermaidName, _ := wswhiteboard.MermaidAsset()
+	katexName, _ := wswhiteboard.KaTeXAsset()
 	companionVrmName, _ := CompanionVrmAsset()
 	companionStageWindowName, _ := companionStageWindowAsset()
 	textFileName, textFileScript := textFileAsset()
 	ephemeralAuditName, _ := ephemeralAuditAsset()
+	remoteChatName, _ := remoteChatAsset()
 	wrefHoverName, _ := wrefHoverAsset()
+	topbarGitDiffName, _ := topbarGitDiffAsset()
+	boardAuditName, _ := boardAuditAsset()
 	settingsTransferName, _ := settingsTransferAsset()
 	lucide, lerr := lucideSprite()
 	if lerr != nil {
@@ -837,7 +885,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNav(read), []string{"mention.js", macWordNavModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -910,10 +958,13 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TextFileScript:     template.JS(textFileScript),
 			TextFileFile:       textFileName,
 			EphemeralAuditFile: ephemeralAuditName,
+			RemoteChatFile:     remoteChatName,
 			WrefHoverFile:      wrefHoverName,
+			TopbarGitDiffFile:  topbarGitDiffName,
+			BoardAuditFile:     boardAuditName,
 			TransferFile:       settingsTransferName,
 			SettingsCSS:        template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css")),
-			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsScript:     template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:    template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:     template.JS(get("overview.js")),
 			CardsScript:        template.JS(cardsJoined),
@@ -924,6 +975,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			WebScript:          template.JS(webJoined),
 			XtermCSS:           xtermStyle(),
 			LucideSprite:       lucide,
+			TitlebarLogo:       desktopTitlebarLogo(get("brand/werkschaft-light.svg")),
 			Logo:               template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
 			WhiteboardCSS:      wb.CSS,
 			WhiteboardSprite:   wb.Sprite,
@@ -931,6 +983,8 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			AnswersScript:      wb.AnswersScript,
 			MermaidInit:        wb.MermaidInit,
 			MermaidFile:        mermaidName,
+			MathInit:           wb.MathInit,
+			KaTeXFile:          katexName,
 			ViewerScript:       wb.ViewerScript,
 			SelectAllScript:    wb.SelectAllScript,
 		}}
@@ -976,7 +1030,6 @@ func assetID(data pageAssetsData, source string) string {
 	raw, _ := json.Marshal(data)
 	h.Write(raw)
 	h.Write([]byte(source))
-	h.Write([]byte(guideAssets().id))
 	for _, l := range wsi18n.Languages() {
 		h.Write([]byte(wsi18n.Script(l.Code)))
 	}

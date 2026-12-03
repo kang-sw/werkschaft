@@ -25,7 +25,7 @@
       "Write"
     ],
     "defaultPrompt": [
-      "Use $wsflow:lead-discuss to explore workflow direction before implementation.",
+      "Use the workflow manual's Discussion posture to explore workflow direction before implementation.",
       "Use $wsflow:lead-run to start from a ready ticket or actionable task."
     ]
   }

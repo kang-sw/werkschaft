@@ -772,30 +772,25 @@
 
   // Theme: the choice lives in a cookie the server reads, so the root's
   // data-theme, and each topic-body frame's, is right from the first byte; no
-  // cookie (auto) follows the OS. A change sets the attribute and the cookie,
-  // posts the theme to the body frames (separate documents), and redraws the
-  // drawn diagrams: the stylesheets do the rest, with no reload.
+  // cookie (or any value but light) is dark. A change sets the attribute and
+  // the cookie, posts the theme to the body frames (separate documents), and
+  // redraws the drawn diagrams: the stylesheets do the rest, with no reload.
   var THEME_COOKIE = "ws_dashboard_theme";
   function markTheme() {
-    var cur = root.getAttribute("data-theme") || "";
+    var cur = root.getAttribute("data-theme") === "light" ? "light" : "dark";
     q(".gmenu [data-theme-set]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-set") === cur)); });
   }
   // setTheme picks the theme v; a framed page also hands it to the shell,
   // which passes it on to its other frames (quiet: the shell's own pass).
   function setTheme(v, quiet) {
-    if (v !== "light" && v !== "dark") v = "";
+    if (v !== "light") v = "dark";
     if (framed && !quiet) shPost("theme", { theme: v });
     if (shell && !quiet) shBroadcastTheme(v);
-    doc.cookie = THEME_COOKIE + "=" + v + "; Path=/; SameSite=Lax; Max-Age=" + (v ? 31536000 : 0);
-    if (v) root.setAttribute("data-theme", v);
-    else root.removeAttribute("data-theme");
+    doc.cookie = THEME_COOKIE + "=" + v + "; Path=/; SameSite=Lax; Max-Age=31536000";
+    root.setAttribute("data-theme", v);
     markTheme();
-    // The installed app's title bar: each theme-color meta takes the pinned
-    // theme's colour, or its own scheme's under auto (pwa.go pwaHead).
-    q('meta[name="theme-color"]').forEach(function (m) {
-      var c = v ? doc.querySelector('meta[name="theme-color"][data-scheme="' + v + '"]') : m;
-      if (c) m.setAttribute("content", c.getAttribute("data-c"));
-    });
+    // The installed app's title bar takes the theme's colour (pwa.go pwaHead).
+    q('meta[name="theme-color"]').forEach(function (m) { m.setAttribute("content", v === "light" ? "#f3f3f0" : "#141518"); });
     q("iframe.doc-frame").forEach(postTheme);
     if (window.mermaid && q("pre.mermaid[data-processed]").length) window.wbMermaid();
   }
@@ -806,7 +801,7 @@
     f.contentWindow.postMessage(message, "*");
   }
   function postTheme(f) {
-    postDoc(f, { wbDoc: "theme", theme: root.getAttribute("data-theme") || "", maximized: !!f.closest("[data-max]") });
+    postDoc(f, { wbDoc: "theme", theme: root.getAttribute("data-theme") === "light" ? "light" : "dark", maximized: !!f.closest("[data-max]") });
   }
   markTheme();
 

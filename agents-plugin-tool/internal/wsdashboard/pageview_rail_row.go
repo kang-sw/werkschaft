@@ -269,7 +269,11 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	}
 	if lifecycle == SessionPendingDeletion && !railRetainsHistory(in) {
 		if seen := reg.LastSeen(); !seen.IsZero() {
-			row.DeleteAt = seen.Add(RegistryRetention).UnixMilli()
+			retention := in.Retention
+			if retention <= 0 {
+				retention = RegistryRetention
+			}
+			row.DeleteAt = seen.Add(retention).UnixMilli()
 		}
 	}
 	snap := in.Snapshot

@@ -50,13 +50,20 @@ const assets = path.join(__dirname, '../assets');
     });
     await settle();
     assert.equal(await page.locator('.oq-pill').count(), 2);
+    const originalPills = await page.locator('.oq-pill').elementHandles();
+    assert.equal(originalPills.length, 2);
     await page.evaluate(async () => {
       window.wbPill.pending = 0; window.wbPill.update();
       await new Promise(requestAnimationFrame);
       window.wbPill.off();
     });
-    assert.equal(await page.locator('.oq-pill').count(), 2);
-    assert.equal(await page.locator('.wb-oq-top > .oq-pill').evaluate(p => p.style.width), '');
+    assert.equal(await page.locator('.oq-pill').count(), 0, 'teardown removes live pills and measurement copies');
+    for (const pill of originalPills) {
+      assert.deepEqual(await pill.evaluate(p => ({ connected: p.isConnected, width: p.style.width,
+        overflow: p.style.overflow, measure: p.wbMeasure })),
+      { connected: false, width: '', overflow: '', measure: null }, 'retired pills release their held geometry');
+      await pill.dispose();
+    }
     assert.deepEqual(errors, []);
     console.log('pill grow: first painted frames, grow/shrink, supersession and teardown passed');
   } finally { await browser.close(); }

@@ -91,7 +91,8 @@ async function installRigTrace(page) {
         const clip = trace.rig?.debugState().activeClip;
         if (clip?.key === watch.key && clip.time >= watch.wrap && !clip.fadingOut) {
           watch.weights = sources.flatMap(source => source.tracks.filter(({ cue }) => (
-            watch.key === "phone_check" ? cue.kind === "ik" && cue.effector === "hand_r"
+            // phone_check holds the Live FK arm: its only leftHand bone track has no hand_r IK.
+            watch.key === "phone_check" ? cue.kind === "bone" && cue.name === "leftHand"
               : cue.kind === "look" || cue.kind === "expr" && cue.name === "focused"
           )).map(({ maskWeight }) => maskWeight));
         }
@@ -178,7 +179,12 @@ async function studio(context, pack, original, errors) {
         }));
         throw new Error(pack.id + ' could not open read-only clip: ' + JSON.stringify(view), { cause: error });
       });
-    await page.getByText(/read.only/i).first().waitFor();
+    // Local VRM packs are co-authorable: the fork banner ("Read-only pack") is for
+    // non-authorable packs only, so it stays hidden and the Studio author workspace
+    // reaches Ready through bound session 'studiovrm*'. The v2 clip keeps the legacy
+    // save/snap controls disabled; its edits flow through the author workspace.
+    await page.locator('#studioForkBanner').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.getElementById('studioAgentStatus')?.textContent.includes('Ready'), null, { timeout: 30_000 });
     await page.locator('.rs-clip-row[data-clip-key="' + v2Key + '"]').getByText('agent', { exact: true }).waitFor();
     assert.equal(await page.locator('#btnSave').isDisabled(), true);
     assert.equal(await page.locator('#btnSnap').isDisabled(), true);

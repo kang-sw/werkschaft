@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -404,9 +405,9 @@ func TestRetiredPiRealHolderSurvivesStartup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			python := lookPython(t)
-			manager := wsholder.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), Python: python})
+			manager := wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), Python: python})
 			t.Cleanup(manager.Close)
-			host := ManagerHost{manager}
+			host := manager
 			meta, err := json.Marshal(tt.meta)
 			if err != nil {
 				t.Fatal(err)

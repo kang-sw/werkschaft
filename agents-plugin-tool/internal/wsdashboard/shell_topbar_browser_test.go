@@ -16,6 +16,14 @@ import (
 // WS_SHELL_TOPBAR_SHOTS (absolute) keeps the screenshots, with the approved
 // mockup's for a side-by-side look.
 func TestShellTopbarBrowser(t *testing.T) {
+	runShellTopbarBrowser(t, false)
+}
+
+func TestUnifiedTitlebarBrowser(t *testing.T) {
+	runShellTopbarBrowser(t, true)
+}
+
+func runShellTopbarBrowser(t *testing.T, unified bool) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -48,7 +56,15 @@ func TestShellTopbarBrowser(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/shell-topbar.browser.cjs", f.base, shots, mockup).CombinedOutput()
+	titlebarMockup, err := filepath.Abs(filepath.Join("..", "..", "..", "ai-docs", "assets", "mockups", "261202", "electron-unified-titlebar", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"testdata/shell-topbar.browser.cjs", f.base, shots, mockup, titlebarMockup}
+	if unified {
+		args = append(args, "unified")
+	}
+	out, err := exec.CommandContext(ctx, "node", args...).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium shell header strip: %v", err)

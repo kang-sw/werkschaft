@@ -101,15 +101,13 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"lang":  func() string { return effectiveLang(lang) },
 		"langs": wsi18n.Languages,
 		"i18n": func() template.JS {
-			return wsi18n.ScriptExceptKeeping(lang, []string{"js.settings."}, nil)
+			return wsi18n.ScriptExceptKeeping(lang, []string{"js.settings."}, companionShellSettingsKeepPrefixes)
 		},
 		// pwa is a page head's manifest link and theme-color metas (pwa.go).
 		"pwa":        pwaHead,
 		"firstPaint": firstPaintStyle,
 		// repoURL is the Settings footer's link to the ws repository.
 		"repoURL": func() string { return "https://github.com/" + releaseRepository },
-		// guideshot is a landing guide step's screenshot (landing_guide.go).
-		"guideshot": func(step, alt string) template.HTML { return guideShotHTML(lang, step, alt) },
 		// ctxBreakdown is the context meter's click-popover source (pageview_ctxbreakdown.go).
 		"ctxBreakdown": func(bar *ContextBar) (template.HTML, error) { return ctxBreakdownHTML(lang, bar) },
 	}

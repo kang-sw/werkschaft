@@ -39,6 +39,9 @@ type codexAuditItem struct {
 	Cwd              string          `json:"cwd"`
 	Server           string          `json:"server"`
 	Tool             string          `json:"tool"`
+	Duration         json.RawMessage `json:"duration"`
+	Seconds          json.RawMessage `json:"seconds"`
+	DurationMs       json.RawMessage `json:"durationMs"`
 	Arguments        json.RawMessage `json:"arguments"`
 	Result           json.RawMessage `json:"result"`
 	Error            json.RawMessage `json:"error"`
@@ -57,7 +60,7 @@ type codexAuditItem struct {
 
 var codexToolItems = map[string]bool{
 	"commandExecution": true, "mcpToolCall": true, "fileChange": true, "webSearch": true,
-	"imageView": true, "collabAgentToolCall": true, "dynamicToolCall": true,
+	"sleep": true, "imageView": true, "collabAgentToolCall": true, "dynamicToolCall": true,
 }
 
 func (a *codexAudit) env(kind wsaudit.Kind, at time.Time) wsaudit.Envelope {
@@ -244,6 +247,15 @@ func codexToolName(it codexAuditItem) string {
 
 func codexToolInput(it codexAuditItem) string {
 	switch it.Type {
+	case "sleep":
+		fields := map[string]json.RawMessage{}
+		for key, value := range map[string]json.RawMessage{"duration": it.Duration, "seconds": it.Seconds, "durationMs": it.DurationMs, "arguments": it.Arguments} {
+			if codexPresent(value) {
+				fields[key] = value
+			}
+		}
+		raw, _ := json.Marshal(fields)
+		return string(raw)
 	case "commandExecution":
 		raw, _ := json.Marshal(map[string]string{"command": it.Command, "cwd": it.Cwd})
 		return string(raw)

@@ -36,7 +36,7 @@ func TestMermaidStyleContract(t *testing.T) {
 	wantAll(t, init,
 		"surfaceOf(", "edgeLabelBackground", "clusterBkg", "mirrorActors: false",
 		"sectionBkgColor", "activeTaskBkgColor", "doneTaskBkgColor", "critBkgColor", "plotColorPalette",
-		`addEventListener("change"`, "state.listening", "wb-mmd-err", "소스 복사",
+		"wb-mmd-err", "소스 복사",
 		`[id*=\"-extension\"] path`, `[id*=\"-aggregation\"] path`, `classId-\"] > .divider`, "stroke-width:2.6px",
 	)
 	// a destructive blanket strip of node outlines must not return

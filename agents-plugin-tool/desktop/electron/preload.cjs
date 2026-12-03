@@ -27,6 +27,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = Object.freeze({
+  TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
+  TITLEBAR_THEME: 'ws:titlebar:theme',
+  TITLEBAR_REPORT: 'ws:titlebar:report',
+  TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
+  TITLEBAR_STATE: 'ws:titlebar:state',
+
+  COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
   BROWSER_STATE: 'ws:browser-state',
@@ -81,6 +89,7 @@ function installCaps(caps) {
     shell: String(caps?.shell ?? 'electron'),
     apiVersion: Number(caps?.apiVersion ?? 1),
     shellVersion: String(caps?.shellVersion ?? ''),
+    platform: String(caps?.platform ?? ''),
     features,
   });
   expose('__wsDesktopCaps', frozen);
@@ -89,6 +98,9 @@ function installCaps(caps) {
 
 // update-bridge.js + the contract's runtimeUpdate / login / daemon.
 function installDesktop(init) {
+  const onCompanionShortcut = (callback) => {
+    ipcRenderer.on(CHANNELS.COMPANION_SHORTCUT, () => callback());
+  };
   const channel = init.update?.channel ?? null;
   const send = (command) => {
     if (navigator.userActivation?.isActive === false) return;
@@ -143,7 +155,7 @@ function installDesktop(init) {
     replace: () => (activated() ? ipcRenderer.invoke(CHANNELS.DAEMON_REPLACE) : refused()),
   });
   // An unconfigured updater (init.update null) exposes no `update` at all.
-  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon } : { runtimeUpdate, login, daemon }));
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut } : { runtimeUpdate, login, daemon, onCompanionShortcut }));
   if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
 }
 
@@ -258,11 +270,9 @@ function installSpeech() {
 // theme-bridge.js: reports the resolved theme ('light' | 'dark') on change.
 function installTheme() {
   const root = document.documentElement;
-  const dark = window.matchMedia('(prefers-color-scheme: dark)');
   let last = '';
   const report = () => {
-    const pinned = root.getAttribute('data-theme');
-    const theme = pinned === 'light' || pinned === 'dark' ? pinned : (dark.matches ? 'dark' : 'light');
+    const theme = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     if (theme === last) return;
     last = theme;
     try {
@@ -273,7 +283,6 @@ function installTheme() {
   };
   expose('werkschaftThemeBridge', true);
   new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-  dark.addEventListener('change', report);
   report();
 }
 
@@ -287,6 +296,57 @@ function installAll(init) {
   installBrowser();
   if (caps.features.includes('speech.v1')) installSpeech();
   installTheme();
+}
+
+function installTitlebar() {
+  let live = false;
+  let latest = null;
+  const supportedPlatform = (value) => value === 'win32' || value === 'linux';
+  const publish = (value) => {
+    if (!live || !value) return;
+    const detail = { inset: value.inset, height: value.height, maximized: value.maximized };
+    if (latest && JSON.stringify(latest) === JSON.stringify(detail)) return;
+    latest = detail;
+    window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail }));
+  };
+  const command = (name) => {
+    if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
+    return ipcRenderer.invoke(CHANNELS.TITLEBAR_COMMAND, name).catch(() => false);
+  };
+  ipcRenderer.on(CHANNELS.TITLEBAR_STATE, (_event, value) => publish(value));
+  contextBridge.exposeInMainWorld('__wsDesktopTitlebar', Object.freeze({
+    popup: (point) => {
+      if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
+      return ipcRenderer.invoke(CHANNELS.TITLEBAR_POPUP, { x: point?.x, y: point?.y }).catch(() => false);
+    },
+    minimize: () => command('minimize'),
+    toggleMaximize: () => command('toggle-maximize'),
+    close: () => command('close'),
+  }));
+  const report = () => {
+    const marker = !!document.querySelector?.('meta[name="ws-unified-titlebar"][content="1"]');
+    ipcRenderer.invoke(CHANNELS.TITLEBAR_REPORT, marker).then((answer) => {
+      if (!answer?.unified || !supportedPlatform(answer.platform)) return;
+      document.documentElement.setAttribute('data-desktop-titlebar', answer.platform);
+      live = true;
+      publish(answer);
+      const anchor = () => {
+        const button = document.querySelector('#desktop-menu, #desktop-app-menu, .desktop-app-menu, .local-titlebar button, [data-titlebar-menu]');
+        if (!button) return;
+        const rect = button.getBoundingClientRect();
+        ipcRenderer.send(CHANNELS.TITLEBAR_ANCHOR, { x: rect.left, y: rect.bottom });
+      };
+      anchor();
+      window.addEventListener('resize', anchor);
+      const root = document.documentElement;
+      const theme = () => ipcRenderer.send(CHANNELS.TITLEBAR_THEME,
+        root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+      new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      theme();
+    }, () => {});
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', report, { once: true });
+  else report();
 }
 
 function start() {
@@ -303,6 +363,7 @@ function start() {
     expose('werkschaftSecondary', true);
     return;
   }
+  if (init.caps?.platform === 'win32' || init.caps?.platform === 'linux') installTitlebar();
   let decided = false;
   let observer = null;
   const decide = () => {

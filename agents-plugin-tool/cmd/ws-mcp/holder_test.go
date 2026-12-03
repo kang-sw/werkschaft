@@ -55,7 +55,6 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 		flags      []string
 		diagnostic string
 	}{
-		{"pty", []string{"--kind=pty"}, "PTY holder is not implemented"},
 		{"missing-kind", nil, "--kind"}, {"unknown-kind", []string{"--kind=other"}, "--kind"},
 		{"missing-cache", []string{"--kind=core", "--cache-dir="}, "--cache-dir"},
 		{"relative-cache", []string{"--kind=core", "--cache-dir=relative"}, "--cache-dir"},
@@ -160,5 +159,13 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "holders-go" {
 		t.Fatalf("standalone started unrelated machinery: entries=%d %v", len(entries), err)
+	}
+}
+
+func TestHolderPTYParsing(t *testing.T) {
+	root := t.TempDir()
+	o, code, err := parseHolder([]string{"serve", "--kind=pty", "--cache-dir=" + root}, &bytes.Buffer{})
+	if err != nil || code != 0 || o.kind != "pty" {
+		t.Fatalf("parse=%+v code=%d error=%v", o, code, err)
 	}
 }

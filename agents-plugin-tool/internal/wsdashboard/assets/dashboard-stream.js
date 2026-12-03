@@ -298,7 +298,12 @@
         evName = m.event;
         if (m.event === "ping") { skipCrumb = true; try { ws.send('{"event":"pong"}'); } catch (x) {} return; }
         var fn = on.events && Object.prototype.hasOwnProperty.call(on.events, m.event) && on.events[m.event];
-        if (typeof fn === "function") fn(m.data);
+        if (typeof fn === "function") {
+          // These handlers consume region DOM or dispatch account/banner changes.
+          // mode is a region payload and flushes in onRegion below.
+          if (/^(conv-reveal|account-changed|openai-consent|wb-items)$/.test(m.event)) flushRegionApplies();
+          fn(m.data);
+        }
       } finally {
         if (jTok && !skipCrumb) WsJank.end(jTok, { event: evName, bytes: rawBytes });
       }
@@ -479,6 +484,48 @@
     if (n && n.tagName === f.tag && n.getAttribute("href") === f.href) n.focus({ preventScroll: true });
   }
 
+  // Baselines advance per message; only installation in the live regions waits.
+  var pendingRegions = new Map(), pendingRegionFrame = 0, pendingRegionScheduled = false;
+  function holdPendingRegions() {
+    var pending = pendingRegions;
+    pendingRegions = new Map();
+    pendingRegionFrame++;
+    pendingRegionScheduled = false;
+    var held = hiddenRegions;
+    hiddenRegions = {};
+    pending.forEach(function (ev, name) {
+      if (!Object.prototype.hasOwnProperty.call(held, name)) {
+        hiddenRegions[name] = { hash: ev.hash, html: ev.html };
+        tlHold(name, ev.hash, ev.html);
+      }
+    });
+    Object.keys(held).forEach(function (name) { hiddenRegions[name] = held[name]; });
+  }
+  function flushRegionApplies() {
+    // Invalidates an already queued callback, including across hide/show.
+    pendingRegionFrame++;
+    pendingRegionScheduled = false;
+    if (pageHidden()) { holdPendingRegions(); return; }
+    var updates = Array.from(pendingRegions.values());
+    pendingRegions.clear();
+    if (updates.length) applyRegions(updates);
+  }
+  function queueRegionApply(ev) {
+    pendingRegions.delete(ev.name);
+    pendingRegions.set(ev.name, ev);
+    if (pendingRegionScheduled) return;
+    pendingRegionScheduled = true;
+    var token = ++pendingRegionFrame;
+    sessionRaf(function () {
+      if (pendingRegionFrame !== token) return;
+      flushRegionApplies();
+    });
+  }
+  function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
+  doc.addEventListener("visibilitychange", pendingVisibility);
+  doc.addEventListener("ws-page-visibility", pendingVisibility);
+  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; });
+
   var ASSETS_TRIED = "ws.dashboard.assetsreload", assetsSkewed = false;
   var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
@@ -562,6 +609,7 @@
     doc.addEventListener("ws-daemon-native-capture-ready", function () { sendDaemonHeartbeat(); });
   }
   function connect(withoutBoard) {
+    flushRegionApplies();
     if (!window.WebSocket || shHidden) return;
     if (framed && rid) companionStream(false);
     stopMainStream();
@@ -583,7 +631,10 @@
     var st = openStream(path + "?h=" + encodeURIComponent(held(withoutBoard)) + (framed && mode !== "index" ? "&frame=1" : "") + (!shell && mode !== "index" ? "&topics=1&itemstates=1" : "") + (shell || (!framed && mode !== "index") ? "&railrows=1" : "") + (!shell && !worktree && mode !== "index" ? "&treerows=1&entryrows=1&panelrows=1" : "") + (daemonBridgeEnabled ? "&bridge=1&tab_id=" + encodeURIComponent(daemonTabId) : ""), {
       open: function () {
         connected(true);
-        if (daemonBridgeEnabled) sendDaemonHeartbeat();
+        if (daemonBridgeEnabled) {
+          sendDaemonHeartbeat();
+          if (typeof refreshDaemonGrants === "function") refreshDaemonGrants();
+        }
       },
       // Reopen with the hashes held now, so a reconnect sends only what
       // changed since.
@@ -591,13 +642,14 @@
         railNoteDisconnect();
         if (framed && rid) companionStream(false);
         if (daemonBridgeEnabled && typeof clearDaemonConfirm === "function") clearDaemonConfirm();
+        if (daemonBridgeEnabled && typeof clearDaemonGrants === "function") clearDaemonGrants();
         // A dropped stream hides the guide stop chip until the next push.
         if (daemonBridgeEnabled) doc.dispatchEvent(new CustomEvent("ws-daemon-guide-monitor", { detail: { active: false, monitors: [] } }));
         connected(false);
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "conv-reveal": onConvReveal, "wb-items": onWbItems, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -613,6 +665,11 @@
       if (typeof clearDaemonConfirm === "function") clearDaemonConfirm(event && event.request_id);
       doc.dispatchEvent(new CustomEvent("ws-daemon-confirm-clear", { detail: event || {} }));
     }
+    function onDaemonGrantState(event) {
+      if (!daemonBridgeEnabled || !current() || !event) return;
+      if (typeof setDaemonGrants === "function") setDaemonGrants(event.grants);
+      doc.dispatchEvent(new CustomEvent("ws-daemon-grant-state", { detail: event }));
+    }
     function onDaemonBridgeRequest(event) {
       if (!daemonBridgeEnabled || !current() || !event) return;
       doc.dispatchEvent(new CustomEvent("ws-daemon-bridge-request", { detail: event }));
@@ -623,6 +680,10 @@
     }
     function onAccountChanged(event) {
       if (!framed && current()) doc.dispatchEvent(new CustomEvent("ws-account-changed", { detail: event }));
+    }
+    function onBoardAudit(event) {
+      if (!current() || !event || event.rid !== rid) return;
+      doc.dispatchEvent(new CustomEvent("ws-board-audit", { detail: event }));
     }
     function onEphemeralCalls(event) {
       if (!shell || !current() || !event) return;
@@ -677,6 +738,7 @@
       if (!current() || !ev) return;
       if (worktree && ev.name !== "rail") return;
       if (ev.name === "mode") {
+        flushRegionApplies();
         if (ev.html !== mode) modeChanged(ev.html);
         modeHash = ev.hash;
         liveMode = ev.html === "live";
@@ -776,7 +838,7 @@
       var fastRailRows = ev.name === "rail" && railAttention && !railBaseline && !needCompanionRail && !pageHidden() && WsRail && WsRail.rowInputAttentionRows
         ? WsRail.rowInputAttentionRows(ev.html)
         : null;
-      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? frag(WsRail.rowInputHTML(ev.html)) : null;
+      var railFrag = ev.name === "rail" && railAttention && !fastRailRows ? (ev.html.parsed || frag(WsRail.rowInputHTML(ev.html))) : null;
       if (fastRailRows) railAttention.observe(fastRailRows, rid, railBaseline);
       else if (railFrag) railAttention.observe(q(".rs", railFrag), rid, railBaseline);
       if (railFrag && shell) window.WsCompanion?.observeRail?.(railFrag, rid, railBaseline);
@@ -794,7 +856,7 @@
         return;
       }
       if (ev.name === "board" && boardReturnTimer) boardReturnFresh = true;
-      swap(ev.name, ev.hash, ev.html);
+      queueRegionApply(ev);
       companionSettled(ev);
       } finally {
         if (jTok) WsJank.end(jTok, { region: ev && typeof ev.name === "string" ? ev.name : "", bytes: ev && typeof ev.html === "string" ? ev.html.length : 0 });

@@ -345,6 +345,9 @@ func (p *codexProcess) open(ctx context.Context, spec StartSpec) error {
 		method = "thread/resume"
 	}
 	if _, err := p.callContext(ctx, "open", method, params); err != nil {
+		if method == "thread/resume" && missingCodexSession(err) {
+			err = &missingNativeSessionError{cause: err}
+		}
 		return fmt.Errorf("%s: %w", method, err)
 	}
 	if spec.Ephemeral {
@@ -441,7 +444,12 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		}
 	}
 	if spec.Lead != nil && spec.Lead.RigStudio {
-		tools = map[string]any{"convention.read": map[string]any{"approval_mode": "approve"}}
+		// Pre-approve the read-only tools only; fs.* and pack-mutating studio.*
+		// calls stay on native per-call approval.
+		tools = map[string]any{}
+		for _, tool := range RigStudioPreapprovedTools {
+			tools[tool] = map[string]any{"approval_mode": "approve"}
+		}
 	}
 	if len(tools) > 0 {
 		server["tools"] = tools

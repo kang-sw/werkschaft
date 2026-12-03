@@ -25,6 +25,7 @@ const (
 
 // DaemonCurlRequest is the structured input to ws/daemon.curl (ticket (1753)).
 type DaemonCurlRequest struct {
+	SessionID      string            `json:"session_id,omitempty"`
 	Method         string            `json:"method"`
 	Path           string            `json:"path"`
 	Query          map[string]string `json:"query,omitempty"`
@@ -47,30 +48,31 @@ type DaemonCurlResponse struct {
 // (false) for ws/daemon.curl. TestDaemonCurlAccessExemptClassificationComplete
 // parses accessExempt via go/ast and fails if any exempt route is missing here.
 var daemonCurlAccessExemptPolicy = map[string]bool{
-	"/auth/status":              false,
-	"/auth/exchange":            false,
-	"/auth/link":                false,
-	"/auth/cookie":              false,
-	"/auth/clipboard":           false,
-	"/health":                   true,
-	ProxyPath:                   false,
-	"/session-hire/roster":      true,
-	ProxyHTTPPath:               false,
-	"/shutdown":                 false,
-	FullStopPath:                false,
-	"/nudge":                    true,
-	companionChangedPath:        false,
-	wscred.TokenRoutePath:       false,
-	credentialChangePath:        false,
-	EndpointChangePath:          false,
-	MetaAgentRecordPath:         false,
-	MetaHostedDescendantPath:    false,
-	MetaUnregisterCheckPath:     false,
-	MetaPrunePath:               false,
-	"/agents/by-token/":         false,
-	pwaPrefix:                   true,
-	"publicAsset":               true,
-	"previewCapability":         true,
+	"/auth/status":           false,
+	"/auth/exchange":         false,
+	"/auth/link":             false,
+	"/auth/cookie":           false,
+	"/auth/clipboard":        false,
+	"/health":                true,
+	ProxyPath:                false,
+	"/session-hire/roster":   true,
+	SessionPeersPath:         false,
+	ProxyHTTPPath:            false,
+	"/shutdown":              false,
+	FullStopPath:             false,
+	"/nudge":                 true,
+	companionChangedPath:     false,
+	wscred.TokenRoutePath:    false,
+	credentialChangePath:     false,
+	EndpointChangePath:       false,
+	MetaAgentRecordPath:      false,
+	MetaHostedDescendantPath: false,
+	MetaUnregisterCheckPath:  false,
+	MetaPrunePath:            false,
+	"/agents/by-token/":      false,
+	pwaPrefix:                true,
+	"publicAsset":            true,
+	"previewCapability":      true,
 }
 
 // isDaemonCurlForbiddenPath rejects every credential-bearing, auth, shutdown,
@@ -85,6 +87,8 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	}
 	switch {
 	case lower == DaemonBridgeReplyPath || strings.HasPrefix(lower, DaemonBridgeReplyPath+"/"):
+		return true
+	case lower == DaemonGrantsPath || strings.HasPrefix(lower, DaemonGrantsPath+"/"):
 		return true
 	case lower == "/settings" || strings.HasPrefix(lower, "/settings/"):
 		return true
@@ -285,12 +289,16 @@ func (d *Daemon) DaemonCurl(ctx context.Context, req DaemonCurlRequest) (DaemonC
 	// every other method passes through the top-level shell 1-click gate.
 	if method != http.MethodGet && method != http.MethodHead {
 		confirm := d.RequestDaemonConfirmation(ctx, DaemonConfirmRequest{
-			TabID:          req.TabID,
-			Tool:           "daemon.curl",
-			Method:         method,
-			Path:           cleanPath,
-			Summary:        fmt.Sprintf("%s %s", method, cleanPath),
-			CompanionPause: req.CompanionPause,
+			TabID:           req.TabID,
+			CallerSessionID: strings.TrimSpace(req.SessionID),
+			Tool:            "daemon.curl",
+			Kind:            "curl",
+			Method:          method,
+			Path:            cleanPath,
+			Scope:           "daemon.curl:" + method + ":" + cleanPath,
+			ScopeLabel:      method + " " + cleanPath,
+			Summary:         fmt.Sprintf("%s %s", method, cleanPath),
+			CompanionPause:  req.CompanionPause,
 		})
 		if !confirm.Approved {
 			code := confirm.Code

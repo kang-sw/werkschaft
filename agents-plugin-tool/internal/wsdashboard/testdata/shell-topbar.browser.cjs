@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, shots, mockup] = process.argv.slice(2);
+const [base, shots, mockup, titlebarMockup, titlebarOnly] = process.argv.slice(2);
 
 const at = Date.now();
 const usage = { warnPercent: 80, critPercent: 95, entries: [
@@ -70,7 +70,7 @@ function checkStrip(label, g) {
   const browser = await chromium.launch({ headless: true });
   const report = [];
   try {
-    if (mockup && shots) {
+    if (mockup && shots && !titlebarOnly) {
       // The approved mockup's states, for the side-by-side look.
       const page = await browser.newPage({ viewport: { width: 1680, height: 900 } });
       await page.goto(pathToFileURL(mockup).href);
@@ -83,6 +83,27 @@ function checkStrip(label, g) {
       await page.locator('.sr4-h[data-a="tg"]').click();
       await frame.screenshot({ path: path.join(shots, 'mockup-narrow-open.png') });
       await page.close();
+    }
+    if (titlebarMockup && shots) {
+      const reference = await browser.newPage({viewport: {width: 1920, height: 1200}});
+      await reference.goto(pathToFileURL(titlebarMockup).href);
+      for (const osMode of ['win', 'linux']) {
+        const osBtn = reference.locator('[data-ctl="os"][data-val="' + osMode + '"]');
+        if (await osBtn.count()) await osBtn.click();
+        for (const surface of ['shell', 'fallback']) {
+          await reference.locator('[data-ctl="surface"][data-val="' + surface + '"]').click();
+          for (const theme of ['dark', 'light']) {
+            await reference.locator('[data-ctl="theme"][data-val="' + theme + '"]').click();
+            for (const width of [1680, 1280, 960, 800]) {
+              await reference.locator('[data-ctl="width"][data-val="' + width + '"]').click();
+              const basePrefix = surface === 'shell' ? 'titlebar-reference-' : 'titlebar-fallback-reference-';
+              const prefix = osMode === 'linux' ? basePrefix + 'linux-' : basePrefix;
+              await shot(reference, prefix + theme + '-' + width);
+            }
+          }
+        }
+      }
+      await reference.close();
     }
     for (const theme of ['dark', 'light']) {
       const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme });
@@ -106,6 +127,168 @@ function checkStrip(label, g) {
       await page.locator('.usage-number').first().waitFor();
       await page.waitForTimeout(300);
 
+      if (titlebarOnly) {
+        // Negotiate chrome independently of historical legacy layout assertions.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        assert.equal(await page.locator('#desktop-home').isVisible(), false);
+        assert.equal(await page.locator('#desktop-caps').isVisible(), false);
+        await page.evaluate(() => {
+          document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
+          window.titlebarCmds = [];
+          window.__wsDesktopTitlebar = {
+            popup: p => { window.titlebarPopup = p; },
+            minimize: () => { window.titlebarCmds.push('minimize'); },
+            toggleMaximize: () => { window.titlebarCmds.push('toggleMaximize'); },
+            close: () => { window.titlebarCmds.push('close'); },
+          };
+          window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}}));
+        });
+        assert.equal(await page.locator('#desktop-home').isVisible(), true);
+        assert.equal(await page.locator('#desktop-caps').isVisible(), false, 'Windows keeps OS overlay and hides custom caps');
+        await page.waitForFunction(() => {
+          const root = document.querySelector('.sframe.on').contentDocument.documentElement;
+          return root.style.getPropertyValue('--desktop-caption-inset') === '138px';
+        });
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 92, height: 36, maximized: false}})));
+        await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '92px');
+
+        await page.locator('#desktop-menu').click();
+        assert.ok(await page.evaluate(() => window.titlebarPopup.y > 0 && window.titlebarPopup.y <= 36));
+        const drag = await page.evaluate(() => {
+          const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
+          const top = document.querySelector('.dwrap > .top');
+          return {top: css(top), menu: css(document.getElementById('desktop-menu')),
+            reserved: getComputedStyle(document.getElementById('slot-top-right'), '::after').getPropertyValue('-webkit-app-region')};
+        });
+        assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
+        for (const attr of ['data-fpopover', 'data-fdim']) {
+          assert.equal(await page.evaluate(attr => {
+            document.documentElement.setAttribute(attr, '');
+            const result = getComputedStyle(document.querySelector('.dwrap > .top')).getPropertyValue('-webkit-app-region');
+            document.documentElement.removeAttribute(attr); return result;
+          }, attr), 'no-drag');
+        }
+        assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+        await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '138px');
+        for (const width of [1680, 1280, 960, 800]) {
+          await page.setViewportSize({width, height: 900});
+          await shot(page, 'titlebar-unified-' + theme + '-' + width);
+        }
+        const headerlessControls = await page.evaluate(() => {
+          const top = document.querySelector('.dwrap > .top'), own = top.classList.contains('sh-own');
+          top.classList.add('sh-own');
+          const shown = ['desktop-home', 'desktop-menu'].map(id => {
+            const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
+            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+          });
+          top.classList.toggle('sh-own', own);
+          return shown;
+        });
+        assert.deepEqual(headerlessControls, [true, true], 'headerless Home keeps unified app controls visible');
+
+        // Phase 2: Linux frameless custom 46px caption controls geometry, commands, maximized toggle, and stacking.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.evaluate(() => {
+          document.documentElement.setAttribute('data-desktop-titlebar', 'linux');
+          window.titlebarCmds = [];
+          window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}}));
+        });
+        assert.equal(await page.locator('#desktop-caps').isVisible(), true, 'Linux shows custom caption controls');
+        const capGeom = await page.evaluate(() => {
+          const caps = document.getElementById('desktop-caps');
+          const r = caps.getBoundingClientRect();
+          const btns = [...caps.querySelectorAll('.desktop-cap')].map(b => {
+            const br = b.getBoundingClientRect(), cs = getComputedStyle(b);
+            return { cap: b.dataset.cap, w: Math.round(br.width), h: Math.round(br.height), radius: cs.borderRadius };
+          });
+          return { outsideDwrap: !caps.closest('.dwrap'), top: Math.round(r.top), right: Math.round(r.right), vw: innerWidth, w: Math.round(r.width), h: Math.round(r.height), btns };
+        });
+        assert.deepEqual(capGeom, {
+          outsideDwrap: true, top: 0, right: 1280, vw: 1280, w: 138, h: 36,
+          btns: [
+            { cap: 'minimize', w: 46, h: 36, radius: '0px' },
+            { cap: 'toggle-maximize', w: 46, h: 36, radius: '0px' },
+            { cap: 'close', w: 46, h: 36, radius: '0px' },
+          ],
+        });
+        await page.locator('#desktop-caps .desktop-cap.min').click();
+        await page.locator('#desktop-caps .desktop-cap.max').click();
+        await page.locator('#desktop-caps .desktop-cap.close').click();
+        assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize', 'toggleMaximize', 'close']);
+
+        // Maximized state toggles maximize/restore SVG glyphs and aria-label without re-sending inset.
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: true}})));
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Restore');
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), true);
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), false);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max').getAttribute('aria-label'), 'Maximize');
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max .maximize').isVisible(), true);
+        assert.equal(await page.locator('#desktop-caps .desktop-cap.max .restore').isVisible(), false);
+
+        // Usable over data-fpopover and data-fdim scrims.
+        for (const attr of ['data-fpopover', 'data-fdim']) {
+          await page.evaluate(a => { window.titlebarCmds = []; document.documentElement.setAttribute(a, ''); }, attr);
+          const hit = await page.evaluate(() => {
+            const b = document.querySelector('#desktop-caps .desktop-cap.min').getBoundingClientRect();
+            const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+            return !!(el && el.closest('#desktop-caps .desktop-cap.min'));
+          });
+          assert.equal(hit, true, attr + ': Linux caption control stays hit-testable above .frames');
+          await page.locator('#desktop-caps .desktop-cap.min').click();
+          assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize'], attr + ': Linux caption click fires');
+          await page.evaluate(a => document.documentElement.removeAttribute(a), attr);
+        }
+
+        // Usable above a modal <dialog> in the shell document (top layer, not inert) and survives close+remove.
+        await page.evaluate(() => {
+          window.titlebarCmds = [];
+          let dlg = document.getElementById('workflow-settings');
+          if (!dlg) {
+            dlg = document.createElement('dialog');
+            dlg.id = 'test-shell-modal';
+            document.body.appendChild(dlg);
+          }
+          dlg.showModal();
+          window.__testModal = dlg;
+        });
+        const modalHit = await page.evaluate(() => {
+          const b = document.querySelector('#desktop-caps .desktop-cap.close').getBoundingClientRect();
+          const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          return !!(el && el.closest('#desktop-caps .desktop-cap.close'));
+        });
+        assert.equal(modalHit, true, 'Linux caption control stays above modal <dialog> top layer');
+        await page.locator('#desktop-caps .desktop-cap.close').click();
+        assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['close'], 'Linux caption control stays clickable (not inert) over modal <dialog>');
+        // Nested transient confirm dialog calling close() + remove() evacuates #desktop-caps cleanly.
+        await page.evaluate(() => {
+          window.titlebarCmds = [];
+          const transient = document.createElement('dialog');
+          document.body.appendChild(transient);
+          transient.showModal();
+          transient.close();
+          transient.remove();
+          window.__testModal.close();
+          if (window.__testModal.id === 'test-shell-modal') window.__testModal.remove();
+          delete window.__testModal;
+        });
+        assert.equal(await page.evaluate(() => document.getElementById('desktop-caps')?.parentNode === document.body), true, '#desktop-caps returns to body after modal dialogs close');
+        await page.locator('#desktop-caps .desktop-cap.min').click();
+        assert.deepEqual(await page.evaluate(() => window.titlebarCmds), ['minimize']);
+
+        for (const width of [1680, 1280, 960, 800]) {
+          await page.setViewportSize({width, height: 900});
+          await shot(page, 'titlebar-unified-linux-' + theme + '-' + width);
+        }
+
+        await page.locator('#desktop-home').click();
+        await page.waitForURL(url => url.pathname === '/');
+
+        assert.deepEqual(errors, [], theme + ': page errors');
+        await context.close();
+        continue;
+      }
       // Wide: the Variant D topbar spans full width (0..vw) while the docked rail
       // sits flush on the left below the 36px topbar and ends above the 26px bottom bar;
       // #railbtn stays visible in Top-Left to toggle wide collapse.

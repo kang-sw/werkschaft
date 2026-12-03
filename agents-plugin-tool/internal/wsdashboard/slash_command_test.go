@@ -98,6 +98,7 @@ function followConvo() {}
 // the next section's.
 func slashSection(t *testing.T, src string) string {
 	t.Helper()
+	src = strings.ReplaceAll(src, "\r\n", "\n")
 	block := regexp.MustCompile(`(?s)\n  // --- composer slash commands -.*?\n  // --- board mentions`).FindString(src)
 	if block == "" {
 		t.Fatal("dashboard.js holds no composer slash commands section before the board mentions one")

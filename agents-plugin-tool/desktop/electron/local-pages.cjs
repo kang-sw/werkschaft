@@ -17,6 +17,14 @@ const { safeSend, currentUrl, logger } = require('./bridge-util.cjs');
 const diagnostics = require('./diagnostics.cjs');
 
 const LOCAL_CHANNELS = Object.freeze({
+  TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
+  TITLEBAR_THEME: 'ws:titlebar:theme',
+  TITLEBAR_INIT: 'ws:titlebar:local-init',
+  TITLEBAR_REPORT: 'ws:titlebar:report',
+  TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
+  TITLEBAR_STATE: 'ws:titlebar:state',
+
   INIT: 'ws:local:init',
   ACTION: 'ws:local:action',
   UPDATE: 'ws:local:update',

@@ -185,12 +185,16 @@ func TestIdleCleanupBackoffFailedShutdownPreservesRetry(t *testing.T) {
 				t.Fatalf("failed shutdown lost ownership: %+v state=%s", result, s.State())
 			}
 			before := calls.Load()
-			waitCleanupRetry(t, s, clock, &calls, before, time.Second)
+			delay := time.Second
+			if inFlight && before == 2 {
+				delay = 2 * time.Second
+			}
+			waitCleanupRetry(t, s, clock, &calls, before, delay)
 			if stale != nil {
 				stale() // Superseded callback must not launch another attempt.
 			}
 			allow.Store(true)
-			clock.Advance(time.Second)
+			clock.Advance(delay)
 			wstestutil.WaitSignal(t, "automatic cleanup retry closes service", s.Done())
 			if calls.Load() != before+1 || clock.count() != 0 {
 				t.Fatalf("retry calls=%d timers=%d", calls.Load(), clock.count())

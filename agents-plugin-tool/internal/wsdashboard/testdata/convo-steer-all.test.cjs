@@ -32,17 +32,20 @@ function createHarness(opts) {
   const lbl = {
     textContent: "전부 즉시 보내기",
   };
+  const kbd = { textContent: "" };
+  const attrs = {};
   const steerAllBtn = {
     id: "convo-steer-all-btn",
     hidden: true,
     disabled: false,
-    querySelector(sel) { return sel === ".d-convo-steer-all-lbl" ? lbl : null; },
+    querySelector(sel) { return sel === ".d-convo-steer-all-lbl" ? lbl : kbd; },
+    setAttribute(key, value) { attrs[key] = value; },
     get offsetHeight() { layoutReads++; return 28; },
     getBoundingClientRect() { layoutReads++; return { width: 120, height: 28 }; },
   };
   const convlive = { id: "r-convlive" };
 
-  const i18n = {
+  const i18n = options.table || {
     "js.steer_all": "전부 즉시 보내기",
     "js.steer_all.count": "전부 즉시 보내기 ({0})",
     "js.steer_all.ok": "전부 전환됨: 세션이 다음 도구 호출 시점에 모두 받습니다.",
@@ -62,6 +65,7 @@ function createHarness(opts) {
   }
 
   const sandbox = {
+    isMacPlatform: options.isMacPlatform || false,
     liveMode: options.liveMode !== false,
     $: (id) => (id === "convo-steer-all-btn" ? steerAllBtn : id === "r-convlive" ? convlive : null),
     doc: {
@@ -90,6 +94,8 @@ function createHarness(opts) {
     api: sandbox.__api,
     btn: steerAllBtn,
     lbl,
+    kbd,
+    attrs,
     posts,
     okNotes,
     warnNotes,
@@ -180,3 +186,137 @@ test("CSS, template, input, and delegated action contracts for #convo-steer-all-
   assert.match(inputSrc, /route === "steer" \|\| route === "steer-all"/);
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);
 });
+
+const deliverySrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-delivery.js"), "utf8");
+function flushHarness() {
+  const calls = [], warnings = [], resets = [];
+  const ctx = {
+    rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
+    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], imgs: [],
+    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
+    held: 0, doc: { querySelectorAll() { return Array(ctx.held).fill({}); } },
+    steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
+    onSessionReset(fn) { resets.push(fn); },
+    outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
+    sendMessage(done) {
+      calls.push("message");
+      ctx.completeSend = (accepted = true) => {
+        if (accepted) ctx.outbox.push({ acked: false });
+        if (done) done(accepted);
+      };
+    },
+    noteWarn(s) { warnings.push(s); },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
+  return { ctx, calls, warnings, reset() { resets.forEach(fn => fn()); } };
+}
+test("flush waits for every message acknowledgement even before any SSE held nodes", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.ctext.value = "draft";
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["message"]);
+  ctx.completeSend();
+  assert.deepEqual(calls, ["message"]);
+  ctx.outbox[1].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["message", "steer-all"]);
+});
+test("empty flush is silent, steers held directly, and waits for client outbox", () => {
+  const { ctx, calls, warnings } = flushHarness();
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.held = 2;
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["steer-all"]);
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.equal(calls.length, 1);
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all", "steer-all"]);
+  assert.deepEqual(warnings, []);
+});
+for (const cancel of ["reset", "rid", "failure", "paused"]) {
+  test("flush cancels on " + cancel, () => {
+    const { ctx, calls, reset } = flushHarness();
+    ctx.ctext.value = "draft";
+    ctx.sendAndSteerAll();
+    if (cancel === "reset") reset();
+    if (cancel === "rid") ctx.rid = "two";
+    ctx.completeSend(cancel !== "failure");
+    if (cancel === "paused") ctx.outbox[0].paused = true;
+    ctx.pumpComposerFlush();
+    ctx.outbox.forEach(m => { m.acked = true; m.paused = false; });
+    ctx.pumpComposerFlush();
+    assert.deepEqual(calls, ["message"]);
+  });
+}
+test("non-live flush sends only a draft", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.liveMode = false;
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.ctext.value = "!echo hello";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["message"]);
+});
+for (const field of ["bselections", "bmentions", "closeRequests", "wpicks", "wconsoles", "imgs", "textRefs", "textFiles"]) {
+  test("flush recognizes draft " + field, () => {
+    const { ctx, calls } = flushHarness();
+    ctx[field].push({});
+    ctx.sendAndSteerAll();
+    assert.deepEqual(calls, ["message"]);
+  });
+}
+
+for (const outcome of ["saved", "abort", "switch", "exec"]) {
+  test("Studio flush completion: " + outcome, async () => {
+    let resolveSave, rejectSave, sent = 0, accepted;
+    const save = new Promise((resolve, reject) => { resolveSave = resolve; rejectSave = reject; });
+    const ctx = {
+      rid: "one", composerInputEpoch: 0, deliverySequence: 0,
+      location: { search: "?studio=1" },
+      setTimeout, clearTimeout,
+      author: { requestStudioBeforeSend: () => save },
+      sendMessageNow() { sent++; if (outcome !== "exec") ctx.deliverySequence++; },
+      noteWarn() {}, window: {},
+    };
+    vm.createContext(ctx);
+    const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow()"))
+      .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
+    vm.runInContext(wrapper, ctx);
+    ctx.sendMessage(value => { accepted = value; });
+    await Promise.resolve();
+    if (outcome === "switch") { ctx.rid = "two"; ctx.composerInputEpoch++; }
+    if (outcome === "abort") rejectSave(new Error("cancelled"));
+    else resolveSave();
+    // Wait on the same save/race microtasks, without elapsed-time assumptions.
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    assert.equal(sent, outcome === "abort" || outcome === "switch" ? 0 : 1);
+    if (outcome !== "switch") assert.equal(accepted, outcome === "saved");
+  });
+}
+
+for (const locale of ["en", "ko"]) {
+  for (const isMacPlatform of [false, true]) {
+    test("steer-all shortcut and tooltip: " + locale + " macOS=" + isMacPlatform, () => {
+      const table = JSON.parse(fs.readFileSync(path.join(__dirname, "../../wsi18n/tables", locale + ".json"), "utf8"));
+      const h = createHarness({ table, isMacPlatform });
+      const shortcut = isMacPlatform ? "⌘⇧↵" : "Ctrl+Shift+↵";
+      assert.equal(h.kbd.textContent, shortcut);
+      assert.equal(h.btn.title, table["js.steer_all.title"] + " (" + shortcut + ")");
+      assert.equal(h.attrs["aria-keyshortcuts"], isMacPlatform ? "Meta+Shift+Enter" : "Control+Shift+Enter");
+      h.setHeldButtons([{}, {}]);
+      h.api.syncSteerAll();
+      assert.equal(h.lbl.textContent, table["js.steer_all.count"].replace("{0}", "2"));
+      assert.equal(h.kbd.textContent, shortcut, "count updates preserve hint");
+      assert.ok(tmplSrc.includes('<kbd class="d-convo-steer-all-kbd" aria-hidden="true">Ctrl+Shift+↵</kbd>'));
+      assert.match(convoCss, /d-convo-steer-all-kbd[^}]*--wb-muted-fg/);
+    });
+  }
+}

@@ -8,6 +8,7 @@ const base = process.argv[2], shots = process.argv[3];
     for (const theme of ['dark', 'light']) for (const [label, width] of [['narrow', 700], ['wide', 950]]) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       await page.goto(base + '/add');
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       const result = await page.evaluate(() => {
         const table = document.querySelector('table'), rows = [...table.tBodies[0].rows];
         const bad = table.querySelectorAll('table > ins, table > del, thead > ins, thead > del, tbody > ins, tbody > del, tfoot > ins, tfoot > del, tr > ins, tr > del').length;
@@ -76,6 +77,7 @@ const base = process.argv[2], shots = process.argv[3];
       assert.equal(sizing.prePadL, '0px', 'pre > code keeps zero inline padding');
       if (shots) await page.screenshot({path:path.join(shots, `table-diff-${theme}-${label}.png`), fullPage:true});
       await page.goto(base + '/remove');
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
       assert.equal(await page.locator('table > ins, table > del, thead > ins, thead > del, tbody > ins, tbody > del, tfoot > ins, tfoot > del, tr > ins, tr > del').count(), 0);
       assert(await page.locator('table del.pdg-w').count() > 0, 'deletion case exercised');
       await page.close();

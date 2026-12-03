@@ -13,25 +13,35 @@ type ClientOptions struct {
 	// DialContext is the transport seam; nil uses net.Dialer. Identity and
 	// authentication checks still run on an injected connection.
 	DialContext func(context.Context, string, string) (net.Conn, error)
+	// OnEvent, when non-nil, handles each decoded server event synchronously on
+	// the reply/event reader instead of buffering it in the 32-frame Events
+	// channel. The callback must be non-blocking and must not invoke Client
+	// RPCs, Close, or acquire locks held across RPCs.
+	OnEvent func(Event)
 }
 
-// Client is the frozen v1 adapter. Calls may run concurrently. Events never
-// invoke a callback on the reply reader. Consume Events promptly; overflowing
-// its bounded 32-frame queue closes the connection and requires explicit replay
-// from the last delivered sequence. No mutation is automatically retried.
+// Client is the frozen v1 adapter. Calls may run concurrently. Without OnEvent
+// (or SetEventHandler), events never invoke a callback on the reply reader and
+// overflowing the bounded 32-frame Events queue closes the connection and
+// requires explicit replay from the last delivered sequence. No mutation is
+// automatically retried.
 type Client struct {
-	endpoint   Endpoint
-	conn       net.Conn
-	mu         sync.Mutex
-	pending    map[uint64]chan reply
-	next       uint64
-	err        error
-	write      chan struct{}
-	slots      chan struct{}
-	events     chan Event
-	done       chan struct{}
-	readerDone chan struct{}
-	once       sync.Once
+	features    []string
+	endpoint    Endpoint
+	conn        net.Conn
+	mu          sync.Mutex
+	pending     map[uint64]chan reply
+	next        uint64
+	err         error
+	write       chan struct{}
+	slots       chan struct{}
+	events      chan Event
+	eventMu     sync.Mutex
+	onEvent     func(Event)
+	streamOrder uint64
+	done        chan struct{}
+	readerDone  chan struct{}
+	once        sync.Once
 }
 
 func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, error) {
@@ -74,7 +84,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, refusal("identity", "holder hello does not match endpoint")
 	}
 	if h.BinaryHash != e.BinaryHash {
-		return nil, binaryReplacementError(e.BinaryHash, h.BinaryHash)
+		return nil, binaryReplacementErrorForKind(e.BinaryHash, h.BinaryHash, holderKind(e.Kind))
 	}
 	b, _ := encodeFrame(request{Op: "auth", RequestID: 1, Authorization: "Bearer " + e.Token, ProtocolVersion: ProtocolVersion})
 	if err = writeFull(conn, b); err != nil {
@@ -97,7 +107,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		return nil, ctx.Err()
 	}
 	conn.SetDeadline(time.Time{})
-	c := &Client{endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), done: make(chan struct{}), readerDone: make(chan struct{})}
+	c := &Client{features: h.Features, endpoint: e, conn: conn, pending: make(map[uint64]chan reply), next: 1, write: make(chan struct{}, 1), slots: make(chan struct{}, 128), events: make(chan Event, 32), onEvent: o.OnEvent, done: make(chan struct{}), readerDone: make(chan struct{})}
 	ok = true
 	go c.read(r)
 	return c, nil
@@ -106,6 +116,31 @@ func (c *Client) Endpoint() Endpoint    { return c.endpoint }
 func (c *Client) Events() <-chan Event  { return c.events }
 func (c *Client) Done() <-chan struct{} { return c.done }
 func (c *Client) Err() error            { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
+
+// SetEventHandler installs (or clears, when nil) a synchronous event dispatcher
+// on the reply/event reader, bypassing the 32-frame Events buffer. Any events
+// already buffered in Events are delivered to fn in FIFO order before returning.
+// fn must be non-blocking and must not invoke Client RPCs, Close, or acquire
+// locks held across RPCs.
+func (c *Client) SetEventHandler(fn func(Event)) {
+	c.eventMu.Lock()
+	defer c.eventMu.Unlock()
+	c.onEvent = fn
+	if fn == nil {
+		return
+	}
+	for {
+		select {
+		case ev, ok := <-c.events:
+			if !ok {
+				return
+			}
+			fn(ev)
+		default:
+			return
+		}
+	}
+}
 func (c *Client) fail(err error) {
 	c.once.Do(func() { c.mu.Lock(); c.err = err; close(c.done); c.mu.Unlock(); c.conn.Close() })
 }
@@ -140,6 +175,8 @@ func (c *Client) read(r *bufio.Reader) {
 				c.fail(refusal("malformed", "invalid reply"))
 				return
 			}
+			c.streamOrder++
+			rep.streamOrder = c.streamOrder
 			c.mu.Lock()
 			ch := c.pending[rep.RequestID]
 			delete(c.pending, rep.RequestID)
@@ -154,35 +191,48 @@ func (c *Client) read(r *bufio.Reader) {
 			c.fail(refusal("malformed", "invalid event"))
 			return
 		}
+		event.StreamOrder = c.streamOrder
+		c.eventMu.Lock()
+		if fn := c.onEvent; fn != nil {
+			fn(event)
+			c.eventMu.Unlock()
+			continue
+		}
 		select {
 		case c.events <- event:
+			c.eventMu.Unlock()
 		default:
+			c.eventMu.Unlock()
 			c.fail(uncertain("slow_consumer", "event queue full; reconnect and replay", event.ChildID))
 			return
 		}
 	}
 }
 func (c *Client) call(ctx context.Context, req request, result any, mutation bool) error {
+	_, err := c.callWithOrder(ctx, req, result, mutation)
+	return err
+}
+func (c *Client) callWithOrder(ctx context.Context, req request, result any, mutation bool) (uint64, error) {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	defer func() { <-c.slots }()
 	select {
 	case c.write <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
 		<-c.write
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	c.next++
 	req.RequestID = c.next
@@ -193,7 +243,7 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 	b, err := encodeFrame(req)
 	if err != nil {
 		<-c.write
-		return bad("request exceeds frame limit")
+		return 0, bad("request exceeds frame limit")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -204,27 +254,27 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 	<-c.write
 	if err != nil {
 		c.fail(err)
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 	select {
 	case rep := <-ch:
 		if !rep.OK {
 			if rep.Error == nil {
-				return refusal("malformed", "missing reply error")
+				return 0, refusal("malformed", "missing reply error")
 			}
-			return rep.Error
+			return 0, rep.Error
 		}
 		if result != nil {
 			if err := json.Unmarshal(rep.Result, result); err != nil {
-				return c.callFailure(mutation, req.ChildID)
+				return 0, c.callFailure(mutation, req.ChildID)
 			}
 		}
-		return nil
+		return rep.streamOrder, nil
 	case <-ctx.Done():
 		if mutation {
-			return uncertain("outcome_unknown", ctx.Err().Error(), req.ChildID)
+			return 0, uncertain("outcome_unknown", ctx.Err().Error(), req.ChildID)
 		}
-		return ctx.Err()
+		return 0, ctx.Err()
 	case <-c.done:
 		// A shutdown reply can be read immediately before server EOF. Prefer its
 		// already-buffered reply over the connection's close notification.
@@ -232,16 +282,18 @@ func (c *Client) call(ctx context.Context, req request, result any, mutation boo
 		case rep := <-ch:
 			if rep.OK {
 				if result != nil {
-					return json.Unmarshal(rep.Result, result)
+					if err := json.Unmarshal(rep.Result, result); err != nil {
+						return 0, err
+					}
 				}
-				return nil
+				return rep.streamOrder, nil
 			}
 			if rep.Error != nil {
-				return rep.Error
+				return 0, rep.Error
 			}
 		default:
 		}
-		return c.callFailure(mutation, req.ChildID)
+		return 0, c.callFailure(mutation, req.ChildID)
 	}
 }
 func (c *Client) callFailure(mutation bool, id string) error {
@@ -254,6 +306,24 @@ func (c *Client) callFailure(mutation bool, id string) error {
 	}
 	return err
 }
+func (c *Client) Supports(feature string) bool {
+	for _, f := range c.features {
+		if f == feature {
+			return true
+		}
+	}
+	return false
+}
+func (c *Client) CaptureNote(ctx context.Context, id, text string) (bool, error) {
+	if !c.Supports("capture_note") {
+		return false, refusal("unsupported_feature", "holder does not support capture_note")
+	}
+	var v struct {
+		Captured bool `json:"captured"`
+	}
+	err := c.call(ctx, request{Op: "capture_note", ChildID: id, Text: text}, &v, true)
+	return v.Captured, err
+}
 func (c *Client) Reserve(ctx context.Context) (string, error) {
 	var v struct {
 		ChildID string `json:"child_id"`
@@ -263,8 +333,18 @@ func (c *Client) Reserve(ctx context.Context) (string, error) {
 }
 func (c *Client) Spawn(ctx context.Context, spec SpawnSpec) (Status, error) {
 	// Local validation catches omitted env even before a socket write.
-	if _, _, _, err := normalizeSpec(spec); err != nil {
+	if spec.Mode == modePTY || holderKind(c.endpoint.Kind).isPTY() {
+		if err := c.requirePTY("pty_spawn"); err != nil {
+			return Status{}, err
+		}
+	}
+	if _, _, _, err := normalizeSpecForKind(spec, holderKind(c.endpoint.Kind)); err != nil {
 		return Status{}, err
+	}
+	for feature, used := range map[string]bool{"ring_skip": spec.RingSkip != "", "ring_pulse": spec.RingPulse != "", "http2_capture": spec.HTTP2Capture != nil, "coalesce": spec.Coalesce} {
+		if used && !c.Supports(feature) {
+			return Status{}, refusal("unsupported_feature", "holder does not support "+feature)
+		}
 	}
 	var v Status
 	err := c.call(ctx, request{Op: "spawn", ChildID: spec.ChildID, Spec: &spec}, &v, true)
@@ -272,12 +352,14 @@ func (c *Client) Spawn(ctx context.Context, spec SpawnSpec) (Status, error) {
 }
 func (c *Client) Attach(ctx context.Context, id string, from uint64) (Fence, error) {
 	var v Fence
-	err := c.call(ctx, request{Op: "attach", ChildID: id, FromSeq: from}, &v, true)
+	order, err := c.callWithOrder(ctx, request{Op: "attach", ChildID: id, FromSeq: from}, &v, true)
+	v.ReplyOrder = order
 	return v, err
 }
 func (c *Client) Replay(ctx context.Context, id string, epoch, from uint64) (Fence, error) {
 	var v Fence
-	err := c.call(ctx, request{Op: "replay", ChildID: id, AttachmentEpoch: epoch, FromSeq: from}, &v, false)
+	order, err := c.callWithOrder(ctx, request{Op: "replay", ChildID: id, AttachmentEpoch: epoch, FromSeq: from}, &v, false)
+	v.ReplyOrder = order
 	return v, err
 }
 func (c *Client) Stdin(ctx context.Context, id string, epoch uint64, data []byte, eof bool) (int, error) {
@@ -296,6 +378,16 @@ func (c *Client) Signal(ctx context.Context, id string, epoch uint64, signal str
 func (c *Client) Stop(ctx context.Context, id string, epoch uint64) error {
 	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch}, nil, true)
 }
+
+// RequestStop waits for acceptance, leaving termination owned by the holder even
+// if this connection closes. Older endpoints retain their synchronous Stop.
+func (c *Client) RequestStop(ctx context.Context, id string, epoch uint64) error {
+	if !c.Supports("request_stop") {
+		return c.Stop(ctx, id, epoch)
+	}
+	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch, RequestOnly: true}, nil, true)
+}
+
 func (c *Client) Status(ctx context.Context, id string) (Status, error) {
 	var v Status
 	err := c.call(ctx, request{Op: "status", ChildID: id}, &v, false)
@@ -313,4 +405,20 @@ func (c *Client) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResul
 	var v ShutdownResult
 	err := c.call(ctx, request{Op: "shutdown", ShutdownOptions: o}, &v, true)
 	return v, err
+}
+
+func (c *Client) requirePTY(feature string) error {
+	if !holderKind(c.endpoint.Kind).isPTY() || !c.Supports(feature) {
+		return refusal("unsupported_feature", "holder does not support PTY "+feature)
+	}
+	return nil
+}
+func (c *Client) Resize(ctx context.Context, id string, epoch uint64, rows, cols int) error {
+	if err := c.requirePTY("resize"); err != nil {
+		return err
+	}
+	if err := validateSize(rows, cols); err != nil {
+		return err
+	}
+	return c.call(ctx, request{Op: "resize", ChildID: id, AttachmentEpoch: epoch, Rows: rows, Cols: cols}, nil, true)
 }

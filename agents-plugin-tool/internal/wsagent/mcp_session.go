@@ -54,15 +54,35 @@ const (
 // start that never reports (a failed launch) reaches it.
 var mcpStartWait = 10 * time.Second
 
-// mcpRejoinWait bounds how long an unknown token waits for the daemon's
-// startup rejoin. Dashboard publication waits for the initial holder scan,
-// but a runner can serve in-process requests while rejoining. A request
-// that exhausts this wait is refused if the token is still unknown.
+// mcpRejoinWait bounds how long a persisted token pending startup recovery
+// waits for its session to finish restoring before returning a transient 503.
 var mcpRejoinWait = 8 * time.Second
 
-// mcpAfterMiss is a test hook: it runs between an unknown token's first
-// lookup and its wait for the rejoin.
+// mcpAfterMiss is a test hook: it runs between a pending token's first lookup
+// and its wait for startup recovery to settle.
 var mcpAfterMiss func()
+
+// mcpAfterStartWait is a test hook: it runs once a token enters its bounded
+// wait for process start readiness (t.ready).
+var mcpAfterStartWait func()
+
+// mcpPendingRecovery tracks one persisted session token scheduled for startup
+// reattach until restoration succeeds, fails, or the startup recovery pass ends.
+type mcpPendingRecovery struct {
+	replyID   string
+	attemptID string
+	done      chan struct{}
+}
+
+// newRecoveryAttemptID draws a non-secret correlation identifier for one
+// pending startup token recovery attempt.
+func newRecoveryAttemptID() string {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "rec-0"
+	}
+	return "rec-" + hex.EncodeToString(raw)
+}
 
 // MCPSession attaches a harness's ws-mcp over the daemon's HTTP route
 // instead of the stdio launcher.
@@ -136,6 +156,7 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 		r.mcpTokens, r.mcpTokenOf = map[string]*mcpToken{}, map[string]string{}
 	}
 	r.mcpTokens[token], r.mcpTokenOf[id] = t, token
+	r.clearPendingMCPRecoveryLocked(id, token)
 	version := r.opts.DaemonVersion
 	return &MCPSession{
 		URL:       r.endpoint + wsdashboard.ProxyHTTPPath,
@@ -257,6 +278,9 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 		current, workerLevel := c.rec, c.workerPermissionLevel
 		c.mu.Unlock()
 		if current.Lead {
+			if current.CompanionRole == companionRoleRigStudio {
+				return wsfs.AuthorityWorkdirWrite
+			}
 			selected, explicit, readErr := c.r.cachedPermissionSelection(current.ReplyID, c.dir)
 			level, _, err := c.r.resolveLeadPermission(current, selected, explicit, readErr)
 			if err != nil {
@@ -357,11 +381,137 @@ func (r *Runner) voidMCPLocked(id string) {
 	delete(r.mcpTokenOf, id)
 }
 
+// mcpTokenEligibleForRecovery reports whether rec carries a persisted HTTP
+// MCP token that startup reattach is scheduled to restore.
+func (r *Runner) mcpTokenEligibleForRecovery(rec Record) bool {
+	if r.opts.Holders == nil || rec.HolderID == "" || rec.MCPToken == "" || rec.MCPEnv == nil {
+		return false
+	}
+	if r.durableProcess(rec.Backend) {
+		return false
+	}
+	if rec.Lead {
+		if rec.MCPHolder != "" && rec.MCPHolder != rec.HolderID {
+			return false
+		}
+		if rec.MCPToolset != companionMCPToolset(rec.CompanionRole) {
+			return false
+		}
+		if r.mcpURL() != "" && !r.servesMCPURL(rec.MCPURL) {
+			return false
+		}
+		return true
+	}
+	if !r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+		return false
+	}
+	if rec.MCPHolder != rec.HolderID {
+		return false
+	}
+	if r.admitWorkerRecord(rec) != nil {
+		return false
+	}
+	if r.mcpURL() != "" && !r.servesMCPURL(rec.MCPURL) {
+		return false
+	}
+	return true
+}
+
+// registerPendingMCPRecovery registers token as pending startup recovery for
+// conversation replyID. Call synchronously during startup before conversation
+// loops or HTTP proxy requests can observe the runner.
+func (r *Runner) registerPendingMCPRecovery(replyID, token string) {
+	if replyID == "" || token == "" {
+		return
+	}
+	attemptID := newRecoveryAttemptID()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.mcpTokens[token] != nil {
+		return
+	}
+	r.clearPendingMCPRecoveryLocked(replyID, token)
+	if r.mcpPending == nil {
+		r.mcpPending = map[string]*mcpPendingRecovery{}
+		r.mcpPendingByID = map[string]string{}
+	}
+	r.mcpPending[token] = &mcpPendingRecovery{
+		replyID:   replyID,
+		attemptID: attemptID,
+		done:      make(chan struct{}),
+	}
+	r.mcpPendingByID[replyID] = token
+}
+
+// clearPendingMCPRecovery removes and signals any pending startup recovery
+// entry for conversation replyID.
+func (r *Runner) clearPendingMCPRecovery(replyID string) {
+	if replyID == "" {
+		return
+	}
+	r.mu.Lock()
+	r.clearPendingMCPRecoveryByIDLocked(replyID)
+	r.mu.Unlock()
+}
+
+func (r *Runner) removePendingMCPRecoveryEntryLocked(token string, p *mcpPendingRecovery) {
+	delete(r.mcpPending, token)
+	if r.mcpPendingByID[p.replyID] == token {
+		delete(r.mcpPendingByID, p.replyID)
+	}
+	// Clear wait-miss correlation for failed/discarded tokens immediately; an
+	// active token installed right before this call keeps its miss entry so
+	// restoreWorkerMCP can log it via takeMCPWaitMiss.
+	if r.mcpTokens[token] == nil && r.mcpWaitMisses != nil {
+		delete(r.mcpWaitMisses, sha256.Sum256([]byte(token)))
+	}
+	close(p.done)
+	if len(r.mcpPending) == 0 {
+		r.mcpPending = nil
+		r.mcpPendingByID = nil
+		if len(r.mcpWaitMisses) == 0 {
+			r.mcpWaitMisses = nil
+		}
+	}
+}
+
+func (r *Runner) clearPendingMCPRecoveryByIDLocked(replyID string) {
+	token, ok := r.mcpPendingByID[replyID]
+	if !ok {
+		return
+	}
+	delete(r.mcpPendingByID, replyID)
+	if p := r.mcpPending[token]; p != nil && p.replyID == replyID {
+		r.removePendingMCPRecoveryEntryLocked(token, p)
+	}
+}
+
+func (r *Runner) clearPendingMCPRecoveryLocked(replyID, token string) {
+	if replyID != "" {
+		r.clearPendingMCPRecoveryByIDLocked(replyID)
+	}
+	if token == "" {
+		return
+	}
+	if p := r.mcpPending[token]; p != nil {
+		r.removePendingMCPRecoveryEntryLocked(token, p)
+	}
+}
+
+func (r *Runner) clearAllPendingMCPRecoveryLocked() {
+	for token, p := range r.mcpPending {
+		r.removePendingMCPRecoveryEntryLocked(token, p)
+	}
+	r.mcpPending = nil
+	r.mcpPendingByID = nil
+	r.mcpWaitMisses = nil
+}
+
 // ResolveMCPToken resolves a live session token to its process's hello and
 // a channel closed once the token is void (wsdashboard.AgentMCPTokenHost).
 // A token whose process has not reported its start yet waits for it, up
-// to mcpStartWait; an unknown token waits for the startup rejoin, up to
-// mcpRejoinWait, since that scan restores a replaced daemon's workers.
+// to mcpStartWait; a persisted token pending startup recovery waits for its
+// recovery channel, up to mcpRejoinWait; an unknown token fails at once.
 func (r *Runner) ResolveMCPToken(token string) (wsdashboard.ProxyHello, <-chan struct{}, bool) {
 	hello, void, reason := r.ResolveMCPTokenWithReason(token)
 	return hello, void, reason == ""
@@ -370,7 +520,17 @@ func (r *Runner) ResolveMCPToken(token string) (wsdashboard.ProxyHello, <-chan s
 // ResolveMCPTokenWithReason returns the same resolution with a local
 // diagnostic reason on failure (wsdashboard.AgentMCPTokenDiagnostics).
 func (r *Runner) ResolveMCPTokenWithReason(token string) (wsdashboard.ProxyHello, <-chan struct{}, string) {
-	return r.resolveMCPToken(token, true)
+	hello, void, reason, _, _ := r.resolveMCPTokenContext(context.Background(), token, true)
+	return hello, void, reason
+}
+
+// ResolveMCPTokenContext resolves token while respecting ctx cancellation,
+// returning a non-secret recoveryAttemptID when the request waited on pending
+// startup recovery and transient=true when the failure is temporary (recovery
+// wait timeout, request cancellation, or daemon shutdown) rather than an
+// invalid or revoked token.
+func (r *Runner) ResolveMCPTokenContext(ctx context.Context, token string) (wsdashboard.ProxyHello, <-chan struct{}, string, string, bool) {
+	return r.resolveMCPTokenContext(ctx, token, true)
 }
 
 // ResolveCredentialToken resolves a live session token for the daemon's
@@ -380,7 +540,7 @@ func (r *Runner) ResolveMCPTokenWithReason(token string) (wsdashboard.ProxyHello
 // bound when the token was drawn, never what the caller claims. Unlike
 // ResolveMCPToken it is not the harness reaching ws-mcp.
 func (r *Runner) ResolveCredentialToken(token string) (wsdashboard.CredentialSession, bool) {
-	hello, void, reason := r.resolveMCPToken(token, false)
+	hello, void, reason, _, _ := r.resolveMCPTokenContext(context.Background(), token, false)
 	if reason != "" {
 		return wsdashboard.CredentialSession{}, false
 	}
@@ -399,42 +559,62 @@ func (r *Runner) ResolveCredentialToken(token string) (wsdashboard.CredentialSes
 	return session, true
 }
 
-// resolveMCPToken resolves token as ResolveMCPToken does; connect marks the
-// token's first resolution as the harness reaching ws-mcp
+// resolveMCPTokenContext resolves token as ResolveMCPTokenContext does;
+// connect marks the token's first resolution as the harness reaching ws-mcp
 // (MCPSession.Connected).
-func (r *Runner) resolveMCPToken(token string, connect bool) (wsdashboard.ProxyHello, <-chan struct{}, string) {
+func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, connect bool) (wsdashboard.ProxyHello, <-chan struct{}, string, string, bool) {
 	if token == "" {
-		return wsdashboard.ProxyHello{}, nil, "missing bearer"
+		return wsdashboard.ProxyHello{}, nil, "missing bearer", "", false
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	reason := "token unknown"
+	recoveryAttemptID := ""
+	transient := false
 	expired := false
 	r.mu.Lock()
 	t := r.mcpTokens[token]
+	var pending *mcpPendingRecovery
+	if t == nil {
+		pending = r.mcpPending[token]
+	}
 	r.mu.Unlock()
-	if t == nil && r.started.Load() {
-		// Unknown until the startup rejoin finished: the token may be a
-		// surviving worker's, restored by that scan. Afterwards it is
-		// unknown for good.
+	if t == nil && pending != nil {
+		// This persisted token is scheduled for startup reattach: perform a
+		// lock-free bounded wait until its recovery settles, ctx cancels, or
+		// the daemon stops. Genuinely unknown tokens bypass this branch and
+		// fail 401 immediately.
+		recoveryAttemptID = pending.attemptID
 		if mcpAfterMiss != nil {
 			mcpAfterMiss()
 		}
 		select {
-		case <-r.rejoined:
+		case <-pending.done:
+		case <-ctx.Done():
+			return wsdashboard.ProxyHello{}, nil, "request canceled", recoveryAttemptID, true
+		case <-r.quit:
+			return wsdashboard.ProxyHello{}, nil, "daemon stopping", recoveryAttemptID, true
 		default:
 			wait := time.NewTimer(mcpRejoinWait)
 			select {
-			case <-r.rejoined:
+			case <-pending.done:
+			case <-ctx.Done():
+				wait.Stop()
+				return wsdashboard.ProxyHello{}, nil, "request canceled", recoveryAttemptID, true
 			case <-r.quit:
-				reason = "daemon stopping"
+				wait.Stop()
+				return wsdashboard.ProxyHello{}, nil, "daemon stopping", recoveryAttemptID, true
 			case <-wait.C:
 				reason = "rejoin wait expired"
+				transient = true
 				expired = true
 			}
 			wait.Stop()
 		}
-		// Read again whichever way the wait ended: the rejoin may have
-		// restored the token between the first lookup and the wait, so a
-		// rejoin that was already done is no reason to refuse it.
+		// Re-lookup active token after the wait settles: restoration installs
+		// r.mcpTokens[token] before closing pending.done, so a resolved token
+		// proceeds even if it finished between lookup and wait.
 		r.mu.Lock()
 		t = r.mcpTokens[token]
 		if t == nil && expired && connect {
@@ -443,20 +623,35 @@ func (r *Runner) resolveMCPToken(token string, connect bool) (wsdashboard.ProxyH
 		r.mu.Unlock()
 	}
 	if t == nil {
-		return wsdashboard.ProxyHello{}, nil, reason
+		return wsdashboard.ProxyHello{}, nil, reason, recoveryAttemptID, transient
 	}
-	timer := time.NewTimer(mcpStartWait)
-	defer timer.Stop()
 	select {
 	case <-t.ready:
 	case <-t.void:
-		return wsdashboard.ProxyHello{}, nil, "token void"
-	case <-timer.C:
-		return wsdashboard.ProxyHello{}, nil, "process start wait expired"
+		return wsdashboard.ProxyHello{}, nil, "token void", recoveryAttemptID, false
+	case <-ctx.Done():
+		return wsdashboard.ProxyHello{}, nil, "request canceled", recoveryAttemptID, true
+	default:
+		if mcpAfterStartWait != nil {
+			mcpAfterStartWait()
+		}
+		timer := time.NewTimer(mcpStartWait)
+		select {
+		case <-t.ready:
+			timer.Stop()
+		case <-t.void:
+			timer.Stop()
+			return wsdashboard.ProxyHello{}, nil, "token void", recoveryAttemptID, false
+		case <-ctx.Done():
+			timer.Stop()
+			return wsdashboard.ProxyHello{}, nil, "request canceled", recoveryAttemptID, true
+		case <-timer.C:
+			return wsdashboard.ProxyHello{}, nil, "process start wait expired", recoveryAttemptID, recoveryAttemptID != ""
+		}
 	}
 	select {
 	case <-t.void:
-		return wsdashboard.ProxyHello{}, nil, "token void"
+		return wsdashboard.ProxyHello{}, nil, "token void", recoveryAttemptID, false
 	default:
 	}
 	r.mu.Lock()
@@ -476,7 +671,7 @@ func (r *Runner) resolveMCPToken(token string, connect bool) (wsdashboard.ProxyH
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
-	return hello, t.void, ""
+	return hello, t.void, "", recoveryAttemptID, false
 }
 
 // markMCPConvHistoryAccess binds the start-time conv_history_access snapshot
@@ -489,13 +684,16 @@ func (r *Runner) markMCPConvHistoryAccess(id string, on bool) {
 	}
 }
 
-// recordMCPWaitMissLocked only tracks misses while rejoin can still restore
-// a worker. Cap the table because the bearer is untrusted until it matches.
+// recordMCPWaitMissLocked tracks early timeouts while startup recovery or a
+// per-token pending recovery entry can still restore the session. Cap the
+// table because the bearer is untrusted until it matches.
 func (r *Runner) recordMCPWaitMissLocked(token string) {
-	select {
-	case <-r.rejoined:
-		return
-	default:
+	if r.mcpPending[token] == nil {
+		select {
+		case <-r.rejoined:
+			return
+		default:
+		}
 	}
 	const maxMisses = 256
 	if len(r.mcpWaitMisses) >= maxMisses {
@@ -516,13 +714,35 @@ func (r *Runner) takeMCPWaitMiss(token string) bool {
 	digest := sha256.Sum256([]byte(token))
 	_, missed := r.mcpWaitMisses[digest]
 	delete(r.mcpWaitMisses, digest)
+	if len(r.mcpWaitMisses) == 0 {
+		r.mcpWaitMisses = nil
+	}
 	return missed
 }
 
 func (r *Runner) finishMCPRejoin() {
+	r.finishMCPRejoinWithActive(nil)
+}
+
+// finishMCPRejoinWithActive closes the startup publication barrier (r.rejoined)
+// and clears pending recovery entries for conversations that are no longer
+// actively reattaching, while preserving entries for conversations in keep
+// (e.g. a worker still awaiting an incomplete census or detached holder) until
+// their own terminal restore/failure/shutdown event.
+func (r *Runner) finishMCPRejoinWithActive(keep map[string]bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.mcpWaitMisses = nil
+	for token, p := range r.mcpPending {
+		if keep[p.replyID] {
+			continue
+		}
+		r.removePendingMCPRecoveryEntryLocked(token, p)
+	}
+	if len(r.mcpPending) == 0 {
+		r.mcpPending = nil
+		r.mcpPendingByID = nil
+		r.mcpWaitMisses = nil
+	}
 	r.rejoinOnce.Do(func() { close(r.rejoined) })
 }
 
@@ -616,6 +836,16 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
+	rec.MCPToolset = ""
+}
+
+// companionMCPToolset is the tool list a companion role's process is drawn
+// with; "" for roles whose list does not version.
+func companionMCPToolset(role string) string {
+	if role == companionRoleRigStudio {
+		return strings.Join(RigStudioToolset, ",")
+	}
+	return ""
 }
 
 // mcpURL is the HTTP route a process started now is given, or "" when the

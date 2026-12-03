@@ -20,6 +20,12 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 	}
+	if !ev.Replay && c.handleMissingNativeSession(ev) {
+		return
+	}
+	if !ev.Replay && (ev.SessionID != "" || ev.TurnStart || (ev.Live != nil && ev.Live.Kind == wslive.KindReply)) {
+		c.confirmNativeSession()
+	}
 	quiet := ev.Replay
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
@@ -626,6 +632,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	c.resumeFallbackRetried = false
+	c.resumeInputs = nil
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
 	if turnErr != "" {
@@ -712,6 +720,9 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 		rec.DashboardControlAccess = enabled
 	}); err != nil {
 		return err
+	}
+	if !enabled && c.r.opts.OnRevokeDaemonGrants != nil {
+		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
 	}
 	c.changed(false)
 	return nil
@@ -925,7 +936,7 @@ func (c *conv) harnessReported(report HarnessReport, quiet bool) {
 	caps := profile.Resolve(role, report.Version)
 	caps.demote(report.Demoted)
 	if c.rec.CompanionRole == companionRoleRigStudio && caps.Grade(ItemApproval) != GradeNative {
-		c.setStatus(func() { c.lastErr = "rig-studio harness lacks native approval; choose claude or agy" })
+		c.setStatus(func() { c.lastErr = "rig-studio harness lacks native approval; choose claude, agy, codex, or werk" })
 		c.stopProcess("")
 		c.notifyProcessCrash()
 		return

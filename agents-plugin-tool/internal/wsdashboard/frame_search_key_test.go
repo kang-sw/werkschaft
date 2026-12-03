@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestSearchKeyFromDocFrame pins Ctrl+K / Ctrl+Space pressed inside a topic
+// TestSearchKeyFromDocFrame pins Ctrl+K / Cmd+K pressed inside a topic
 // body frame: the frame hands the key to the host as {wbDoc: "search"}
 // (wswhiteboard TestDocFrameHandsSearchKey), and the host's frame listener,
 // which answers only its own body frames (docFrame), opens the palette

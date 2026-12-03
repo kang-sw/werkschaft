@@ -263,6 +263,7 @@ func tools() []map[string]any {
 		},
 	}
 	toolList = append(toolList, execFSWebTools()...)
+	toolList = append(toolList, studioTools()...)
 	toolList = append(toolList, configTools()...)
 	toolList = append(toolList, gitWorktreeTools()...)
 	toolList = append(toolList,
@@ -345,14 +346,13 @@ func tools() []map[string]any {
 		},
 		map[string]any{
 			"name":        "playbook.render",
-			"description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or tier_override names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
+			"description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer also reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key":   stringProperty(sessionKeyPropertyDescription),
-					"name":          stringProperty("Playbook name (bare stem)."),
+					"name":          stringProperty("<stem>[:<group>][:<size>]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge."),
 					"root_override": stringProperty("Delegate worktree path: the tmp file and child key bind to its Git worktree root."),
-					"tier_override": stringProperty("small, medium, large, or xlarge: replaces the playbook's tier for this render. Unknown tiers are rejected."),
 				},
 				"required": []string{"name"},
 			},

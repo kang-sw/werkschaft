@@ -30,6 +30,7 @@ const (
 	supervisorTick          = 5 * time.Minute
 	supervisorTurnThreshold = 10 * time.Minute
 	supervisorCheckSpacing  = 15 * time.Minute
+	supervisorRetryBackoff  = time.Minute
 	supervisorTriageTimeout = 60 * time.Second
 	supervisorAlertTimeout  = 120 * time.Second
 	supervisorDiffTimeout   = 10 * time.Second
@@ -145,11 +146,13 @@ func (r *Runner) supervisorWiring() SupervisorWiring {
 }
 
 // supervisorState is one conversation's supervisor bookkeeping, under c.mu.
-// turn is the TurnStartedAt the per-turn fields (lastCheck, alerts, watch)
-// belong to; cooldownUntil belongs to the conversation and survives turns.
+// turn is the TurnStartedAt the check/retry/alert fields belong to;
+// cooldownUntil belongs to the conversation and survives turns.
 type supervisorState struct {
 	turn          int64
 	lastCheck     time.Time
+	retryAfter    time.Time
+	retryBackoff  time.Duration
 	alerts        int
 	watch         bool
 	inFlight      bool
@@ -177,10 +180,8 @@ func (r *Runner) startSupervisor() {
 	}()
 }
 
-// superviseTick runs the clock gate over every resident conversation and
-// starts a check for each one that passes. Its only I/O is the Policy's
-// config read (stat-revalidated) for a worker due a check. The returned
-// group finishes when the started checks have.
+// superviseTick starts one serial batch. A batch still running at the next
+// tick owns dispatch until it drains, so checks never pile up behind a pool slot.
 func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	w := r.supervisorWiring()
@@ -188,41 +189,55 @@ func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 		return &wg
 	}
 	r.mu.Lock()
+	if r.closing || r.supervisorRunning {
+		r.mu.Unlock()
+		return &wg
+	}
+	r.supervisorRunning = true
 	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
 		convs = append(convs, c)
 	}
+	r.wg.Add(1)
 	r.mu.Unlock()
-	for _, c := range convs {
-		rec, ok := c.superviseCandidate(now)
-		if !ok {
-			continue
-		}
-		resolver := c.rolloutResolver(rec)
-		pol := w.Policy(&resolver, rec.Backend, rec)
-		if !pol.Enabled {
-			continue
-		}
-		pol = pol.withDefaults()
-		turn, ok := c.superviseGate(now, pol)
-		if !ok {
-			continue
-		}
-		wg.Add(1)
-		r.wg.Add(1)
-		go func() {
-			defer r.wg.Done()
-			defer wg.Done()
-			r.superviseCheck(c, w, pol, turn)
+	wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer wg.Done()
+		defer func() {
+			r.mu.Lock()
+			r.supervisorRunning = false
+			r.mu.Unlock()
 		}()
-	}
+		for _, c := range convs {
+			select {
+			case <-r.quit:
+				return
+			default:
+			}
+			rec, ok := c.superviseCandidate(now)
+			if !ok {
+				continue
+			}
+			resolver := c.rolloutResolver(rec)
+			pol := w.Policy(&resolver, rec.Backend, rec)
+			if !pol.Enabled {
+				continue
+			}
+			pol = pol.withDefaults()
+			turn, ok := c.superviseGate(now, pol)
+			if ok {
+				r.superviseCheck(c, w, pol, turn)
+			}
+		}
+	}()
 	return &wg
 }
 
 // superviseCandidate copies the record of a conversation the supervisor
 // may watch: an open spawned worker (a recorded parent, not a lead) in a
-// running turn past the threshold, with no check in flight and none within
-// the spacing. Only such a worker costs a Policy read.
+// running turn past the threshold, with no check in flight and its check or
+// retry deadline reached. Only such a worker costs a Policy read.
 func (c *conv) superviseCandidate(now time.Time) (Record, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -233,15 +248,15 @@ func (c *conv) superviseCandidate(now time.Time) (Record, bool) {
 	if now.Sub(time.UnixMilli(turn)) <= supervisorTurnThreshold {
 		return Record{}, false
 	}
-	if c.sup.turn == turn && !c.sup.lastCheck.IsZero() && now.Sub(c.sup.lastCheck) < supervisorCheckSpacing {
+	if c.sup.turn == turn && !c.sup.checkDue(now) {
 		return Record{}, false
 	}
 	return c.rec, true
 }
 
-// superviseGate is the pure clock gate: the turn ran past the threshold, the
-// turn's last check is at least the spacing ago (or there was none), and no
-// cooldown or cap rules out an alert. Passing marks a check in flight.
+// superviseGate is the pure clock gate: the turn passed the threshold and
+// its check/retry deadline, and no cooldown or cap rules out an alert.
+// Passing marks a check in flight.
 func (c *conv) superviseGate(now time.Time, pol SupervisorPolicy) (int64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -251,18 +266,47 @@ func (c *conv) superviseGate(now time.Time, pol SupervisorPolicy) (int64, bool) 
 	}
 	if c.sup.turn != turn {
 		c.sup.turn, c.sup.lastCheck, c.sup.alerts, c.sup.watch = turn, time.Time{}, 0, false
+		c.sup.retryAfter, c.sup.retryBackoff = time.Time{}, 0
 	}
 	if now.Sub(time.UnixMilli(turn)) <= supervisorTurnThreshold {
 		return 0, false
 	}
-	if !c.sup.lastCheck.IsZero() && now.Sub(c.sup.lastCheck) < supervisorCheckSpacing {
+	if !c.sup.checkDue(now) {
 		return 0, false
 	}
 	if now.Before(c.sup.cooldownUntil) || c.sup.alerts >= pol.AlertCap {
 		return 0, false
 	}
-	c.sup.inFlight, c.sup.lastCheck = true, now
+	c.sup.inFlight = true
 	return turn, true
+}
+
+func (s *supervisorState) checkDue(now time.Time) bool {
+	if !s.retryAfter.IsZero() {
+		return !now.Before(s.retryAfter)
+	}
+	return s.lastCheck.IsZero() || now.Sub(s.lastCheck) >= supervisorCheckSpacing
+}
+
+// Stage 1 completion, rather than admission, starts the healthy cooldown.
+// Transient errors get bounded exponential retry; success clears that history.
+func (c *conv) superviseTriageFinished(turn int64, now time.Time, success bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sup.turn != turn {
+		return
+	}
+	if success {
+		c.sup.lastCheck = now
+		c.sup.retryAfter, c.sup.retryBackoff = time.Time{}, 0
+		return
+	}
+	backoff := c.sup.retryBackoff * 2
+	if backoff == 0 {
+		backoff = supervisorRetryBackoff
+	}
+	c.sup.retryBackoff = min(backoff, supervisorCheckSpacing)
+	c.sup.retryAfter = now.Add(c.sup.retryBackoff)
 }
 
 // supervisorConfig is the runner config read for rec's project.
@@ -298,7 +342,11 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 		}
 	}()
 	alerted := false
+	triageSucceeded := false
 	defer func() {
+		if !triageSucceeded {
+			c.superviseTriageFinished(turn, r.opts.Now(), false)
+		}
 		c.mu.Lock()
 		c.sup.inFlight = false
 		if !alerted && c.sup.turn == turn {
@@ -324,6 +372,8 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 		r.logSupervisor(snap.rec, "triage check failed: %v", err)
 		return
 	}
+	triageSucceeded = true
+	c.superviseTriageFinished(turn, r.opts.Now(), true)
 	if triage.Verdict != supervisorWatch {
 		return
 	}

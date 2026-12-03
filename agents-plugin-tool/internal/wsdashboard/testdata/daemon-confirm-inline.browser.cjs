@@ -28,8 +28,9 @@ async function waitFor(label, fn, timeoutMs = 10000) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'en-US', serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US', serviceWorkers: 'block' });
     const page = await context.newPage();
+    const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
     const errors = [], posts = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     page.on('request', r => { if (r.url().endsWith('/api/daemon/bridge-reply')) posts.push(r.postDataJSON()); });
@@ -151,10 +152,10 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     p.buttons.forEach(b => inside(b, p.card, 'button inside the card'));
     assert.ok(p.buttons.every(b => b.width >= 32 && b.height >= 32), 'tappable buttons');
     await shot('confirm-in-messenger-dark');
-    await page.emulateMedia({ colorScheme: 'light' });
+    await theme('light');
     await page.waitForTimeout(250);
     await shot('confirm-in-messenger-light');
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await theme('dark');
     await card.locator('[data-daemon-confirm-action="deny"]').click();
     assert.equal((await callB).approved, false);
     await waitFor('card cleared', async () => (await probe()).hidden === true);

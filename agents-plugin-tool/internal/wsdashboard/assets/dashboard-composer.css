@@ -56,6 +56,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .dgrid.live > .d-convo-steer-all:active:not(:disabled) { transform: translateY(1px) scale(.97); }
 .dgrid.live > .d-convo-steer-all:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
 .dgrid.live > .d-convo-steer-all:disabled { opacity: .55; cursor: default; }
+.d-convo-steer-all-kbd { font: 500 10px/1 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; }
 .d-convo-steer-all .i { width: 12px; height: 12px; flex: none; color: var(--wb-primary); }
 .dgrid.live[data-tab="board"] > .d-convo-steer-all, .dgrid.live[data-ctab="files"] > .d-convo-steer-all, .dgrid.live[data-ctab="term"] > .d-convo-steer-all { display: none; }
 @media (min-width: 760px) { .dgrid.live[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) > :is(.d-convo-bottom, .d-convo-steer-all) { display: inline-flex; } }

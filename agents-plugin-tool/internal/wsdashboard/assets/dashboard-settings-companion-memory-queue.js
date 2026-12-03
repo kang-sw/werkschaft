@@ -66,6 +66,20 @@
       wrap.append(ctx.el("div", "cs-mem-empty", ctx.tr("js.settings.companion.memory.loading")));
       return wrap;
     }
+    if (state.pendingFailed && state.pendingItems === null) {
+      var failBox = ctx.el("div", "cs-feedback err");
+      failBox.setAttribute("role", "alert");
+      failBox.dataset.companionPendingError = "1";
+      failBox.append(ctx.el("span", "", ctx.tr("js.settings.companion.memory.load_failed")));
+      var retryBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.account.retry"), function () {
+        loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
+        ctx.rerender();
+      });
+      retryBtn.dataset.companionPendingRetry = "1";
+      failBox.append(retryBtn);
+      wrap.append(failBox);
+      return wrap;
+    }
     var items = Array.isArray(state.pendingItems) ? state.pendingItems : [];
     if (!items.length) {
       wrap.append(ctx.el("div", "cs-mem-empty", ctx.tr("js.settings.companion.memory.approvals_empty")));

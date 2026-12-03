@@ -18,13 +18,18 @@ import (
 // synthetic renderable fallbacks).
 type companionVrmBrowserFixture struct {
 	base   string
+	packs  string
 	vrm0ID string
 	vrm1ID string
+	d      *Daemon
+	// page is the underlying dashboard fixture, for tests that bind Studio sessions.
+	page *pageFixture
 }
 
 // startCompanionVrmBrowserFixture skips unless WS_PLAYWRIGHT_MODULE is set and
-// stages the shared Co-Lead browser fixture under temporary homes.
-func startCompanionVrmBrowserFixture(t *testing.T, prefix string) companionVrmBrowserFixture {
+// stages the shared Co-Lead browser fixture under temporary homes; configure
+// adjusts the daemon's companion config before it starts.
+func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...func(*CompanionConfig)) companionVrmBrowserFixture {
 	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
@@ -43,14 +48,18 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string) companionVrmBr
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
 	SetDevAssets(nil)
 
-	backend := companionSettingsBackend(t, CompanionConfig{
+	cfg := CompanionConfig{
 		Enabled:              false,
 		Director:             "rules",
 		Pack:                 "default",
 		Preset:               "werkschaft-d1",
 		AgentCooldownSeconds: 30,
 		AgentHourlyCap:       20,
-	})
+	}
+	for _, fn := range configure {
+		fn(&cfg)
+	}
+	backend := companionSettingsBackend(t, cfg)
 	paths, err := companionPaths(backend.Options)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +92,7 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string) companionVrmBr
 		return id
 	}
 	fx := companionVrmBrowserFixture{
+		packs:  paths.packs,
 		vrm0ID: stage(prefix+"-vrm0", "VRM 0 Fixture", os.Getenv("WS_VRM0_SAMPLE"), "0.x", buildRenderableSyntheticVRM(false)),
 		vrm1ID: stage(prefix+"-vrm1", "VRM 1 Fixture", os.Getenv("WS_VRM1_SAMPLE"), "1.0", buildRenderableSyntheticVRM(true)),
 	}
@@ -134,6 +144,8 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string) companionVrmBr
 		return ok
 	})
 	fx.base = f.base
+	fx.d = f.d
+	fx.page = f
 	return fx
 }
 

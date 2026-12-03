@@ -180,6 +180,9 @@ function rowsHarness() {
   const h = harness();
   h.ctx.WsAudit = { syncSelection() {} };
   h.run(source('dashboard-audit-plan') + '\n' + source('dashboard-audit-rows'));
+  h.flushFrames(); h.flushFrames(); h.flushTimers();
+  const boot = h.boot;
+  h.boot = rid => { boot(rid); h.flushFrames(); h.flushFrames(); h.flushTimers(); };
   return h;
 }
 
@@ -247,7 +250,7 @@ test('bootstrap mute and card belong to their session, observers/timers reset an
   const h = bootstrapHarness(), c = h.ctx;
   h.flushTimers(); h.requests[0].resolve(response({ show: true })); await tick();
   const card = c.bpState.card; assert.ok(card.isConnected);
-  c.bpLater(); assert.equal(h.storage.get('wsBootstrapPrompt:s1'), '1');
+  c.bpLater(); assert.equal(h.storage.get('wsBootstrapPrompt:s1'), 'missing');
   h.reset(); h.boot('s2'); h.flushTimers();
   assert.equal(card.isConnected, false); assert.equal(c.bpState.muted, false);
   assert.equal(c.bpState.sending, false); assert.equal(c.bpState.answer, null);
@@ -255,8 +258,9 @@ test('bootstrap mute and card belong to their session, observers/timers reset an
   h.requests.at(-1).resolve(response({ show: true })); await tick();
   assert.ok(c.bpState.card.isConnected); assert.equal(h.storage.has('wsBootstrapPrompt:s2'), false);
   h.reset(); h.boot('s1'); h.flushTimers();
-  assert.equal(c.bpState.card, null, 's1 stays muted on return');
-  assert.equal(h.requests.length, 2);
+  h.requests.at(-1).resolve(response({ show: true })); await tick();
+  assert.equal(c.bpState.card, null, 's1 missing stays muted on return');
+  assert.equal(h.requests.length, 3);
 });
 
 test('bootstrap check/start callbacks cannot send old commands or plain text after reset, including same-rid return', async () => {
@@ -545,6 +549,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   const resetSource = source('dashboard-session-reset');
   h.run(resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
   c.resetSessionDoc = c.resetSessionCommands = c.resetSessionState = () => {};
+  c.BoardViewport = { reset() {} };
   c.resetSessionComposer = () => {
     assert.equal(c.mpend, null); assert.equal(c.mnote, null); assert.equal(c.mcomposing, false);
     assert.equal(note.value, ''); assert.equal(editor.isConnected, false);

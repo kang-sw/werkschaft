@@ -13,6 +13,14 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = Object.freeze({
+  TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
+  TITLEBAR_THEME: 'ws:titlebar:theme',
+  TITLEBAR_INIT: 'ws:titlebar:local-init',
+  TITLEBAR_REPORT: 'ws:titlebar:report',
+  TITLEBAR_POPUP: 'ws:titlebar:popup',
+  TITLEBAR_COMMAND: 'ws:titlebar:command',
+  TITLEBAR_STATE: 'ws:titlebar:state',
+
   INIT: 'ws:local:init', // sendSync -> null | { update: null | { channel, status } }
   ACTION: 'ws:local:action', // send 'retry' | 'open-logs' | 'copy-diagnostics'
   UPDATE: 'ws:local:update', // send update command
@@ -24,8 +32,63 @@ const CHANNELS = Object.freeze({
 // The page acts on a click only while the click's user activation is live.
 const activated = () => !(globalThis.navigator && navigator.userActivation && navigator.userActivation.isActive === false);
 
+const supportedTitlebarPlatform = (value) => value === 'win32' || value === 'linux';
+
+function installTitlebar() {
+  let live = false;
+  let latest = null;
+  const publish = (value) => {
+    if (!live || !value) return;
+    const detail = { inset: value.inset, height: value.height, maximized: value.maximized };
+    if (latest && JSON.stringify(latest) === JSON.stringify(detail)) return;
+    latest = detail;
+    window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail }));
+  };
+  const command = (name) => {
+    if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
+    return ipcRenderer.invoke(CHANNELS.TITLEBAR_COMMAND, name).catch(() => false);
+  };
+  ipcRenderer.on(CHANNELS.TITLEBAR_STATE, (_event, value) => publish(value));
+  contextBridge.exposeInMainWorld('__wsDesktopTitlebar', Object.freeze({
+    popup: (point) => {
+      if (!live || navigator.userActivation?.isActive !== true) return Promise.resolve(false);
+      return ipcRenderer.invoke(CHANNELS.TITLEBAR_POPUP, { x: point?.x, y: point?.y }).catch(() => false);
+    },
+    minimize: () => command('minimize'),
+    toggleMaximize: () => command('toggle-maximize'),
+    close: () => command('close'),
+  }));
+  const report = () => {
+    const marker = !!document.querySelector?.('meta[name="ws-unified-titlebar"][content="1"]');
+    ipcRenderer.invoke(CHANNELS.TITLEBAR_REPORT, marker).then((answer) => {
+      if (!answer?.unified || !supportedTitlebarPlatform(answer.platform)) return;
+      document.documentElement.setAttribute('data-desktop-titlebar', answer.platform);
+      live = true;
+      publish(answer);
+      const anchor = () => {
+        const button = document.querySelector('#desktop-menu, #desktop-app-menu, .desktop-app-menu, .local-titlebar button, [data-titlebar-menu]');
+        if (!button) return;
+        const rect = button.getBoundingClientRect();
+        ipcRenderer.send(CHANNELS.TITLEBAR_ANCHOR, { x: rect.left, y: rect.bottom });
+      };
+      anchor();
+      window.addEventListener('resize', anchor);
+      const root = document.documentElement;
+      const theme = () => ipcRenderer.send(CHANNELS.TITLEBAR_THEME,
+        root.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+      new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      theme();
+    }, () => {});
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', report, { once: true });
+  else report();
+}
+
 function install() {
   if (globalThis.top !== globalThis.self) return;
+  try {
+    if ((typeof process === 'undefined' || supportedTitlebarPlatform(process.platform)) && supportedTitlebarPlatform(ipcRenderer.sendSync(CHANNELS.TITLEBAR_INIT)?.platform)) installTitlebar();
+  } catch {}
   let init = null;
   try { init = ipcRenderer.sendSync(CHANNELS.INIT); } catch { init = null; }
   if (!init || typeof init !== 'object') return;

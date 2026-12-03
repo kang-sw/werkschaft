@@ -12,7 +12,7 @@
 .cvox[data-state="unconfigured"] .cvox-badge { display: block; }
 .cvox[data-state="recording"] { background: var(--wb-fail); color: #fff; }
 :root[data-theme="dark"] .cvox[data-state="recording"] { color: #1b0b0c; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cvox[data-state="recording"] { color: #1b0b0c; } }
+:root:not([data-theme="light"]) .cvox[data-state="recording"] { color: #1b0b0c; }
 .cvox[data-state="recording"]:hover { background: color-mix(in srgb, var(--wb-fail) 88%, var(--wb-fg)); }
 .cvox[data-state="transcribing"] { background: var(--wb-primary); color: var(--wb-primary-fg, #fff); }
 .cvox[data-state="recording"]::after,

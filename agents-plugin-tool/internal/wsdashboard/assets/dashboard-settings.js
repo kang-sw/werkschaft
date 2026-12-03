@@ -296,8 +296,7 @@ var wsSettingsChoiceLabels = {
       case "sync": syncShell(); break;
       case "companion-gate": if (message.active) publishCompanionContext(); break;
       case "theme":
-        if (message.theme) document.documentElement.dataset.theme = message.theme;
-        else delete document.documentElement.dataset.theme;
+        document.documentElement.dataset.theme = message.theme === "light" ? "light" : "dark";
         break;
       case "search": search.focus(); break;
       case "daemon-bridge-req": handleSettingsDaemonBridgeReq(message); break;
@@ -314,6 +313,15 @@ var wsSettingsChoiceLabels = {
   });
 
   document.addEventListener("keydown", function (e) {
+
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.code === "Digit1" || e.key === "1"))) {
+      var ct = e.target;
+      if (ct && ct.closest && ct.closest(".xterm, .tm-host")) return;
+
+      e.preventDefault();
+      send("key", {key: "companion"});
+      return;
+    }
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || !e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
     var t = e.target;
     if (t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host")))) return;
@@ -321,6 +329,12 @@ var wsSettingsChoiceLabels = {
     send("key", {key: "companion"});
   });
 
+  document.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
+    if (e.target?.closest?.(".xterm, .tm-host")) return;
+    e.preventDefault();
+    send("key", {key: "ctrl-space"});
+  });
   if (modal) document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
     // Consume before target handlers or native search clearing can erase the
@@ -481,6 +495,8 @@ var wsSettingsChoiceLabels = {
     if (key === "dashboard.companion_stage_scene") choiceKey = window.WsSettingsCompanion?.stageSceneLabels?.[value];
     if (key === "dashboard.companion_stage_scene_quality") choiceKey = window.WsSettingsCompanion?.stageSceneQualityLabels?.[value];
     if (key === "dashboard.companion_stage_scene_tod") choiceKey = window.WsSettingsCompanion?.stageSceneTodLabels?.[value];
+    if (key === "dashboard.companion_stage_scene_view") choiceKey = window.WsCompanionScenes?.viewLabelKey(value);
+    if (key === "dashboard.companion_window_mode") choiceKey = window.WsSettingsCompanion?.windowModeLabels?.[value];
     if (choiceKey) return tr(choiceKey);
     if (value === null || value === undefined || value === "") return tr("js.settings.empty_value");
     if (typeof value === "object") {
@@ -926,6 +942,38 @@ var wsSettingsChoiceLabels = {
     control.addEventListener("click", function () { openTransfer(control.dataset.settingsTransfer, undefined, control); });
   });
 
+  content.addEventListener("change", function (event) {
+    if (event.target && event.target.matches && event.target.matches(transferDraftSelector)) transferDraftInputs.add(event.target);
+  });
+  function hasUnsavedDrafts() {
+    return Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
+      Array.from(content.querySelectorAll(".save-btn")).some(function (btn) { return !btn.disabled; }) ||
+      !!(extension.operations && extension.operations(selection).length);
+  }
+  var companionRefreshing = true, companionPending = false;
+  async function syncCompanion() {
+    if (companionRefreshing) { companionPending = true; return; }
+    companionRefreshing = true;
+    try {
+      do {
+        companionPending = false;
+        var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
+        if (Array.isArray(loaded.entries)) {
+          snapshot = loaded;
+          renderCounts();
+          if (isCompanionSection(activeSection) && !hasUnsavedDrafts()) renderContent();
+        }
+      } while (companionPending);
+    } catch (_) { /* Keep the last snapshot on a transient failure. */ }
+    finally { companionRefreshing = false; }
+  }
+  if (window.parent && window.parent !== window) {
+    window.parent.document.addEventListener("ws-companion-config", syncCompanion);
+    window.addEventListener("pagehide", function () {
+      window.parent.document.removeEventListener("ws-companion-config", syncCompanion);
+    });
+  }
+
   async function load() {
     renderHeader();
     renderSections();
@@ -968,5 +1016,8 @@ var wsSettingsChoiceLabels = {
 
   search.addEventListener("input", renderContent);
   syncShell();
-  load();
+  load().finally(function () {
+    companionRefreshing = false;
+    if (companionPending) syncCompanion();
+  });
 })();

@@ -255,10 +255,14 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		WrapTurnContext: wrapTurn,
 	}
 	if !spec.Ephemeral {
+		rigStudio := spec.Lead != nil && spec.Lead.RigStudio
 		cfg.Dir = spec.Dir
 		cfg.Lead = spec.Lead != nil
+		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
-		cfg.Skills = discoverWerkSkills(spec)
+		if !rigStudio {
+			cfg.Skills = discoverWerkSkills(spec)
+		}
 		cfg.RecoverExec = spec.recoverExec
 		cfg.WS = &werk.MCP{URL: spec.MCPSession.URL, Token: spec.MCPSession.Token, Version: werk.ProtocolVersion}
 		if spec.compactState != nil {
@@ -272,11 +276,11 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		}
 	}
 	cfg.ContextWindow = spec.modelContextWindow
-	if !spec.Ephemeral && spec.sessionConfig != nil {
+	if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) {
 		cfg.WebSearch = resolveWerkWebSearchPolicy(spec.sessionConfig)
 	} else {
-		// Ephemeral sessions and private fixed-profile runners never attach
-		// provider server-side web search.
+		// Ephemeral sessions, Rig Studio sessions, and private fixed-profile
+		// runners never attach provider server-side web search.
 		cfg.WebSearch = func() werk.WebSearchPolicy { return werk.WebSearchPolicy{Enabled: false} }
 	}
 	if spec.Provider != "" {

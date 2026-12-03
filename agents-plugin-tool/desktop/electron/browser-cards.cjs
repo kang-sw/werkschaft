@@ -52,6 +52,7 @@ const WEB_PREFERENCES = Object.freeze({
   webviewTag: false,
   webSecurity: true,
   allowRunningInsecureContent: false,
+  // Untrusted browser cards are utility views; inspection targets the dashboard.
   devTools: false,
   navigateOnDragDrop: false,
   safeDialogs: true,
@@ -390,6 +391,7 @@ class BrowserCards {
 
   _wire(child) {
     const wc = child.wc;
+    require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
     const live = () => this._pool.peek(child.id) === child;
     // A popup is never a window: an allowed one loads in the card.
     wc.setWindowOpenHandler((details) => {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -123,7 +124,7 @@ func testExecHUDStopAndReads(t *testing.T, idleControl func(func(string, func())
 
 	state := t.TempDir()
 	link := &measureLink{}
-	m := wsholder.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: func(desc wsholder.Descriptor, exit wsholder.Exit) error {
+	m := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName), Python: python, OnExit: func(desc wsholder.Descriptor, exit wsholder.Exit) error {
 		if _, ok := execjob.ExecHolderID(desc.Session); ok {
 			if hh := link.hosted.Load(); hh != nil {
 				hh.HolderGone(desc, exit)
@@ -137,7 +138,7 @@ func testExecHUDStopAndReads(t *testing.T, idleControl func(func(string, func())
 	if err != nil {
 		t.Fatal(err)
 	}
-	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: execjob.HolderManager{Manager: m}, Store: store, Sessions: measureSessions{r: h.runner}, ExitDir: filepath.Join(state, "exec-exits"), Window: 30 * time.Second})
+	hosted, err := execjob.NewHosted(execjob.HostedOptions{Holders: m, Store: store, Sessions: measureSessions{r: h.runner}, ExitDir: filepath.Join(state, "exec-exits"), Window: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

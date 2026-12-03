@@ -397,3 +397,22 @@ func TestHolderListingAndStopIncludeDurableSessions(t *testing.T) {
 		t.Fatalf("closed durable stop = %d, want 404", rec.Code)
 	}
 }
+
+func TestHolderStopRouteDistinguishesIncompleteCensus(t *testing.T) {
+	holders := newFakeHolders()
+	holders.listing = holderFixtureListing()
+	holders.stopErr["hlost"] = wsholder.ErrUnknownHolderIncomplete
+	f := startPageFixture(t, withHolders(holders))
+	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + strconv.Itoa(f.d.Endpoint().Port), localCookie: true}
+
+	rec := serve(f.d, local, http.MethodPost, "/holders/hlost/stop", "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "incomplete") {
+		t.Fatalf("POST stop on incomplete census = %d (%s), want 409 conflict", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	if len(holders.stops()) != 0 {
+		t.Fatalf("incomplete stop recorded stopped holders: %v", holders.stops())
+	}
+	if rec := serve(f.d, local, http.MethodPost, "/holders/nobody/stop", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("POST stop on definite unknown holder = %d, want 404", rec.Code)
+	}
+}

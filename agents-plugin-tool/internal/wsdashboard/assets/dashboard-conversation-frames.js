@@ -6,8 +6,8 @@
     return !!(f && f.isConnected && box && box.contains(f));
   }
   function convoFrameAllowed(m) {
-    return /^(height|jump|link|img|companion|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
-      && (!/^(companion|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
+    return /^(height|jump|link|img|companion|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
+      && (!/^(companion|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
         || !navigator.userActivation || navigator.userActivation.isActive);
   }
   function convoBandDrop(f) {
@@ -63,11 +63,11 @@
     if (convoBand && convoBand.box === box) return;
     convoFramesReset();
     var b = convoBand = { box: box, nodes: new Map(), near: null, far: null, task: 0 };
-    function bands() {
+    function bands(height) {
       if (convoBand !== b) return;
       if (b.near) { b.near.disconnect(); b.far.disconnect(); }
       if (!window.IntersectionObserver) return;
-      var h = scroller.clientHeight || window.innerHeight || 600;
+      var h = height || window.innerHeight || 600;
       b.near = new IntersectionObserver(function (list) {
         if (convoBand !== b) return;
         list.forEach(function (r) {
@@ -90,15 +90,22 @@
       }, { root: scroller, rootMargin: (8 * h) + "px 0px" });
       b.nodes.forEach(function (_, f) { b.near.observe(f); b.far.observe(f); });
     }
-    bands();
-    if (window.ResizeObserver) {
+    function initialize() {
+      if (convoBand !== b) return;
       var lastHeight = scroller.clientHeight;
-      b.resize = new ResizeObserver(function () {
-        if (scroller.clientHeight === lastHeight) return;
-        lastHeight = scroller.clientHeight; bands();
-      });
-      b.resize.observe(scroller);
+      bands(lastHeight);
+      if (window.ResizeObserver) {
+        b.resize = new ResizeObserver(function (entries) {
+          if (convoBand !== b) return;
+          var h = entries[0] && entries[0].contentRect.height;
+          if (h === lastHeight) return;
+          lastHeight = h; bands(h);
+        });
+        b.resize.observe(scroller);
+      }
+      convoFrameScan(box);
     }
+    if (swapBoot) wsReadPhase(initialize); else initialize();
     if (window.MutationObserver) {
       b.mutations = new MutationObserver(function (changes) {
         if (convoBand !== b) return;
@@ -112,7 +119,7 @@
       b.mutations.observe(box, { childList: true, subtree: true, attributes: true,
         attributeFilter: ["data-wb-folded", "open", "hidden"] });
     }
-    convoFrameScan(box);
+    if (!swapBoot) convoFrameScan(box);
   }
   // Empty bands still observe subsequent history and live entry insertions.
   onSessionBoot(convoFramesSync);

@@ -278,3 +278,394 @@ func TestWSViewReplyReferenceCaptureBoundaries(t *testing.T) {
 		t.Fatalf("reply reference boundaries:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestWSViewWithoutArticleStaysByteIdenticalAndDetectsTermFormula(t *testing.T) {
+	a, err := loadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conventionExample := `<ws:view state="tab=overview">
+  <v:mermaid height="430">
+    flowchart LR
+      A[API] --> B[Store]
+    <v:node for="A" title="API" summary="Request boundary">
+      <p>Inspect the request.</p>
+    </v:node>
+    <v:scene label="Boundary" focus="A,B"/>
+    <v:beat title="Receive" focus="A">Validate input.</v:beat>
+  </v:mermaid>
+</ws:view>`
+	p := &pageData{}
+	out := string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: conventionExample}}))
+	if got := capturedView(t, out); got != conventionExample {
+		t.Fatalf("convention example changed:\n%q\nwant %q", got, conventionExample)
+	}
+	if p.viewMath {
+		t.Fatal("convention example without math set viewMath")
+	}
+
+	literalCard := `<ws:view>
+  <v:card title="Literal">
+    *bold* _em_ **strong**
+    1. item
+    Price $5 and $x^2$
+    <code><v:term label="C" formula="a+b"/></code>
+  </v:card>
+</ws:view>`
+	out = string(p.renderPanel(EntryView{Entry: Entry{ID: "e2", Text: literalCard}}))
+	if got := capturedView(t, out); got != literalCard {
+		t.Fatalf("card without v:article changed:\n%q\nwant %q", got, literalCard)
+	}
+	if p.viewMath {
+		t.Fatal("literal card without live v:term formula set viewMath")
+	}
+
+	termFormula := `<ws:view>
+  <v:card>*not em* <v:term label="Energy" formula="E=mc^2">Mass-energy</v:term></v:card>
+</ws:view>`
+	panelDoc := xhtml.UnescapeString(string(p.panelHTML("plan", EntryView{Entry: Entry{ID: "e3", Text: termFormula}}, a)))
+	if got := capturedView(t, panelDoc); got != termFormula {
+		t.Fatalf("card with v:term formula changed:\n%q\nwant %q", got, termFormula)
+	}
+	if !p.viewMath {
+		t.Fatal("v:term formula outside v:article did not set viewMath")
+	}
+	wantAll(t, panelDoc, p.KaTeXFile(), string(a.mathInit))
+}
+
+func TestWSViewArticleInnerMarkdownAndPrimitives(t *testing.T) {
+	source := `<ws:view>
+  <v:article eyebrow="Mechanism" title="Orbital Free Fall" subtitle="How orbits work">
+    <v:beat num="01" title="Curvature">
+      <v:lead>A satellite falls **continuously**, matching ` + "`curvature`" + `.</v:lead>
+      ### Key ideas
+      - Horizontal speed <v:em tone="danger">outpaces</v:em> the drop.
+      - Hover <v:term label="Momentum" tone="blue">
+          Product of **mass** and velocity:
+          $P = mv$
+        </v:term> for the relation.
+      - Next bullet stays in the same list.
+
+      ` + "```xml" + `
+      <v:deep summary="literal inside fence">- not parsed</v:deep>
+      ` + "```" + `
+      <v:deep summary="Orbit speed" badge="Math">
+        By circular balance:
+        $$v = \sqrt{\frac{GM}{r}}$$
+        <v:kv k="LEO" v="7.8 km/s" mono/>
+      </v:deep>
+    </v:beat>
+    <v:steps>
+      <v:step title="Launch">Accelerate **horizontally**.</v:step>
+    </v:steps>
+    <v:compare cols="1:1">
+      <v:card title="Fast">Enters *orbit*.</v:card>
+      <v:card title="Slow">Falls **back**.</v:card>
+    </v:compare>
+    <v:callout title="Takeaway" tone="green">Stay above ` + "`7.8 km/s`" + `.</v:callout>
+    <v:figure title="Diagram" caption="Coexistence">
+      <v:mermaid height="260">
+        flowchart LR
+          A[*literal*] --> B[$x^2$]
+          %% <ws:wref q="123"/>
+        <v:node for="A" title="Node A">
+          Detail with **bold**, $a_1 + b_2$, and <ws:wref q="123"/>.
+        </v:node>
+        <v:beat title="Focus A" focus="A">
+          Beat with *emphasis* and <ws:wref q="123"/>.
+        </v:beat>
+      </v:mermaid>
+    </v:figure>
+    <v:metric label="LEO" value="7.8" unit="km/s" delta="+0.1" tone="green"/>
+  </v:article>
+</ws:view>`
+
+	p := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+	got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}})))
+	if !p.hasView || !p.viewMermaid || !p.viewMath {
+		t.Fatalf("flags hasView=%t viewMermaid=%t viewMath=%t", p.hasView, p.viewMermaid, p.viewMath)
+	}
+	chip := wrefQ(123, "plan")
+	wantAll(t, got,
+		`<v:lead>A satellite falls <strong>continuously</strong>, matching <code>curvature</code>.</v:lead>`,
+		`<h3>Key ideas</h3>`,
+		`<li>Horizontal speed <v:em tone="danger">outpaces</v:em> the drop.</li>`,
+		`<li>Hover <v:term label="Momentum" tone="blue">`,
+		`Product of <strong>mass</strong> and velocity:<br>`,
+		`<span class="ws-math ws-math-inline" data-ws-math="inline">P = mv</span>`,
+		`</v:term> for the relation.</li>`,
+		`<li>Next bullet stays in the same list.</li>`,
+		`<pre><code class="language-xml">&lt;v:deep summary=&quot;literal inside fence&quot;&gt;- not parsed&lt;/v:deep&gt;`,
+		`<div class="ws-math ws-math-block" data-ws-math="block">v = \sqrt{\frac{GM}{r}}</div>`,
+		`<v:kv k="LEO" v="7.8 km/s" mono/>`,
+		`<v:step title="Launch"><p>Accelerate <strong>horizontally</strong>.</p></v:step>`,
+		`<v:card title="Fast"><p>Enters <em>orbit</em>.</p></v:card>`,
+		`<v:callout title="Takeaway" tone="green"><p>Stay above <code>7.8 km/s</code>.</p></v:callout>`,
+		`A[*literal*] --> B[$x^2$]`,
+		`%% <ws:wref q="123"/>`,
+		`Detail with <strong>bold</strong>, <span class="ws-math ws-math-inline" data-ws-math="inline">a_1 + b_2</span>, and `+chip+`.`,
+		`Beat with <em>emphasis</em> and `+chip+`.`,
+		`<v:metric label="LEO" value="7.8" unit="km/s" delta="+0.1" tone="green"/>`,
+	)
+	// Inline <v:em> and <v:term> must never be HTML-escaped by Goldmark, and all
+	// three bullets must stay inside a single <ul>.
+	wantNone(t, got, `&lt;v:em`, `&lt;v:term`, "</ul>\n<ul>")
+}
+
+func TestWSViewArticleLiteralCodePreMathWrefAndIndent(t *testing.T) {
+	const ref = `<ws:wref q="123"/>`
+	source := `<ws:view>
+  <v:article title="Boundaries">
+    <v:beat num="01" title="Literals">
+      Inline literal <code>*not em* $x$ ` + ref + `</code> stays raw.
+
+      <pre>*not em* $y$ ` + ref + `</pre>
+
+      Math ref $x + ` + ref + `$ and block:
+      $$
+      z = ` + ref + `
+      $$
+      Prose ref ` + ref + ` and <v:term label="T">Term ref ` + ref + `</v:term>.
+      <v:deep summary="Deep ref">
+        Deep ` + ref + `
+      </v:deep>
+    </v:beat>
+    <v:beat num="02" title="Pretty Indent">
+      Intro line.
+
+          Four extra spaces prose with ` + ref + ` and **bold**.
+
+          <div class="box"><span>Pretty HTML</span></div>
+    </v:beat>
+  </v:article>
+</ws:view>`
+
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:art:0",
+		References: NewReferenceLookup(wrefState()),
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	got := capturedView(t, frames[0]["data-srcdoc"])
+	chip := wrefQ(123, "plan")
+	wantAll(t, got,
+		`Inline literal <code>*not em* $x$ `+ref+`</code> stays raw.`,
+		`<pre>*not em* $y$ `+ref+`</pre>`,
+		`<span class="ws-math ws-math-inline" data-ws-math="inline">x + &lt;ws:wref q=&quot;123&quot;/&gt;</span>`,
+		`<div class="ws-math ws-math-block" data-ws-math="block">z = &lt;ws:wref q=&quot;123&quot;/&gt;</div>`,
+		`Prose ref `+chip+` and <v:term label="T">Term ref `+chip+`</v:term>.`,
+		`Deep `+chip,
+		`Four extra spaces prose with `+chip+` and <strong>bold</strong>.`,
+		`<div class="box"><span>Pretty HTML</span></div>`,
+	)
+	// Reply views must never leak data-wbref trust attributes, <pre> must not
+	// be wrapped in <p>, and 4-space indentation must not produce <pre><code>.
+	wantNone(t, got, `data-wbref=`, `<p><pre>`, `<pre><code>`)
+}
+
+func TestWSViewArticleHTMLBlockBoundaries(t *testing.T) {
+	acrossViewTag := `<ws:view>
+  <v:article>
+    <div>x</div>
+    <v:deep summary="s">
+      - item
+    </v:deep>
+  </v:article>
+</ws:view>`
+	p := &pageData{}
+	got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: acrossViewTag}})))
+	wantAll(t, got, `<div>x</div>`, `<v:deep summary="s">`, `<ul>`, `<li>item</li>`, `</ul>`)
+
+	withBlankLine := `<ws:view>
+  <v:article>
+    <div>x</div>
+
+    - item
+  </v:article>
+</ws:view>`
+	got = capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e2", Text: withBlankLine}})))
+	wantAll(t, got, `<div>x</div>`, `<ul>`, `<li>item</li>`, `</ul>`)
+
+	withoutBlankLine := `<ws:view>
+  <v:article>
+    <div>x</div>
+    - item
+  </v:article>
+</ws:view>`
+	got = capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e3", Text: withoutBlankLine}})))
+	wantAll(t, got, "<div>x</div>\n- item")
+	wantNone(t, got, `<ul>`, `<li>`)
+}
+
+func TestWSViewArticleMathAssetOnDemand(t *testing.T) {
+	a, err := loadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	katexFile := (&pageData{}).KaTeXFile()
+	cases := []struct {
+		name     string
+		source   string
+		wantMath bool
+	}{
+		{
+			name:     "article-no-math-with-currency",
+			source:   "<ws:view><v:article title=\"Plain\"><v:beat num=\"01\" title=\"Cost\">Costs $5 and $10 total.</v:beat></v:article></ws:view>",
+			wantMath: false,
+		},
+		{
+			name:     "article-inline-math",
+			source:   "<ws:view><v:article title=\"Inline\"><v:beat num=\"01\" title=\"Eq\">Energy $E = mc^2$.</v:beat></v:article></ws:view>",
+			wantMath: true,
+		},
+		{
+			name:     "article-block-math",
+			source:   "<ws:view><v:article title=\"Block\"><v:deep summary=\"Eq\">\n$$\nF = ma\n$$\n</v:deep></v:article></ws:view>",
+			wantMath: true,
+		},
+		{
+			name:     "article-term-formula-only",
+			source:   "<ws:view><v:article title=\"Term\"><v:beat num=\"01\" title=\"Def\">See <v:term label=\"Force\" formula=\"F=ma\">Newton's second law.</v:term></v:beat></v:article></ws:view>",
+			wantMath: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &pageData{}
+			panelDoc := xhtml.UnescapeString(string(p.panelHTML("plan", EntryView{Entry: Entry{ID: "e1", Text: tc.source}}, a)))
+			if strings.Contains(panelDoc, katexFile) != tc.wantMath || strings.Contains(panelDoc, string(a.mathInit)) != tc.wantMath {
+				t.Fatalf("panel frame KaTeX injection mismatch (wantMath=%t): %s", tc.wantMath, panelDoc)
+			}
+
+			frames := replyViewFrames(t, string(RenderText(tc.source, TextTargets{HTML: true, ViewKey: "reply:" + tc.name + ":0"})))
+			if len(frames) != 1 {
+				t.Fatalf("reply frames=%d", len(frames))
+			}
+			replyDoc := frames[0]["data-srcdoc"]
+			if strings.Contains(replyDoc, katexFile) != tc.wantMath || strings.Contains(replyDoc, string(a.mathInit)) != tc.wantMath {
+				t.Fatalf("reply frame KaTeX injection mismatch (wantMath=%t): %s", tc.wantMath, replyDoc)
+			}
+		})
+	}
+}
+
+func TestWSViewArticleSingleParagraphInlineCode(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Inline code containers">
+    Article ` + "`root`" + ` prose.
+    <v:beat num="01" title="Lead beat">
+      <v:lead>Lead ` + "`thesis`" + ` stays unwrapped.</v:lead>
+      Beat ` + "`body`" + ` with <v:em tone="ok">inline ` + "`em`" + `</v:em>.
+    </v:beat>
+    <v:steps>
+      <v:step title="Run">Run ` + "`go test`" + ` now.</v:step>
+    </v:steps>
+    <v:callout title="Note" tone="blue">Use ` + "`--short`" + ` flag.</v:callout>
+    <v:side>Side ` + "`panel`" + ` note.</v:side>
+    <v:deep summary="Details" open>Deep ` + "`detail`" + ` text.</v:deep>
+    <v:card title="Card">Card ` + "`item`" + ` text.</v:card>
+    <v:box>Box ` + "`wrap`" + ` text.</v:box>
+  </v:article>
+</ws:view>`
+
+	assertRendered := func(t *testing.T, got string) {
+		t.Helper()
+		wantAll(t, got,
+			"<p>Article <code>root</code> prose.</p>",
+			"<v:lead>Lead <code>thesis</code> stays unwrapped.</v:lead>",
+			"<p>Beat <code>body</code> with <v:em tone=\"ok\">inline <code>em</code></v:em>.</p>",
+			"<v:step title=\"Run\"><p>Run <code>go test</code> now.</p></v:step>",
+			"<v:callout title=\"Note\" tone=\"blue\"><p>Use <code>--short</code> flag.</p></v:callout>",
+			"<v:side><p>Side <code>panel</code> note.</p></v:side>",
+			"<v:deep summary=\"Details\" open><p>Deep <code>detail</code> text.</p></v:deep>",
+			"<v:card title=\"Card\"><p>Card <code>item</code> text.</p></v:card>",
+			"<v:box><p>Box <code>wrap</code> text.</p></v:box>",
+		)
+		wantNone(t, got, "<v:lead><p>", "<v:em tone=\"ok\"><p>")
+	}
+
+	p := &pageData{}
+	assertRendered(t, capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}}))))
+
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{HTML: true, ViewKey: "reply:inline:0"})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	assertRendered(t, capturedView(t, frames[0]["data-srcdoc"]))
+}
+
+func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
+	source := `<ws:view>
+  <v:article title="Entity Decoding">
+    <v:beat num="01" title="Code">
+      Escaped inline ` + "`id:remote-&lt;conv-id&gt;`" + `, ` + "`hop_count &lt; max_hops`" + `, ` + "`say &quot;hi&quot; &amp; ok`" + `.
+      Raw inline ` + "`id:remote-<conv-id>`" + `.
+      Double-escaped ` + "`&amp;lt;`" + ` and bare ` + "`a & b`" + `.
+      Ref ` + "`&lt;ws:wref q=\"123\"/&gt;`" + ` stays literal.
+      Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.
+
+      ` + "```go" + `
+      after_seq=&lt;N&gt;
+      raw := "<conv-id>"
+      ` + "```" + `
+
+      ` + "```" + `
+      &amp;lt;
+      ` + "```" + `
+    </v:beat>
+  </v:article>
+</ws:view>`
+
+	refs := NewReferenceLookup(wrefState())
+
+	// Path 1: <wb:raw><ws:view>...</ws:view></wb:raw> -> Apply -> renderPanel
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" recap="r"><wb:raw>`+"\n"+source+"\n"+`</wb:raw></wb:panel></wb:topic>`)
+	if len(st.Topics) != 1 || len(st.Topics[0].Entries) == 0 || st.Topics[0].Entries[0].Kind != EntryPanel {
+		t.Fatalf("unexpected state: %+v", st.Topics)
+	}
+	p := &pageData{View: View{References: refs}}
+	panelGot := capturedView(t, string(p.renderPanel(EntryView{Entry: st.Topics[0].Entries[0]})))
+
+	// Path 2: dashboard reply RenderText with ViewKey
+	frames := replyViewFrames(t, string(RenderText(source, TextTargets{
+		HTML:       true,
+		ViewKey:    "reply:entities:0",
+		References: refs,
+	})))
+	if len(frames) != 1 {
+		t.Fatalf("frames=%d", len(frames))
+	}
+	replyGot := capturedView(t, frames[0]["data-srcdoc"])
+
+	for _, tc := range []struct {
+		name string
+		got  string
+	}{
+		{"panel", panelGot},
+		{"reply", replyGot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantAll(t, tc.got,
+				`Escaped inline <code>id:remote-&lt;conv-id&gt;</code>, <code>hop_count &lt; max_hops</code>, <code>say &quot;hi&quot; &amp; ok</code>.`,
+				`Raw inline <code>id:remote-&lt;conv-id&gt;</code>.`,
+				`Double-escaped <code>&amp;lt;</code> and bare <code>a &amp; b</code>.`,
+				`Ref <code>&lt;ws:wref q=&quot;123&quot;/&gt;</code> stays literal.`,
+				`Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.`,
+				"<pre><code class=\"language-go\">after_seq=&lt;N&gt;\nraw := &quot;&lt;conv-id&gt;&quot;\n</code></pre>",
+				"<pre><code>&amp;lt;\n</code></pre>",
+			)
+			wantNone(t, tc.got, `&amp;lt;conv-id&amp;gt;`, `&amp;lt;N&amp;gt;`, `Vec<T>`, `wbref`)
+		})
+	}
+
+	// Non-<ws:view> regular Markdown stays 100% unchanged.
+	plainMD := "Regular `id:remote-&lt;conv-id&gt;` and\n\n```\nafter_seq=&lt;N&gt;\n```"
+	plainPanel := string((&pageData{}).renderPanel(EntryView{Entry: Entry{ID: "plain", Text: plainMD}}))
+	plainReply := string(RenderText(plainMD, TextTargets{HTML: true, ViewKey: "reply:plain:0"}))
+	for _, out := range []string{plainPanel, plainReply} {
+		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`)
+	}
+}

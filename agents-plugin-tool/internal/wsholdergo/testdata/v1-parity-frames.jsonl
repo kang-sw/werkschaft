@@ -1,0 +1,5 @@
+{"hello":"ws-holder-go","protocol_version":1,"kind":"core","id":"0123456789abcdef0123456789abcdef","binary_hash":"0000000000000000000000000000000000000000000000000000000000000001","features":["ring_skip","ring_pulse","http2_capture","coalesce","capture_note","started_at","stopped_at","audit"]}
+{"op":"spawn","request_id":2,"child_id":"0123456789abcdef0123456789abcdef:1","kind":"exec","argv":["/bin/tool"],"cwd":"/work","env":[],"coalesce":true,"ring_skip":"skip","ring_pulse":"pulse","http2_capture":{"path":"/capture","max_bytes":1024}}
+{"op":"capture_note","request_id":3,"child_id":"0123456789abcdef0123456789abcdef:1","text":"cutoff"}
+{"op":"audit","child_id":"0123456789abcdef0123456789abcdef:1","attachment_epoch":1,"anchor":1,"index":1,"at":1000000000,"data":"c2tpcAo="}
+{"op":"audit_fence","child_id":"0123456789abcdef0123456789abcdef:1","attachment_epoch":1,"anchor":1,"next":2,"through":2,"tee_count_sent":1}

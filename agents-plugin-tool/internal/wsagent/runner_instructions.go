@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -24,6 +25,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 		parts = append(parts, text)
 	}
 	if text, ok := p.BuiltinInstructions(); ok {
+		if !slices.Contains(p.WSTools, "mailbox.send") {
+			text = strings.ReplaceAll(text, " and communicate through mailbox.send", "")
+		}
 		parts = append(parts, strings.TrimSpace(text))
 	} else if path := p.InstructionsPath(rec.Root); path != "" {
 		raw, err := os.ReadFile(path)
@@ -37,8 +41,11 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
-		if rec.Parent != nil {
+		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
 			key += fmt.Sprintf(" Your direct parent's mailbox reply address is `id:%s`; send it reports or questions with `mailbox.send`.", rec.Parent.ReplyID)
+		}
+		if !slices.Contains(p.WSTools, "mailbox.send") {
+			steer = strings.ReplaceAll(steer, hostedMailboxSteer, "")
 		}
 		if steer != "" {
 			key += " " + steer
@@ -108,6 +115,7 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 		text = intro + text
 		if rec.CompanionRole != companionRoleWork {
 			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
+			text += "\nIn hosted chat replies, <ws:view> renders directly (even without a board) for structured explanations, readable articles (<v:article>, <v:em>, <v:term>, <v:deep>, <v:compare>, <v:steps>), and interactive diagrams (<v:mermaid>); read ws/convention.read(name: \"ws-view\") before authoring one."
 		}
 	}
 	path := filepath.Join(dir, "instructions.md")

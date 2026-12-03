@@ -1,0 +1,669 @@
+// Main-thread host of the companion state-machine sandbox.
+//
+// It frames the opaque-origin bridge (<iframe sandbox="allow-scripts">, never
+// allow-same-origin), loads one pack script per generation into the bridge's
+// blob: module Worker, and turns every call into a validated result:
+//
+// - Inputs: events pass sanitizeEvent and ctx is rebuilt by buildContext, so
+//   only allowlisted, structured-cloneable data is ever posted.
+// - Replies: a message counts only when event.source is the current frame's
+//   window, its generationId is the active generation and its seq is the
+//   call in flight; everything else is dropped.
+// - Calls run one at a time (a queued tick is coalesced), so a call's 50 ms
+//   window never includes time spent behind another call.
+// - Startup is two clocks. BRIDGE_STARTUP_TIMEOUT_MS (2 s) bounds the host's
+//   own work: framing the bridge, its hello, the Worker spawn and bootstrap.
+//   It counts responsive time only (100 ms slices; a late slice counts its
+//   scheduled length), since the same-origin bridge frame shares the main
+//   thread with whatever else the page is doing, such as a VRM parse.
+//   The 200 ms init window starts only when the Worker reports "booted" (just
+//   before it imports the pack script), so a loaded host does not charge
+//   frame and Worker startup to the script, while a script whose top level
+//   hangs still falls back at 200 ms.
+// - Watchdog: 200 ms for init, 50 ms per call, 250 ms hard stall. Before any
+//   deadline counts, the host yields one macrotask so a reply that was
+//   already queued behind the timer (a main-thread stall delays both) is
+//   delivered first; a timer that fires over 10 ms late (a busy main thread)
+//   re-arms the window instead of charging it. A 50 ms miss resolves the caller with no intent and is
+//   a strike; a self-measured duration over 5 ms or a thrown handler is a
+//   strike; a clean reply resets the count. Three consecutive strikes, a
+//   hard stall, an init timeout or failure, or a protocol violation (an
+//   intent validateIntent rejects, or one the Worker could not clone) end
+//   the generation: the frame is removed, which kills its Worker, and the
+//   host falls back. Unknown catalog names are warnings only.
+// - Fallback means "no script opinion": calls resolve with intent null and
+//   fallback true, and the classic scenario runner (the arbitration
+//   authority, which already runs the built-in table) decides. Fallback is
+//   remembered per pack revision: loading the same packId + etag again stays
+//   in fallback; a new etag or retry() starts a fresh generation.
+
+import { buildContext, sanitizeEvent } from "./dto.ts";
+import { validateIntent } from "./intent.ts";
+import {
+  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
+  STRIKE_LIMIT, TICK_INTERVAL_MS,
+} from "./types.ts";
+import type {
+  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, StateMachineContext, WorkerProbe,
+} from "./types.ts";
+
+export const SANDBOX_ROUTE = "/companion/state-machine-sandbox";
+/** The startup clock's sampling step; see responsiveDeadline. */
+export const STARTUP_SLICE_MS = 100;
+/** A call timer firing later than this past its due time means the main thread was busy. */
+export const STALL_SLACK_MS = 10;
+/** Calls waiting behind the one in flight; more resolve at once with no intent. */
+export const CALL_QUEUE_MAX = 32;
+
+export type TimerHandle = unknown;
+
+/** A framed bridge: its window (compared with event.source), a poster, and removal. */
+export type FrameHandle = {
+  readonly window: unknown;
+  post(message: HostToBridge): void;
+  remove(): void;
+};
+
+/** Everything the host touches outside itself; injectable for tests. */
+export type SandboxEnv = {
+  now(): number;
+  setTimer(fn: () => void, ms: number): TimerHandle;
+  clearTimer(handle: TimerHandle): void;
+  createFrame(src: string): FrameHandle;
+  listen(handler: (source: unknown, data: unknown) => void): () => void;
+  hidden(): boolean;
+  onVisibilityChange(handler: () => void): () => void;
+};
+
+export type SandboxLoad = {
+  packId: string;
+  etag: string;
+  /** state-machine.js text, or "" for the built-in engine only. */
+  scriptText: string;
+  builtinScenarios: BuiltinScenarioTable;
+  /** Raw ctx input; rebuilt by buildContext. */
+  ctx?: unknown;
+};
+
+export type SandboxResult = {
+  intent: CompanionIntent | null;
+  /** The Worker's self-measured handler time; 0 when no reply was used. */
+  durationMs: number;
+  warnings: string[];
+  /** true when the sandbox gave no opinion because it is idle or fell back. */
+  fallback: boolean;
+};
+
+export type SandboxState =
+  | { status: "idle" }
+  | { status: "loading" | "active"; packId: string; etag: string; generationId: number }
+  | { status: "fallback"; packId: string; etag: string; reason: string };
+
+export type SandboxDiagnostic = {
+  kind: "ready" | "strike" | "fallback" | "warning";
+  packId: string;
+  etag: string;
+  generationId: number;
+  message: string;
+  strikes: number;
+  durationMs?: number;
+};
+
+export type SandboxHost = {
+  load(spec: SandboxLoad): Promise<SandboxState>;
+  onEvent(event: unknown, ctx: unknown): Promise<SandboxResult>;
+  tick(dtMs: number, ctx: unknown): Promise<SandboxResult>;
+  /** Diagnostic probe of the Worker's globals; null when no Worker answers. */
+  probe(): Promise<WorkerProbe | null>;
+  /** Clears the remembered fallback and starts a fresh generation of the current pack. */
+  retry(): Promise<SandboxState>;
+  dispose(): void;
+  state(): SandboxState;
+  onDiagnostic(listener: (diagnostic: SandboxDiagnostic) => void): () => void;
+  /** Ticks every 250 ms while the document is visible; returns stop. */
+  startTicker(getCtx: () => unknown, onIntent: (intent: CompanionIntent, result: SandboxResult) => void): () => void;
+};
+
+export type SandboxHostOptions = { env?: SandboxEnv; src?: string };
+
+/** The real browser environment: a hidden sandboxed iframe in document.body. */
+export function browserEnv(doc: Document = document, win: Window = window): SandboxEnv {
+  return {
+    now: () => win.performance.now(),
+    setTimer: (fn, ms) => win.setTimeout(fn, ms),
+    clearTimer: handle => win.clearTimeout(handle as number),
+    createFrame(src) {
+      const frame = doc.createElement("iframe");
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("aria-hidden", "true");
+      frame.hidden = true;
+      frame.tabIndex = -1;
+      frame.title = "companion state machine sandbox";
+      frame.referrerPolicy = "no-referrer";
+      frame.src = src;
+      (doc.body ?? doc.documentElement).append(frame);
+      const target = frame.contentWindow;
+      return {
+        window: target,
+        // The sandboxed document has an opaque origin, which no targetOrigin
+        // can name; the window is this host's own frame.
+        post: message => target?.postMessage(message, "*"),
+        remove: () => frame.remove(),
+      };
+    },
+    listen(handler) {
+      const fn = (event: MessageEvent) => handler(event.source, event.data);
+      win.addEventListener("message", fn);
+      return () => win.removeEventListener("message", fn);
+    },
+    hidden: () => doc.hidden === true,
+    onVisibilityChange(handler) {
+      doc.addEventListener("visibilitychange", handler);
+      return () => doc.removeEventListener("visibilitychange", handler);
+    },
+  };
+}
+
+type CallKind = "event" | "tick" | "probe";
+
+type Call = {
+  kind: CallKind;
+  seq: number;
+  build(generationId: number, seq: number): HostToBridge;
+  catalog: StateMachineContext["catalog"];
+  resolve(result: SandboxResult, probe?: WorkerProbe | null): void;
+  /** The caller has its answer (a 50 ms miss); the reply is still awaited for liveness. */
+  answered: boolean;
+  timers: TimerHandle[];
+};
+
+type Current = {
+  packId: string;
+  etag: string;
+  scriptText: string;
+  builtinScenarios: BuiltinScenarioTable;
+  initialCtx: StateMachineContext;
+};
+
+function isRecord(value: unknown): value is { [key: string]: unknown } {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function none(fallback: boolean, warnings: string[] = []): SandboxResult {
+  return { intent: null, durationMs: 0, warnings, fallback };
+}
+
+export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost {
+  const env = options.env ?? browserEnv();
+  const src = options.src ?? SANDBOX_ROUTE;
+
+  let status: SandboxState["status"] = "idle";
+  let current: Current | null = null;
+  let reason = "";
+  let lastGeneration = 0;
+  let generationId = 0;
+  let frame: FrameHandle | null = null;
+  let initPosted = false;
+  /** The Worker reported "booted": the startup clock ended and the init window runs. */
+  let booted = false;
+  let lifecycleTimers: TimerHandle[] = [];
+  let strikes = 0;
+  let nextSeq = 1;
+  let inflight: Call | null = null;
+  const queue: Call[] = [];
+  /** packId -> the revision whose generation fell back, and why. */
+  const failed = new Map<string, { etag: string; reason: string }>();
+  let waiters: Array<(state: SandboxState) => void> = [];
+  const listeners = new Set<(diagnostic: SandboxDiagnostic) => void>();
+  let disposed = false;
+
+  const unlisten = env.listen(receive);
+
+  function state(): SandboxState {
+    if (status === "idle" || !current) return { status: "idle" };
+    if (status === "fallback") return { status, packId: current.packId, etag: current.etag, reason };
+    return { status, packId: current.packId, etag: current.etag, generationId };
+  }
+
+  function emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number): void {
+    const diagnostic: SandboxDiagnostic = {
+      kind, packId: current?.packId ?? "", etag: current?.etag ?? "", generationId, message, strikes,
+    };
+    if (durationMs !== undefined) diagnostic.durationMs = durationMs;
+    for (const listener of [...listeners]) {
+      try {
+        listener(diagnostic);
+      } catch {
+        // A listener's failure must not stop the watchdog.
+      }
+    }
+  }
+
+  function settle(): void {
+    if (status === "loading") return;
+    const snapshot = state();
+    const pending = waiters;
+    waiters = [];
+    for (const resolve of pending) resolve(snapshot);
+  }
+
+  function clearTimers(timers: TimerHandle[]): void {
+    for (const handle of timers) env.clearTimer(handle);
+    timers.length = 0;
+  }
+
+  /** Runs check after ms, then once more after a yielded macrotask so an already-queued reply lands first. */
+  function deadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    timers.push(env.setTimer(() => {
+      if (!stillMissing()) return;
+      timers.push(env.setTimer(() => {
+        if (stillMissing()) expire();
+      }, 0));
+    }, ms));
+  }
+
+  /**
+   * deadline for a call's reply window. The reply crosses the Worker and the
+   * bridge frame, two message hops that share the page's main thread; a timer
+   * that fires more than STALL_SLACK_MS late means the thread was busy (a
+   * stage render, a model compile), so the reply may still be queued behind
+   * it. That window is not charged: it re-arms, bounded by the hard stall.
+   */
+  function stallTolerantDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    const at = env.now();
+    timers.push(env.setTimer(() => {
+      if (!stillMissing()) return;
+      if (env.now() - at - ms > STALL_SLACK_MS) stallTolerantDeadline(timers, ms, stillMissing, expire);
+      else deadline(timers, 0, stillMissing, expire);
+    }, ms));
+  }
+
+  /**
+   * deadline for the startup clock, counted in STARTUP_SLICE_MS slices of
+   * responsive time: a slice that fired late (the main thread, which the
+   * same-origin bridge frame shares, was busy elsewhere) counts only its
+   * scheduled length, so a page busy parsing a model is not charged.
+   */
+  function responsiveDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    let spent = 0;
+    const slice = (): void => {
+      const length = Math.min(STARTUP_SLICE_MS, ms - spent);
+      const at = env.now();
+      timers.push(env.setTimer(() => {
+        if (!stillMissing()) return;
+        spent += Math.min(Math.max(env.now() - at, 0), length);
+        if (spent < ms) slice();
+        else deadline(timers, 0, stillMissing, expire);
+      }, length));
+    };
+    slice();
+  }
+
+  function dropFrame(): void {
+    clearTimers(lifecycleTimers);
+    if (frame) {
+      if (generationId && initPosted) frame.post({ type: "dispose", generationId });
+      frame.remove();
+    }
+    frame = null;
+    generationId = 0;
+    initPosted = false;
+    booted = false;
+  }
+
+  function drain(fallback: boolean, warning: string): void {
+    const calls = inflight ? [inflight, ...queue] : [...queue];
+    inflight = null;
+    queue.length = 0;
+    for (const call of calls) {
+      clearTimers(call.timers);
+      if (!call.answered) {
+        call.answered = true;
+        call.resolve(none(fallback, warning ? [warning] : []), null);
+      }
+    }
+  }
+
+  /** Ends the generation and falls back for the current revision. */
+  function fallBack(why: string): void {
+    if (!current || status === "fallback") return;
+    dropFrame();
+    status = "fallback";
+    reason = why;
+    failed.set(current.packId, { etag: current.etag, reason: why });
+    emit("fallback", why);
+    drain(true, "");
+    settle();
+  }
+
+  function start(): void {
+    if (!current) return;
+    dropFrame();
+    drain(false, "superseded by a new state machine load");
+    status = "loading";
+    reason = "";
+    strikes = 0;
+    generationId = ++lastGeneration;
+    const generation = generationId;
+    frame = env.createFrame(src);
+    // Startup clock: bridge load and hello, init post, Worker spawn and
+    // bootstrap, ending at "booted".
+    responsiveDeadline(lifecycleTimers, BRIDGE_STARTUP_TIMEOUT_MS,
+      () => generationId === generation && status === "loading" && !booted,
+      () => fallBack(initPosted
+        ? "the sandbox Worker did not start within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"
+        : "the sandbox bridge did not load within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"));
+  }
+
+  function postInit(): void {
+    if (!frame || !current || initPosted) return;
+    initPosted = true;
+    frame.post({
+      type: "init", generationId, scriptText: current.scriptText,
+      initialCtx: current.initialCtx, builtinScenarios: current.builtinScenarios,
+    });
+  }
+
+  /** The Worker is about to import the script: the startup clock ends and the init window opens. */
+  function onBooted(): void {
+    if (status !== "loading" || !initPosted || booted) return;
+    booted = true;
+    clearTimers(lifecycleTimers);
+    const generation = generationId;
+    deadline(lifecycleTimers, INIT_TIMEOUT_MS,
+      () => generationId === generation && status === "loading",
+      () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms"));
+  }
+
+  function strike(why: string, durationMs?: number): void {
+    strikes++;
+    emit("strike", why, durationMs);
+    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why);
+  }
+
+  function pump(): void {
+    if (status !== "active" || inflight || !frame) return;
+    const call = queue.shift();
+    if (!call) return;
+    inflight = call;
+    call.seq = nextSeq++;
+    frame.post(call.build(generationId, call.seq));
+    const seq = call.seq;
+    const missing = () => inflight === call && call.seq === seq;
+    stallTolerantDeadline(call.timers, CALL_TIMEOUT_MS, () => missing() && !call.answered, () => {
+      call.answered = true;
+      call.resolve(none(false, ["the state machine missed its " + CALL_TIMEOUT_MS + " ms reply window"]), null);
+      strike("no reply within " + CALL_TIMEOUT_MS + " ms");
+    });
+    deadline(call.timers, HARD_STALL_MS, missing,
+      () => fallBack("the state machine stalled for " + HARD_STALL_MS + " ms"));
+  }
+
+  function finish(call: Call, result: SandboxResult, probe?: WorkerProbe | null): void {
+    clearTimers(call.timers);
+    if (inflight === call) inflight = null;
+    if (!call.answered) {
+      call.answered = true;
+      call.resolve(result, probe);
+    }
+  }
+
+  function onResult(call: Call, msg: { [key: string]: unknown }): void {
+    const durationMs = msg["durationMs"];
+    if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
+      finish(call, none(true));
+      fallBack("protocol violation: the reply carries no duration");
+      return;
+    }
+    const protocolError = msg["protocolError"];
+    if (protocolError !== undefined) {
+      finish(call, none(true));
+      fallBack("protocol violation: " + String(protocolError));
+      return;
+    }
+    const late = call.answered;
+    const error = msg["error"];
+    if (error !== undefined) {
+      finish(call, { intent: null, durationMs, warnings: ["the state machine threw: " + String(error)], fallback: false });
+      if (!late) strike("handler threw: " + String(error), durationMs);
+      pump();
+      return;
+    }
+    const checked = validateIntent(msg["intent"], call.catalog);
+    if (!checked.ok) {
+      finish(call, none(true));
+      fallBack("protocol violation: " + checked.error);
+      return;
+    }
+    for (const warning of checked.warnings) emit("warning", warning, durationMs);
+    const result: SandboxResult = { intent: checked.intent, durationMs, warnings: checked.warnings, fallback: false };
+    if (late) {
+      // Already counted as a 50 ms miss; the reply only proves liveness.
+      finish(call, result);
+    } else if (durationMs > SELF_BUDGET_MS) {
+      finish(call, result);
+      strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
+      if (status !== "active") {
+        // The strike ended the generation; the caller already has the intent.
+        return;
+      }
+    } else {
+      strikes = 0;
+      finish(call, result);
+    }
+    pump();
+  }
+
+  function receive(source: unknown, data: unknown): void {
+    if (disposed || !frame || source !== frame.window || !isRecord(data)) return;
+    const type = data["type"], generation = data["generationId"];
+    if (typeof generation !== "number") return;
+    if (type === "ready" && generation === 0) {
+      // The bridge's hello, or the daemon's "bridge unavailable" stand-in.
+      if (status !== "loading" || initPosted) return;
+      if (data["ok"] === true) postInit();
+      else fallBack("the sandbox bridge is unavailable");
+      return;
+    }
+    if (generation !== generationId || generation === 0) return;
+    if (type === "booted") {
+      onBooted();
+      return;
+    }
+    if (type === "ready") {
+      if (status !== "loading" || !initPosted) return;
+      clearTimers(lifecycleTimers);
+      if (data["ok"] === true) {
+        status = "active";
+        strikes = 0;
+        const durationMs = data["durationMs"];
+        emit("ready", "the state machine is running", typeof durationMs === "number" ? durationMs : undefined);
+        settle();
+        pump();
+      } else {
+        fallBack("the state machine failed to load: " + String(data["error"] ?? "unknown error"));
+      }
+      return;
+    }
+    const call = inflight;
+    if (!call || data["seq"] !== call.seq || status !== "active") return;
+    if (type === "result" && call.kind !== "probe") {
+      onResult(call, data);
+    } else if (type === "probe" && call.kind === "probe") {
+      const probe = data["probe"];
+      finish(call, none(false), isRecord(probe) ? probe as WorkerProbe : null);
+      pump();
+    }
+  }
+
+  function enqueue(call: Call): void {
+    if (call.kind === "tick") {
+      const index = queue.findIndex(queued => queued.kind === "tick");
+      if (index >= 0) {
+        const [stale] = queue.splice(index, 1);
+        stale!.answered = true;
+        stale!.resolve(none(false, ["tick coalesced with a newer tick"]), null);
+      }
+    }
+    if (queue.length >= CALL_QUEUE_MAX) {
+      call.answered = true;
+      call.resolve(none(false, ["the state machine call queue is full"]), null);
+      return;
+    }
+    queue.push(call);
+    pump();
+  }
+
+  function request(kind: CallKind, build: Call["build"], ctx: StateMachineContext | null): Promise<{ result: SandboxResult; probe: WorkerProbe | null }> {
+    return new Promise(resolve => {
+      if (disposed || (status !== "active" && status !== "loading")) {
+        resolve({ result: none(true), probe: null });
+        return;
+      }
+      enqueue({
+        kind, seq: 0, build, answered: false, timers: [],
+        catalog: ctx?.catalog ?? { clips: [], expressions: [], gestures: [] },
+        resolve: (result, probe) => resolve({ result, probe: probe ?? null }),
+      });
+    });
+  }
+
+  /** Falls back and answers true when text is over SCRIPT_MAX_BYTES; no frame is started. */
+  function oversized(text: string): boolean {
+    if (new TextEncoder().encode(text).length <= SCRIPT_MAX_BYTES) return false;
+    dropFrame();
+    drain(true, "");
+    status = "loading";
+    fallBack("the script exceeds " + SCRIPT_MAX_BYTES + " bytes");
+    return true;
+  }
+
+  const host: SandboxHost = {
+    load(spec) {
+      if (disposed) return Promise.resolve(state());
+      if (!isRecord(spec) || typeof spec.packId !== "string" || typeof spec.etag !== "string" ||
+          typeof spec.scriptText !== "string") {
+        return Promise.reject(new TypeError("load expects { packId, etag, scriptText, builtinScenarios, ctx }"));
+      }
+      const same = current && current.packId === spec.packId && current.etag === spec.etag;
+      if (same && (status === "loading" || status === "active")) {
+        return status === "active" ? Promise.resolve(state()) : new Promise(resolve => waiters.push(resolve));
+      }
+      dropFrame();
+      drain(true, "");
+      current = {
+        packId: spec.packId, etag: spec.etag, scriptText: spec.scriptText,
+        builtinScenarios: isRecord(spec.builtinScenarios) ? spec.builtinScenarios as BuiltinScenarioTable : {},
+        initialCtx: buildContext(spec.ctx),
+      };
+      const remembered = failed.get(spec.packId);
+      if (remembered && remembered.etag !== spec.etag) failed.delete(spec.packId);
+      if (remembered && remembered.etag === spec.etag) {
+        // Fallback persists for this revision until retry() or a new etag.
+        status = "fallback";
+        reason = remembered.reason;
+        settle();
+        return Promise.resolve(state());
+      }
+      if (oversized(spec.scriptText)) return Promise.resolve(state());
+      const ready = new Promise<SandboxState>(resolve => waiters.push(resolve));
+      start();
+      return ready;
+    },
+
+    async onEvent(event, ctx) {
+      const clean = sanitizeEvent(event);
+      if (!clean) return none(status !== "active" && status !== "loading", ["the event was rejected by the allowlist"]);
+      const view = buildContext(ctx);
+      const { result } = await request("event", (generation, seq) => ({ type: "event", generationId: generation, seq, event: clean, ctx: view }), view);
+      return result;
+    },
+
+    async tick(dtMs, ctx) {
+      const dt = typeof dtMs === "number" && Number.isFinite(dtMs) ? Math.max(0, Math.min(dtMs, 2_147_483_647)) : 0;
+      const view = buildContext(ctx);
+      const { result } = await request("tick", (generation, seq) => ({ type: "tick", generationId: generation, seq, dtMs: dt, ctx: view }), view);
+      return result;
+    },
+
+    async probe() {
+      const { probe } = await request("probe", (generation, seq) => ({ type: "probe", generationId: generation, seq }), null);
+      return probe;
+    },
+
+    retry() {
+      if (disposed || !current) return Promise.resolve(state());
+      failed.delete(current.packId);
+      // retry restarts the same text, so it honors the same cap as load().
+      if (oversized(current.scriptText)) return Promise.resolve(state());
+      const ready = new Promise<SandboxState>(resolve => waiters.push(resolve));
+      start();
+      return ready;
+    },
+
+    dispose() {
+      if (disposed) return;
+      dropFrame();
+      drain(true, "");
+      status = "idle";
+      current = null;
+      settle();
+      disposed = true;
+      unlisten();
+      listeners.clear();
+    },
+
+    state,
+
+    onDiagnostic(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    startTicker(getCtx, onIntent) {
+      let timer: TimerHandle | null = null;
+      let last = env.now();
+      let stopped = false;
+      let busy = false;
+      const arm = () => {
+        if (stopped || busy || timer !== null || env.hidden()) return;
+        timer = env.setTimer(fire, TICK_INTERVAL_MS);
+      };
+      const fire = async () => {
+        timer = null;
+        if (stopped || env.hidden()) return;
+        const at = env.now();
+        const dt = Math.max(0, at - last);
+        last = at;
+        busy = true;
+        try {
+          const result = await host.tick(dt, getCtx());
+          if (!stopped && result.intent) onIntent(result.intent, result);
+        } catch {
+          // A failing ctx source or consumer skips this tick only.
+        } finally {
+          busy = false;
+        }
+        arm();
+      };
+      const stopVisibility = env.onVisibilityChange(() => {
+        if (env.hidden()) {
+          if (timer !== null) env.clearTimer(timer);
+          timer = null;
+        } else {
+          // Hidden time is not a tick interval.
+          last = env.now();
+          arm();
+        }
+      });
+      arm();
+      return () => {
+        stopped = true;
+        if (timer !== null) env.clearTimer(timer);
+        timer = null;
+        stopVisibility();
+      };
+    },
+  };
+  return host;
+}

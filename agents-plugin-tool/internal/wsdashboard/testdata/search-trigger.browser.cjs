@@ -19,7 +19,7 @@ const [base] = process.argv.slice(2);
     // 1. Index page: #tkqs is mounted in #qsslot and mirrored in the shell header; #shandle is absent.
     await page.goto(base + '/');
     let frame = await activeFrame();
-    await frame.locator('#guide').waitFor();
+    await frame.locator('.dlanding').waitFor();
     await page.locator('#qsslot #tkqs').waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#shandle').count(), 0, 'index page has no #shandle');
     assert.equal(await frame.locator('#tkqs').count(), 1, 'index frame mounts #tkqs');
@@ -29,7 +29,7 @@ const [base] = process.argv.slice(2);
     await frame.locator('#tkqin').press('Escape');
     await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
 
-    await frame.locator('#guide').click();
+    await frame.locator('.dlanding').click();
     await page.keyboard.press('Control+k');
     await frame.locator('#tkqpop').waitFor({ state: 'visible' });
     await frame.locator('#tkqin').press('Escape');

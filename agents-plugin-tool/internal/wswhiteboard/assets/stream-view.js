@@ -77,9 +77,16 @@
         (win.wsReadPhase || function (f) { win.requestAnimationFrame(f); })(function () {
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
-          watchNodes.forEach(function (n) { if (snap.rendered(n)) scrollers.add(snap.scroller(n)); });
+          watchNodes.forEach(function (n) { if (n.isConnected !== false && snap.rendered(n)) scrollers.add(snap.scroller(n)); });
           watchNodes.clear();
-          scrollers.forEach(owner);
+          var initial = [];
+          scrollers.forEach(function (s) { initial.push({ node: s, top: s.scrollTop }); });
+          // owner disables native anchoring. Do not dirty layout between this
+          // snapshot and the session's later geometry readers, or between
+          // owners: all their initial scroll positions were read above.
+          (win.wsWritePhase || function (f) { f(); })(function () {
+            initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top); });
+          });
         });
       }
       var o = observer(sub.margin), list = o.subs.get(node);
@@ -297,7 +304,7 @@
       var b = win.WsBoardScroll;
       return b && b.owns(scroller) ? b : null;
     }
-    function owner(scroller) {
+    function owner(scroller, initialTop) {
       var b = boardOwner(scroller);
       if (b) {
         var previous = owners.get(scroller);
@@ -307,7 +314,7 @@
       var o = owners.get(scroller);
       if (o) return o;
       var main = scroller === docScroller(), target = main ? win : scroller;
-      o = { state: 'idle', until: 0, wrote: scroller.scrollTop, transaction: null };
+      o = { state: 'idle', until: 0, wrote: typeof initialTop === 'number' ? initialTop : scroller.scrollTop, transaction: null };
       owners.set(scroller, o);
       scroller.wbViewOwner = o;
       scroller.wbScrollOwner = true;
@@ -414,7 +421,7 @@
     // idle(scroller): no owner input in the last 200 ms, no jump following
     // and no pin holding the scroller, so a keep() transaction would write
     // without cutting a settle window short.
-    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && !o.pin; }
+    function idle(scroller) { var o = owner(scroller); return o.ready() && !sessions.get(scroller) && !(boardOwner(scroller) ? o.pinning() : o.pin); }
     function keep(node, opt) {
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
@@ -653,7 +660,7 @@
     }
     // own(scrollers) creates the scroll owners together (each one writes
     // overflow-anchor), so a capture's reads that follow share one layout.
-    function own(list) { list.forEach(owner); }
+    function own(list) { list.forEach(function (s) { owner(s); }); }
     function keeping(scroller) { var b = boardOwner(scroller); if (b) return b.keeping(); var s = sessions.get(scroller); return s ? s.handle : null; }
     // snapshot() is a read-only exposure view for one synchronous pass with
     // no DOM write inside it: each scroller's viewport and each ancestor's

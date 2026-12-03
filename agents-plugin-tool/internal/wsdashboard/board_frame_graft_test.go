@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -26,12 +27,14 @@ func TestBoardFrameGraftStaysPut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := regexp.MustCompile(`(?s)\n  function settle\(el, want, fixed, skip\) \{.*?\n  \}\n`).FindString(string(cards))
+	cardsStr := strings.ReplaceAll(string(cards), "\r\n", "\n")
+	boardStr := strings.ReplaceAll(string(board), "\r\n", "\n")
+	src := regexp.MustCompile(`(?s)\n  function settle\(el, want, fixed, skip\) \{.*?\n  \}\n`).FindString(cardsStr)
 	if src == "" {
 		t.Fatal("cards.js holds no settle")
 	}
 	for _, name := range []string{"settleMoves", "frameGrafts"} {
-		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(string(board))
+		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(boardStr)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
 		}

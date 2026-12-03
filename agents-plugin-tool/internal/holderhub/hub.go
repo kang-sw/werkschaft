@@ -1,0 +1,520 @@
+// Package holderhub joins permanent legacy draining with multiplexed Go children.
+package holderhub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+type Options struct {
+	Legacy             *wsholder.Manager
+	Core               *core.Manager
+	PTY                *core.Manager
+	OnExit             func(wsholder.Descriptor, wsholder.Exit) error
+	InitialScanTimeout time.Duration
+}
+type Hub struct {
+	opts             Options
+	mu               sync.Mutex
+	opMu             sync.Mutex
+	scanMu           sync.Mutex
+	generations      map[string]*generation
+	entries          map[string]*entry
+	rawIDs           map[string]string
+	sinks            []wsholder.Sink
+	incomplete       bool
+	stopping, closed bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	done             chan struct{}
+	wg               sync.WaitGroup
+	// attachForResync is a test seam for failing resync attach without closing
+	// the shared client connection. Nil uses h.attach(..., true).
+	attachForResync func(context.Context, *entry, *core.Client, uint64) error
+}
+type generation struct {
+	record core.Record
+	client *core.Client
+	err    error
+}
+type delivery struct {
+	event  core.Event
+	client *core.Client
+}
+type replayBarrier struct {
+	epoch uint64
+	from  uint64
+	fence uint64
+	order uint64
+	reset bool
+	done  chan struct{}
+}
+
+type entry struct {
+	replayMu         sync.Mutex
+	replay           *replayBarrier
+	id               string
+	done, workerDone chan struct{}
+	// overflowClient/overflowEpoch name the attachment whose event did not fit
+	// this child's queue: its later events are dropped (they would skip the
+	// missing record) until resync attaches again on the same connection from
+	// the last delivered sequence. A newer epoch supersedes the filter, so a
+	// single slow child never closes the connection its siblings share.
+	overflowClient *core.Client
+	overflowEpoch  uint64
+	resyncPending  bool
+	// needsReattach marks an attachment that must be re-established on the next
+	// census (for example after a failed resync or connection drop). Status
+	// refreshes must never clear it.
+	needsReattach  bool
+	spawnAttempted bool
+	generation     *generation
+	raw            string
+	launch         wsholder.LaunchSpec
+	transportMu    sync.Mutex
+	attachedClient *core.Client
+	attachedNext   uint64
+	status         core.Status
+	seq            uint64
+	queue          chan delivery
+	exitDelivered  chan struct{}
+	exitSeen       bool
+	persistMu      sync.Mutex
+	persistErr     error
+}
+
+func New(o Options) *Hub {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Hub{opts: o, generations: map[string]*generation{}, entries: map[string]*entry{}, rawIDs: map[string]string{}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+}
+func mapped(raw string) string { return "gc-" + strings.ReplaceAll(raw, ":", "-") }
+func IsCoreID(id string) bool  { return strings.HasPrefix(id, "gc-") }
+func IsPTYID(id string) bool   { return strings.HasPrefix(id, "gp-") }
+func isGoID(id string) bool    { return IsCoreID(id) || IsPTYID(id) }
+func mappedKind(kind, raw string) string {
+	if kind == "pty" {
+		return "gp-" + strings.ReplaceAll(raw, ":", "-")
+	}
+	return mapped(raw)
+}
+func callContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+func (h *Hub) scanContext(budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		budget = 30 * time.Second
+	}
+	base := h.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	return context.WithTimeout(base, budget)
+}
+func (h *Hub) AddSink(s wsholder.Sink) {
+	h.mu.Lock()
+	h.sinks = append(h.sinks, s)
+	h.mu.Unlock()
+	h.opts.Legacy.AddSink(s)
+}
+
+// Run discovers Core children before legacy scanning starts. A legacy exit
+// hook (cleanup during a legacy scan) consults this hub's listing to tell
+// whether a newer Core lead owns the session's row; before Core discovery
+// that listing has no Core children, so a stale legacy exit could overwrite
+// a live Core lead's registration.
+func (h *Hub) Run() {
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return
+	}
+	budget := h.opts.InitialScanTimeout
+	if budget <= 0 {
+		budget = 10 * time.Second
+	}
+	h.scanCoreWithBudget(budget)
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.wg.Add(1)
+	// Legacy.Run starts with its own legacy scan, then rescans periodically.
+	go func() { defer h.wg.Done(); h.opts.Legacy.Run() }()
+	h.mu.Unlock()
+	<-h.done
+}
+func (h *Hub) Close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	close(h.done)
+	if h.cancel != nil {
+		h.cancel()
+	}
+	var clients []*core.Client
+	for _, g := range h.generations {
+		if g.client != nil {
+			clients = append(clients, g.client)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range clients {
+		c.Close()
+	}
+	h.opts.Legacy.Close()
+	if h.opts.Core != nil {
+		_ = h.opts.Core.Close()
+	}
+	if h.opts.PTY != nil {
+		_ = h.opts.PTY.Close()
+	}
+	h.scanMu.Lock()
+	h.scanMu.Unlock()
+	h.opMu.Lock()
+	h.opMu.Unlock()
+	h.wg.Wait()
+}
+func (h *Hub) ensure(ctx context.Context) (*generation, error) {
+	return h.ensureManager(ctx, h.opts.Core, "core")
+}
+func (h *Hub) ensureManager(ctx context.Context, manager *core.Manager, kind string) (*generation, error) {
+	if manager == nil {
+		return nil, errors.New(kind + " holder manager is unavailable")
+	}
+	c, err := manager.Ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := core.Record{ID: c.Endpoint().ID, Kind: kind}
+	for _, d := range manager.Index() {
+		if d.Record.ID == r.ID {
+			r = d.Record
+			break
+		}
+	}
+	h.mu.Lock()
+	previous := h.generations[r.ID]
+	changed := previous == nil || previous.client != c
+	h.mu.Unlock()
+	g := h.adopt(r, c)
+	if changed {
+		h.census(ctx, g, c)
+	}
+	return g, nil
+}
+func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
+	h.mu.Lock()
+	g := h.generations[r.ID]
+	if g == nil {
+		g = &generation{record: r}
+		h.generations[r.ID] = g
+	}
+	if h.closed {
+		h.mu.Unlock()
+		c.Close()
+		return g
+	}
+	if g.client == c {
+		h.mu.Unlock()
+		return g
+	}
+	h.mu.Unlock()
+	// Install the non-blocking per-child dispatcher outside h.mu (maintaining
+	// strict client.eventMu -> h.mu lock order) before exposing g.client.
+	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		c.Close()
+		return g
+	}
+	if g.client == c {
+		h.mu.Unlock()
+		return g
+	}
+	old := g.client
+	g.client = c
+	g.err = nil
+	h.wg.Add(1)
+	h.mu.Unlock()
+	go h.demux(g, c)
+	if old != nil {
+		go old.Close()
+	}
+	return g
+}
+func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
+	id := h.rawIDs[st.ChildID]
+	if id == "" {
+		id = mappedKind(g.record.Kind, st.ChildID)
+	}
+	e := h.entries[id]
+	if e == nil {
+		e = &entry{id: id, done: make(chan struct{}), workerDone: make(chan struct{}), generation: g, raw: st.ChildID, status: st, queue: make(chan delivery, 64), exitDelivered: make(chan struct{})}
+		h.entries[id] = e
+		h.rawIDs[st.ChildID] = id
+		h.wg.Add(1)
+		go h.deliver(id, e)
+	}
+	return e
+}
+
+// The caller holds Hub.mu. Durable exits have drained through their sinks.
+func (h *Hub) retireEntryLocked(e *entry) {
+	if h.entries[e.id] != e {
+		return
+	}
+	delete(h.entries, e.id)
+	delete(h.rawIDs, e.raw)
+	close(e.done)
+}
+func (h *Hub) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
+	return h.launch(spec, h.opts.Core, "core")
+}
+func (h *Hub) Launch(session json.RawMessage) (string, error) {
+	var v struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(session, &v); err != nil {
+		return "", err
+	}
+	if v.Kind != "terminal" && v.Kind != "pi-login" {
+		return "", errors.New("PTY session kind must be terminal or pi-login")
+	}
+	return h.launch(wsholder.LaunchSpec{Session: session}, h.opts.PTY, "pty")
+}
+func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind string) (string, error) {
+	h.mu.Lock()
+	stopping := h.stopping || h.closed
+	h.mu.Unlock()
+	if stopping {
+		return "", wsholder.ErrStopping
+	}
+	// Validate the session cap before even reserving an allocation.
+	if len(spec.Session) > 16<<10 {
+		return "", errors.New("session exceeds 16 KiB")
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	stopping = h.stopping || h.closed
+	h.mu.Unlock()
+	if stopping {
+		return "", wsholder.ErrStopping
+	}
+	ctx, cancel := callContext()
+	defer cancel()
+	g, err := h.ensureManager(ctx, manager, kind)
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	c := g.client
+	h.mu.Unlock()
+	raw, err := c.Reserve(ctx)
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	e := h.newEntryLocked(g, core.Status{ChildID: raw, State: "reserved", Session: spec.Session})
+	e.launch = spec
+	h.mu.Unlock()
+	return e.id, nil
+}
+
+// normalizeEnvironment follows os/exec's last-entry-wins rule, dropping the
+// Windows hidden per-drive entries which Core deliberately does not accept.
+func normalizeEnvironment(env []string, windows bool) []string {
+	out := make([]string, 0, len(env))
+	seen := map[string]bool{}
+	for i := len(env) - 1; i >= 0; i-- {
+		key, _, ok := strings.Cut(env[i], "=")
+		if windows && key == "" {
+			continue
+		}
+		if windows {
+			key = strings.ToUpper(key)
+		}
+		if ok && seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, env[i])
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildStatus, spawnErr error) {
+	if !isGoID(id) {
+		c := h.opts.Legacy.Client(id)
+		if c == nil {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
+		st, err := c.Spawn(spec)
+		return st, legacyError(c, err)
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	if h.stopping || h.closed {
+		h.mu.Unlock()
+		return wsholder.ChildStatus{}, wsholder.ErrStopping
+	}
+	e := h.entries[id]
+	if e == nil {
+		h.mu.Unlock()
+		if IsPTYID(id) {
+			return wsholder.ChildStatus{}, wsholder.ErrDetached
+		}
+		return wsholder.ChildStatus{}, wsholder.ErrUnknownHolder
+	}
+	launch, c := e.launch, e.generation.client
+	firstAttempt := !e.spawnAttempted
+	e.spawnAttempted = true
+	submitted := false
+	h.mu.Unlock()
+	defer func() { spawnErr = consumerError(id, c, spawnErr) }()
+	defer func() {
+		if spawnErr == nil {
+			return
+		}
+		var protocol *core.Error
+		// Ambiguous mutation outcomes can hide a child: retain them for census.
+		if submitted && (!errors.As(spawnErr, &protocol) || !protocol.PreAdmission) {
+			return
+		}
+		h.mu.Lock()
+		if e.status.State == "reserved" {
+			h.retireEntryLocked(e)
+		}
+		h.mu.Unlock()
+	}()
+	if c == nil {
+		return wsholder.ChildStatus{}, wsholder.ErrDetached
+	}
+	var session struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(launch.Session, &session); err != nil {
+		return wsholder.ChildStatus{}, err
+	}
+	kind := "worker"
+	if session.Kind == "lead" || session.Kind == "exec" {
+		kind = session.Kind
+	}
+	if IsPTYID(id) {
+		kind = session.Kind
+	}
+	env := os.Environ()
+	if spec.Env != nil {
+		env = make([]string, 0, len(spec.Env))
+		keys := make([]string, 0, len(spec.Env))
+		for key := range spec.Env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			env = append(env, key+"="+spec.Env[key])
+		}
+	}
+	env = normalizeEnvironment(env, runtime.GOOS == "windows")
+	cwd := spec.Cwd
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return wsholder.ChildStatus{}, err
+		}
+	}
+	ring := int64(32 << 20)
+	if kind == "exec" {
+		ring = 2 << 20
+	}
+	initial, rest := spec.Input, []byte(nil)
+	if len(initial) > core.MaxInputBytes {
+		initial, rest = initial[:core.MaxInputBytes], initial[core.MaxInputBytes:]
+	}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Rows: spec.Rows, Cols: spec.Cols, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	if spec.HTTP2Capture != nil {
+		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
+	}
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	ctx, cancel := callContext()
+	defer cancel()
+	submitted = true
+	st, err := c.Spawn(ctx, request)
+	var expired *core.Error
+	if firstAttempt && errors.As(err, &expired) && expired.Code == "result_expired" {
+		// Only authoritative expiry of a never-spawned reservation can allocate anew.
+		// Preserve consumer bindings without periodic refresh I/O or wire changes.
+		replacement, reserveErr := c.Reserve(ctx)
+		if reserveErr != nil {
+			return wsholder.ChildStatus{}, reserveErr
+		}
+		h.mu.Lock()
+		delete(h.rawIDs, e.raw)
+		e.raw = replacement
+		h.rawIDs[replacement] = id
+		e.status.ChildID = replacement
+		h.mu.Unlock()
+		request.ChildID = replacement
+		st, err = c.Spawn(ctx, request)
+	}
+	if err != nil {
+		return wsholder.ChildStatus{}, err
+	}
+	h.mu.Lock()
+	e.updateStatusLocked(st)
+	e.attachedClient = c
+	e.attachedNext = st.NextSeq
+	e.needsReattach = false
+	h.mu.Unlock()
+	if len(rest) > 0 {
+		if err := h.Input(id, rest, spec.InputEOF); err != nil {
+			return childStatus(st), err
+		}
+	}
+	return childStatus(st), nil
+}
+func childStatus(st core.Status) wsholder.ChildStatus {
+	state := st.State
+	if state == "cleanup_pending" || state == "pending" {
+		state = "running"
+	}
+	mode := "pipe"
+	if st.Kind == "terminal" || st.Kind == "pi-login" {
+		mode = "pty"
+	}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: mode, InputClosed: &st.InputClosed}
+	if st.Exit != nil {
+		v.PID = 0
+		v.ExitCode = &st.Exit.Code
+		v.Signal = signalNumber(st.Exit.Signal)
+	}
+	return v
+}
+func signalNumber(name string) *int {
+	numbers := map[string]int{"INT": 2, "SIGINT": 2, "TERM": 15, "SIGTERM": 15, "KILL": 9, "SIGKILL": 9, "HUP": 1, "SIGHUP": 1, "QUIT": 3, "SIGQUIT": 3, "PIPE": 13, "SIGPIPE": 13}
+	if n, ok := numbers[name]; ok {
+		return &n
+	}
+	return nil
+}

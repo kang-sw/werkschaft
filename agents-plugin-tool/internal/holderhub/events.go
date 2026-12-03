@@ -1,0 +1,563 @@
+package holderhub
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+// Scan runs Core discovery before the legacy scan, whose exit hooks may read
+// this hub's listing (Run).
+func (h *Hub) Scan() {
+	h.scanCore()
+	h.opts.Legacy.Scan()
+}
+
+func (h *Hub) scanCore() {
+	h.scanCoreWithBudget(30 * time.Second)
+}
+
+func (h *Hub) scanCoreWithBudget(budget time.Duration) {
+	h.scanMu.Lock()
+	defer h.scanMu.Unlock()
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return
+	}
+	ctx, cancel := h.scanContext(budget)
+	defer cancel()
+	h.mu.Lock()
+	h.incomplete = false
+	h.mu.Unlock()
+	h.scanManager(ctx, h.opts.Core, "core")
+	h.scanManager(ctx, h.opts.PTY, "pty")
+}
+
+func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind string) {
+	if manager == nil {
+		return
+	}
+	records, err := manager.Discover(ctx)
+	completeDiscovery := err == nil
+	h.mu.Lock()
+	h.incomplete = h.incomplete || err != nil
+	h.mu.Unlock()
+	seen := map[string]bool{}
+	for _, d := range records {
+		if ctx.Err() != nil {
+			h.mu.Lock()
+			h.incomplete = true
+			h.mu.Unlock()
+			return
+		}
+		id := d.Record.ID
+		if id == "" {
+			id = d.Name
+		}
+		seen[id] = true
+		if !d.Authenticated {
+			h.mu.Lock()
+			id := d.Record.ID
+			if id == "" {
+				id = d.Name
+			}
+			g := h.generations[id]
+			if g == nil {
+				record := d.Record
+				if record.Kind == "" {
+					record.Kind = kind
+				}
+				g = &generation{record: record}
+				h.generations[id] = g
+			}
+			g.err = d.Err
+			h.incomplete = true
+			h.mu.Unlock()
+			continue
+		}
+		h.mu.Lock()
+		g := h.generations[d.Record.ID]
+		var c *core.Client
+		if g != nil {
+			c = g.client
+		}
+		h.mu.Unlock()
+		if c == nil || c.Err() != nil {
+			c, err = core.Attach(ctx, d.Record)
+			if err != nil {
+				h.mu.Lock()
+				h.incomplete = true
+				h.mu.Unlock()
+				continue
+			}
+			g = h.adopt(d.Record, c)
+		}
+		h.census(ctx, g, c)
+	}
+	// Complete discovery plus an absent record and dead connection proves that
+	// the generation retired. End reconnect rather than leaving a ghost census.
+	if completeDiscovery {
+		h.mu.Lock()
+		for id, g := range h.generations {
+			if g.record.Kind != kind {
+				continue
+			}
+			if !seen[id] && (g.client == nil || g.client.Err() != nil) {
+				delete(h.generations, id)
+				for _, e := range h.entries {
+					if e.generation == g {
+						h.retireEntryLocked(e)
+					}
+				}
+			}
+		}
+		h.mu.Unlock()
+	}
+}
+func (h *Hub) census(ctx context.Context, g *generation, c *core.Client) {
+	h.mu.Lock()
+	g.err = nil
+	h.mu.Unlock()
+	for after := ""; ; {
+		inv, err := c.List(ctx, core.ListOptions{After: after})
+		if err != nil {
+			h.mu.Lock()
+			g.err = err
+			h.incomplete = true
+			h.mu.Unlock()
+			return
+		}
+		for _, st := range inv.Children {
+			if st.State == "reserved" || st.Acked {
+				continue
+			}
+			h.mu.Lock()
+			e := h.entries[h.rawIDs[st.ChildID]]
+			if e == nil {
+				h.mu.Unlock()
+				// Inventory may precede a durable Ack that already reclaimed the entry.
+				current, err := c.Status(ctx, st.ChildID)
+				if err != nil {
+					h.mu.Lock()
+					g.err, h.incomplete = err, true
+					h.mu.Unlock()
+					continue
+				}
+				if current.Acked {
+					continue
+				}
+				st = current
+				h.mu.Lock()
+				e = h.newEntryLocked(g, st)
+			}
+			owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
+			reattach := e.needsReattach
+			e.updateStatusLocked(st)
+			st = e.status
+			from := e.seq + 1
+			if e.replay != nil && e.replay.reset {
+				from = e.replay.from
+			}
+			h.mu.Unlock()
+			// An already-owned attachment must not be replaced during a routine list:
+			// it may have queued records still draining through the existing sink.
+			if !st.Acked && !owned {
+				if err := h.attach(ctx, e, c, from, reattach); err != nil {
+					h.mu.Lock()
+					g.err, h.incomplete = err, true
+					h.mu.Unlock()
+					continue
+				}
+			}
+			h.mu.Lock()
+			retry := e.generation.record.Kind != "pty" && e.exitSeen && !st.Acked
+			h.mu.Unlock()
+			if retry {
+				_ = h.persistExit(e)
+			}
+		}
+		if inv.Next == "" {
+			break
+		}
+		after = inv.Next
+	}
+}
+
+// attach subscribes c to the child from sequence from. Only reattach (resync)
+// replaces an attachment c already owns: census decides from a listing taken
+// before it waited for transportMu, and a Spawn holding that lock attaches the
+// child itself. Replacing that fresh epoch would refuse the spawner's first
+// input ("attachment epoch was replaced").
+func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64, reattach bool) error {
+	e.transportMu.Lock()
+	defer e.transportMu.Unlock()
+	h.mu.Lock()
+	if !reattach {
+		owned := e.attachedClient == c && e.status.AttachmentEpoch != 0 && !e.needsReattach
+		if owned {
+			h.mu.Unlock()
+			return nil
+		}
+	}
+	if e.replay != nil && e.replay.reset {
+		from = e.replay.from
+	}
+	h.mu.Unlock()
+	f, err := c.Attach(ctx, e.raw, from)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	e.updateStatusLocked(f.Status)
+	e.attachedClient = c
+	e.attachedNext = f.NextSeq
+	e.needsReattach = false
+	if e.replay != nil {
+		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+			e.replay.epoch = 0
+			e.replay.fence = 0
+			e.replay.order = 0
+		} else {
+			e.replay.epoch = f.AttachmentEpoch
+			e.replay.fence = f.NextSeq
+			e.replay.order = f.ReplyOrder
+		}
+	}
+	// overflowClient/overflowEpoch stay: frames of the overflowed epoch may
+	// still be in flight on c, and the new, higher epoch passes the filter.
+	h.mu.Unlock()
+	return nil
+}
+
+// Once an event is missing, later buffered frames of that attachment must not
+// advance the cursor. An overflow is this child's alone: its later frames are
+// dropped and resync replays from the last delivered record once the child's
+// consumer drained its queue; the shared connection stays open.
+func (e *entry) enqueueLocked(d delivery) bool {
+	if e.overflowClient == d.client && d.event.AttachmentEpoch <= e.overflowEpoch {
+		return false
+	}
+	select {
+	case e.queue <- d:
+		return true
+	default:
+		e.overflowClient, e.overflowEpoch = d.client, d.event.AttachmentEpoch
+		e.resyncPending = true
+		return false
+	}
+}
+// dispatchEvent runs synchronously on c's reader goroutine via SetEventHandler.
+// It must stay strictly non-blocking and must never call sinks, acquire
+// transportMu, or perform RPCs.
+func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
+	h.mu.Lock()
+	e := h.entries[h.rawIDs[ev.ChildID]]
+	if e != nil && g.client == c {
+		e.enqueueLocked(delivery{event: ev, client: c})
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) demux(g *generation, c *core.Client) {
+	defer h.wg.Done()
+	// With SetEventHandler installed, c.Events() stays empty until c's reader
+	// finishes and closes it; draining any residual event preserves FIFO order.
+	for ev := range c.Events() {
+		h.dispatchEvent(g, c, ev)
+	}
+	h.mu.Lock()
+	if h.closed || g.client != c {
+		h.mu.Unlock()
+		return
+	}
+	g.err = c.Err()
+	// Mark every child on this generation for reattach; status refreshes cannot
+	// clear needsReattach until a fresh Attach succeeds.
+	for _, e := range h.entries {
+		if e.generation == g {
+			e.needsReattach = true
+			e.status.AttachmentEpoch = 0
+		}
+	}
+	h.wg.Add(1)
+	h.mu.Unlock()
+	go func() {
+		defer h.wg.Done()
+		delay := time.NewTimer(100 * time.Millisecond)
+		defer delay.Stop()
+		for {
+			select {
+			case <-h.done:
+				return
+			case <-delay.C:
+			}
+			h.Scan()
+			h.mu.Lock()
+			connected := g.client != nil && g.client.Err() == nil
+			closed := h.closed || h.generations[g.record.ID] != g
+			h.mu.Unlock()
+			if closed || connected {
+				return
+			}
+			delay.Reset(time.Second)
+		}
+	}()
+}
+func translate(ev core.Event) wsholder.Event {
+	v := wsholder.Event{Event: ev.Op, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
+		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
+	if ev.Op == "output" {
+		offset, combined := int64(ev.StreamOffset), int64(ev.CombinedOffset)
+		v.Offset = &offset
+		v.CombinedOffset = &combined
+	}
+	if ev.Exit != nil {
+		v.ExitCode = &ev.Exit.Code
+		v.Signal = signalNumber(ev.Exit.Signal)
+		v.Reason = ev.Exit.Reason
+		if ev.Exit.Signal != "" && v.Signal == nil {
+			v.Reason = ev.Exit.Signal
+		}
+	}
+	if ev.Totals != nil {
+		total := int64(ev.Totals.Combined)
+		v.OutputBytes = &total
+		v.StreamBytes = map[string]int64{"stdout": int64(ev.Totals.Stdout), "stderr": int64(ev.Totals.Stderr)}
+	}
+	return v
+}
+func (h *Hub) deliver(id string, e *entry) {
+	defer h.wg.Done()
+	defer close(e.workerDone)
+	var auditEpoch uint64
+	for {
+		select {
+		case <-h.done:
+			return
+		case <-e.done:
+			return
+		case d := <-e.queue:
+			h.deliverOne(id, e, d, &auditEpoch)
+			h.resync(e)
+		}
+	}
+}
+
+// resync reattaches an overflowed child on its still-open connection from the
+// last delivered record, once every frame queued before the overflow has been
+// delivered (deliver runs it after each frame). Frames of the overflowed epoch
+// still in flight are dropped by enqueueLocked; the new epoch's are not.
+func (h *Hub) resync(e *entry) {
+	h.mu.Lock()
+	c := e.overflowClient
+	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.generation.client != c || c.Err() != nil {
+		h.mu.Unlock()
+		return
+	}
+	e.resyncPending = false
+	from := e.seq + 1
+	if e.replay != nil && e.replay.reset {
+		from = e.replay.from
+	}
+	h.mu.Unlock()
+	ctx, cancel := callContext()
+	attachFn := h.attachForResync
+	var err error
+	if attachFn != nil {
+		err = attachFn(ctx, e, c, from)
+	} else {
+		err = h.attach(ctx, e, c, from, true)
+	}
+	cancel()
+	if err == nil {
+		return
+	}
+	h.mu.Lock()
+	if e.generation.client == c && c.Err() == nil {
+		// Mark needsReattach so neither Status refreshes nor census's
+		// updateStatusLocked can hide the failed resync behind the old epoch.
+		e.needsReattach = true
+		h.incomplete = true
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
+	e.transportMu.Lock()
+	h.mu.Lock()
+	e.transportMu.Unlock()
+	if e.generation.client != d.client {
+		h.mu.Unlock()
+		return
+	}
+	ev := d.event
+	if e.generation.record.Kind == "pty" {
+		if ev.AttachmentEpoch != e.status.AttachmentEpoch {
+			h.mu.Unlock()
+			return
+		}
+		if r := e.replay; r != nil && r.epoch == ev.AttachmentEpoch && r.reset {
+			e.seq = 0
+			if r.from > 0 {
+				e.seq = r.from - 1
+			}
+			r.reset = false
+		}
+	}
+	if ev.Seq != 0 && ev.Seq <= e.seq {
+		if r := e.replay; r != nil && r.epoch != 0 && r.epoch == ev.AttachmentEpoch && ev.StreamOrder >= r.order {
+			// Core replay rewind: allow rewinding e.seq on events decoded
+			// after the active replay's RPC reply (including coalesced
+			// replays) until the matching replay_done fence arrives.
+			r.reset = false
+			e.seq = ev.Seq - 1
+		} else {
+			h.mu.Unlock()
+			return
+		}
+	}
+	sinks := append([]wsholder.Sink(nil), h.sinks...)
+	audit := e.status.Audit
+	next := e.attachedNext
+	// Spawn/attach's status may still be being copied by its caller. Audit
+	// events themselves prove negotiation for this connection as well.
+	if ev.Op == "audit" || ev.Op == "audit_fence" {
+		audit = 1
+	}
+	if e.launch.RingSkip != "" {
+		audit = 1
+	}
+	h.mu.Unlock()
+	if audit != 0 && *auditEpoch != ev.AttachmentEpoch {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditAttached, Next: next, Conn: ev.AttachmentEpoch})
+		}
+		*auditEpoch = ev.AttachmentEpoch
+	}
+	if ev.Op == "detached" {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: wsholder.EventAuditDetached, Conn: ev.AttachmentEpoch})
+		}
+	} else if ev.Op != "replay_done" {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, translate(ev))
+		}
+	}
+	h.mu.Lock()
+	if ev.Seq > e.seq {
+		e.seq = ev.Seq
+	}
+	if ev.Op == "gap" && ev.ToSeq > 0 && ev.ToSeq-1 > e.seq {
+		e.seq = ev.ToSeq - 1
+	}
+	if ev.Op == "exit" {
+		e.status.Exit = ev.Exit
+		e.status.State = "exited"
+		e.status.PID = 0
+		if !e.exitSeen {
+			e.exitSeen = true
+			close(e.exitDelivered)
+		}
+	}
+	if ev.Op == "replay_done" && e.replay != nil {
+		if e.generation.record.Kind == "pty" {
+			if e.replay.epoch == ev.AttachmentEpoch {
+				close(e.replay.done)
+				e.replay = nil
+			}
+		} else if e.replay.epoch != 0 && e.replay.epoch == ev.AttachmentEpoch && ev.StreamOrder >= e.replay.order && ev.ToSeq >= e.replay.fence {
+			// Clear at the matching replay_done fence decoded after this
+			// replay's RPC reply, even for empty/forward or coalesced replays,
+			// while ignoring earlier queued replay_done frames with the same
+			// (epoch, fence).
+			e.replay = nil
+		}
+	}
+	h.mu.Unlock()
+	if ev.Op == "exit" && e.generation.record.Kind != "pty" {
+		_ = h.persistExit(e)
+	}
+}
+func (h *Hub) persistExit(e *entry) error {
+	e.persistMu.Lock()
+	defer e.persistMu.Unlock()
+	h.mu.Lock()
+	if e.status.Acked {
+		h.mu.Unlock()
+		return nil
+	}
+	if !e.exitSeen || e.status.Exit == nil {
+		h.mu.Unlock()
+		return errors.New("child exit has not been delivered")
+	}
+	st := e.status
+	c := e.generation.client
+	h.mu.Unlock()
+	exit := st.Exit
+	if c == nil {
+		// A generation known only from discovery (no authenticated client), or
+		// one being retired: nothing can read or acknowledge the child now. The
+		// failure stays recorded, so a later listing or census retries it.
+		h.mu.Lock()
+		e.persistErr = wsholder.ErrDetached
+		h.mu.Unlock()
+		return wsholder.ErrDetached
+	}
+	if st.StartedAt == "" {
+		ctx, cancel := callContext()
+		current, err := c.Status(ctx, e.raw)
+		cancel()
+		if err != nil {
+			return err
+		}
+		h.mu.Lock()
+		e.updateStatusLocked(current)
+		st = e.status
+		h.mu.Unlock()
+	}
+	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
+	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
+	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt}
+	if exit.Signal != "" && durable.Signal == nil {
+		durable.Reason = exit.Signal
+	}
+	var err error
+	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
+		err = h.opts.OnExit(desc, durable)
+	}
+	if err == nil {
+		ctx, cancel := callContext()
+		err = c.Ack(ctx, e.raw)
+		cancel()
+	}
+	h.mu.Lock()
+	e.persistErr = err
+	if err == nil {
+		e.status.Acked = true
+		h.retireEntryLocked(e)
+	}
+	h.mu.Unlock()
+	return err
+}
+
+// A reply can describe the child before events or an Ack handled while that
+// request was in flight. Terminal state and successful acknowledgement persist.
+// The caller holds Hub.mu.
+func (e *entry) updateStatusLocked(st core.Status) {
+	previous := e.status
+	st.Acked = st.Acked || previous.Acked
+	st.AttachmentEpoch = max(st.AttachmentEpoch, previous.AttachmentEpoch)
+	st.NextSeq = max(st.NextSeq, previous.NextSeq)
+	if previous.State == "exited" || e.exitSeen {
+		st.State, st.PID = "exited", 0
+		if previous.Exit != nil {
+			st.Exit = previous.Exit
+		}
+	}
+	e.status = st
+}

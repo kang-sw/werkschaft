@@ -672,7 +672,7 @@ func (c *Client) Submit(ctx context.Context, sub *Submission) (WriteResult, Outc
 		Maintain:      a.Maintain,
 		BypassAbsence: sub.BypassAbsence,
 		Mutate: func(idx *Index) ([]string, error) {
-			outcome = a.Live(idx, sub.Entry)
+			outcome = softRefusal(a.Live(idx, sub.Entry))
 			if outcome.Refusal != nil {
 				return nil, outcome.Refusal
 			}
@@ -706,15 +706,26 @@ func (c *Client) Submit(ctx context.Context, sub *Submission) (WriteResult, Outc
 			sub.Entry.Override.Holder = reg.Lease.Owner()
 		}
 	}
-	outcome = a.Live(overlay, sub.Entry)
+	outcome = softRefusal(a.Live(overlay, sub.Entry))
 	if outcome.Refusal != nil {
 		return res, outcome, outcome.Refusal
+	}
+	if outcome.Declined {
+		return res, outcome, nil
 	}
 	if _, perr := c.appendPending(ctx, sub.Entry); perr != nil {
 		return res, outcome, perr
 	}
 	res.Status = WritePending
 	return res, outcome, nil
+}
+
+// softRefusal turns a Soft refusal into a Declined warning outcome.
+func softRefusal(o Outcome) Outcome {
+	if o.Refusal != nil && o.Refusal.Soft {
+		return Outcome{Declined: true, Warning: o.Refusal.Message}
+	}
+	return o
 }
 
 // RecordPending appends entry to the pending log without contacting the

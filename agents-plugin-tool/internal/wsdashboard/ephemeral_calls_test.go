@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -331,11 +332,18 @@ func TestEphemeralTriggerInTheShellBarAndLocalGate(t *testing.T) {
 	if right < 0 || usage < right || ep < usage || hd < ep || footerRel < 0 || hd > right+footerRel {
 		t.Fatalf("bottom bar order: right=%d usage=%d ep=%d hd=%d footerEnd=%d", right, usage, ep, hd, right+footerRel)
 	}
-	for _, want := range []string{
+	wants := []string{
 		`aria-haspopup="dialog" aria-controls="ep-pop" aria-expanded="false"`,
 		`<span class="ep-count" id="ep-count">0</span>`,
-		`window.wsEphemeralAuditModule = "/s/ephemeral-audit-`,
-	} {
+	}
+	if name, _ := ephemeralAuditAsset(); name != "" {
+		wants = append(wants, `window.wsEphemeralAuditModule = "/s/ephemeral-audit-`)
+	} else if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+		t.Fatal("ephemeral audit module missing; build the frontend before testing")
+	} else {
+		t.Log("module hook assertion not run: frontend build has not emitted the ephemeral audit module")
+	}
+	for _, want := range wants {
 		if !strings.Contains(shell, want) {
 			t.Errorf("shell HTML lacks %q", want)
 		}

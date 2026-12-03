@@ -14,7 +14,7 @@ function funcs(source, names) {
   }).join('');
 }
 function fixture(stream = readAssetSource('wswhiteboard', 'stream.js')) {
-  const c = vm.createContext({ assert, console, Map, Set, WeakSet });
+  const c = vm.createContext({ assert, console, Map, Set, WeakSet, scheduleFrameViewports() {} });
   vm.runInContext(prelude + funcs(stream, ['viewKit']) + '\nvar k = viewKit(win);', c);
   return c;
 }
@@ -97,6 +97,7 @@ function readingCount() {
     var frameSizes=new Map(),frameSizeFrame=0,themes=0,shHidden=false;
     function convoFrameHeights(){}
     function postTheme(){themes++;}
+    function scheduleFrameViewports(){}
     units.forEach(function(n){n.style.height='40px';frameSizes.set(n,120);});
     units[0].wbGrow=true;
   ` + funcs(readAssetSource('wsdashboard', 'dashboard.js'), ['boardKeep', 'applyFrameHeights']) + `

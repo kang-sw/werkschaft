@@ -125,7 +125,7 @@
           headers.set(col[0], { th: th, text: btn.appendChild(el("span")), label: col[0] === "pricedUSD" ? tr("estimate") + " ($)" : t(col[1]) });
         });
         head.appendChild(el("th", "d-price-heading", tr("coverage")));
-        head.appendChild(el("th", "", tr("share")));
+        head.appendChild(el("th", "up-tv-d-share-heading", tr("share")));
         head.appendChild(el("th", "", tr("cacheHit")));
         var body = table.appendChild(el("tbody"));
         var foot = table.appendChild(el("tfoot")).appendChild(el("tr"));
@@ -252,11 +252,12 @@
           if (!row.cells) {
             addValues(row.node);
             row.share = row.node.appendChild(el("td"));
-            row.shareText = row.share.appendChild(el("span"));
-            if (harness) {
-              var meter = row.share.appendChild(el("div", "up-tv-d-share"));
-              row.shareFill = meter.appendChild(el("i"));
-            }
+            var layout = row.share.appendChild(el("div", "up-tv-d-share-layout"));
+            row.shareText = layout.appendChild(el("span", "up-tv-d-share-text"));
+            // Barless detail and total rows retain the same track slot.
+            var meter = layout.appendChild(el("div", "up-tv-d-share" + (harness ? "" : " is-reserved")));
+            meter.setAttribute("aria-hidden", "true");
+            if (harness) row.shareFill = meter.appendChild(el("i"));
             row.hit = row.node.appendChild(el("td"));
             row.cells = Array.from(row.node.children).slice(1, columns.length + 2);
           }

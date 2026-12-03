@@ -156,6 +156,11 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			if argument == "context" && (name == "playbook.read" || name == "playbook.render") {
 				continue
 			}
+			// Unadvertised legacy size argument (T0); the handler refuses it
+			// when the name also carries a group or size.
+			if argument == "tier_override" && name == "playbook.render" {
+				continue
+			}
 			unknown = append(unknown, argument)
 		}
 		sort.Strings(unknown)
