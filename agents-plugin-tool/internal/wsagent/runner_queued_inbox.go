@@ -41,10 +41,10 @@ type QueuedInput struct {
 func (r *Runner) QueuedInboxState(id string) wsdashboard.QueuedInboxState {
 	r.mu.Lock()
 	c := r.convs[id]
-	rec := r.closed[id]
+	summary := r.closedIndex[id]
 	r.mu.Unlock()
 	if c == nil {
-		return wsdashboard.QueuedInboxState{HasQueued: len(rec.Queued) > 0}
+		return wsdashboard.QueuedInboxState{HasQueued: summary.queuedCount > 0}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

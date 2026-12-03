@@ -291,6 +291,23 @@ func forgetRegistration(path string) {
 	registrationCache.mu.Unlock()
 }
 
+// equal compares exit evidence by value because cache clones own fresh pointers.
+func (r Registration) equal(other Registration) bool {
+	if !equalIntPtr(r.HostExitCode, other.HostExitCode) || !equalIntPtr(r.HostExitSignal, other.HostExitSignal) {
+		return false
+	}
+	r.HostExitCode, other.HostExitCode = nil, nil
+	r.HostExitSignal, other.HostExitSignal = nil, nil
+	return r == other
+}
+
+func equalIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // clone gives the caller its own copies of the row's pointer fields, so a
 // caller's write never reaches the cached row.
 func (r Registration) clone() Registration {

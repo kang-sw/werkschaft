@@ -881,6 +881,9 @@ func (c *conv) closeIf(done func() bool) bool {
 		c.wmu.Unlock()
 		return false
 	}
+	if done != nil {
+		clearTransientQueues(&c.rec)
+	}
 	c.rec.ClosedAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 	// The completion fence (AdmitCompletion): a notice admitted under an
 	// earlier generation never reaches the conversation again, revived or not.
@@ -910,7 +913,7 @@ func (c *conv) notifyCompanionActivity() {
 	}
 	parent := c.rec.Parent
 	for depth := 0; parent != nil && depth < 8; depth++ {
-		prec, ok := c.r.recordOf(parent.ReplyID)
+		prec, ok := c.r.memoryRecordOf(parent.ReplyID)
 		if !ok {
 			break
 		}

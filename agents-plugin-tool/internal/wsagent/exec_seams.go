@@ -374,7 +374,7 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 		c, err := r.open(id)
 		if err != nil {
 			r.mu.Lock()
-			rec, known := r.closed[id]
+			rec, known := r.closedRecordLocked(id)
 			r.mu.Unlock()
 			if known && rec.ClosedAt == "" && rec.handedOff() && rec.OpenGen == gen {
 				return CompletionDeferred, nil

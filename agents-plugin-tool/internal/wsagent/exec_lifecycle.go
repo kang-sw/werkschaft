@@ -257,7 +257,7 @@ func (r *Runner) execReconsider(ids map[string]bool) {
 			c.mu.Lock()
 			parent = c.rec.Parent
 			c.mu.Unlock()
-		} else if rec, ok := r.recordOf(id); ok {
+		} else if rec, ok := r.memoryRecordOf(id); ok {
 			parent = rec.Parent
 		}
 		if parent != nil {
@@ -314,7 +314,8 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 			for _, rec := range recs {
 				r.indexChildLocked(rec)
 			}
-			for _, rec := range r.closed {
+			for _, summary := range r.closedIndex {
+				rec := summary.record()
 				r.indexChildLocked(rec)
 			}
 		}
@@ -323,7 +324,7 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 	rootNode := rawEdge{id: rootID}
 	if c := r.convs[rootID]; c != nil {
 		rootNode.conv = c
-	} else if rec, ok := r.closed[rootID]; ok {
+	} else if rec, ok := r.closedRecordLocked(rootID); ok {
 		rootNode.closedRec = rec
 		rootNode.hasClosed = true
 	}
@@ -345,7 +346,7 @@ func (r *Runner) Subtree(rootID string) []SubtreeNode {
 			e := rawEdge{id: cid, parentID: cur.id, depth: cur.depth + 1}
 			if c := r.convs[cid]; c != nil {
 				e.conv = c
-			} else if rec, ok := r.closed[cid]; ok {
+			} else if rec, ok := r.closedRecordLocked(cid); ok {
 				e.closedRec = rec
 				e.hasClosed = true
 			}
