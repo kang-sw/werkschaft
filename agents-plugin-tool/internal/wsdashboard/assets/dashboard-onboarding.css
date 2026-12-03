@@ -6,7 +6,7 @@
    card. */
 .dlanding[data-onboarding="card"] { overflow: hidden; padding-bottom: calc(20px + var(--dl-y)); }
 @media (max-height: 800px) { .dlanding[data-onboarding="card"] { padding-top: 20px; padding-bottom: calc(16px + var(--dl-y)); } .dlanding[data-onboarding="card"] .wob-stage { margin-top: 12px; } }
-.wob-stage { display: flex; align-items: stretch; gap: 16px; width: min(1280px, 100%); flex: 1 1 auto; min-height: 0; max-height: calc(100dvh - var(--wob-ci-h, 58px) - 80px); margin-top: 20px; box-sizing: border-box; }
+.wob-stage { display: flex; align-items: stretch; gap: 16px; width: min(1600px, 100%); flex: 1 1 auto; min-height: 0; max-height: calc(100dvh - var(--wob-ci-h, 58px) - 80px); margin-top: 20px; box-sizing: border-box; }
 .wob-stage > [hidden] { display: none !important; }
 .wob-rn-slot { flex: 0 0 var(--wob-rn-w, 272px); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .wob-rn-badge-slot[hidden] { display: none !important; }
@@ -14,7 +14,7 @@
   --wob-wash-hi: color-mix(in srgb, var(--wb-fg) 9%, transparent);
   --wob-pri-wash: color-mix(in srgb, var(--wb-primary) 13%, transparent);
   --wob-r: calc(var(--wb-radius, 12px) + 6px);
-  position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 1280px; margin-top: 0; container: wob / inline-size;
+  position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 1600px; margin-top: 0; container: wob / inline-size;
   border-radius: var(--wob-r); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); overflow: hidden;
   font-family: var(--wb-sans, system-ui, sans-serif); color: var(--wb-fg); animation: wob-in .32s cubic-bezier(.2, .9, .3, 1) both; }
 @keyframes wob-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }

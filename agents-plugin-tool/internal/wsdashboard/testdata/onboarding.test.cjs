@@ -143,8 +143,8 @@ test("the card draws at once beside the logo with a two-group 7-chapter TOC and 
   assert.equal(q(p, ".wob-foot").hidden, true);
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|0,3");
   await flush();
-  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, false, "side card shows on wide after fetch");
-  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, true, "badge stays hidden on wide");
+  assert.equal(q(p, '[data-wob-slot="release-notes"]').hidden, true, "side card starts collapsed on wide after fetch");
+  assert.equal(q(p, '[data-wob-slot="release-notes-badge"]').hidden, false, "badge shows on wide after fetch");
   assert.equal(chapter(p), "vrm", "ready harness + set language opens Companion & Tour");
   assert.equal(item(p, "vrm").getAttribute("aria-current"), "step");
   assert.equal(item(p, "harness").getAttribute("aria-current"), null);
