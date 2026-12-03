@@ -494,17 +494,7 @@
       "registered_at": "2026-12-03T05:01:55Z"
     },
     "261203-feat-mcp-ts-sot-codegen-and-ws-doc": {
-      "registered_at": "2026-12-03T06:57:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T13:05:20Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/glass-hunk-maybe"
-        }
-      }
+      "registered_at": "2026-12-03T06:57:33Z"
     },
     "261203-feat-mcp-ws-do-dsl-and-code-mode": {
       "registered_at": "2026-12-03T06:59:27Z",
