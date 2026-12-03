@@ -45,7 +45,13 @@ func TestSupervisorBackgroundSyncStart(t *testing.T) {
 			// All concurrent triggers reach the claim boundary before checking the count.
 			done := make(chan struct{}, 20)
 			for i := 0; i < cap(done); i++ {
-				go func() { r.startBackgroundSync(ctx); done <- struct{}{} }()
+				go func() {
+					r.mu.Lock()
+					tr := r.transport
+					r.mu.Unlock()
+					r.startBackgroundSync(ctx, tr)
+					done <- struct{}{}
+				}()
 			}
 			for i := 0; i < cap(done); i++ {
 				select {
@@ -83,5 +89,52 @@ func TestSupervisorBackgroundSyncStart(t *testing.T) {
 			})
 			waitCount(1)
 		})
+	}
+}
+
+// Hold the actual post-initialize dispatch until watchExit has published backoff.
+// The hour-long production timer keeps recovery pending; it is stopped by cleanup.
+func TestSupervisorBackgroundSyncPreservesCrashBackoff(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "", TimingConfig{CrashBackoffInitial: time.Hour, CrashBackoffMax: time.Hour})
+	queued := make(chan func(), 4)
+	sup.dispatchBackgroundSync = func(work func()) { queued <- work }
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
+	if _, err := sup.Register(execSpec("sync-backoff", dir, RunModeOnDemand), true); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := sup.runner("sync-backoff")
+	// Avoid an independent startup trigger so only the post-initialize worker is gated.
+	r.mu.Lock()
+	r.spec.RunMode = RunModeBackground
+	r.mu.Unlock()
+	if err := r.ensureRunning(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var work func()
+	select {
+	case work = <-queued:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	r.mu.Lock()
+	proc, gen := r.proc, r.gen
+	r.mu.Unlock()
+	if err := proc.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "exit published crash backoff", func() (bool, string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.proc == nil && r.backoffTimer != nil, fmt.Sprintf("generation=%d crashes=%d", r.gen, len(r.crashTimes))
+	})
+	r.mu.Lock()
+	timer := r.backoffTimer
+	r.mu.Unlock()
+	work() // Join the stale worker, proving it reached its generation check.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gen != gen || r.proc != nil || r.backoffTimer != timer || r.starting {
+		t.Fatalf("stale sync dispatch changed restart state: gen=%d want=%d proc=%v timer=%p want=%p starting=%v", r.gen, gen, r.proc, r.backoffTimer, timer, r.starting)
 	}
 }

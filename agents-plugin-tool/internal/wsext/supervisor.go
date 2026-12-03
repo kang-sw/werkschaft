@@ -106,6 +106,9 @@ type Supervisor struct {
 	plugins     map[string]*pluginRunner
 	blobFetchMu sync.Mutex
 	blobFetches map[blobFetchKey]*blobFetchFlight
+
+	// Optional test scheduler; set before any runners start.
+	dispatchBackgroundSync func(func())
 }
 
 // NewSupervisor creates a Supervisor backed by opts.StateStore and optional
@@ -816,16 +819,31 @@ func (r *pluginRunner) triggerBackgroundStart() {
 			r.recordStartFailure(err)
 			return
 		}
-		r.startBackgroundSync(ctx)
+		r.mu.Lock()
+		tr := r.transport
+		r.mu.Unlock()
+		r.queueBackgroundSync(tr)
 	}()
 }
 
 // startBackgroundSync runs only on the background worker, never on an HTTP caller.
 // Probe even without sync_push: v1 capabilities do not enumerate supported methods.
-func (r *pluginRunner) startBackgroundSync(ctx context.Context) {
+func (r *pluginRunner) queueBackgroundSync(tr *Transport) {
+	work := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), r.sup.timing.InitializeTimeout+5*time.Second)
+		defer cancel()
+		r.startBackgroundSync(ctx, tr)
+	}
+	if dispatch := r.sup.dispatchBackgroundSync; dispatch != nil {
+		dispatch(work)
+	} else {
+		go work()
+	}
+}
+
+func (r *pluginRunner) startBackgroundSync(ctx context.Context, tr *Transport) {
 	r.mu.Lock()
-	tr := r.transport
-	if tr == nil || r.proc == nil || !r.state.Enabled || r.state.EffectiveRunMode(r.spec.RunMode) != RunModeBackground || r.sup.isClosed() || r.syncStartPending || r.syncStartTransport == tr {
+	if tr == nil || r.transport != tr || r.proc == nil || !r.state.Enabled || r.state.EffectiveRunMode(r.spec.RunMode) != RunModeBackground || r.sup.isClosed() || r.syncStartPending || r.syncStartTransport == tr {
 		r.mu.Unlock()
 		return
 	}
@@ -835,7 +853,8 @@ func (r *pluginRunner) startBackgroundSync(ctx context.Context) {
 	err := tr.Call(ctx, MethodSyncStart, map[string]any{}, nil)
 	r.mu.Lock()
 	r.syncStartPending = false
-	retry := r.transport != nil && (r.syncStartTransport != tr || r.transport != tr)
+	next := r.transport
+	retry := next != nil && (r.syncStartTransport != tr || next != tr)
 	r.mu.Unlock()
 	// Missing optional methods must not become process-start failures.
 	var rpcErr *RPCError
@@ -843,7 +862,7 @@ func (r *pluginRunner) startBackgroundSync(ctx context.Context) {
 		r.sup.emitLog(LogEntry{PluginID: r.pluginID, Source: "host", Level: "warn", Message: "background sync/start: " + err.Error(), At: r.sup.now()})
 	}
 	if retry {
-		r.triggerBackgroundStart()
+		r.queueBackgroundSync(next)
 	}
 }
 
@@ -1101,7 +1120,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spe
 	go r.watchExit(gen, mp, tr, stdoutR, loopCancel)
 	go r.pingLoop(loopCtx, gen, mp, tr)
 	go r.idleLoop(loopCtx, gen)
-	r.triggerBackgroundStart()
+	r.queueBackgroundSync(tr)
 	return nil
 }
 
