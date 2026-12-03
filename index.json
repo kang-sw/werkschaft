@@ -520,17 +520,7 @@
       "registered_at": "2026-12-03T06:59:27Z"
     },
     "261203-feat-pinned-gallery-inline-split-file-preview": {
-      "registered_at": "2026-12-03T12:56:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T13:18:58Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/trash-zebra-stray"
-        }
-      }
+      "registered_at": "2026-12-03T12:56:46Z"
     },
     "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
       "registered_at": "2026-12-02T22:42:50Z",
