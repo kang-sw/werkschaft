@@ -52,6 +52,7 @@ const WEB_PREFERENCES = Object.freeze({
   webviewTag: false,
   webSecurity: true,
   allowRunningInsecureContent: false,
+  // Untrusted browser cards are utility views; inspection targets the dashboard.
   devTools: false,
   navigateOnDragDrop: false,
   safeDialogs: true,
