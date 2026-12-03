@@ -268,6 +268,7 @@ func (d *Daemon) extensionSourcePlan(ctx context.Context, source string, useCach
 				Errors:     []companionPackError{packErr},
 			}
 		}
+		fetched.Retain() // Pin before publishing: replacement can close it immediately.
 		d.extSources.put(fetched, now)
 		bundle = fetched
 	}
@@ -276,12 +277,13 @@ func (d *Daemon) extensionSourcePlan(ctx context.Context, source string, useCach
 		return d.extFetch.fetchExternalExtensionZip(ctx, bundle.sourceURL, entry, token, inflate)
 	}
 	return ExtensionInstallPlan{
-		Archive:  bundle.archive,
-		CloneDir: bundle.cloneDir,
-		Inflate:  newCompanionInflate(),
-		Market:   bundle.market,
-		Origin:   bundle.origin,
-		External: external,
+		sourceBundle: bundle,
+		Archive:      bundle.archive,
+		CloneDir:     bundle.cloneDir,
+		Inflate:      newCompanionInflate(),
+		Market:       bundle.market,
+		Origin:       bundle.origin,
+		External:     external,
 	}, 0, nil
 }
 

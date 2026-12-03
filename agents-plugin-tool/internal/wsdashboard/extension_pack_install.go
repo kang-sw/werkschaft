@@ -147,11 +147,13 @@ func extensionConsentMatches(prev ExtensionTrustConsent, m ExtensionManifest) bo
 // ExtensionInstallPlan describes one extension marketplace listing or install
 // operation over an already-fetched archive or cloned repository directory.
 type ExtensionInstallPlan struct {
-	Archive  *companionArchive
-	CloneDir string
-	Inflate  *companionInflate
-	Market   ExtensionMarketplace
-	Origin   extensionSourceOrigin
+	// sourceBundle owns one retained reference, consumed by Install even on error.
+	sourceBundle *extensionSourceBundle
+	Archive      *companionArchive
+	CloneDir     string
+	Inflate      *companionInflate
+	Market       ExtensionMarketplace
+	Origin       extensionSourceOrigin
 	// External fetches and verifies a url entry's zip archive; nil refuses url entries.
 	External func(entry ExtensionMarketplaceEntry, inflate *companionInflate) (*companionArchive, error)
 }
@@ -487,6 +489,9 @@ func (s *ExtensionStore) scanLocked(opts wsconfig.Options) ([]InstalledExtension
 // stages each extension under <config-home>/.extension-staging/, and atomically
 // swaps it into <config-home>/extensions/<id>/.
 func (s *ExtensionStore) Install(opts wsconfig.Options, plan ExtensionInstallPlan, req ExtensionInstallOptions) (ExtensionInstallResult, error) {
+	if plan.sourceBundle != nil {
+		defer plan.sourceBundle.Release()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

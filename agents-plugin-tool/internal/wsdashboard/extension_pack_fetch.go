@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsnetguard"
 )
@@ -39,6 +40,9 @@ type extensionSourceOrigin struct {
 // backed by either an in-memory zip archive or a temporary cloned directory.
 // Callers must call Close when done to clean up any temporary clone directory.
 type extensionSourceBundle struct {
+	mu         sync.Mutex
+	holders    int
+	closed     bool
 	archive    *companionArchive
 	cloneDir   string
 	cleanupDir string
@@ -48,12 +52,40 @@ type extensionSourceBundle struct {
 	sourceURL  string // parsed source URL for same-origin external PAT checks
 }
 
-// Close deletes any temporary directory created for a local git clone.
+// Retain pins the immutable source tree until Release. Acquisition must precede
+// publishing the bundle to a cache that can close it concurrently.
+func (b *extensionSourceBundle) Retain() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return false
+	}
+	b.holders++
+	return true
+}
+
+func (b *extensionSourceBundle) Release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.holders--
+	b.cleanupLocked()
+}
+
+// Close retires the cache's ownership; active installs keep their source tree.
 func (b *extensionSourceBundle) Close() {
-	if b != nil && b.cleanupDir != "" {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	b.cleanupLocked()
+}
+
+func (b *extensionSourceBundle) cleanupLocked() {
+	if b.closed && b.holders == 0 && b.cleanupDir != "" {
 		_ = os.RemoveAll(b.cleanupDir)
 		b.cleanupDir = ""
-		b.cloneDir = ""
 	}
 }
 
