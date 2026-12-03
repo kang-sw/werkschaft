@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -12,20 +14,71 @@ import (
 
 func TestRemoteMailAfterRefresh(t *testing.T) {
 	refreshed := make(chan struct{})
+	waiting := make(chan struct{})
 	reconciled := make(chan struct{})
 	started := make(chan struct{})
-	stop := startRemoteMailAfterRefresh(context.Background(), refreshed, func(context.Context) error { close(reconciled); return nil }, func(context.Context) error {
+	var reconcileCalls, bridgeCalls atomic.Int32
+	stop := startRemoteMailAfterRefreshWithWaitHook(context.Background(), refreshed, func() {
+		close(waiting)
+	}, func(context.Context) error {
+		select {
+		case <-refreshed:
+		default:
+			t.Error("reconcile ran before initial refresh completed")
+		}
+		reconcileCalls.Add(1)
+		close(reconciled)
+		return nil
+	}, func(context.Context) error {
 		select {
 		case <-reconciled:
 		default:
 			t.Error("bridge before reconcile")
 		}
+		bridgeCalls.Add(1)
 		close(started)
 		return nil
 	}, io.Discard)
 	defer stop()
+	wstestutil.WaitSignal(t, "worker reached refresh wait gate", waiting)
+	// Yield so a missing refresh select would enter reconcile immediately.
+	for range 16 {
+		runtime.Gosched()
+	}
+	if reconcileCalls.Load() != 0 || bridgeCalls.Load() != 0 {
+		t.Fatalf("callbacks ran before refresh closed: reconcile=%d bridge=%d", reconcileCalls.Load(), bridgeCalls.Load())
+	}
 	close(refreshed)
 	wstestutil.WaitSignal(t, "bridge started after reconcile", started)
+	if reconcileCalls.Load() != 1 || bridgeCalls.Load() != 1 {
+		t.Fatalf("unexpected callback counts: reconcile=%d bridge=%d", reconcileCalls.Load(), bridgeCalls.Load())
+	}
+}
+
+func TestRemoteMailAfterRefreshCancelWhileWaiting(t *testing.T) {
+	refreshed := make(chan struct{})
+	waiting := make(chan struct{})
+	var reconcileCalls, bridgeCalls atomic.Int32
+	stop := startRemoteMailAfterRefreshWithWaitHook(context.Background(), refreshed, func() {
+		close(waiting)
+	}, func(context.Context) error {
+		reconcileCalls.Add(1)
+		return nil
+	}, func(context.Context) error {
+		bridgeCalls.Add(1)
+		return nil
+	}, io.Discard)
+	wstestutil.WaitSignal(t, "worker reached refresh wait gate", waiting)
+	// Yield so a broken gate would run callbacks before stop cancels the live parent.
+	for range 16 {
+		runtime.Gosched()
+	}
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	wstestutil.WaitSignal(t, "stop joined live waiter without refresh", done)
+	if reconcileCalls.Load() != 0 || bridgeCalls.Load() != 0 {
+		t.Fatalf("callbacks ran while waiting for refresh: reconcile=%d bridge=%d", reconcileCalls.Load(), bridgeCalls.Load())
+	}
 }
 
 func TestRemoteMailAfterRefreshCancel(t *testing.T) {

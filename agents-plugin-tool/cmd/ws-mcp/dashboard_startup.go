@@ -27,10 +27,17 @@ func hashExecutableWithInfo(exe string, hash func(string) string) (string, os.Fi
 // The stop function cancels the refresh wait and joins only the mail worker;
 // it never waits for the index's uncancellable disk scan.
 func startRemoteMailAfterRefresh(parent context.Context, refreshed <-chan struct{}, reconcile, startBridge func(context.Context) error, logw io.Writer) func() {
+	return startRemoteMailAfterRefreshWithWaitHook(parent, refreshed, nil, reconcile, startBridge, logw)
+}
+
+func startRemoteMailAfterRefreshWithWaitHook(parent context.Context, refreshed <-chan struct{}, onWait func(), reconcile, startBridge func(context.Context) error, logw io.Writer) func() {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		if onWait != nil {
+			onWait()
+		}
 		select {
 		case <-ctx.Done():
 			return
