@@ -98,8 +98,9 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"tcode": func(key string, arg string) template.HTML { return codeText(lang, key, arg) },
 		// lang is the language this set renders in; langs the available ones;
 		// i18n the inline script giving the page scripts their table.
-		"lang":  func() string { return effectiveLang(lang) },
-		"langs": wsi18n.Languages,
+		"lang":      func() string { return effectiveLang(lang) },
+		"langs":     wsi18n.Languages,
+		"langsJSON": langsJSON,
 		"i18n": func() template.JS {
 			return wsi18n.ScriptExceptKeeping(lang, []string{"js.settings."}, companionShellSettingsKeepPrefixes)
 		},
@@ -119,6 +120,25 @@ func effectiveLang(lang string) string {
 		return lang
 	}
 	return wsi18n.Default
+}
+
+type langJSONItem struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+	Tag  string `json:"tag"`
+}
+
+// langsJSON encodes the bundled wsi18n language catalog as lowercase JSON
+// objects for client scripts (such as the Home tutorial hub's workflow.lang
+// picker and one-time browser-locale auto-seed).
+func langsJSON() template.JS {
+	src := wsi18n.Languages()
+	items := make([]langJSONItem, len(src))
+	for i, l := range src {
+		items[i] = langJSONItem{Code: l.Code, Name: l.Name, Tag: l.Tag}
+	}
+	raw, _ := json.Marshal(items)
+	return template.JS(raw)
 }
 
 // codeText is the table text for key with its {0} placeholder drawn as a

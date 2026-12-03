@@ -157,9 +157,12 @@ var dashboardScriptFiles = []string{
 	"dashboard-compaction-widget.js",
 	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
+	"dashboard-onboarding-workflow.js",
 	"dashboard-vrm-discovery.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
+	"dashboard-onboarding-routing.js",
+	"dashboard-onboarding-advanced.js",
 	"dashboard-onboarding.js",
 }
 
@@ -281,6 +284,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compact-composer.css",
 	"dashboard-compaction-widget.css",
 	"dashboard-onboarding.css",
+	"dashboard-onboarding-hub.css",
 	"dashboard-home-rail.css",
 }
 
@@ -636,8 +640,10 @@ type dashboardAssets struct {
 	mentionParts  []scriptPart
 	usageParts    []scriptPart
 	cardsParts    []scriptPart
-	filesParts    []scriptPart
-	webParts      []scriptPart
+	filesParts        []scriptPart
+	webParts          []scriptPart
+	tierRoutingCSS    string
+	tierRoutingScript string
 }
 
 type dashboardFile struct {
@@ -681,9 +687,12 @@ type pageAssetsData struct {
 	SettingsCatalog    template.JS
 	TransferFile       string
 	ExtChatFile        string
-	SettingsCSSFile    string
-	SettingsScriptFile string
-	SettingsI18nFiles  map[string]string
+	SettingsCSSFile       string
+	SettingsScriptFile    string
+	SettingsI18nFiles     map[string]string
+	TierRoutingCSSFile    string
+	TierRoutingScriptFile string
+	TierRoutingI18nFiles  map[string]string
 	Sprite             template.HTML
 	WhiteboardCSS      template.CSS
 	WhiteboardSprite   template.HTML
@@ -930,14 +939,16 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
-		wbFormParts:   wbFormParts,
-		wbViewerParts: wbViewerParts,
-		trackerParts:  trackerParts,
-		mentionParts:  mentionParts,
-		usageParts:    usageParts,
-		cardsParts:    cardsParts,
-		filesParts:    filesParts,
-		webParts:      webParts,
+		wbFormParts:       wbFormParts,
+		wbViewerParts:     wbViewerParts,
+		trackerParts:      trackerParts,
+		mentionParts:      mentionParts,
+		usageParts:        usageParts,
+		cardsParts:        cardsParts,
+		filesParts:        filesParts,
+		webParts:          webParts,
+		tierRoutingCSS:    get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css"),
+		tierRoutingScript: get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
 		data: pageAssetsData{
 			CSS:                template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:             template.JS(script),

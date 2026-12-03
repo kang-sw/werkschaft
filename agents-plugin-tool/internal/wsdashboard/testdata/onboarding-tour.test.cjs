@@ -289,8 +289,8 @@ function framed(opts) {
 test("the Live tour chapter runs the tour through the shell, which saves the finish and reports it", async () => {
   const f = framed();
   await f.toTour();
-  assert.equal(f.q(".wob").getAttribute("data-chapter"), "tour");
-  assert.equal(f.q(".wob-next").hidden, true, "the tour is the last step");
+  assert.equal(f.q(".wob").getAttribute("data-chapter"), "vrm");
+  assert.equal(f.q(".wob-next").hidden, false, "Chapter 3 advances into the Advanced chapters");
   f.q("[data-onboarding-tour-start]").click();
   const ask = f.parent.posted.pop();
   assert.equal(ask.wsShell, "onboarding");
@@ -316,7 +316,6 @@ test("the Live tour chapter runs the tour through the shell, which saves the fin
   f.state({ state: "saved", ok: true });
   assert.equal(f.p.storage.get("ws.onboarding.done"), "1");
   assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "done", "the badge turns at the shell's word");
-  assert.equal(f.q(".wob-toc-item[data-chapter=tour]").getAttribute("data-status"), "done");
   assert.equal(f.q("[data-onboarding-done] .wob-feedback"), null);
   f.q("[data-onboarding-start-session]").click();
   assert.equal(f.parent.posted.pop().op, "new-session");
