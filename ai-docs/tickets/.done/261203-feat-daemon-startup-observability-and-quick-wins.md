@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3bcebfdd1a0f7999
 sage-review-completeness-reviewed: 3bcebfdd1a0f7999
+completed: 2026-12-03
 ---
 
 # Daemon Startup Observability & Immediate Redundant-Scan / WAL Checkpoint Fixes
@@ -87,6 +88,13 @@ Empirical inspection of a live daemon restart (`pid 19568` on Windows with AhnLa
 **Verification:**
 - Unit tests in `cmd/ws-mcp/dashboard_log_test.go` and `internal/wsdashboard/` verifying RFC3339 millisecond timestamp prefixing (single-line, multi-line, partial chunks), 8 MiB rotation preservation, and structured phase-timing + file-I/O summary emission.
 
+### Result (026ae95) - 2026-12-03
+- **What landed:**
+  - Prefixed `dashboard.log` file writes (`agents-plugin-tool/cmd/ws-mcp/dashboard_log.go`) with UTC RFC3339ms timestamps (`2006-01-02T15:04:05.000Z `) across single-line, multi-line, and partial chunks while preserving `io.Writer` caller byte counts (`len(p)`), 8 MiB single-generation rotation, unprefixed pre-lock/post-unlock `fallback` output, and an injectable clock seam for deterministic tests.
+  - Added `wsstate.StartupPhase` (`agents-plugin-tool/internal/wsstate/startup_phase.go`) to emit structured `phase=`, `ms=`, `file_io_total=`, and per-operation `wsstate.FileIOCounters()` delta lines across `dashboardCommand` (`executableHash` logged after lock acquisition, `OpenPersistent`, total), `StartDaemon` (`wsmeta.Open/Cutover/Load`, `recordRunningExecutable`, `openAudit`, `openConvIndex`, `openExtensions`, `writeEndpoint`, total), `daemon_runtime.go` (initial `Index.Refresh`), and `runner_startup.go` (`restoreRetiredPiHistory`, per-record loop, `Holders.Scan`/`rejoined`).
+- **Verification (`w5090`):** `go test -race -count=1 ./internal/wsstate/...` (`3.014s`), targeted `cmd/ws-mcp` (`14.344s`), `internal/wsdashboard` (`58.763s`), `internal/wsagent` (`371.607s`), `go test -count=1 -short ./internal/wstestutil` (`5.035s`), and `GOOS=windows go vet` across all touched packages — all PASS.
+- **Decisions:** Added additive `wsstate.StartupPhase` rather than altering `wsstate.FileIOCounters()`'s map return type (T0).
+
 ### Phase 2: Eliminate Redundant Startup Scans, Pi Archive Serial Re-Verification & Duplicate Binary Hashing
 
 **Goal:** Cut thousands of redundant startup file operations, duplicate scans, and duplicate executable hashes without weakening recovery, readiness, or identity contracts.
@@ -103,6 +111,18 @@ Empirical inspection of a live daemon restart (`pid 19568` on Windows with AhnLa
   - `TestRetiredPiHistorySurvivesPruneAndRollback` + `TestRetiredPiArchiveSurvivesPartialRollbackPrune` remain green, plus new regressions verifying: skipped archive reads / reduced `wsstate.FileIOCounters()` on unchanged retired Pi sessions, automatic refresh on rollback append or racily-clean mtime, **stamp matches + archive directory missing (or `.staged`-only) -> re-staged**, and stamp deletion on `FinishRetiredPiPurge`.
   - Single startup holder scan across `Runner.StartForPublication` + `terminals.firstScan` + `Hub.Run` + `Legacy.Run` (plus fallback scan when `Agents == nil` or initial scan is `incomplete`), and parallelized Core/PTY generation attach.
   - Deduplicated executable SHA-256 reads (`1` hash when already running from staged copy; `1` hash + `1` verified streaming copy on first staging) while all `running_executable_test.go` overwrite/tamper tests stay green.
+
+### Result (98b3f02) - 2026-12-03
+- **What landed (`7456a7d`, `21564e8`, `460431f`, `f4c9014`, `98b3f02`):**
+  - **Initial `Index.Refresh` dedup (`(46)`):** Added `wsdashboard.Daemon.InitialRefreshDone()` (closed immediately when `d.index == nil`, else closed once after `d.poll`'s single initial `d.index.Refresh()`), removed the duplicate synchronous `daemon.Index().Refresh()` in `cmd/ws-mcp/dashboard.go`, and moved `remoteMail.reconcile` + `remoteBridge.start` into a shutdown-coordinated goroutine (`cmd/ws-mcp/dashboard_startup.go`) whose cancel+join is late-bound into `BeforeUnlock` before closing `remoteBridge`/`remoteMail`. Strengthened `dashboard_startup_test.go` per `code-review-lite` to assert the wait boundary and live-parent cancellation while parked at the open refresh gate.
+  - **Retired Pi archive stamps & `ReadDir`-backed restore (`(47)`):** Added T0 `retired_pi_archives` table in `wsmeta` under unchanged `SchemaVersion = 1`, `wsmeta.RetiredPiArchiveStamp`, snapshot loading, `RetiredPiArchives`/`PutRetiredPiArchive`, and atomic stamp deletion inside `FinishRetiredPiPurge`. Refactored `restoreRetiredPiHistory` to reuse `ReadDir` maps and track a distinct verified complete-archive directory set (`r.piCompleteArchives`), and added the racily-clean (`>= 2s`) stat + record SHA-256 + `PiIdentity` (Unix inode/dev, Windows attributes-only file ID) fast-path skip in `archiveRetiredPiHistory` with hot `wsstate` wrappers (verified reduction in `TestRetiredPiStampRestartSkipsArchiveIO`: unstamped=28 ops vs stamped=5 ops; restore=2 `ReadDir`, 0 `Stat`).
+  - **Holder scan dedup & parallel attach:** Consolidated `Runner.startWithServing`, `terminals.firstScan`, and `Hub.Run` + `Legacy.Run` (`RunAfterScan`) so a complete initial scan is reused while preserving `terminals.sync()`, `close(ts.scanned)`, `Legacy.PruneScripts()`, Core-before-Legacy order, and rescan fallback when `Agents == nil` or prior scan was `incomplete`. Parallelized independent generation `Attach` + `adopt` + `census` in `holderhub/events.go` (bounded to 8 workers, deduplicating generation IDs before retirement sweep).
+  - **Executable SHA-256 dedup (`(48)`):** Added pre/post `Lstat` stability capture in `cmd/ws-mcp/dashboard_startup.go` + additive `DaemonOptions.ExecutableInfo`, zero-extra-read `SameFile`+`Size`+`ModTime` reuse and single-pass `copyExecutableVerified` in `running_executable.go`/`spawn.go`, and avoided creating/discarding temp copies on repeat `StageExecutable` calls (`f4c9014`).
+- **Verification (`w5090`):** Full `-race` PASS on `internal/wsagent` (`371.607s`), `internal/holderhub` (`9.208s`), `internal/wsholder` (`23.505s`), `internal/wsmeta` (`37.197s`); targeted `-race` PASS on `internal/wsdashboard` (`58.763s`) and `cmd/ws-mcp` (`14.344s`); `go test -count=1 -short ./internal/wstestutil` (`5.035s`) and `GOOS=windows go vet` across all 8 touched packages — all PASS.
+- **Decisions & Forward Notes:**
+  - Added an additive `PiIdentity` column in `retired_pi_archives` so replacing `pi/session.jsonl` with matching size and preserved mtime still invalidates the fast path without reading archive files.
+  - Preserved `remoteMailbox.reconcile`'s `ready.Store(true)` entry transition after `InitialRefreshDone()` closes (required because `wsremote.Reconcile` uses `Classify` during recovery).
+  - Forward: caller audit identified a 4th `Hub.Scan` at `agents-plugin-tool/internal/execjob/hosted.go:312` (`Hosted.Start`, outside the ticket's three triggers); consider deduplicating via `ScanForStartup` in a follow-up cycle. Capture live Windows/V3 startup phase timings after owner reload to inform `261203-feat-wsmeta-sqlite-session-index-cold-start`.
 
 ### Phase 3: Bounded SQLite WAL Checkpointing (`metadata.sqlite` & `conv-index.sqlite`)
 
@@ -122,3 +142,13 @@ Empirical inspection of a live daemon restart (`pid 19568` on Windows with AhnLa
 
 **Verification:**
 - Targeted `go test -race ./internal/wsdashboard/... ./internal/wsagent/... ./internal/holderhub/... ./internal/wsholder/... ./internal/wsmeta/... ./internal/wsconvidx/... ./cmd/ws-mcp/...` on w5090.
+
+### Result (92d7563) - 2026-12-03
+- **What landed:**
+  - Configured `PRAGMA journal_size_limit=16777216` (16 MiB) on open in both `internal/wsmeta/store.go` and `internal/wsconvidx/store.go`.
+  - Fixed idle-timer starvation in `armCheckpointLocked` in both stores: background checkpoints now run `PRAGMA wal_checkpoint(PASSIVE)` on quiet idle (`CheckpointIdle`) OR when bounded ceilings since the first uncheckpointed write (`CheckpointMaxDirtyAge` default `5m`, `CheckpointMaxWrites` default `500`, configurable in `Options`, not reset by subsequent writes) are reached, preserving urgent deadlines and using bounded retries when incomplete.
+  - Kept `PRAGMA wal_checkpoint(TRUNCATE)` strictly in clean shutdown (`Close()`) and explicit `Checkpoint(ctx)`, scanning and logging `(busy, log, checkpointed)` whenever `busy != 0` or frames remain uncheckpointed.
+  - Applied `driverCtx` (`context.WithoutCancel(ctx)`) across all SQLite driver calls in `internal/wsmeta/` (including `driverQuerier`, write transactions, and `PrepareContext`/statement execution) while gating entry/retry backoff on the caller's original `ctx`.
+  - Added deterministic tests in `internal/wsmeta/checkpoint_bounds_test.go` and `internal/wsconvidx/checkpoint_bounds_test.go` covering continuous writes exceeding `CheckpointMaxWrites` and `CheckpointMaxDirtyAge`, clean-close `TRUNCATE` leaving an empty WAL, `journal_size_limit`, and cancelled read contexts not pinning subsequent checkpoints.
+- **Verification (`w5090`):** Full `-race` PASS on `internal/wsmeta` (`37.197s`), `internal/wsconvidx` (`13.999s`), `go test -count=1 -short ./internal/wstestutil` (`5.035s`), and `GOOS=windows go vet` across all 8 touched packages — all PASS.
+- **Decisions:** Kept `Store.Checkpoint(ctx)` using `TRUNCATE` alongside `Close()` so explicit callers and existing checkpoint tests keep identical semantics while all background timer checkpoints run `PASSIVE`.
