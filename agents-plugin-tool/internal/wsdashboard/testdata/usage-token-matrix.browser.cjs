@@ -55,7 +55,7 @@ async function captureReference(browser, mode, width, out) {
     page.on('pageerror', e => errors.push(e.message));
 
     const now = Date.now();
-    const payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
+    let payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
     await page.goto(base + '/s/livesession');
@@ -179,8 +179,11 @@ async function captureReference(browser, mode, width, out) {
         if (mode === 'matrix') await expand.click();
       }
     }
+    payload = { entries: quotaFixture(now).filter(e => e.harness !== 'openrouter'), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
     await page.setViewportSize({ width: 1440, height: 1000 });
     await select('progress');
+    await pop.locator('.up-refresh-btn').click();
+    await page.waitForFunction(() => document.querySelector('.usage-pop')?.getAttribute('data-layout') === 'single');
     assert.equal(await pop.getAttribute('data-layout'), 'single');
     assert.equal(await pop.locator('.up-col2').isVisible(), true);
     assert.equal(await pop.locator('.up-grp2').isVisible(), true);
