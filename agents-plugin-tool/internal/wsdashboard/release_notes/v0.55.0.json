@@ -16,9 +16,24 @@
           "body": "Read embedded notes in all 11 dashboard languages, with a collapsible side card, a compact popup on narrow screens, and version switching."
         },
         {
+          "category": "new",
+          "title": "External chat extensions and local dev registration",
+          "body": "Use external chat extensions in the Chat and Mail drawer with external chat MCP tools, and register local development extension directories directly in Settings."
+        },
+        {
+          "category": "improved",
+          "title": "Reorganized Settings and live search",
+          "body": "Browse workflow-aligned Settings sections with cross-section live search and jump highlighting to find any option quickly."
+        },
+        {
           "category": "improved",
           "title": "Context compaction controls",
-          "body": "Adjust the live token-budget slider and preview the compaction threshold during setup and in settings."
+          "body": "Adjust the live token-budget slider and preview the compaction threshold during setup and in Settings, and configure optional gentle idle compaction nudges in Settings (default 100k tokens after 25 minutes idle)."
+        },
+        {
+          "category": "improved",
+          "title": "Faster cold starts, 180-day retention, and cached whiteboards",
+          "body": "Start up faster with a SQLite-backed session metadata index, retain closed sessions for 180 days with automatic staged binary cleanup, and store whiteboards in the daemon cache (v0.55 uses an updated storage format not read by v0.54)."
         },
         {
           "category": "improved",
@@ -46,9 +61,24 @@
           "body": "Lies integrierte Hinweise in allen 11 Dashboard-Sprachen – mit einklappbarer Seitenkarte, kompaktem Popup auf schmalen Bildschirmen und Versionsauswahl."
         },
         {
+          "category": "new",
+          "title": "Externe Chat-Erweiterungen und lokale Entwicklung",
+          "body": "Nutze externe Chat-Erweiterungen in der Chat- und Mail-Seitenleiste mit MCP-Werkzeugen für externen Chat und registriere lokale Entwicklungsverzeichnisse direkt in den Einstellungen."
+        },
+        {
+          "category": "improved",
+          "title": "Neu gegliederte Einstellungen mit Live-Suche",
+          "body": "Finde jede Option schneller durch am Arbeitsablauf ausgerichtete Einstellungsbereiche mit bereichsübergreifender Live-Suche und Sprung-Hervorhebung."
+        },
+        {
           "category": "improved",
           "title": "Steuerung der Kontextkomprimierung",
-          "body": "Passe das Token-Budget per Live-Schieberegler an und prüfe den Komprimierungsschwellenwert bei der Einrichtung und in den Einstellungen."
+          "body": "Passe das Token-Budget per Live-Schieberegler an, prüfe den Schwellenwert bei der Einrichtung sowie in den Einstellungen und konfiguriere dort optionale sanfte Leerlauf-Hinweise zur Komprimierung (Standard: 100k Tokens nach 25 Minuten Leerlauf)."
+        },
+        {
+          "category": "improved",
+          "title": "Schnellerer Kaltstart, 180-Tage-Aufbewahrung und Whiteboard-Cache",
+          "body": "Starte schneller dank SQLite-Metadatenindex für Sitzungen, bewahre geschlossene Sitzungen 180 Tage lang mit automatischer Bereinigung bereitgestellter Binärdateien auf und speichere Whiteboards im Daemon-Cache (v0.55 nutzt ein neues Speicherformat, das v0.54 nicht liest)."
         },
         {
           "category": "improved",
@@ -76,9 +106,24 @@
           "body": "Lee notas integradas en los 11 idiomas del panel, con tarjeta lateral plegable, ventana compacta en pantallas estrechas y selector de versión."
         },
         {
+          "category": "new",
+          "title": "Extensiones de chat externo y registro local",
+          "body": "Usa extensiones de chat externo en el panel de Chat y Correo con herramientas MCP de chat externo y registra directorios locales de desarrollo directamente en los ajustes."
+        },
+        {
+          "category": "improved",
+          "title": "Ajustes reorganizados y búsqueda en vivo",
+          "body": "Recorre secciones de ajustes organizadas según el flujo de trabajo, con búsqueda en vivo entre secciones y resaltado al saltar a cada opción."
+        },
+        {
           "category": "improved",
           "title": "Controles de compactación del contexto",
-          "body": "Ajusta el presupuesto de tokens con el deslizador en vivo y consulta el umbral de compactación durante la configuración y en los ajustes."
+          "body": "Ajusta el presupuesto de tokens con el deslizador en vivo, consulta el umbral durante la configuración y en los ajustes, y configura ahí avisos suaves opcionales de compactación por inactividad (100k tokens tras 25 minutos por defecto)."
+        },
+        {
+          "category": "improved",
+          "title": "Inicio en frío más rápido, retención de 180 días y pizarras en caché",
+          "body": "Inicia más rápido con un índice SQLite de metadatos de sesión, conserva las sesiones cerradas 180 días con limpieza automática de binarios preparados y guarda las pizarras en la caché del demonio (v0.55 usa un formato actualizado que v0.54 no lee)."
         },
         {
           "category": "improved",
@@ -106,9 +151,24 @@
           "body": "Lisez les notes intégrées dans les 11 langues du tableau de bord, avec une carte latérale repliable, une fenêtre compacte sur écran étroit et un sélecteur de version."
         },
         {
+          "category": "new",
+          "title": "Extensions de chat externe et dossiers locaux",
+          "body": "Utilisez des extensions de chat externe dans le tiroir Chat et Courrier avec des outils MCP de chat externe, et enregistrez des répertoires locaux de développement directement dans les paramètres."
+        },
+        {
+          "category": "improved",
+          "title": "Paramètres réorganisés et recherche en direct",
+          "body": "Parcourez des sections de paramètres alignées sur le flux de travail, avec recherche en direct multi-sections et mise en évidence après saut."
+        },
+        {
           "category": "improved",
           "title": "Contrôle de la compaction du contexte",
-          "body": "Ajustez le budget de tokens avec le curseur en direct et prévisualisez le seuil de compaction pendant la configuration et dans les paramètres."
+          "body": "Ajustez le budget de tokens avec le curseur en direct, prévisualisez le seuil pendant la configuration et dans les paramètres, et configurez-y des rappels discrets de compaction en cas d’inactivité (par défaut 100k tokens après 25 minutes)."
+        },
+        {
+          "category": "improved",
+          "title": "Démarrage à froid accéléré, rétention 180 jours et tableaux en cache",
+          "body": "Démarrez plus vite grâce à un index SQLite des métadonnées de session, conservez les sessions fermées 180 jours avec nettoyage automatique des binaires préparés, et stockez les tableaux blancs dans le cache du démon (v0.55 utilise un format non lu par v0.54)."
         },
         {
           "category": "improved",
@@ -136,9 +196,24 @@
           "body": "Leggi le note integrate in tutte le 11 lingue della dashboard, con scheda laterale richiudibile, popup compatto sugli schermi stretti e selezione della versione."
         },
         {
+          "category": "new",
+          "title": "Estensioni di chat esterna e sviluppo locale",
+          "body": "Usa le estensioni di chat esterna nel pannello Chat e Posta con strumenti MCP dedicati e registra le directory locali di sviluppo direttamente nelle impostazioni."
+        },
+        {
+          "category": "improved",
+          "title": "Impostazioni riorganizzate e ricerca in tempo reale",
+          "body": "Esplora sezioni delle impostazioni allineate al flusso di lavoro, con ricerca istantanea tra sezioni ed evidenziazione al salto."
+        },
+        {
           "category": "improved",
           "title": "Controlli di compattazione del contesto",
-          "body": "Regola il budget di token con il cursore in tempo reale e visualizza l’anteprima della soglia durante la configurazione e nelle impostazioni."
+          "body": "Regola il budget di token in tempo reale, verifica la soglia durante la configurazione e nelle impostazioni e abilita lì i promemoria discreti di compattazione per inattività (predefinito: 100k token dopo 25 minuti)."
+        },
+        {
+          "category": "improved",
+          "title": "Avvio a freddo più rapido, conservazione 180 giorni e lavagne in cache",
+          "body": "Avvia più velocemente con un indice SQLite dei metadati di sessione, conserva le sessioni chiuse per 180 giorni con pulizia automatica dei binari preparati e salva le lavagne nella cache del demone (v0.55 usa un formato non letto da v0.54)."
         },
         {
           "category": "improved",
@@ -166,9 +241,24 @@
           "body": "ダッシュボードの全11言語で内蔵の更新情報を読めます。折りたたみ式サイドカード、狭い画面向けのポップアップ、バージョン切り替えに対応しています。"
         },
         {
+          "category": "new",
+          "title": "外部チャット拡張機能とローカル開発登録",
+          "body": "チャット・メール引き出しから外部チャット用MCPツール連携を利用でき、ローカル開発用の拡張機能ディレクトリも設定画面から直接登録できます。"
+        },
+        {
+          "category": "improved",
+          "title": "設定画面の再構成とライブ検索",
+          "body": "ワークフローに沿った設定セクションへ整理し、セクション横断のライブ検索とジャンプ時のハイライト表示で目的の項目にすぐ移動できます。"
+        },
+        {
           "category": "improved",
           "title": "コンテキスト圧縮の制御",
-          "body": "セットアップと設定画面で、トークン予算をスライダーで調整し、圧縮しきい値をプレビューできます。"
+          "body": "セットアップと設定画面でトークン予算と圧縮しきい値を調整でき、設定画面から任意の穏やかなアイドル時圧縮ナッジ（既定は25分待機後100kトークン）も構成できます。"
+        },
+        {
+          "category": "improved",
+          "title": "高速なコールドスタート、180日保持、キャッシュ版ホワイトボード",
+          "body": "SQLiteベースのセッションメタデータ索引で起動を高速化し、終了済みセッションを180日間保持してステージ済みバイナリを自動整理します。ホワイトボードもデーモンキャッシュへ保存されます（v0.55の新形式はv0.54非対応）。"
         },
         {
           "category": "improved",
@@ -196,9 +286,24 @@
           "body": "대시보드의 11개 언어로 내장 릴리스 노트를 읽어보세요. 접을 수 있는 사이드 카드, 좁은 화면용 팝업, 버전 전환을 지원합니다."
         },
         {
+          "category": "new",
+          "title": "외부 메신저 확장과 로컬 개발 경로 등록",
+          "body": "채팅·메일 서랍에서 외부 메신저 MCP 도구를 연동해 사용하고, 설정에서 로컬 개발용 확장 디렉터리를 직접 등록할 수 있습니다."
+        },
+        {
+          "category": "improved",
+          "title": "설정 구조 개편 및 실시간 검색",
+          "body": "워크플로 흐름에 맞게 설정 섹션을 재구성하고, 전체 섹션을 아우르는 실시간 검색과 이동 후 강조 표시를 추가했습니다."
+        },
+        {
           "category": "improved",
           "title": "컨텍스트 압축 제어",
-          "body": "설정 안내와 설정 화면에서 실시간 토큰 예산 슬라이더를 조정하고 압축 임계값을 미리 확인할 수 있습니다."
+          "body": "설정 안내와 설정 화면에서 실시간 토큰 예산 슬라이더와 압축 임계값을 조정하고, 설정에서 선택적 유휴 압축 알림(기본 25분 유휴 후 100k 토큰)을 구성할 수 있습니다."
+        },
+        {
+          "category": "improved",
+          "title": "더 빠른 콜드 스타트, 180일 보관 및 데몬 캐시 화이트보드",
+          "body": "SQLite 세션 메타데이터 색인으로 초기 구동 속도를 높이고, 종료된 세션을 180일간 보관하며 스테이징 바이너리를 자동 정리합니다. 화이트보드도 데몬 캐시에 저장됩니다(v0.55의 새 저장 형식은 v0.54에서 읽지 않음)."
         },
         {
           "category": "improved",
@@ -226,9 +331,24 @@
           "body": "Leia notas integradas nos 11 idiomas do painel, com cartão lateral recolhível, janela compacta em telas estreitas e seleção de versão."
         },
         {
+          "category": "new",
+          "title": "Extensões de chat externo e registro local",
+          "body": "Use extensões de chat externo na gaveta de Chat e Correio com ferramentas MCP dedicadas e registre diretórios locais de desenvolvimento diretamente nas configurações."
+        },
+        {
+          "category": "improved",
+          "title": "Configurações reorganizadas e busca ao vivo",
+          "body": "Navegue por seções alinhadas ao fluxo de trabalho com busca ao vivo entre seções e destaque ao pular para a opção."
+        },
+        {
           "category": "improved",
           "title": "Controles de compactação de contexto",
-          "body": "Ajuste o orçamento de tokens pelo controle deslizante ao vivo e visualize o limite de compactação durante a configuração e nos ajustes."
+          "body": "Ajuste o orçamento de tokens e visualize o limite na configuração inicial e nos ajustes, e configure neles lembretes discretos de compactação por inatividade (padrão de 100k tokens após 25 minutos)."
+        },
+        {
+          "category": "improved",
+          "title": "Inicialização mais rápida, retenção de 180 dias e quadros em cache",
+          "body": "Inicie mais rápido com índice SQLite de metadados de sessão, mantenha sessões encerradas por 180 dias com limpeza automática de binários preparados e armazene quadros brancos no cache do daemon (a v0.55 usa formato não lido pela v0.54)."
         },
         {
           "category": "improved",
@@ -256,9 +376,24 @@
           "body": "Читайте встроенные заметки на всех 11 языках панели. Доступны сворачиваемая боковая карточка, компактное окно для узких экранов и выбор версии."
         },
         {
+          "category": "new",
+          "title": "Внешний чат и локальные расширения",
+          "body": "Подключайте плагины внешнего чата в панели «Чат и почта» с MCP-инструментами и регистрируйте локальные каталоги разработки расширений прямо в настройках."
+        },
+        {
+          "category": "improved",
+          "title": "Обновлённая структура настроек и живой поиск",
+          "body": "Переходите по разделам настроек, сгруппированным по этапам работы, используя сквозной живой поиск и подсветку выбранного параметра."
+        },
+        {
           "category": "improved",
           "title": "Управление сжатием контекста",
-          "body": "Меняйте бюджет токенов ползунком и просматривайте порог сжатия при начальной настройке и в параметрах."
+          "body": "Настраивайте бюджет токенов и порог сжатия при первом запуске и в параметрах, а также включайте необязательные мягкие напоминания о сжатии при простое (по умолчанию 100k токенов через 25 минут)."
+        },
+        {
+          "category": "improved",
+          "title": "Быстрый холодный старт, хранение 180 дней и кэш досок",
+          "body": "Ускоренный запуск за счёт индекса метаданных сессий на SQLite, хранение закрытых сессий 180 дней с автоочисткой подготовленных бинарников и перенос досок в кэш демона (формат v0.55 не читается в v0.54)."
         },
         {
           "category": "improved",
@@ -286,9 +421,24 @@
           "body": "使用全部11种仪表盘语言阅读内置更新说明，支持可折叠侧边卡片、窄屏弹窗和版本切换。"
         },
         {
+          "category": "new",
+          "title": "外部聊天扩展与本地开发目录注册",
+          "body": "在聊天与邮箱抽屉中使用外部聊天扩展及外部聊天 MCP 工具，并可直接在设置中注册本地开发扩展目录。"
+        },
+        {
+          "category": "improved",
+          "title": "设置结构重组与实时搜索",
+          "body": "按工作流阶段浏览重新编排的设置分区，支持跨分区实时搜索与跳转高亮定位。"
+        },
+        {
           "category": "improved",
           "title": "上下文压缩控制",
-          "body": "在初始设置和设置页面中，使用实时令牌预算滑块调整预算，并预览压缩阈值。"
+          "body": "在初始设置和设置页面中调整实时令牌预算滑块并预览压缩阈值，还可在设置中配置可选的温和空闲压缩提醒（默认空闲 25 分钟后达到 100k 令牌）。"
+        },
+        {
+          "category": "improved",
+          "title": "更快的冷启动、180天会话保留与后台缓存白板",
+          "body": "通过基于 SQLite 的会话元数据索引加快冷启动，保留已关闭会话 180 天并自动清理暂存二进制文件，同时将白板存入守护进程缓存（v0.55 采用更新的存储格式，v0.54 无法读取）。"
         },
         {
           "category": "improved",
@@ -316,9 +466,24 @@
           "body": "使用全部11種儀表板語言閱讀內建更新說明，支援可摺疊側邊卡片、窄螢幕彈出視窗及版本切換。"
         },
         {
+          "category": "new",
+          "title": "外部聊天擴充功能與本機開發目錄註冊",
+          "body": "在聊天與信箱抽屜中使用外部聊天擴充功能與外部聊天 MCP 工具，並可直接在設定中註冊本機開發擴充功能目錄。"
+        },
+        {
+          "category": "improved",
+          "title": "設定架構重整與即時搜尋",
+          "body": "依工作流程瀏覽重新編排的設定分區，支援跨分區即時搜尋與跳轉醒目提示。"
+        },
+        {
           "category": "improved",
           "title": "上下文壓縮控制",
-          "body": "在初始設定與設定頁面中，使用即時權杖預算滑桿調整預算，並預覽壓縮門檻。"
+          "body": "在初始設定與設定頁面中調整即時權杖預算滑桿並預覽壓縮門檻，還可在設定中設定選用的溫和閒置壓縮提醒（預設閒置 25 分鐘後達 100k 權杖）。"
+        },
+        {
+          "category": "improved",
+          "title": "更快的冷啟動、180天工作階段保留與背景快取白板",
+          "body": "透過 SQLite 工作階段中繼資料索引加快冷啟動，保留已結束工作階段 180 天並自動清理暫存二進位檔，同時將白板存於背景程式快取（v0.55 採用更新的儲存格式，v0.54 無法讀取）。"
         },
         {
           "category": "improved",
