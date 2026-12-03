@@ -1,19 +1,87 @@
 (function () {
   "use strict";
 
-  var CHAPTERS = [
-    { id: "harness", label: "하네스 & 계정 연결", deepLink: "/settings?section=account" },
-    { id: "tiers", label: "에이전트 티어 & 라우팅", deepLink: "/settings?section=tiers" },
-    { id: "workflow", label: "워크플로우 & 화이트보드", deepLink: "/settings?section=workflow" },
-    { id: "compaction", label: "컴팩션 & 컨텍스트 관리", deepLink: "/settings?section=compaction" },
-    { id: "companion", label: "컴패니언 & 둘러보기", deepLink: "/settings?section=companion" }
-  ];
+  var CHAPTER_GROUPS = {
+    basic: {
+      label: "기본 설정 및 시작 가이드",
+      tabTitle: "기본",
+      chapters: [
+        { id: "harness", label: "하네스 & 계정 연결", deepLink: "/settings?section=account" },
+        { id: "basic-tiers", label: "에이전트 티어", deepLink: "/settings?section=tiers" },
+        { id: "workflow", label: "워크플로우 & 화이트보드", deepLink: "/settings?section=workflow" },
+        { id: "companion", label: "컴패니언 & 둘러보기", deepLink: "/settings?section=companion" }
+      ]
+    },
+    advanced: {
+      label: "심화 라우팅 및 운영 제어",
+      tabTitle: "심화",
+      chapters: [
+        { id: "tiers-routing", label: "에이전트 티어 라우팅", deepLink: "/settings?section=tier_routing" },
+        { id: "compaction", label: "컴팩션 & 컨텍스트 관리", deepLink: "/settings?section=compaction" },
+        { id: "workflow-adv", label: "워크플로우 심화 설정", deepLink: "/settings?section=workflow" }
+      ]
+    }
+  };
 
   var VP_HINTS = {
-    wide: "넓은 화면 (≥1700px): 우측 릴리즈 노트 카드가 튜토리얼 허브 옆에 상시 배치됩니다.",
+    wide: "넓은 화면 (≥1700px): 좌측 기본|심화 목차와 우측 릴리즈 노트 카드가 나란히 고정됩니다.",
     standard: "표준 화면 (1440px): 우측 카드가 상단 'v0.55 새 소식' 배지로 접힙니다. 배지를 클릭해 팝업을 열어보세요.",
     narrow: "좁은 화면 (≤760px): 목차가 상단 칩 행으로 접히고 좌측 세션 레일이 서랍으로 전환됩니다."
   };
+
+  // Basic agents.tier catalog per harness
+  var BASIC_TIER_META = [
+    { tier: "small", tag: "경량", desc: "빠른 탐색 · 요약 · 경미한 수정" },
+    { tier: "medium", tag: "균형", desc: "일반 작업 및 서브에이전트 실행" },
+    { tier: "large", tag: "고급", desc: "다중 파일 수정 및 코드 리뷰" },
+    { id: "xlarge", tag: "최고", desc: "복합 아키텍처 설계 및 난제 해결" }
+  ];
+
+  var BASIC_HARNESS_CATALOG = {
+    claude: {
+      models: ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-opus-4-5"],
+      efforts: ["off", "low", "medium", "high"],
+      defaults: {
+        small: { model: "claude-haiku-4-5", effort: "low" },
+        medium: { model: "claude-sonnet-4-6", effort: "medium" },
+        large: { model: "claude-opus-4-5", effort: "high" },
+        xlarge: { model: "claude-opus-4-5", effort: "high" }
+      }
+    },
+    codex: {
+      models: ["gpt-5.1-codex-mini", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.4"],
+      efforts: ["low", "medium", "high", "xhigh"],
+      defaults: {
+        small: { model: "gpt-5.1-codex-mini", effort: "low" },
+        medium: { model: "gpt-5.2-codex", effort: "medium" },
+        large: { model: "gpt-5.3-codex", effort: "high" },
+        xlarge: { model: "gpt-5.3-codex", effort: "xhigh" }
+      }
+    },
+    agy: {
+      models: ["gemini-3-flash-lite", "gemini-3-flash", "gemini-3.1-pro"],
+      efforts: ["low", "medium", "high"],
+      defaults: {
+        small: { model: "gemini-3-flash", effort: "low" },
+        medium: { model: "gemini-3-flash", effort: "medium" },
+        large: { model: "gemini-3.1-pro", effort: "high" },
+        xlarge: { model: "gemini-3.1-pro", effort: "high" }
+      }
+    }
+  };
+
+  function makeInitialBasicState() {
+    var out = {};
+    Object.keys(BASIC_HARNESS_CATALOG).forEach(function (h) {
+      var defs = BASIC_HARNESS_CATALOG[h].defaults;
+      out[h] = { saved: {}, draft: {} };
+      BASIC_TIER_META.forEach(function (m) {
+        out[h].saved[m.tier] = { model: defs[m.tier].model, effort: defs[m.tier].effort };
+        out[h].draft[m.tier] = { model: defs[m.tier].model, effort: defs[m.tier].effort };
+      });
+    });
+    return out;
+  }
 
   var TRACES = {
     explore: [
@@ -71,7 +139,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron 데스크톱 셸 전환 (Cutover)", desc: "네이티브 창 프레임과 트레이 상주, 다중 워크트리 즉시 전환 및 로컬 파일 열기를 지원합니다." },
             { tag: "Core", tagCls: "core", title: "Go Core 파이프 홀더 & 런타임 통합", desc: "장시간 실행 워커와 백그라운드 명령의 stdout/stderr 스트림 수명주기를 단일 파이프 홀더로 안정화했습니다." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 튜토리얼 허브", desc: "화이트보드 카드 위계(요약/상세/액션)와 홈 화면 인라인 설정·개념 가이드 허브가 추가되었습니다." }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3단 카드 & 홈 튜토리얼 허브", desc: "화이트보드 카드 위계(요약/상세/액션)와 기본/심화 탭이 분리된 홈 튜토리얼 허브가 추가되었습니다." }
           ],
           footerMore: "전체 변경 이력 ↗",
           footerMark: "읽음 표시"
@@ -83,7 +151,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron Desktop Shell Cutover", desc: "Native window chrome, system tray integration, and instant multi-worktree switching out of the box." },
             { tag: "Core", tagCls: "core", title: "Go Core Pipe Holders", desc: "Unified stdout/stderr stream ownership across long-running background commands and spawned workers." },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Tutorial Hub", desc: "Structured whiteboard card hierarchy paired with inline global settings and live tier-routing previews." }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3-Tier Cards & Home Tutorial Hub", desc: "Structured whiteboard card hierarchy paired with Basic/Advanced Home guide tabs and inline settings." }
           ],
           footerMore: "Full changelog ↗",
           footerMark: "Mark as read"
@@ -95,7 +163,7 @@
           items: [
             { tag: "Shell", tagCls: "shell", title: "Electron デスクトップシェル移行", desc: "ネイティブウィンドウ枠、トレイ常駐、複数ワークツリーの即時切り替えに対応しました。" },
             { tag: "Core", tagCls: "core", title: "Go Core パイプホルダー統合", desc: "長時間バックグラウンド実行とワーカーストリームのライフサイクルを単一パイプホルダーで安定化しました。" },
-            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & チュートリアルハブ", desc: "ホワイトボードカード階層とホーム画面のインライン設定・ティアルーティング可視化を追加しました。" }
+            { tag: "UI", tagCls: "ui", title: "ws:view 3段カード & チュートリアルハブ", desc: "ホワイトボードカード階層と基本・上級タブを備えたホームチュートリアルハブを追加しました。" }
           ],
           footerMore: "すべての変更履歴 ↗",
           footerMark: "既読にする"
@@ -144,7 +212,13 @@
 
   var state = {
     viewport: "wide",
-    chapter: "tiers",
+    tocTab: "basic",
+    chapterByTab: {
+      basic: "basic-tiers",
+      advanced: "tiers-routing"
+    },
+    basicHarness: "claude",
+    basicTiers: makeInitialBasicState(),
     rnLang: "ko",
     rnVer: "v0.55.0",
     rnUnread: true,
@@ -191,17 +265,54 @@
     });
   }
 
-  // ---- Tutorial Hub Chapter Switching ----
+  // ---- Tutorial Hub Tab & Chapter Switching ----
   var wobCrumb = document.getElementById("wobCrumb");
   var wobPrevBtn = document.getElementById("wobPrevBtn");
   var wobNextBtn = document.getElementById("wobNextBtn");
   var wobDeepLink = document.getElementById("wobDeepLink");
   var wobBody = document.getElementById("wobBody");
+  var wobTocGroupLabel = document.getElementById("wobTocGroupLabel");
+
+  function findChapterTab(chapterId) {
+    if (CHAPTER_GROUPS.basic.chapters.some(function (c) { return c.id === chapterId; })) return "basic";
+    if (CHAPTER_GROUPS.advanced.chapters.some(function (c) { return c.id === chapterId; })) return "advanced";
+    return "basic";
+  }
+
+  function setTocTab(tabId, explicitChapter) {
+    if (!CHAPTER_GROUPS[tabId]) return;
+    state.tocTab = tabId;
+    document.querySelectorAll("[data-toc-tab]").forEach(function (tabBtn) {
+      tabBtn.setAttribute("aria-selected", tabBtn.dataset.tocTab === tabId ? "true" : "false");
+    });
+    document.querySelectorAll("[data-toc-group]").forEach(function (listEl) {
+      listEl.hidden = listEl.dataset.tocGroup !== tabId;
+    });
+    wobTocGroupLabel.textContent = CHAPTER_GROUPS[tabId].label;
+
+    var targetChapter = explicitChapter || state.chapterByTab[tabId] || CHAPTER_GROUPS[tabId].chapters[0].id;
+    setChapter(targetChapter);
+  }
 
   function setChapter(id) {
-    var idx = CHAPTERS.findIndex(function (c) { return c.id === id; });
+    var tabId = findChapterTab(id);
+    if (tabId !== state.tocTab) {
+      state.tocTab = tabId;
+      document.querySelectorAll("[data-toc-tab]").forEach(function (tabBtn) {
+        tabBtn.setAttribute("aria-selected", tabBtn.dataset.tocTab === tabId ? "true" : "false");
+      });
+      document.querySelectorAll("[data-toc-group]").forEach(function (listEl) {
+        listEl.hidden = listEl.dataset.tocGroup !== tabId;
+      });
+      wobTocGroupLabel.textContent = CHAPTER_GROUPS[tabId].label;
+    }
+
+    var list = CHAPTER_GROUPS[tabId].chapters;
+    var idx = list.findIndex(function (c) { return c.id === id; });
     if (idx < 0) return;
-    state.chapter = id;
+
+    state.chapterByTab[tabId] = id;
+
     document.querySelectorAll(".wob-toc-item").forEach(function (btn) {
       if (btn.dataset.chapter === id) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
@@ -209,33 +320,249 @@
     document.querySelectorAll(".wob-step").forEach(function (panel) {
       panel.hidden = panel.dataset.panel !== id;
     });
-    var ch = CHAPTERS[idx];
-    wobCrumb.textContent = CHAPTERS.length + "단계 중 " + (idx + 1) + "단계 · " + ch.label;
+
+    var ch = list[idx];
+    wobCrumb.textContent = CHAPTER_GROUPS[tabId].tabTitle + " · " + list.length + "단계 중 " + (idx + 1) + "단계 · " + ch.label;
     wobPrevBtn.disabled = idx === 0;
-    wobNextBtn.disabled = idx === CHAPTERS.length - 1;
-    wobNextBtn.textContent = idx === CHAPTERS.length - 1 ? "완료됨" : "다음 →";
+    wobNextBtn.disabled = idx === list.length - 1;
+    wobNextBtn.textContent = idx === list.length - 1 ? (tabId === "basic" ? "심화 탭 둘러보기" : "완료됨") : "다음 →";
+    if (idx === list.length - 1 && tabId === "basic") {
+      wobNextBtn.disabled = false;
+    }
     wobDeepLink.textContent = ch.deepLink + " 에서 상세 보기";
     wobBody.scrollTop = 0;
-    if (id === "tiers") {
-      requestAnimationFrame(drawTierWires);
+
+    if (id === "tiers-routing") {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(drawTierWires);
+      });
     }
   }
+
+  document.querySelectorAll("[data-toc-tab]").forEach(function (tabBtn) {
+    tabBtn.addEventListener("click", function () {
+      setTocTab(tabBtn.dataset.tocTab);
+    });
+  });
 
   document.querySelectorAll(".wob-toc-item").forEach(function (btn) {
     btn.addEventListener("click", function () {
       setChapter(btn.dataset.chapter);
     });
   });
+
   wobPrevBtn.addEventListener("click", function () {
-    var idx = CHAPTERS.findIndex(function (c) { return c.id === state.chapter; });
-    if (idx > 0) setChapter(CHAPTERS[idx - 1].id);
-  });
-  wobNextBtn.addEventListener("click", function () {
-    var idx = CHAPTERS.findIndex(function (c) { return c.id === state.chapter; });
-    if (idx < CHAPTERS.length - 1) setChapter(CHAPTERS[idx + 1].id);
+    var list = CHAPTER_GROUPS[state.tocTab].chapters;
+    var cur = state.chapterByTab[state.tocTab];
+    var idx = list.findIndex(function (c) { return c.id === cur; });
+    if (idx > 0) setChapter(list[idx - 1].id);
   });
 
-  // ---- Tier Routing Interactive Graph & Wires ----
+  wobNextBtn.addEventListener("click", function () {
+    var list = CHAPTER_GROUPS[state.tocTab].chapters;
+    var cur = state.chapterByTab[state.tocTab];
+    var idx = list.findIndex(function (c) { return c.id === cur; });
+    if (idx < list.length - 1) {
+      setChapter(list[idx + 1].id);
+    } else if (state.tocTab === "basic") {
+      setTocTab("advanced", "tiers-routing");
+    }
+  });
+
+  var jumpToAdvRouting = document.getElementById("jumpToAdvRouting");
+  if (jumpToAdvRouting) {
+    jumpToAdvRouting.addEventListener("click", function () {
+      setTocTab("advanced", "tiers-routing");
+    });
+  }
+
+  // ---- Basic Agent Tiers (agents.tier) Interactive Matrix ----
+  var htRows = document.getElementById("htRows");
+  var htStatus = document.getElementById("htStatus");
+  var htSaveBtn = document.getElementById("htSaveBtn");
+  var htResetAllBtn = document.getElementById("htResetAllBtn");
+
+  function isSameVal(a, b) {
+    return a.model === b.model && a.effort === b.effort;
+  }
+
+  function renderBasicTiers() {
+    var h = state.basicHarness;
+    var cat = BASIC_HARNESS_CATALOG[h];
+    var store = state.basicTiers[h];
+
+    document.querySelectorAll("[data-ht-harness]").forEach(function (tab) {
+      tab.setAttribute("data-active", tab.dataset.htHarness === h ? "true" : "false");
+    });
+
+    var frag = document.createDocumentFragment();
+    var dirtyCount = 0;
+    var customCount = 0;
+
+    BASIC_TIER_META.forEach(function (meta) {
+      var defVal = cat.defaults[meta.tier];
+      var savedVal = store.saved[meta.tier];
+      var draftVal = store.draft[meta.tier];
+      var isDirty = !isSameVal(draftVal, savedVal);
+      var isDefault = isSameVal(draftVal, defVal);
+      if (isDirty) dirtyCount++;
+      if (!isDefault) customCount++;
+
+      var row = document.createElement("div");
+      row.className = "wob-ht-row";
+      if (isDirty) row.setAttribute("data-dirty", "true");
+
+      // Info column
+      var info = document.createElement("div");
+      info.className = "wob-ht-info";
+      var top = document.createElement("div");
+      top.className = "wob-ht-top";
+      var badge = document.createElement("span");
+      badge.className = "wob-ht-badge";
+      badge.dataset.tier = meta.tier;
+      badge.textContent = meta.tier;
+      var tag = document.createElement("span");
+      tag.className = "wob-ht-tag";
+      tag.textContent = meta.tag;
+      top.append(badge, tag);
+
+      var desc = document.createElement("p");
+      desc.className = "wob-ht-desc";
+      desc.textContent = meta.desc;
+
+      var defLine = document.createElement("p");
+      defLine.className = "wob-ht-def";
+      defLine.textContent = "기본값: " + defVal.model + " · " + defVal.effort;
+
+      info.append(top, desc, defLine);
+
+      // Model select column
+      var modelCtrl = document.createElement("div");
+      modelCtrl.className = "wob-ht-ctrl";
+      var modelLbl = document.createElement("span");
+      modelLbl.className = "wob-ht-lbl";
+      modelLbl.textContent = "모델";
+      var modelSel = document.createElement("select");
+      modelSel.className = "wob-ht-select";
+      modelSel.setAttribute("aria-label", meta.tier + " 모델");
+      cat.models.forEach(function (m) {
+        var opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        if (m === draftVal.model) opt.selected = true;
+        modelSel.appendChild(opt);
+      });
+      modelSel.addEventListener("change", function () {
+        store.draft[meta.tier].model = modelSel.value;
+        renderBasicTiers();
+      });
+      modelCtrl.append(modelLbl, modelSel);
+
+      // Effort select column
+      var effCtrl = document.createElement("div");
+      effCtrl.className = "wob-ht-ctrl";
+      var effLbl = document.createElement("span");
+      effLbl.className = "wob-ht-lbl";
+      effLbl.textContent = "추론 수준";
+      var effSel = document.createElement("select");
+      effSel.className = "wob-ht-select";
+      effSel.setAttribute("aria-label", meta.tier + " 추론 수준");
+      cat.efforts.forEach(function (ef) {
+        var opt = document.createElement("option");
+        opt.value = ef;
+        opt.textContent = ef === "off" ? "끄기 (off)" : ef;
+        if (ef === draftVal.effort) opt.selected = true;
+        effSel.appendChild(opt);
+      });
+      effSel.addEventListener("change", function () {
+        store.draft[meta.tier].effort = effSel.value;
+        renderBasicTiers();
+      });
+      effCtrl.append(effLbl, effSel);
+
+      // Actions column
+      var acts = document.createElement("div");
+      acts.className = "wob-ht-acts";
+      var statePill = document.createElement("span");
+      statePill.className = "wob-ht-state";
+      if (isDirty) {
+        statePill.dataset.tone = "dirty";
+        statePill.textContent = "저장 전";
+      } else if (!isDefault) {
+        statePill.dataset.tone = "custom";
+        statePill.textContent = "사용자 지정";
+      } else {
+        statePill.textContent = "기본값";
+      }
+
+      var resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "wob-btn wob-ghost wob-ht-reset";
+      resetBtn.title = "기본값으로 되돌리기";
+      resetBtn.setAttribute("aria-label", meta.tier + " 기본값으로 되돌리기");
+      resetBtn.textContent = "↺";
+      resetBtn.disabled = isDefault;
+      resetBtn.addEventListener("click", function () {
+        store.draft[meta.tier] = { model: defVal.model, effort: defVal.effort };
+        renderBasicTiers();
+      });
+
+      acts.append(statePill, resetBtn);
+      row.append(info, modelCtrl, effCtrl, acts);
+      frag.appendChild(row);
+    });
+
+    htRows.replaceChildren(frag);
+
+    htSaveBtn.disabled = dirtyCount === 0;
+    htResetAllBtn.disabled = customCount === 0 && dirtyCount === 0;
+    if (dirtyCount > 0) {
+      htStatus.dataset.kind = "dirty";
+      htStatus.textContent = dirtyCount + "건 저장 전 · 변경 저장을 눌러 전역에 반영하세요";
+    } else if (customCount > 0) {
+      htStatus.dataset.kind = "ok";
+      htStatus.textContent = customCount + "건 사용자 지정 저장됨 · 전역 적용 중";
+    } else {
+      delete htStatus.dataset.kind;
+      htStatus.textContent = "기본값 사용 중 · 전역 즉시 적용";
+    }
+  }
+
+  document.querySelectorAll("[data-ht-harness]").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      state.basicHarness = tab.dataset.htHarness;
+      renderBasicTiers();
+    });
+  });
+
+  htSaveBtn.addEventListener("click", function () {
+    var h = state.basicHarness;
+    var store = state.basicTiers[h];
+    BASIC_TIER_META.forEach(function (meta) {
+      store.saved[meta.tier] = {
+        model: store.draft[meta.tier].model,
+        effort: store.draft[meta.tier].effort
+      };
+    });
+    renderBasicTiers();
+    htStatus.dataset.kind = "ok";
+    htStatus.textContent = "방금 저장됨 · " + h + " 전역 기본 티어 반영 완료";
+  });
+
+  htResetAllBtn.addEventListener("click", function () {
+    var h = state.basicHarness;
+    var defs = BASIC_HARNESS_CATALOG[h].defaults;
+    var store = state.basicTiers[h];
+    BASIC_TIER_META.forEach(function (meta) {
+      store.draft[meta.tier] = { model: defs[meta.tier].model, effort: defs[meta.tier].effort };
+      store.saved[meta.tier] = { model: defs[meta.tier].model, effort: defs[meta.tier].effort };
+    });
+    renderBasicTiers();
+    htStatus.dataset.kind = "ok";
+    htStatus.textContent = "기본값으로 복원되었습니다";
+  });
+
+  // ---- Advanced Tab Chapter 1: Tier Routing Interactive Graph & Wires ----
   var trFrame = document.getElementById("trFrame");
   var trWires = document.getElementById("trWires");
   var trTraceLines = document.getElementById("trTraceLines");
@@ -268,7 +595,8 @@
   }
 
   function drawTierWires() {
-    if (!trFrame || !trWires || state.chapter !== "tiers") return;
+    if (!trFrame || !trWires) return;
+    if (state.tocTab !== "advanced" || state.chapterByTab.advanced !== "tiers-routing") return;
     var rect = trFrame.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
@@ -310,7 +638,6 @@
       }
     });
 
-    // Update highlight classes on nodes & terminals
     trFrame.querySelectorAll(".node, .term").forEach(function (item) {
       var id = item.dataset.id;
       var isSel = item.dataset.node === state.trSelected;
@@ -432,7 +759,7 @@
     requestAnimationFrame(drawTierWires);
   });
 
-  // ---- Live Settings Feedback (Chapters 3, 4, 5) ----
+  // ---- Live Settings Feedback (Basic Workflow, Companion & Advanced Chapters) ----
   function flashSaved(key) {
     var pill = document.querySelector('[data-saved-for="' + key + '"]');
     if (!pill) return;
@@ -448,36 +775,42 @@
     flashSaved("wbEnabled");
   });
 
-  document.querySelectorAll("[data-emoji]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-emoji]").forEach(function (b) {
-        b.setAttribute("aria-checked", b === btn ? "true" : "false");
+  function bindRadioGroup(attr, savedKey) {
+    var buttons = document.querySelectorAll("[" + attr + "]");
+    buttons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        buttons.forEach(function (b) {
+          b.setAttribute("aria-checked", b === btn ? "true" : "false");
+        });
+        if (savedKey) flashSaved(savedKey);
       });
-      flashSaved("wbEmoji");
     });
-  });
+  }
+
+  bindRadioGroup("data-emoji", "wbEmoji");
+  bindRadioGroup("data-lmode", "leadMode");
+  bindRadioGroup("data-smode", "sumMode");
+  bindRadioGroup("data-wfprof", "wfProfile");
+  bindRadioGroup("data-revpol", "revPolicy");
+  bindRadioGroup("data-comp", null);
 
   document.getElementById("cfgWfLang").addEventListener("change", function () {
     flashSaved("wfLang");
   });
 
-  document.querySelectorAll("[data-lmode]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-lmode]").forEach(function (b) {
-        b.setAttribute("aria-checked", b === btn ? "true" : "false");
-      });
-      flashSaved("leadMode");
+  var cfgParkTimeout = document.getElementById("cfgParkTimeout");
+  if (cfgParkTimeout) {
+    cfgParkTimeout.addEventListener("change", function () {
+      flashSaved("parkTimeout");
     });
-  });
+  }
 
-  document.querySelectorAll("[data-smode]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-smode]").forEach(function (b) {
-        b.setAttribute("aria-checked", b === btn ? "true" : "false");
-      });
-      flashSaved("sumMode");
+  var cfgSubPref = document.getElementById("cfgSubPref");
+  if (cfgSubPref) {
+    cfgSubPref.addEventListener("change", function () {
+      flashSaved("subPref");
     });
-  });
+  }
 
   var cfgLeadAdv = document.getElementById("cfgLeadAdv");
   var cfgLeadAdvVal = document.getElementById("cfgLeadAdvVal");
@@ -490,15 +823,7 @@
   var cfgLeadHardVal = document.getElementById("cfgLeadHardVal");
   cfgLeadHard.addEventListener("input", function () {
     cfgLeadHardVal.textContent = cfgLeadHard.value + "%";
-    flashSaved("leadHard");
-  });
-
-  document.querySelectorAll("[data-comp]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-comp]").forEach(function (b) {
-        b.setAttribute("aria-checked", b === btn ? "true" : "false");
-      });
-    });
+    flashSaved("leadAdv");
   });
 
   // ---- Multilingual Release Notes Renderer (Shared by Wide Card & Popover) ----
@@ -508,7 +833,6 @@
 
     var frag = document.createDocumentFragment();
 
-    // Header
     var head = document.createElement("div");
     head.className = "rn-head";
 
@@ -587,7 +911,6 @@
     head.append(topRow, titleRow, langBar);
     frag.appendChild(head);
 
-    // Body
     var body = document.createElement("div");
     body.className = "rn-body";
     var sum = document.createElement("p");
@@ -616,7 +939,6 @@
     });
     frag.appendChild(body);
 
-    // Footer
     var foot = document.createElement("div");
     foot.className = "rn-foot";
     var moreBtn = document.createElement("button");
@@ -677,7 +999,8 @@
   });
 
   // Initial render
+  renderBasicTiers();
   renderAllReleaseNotes();
-  setChapter("tiers");
+  setTocTab("basic", "basic-tiers");
   setViewport("wide");
 })();
