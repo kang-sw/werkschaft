@@ -546,17 +546,7 @@
       }
     },
     "261203-feat-session-retention-180d-bottlenecks-and-bin-gc": {
-      "registered_at": "2026-12-03T05:01:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T12:07:11Z",
-        "impl": {
-          "branch": "impl/develop/dice-spilt-hardy"
-        }
-      }
+      "registered_at": "2026-12-03T05:01:49Z"
     },
     "261203-feat-settings-workflow-ia-reorg-and-search": {
       "registered_at": "2026-12-03T05:02:08Z",
