@@ -201,6 +201,7 @@ type conv struct {
 	// Installed guidance belongs to this process only. Attach after a daemon
 	// restart is unknown; successful launch replaces it, including with false.
 	installedWhiteboardGuidance bool
+	installedCatalogHash        string
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.

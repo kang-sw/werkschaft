@@ -13,7 +13,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
-// Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
 func (s *Server) callTool(ctx context.Context, req request) response {
 	return s.callToolInternal(ctx, req, dispatchOptions{})
 }
@@ -36,6 +35,7 @@ func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
 // callToolInternal is the single gate sequence for direct calls and ws/do's
 // static and dynamic checks. Execution hooks are explicitly excluded in
 // preflight mode; do not add policy gates in a second script-only dispatcher.
+// Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
 func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatchOptions) (resp response) {
 	var params struct {
 		Name      string         `json:"name"`
@@ -137,6 +137,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	var sublead *subleadBoard
 	var caller sessionEntry
 	var callerFound bool
+	var callerKey string
 	// Central mailbox piggyback wrapper (Decision: one interception point):
 	// every reply this call produces gets a chance at an unread-mail badge,
 	// regardless of which case below built it. See mailbox_tools.go.
@@ -151,6 +152,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				resp = s.applyMailboxPiggyback(resp, keyStr, jsonFormat)
 			}
 			resp = s.applyCompanionPhonePiggyback(resp, params.Name, caller, callerFound, jsonFormat)
+			resp = s.applyCodeModeSurfacePiggyback(resp, params.Name, callerKey, caller, callerFound, jsonFormat)
 		}()
 	}
 	if !opts.preflight {
@@ -201,7 +203,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// dashboard.intake alone resolves its key from the intake cache
 	// (intakeSession), so its call rate reads no key.json; a removed key
 	// still passes here for up to intakeRecheck, for that tool only.
-	callerKey, _ := params.Arguments["session_key"].(string)
+	callerKey, _ = params.Arguments["session_key"].(string)
 	if strings.TrimSpace(callerKey) == "" {
 		callerKey = s.hostedSessionKey()
 	}

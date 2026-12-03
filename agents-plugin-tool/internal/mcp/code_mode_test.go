@@ -139,19 +139,28 @@ func TestCodeModeConfigHarnessScopes(t *testing.T) {
 	}
 }
 
+// codeModeAgentConnection starts after bootstrap and configuration: the
+// response piggyback now latches the bootstrap connection's default-off mode.
+func codeModeAgentConnection(t *testing.T, f piFixture) *Server {
+	t.Helper()
+	resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServerWithOptions(ServerOptions{Root: f.root, Version: "test", Agents: f.server.agents, Harness: "claude"})
+	t.Cleanup(s.Close)
+	return s
+}
+
 func TestCodeModeOptInToolsRemainIndirect(t *testing.T) {
 	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
-	s := f.server
+	s := codeModeAgentConnection(t, f)
 	s.conversation = "lead"
 	s.recordReader = newTestRecordReader(wsagent.Record{ReplyID: "lead", Lead: true, DashboardControlAccess: true})
 	s.dashboardControlEffective = true
 	s.daemonControl = newFakeGuideHost()
 	s.convHistoryListed = true
 	s.conv = &fakeConvHost{access: map[string]bool{"lead": true}}
-	r := s.sessionResolver(f.key, builtinConfigDefaults())
-	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-		t.Fatal(err)
-	}
 	names := codeModeListedNames(t, s)
 	for _, name := range []string{daemonTabsTool, convSessionsTool} {
 		if names[name] {
@@ -184,17 +193,13 @@ func TestCodeModeCutoverSchemas(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
-			s := f.server
+			s := codeModeAgentConnection(t, f)
 			if enabled {
 				hosted := &execjob.Hosted{}
 				s.conversation = "lead"
 				s.execCutover = wsagent.BackendWerk
 				s.exec = func() *execjob.Hosted { return hosted }
 				s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityFull, Record: func(context.Context, FileWriteCall) error { return nil }}
-			}
-			r := s.sessionResolver(f.key, builtinConfigDefaults())
-			if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-				t.Fatal(err)
 			}
 			names := codeModeListedNames(t, s)
 			for _, name := range append(append([]string{}, cutoverExecTools...), append(fsReadToolNames, "fs.edit", "fs.write")...) {

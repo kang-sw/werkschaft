@@ -12,6 +12,9 @@ func (s *Server) codeModeEnabled() bool {
 		return s.codeModeOn
 	}
 	s.codeModeOn = s.resolveCodeMode(s.hostedSessionKey())
+	if s.codeModeOn {
+		s.initCodeModeConnection()
+	}
 	s.codeModeHarness = harness
 	s.codeModeResolved = true
 	return s.codeModeOn
@@ -36,8 +39,17 @@ func (s *Server) codeModeEnabledForKey(sessionKey string) bool {
 }
 
 func (s *Server) codeModeBypassConnection() bool {
-	entry, ok := s.hostedSessionEntry()
-	return ok && (entry.companionRole == CompanionRoleRigStudio || entry.companionRole == CompanionRoleBody)
+	s.initCodeModeConnection()
+	return s.codeModeConnectionBypass
+}
+
+// Connection recovery is part of the initial latch, before hash hot paths.
+func (s *Server) initCodeModeConnection() {
+	s.codeModeConnectionOnce.Do(func() {
+		entry, ok := s.hostedSessionEntry()
+		s.codeModeConnectionBypass = ok && s.codeModeBypassEntry(entry)
+		s.codeModeWorkerForwards = s.workerForwards()
+	})
 }
 
 func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {

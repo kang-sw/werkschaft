@@ -194,6 +194,9 @@ type Options struct {
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
 	WorkerNotes func(root string) (string, error)
+	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
+	// Nil or an empty result appends nothing; errors degrade without failing spawn.
+	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)

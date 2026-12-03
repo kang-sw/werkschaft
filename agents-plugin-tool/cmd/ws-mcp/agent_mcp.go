@@ -188,6 +188,24 @@ func renderLeadManual(render mcp.HostedRender, dir, key string) (string, error) 
 	return mcp.RenderLeadManual(env, dir, render, key)
 }
 
+// renderWorkerToolCatalog uses the worker's exact allowlist and authority.
+func renderWorkerToolCatalog(render mcp.HostedRender, dir, key string, allowedTools []string, permission wsagent.PermissionLevel) (string, error) {
+	env, err := hostedRenderEnv(dir)
+	if err != nil {
+		return "", err
+	}
+	kept := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, wsagent.EnvAllowedTools) || strings.EqualFold(name, wsagent.EnvPermissionLevel) {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	kept = append(kept, wsagent.EnvAllowedTools+"="+strings.Join(allowedTools, ","), wsagent.EnvPermissionLevel+"="+string(permission))
+	return mcp.RenderWorkerToolCatalog(kept, dir, render, key)
+}
+
 // renderHostedRestoreBundle selects the environment for the MCP renderer.
 func renderHostedRestoreBundle(render mcp.HostedRender, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
 	env, err := hostedRenderEnv(dir)

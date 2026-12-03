@@ -29,12 +29,18 @@ import (
 )
 
 type Server struct {
-	codeModeMu       sync.Mutex
-	codeModeResolved bool
-	codeModeOn       bool
-	codeModeHarness  string
-	auditSink        wsaudit.Sink
-	boardOwner       bool
+	codeModeConnectionOnce   sync.Once
+	codeModeConnectionBypass bool
+	codeModeWorkerForwards   bool
+	codeCatalog              codeModeCatalogCache
+	lastSurfaceMu            sync.Mutex
+	lastSurfaceHash          map[string]string
+	codeModeMu               sync.Mutex
+	codeModeResolved         bool
+	codeModeOn               bool
+	codeModeHarness          string
+	auditSink                wsaudit.Sink
+	boardOwner               bool
 
 	root           string
 	version        string
