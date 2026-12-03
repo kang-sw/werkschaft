@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 663f19347d4f0775
 sage-review-completeness-reviewed: 663f19347d4f0775
+completed: 2026-12-03
 ---
 
 # Home Tutorial Hub (7 Chapters), One-Time Language Auto-Seed, and Unified Compaction Widget & Nudge Alignment
@@ -167,3 +168,26 @@ Deliver the full end-to-end backend + frontend implementation as one coherent sl
   - Numeric input UX verified on Ch. 5–7 and `/settings`: zero `type="number"`, focus/click selects full text, typing `"1"` -> `"18"` -> `"180"` is not clamped mid-keystroke, `Enter`/`blur` clamps bounds and `soft < hard`, `Escape` reverts.
   - One-time `workflow.lang` auto-seed sets `dashboard.lang_seeded=true` once and never overwrites an explicit `workflow.lang`.
   - Side-by-side visual capture comparison (wide desktop and narrow viewport) against `ai-docs/assets/mockups/261203/home-guide-release-notes/index.html` (commit `8dfbe2e5`).
+
+### Result (e1ba275) - 2026-12-03
+
+**Landed commits on `impl/develop/bully-hurt-karma` (base `0def3e0`):**
+- `938fe7f` — Updated `CompactionDefaults` in `internal/wsconfig/compaction.go` to Lead `70%|180k` / `80%|250k` and Worker `70%|200k` / `80%|500k` while preserving the `80%` hard cap and `ParseThreshold` legacy parsing; updated `stageCompactionNudge` in `internal/wsagent/compaction.go` to compute usage/advisory percentages against the resolved finite positive hard point (falling back to native context window, suppressing when no positive denominator exists) and added unit tests covering both resolved hard-point and fallback paths.
+- `2db338b` — Added global-only boolean `dashboard.lang_seeded` (default `false`) across `agents-plugin-wsflow/dashboard-config-manifest.json`, `internal/mcp/dashboard_config.go`, `internal/wsconfigservice/transfer_portability.go` (excluded `/excluded` matching `dashboard.onboarding_completed`), `internal/wsdashboard/assets/dashboard-settings-catalog.json`, `internal/mcp/testdata/settings-description-digests.json` (`7ce4ae68cec4d2b9`), and all 11 `internal/wsi18n/tables/*.json` tables, plus a T0 unknown-key round-trip preservation test in `internal/wsconfig/settings_compat_test.go`.
+- `726307a` — Added shared classic-script `WsNumericInput` (`dashboard-numeric-input.js`) and `WsCompactionWidget` (`dashboard-compaction-widget.js`, `dashboard-compaction-widget.css`), bundled into both main dashboard and `/settings`, integrated into `/settings` compaction (preserving bucket picker, active scope, per-key reset, provenance drawers, repo proposals, search/filter, and sibling rows) and `dashboard-settings-rows.js` (replacing `input[type="number"]`), with 11-locale `js.compaction_widget.*` strings and unit tests.
+- `a4316d8` — Upgraded `.wob` to the 7-chapter Home Tutorial Hub (Basic 1–3: Harness+Tiers verbatim, Workflow & Whiteboard with live `wsi18n.Languages()` picker + one-time `workflow.lang` auto-seed independent of `ws_dashboard_lang`, Companion & Tour preserving `.vrm` upload and VRoid links verbatim; Advanced 4–7: interactive 3-stage diagram + lazy `/s/` `WsSettingsTierRouting.render(ctx)` mount with `@container tr-card` rules, Compaction modes + shared `WsCompactionWidget`, project-scoped Worktree controls + profile overview, project-scoped Review & Quality Gates with `sage_review_design` default `off`), zero raw `/settings?section=...` visible labels, zero dev disclaimers, 11-locale i18n, and expanded Node + Playwright coverage.
+- `e1ba275` — Remediated the sole Important finding from `code-review-lite` (`7ee2dc1c-01-findings.md`): updated `getBoundsFor` and `siblingKFor` in `dashboard-compaction-widget.js` so editing hard against an untouched legacy soft sibling `>= 950k` clamps strictly above soft (`Math.floor(siblingK) + 1`) without rewriting the untouched legacy sibling, with unit and save-path regression tests.
+
+**Empty Release Notes DOM slot contract (for `261203-feat-multilingual-release-notes-and-055-onboarding-docs`):**
+- `[data-wob-slot="release-notes"]`: `<aside class="wob-rn-slot" hidden>` mounted as a right-hand sibling of `.wob` inside `.wob-stage` (`max-width: 1280px`; hub uses full stage width while hidden).
+- `[data-wob-slot="release-notes-badge"]`: `<div class="wob-rn-badge-slot" hidden>` reserved in the hub header/stage for the collapsed Release Notes reopen badge.
+
+**Decisions & compatibility:**
+- T0 compatibility confirmed: `dashboard.lang_seeded` is additive global-only, preserved across unknown-key round-trips (`wsconfig/settings_compat_test.go`), and excluded from config transfer under `/excluded` (empty category, matching `dashboard.onboarding_completed` and `TransferClassification`).
+- Legacy soft thresholds `>= 950k` preserve the untouched sibling and clamp edited hard to `Math.floor(siblingK) + 1` (mirroring the `siblingK <= 40k` soft guard) to maintain strict `soft < hard`.
+
+**Verification:**
+- Local Node unit tests (`frontend-compaction-widget.test.js`, `frontend-settings-bundle.test.js`, `testdata/onboarding.test.cjs`, `testdata/onboarding-tour.test.cjs`): 54/54 pass (`git diff --check` clean, LF verified).
+- Remote `w5090` (`node build.mjs --install`, `generate-package-assets.py --check`, `go vet` across 7 packages, `go test -race -short` on `wsconfig`/`wsconfigservice`/`wspackage` and `wsagent` compaction/autocompact/nudge, `wsi18n` 11-locale parity + `TestEveryEnglishKeyIsUsed`, `mcp` dashboard/config/manifest/transfer/digest tests, `wsdashboard` unit + `TestTierRoutingUI` 47/47 + `TestSettingsTransferHooks` 7/7 + Playwright `TestOnboardingWizardBrowser`): PASS (pre-existing unrelated `develop` failures outside ticket scope: `mcp/TestHarnessWordingGolden`, `wsi18n/TestEveryUsedKeyIsInTheEnglishTable` on `gear.theme.auto*` in unchanged `pre_effects/dashboard.tmpl`, `wsdashboard/TestSettingsAndEmptyRootBrowser` footer count 4 vs 3 from pre-existing `Memo` button).
+- Side-by-side visual comparison (1440×900 wide & 960×840 narrow captures vs `ai-docs/assets/mockups/261203/home-guide-release-notes/index.html`): match (temporary capture directory removed after inspection).
+- 1-pass `code-review-lite`: 0 Critical, 1 Important (fixed in `e1ba275` and re-verified on `w5090`), 0 Minor.
