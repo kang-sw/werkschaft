@@ -99,3 +99,35 @@ func TestViewSchemaApplyPersistenceScopeAndBudget(t *testing.T) {
 		t.Fatalf("shared budget: %v", got)
 	}
 }
+
+func TestViewSchemaGeneratedContent(t *testing.T) {
+	for _, child := range []string{
+		`<v:beat num="01"/>`,
+		`<v:step num="01"/>`,
+		`<v:steps><v:step/></v:steps>`,
+		`<v:steps><v:stack><v:step/></v:stack></v:steps>`,
+		`<v:deep/>`,
+		`<v:term/>`,
+		`<v:badge dot/>`,
+		`<v:badge dot="false"/>`,
+		`<v:tabs><v:tab/></v:tabs>`,
+		`<v:article eyebrow="Context"/>`,
+		`<v:mermaid>flowchart LR
+A-->B</v:mermaid>`,
+	} {
+		for _, body := range []string{
+			"<v:row>" + child + "</v:row>",
+			"<v:compare><v:card>" + child + "</v:card></v:compare>",
+		} {
+			if got := viewSchemaWarnings("<ws:view>" + body + "</ws:view>"); len(got) != 0 {
+				t.Errorf("%s: %v", body, got)
+			}
+		}
+	}
+	// A step without a steps ancestor has no automatic number.
+	for _, child := range []string{`<v:step/>`, `<v:beat/>`, `<v:badge/>`, `<v:lead/>`, `<v:stack/>`} {
+		if got := viewSchemaWarnings("<ws:view><v:row>" + child + "</v:row></ws:view>"); len(got) == 0 {
+			t.Errorf("empty child did not warn: %s", child)
+		}
+	}
+}

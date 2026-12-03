@@ -28,6 +28,41 @@ var viewSchema = map[string]string{
 	"v:scene": "label focus",
 }
 
+// Visible attributes and generated content mirror compileElement/preprocess.
+// Layout/state wrappers add no content of their own. Diagram annotations are
+// rendered by their enclosing mermaid canvas; tabs generate labels even empty.
+func viewVisibleContent(tag string, ancestors []string) (string, bool) {
+	switch tag {
+	case "v:article":
+		return " eyebrow title subtitle ", false
+	case "v:beat":
+		return " num title ", false
+	case "v:step":
+		for _, parent := range ancestors {
+			if parent == "v:steps" {
+				return " num title ", true
+			}
+		}
+		return " num title ", false
+	case "v:deep", "v:term", "v:mermaid":
+		// Disclosure caret/default label, term dot, and diagram chrome.
+		return "", true
+	case "v:tab":
+		return "", len(ancestors) > 0 && ancestors[len(ancestors)-1] == "v:tabs"
+	case "v:figure":
+		return " title caption ", false
+	case "v:metric":
+		return " label value unit delta ", false
+	case "v:card":
+		return " title subtitle badge ", false
+	case "v:callout", "v:popover", "v:drawer":
+		return " title ", false
+	case "v:kv":
+		return " k label v value ", false
+	}
+	return "", false
+}
+
 func viewSchemaWarnings(source string) []string {
 	if !strings.Contains(strings.ToLower(source), "<ws:view") {
 		return nil
@@ -197,7 +232,7 @@ func lintViewMarkup(source string) []string {
 			i += size
 			continue
 		}
-		headerContent := false
+		visible, headerContent := viewVisibleContent(tag, ns)
 		if strings.HasPrefix(tag, "v:") {
 			attrs, known := viewSchema[tag]
 			if !known {
@@ -224,20 +259,7 @@ func lintViewMarkup(source string) []string {
 					key, value, more := z.TagAttr()
 					has = more
 					k := string(key)
-					visible := " title subtitle caption badge "
-					if tag == "v:kv" {
-						visible += "k label v value "
-					}
-					if tag == "v:metric" {
-						visible += "label value unit delta "
-					}
-					if tag == "v:term" {
-						visible += "label "
-					}
-					if tag == "v:deep" {
-						visible += "summary "
-					}
-					if strings.TrimSpace(string(value)) != "" && strings.Contains(visible, " "+k+" ") {
+					if tag == "v:badge" && k == "dot" || strings.TrimSpace(string(value)) != "" && strings.Contains(visible, " "+k+" ") {
 						headerContent = true
 					}
 					if !strings.Contains(allowed, " "+k+" ") {
