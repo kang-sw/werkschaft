@@ -564,7 +564,14 @@
       "registered_at": "2026-12-02T21:20:01Z"
     },
     "261204-feat-usage-popover-compact-layout-and-spacing-polish": {
-      "registered_at": "2026-12-03T21:02:45Z"
+      "registered_at": "2026-12-03T21:02:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T21:25:36Z"
+      }
     }
   }
 }
