@@ -1187,3 +1187,156 @@ func TestSupervisorConcurrentRegisterAndCallStartsHealthyAdapter(t *testing.T) {
 		t.Fatalf("healthy adapter after concurrent calls: %+v", snap)
 	}
 }
+
+func TestSupervisorBeforeStartRefreshAndNil(t *testing.T) {
+	for _, hook := range []bool{false, true} {
+		t.Run(strconv.FormatBool(hook), func(t *testing.T) {
+			sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+			if hook {
+				sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+					spec.RunMode = RunModeBackground
+					spec.WebhookIngress = true
+					spec.SecretConfigKeys = []string{"new_secret"}
+					return spec, nil
+				}
+			}
+			spec := execSpec("demo-exec", dir, RunModeOnDemand)
+			if _, err := sup.Register(spec, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sup.Restart(context.Background(), spec.ID); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := sup.runner(spec.ID)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if hook && (r.spec.RunMode != RunModeBackground || !r.spec.WebhookIngress || len(r.spec.SecretConfigKeys) != 1 || r.spec.SecretConfigKeys[0] != "new_secret") {
+				t.Fatalf("refresh lost: %+v", r.spec)
+			}
+			if !hook && (r.spec.RunMode != spec.RunMode || r.spec.WebhookIngress) {
+				t.Fatalf("nil hook changed spec: %+v", r.spec)
+			}
+		})
+	}
+}
+
+func TestSupervisorBeforeStartValidationFailures(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		for _, invalid := range []bool{false, true} {
+			t.Run(fmt.Sprintf("background=%v/invalid=%v", background, invalid), func(t *testing.T) {
+				sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+				var fixed atomic.Bool
+				sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+					if fixed.Load() {
+						return spec, nil
+					}
+					if invalid {
+						return spec, fmt.Errorf("missing entrypoint: %w", ErrPluginSpecInvalid)
+					}
+					spec.TrustConsentValid = false
+					return spec, nil
+				}
+				mode := RunModeOnDemand
+				if background {
+					mode = RunModeBackground
+				}
+				spec := execSpec("demo-exec", dir, mode)
+				if _, err := sup.Register(spec, true); err != nil {
+					t.Fatal(err)
+				}
+				want := ErrTrustConsentRequired
+				if invalid {
+					want = ErrPluginSpecInvalid
+				}
+				if !background {
+					snap, err := sup.Restart(context.Background(), spec.ID)
+					if !errors.Is(err, want) || snap.Status != StateError {
+						t.Fatalf("restart: %+v %v", snap, err)
+					}
+					var out any
+					if err := sup.Call(context.Background(), spec.ID, "test/inspect", nil, &out); !errors.Is(err, want) {
+						t.Fatalf("call: %v", err)
+					}
+				}
+				wstestutil.Wait(t, "validation failure published", func() (bool, string) {
+					snap, _ := sup.Snapshot(spec.ID)
+					return snap.Status == StateError, fmt.Sprintf("%+v", snap)
+				})
+				r, _ := sup.runner(spec.ID)
+				r.mu.Lock()
+				if len(r.crashTimes) != 0 || r.consecutiveCrashes != 0 || r.backoffTimer != nil || r.manualRestartRequired || r.proc != nil || r.message == "" {
+					t.Errorf("validation failure entered crash lifecycle: %+v", r.snapshotLocked())
+				}
+				if invalid && r.message != "missing entrypoint: "+ErrPluginSpecInvalid.Error() {
+					t.Errorf("message: %s", r.message)
+				}
+				r.mu.Unlock()
+				if _, err := sup.TestConnection(context.Background(), spec.ID); !errors.Is(err, want) {
+					t.Fatalf("test connection: %v", err)
+				}
+				upgraded := spec
+				upgraded.RunMode = RunModeBackground
+				if snap, err := sup.OnUpgrade(context.Background(), upgraded); !errors.Is(err, want) || snap.Status != StateError {
+					t.Fatalf("upgrade validation: %+v %v", snap, err)
+				}
+				fixed.Store(true)
+				// A rejected consent refresh is cached; emulate the owner's fresh grant.
+				if !invalid {
+					r.mu.Lock()
+					r.spec.TrustConsentValid = true
+					r.mu.Unlock()
+				}
+				if snap, err := sup.Restart(context.Background(), spec.ID); err != nil || !snap.Running {
+					t.Fatalf("recovery: %+v %v", snap, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSupervisorBeforeStartUpgradeEpoch(t *testing.T) {
+	for _, hookError := range []bool{false, true} {
+		t.Run(strconv.FormatBool(hookError), func(t *testing.T) {
+			sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+				close(entered)
+				<-release
+				spec.SecretConfigKeys = []string{"stale"}
+				if hookError {
+					return spec, ErrPluginSpecInvalid
+				}
+				return spec, nil
+			}
+			spec := execSpec("demo-exec", dir, RunModeOnDemand)
+			if _, err := sup.Register(spec, true); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := sup.runner(spec.ID)
+			r.mu.Lock()
+			epoch, state := r.stopEpoch, r.state
+			r.mu.Unlock()
+			var startErr error
+			go func() { defer close(done); startErr = r.startAndInitialize(context.Background(), epoch, spec, state) }()
+			wstestutil.WaitSignal(t, "refresh paused outside runner lock", entered)
+			upgraded := spec
+			upgraded.SecretConfigKeys = []string{"upgraded"}
+			if _, err := sup.OnUpgrade(context.Background(), upgraded); err != nil {
+				t.Fatal(err)
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "stale start returned", done)
+			if !errors.Is(startErr, ErrPluginDisabled) {
+				t.Fatalf("stale result: %v", startErr)
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.spec.SecretConfigKeys[0] != "upgraded" {
+				t.Fatalf("upgrade clobbered: %+v", r.spec)
+			}
+		})
+	}
+}

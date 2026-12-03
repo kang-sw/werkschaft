@@ -197,10 +197,12 @@ type ExtensionListingItem struct {
 // InstalledExtension represents one installed extension scanned from
 // <config-home>/extensions/<id>/.
 type InstalledExtension struct {
-	ID       string            `json:"id"`
-	Dir      string            `json:"dir"`
-	Manifest ExtensionManifest `json:"manifest"`
-	Receipt  *ExtensionReceipt `json:"receipt,omitempty"`
+	LocalDev   bool              `json:"local_dev,omitempty"`
+	LocalError string            `json:"local_error,omitempty"`
+	ID         string            `json:"id"`
+	Dir        string            `json:"dir"`
+	Manifest   ExtensionManifest `json:"manifest"`
+	Receipt    *ExtensionReceipt `json:"receipt,omitempty"`
 }
 
 // ExtensionInstallResult is returned by ExtensionStore.Install.
@@ -227,6 +229,7 @@ func extensionPaths(opts wsconfig.Options) (extensionInstallPaths, error) {
 // ExtensionStore manages installed extensions under <config-home>/extensions/
 // staged atomically through <config-home>/.extension-staging/.
 type ExtensionStore struct {
+	localReg  *localExtensionRegistry
 	mu        sync.Mutex
 	open      companionPackOpen
 	rename    func(oldPath, newPath string) error
