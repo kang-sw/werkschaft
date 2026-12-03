@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6cf6f72f5804abc0
 sage-review-design-reviewed: 6cf6f72f5804abc0
+completed: 2026-12-03
 ---
 
 # Sanctioned Local-Directory Dev-Mode `ws-ext/v1` Extension Registration
@@ -255,6 +256,19 @@ type SupervisorOptions struct {
    - Populate additive `local_dev`, `local_dir`, and `local_error` on `extensionItemView` in `buildExtensionItemView` (`extension_routes.go:151-208`), and append `res.ShadowedLocal` entries as degraded local-dev cards in `buildExtensionsOverview` (`extension_routes.go:126-139`).
    - Keep `extension_pack_sources.go` and `extension_pack_fetch.go` completely strict (`https://`/`ssh://` only, `protocol.file.allow=never`) and verify with regression tests.
 
+### Result (39e2dcc2) - 2026-12-03
+
+- **Landed commits:** `9a92749c` (`wsext.ErrPluginSpecInvalid`, `wsext.SupervisorOptions.BeforeStart` epoch-guarded refresh + non-crash validation failure handling, `<config-home>/extensions-local.json` raw-preserving atomic registry, pinned directory validation, `InspectLocal`/`RegisterLocal`/`UnregisterLocal`/`RefreshLocalSpec`/`RefreshLocalSpecForStart`), `39e2dcc2` (unified directory-first `ExtensionStore.scanAll` with fail-closed `ShadowedLocal` isolation, bidirectional ID collision & shared 32-extension cap guards, source-preserving `Uninstall`, pinned local `ReadPanelFile`, `Daemon.openExtensions` `BeforeStart` hook, `/api/extensions/local/{inspect,register,unregister}` routes, live `Enable`/`Restart` consent pre-validation), and `1632ab11` (`code-review-lite` Important fix serializing cross-store install/register/unregister/uninstall transactions via `Daemon.extLifecycleMu` with deterministic interleaving regression tests).
+- **Deviations & decisions:**
+  - `RefreshLocalSpecForStart` lazily loads `extensions-local.json` once into memory when `localReg == nil` (preserving zero file creation when absent and memory-only subsequent checks for marketplace extensions), and Leaf 1's `TestExtensionLocalRegistryPinnedReadBudget` was updated to assert initialized cache + zero repeated reads.
+  - `buildExtensionsOverview` isolates `ShadowedLocal` entries via `buildShadowedLocalItemView` so colliding marketplace state/credentials never leak onto shadowed local-dev cards.
+  - `ExtensionStore.Uninstall` preserves the canonical requested ID for `extensions-state.json` and `wscred` cleanup when the managed directory spelling differs by case.
+  - Remote `extension_pack_sources.go` and `extension_pack_fetch.go` were left untouched and verified strict by regression tests.
+- **Verification (`w5090`):**
+  - `go test -race -count=1 ./internal/wsext ./internal/wsdashboard -run 'Extension|LocalDev|Supervisor'` — PASS (`wsext` 12.006s, `wsdashboard` 21.459s), including real Python 3 end-to-end lifecycle, on-demand validation, duplicate-ID shadowed preservation, pinned panel confinement, source-file byte preservation, and `TestExtensionLocalDevUnregisterReplacementSerialization` (0.84s).
+  - `go test -count=1 -short ./internal/wstestutil` — PASS (3.621s; `TestTestwaitRatchet` clean).
+  - `GOOS=windows go vet ./...` — PASS (exit 0).
+
 ### Phase 2: Dashboard Settings Local-Dev UI, Re-Consent UX, 11-Locale i18n Parity, and JS/Playwright Verification
 
 Depends on Phase 1's landed backend API (`/api/extensions/local/{inspect,register,unregister}`, additive `extensionItemView` fields, live consent re-validation, and safe unregister).
@@ -279,6 +293,18 @@ Depends on Phase 1's landed backend API (`/api/extensions/local/{inspect,registe
    - Extend `agents-plugin-tool/internal/wsdashboard/extension_settings_browser_test.go` and `testdata/extension-settings.browser.cjs` (or add a dedicated `TestExtensionLocalDevSettingsBrowser` + `testdata/extension-local-dev.browser.cjs`) verifying end-to-end in real headless Chromium against a live `wsdashboard.Daemon` and live local Python 3 `ws-ext/v1` directory:
      - Register local directory through inspect + explicit trust-consent dialog → enable → live PID running → edit `entrypoint` in `ws-extension.json` on disk → Restart refused (`ErrTrustConsentRequired`) and re-consent banner appears → re-approve → live PID running again → Unregister removes card & stops process while leaving every file inside the local source directory intact on disk.
 
+### Result (3f185cab) - 2026-12-03
+
+- **Landed commits:** `8291e4fe` (in-place extension of `dashboard-settings-extensions.js` & borderless Material tonal `dashboard-settings-extensions.css`, 19 new `js.settings.extensions.local.*` keys across all 11 `internal/wsi18n/tables/*.json` locales, and 3 new unit tests in `frontend-settings-extensions.test.js`) and `3f185cab` (dedicated `TestExtensionLocalDevSettingsBrowser` + `testdata/extension-local-dev.browser.cjs` headless Chromium E2E test against live `wsdashboard.Daemon` and live Python 3 `ws-ext/v1` local directory).
+- **Deviations & decisions:**
+  - Separated `state.confirmUnregister` from `state.confirmUninstall`, omitted `renderIngressBlock` on degraded `local_error` cards, and skipped `local_dev && local_error` entries in `findOverviewItem` so shadowed collision cards never cross-arm marketplace Uninstall or hijack panel `postMessage` routing.
+  - Added `await refresh()` in `enableSwitch` and `restartBtn` error handlers so a `403` consent-drift or `400` invalid-spec refusal immediately reveals the re-consent or error banner without a manual reload.
+  - Added a dedicated `TestExtensionLocalDevSettingsBrowser` + `testdata/extension-local-dev.browser.cjs` pair (explicitly permitted by the Phase 2 plan), verifying live initial and post-reconsent Python PIDs (`3920748` -> `3920749`), zero horizontal overflow, zero page errors, and byte-for-byte preservation of all developer files (including `.git/HEAD` and `README.md`) after unregister.
+- **Verification:**
+  - `node --test internal/wsdashboard/frontend-settings-extensions.test.js` — PASS (7/7, 88.9ms).
+  - `go test -v -count=1 ./internal/wsdashboard -run 'TestExtension.*Browser'` (`w5090`, Chromium Playwright) — PASS (`TestExtensionSettingsBrowser` 4.27s, `TestExtensionSandboxedPanelBrowser` 3.41s, `TestExtensionLocalDevSettingsBrowser` 3.57s).
+  - `go test -v -count=1 ./internal/wsi18n -run 'Test(Languages|Plural|OtherTables|Placeholders|SettingsStrings|Duplicate)'` (`w5090`) — PASS (1.175s; all 11-locale parity & placeholder checks clean). Full `go test -count=1 ./internal/wsi18n` reported zero `js.settings.extensions.*` issues; pre-existing unrelated repo failures remained on `gear.theme.auto`/`gear.theme.auto.sub` (`testdata/pre_effects/dashboard.tmpl`) and unused `chip.bulk.ack`/`chip.bulk.policy`/`chip.open`.
+
 ## Verification
 
 - **Phase 1 Go tests (`agents-plugin-tool/`):**
@@ -299,3 +325,8 @@ Depends on Phase 1's landed backend API (`/api/extensions/local/{inspect,registe
   - `node --test internal/wsdashboard/frontend-settings-extensions.test.js`
   - `go test -count=1 ./internal/wsi18n` (11-locale key parity + duplicate-key checks)
   - `go test -count=1 ./internal/wsdashboard -run 'TestExtension.*Browser'` (Chromium Playwright E2E with `WS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH` set).
+
+
+## Resolution (2026-12-03)
+
+Implemented Phases 1 and 2 on impl/develop/knelt-cried-buddy (9a92749c, 39e2dcc2, 8291e4fe, 3f185cab, and code-review-lite Important serialization fix 1632ab11). Verified with Go -race tests, real Python 3 subprocess lifecycle tests, Chromium Playwright E2E, JS unit tests, 11-locale i18n parity checks, wstestutil ratchet, and GOOS=windows go vet.
