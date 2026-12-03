@@ -18,19 +18,36 @@
       return !!line.trim() && !/^[ \t]*(?:`{3,}|~{3,})/.test(line) &&
         (/^[ \t]+/.test(line) || /^(?:\d+[.)]|[-*+])(?:[ \t]+|$)/.test(line));
     }
+    // Fence state is document-scoped: a delimiter alone cannot identify code.
+    // Inspect the original text so indenting a delimiter cannot expose its body.
+    var fence = null, skip = false, pos = 0, touchedEnd = end > start ? end - 1 : end;
+    while (pos <= touchedEnd && pos < value.length) {
+      var stop = value.indexOf("\n", pos);
+      if (stop < 0) stop = value.length;
+      var sourceLine = value.slice(pos, stop);
+      var delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(sourceLine);
+      var opening = !fence && delimiter && (delimiter[1].charAt(0) !== "`" || delimiter[2].indexOf("`") < 0);
+      if (stop >= start && (fence || opening)) skip = true;
+      if (fence) {
+        if (delimiter && delimiter[1].charAt(0) === fence.char && delimiter[1].length >= fence.length && /^[ \t]*$/.test(delimiter[2])) fence = null;
+      } else if (opening) fence = { char: delimiter[1].charAt(0), length: delimiter[1].length };
+      pos = stop + 1;
+    }
     var lo = lineStart(start), hi = lineEnd(Math.max(start, start + insert.length - 1));
-    while (lo > 0) {
+    // Expand only from non-blank seed lines, never through a new separator.
+    while (!skip && inBlock(next.slice(lo, lineEnd(lo))) && lo > 0) {
       var prev = lineStart(lo - 1);
       if (!inBlock(next.slice(prev, lo - 1))) break;
       lo = prev;
     }
-    while (hi < next.length) {
+    while (!skip && inBlock(next.slice(lineStart(hi), hi)) && hi < next.length) {
       var following = lineEnd(hi + 1);
       if (!inBlock(next.slice(hi + 1, following))) break;
       hi = following;
     }
     var stack = [], changes = [], parts = [], offset = lo;
     next.slice(lo, hi).split("\n").forEach(function (line) {
+      if (skip) return;
       var indent = /^[ \t]*/.exec(line)[0].length;
       var ol = /^([ \t]*)(\d+)([.)])([ \t]+|$)/.exec(line);
       var ul = /^[ \t]*[-*+](?:[ \t]+|$)/.test(line);

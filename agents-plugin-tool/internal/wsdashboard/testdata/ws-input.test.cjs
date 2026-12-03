@@ -1001,7 +1001,7 @@ test('blank, parent, fence and prose boundaries restart ordered indent numbering
   const h = orderedHarness();
   for (const boundary of ['', 'parent', '```', '~~~', '  prose']) {
     h.set('  8. prior\n' + boundary + '\n9. next'); h.tab(false);
-    assert.equal(h.field.value.split('\n').at(-1), boundary === '  prose' ? '  9. next' : '  1. next');
+    assert.equal(h.field.value.split('\n').at(-1), boundary === '  prose' ? '  9. next' : boundary === '```' || boundary === '~~~' ? '  9. next' : '  1. next');
   }
   for (const marker of ['- ', '* ', '- [ ] ', '> ']) {
     h.set(marker + 'item'); h.enter();
@@ -1110,4 +1110,45 @@ test('a caret at the ordered marker follows the marker when indented', () => {
   h.set('10. foo', 0); h.tab(false);
   assert.equal(h.field.value, '  1. foo');
   assert.equal(h.field.selectionStart, 2);
+});
+
+
+test('empty-item exit and blank separator indentation never touch adjacent lists', () => {
+  const h = orderedHarness();
+  h.set('1. a\n2. \n8. b\n99. c', 8); h.enter();
+  assert.equal(h.field.value, '1. a\n\n8. b\n99. c');
+  assert.equal(h.field.selectionStart, 5);
+  for (const separator of ['', '  ']) {
+    const before = '1. a\n77. before\n' + separator + '\n8. b\n99. c';
+    const caret = before.indexOf(separator + '\n8. b');
+    h.set(before, caret); h.tab(false);
+    assert.equal(h.field.value.split('\n').slice(0, 2).join('\n'), '1. a\n77. before');
+    assert.equal(h.field.value.split('\n').slice(-2).join('\n'), '8. b\n99. c');
+    h.tab(true);
+    assert.equal(h.field.value.split('\n').slice(-2).join('\n'), '8. b\n99. c');
+  }
+});
+
+test('structural edits inside enclosing code fences do not reindex numeric examples', () => {
+  const h = orderedHarness();
+  for (const [open, close] of [['```', '```'], ['~~~js', '~~~'], ['   ````js', '   `````'], ['````', '```'], ['~~~', '```']]) {
+    const before = open + '\n1. a\n77. code\n' + close;
+    h.set(before, open.length + 5); h.enter();
+    assert.equal(h.field.value, open + '\n1. a\n2. \n77. code\n' + close);
+    assert.equal(h.field.selectionStart, open.length + 9);
+    h.set(before, open.length + 5); h.tab(false);
+    assert.equal(h.field.value, open + '\n  1. a\n77. code\n' + close);
+    h.tab(true);
+    assert.equal(h.field.value, before);
+  }
+  // Short, wrong-character and suffixed delimiters cannot close a fence.
+  for (const falseClose of ['```', '~~~~', '```` suffix']) {
+    const before = '````js\n' + falseClose + '\n1. a\n77. code';
+    h.set(before, before.indexOf('1. a') + 4); h.enter();
+    assert.equal(h.field.value, before.replace('1. a', '1. a\n2. '));
+  }
+  // A valid close restores canonical list editing below the code example.
+  const before = '~~~js\n77. code\n  ~~~~\n1. a\n77. b';
+  h.set(before, before.indexOf('1. a') + 4); h.enter();
+  assert.equal(h.field.value, '~~~js\n77. code\n  ~~~~\n1. a\n2. \n3. b');
 });
