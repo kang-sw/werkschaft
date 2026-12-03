@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f14dbac632bd5d37
 sage-review-completeness-reviewed: f14dbac632bd5d37
+completed: 2026-12-03
 ---
 
 # Inline Split File Preview for Pinned Gallery File Explorer
@@ -209,3 +210,34 @@ Meanwhile, `WsPreview.createPane` (`preview.js#L518-L583`) already exists for th
      - **Responsive orientation, manual toggle, & divider drag:** verify wide docked pane starts in `row`, narrower/taller container flips to `col`, toggle button flips orientation, dragging `.d-exp-div` updates split ratio within clamped minimums, and double-clicking `.d-exp-div` restores default ratio.
      - **Close & detach:** verify `Escape` (from both file row and preview pane) and `×` close `.d-exp-preview` cleanly without collapsing floated/max sheet; verify `Keep` and double-click open a standalone `#bcol` `preview` card and close the inline pane.
      - **Non-regression & session swap:** verify undocked `#bcol` explorer card still opens standalone `preview` card, `#files` sidebar still opens `filePreview` overlay, and switching sessions swaps cleanly with no orphaned observers or inline panes.
+
+### Result (457053a23) - 2026-12-03
+
+Implemented Phase 1 on `impl/track/v0.55.1/trash-zebra-stray`. Docked explorers now render single-click file previews inside their own responsive split, preserving the gallery page. Undocked explorer cards and the Files sidebar retain their existing routes. The inline header reuses preview actions and supports orientation toggle, Keep, Close, and scoped Escape with focus restoration. Divider pointer/keyboard controls clamp pane sizes, reset on double-click, and shield preview iframes during drag.
+
+`WsPreview.createPane` accepts optional controls/actions/callbacks, returns zoom on close, and exposes destroy. Observer, RAF, pointer capture, pending preflights, and listeners retire on close/undock/disposal/session swap; disposal retains saved explorer state. The HTML web-action source assertion remains verbatim. Added both split tooltip keys to all 11 locale tables.
+
+Decisions and adaptations:
+- Split ratios remain in live card memory; no gallery/card/explorer storage shape changes. This stays T0 with no wire, HTTP route, manifest, or shared-store changes.
+- Dedicated `testdata/gallery-inline-preview.browser.cjs` uses the existing gallery daemon fixture, isolating this contract from unrelated wheel/touch scenarios. The actual Band 4 `data-gal` value is `col`.
+- Aligned the existing explorer-card fixture's preview/ResizeObserver siblings and the legacy pane fixture's exact close-result assertion with the additive contract (`20148a066`, `6a1dfff86`). No production guards were added for incomplete test harnesses.
+
+Verification (commands run from `agents-plugin-tool/`):
+- `node frontend/build.mjs --install`: PASS, 19 bundles. The unrelated tracked ext-chat generated output was restored after preparation.
+- `python3 scripts/generate-package-assets.py`: PASS.
+- `go build ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/wstestutil/...`: PASS.
+- Final focused Go/Node lane: PASS, all 13 named Go tests, including full production explorer and preview fixtures, binary/double-click cases, HTML zoom/Keep, all-locale key/placeholder consistency, and `TestTestwaitRatchet` (2,178 files parsed, 454 legacy exceptions). This corrects the preceding fixture commit's count of 14. Reproduce with:
+  ```sh
+  go test -count=1 -timeout 2m -v ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/wstestutil/... -run '^(TestFilesTabOnTheSessionPage|TestFilesExplorerDblclickOpen|TestFilesExplorerInstances|TestFilesExplorerCards|TestFilesPreviewPane|TestFilesPreviewContentRenderer|TestWideExplorerRouting|TestWebCardEntryPoints|TestHTMLPreviewZoomContracts|TestOtherTablesHoldEveryEnglishKey|TestOtherTablesHoldOnlyEnglishKeysAndNames|TestPlaceholdersMatchEnglish|TestTestwaitRatchet)$'
+  ```
+- `WS_PLAYWRIGHT_MODULE=/private/tmp/ice-pw/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=/Users/kang-sw/Library/Caches/ms-playwright go test -count=1 -v ./internal/wsdashboard -run '^TestGalleryInlinePreviewBrowser$'`: PASS at 1400px (narrow) and 2560px (Band 4). Verified non-empty inline content and unchanged gallery position, no standalone card for inline click, actions/reload, responsive/manual orientation, drag/clamps/reset/arrows, Escape/focus/Close while floated, Keep/double-click detach, undock routing, warm A/B/A swaps with observer retirement and exact persisted explorer-state retention, and sidebar overlay rendering.
+- `git diff --check`: PASS. No linked approved visual reference; comparison is not applicable.
+
+Independent review: fresh `code-review-lite` delegate returned CLEAN for independently derived `579c52ca5..457053a23`. Complete artifact read: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/38eb62b2-01-findings.md`. Review was static; the read-only delegate could not rerun Node. The two later test-only fixture alignments were verified locally; lite policy permits one review pass.
+
+Unresolved baseline verification findings (outside Phase 1):
+- `TestCSSClassesDoNotCollideAcrossModules`: unchanged `.li` collision between dashboard and whiteboard. It was excluded from the broader attempt after the initial failure. No new class exceptions were added.
+- `go test -count=1 -timeout 10m ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/wstestutil/... -skip '^TestCSSClassesDoNotCollideAcrossModules$'`: FAILED. Unchanged asset-order expectations (`TestDashboardAssetSourceAssembly`, dashboard JS/CSS), drawer fixtures (`TestDrawersUseFixedMaximum`, `TestDrawerFoldButtons`), and frontend-dump size check (`dashboard-shell-host.js` 43,824 bytes) failed; package execution then timed out while `TestFrontendLoafPhase2Contracts` was running. Its whiteboard/history/board inputs are outside this change. The initially missing explorer-card sibling was fixed and its test now passes.
+- The same broad run completed `wsi18n` with existing missing `gear.theme.auto`/`.sub` references in the pre-effects fixture and unused `chip.bulk.ack`, `chip.bulk.policy`, `chip.open` keys. None are introduced by the two new split keys. `wstestutil` passed. No full-suite pass is claimed.
+
+omitted: unrelated baseline repairs; further lite review rounds per allocated one-pass policy; visual comparison because no approved reference is linked.
