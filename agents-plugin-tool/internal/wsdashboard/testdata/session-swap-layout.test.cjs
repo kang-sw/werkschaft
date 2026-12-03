@@ -538,6 +538,9 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   }
   c.BoardViewport.bind(col);
   c.BoardViewport.select(topics[3], { smooth: false });
+  assert.equal(c.BoardViewport.free(), false, 'mounting selection waits for the boot layout pass');
+  c.swapBoot = false;
+  c.wsLayoutFlush();
   const lastWrite = w.log.findLastIndex(x => x.startsWith('w:'));
   assert.ok(lastWrite >= 0, 'apply wrote layout/scroll');
   assert.ok(w.log.slice(lastWrite + 1).every(x => !x.startsWith('r:')), 'zero geometry reads after APPLY writes');

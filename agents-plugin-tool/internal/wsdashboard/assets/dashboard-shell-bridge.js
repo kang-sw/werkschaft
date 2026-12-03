@@ -343,6 +343,9 @@
   // the scroll, and hash routes go up as they change, and the shell's
   // messages come down.
   function shFrameInit() {
+    function postReady() {
+      shPost("ready", window.wsCanSwapSession ? { hideAck: true, swap: 1 } : { hideAck: true });
+    }
     // Once per page: a session swapped in (dashboard-session-swap.js) keeps it.
     if (shFrameInit.done) return;
     shFrameInit.done = true;
@@ -553,7 +556,12 @@
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
-      else if (m.wsShell === "sync") { sent = {}; queueHead(); shPost("title", { title: doc.title }); }
+      else if (m.wsShell === "sync") {
+        // The frame may have booted before its shell installed the listener.
+        // Replay capabilities as well as chrome so that first ready is recoverable.
+        if (typeof compact === "undefined" || !compact) postReady();
+        sent = {}; queueHead(); shPost("title", { title: doc.title });
+      }
       else if (m.wsShell === "swap") { if (typeof swapSession === "function") swapSession(m, function () { sent = {}; queueHead(); shPost("title", { title: doc.title }); }); }
       else if (m.wsShell === "daemon-bridge-req") { if (typeof handleDaemonFrameBridgeReq === "function") handleDaemonFrameBridgeReq(m); }
       else if (m.wsShell === "term-list-req" || m.wsShell === "term-attach") hdFrameTermReq(m);
@@ -564,7 +572,7 @@
         WsJank.setRelay(function (stall) { shPost("jank-stall", { stall: stall }); });
         WsJank.setMinorRelay(function (minor) { shPost("jank-minor", minor); });
       }
-      shPost("ready", window.wsCanSwapSession ? { hideAck: true, swap: 1 } : { hideAck: true });
+      postReady();
       shPost("title", { title: doc.title });
       if (window.scrollY) send("scroll", { y: Math.round(window.scrollY) });
     }

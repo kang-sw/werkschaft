@@ -401,8 +401,8 @@ test('a smooth topic jump holds its resting offset when a frame resizes in fligh
     const control = await jump(false);
     const resized = await jump(true);
     assert.ok(control.nativeEnd > 200, 'the control reaches a distinct target');
-    assert.ok(Math.abs(control.nativeEnd - resized.nativeEnd) <= 3, 'layout leaves the in-flight native destination alone');
-    assert.ok(resized.top > resized.nativeEnd + 130, 'layout correction runs after the smooth scroll finishes');
+    assert.ok(resized.nativeEnd > control.nativeEnd + 130, 'the smooth glide retargets to the shifted destination');
+    assert.ok(Math.abs(resized.top - resized.nativeEnd) <= 3, 'the glide lands at the updated destination without a final snap or snap-back');
     assert.ok(Math.abs(control.offset - resized.offset) <= 3, 'the topic holds the original resting offset');
   } finally {
     await browser.close();

@@ -255,3 +255,95 @@ test('forwarded card iframe wheel cancels smooth jump through the board owner', 
   assert.deepEqual(w.writes.at(-1), ['instant', 400]);
   w.b.dispose();
 });
+
+for (const free of [false, true]) {
+  test('bounded select avoids target rectangle reads, free=' + free, () => {
+    const w = world(10), { ctx: c, nodes } = w;
+    if (!free) c.BoardViewport.suspendForOverview();
+    nodes[4].getBoundingClientRect = () => assert.fail('select measured a bounded target rectangle');
+    assert.equal(c.WsBoardAnchor.select(nodes[4], { smooth: true }), true);
+  });
+}
+
+test('a restored selection queues during mounting without probing layout', () => {
+  const w = world(10), { ctx: c, nodes, bcol, board } = w;
+  c.BoardViewport.reset();
+  nodes.forEach(n => board.appendChild(n));
+  c.BoardViewport.bind(bcol);
+  assert.equal(c.BoardViewport.ready(), false);
+  const tx = c.BoardViewport.beginUpdate('boot');
+  const style = c.getComputedStyle, rect = nodes[4].getBoundingClientRect;
+  c.getComputedStyle = () => assert.fail('mounting select read computed style');
+  Object.defineProperty(bcol, 'clientHeight', { configurable: true, get() { assert.fail('mounting select read clientHeight'); } });
+  nodes[4].getBoundingClientRect = () => assert.fail('mounting select read target rectangle');
+  assert.equal(c.BoardViewport.select(nodes[4], { force: true }), true);
+  c.getComputedStyle = style;
+  Object.defineProperty(bcol, 'clientHeight', { configurable: true, value: 800 });
+  nodes[4].getBoundingClientRect = rect;
+  c.BoardViewport.commitUpdate(tx); w.flushRaf();
+  assert.equal(c.BoardViewport.ready(), true);
+  assert.equal(c.BoardViewport.selectedKey(), 't:t4');
+  assert.ok(bcol.scrollTop > 0, 'queued selection lands after measuring');
+});
+
+test('boot mounting selection waits for the shared layout pass and drops stale work', () => {
+  const w = world(10), { ctx: c, nodes, bcol, board } = w;
+  vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+  c.swapBoot = true;
+  function mount() {
+    c.BoardViewport.reset();
+    nodes.forEach(n => board.appendChild(n));
+    c.BoardViewport.bind(bcol);
+  }
+  mount();
+  let flushes = 0;
+  const flush = c.BoardViewport.flush;
+  c.BoardViewport.flush = () => { flushes++; return flush(); };
+  c.BoardViewport.select(nodes[4], { force: true });
+  c.BoardViewport.select(nodes[5], { force: true });
+  assert.equal(flushes, 0, 'boot selection never flushes synchronously');
+  assert.equal(c.lpReads.length, 1, 'mounting selections coalesce');
+  mount();
+  c.BoardViewport.select(nodes[6], { force: true });
+  c.wsLayoutFlush();
+  assert.equal(flushes, 1, 'the ended generation cannot flush the new board');
+  assert.equal(c.BoardViewport.ready(), true);
+  assert.equal(c.BoardViewport.selectedKey(), 't:t6');
+  assert.ok(bcol.scrollTop > 0);
+});
+
+test('binding the reset column avoids a redundant scroll write after fragment changes', () => {
+  const w = world(10), { ctx: c, bcol } = w;
+  bcol.scrollTop = 500;
+  c.BoardViewport.reset();
+  assert.equal(bcol.scrollTop, 0, 'reset cancels motion and returns to the start');
+  bcol.scrollWrites.length = 0;
+  c.BoardViewport.bind(bcol);
+  assert.deepEqual(bcol.scrollWrites, [], 'retained column needs no second zero write');
+  c.BoardViewport.reset();
+  const other = { ...bcol, style: {}, scrollTop: 500, scrollTo(o) { this.scrollTop = o.top; } };
+  c.BoardViewport.bind(other);
+  assert.equal(other.scrollTop, 0, 'a replacement column still starts at zero');
+});
+
+for (const measured of [false, true]) {
+  test('flow selection uses live geometry instead of model offsets, measured=' + measured, () => {
+    const w = world(10), { ctx: c, nodes, bcol, board } = w;
+    bcol.overflowY = 'visible';
+    vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+    for (let cycle = 0; cycle < 2; cycle++) {
+      c.BoardViewport.reset();
+      nodes.forEach(n => board.appendChild(n));
+      c.BoardViewport.bind(bcol);
+      if (measured) c.BoardViewport.flush();
+      nodes[4].getBoundingClientRect = () => ({ top: 1234 });
+      c.swapBoot = !measured;
+      assert.equal(c.BoardViewport.select(nodes[4]), true);
+      c.swapBoot = false; c.wsLayoutFlush();
+      assert.equal(c.BoardViewport.ready(), false, 'flow stays mounting after measurement');
+      assert.equal(c.BoardViewport.free(), false);
+      assert.equal(bcol.scrollTop, 1234, 'live offset wins over the estimated prefix sum, cycle=' + cycle);
+      assert.notEqual(c.BoardViewport.model().cardY(4), 1234, 'fixture has differing live and model coordinates');
+    }
+  });
+}
