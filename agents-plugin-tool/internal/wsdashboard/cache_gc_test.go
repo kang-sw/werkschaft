@@ -124,9 +124,9 @@ func TestPruneStagedExecutablesKeepsPinSetAndForeignEntries(t *testing.T) {
 	b3 := build(3, gcDays(20)) // the running exe: pinned
 	b4 := build(4, gcDays(15)) // content hash of the running exe: pinned
 	b5 := build(5, gcDays(12)) // beyond the newest five and old: goes
-	b6 := build(6, gcDays(10)) // newest five
-	b7 := build(7, gcDays(9))
-	b8 := build(8, gcDays(8))
+	b6 := build(6, gcDays(6))  // newest five
+	b7 := build(7, gcDays(5))
+	b8 := build(8, gcDays(4))
 	b9 := build(9, gcDays(3))
 	b10 := build(10, 2*time.Hour) // inside the grace
 
@@ -158,9 +158,9 @@ func TestPruneStagedExecutablesKeepsPinSetAndForeignEntries(t *testing.T) {
 	gcFile(t, filepath.Join(dir, RunningExecutableFile), string(record), gcDays(1))
 	hash4 := fmt.Sprintf("%016x", 4) + strings.Repeat("0", 48)
 
-	n := pruneStagedExecutables(dir, b3, hash4, gcTestConfig(), nil)
+	n, err := pruneStagedExecutables(dir, b3, hash4, gcTestConfig(), nil)
 	// b1, b5 and their two sidecars, plus the old orphan sidecar.
-	if n != 5 {
+	if err != nil || n != 5 {
 		t.Fatalf("removed %d, want 5", n)
 	}
 	for name, want := range map[string]bool{"b1": false, "b2": true, "b3": true, "b4": true, "b5": false, "b6": true, "b7": true, "b8": true, "b9": true, "b10": true} {
@@ -184,7 +184,7 @@ func TestPruneStagedExecutablesKeepsPinSetAndForeignEntries(t *testing.T) {
 	if gcPresent(orphanOld) {
 		t.Error("an aged orphan sidecar survived")
 	}
-	if n := pruneStagedExecutables(dir, b3, hash4, gcTestConfig(), nil); n != 0 {
+	if n, err := pruneStagedExecutables(dir, b3, hash4, gcTestConfig(), nil); err != nil || n != 0 {
 		t.Fatalf("second pass removed %d", n)
 	}
 }
@@ -197,16 +197,16 @@ func TestPruneStagedExecutablesPinsRunningExeByPathNameAndStableCopy(t *testing.
 	cfg := gcTestConfig()
 	cfg.BinKeep = 1
 	// Nothing newer exists: build 2 is the newest-one, build 1 is exe.
-	gcTouch(t, other, gcDays(80))
-	if n := pruneStagedExecutables(dir, old, "", cfg, nil); n != 0 {
+	gcTouch(t, other, gcDays(6))
+	if n, err := pruneStagedExecutables(dir, old, "", cfg, nil); err != nil || n != 0 {
 		t.Fatalf("pruned %d with exe pinned and one newest kept", n)
 	}
 	// A running macOS daemon launched from the stable path pins its staged
 	// twin by content hash, not by path.
 	stable := gcFile(t, filepath.Join(binDir, macStableExecutable), "a", gcDays(90))
 	twinHash := fmt.Sprintf("%016x", 1) + strings.Repeat("f", 48)
-	third := gcFile(t, filepath.Join(binDir, buildName(3)), "c", gcDays(60))
-	if n := pruneStagedExecutables(dir, stable, twinHash, cfg, nil); n != 1 || gcPresent(other) {
+	third := gcFile(t, filepath.Join(binDir, buildName(3)), "c", gcDays(2))
+	if n, err := pruneStagedExecutables(dir, stable, twinHash, cfg, nil); err != nil || n != 1 || gcPresent(other) {
 		t.Fatalf("pruned %d; build 2 present = %v (want it gone, 1 and 3 kept)", n, gcPresent(other))
 	}
 	if !gcPresent(old) || !gcPresent(third) || !gcPresent(stable) {
@@ -221,15 +221,15 @@ func TestPruneStagedExecutablesStopsWhenTheRecordIsUnreadable(t *testing.T) {
 		gcFile(t, filepath.Join(binDir, buildName(i)), "x", gcDays(30+i))
 	}
 	gcFile(t, filepath.Join(dir, RunningExecutableFile), "{not json", gcDays(1))
-	if n := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); n != 0 {
-		t.Fatalf("pruned %d with an unusable restart record", n)
+	if n, err := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); err == nil || n != 0 {
+		t.Fatalf("pruned %d with an unusable restart record; err=%v", n, err)
 	}
 	// A missing record is not unusable: there is just no recorded pin.
 	if err := os.Remove(filepath.Join(dir, RunningExecutableFile)); err != nil {
 		t.Fatal(err)
 	}
-	if n := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); n != 3 {
-		t.Fatalf("pruned %d without a record, want the 3 beyond the newest five", n)
+	if n, err := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); err != nil || n != 8 {
+		t.Fatalf("pruned %d without a record, want all 8 expired builds", n)
 	}
 }
 
@@ -247,7 +247,7 @@ func TestPruneStagedExecutablesIgnoresRemovalRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(binDir, 0o755)
-	if n := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); n != 0 {
+	if n, err := pruneStagedExecutables(dir, "", "", gcTestConfig(), nil); err != nil || n != 0 {
 		t.Fatalf("counted %d removals that the OS refused", n)
 	}
 	for _, path := range paths {
@@ -277,9 +277,9 @@ func TestPruneStagedExecutablesPublicEntryUsesDefaults(t *testing.T) {
 		paths = append(paths, path)
 	}
 	PruneStagedExecutables(dir, paths[6])
-	// exe (the oldest, pinned) and the newest five stay; build 6 goes.
+	// Only exe (the oldest, pinned) stays; all unpinned builds are expired.
 	for i, path := range paths {
-		want := i != 5
+		want := i == 6
 		if got := gcPresent(path); got != want {
 			t.Errorf("build %d present = %v, want %v", i+1, got, want)
 		}
@@ -302,8 +302,7 @@ func TestPruneStagedExecutablesPublicEntryPinsTheExeContentTwin(t *testing.T) {
 	if !gcPresent(twin) || !gcPresent(stable) {
 		t.Fatalf("the running content's twin or the stable file was pruned: twin=%v stable=%v", gcPresent(twin), gcPresent(stable))
 	}
-	// The six others are all expired; the newest five keep their places and the
-	// oldest of them goes, while the twin (older still) stays only by its pin.
+	// All six others are expired; the older twin stays only by its pin.
 	if gcPresent(others[5]) {
 		t.Fatal("an unpinned expired build beyond the newest five survived")
 	}
@@ -369,10 +368,10 @@ func TestPruneStagedExecutablesHandlesPosixVersionedRuntimeNames(t *testing.T) {
 	b3 := build(3, gcDays(45)) // the running exe: pinned
 	b4 := build(4, gcDays(30)) // beyond the newest five: goes with its sidecar
 	// The newest five are b10, b9, b8, b7 and b6.
-	b6 := build(6, gcDays(11))
-	b7 := build(7, gcDays(10))
-	b8 := build(8, gcDays(9))
-	b9 := build(9, gcDays(8))
+	b6 := build(6, gcDays(6))
+	b7 := build(7, gcDays(5))
+	b8 := build(8, gcDays(4))
+	b9 := build(9, gcDays(3))
 	b10 := build(10, 2*time.Hour) // inside the grace
 	// Not builds: staging debris and unknown metadata keep their names.
 	tmp := gcFile(t, filepath.Join(binDir, versionedBuild(11, ext+".tmp")), "x", gcDays(60))
@@ -387,7 +386,7 @@ func TestPruneStagedExecutablesHandlesPosixVersionedRuntimeNames(t *testing.T) {
 	}
 	gcFile(t, filepath.Join(dir, RunningExecutableFile), string(record), gcDays(1))
 
-	if n := pruneStagedExecutables(dir, b3, "", gcTestConfig(), nil); n != 5 {
+	if n, err := pruneStagedExecutables(dir, b3, "", gcTestConfig(), nil); err != nil || n != 5 {
 		t.Fatalf("pruned %d files, want 5 (b1 and b4 with their sidecars, and the orphan sidecar)", n)
 	}
 	for path, want := range map[string]bool{
@@ -401,7 +400,7 @@ func TestPruneStagedExecutablesHandlesPosixVersionedRuntimeNames(t *testing.T) {
 		}
 	}
 	// A second pass has nothing left to do.
-	if n := pruneStagedExecutables(dir, b3, "", gcTestConfig(), nil); n != 0 {
+	if n, err := pruneStagedExecutables(dir, b3, "", gcTestConfig(), nil); err != nil || n != 0 {
 		t.Fatalf("second pass pruned %d", n)
 	}
 }
