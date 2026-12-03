@@ -556,7 +556,14 @@
       "registered_at": "2026-12-03T06:43:19Z"
     },
     "261203-feat-ws-view-prompt-default-and-whiteboard-injection": {
-      "registered_at": "2026-12-03T08:15:00Z"
+      "registered_at": "2026-12-03T08:15:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-03T09:45:13Z"
+      }
     },
     "261203-feat-ws-view-schema-warnings-and-kv-block-layout": {
       "registered_at": "2026-12-03T03:38:55Z"
