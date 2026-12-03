@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7cc852b6deaf215b
 sage-review-completeness-reviewed: 7cc852b6deaf215b
+completed: 2026-12-03
 ---
 
 # Separate Automatic Native `/compact` Fallback to 120% of Hard Point and Protect In-Flight `ws/compact`
@@ -97,3 +98,21 @@ During hosted long-running sessions, continuous turns can cross the default soft
      6. `compaction.native_fallback_percent` parsing/validation (`>= 100`, default `120`), Settings UI catalog parity, and package-asset sync.
    - Run from `agents-plugin-tool/`: `go test -race ./internal/wsagent ./internal/wsconfig ./internal/mcp ./internal/wsdashboard` and `GOOS=windows go vet ./...` (`agents-plugin-tool/go.mod`).
    - Run `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `python3 -m unittest discover agents-plugin-wsflow/tests`.
+
+### Result (39b7de9) - 2026-12-03
+
+- **Landed (`ab0ea6b`, `39b7de9`):**
+  - Added T0 additive config key `compaction.native_fallback_percent` (`wsconfig.ItemCompactionNativeFallbackPercent`, `DefaultCompactionNativeFallbackPercent = 120`, `ParseNativeFallbackPercent >= 100`) in `agents-plugin-tool/internal/wsconfig/compaction.go`, registered as a core harness-applicable integer compaction knob in `internal/mcp/compaction.go`, `internal/mcp/config_registry.go`, and `internal/mcp/server_config.go`, classified as portable in `internal/wsconfigservice/transfer_portability.go` + `internal/mcp/config_transfer_audit_test.go`, and exposed in `internal/wsdashboard/assets/dashboard-settings-catalog.json` with translations (`label`, `description`, `js.settings.unit.percent`) across all 11 locale tables in `internal/wsi18n/tables/*.json`.
+  - Added focused `agents-plugin-tool/internal/wsagent/compaction_fallback.go` (`aboveNativeFallback()`, `nativeFallbackPoint()`, deferred fallback latch, bounded single Stage 1 forced re-induction per crossing, Stage 1 send-error deferral, and lead overflow escalation) with minimal hooks in `runner_conv.go`, `compaction.go`, and `runner_events.go`. Preserved queued/in-flight structured `ws/compact` protection (`compactPending != nil` checked before `compactHardIssued && !deferredFallback`), explicit no-arg `ws/compact` during Stage 1 (`261124-feat-ws-managed-compaction`), manual dashboard `/compact` fallback, idle-only soft advisory, ws-managed worker 100% hard native-first path (`(2083)`), Claude worker autocompact backstop, companion-body, and pooled-summary behavior.
+  - Added unit tests in `internal/wsconfig/compaction_test.go`, `internal/mcp/compaction_test.go`, and `internal/wsagent/compaction_fallback_test.go` (15 focused test functions covering all 6 scenarios with event-driven synchronization and zero raw timers), and updated the stale `85k` fixture in `ws_managed_compaction_test.go` (`TestTwoStageFallbackHardThresholdAndUsageLimitSuppression/lead_misses_falls_back_to_native`) to sample `96k` (`120%` of `80k` hard).
+- **Decisions:**
+  - Registered `compaction.native_fallback_percent` as a core compaction key rather than in the adapter manifests (`config-manifest.json`, `agy-config-manifest.json`, `dashboard-config-manifest.json`), which enforce strict `claude.`/`agy.`/`dashboard.` namespaces and reject built-in collisions (`internal/mcp/config_manifest.go`).
+  - Excluded `pooledSummaryEnabled()` leads from `gatesAutoNativeFallback()` alongside `companionRoleBody` because pooled summary mode intentionally skips Stage 1 self-summary turns.
+- **Verification (on `w5090` remote + local Python checks, unchanged code tree `39b7de9`):**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass (exit 0, both remote and local).
+  - `go test -race ./internal/wsagent ./internal/wsconfig ./internal/mcp ./internal/wsconfigservice ./internal/wspackage`: pass (`wsagent` 390.8s, `wsconfig` 22.6s, `mcp` 456.4s, `wsconfigservice` 2.1s, `wspackage` 2.1s).
+  - `go test -race -run "TestConfig|TestSettings|TestCatalog" ./internal/wsdashboard`: pass (11.9s). (Full `internal/wsdashboard` hit unrelated pre-existing `.li` CSS collision in `TestCSSClassesDoNotCollideAcrossModules` and Go's 10m package timeout under `-race`.)
+  - `go test -race -v -run "TestOtherTablesHoldEveryEnglishKey|TestSettingsStringsAreCompleteWithoutFallback|TestEveryEnglishKeyIsUsed" ./internal/wsi18n`: pass (41.3s). (Full `internal/wsi18n` hit unrelated pre-existing `gear.theme.auto` missing keys in `TestEveryUsedKeyIsInTheEnglishTable`.)
+  - `GOOS=windows go vet ./...`: pass (exit 0).
+  - `python3 -m unittest discover agents-plugin-wsflow/tests` on `w5090`: 206 tests ran, 201 passed, 3 skipped, 2 failed due to a stale remote-only `agents-plugin-wsflow/skills/lead-discuss` directory absent from this checkout and `86acfb2`; local `python3 -m unittest agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py`: 26/26 OK (0.24s).
+  - `code-review-lite` (`88a2db3a-01-findings.md`): clean (`Remaining: none`, including bounded `CompactionDefaults`/`isCompactionKey` caller sweep).

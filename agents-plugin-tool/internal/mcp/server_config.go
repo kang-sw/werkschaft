@@ -620,6 +620,13 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		appendKnob(entry, tuningKnob{ID: key, Kind: "workflow_preference", Description: "Hosted native compaction threshold, checked at idle boundaries. Advisory asks for durable agenda state; hard queues native compaction. Read at process start and reloaded on config.tune before the next threshold check.", Writer: tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key}}, Reset: &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key, "reset": "true"}}, SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields, Current: tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)}, Default: &def})
 	}
 
+	{
+		entry := registryEntryByKey(wsconfig.ItemCompactionNativeFallbackPercent)
+		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
+		def := wsconfig.CompactionDefaults[entry.Key]
+		appendKnob(entry, tuningKnob{ID: entry.Key, Kind: "workflow_preference", Description: entry.ValueFields[0].Description, Writer: tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}}, Reset: &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}}, SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields, Current: tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)}, Default: &def})
+	}
+
 	childWaitingEntry := registryEntryByKey(wsconfig.ItemAgentChildWaitingDays)
 	appendKnob(childWaitingEntry, tuningKnob{
 		ID:          childWaitingEntry.Key,

@@ -282,6 +282,7 @@ var configRegistry = []configKeyEntry{
 	compactionKeyEntry("compaction.lead_hard"),
 	compactionKeyEntry("compaction.worker_advisory"),
 	compactionKeyEntry("compaction.worker_hard"),
+	compactionNativeFallbackPercentEntry(),
 	{
 		Key:        wsconfig.HostedPluginPackageKey,
 		WriterTool: "config.tune",

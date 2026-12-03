@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,25 @@ func validateCompactionLeadModeTarget(key, harness, value string, registries ...
 		return fmt.Errorf("config.tune: %s.%s cannot be set to native because %s only supports ws-managed lead compaction", key, harness, harness)
 	}
 	return nil
+}
+
+var compactionNativeFallbackPercentKey = declaredConfigKey{
+	Key:          wsconfig.ItemCompactionNativeFallbackPercent,
+	Type:         declaredTypeInteger,
+	Minimum:      int64Ptr(100),
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      strconv.Itoa(wsconfig.DefaultCompactionNativeFallbackPercent),
+	DefaultValue: int64(wsconfig.DefaultCompactionNativeFallbackPercent),
+}
+
+func compactionNativeFallbackPercentEntry() configKeyEntry {
+	return configKeyEntry{
+		Key: wsconfig.ItemCompactionNativeFallbackPercent, WriterTool: "config.tune", ResetTool: "config.tune",
+		ResolverBacked: true, HarnessApplicable: true, NoAgentVisible: true,
+		SelectorFields: []tuningField{{Name: "harness", Description: "Harness override; * writes the shared layer value.", Enum: promptHarnessEnum}, {Name: "scope", Enum: wsconfig.ScopeSchemaEnum()}},
+		ValueFields:    []tuningField{{Name: "value", Description: "Automatic native fallback threshold as a percentage of the lead hard compaction point; integer >= 100."}},
+		Declared:       &compactionNativeFallbackPercentKey,
+	}
 }
 
 func compactionKeyEntry(key string) configKeyEntry {

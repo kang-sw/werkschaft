@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Automatischer Rückgriff auf native Komprimierung als Prozentsatz der harten Schwelle des leitenden Agenten (mindestens 100 %).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Schwelle für nativen Fallback",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Diese Sitzung in den Ruhezustand versetzen",
   "js.sleep.title": "Diese Sitzung wirklich in den Ruhezustand versetzen?",
   "js.sleep.body": "In dieser Sitzung laufen noch Arbeiten. Der Ruhezustand beendet den Harness-Prozess und kann den aktuellen Durchgang oder Hintergrundaufgaben unterbrechen. Der Gesprächsverlauf bleibt erhalten. Bei der nächsten Nachricht oder Mail wird die Sitzung automatisch fortgesetzt.",

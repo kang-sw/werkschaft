@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "自動回退至原生壓縮的閾值，以主代理強制壓縮閾值的百分比表示（至少為 100%）。",
+  "js.settings.key.compaction.native_fallback_percent.label": "原生回退閾值",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "將此工作階段設為休眠",
   "js.sleep.title": "確定讓此工作階段休眠嗎？",
   "js.sleep.body": "此工作階段仍有工作正在進行。休眠會終止執行框架程序，可能中斷目前回合或背景工作。對話記錄會保留，收到下一則訊息或郵件時會自動恢復。",

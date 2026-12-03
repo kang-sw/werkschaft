@@ -57,6 +57,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"compaction.lead_advisory":                   "compaction/portable",
 		"compaction.lead_hard":                       "compaction/portable",
 		"compaction.worker_advisory":                 "compaction/portable",
+		"compaction.native_fallback_percent":         "compaction/portable",
 		"compaction.worker_hard":                     "compaction/portable",
 		"worktree.nudge_stale_days":                  "compaction/portable",
 		"worktree.nudge_preserved_gb":                "compaction/portable",

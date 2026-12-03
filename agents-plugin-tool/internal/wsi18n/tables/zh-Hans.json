@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "自动回退到原生压缩的阈值，以主代理强制压缩阈值的百分比表示（至少为 100%）。",
+  "js.settings.key.compaction.native_fallback_percent.label": "原生回退阈值",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "将此会话设为休眠",
   "js.sleep.title": "确定让此会话休眠吗？",
   "js.sleep.body": "此会话仍有工作正在进行。休眠会终止运行框架进程，可能中断当前轮次或后台任务。对话记录会保留，收到下一条消息或邮件时会自动恢复。",

@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "リードの強制圧縮しきい値に対する、ネイティブ圧縮へ自動的に切り替える割合（100%以上）。",
+  "js.settings.key.compaction.native_fallback_percent.label": "ネイティブフォールバックのしきい値",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "このセッションをスリープにする",
   "js.sleep.title": "本当にスリープにしますか？",
   "js.sleep.body": "このセッションには進行中の作業があります。スリープにするとハーネスのプロセスが終了し、現在のターンやバックグラウンドの作業が中断される場合があります。会話履歴は保持され、次のメッセージやメールが届くと自動的に再開します。",

@@ -1,4 +1,7 @@
 {
+  "js.settings.key.compaction.native_fallback_percent.description": "Repli automatique vers la compaction native en pourcentage du seuil strict de l’agent principal (au moins 100 %).",
+  "js.settings.key.compaction.native_fallback_percent.label": "Seuil de repli natif",
+  "js.settings.unit.percent": "%",
   "js.sleep.description": "Mettre cette session en veille",
   "js.sleep.title": "Vraiment mettre cette session en veille ?",
   "js.sleep.body": "Cette session a encore du travail en cours. La mise en veille arrête le processus du harnais et peut interrompre le tour actuel ou les tâches en arrière-plan. L’historique est conservé et la session reprend automatiquement au prochain message ou courrier.",
