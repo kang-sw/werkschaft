@@ -547,17 +547,7 @@
       "registered_at": "2026-12-03T03:48:36Z"
     },
     "261203-feat-ws-view-mermaid-vertical-default-and-auto-height": {
-      "registered_at": "2026-12-03T13:36:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T16:26:19Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/steam-plod-cube"
-        }
-      }
+      "registered_at": "2026-12-03T13:36:16Z"
     },
     "261203-feat-ws-view-panel-diff-gutter": {
       "registered_at": "2026-12-03T06:43:19Z"
