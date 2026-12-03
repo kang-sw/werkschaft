@@ -471,9 +471,6 @@
     "261203-epic-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T05:41:54Z"
     },
-    "261203-feat-compaction-restore-mail-1kib-cap": {
-      "registered_at": "2026-12-03T05:31:53Z"
-    },
     "261203-feat-companion-rig-studio-4pane-ai-workbench": {
       "registered_at": "2026-12-03T14:00:20Z",
       "lease": {
@@ -496,47 +493,11 @@
     "261203-feat-harness-native-session-discard-and-slot-cleanup": {
       "registered_at": "2026-12-03T05:01:55Z"
     },
-    "261203-feat-mcp-ts-sot-codegen-and-ws-doc": {
-      "registered_at": "2026-12-03T06:57:33Z"
-    },
-    "261203-feat-mcp-ws-do-dsl-and-code-mode": {
-      "registered_at": "2026-12-03T06:59:27Z"
-    },
-    "261203-feat-pinned-gallery-inline-split-file-preview": {
-      "registered_at": "2026-12-03T12:56:46Z"
-    },
-    "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
-      "registered_at": "2026-12-02T22:42:50Z"
-    },
-    "261203-feat-session-rail-compact-row-layout": {
-      "registered_at": "2026-12-03T13:58:49Z"
-    },
     "261203-feat-settings-appearance-fonts-and-messenger-themes": {
       "registered_at": "2026-12-03T14:12:37Z"
     },
-    "261203-feat-user-alarm-and-call-user": {
-      "registered_at": "2026-12-03T06:46:07Z"
-    },
-    "261203-feat-ws-act-generic-chat-action-tag": {
-      "registered_at": "2026-12-03T13:56:38Z"
-    },
-    "261203-feat-ws-chat-wb-receipt-view-preview": {
-      "registered_at": "2026-12-02T22:53:18Z"
-    },
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
       "registered_at": "2026-12-02T22:52:12Z"
-    },
-    "261203-feat-ws-remote-cf-verify-and-worker-teardown": {
-      "registered_at": "2026-12-03T13:06:53Z"
-    },
-    "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
-      "registered_at": "2026-12-03T03:48:36Z"
-    },
-    "261203-feat-ws-view-mermaid-vertical-default-and-auto-height": {
-      "registered_at": "2026-12-03T13:36:16Z"
-    },
-    "261203-feat-ws-view-panel-diff-gutter": {
-      "registered_at": "2026-12-03T06:43:19Z"
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
@@ -562,6 +523,9 @@
     },
     "261203-research-ws-code-review-graph-go-port-and-roi": {
       "registered_at": "2026-12-02T21:20:01Z"
+    },
+    "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
+      "registered_at": "2026-12-03T22:23:58Z"
     },
     "261204-feat-usage-popover-compact-layout-and-spacing-polish": {
       "registered_at": "2026-12-03T21:02:45Z",
