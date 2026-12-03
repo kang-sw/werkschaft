@@ -106,7 +106,7 @@ type messageRequest struct {
 	Images  []imageUpload `json:"images"`
 	Refs    []string      `json:"refs"`
 	RefNums []int         `json:"refNums"`
-	// TextFiles are new file-backed text attachments (> 64 KiB or send-cap
+	// TextFiles are new file-backed text attachments (> 4 KiB or send-cap
 	// promoted); TextFileRefs name already-written text attachments a cancel
 	// returned. Images, image refs, text files, and text-file refs share the
 	// wsinbox.MaxImages (8) per-message count cap.

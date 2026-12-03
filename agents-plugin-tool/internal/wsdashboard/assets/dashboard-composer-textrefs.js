@@ -7,7 +7,7 @@
   // as UTF-8 byte-framed <textref id="#n" bytes="N">...</textref> blocks with
   // zero schema changes (strictly T0).
   var textRefs = [], txtSeq = 0, txtTrash = {};
-  var TEXTREF_MIN = 1024, TEXTREF_MAX_BYTES = 64 * 1024;
+  var TEXTREF_MIN = 1024, TEXTREF_FILE_THRESHOLD_BYTES = 4 * 1024, TEXTREF_MAX_BYTES = 64 * 1024;
   var TEXT_MARKER = "\\[Text #([1-9][0-9]{0,5})\\]";
   var _utf8Enc = typeof TextEncoder === "function" ? new TextEncoder() : null;
   var _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: false }) : null;
@@ -344,7 +344,7 @@
     if (rich) return;
     var plain = e.clipboardData.getData("text/plain");
     if (typeof plain !== "string" || !plain) return;
-    if (utf8ByteLen(plain) > TEXTREF_MAX_BYTES && typeof attachLargePaste === "function") {
+    if (utf8ByteLen(plain) > TEXTREF_FILE_THRESHOLD_BYTES && typeof attachLargePaste === "function") {
       e.preventDefault();
       attachLargePaste(plain, el);
       return;
