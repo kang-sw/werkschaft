@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b1a582c490472264
 sage-review-completeness-reviewed: b1a582c490472264
+completed: 2026-12-04
 ---
 
 # Default `<v:mermaid>` to Vertical (`TD`) Flow and Clamped Natural Height
@@ -100,3 +101,26 @@ Switching the default authoring convention to vertical `flowchart TD` and sizing
   4. Explicit `height="480"` (and legacy `flowchart LR`) is preserved verbatim without auto-height overwrite.
   5. `<v:beat>` diagram with omitted `height` clamps within `[440px, 720px]` inside a content-sized iframe (`doc-frame`) with a single settled height and no `vh` / `ResizeObserver` feedback oscillation.
 - Go tests & asset checks: `internal/wswhiteboard/...`, `internal/wsdoc/...`, `internal/wspackage/...`, and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` pass cleanly; old mirror checks are retired (`ai-docs/manuals/wsflow-mirroring.md`).
+
+### Result (2e75ccb62) - 2026-12-04
+
+- Implemented Phase 1 in `2e75ccb628`: omitted, empty, auto, invalid and non-positive heights initialize at 360px (440px with beats), then resolve from valid SVG geometry plus chrome padding and 32px breathing space, clamped at 720px. Positive numeric and px-suffixed overrides retain their authored pixel height.
+- Height writes occur only when the resolved integer changes and outside focused mode. `lastW`/`lastH` synchronize before minimap/camera work. Existing D1 three-tier growth retries and non-flowchart-only detail panels, and D2 `wsv-mount`/`wbPanelDiff.relayout(mountTarget)`, remain intact.
+- Aligned canvas, detail-sheet, beat and maximized article CSS fallbacks with the new floors; beat sizing uses finite pixels rather than viewport-height caps, preserving the explicit `.doc-body` beat rule and responsive split.
+- Bundled convention now demonstrates `flowchart TD` without a fixed height and explains automatic sizing and explicit overrides. Shipped convention/resource/skill search found no `flowchart LR` or `height="430"` defaults. Compatibility remains T0; no persistence, protocol, or per-action file operations changed.
+- Added Node parsing/fallback coverage and Chromium fixtures for omitted/auto small graphs (360px), exact medium height (542px, centered at 100%, no overflow), 15-rank ceiling (720px with pan/Fit/expand), explicit numeric/px LR heights (480px), and content-sized beat frames (542px, stable at narrow/wide widths). Added late card-growth, theme rerender, hidden reveal and fullscreen auto-height coverage.
+
+Verification (full command output read):
+
+- `node agents-plugin-tool/internal/wswhiteboard/testdata/ws-view.test.cjs`: 21/21 pass.
+- From `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wswhiteboard -run 'TestWSView|TestPanelDiff'`: pass (3.835s).
+- From `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsdoc ./internal/wspackage`: both pass.
+- From `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE PLAYWRIGHT_BROWSERS_PATH=/Users/kang-sw/Library/Caches/ms-playwright WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright go test -count=1 -v ./internal/wswhiteboard -run '^(TestWSViewBrowser|TestWSViewFullscreenBrowser|TestPanelDiffBrowser)$'`: all three pass (86.269s); includes all seven auto-height fixtures, existing four-batch D1 growth/queue coverage and D2 panel-diff acceptance.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py && python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass; regeneration produced no tracked asset changes.
+- From `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: pass.
+- `git diff --check`: pass.
+- Self-review complete. Fresh independent `code-review-lite`: clean, no findings, range `d7c240f88..2e75ccb628`; artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/1d40d1ad-01-findings.md` read in full. Reviewer inspected all ten changed paths and surrounding lifecycle contracts; independent command reruns were unavailable under its read-only execution policy. Worker ran all required checks above.
+
+decisions: no deviations from the settled Phase 1 contract.
+unresolved: none.
+omitted: reviewer command reruns (read-only execution restriction); visual reference comparison not applicable because this ticket links no approved visual reference. No required worker verification omitted.
