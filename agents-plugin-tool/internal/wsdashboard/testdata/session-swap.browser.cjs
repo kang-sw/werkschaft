@@ -375,7 +375,8 @@ const probe = () => {
     shell.on('console', m => { if (['error', 'warning'].includes(m.type())) shellTrace.push({ console: m.text() }); });
     shell.on('response', r => { if (new URL(r.url()).pathname.endsWith('/fragment')) shellTrace.push({ fragment: r.url(), status: r.status() }); });
     shell.on('requestfailed', r => shellTrace.push({ failed: r.url(), error: r.failure() }));
-    shell.on('framenavigated', f => shellTrace.push({ navigation: f.url() }));
+    shell.on('framenavigated', f => shellTrace.push({ navigation: f.url(), top: f === shell.mainFrame() }));
+    shell.on('response', r => { if (r.status() === 404) shellTrace.push({ missing: r.url() }); });
     await shell.addInitScript(() => {
       if (window !== window.top) return;
       window.__swapReady = false;
@@ -401,7 +402,22 @@ const probe = () => {
       new MutationObserver(count).observe(document.getElementById('frames'), { childList: true, subtree: true, attributes: true });
       document.querySelector('#frames > iframe.on').contentWindow.__identity = 'shell-original';
     });
-    const go = id => shell.evaluate(id => { const a = document.createElement('a'); a.href = '/s/' + id; document.body.append(a); a.click(); a.remove(); }, id);
+    const go = async id => {
+      const state = await shell.evaluate(id => {
+        const state = window.WsShellState?.(), on = state?.on;
+        const before = { id, at: performance.now(), cacheLimit: window.WsShell?.cacheLimit,
+          on: on && { swap: on.swap, ready: on.ready, loaded: on.loaded, rid: on.f.rid },
+          want: !!state?.want, capable: on?.el.contentWindow.wsCanSwapSession?.() };
+        const clicks = [];
+        const observe = e => clicks.push({ defaultPrevented: e.defaultPrevented, button: e.button });
+        window.addEventListener('click', observe);
+        const a = document.createElement('a'); a.href = '/s/' + id; document.body.append(a);
+        a.click(); a.remove();
+        window.removeEventListener('click', observe);
+        return { before, clicks };
+      }, id);
+      shellTrace.push(state);
+    };
     let seen = false;
     for (const id of ['livepeer', 'livesession', 'livepeer', 'boardsession', 'livesession']) {
       await go(id);

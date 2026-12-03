@@ -264,3 +264,24 @@ for (const free of [false, true]) {
     assert.equal(c.WsBoardAnchor.select(nodes[4], { smooth: true }), true);
   });
 }
+
+test('a restored selection queues during mounting without probing layout', () => {
+  const w = world(10), { ctx: c, nodes, bcol, board } = w;
+  c.BoardViewport.reset();
+  nodes.forEach(n => board.appendChild(n));
+  c.BoardViewport.bind(bcol);
+  assert.equal(c.BoardViewport.ready(), false);
+  const tx = c.BoardViewport.beginUpdate('boot');
+  const style = c.getComputedStyle, rect = nodes[4].getBoundingClientRect;
+  c.getComputedStyle = () => assert.fail('mounting select read computed style');
+  Object.defineProperty(bcol, 'clientHeight', { configurable: true, get() { assert.fail('mounting select read clientHeight'); } });
+  nodes[4].getBoundingClientRect = () => assert.fail('mounting select read target rectangle');
+  assert.equal(c.BoardViewport.select(nodes[4], { force: true }), true);
+  c.getComputedStyle = style;
+  Object.defineProperty(bcol, 'clientHeight', { configurable: true, value: 800 });
+  nodes[4].getBoundingClientRect = rect;
+  c.BoardViewport.commitUpdate(tx); w.flushRaf();
+  assert.equal(c.BoardViewport.ready(), true);
+  assert.equal(c.BoardViewport.selectedKey(), 't:t4');
+  assert.ok(bcol.scrollTop > 0, 'queued selection lands after measuring');
+});

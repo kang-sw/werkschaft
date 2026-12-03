@@ -398,7 +398,9 @@ function select(target, opts = {}) {
   reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
   lastInner = landedKey = null;
   var board = region("board");
-  const boundedNow = () => (phase === READY ? anchorSized.bounded : col.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(col).overflowY));
+  // Before the first measured frame, queue navigation with the board work.
+  // Probing clientHeight/style here would flush reset/bind writes separately.
+  const boundedNow = () => phase !== READY || anchorSized.bounded;
   if (col && (!board || (!isFree && !boundedNow()))) {
     // Unbounded flow: the node's live offset is the only geometry there is.
     var nodeTop = vpTop(node);
