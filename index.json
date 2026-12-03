@@ -538,6 +538,9 @@
     "261203-feat-user-alarm-and-call-user": {
       "registered_at": "2026-12-03T06:46:07Z"
     },
+    "261203-feat-ws-act-generic-chat-action-tag": {
+      "registered_at": "2026-12-03T13:56:38Z"
+    },
     "261203-feat-ws-chat-wb-receipt-view-preview": {
       "registered_at": "2026-12-02T22:53:18Z"
     },
@@ -589,9 +592,6 @@
         "phase": "active",
         "touched_at": "2026-12-03T13:26:05Z"
       }
-    },
-    "261203-feat-wsmeta-sqlite-session-index-cold-start": {
-      "registered_at": "2026-12-03T05:05:05Z"
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
