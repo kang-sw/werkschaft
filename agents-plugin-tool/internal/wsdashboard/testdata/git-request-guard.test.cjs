@@ -35,6 +35,7 @@ test('background skips hidden document/page, explicit click bypasses hidden page
   f.doc.hidden = false; f.show(false);
   assert.equal(await f.ctx.gitRequest('git/log'), null);
   assert.equal(f.calls.length, 0);
+  assert.equal(Object.keys(f.ctx.gitRequests).length, 0);
   f.answers.push(response()); await f.ctx.gitRequest('git/status', true);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0][1].headers['X-Git-Refresh'], '1');
@@ -81,4 +82,38 @@ test('deferred dispatch keeps the requesting session URL across a session switch
   f.ctx.rid = 'two';
   await pending;
   assert.equal(f.calls[0][0], '/s/one/git/status');
+});
+
+test('explicit callers share one fresh read after held background body', async () => {
+  for (const path of ['git', 'git/status', 'git/log']) {
+    const f = fixture(); let release, entered;
+    const ready = new Promise(r => { entered = r; });
+    f.answers.push(() => Promise.resolve({ ok: true, status: 200, text: () => new Promise(r => { release = r; entered(); }) }));
+    f.answers.push(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('fresh') }));
+    const background = f.ctx.gitRequest(path); await ready;
+    const explicit = f.ctx.gitRequest(path, true);
+    assert.equal(explicit, f.ctx.gitRequest(path, true));
+    assert.equal(explicit, f.ctx.gitRequest(path));
+    assert.equal(f.calls.length, 1);
+    f.ctx.rid = 'two'; release('old');
+    assert.equal(await (await background).text(), 'old');
+    assert.equal(await (await explicit).text(), 'fresh');
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.calls[1][0], '/s/one/' + path);
+    assert.equal(f.calls[1][1].headers['X-Git-Refresh'], '1');
+  }
+});
+test('idle sessions bounded while pending body remains safely joinable', async () => {
+  const f = fixture(); let release, entered;
+  const ready = new Promise(r => { entered = r; });
+  f.answers.push(() => Promise.resolve({ ok: true, status: 200, text: () => new Promise(r => { release = r; entered(); }) }));
+  const pending = f.ctx.gitRequest('git/status'); await ready;
+  for (let i = 0; i < 100; i++) {
+    f.ctx.rid = 'session-' + i; f.answers.push(response());
+    await f.ctx.gitRequest('git/status');
+    assert.ok(Object.keys(f.ctx.gitRequests).length <= 33);
+  }
+  f.ctx.rid = 'one'; assert.equal(f.ctx.gitRequest('git/status'), pending);
+  release('settled'); await pending;
+  assert.ok(Object.keys(f.ctx.gitRequests).length <= 32);
 });

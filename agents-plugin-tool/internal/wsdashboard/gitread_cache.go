@@ -13,13 +13,13 @@ import (
 type gitReadCache struct {
 	mu      sync.Mutex
 	entries map[string]*gitReadEntry
+	active  int // includes detached generations until their bounded reads finish
 }
 type gitReadEntry struct {
 	done    chan struct{}
 	value   any
 	err     error
 	expires time.Time
-	invalid bool
 }
 
 const gitReadCacheMax = 64
@@ -49,18 +49,20 @@ func (c *gitReadCache) get(ctx context.Context, key string, read func() (any, er
 				}
 			}
 		}
-		if len(c.entries) >= gitReadCacheMax {
+		if len(c.entries) >= gitReadCacheMax || c.active >= gitReadCacheMax {
 			c.mu.Unlock()
 			return nil, fmt.Errorf("too many concurrent git reads")
 		}
 		e = &gitReadEntry{done: make(chan struct{})}
 		c.entries[key] = e
+		c.active++
 		go func() {
 			value, err := read()
 			c.mu.Lock()
 			e.value, e.err = value, err
 			e.expires = time.Now().Add(gitReadCacheTTL)
-			if err != nil || e.invalid {
+			c.active--
+			if err != nil && c.entries[key] == e {
 				delete(c.entries, key)
 			}
 			close(e.done)
@@ -76,18 +78,15 @@ func (c *gitReadCache) get(ctx context.Context, key string, read func() (any, er
 	}
 }
 
-// Keep active calls joinable, but never retain a result begun before refresh.
+// Detach obsolete generations so new callers cannot join a pre-mutation read.
+// Existing waiters retain their entry; active counts bound all generations.
 // Logs include other worktrees and shared refs, so invalidate every log key.
 func (c *gitReadCache) invalidate(root string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for key, e := range c.entries {
+	for key := range c.entries {
 		if strings.HasPrefix(key, gitKey(root)+"\x00") || strings.Contains(key, "\x00log:") {
-			if e.expires.IsZero() {
-				e.invalid = true
-			} else {
-				delete(c.entries, key)
-			}
+			delete(c.entries, key)
 		}
 	}
 }

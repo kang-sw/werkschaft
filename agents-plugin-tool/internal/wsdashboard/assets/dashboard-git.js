@@ -151,15 +151,38 @@
   // One transport per session endpoint. Read the body once so coalesced
   // callers can independently consume it. Cooldowns are memory-only.
   var gitRequests = Object.create(null);
+  var gitRequestClock = 0, gitRequestIdleCap = 32;
+  function gitRequestPrune() {
+    var idle = Object.keys(gitRequests).filter(function (key) {
+      return !gitRequests[key].pending && !gitRequests[key].queued;
+    }).sort(function (a, b) { return gitRequests[a].used - gitRequests[b].used; });
+    idle.slice(0, Math.max(0, idle.length - gitRequestIdleCap)).forEach(function (key) { delete gitRequests[key]; });
+  }
   function gitRequest(path, explicit) {
-    var key = rid + "/" + path.split("?")[0];
-    var state = gitRequests[key] || (gitRequests[key] = { pending: null, path: "", failures: 0, until: 0 });
-    if (explicit) { state.failures = 0; state.until = 0; }
     if (!explicit && (doc.hidden || !gpShown())) return Promise.resolve(null);
-    if (state.pending) return state.path === path ? state.pending : Promise.resolve(null);
+    return gitRequestFor(rid, path, explicit);
+  }
+  function gitRequestFor(session, path, explicit) {
+    var key = session + "/" + path.split("?")[0];
+    var state = gitRequests[key] || (gitRequests[key] = { pending: null, queued: null, path: "", failures: 0, until: 0 });
+    state.used = ++gitRequestClock;
+    if (state.queued) return state.queuedPath === path ? state.queued : Promise.resolve(null);
+    if (state.pending) {
+      if (!explicit || state.explicit && state.path === path) return state.path === path ? state.pending : Promise.resolve(null);
+      state.queuedPath = path;
+      // Preserve refresh intent and session through body consumption or failure.
+      function refresh() {
+        state.queued = null;
+        return gitRequestFor(session, path, true);
+      }
+      state.queued = state.pending.then(refresh, refresh);
+      return state.queued;
+    }
+    if (explicit) { state.failures = 0; state.until = 0; }
     if (Date.now() < state.until) return Promise.resolve(null);
     state.path = path;
-    var url = "/s/" + rid + "/" + path;
+    state.explicit = !!explicit;
+    var url = "/s/" + session + "/" + path;
     function failed() {
       state.failures = Math.min(state.failures + 1, 6);
       state.until = Date.now() + Math.min(30000, 1000 * Math.pow(2, state.failures - 1));
@@ -172,7 +195,7 @@
         else if (r.ok) { state.failures = 0; state.until = 0; }
         return { ok: r.ok, status: r.status, text: function () { return Promise.resolve(body); } };
       });
-    }).catch(function (err) { failed(); throw err; }).finally(function () { state.pending = null; });
+    }).catch(function (err) { failed(); throw err; }).finally(function () { state.pending = null; gitRequestPrune(); });
     return state.pending;
   }
   function gitOpened() {

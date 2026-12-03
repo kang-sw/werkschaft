@@ -171,3 +171,83 @@ func TestGitHTTPReadsShareCache(t *testing.T) {
 		})
 	}
 }
+
+func TestGitReadCacheInvalidationSeparatesGenerations(t *testing.T) {
+	for _, endpoint := range []string{"status", "log:0"} {
+		for _, oldFails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/oldFails=%v", endpoint, oldFails), func(t *testing.T) {
+				var c gitReadCache
+				key := "/repo\x00" + endpoint
+				entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				unblock := func() { once.Do(func() { close(release) }) }
+				defer func() { unblock(); wstestutil.WaitSignal(t, "obsolete waiter finished", finished) }()
+				go func() {
+					defer close(finished)
+					v, err := c.get(context.Background(), key, func() (any, error) {
+						close(entered)
+						<-release
+						if oldFails {
+							return nil, errors.New("obsolete failure")
+						}
+						return "old", nil
+					})
+					if oldFails {
+						if err == nil {
+							t.Error("old failure lost")
+						}
+					} else if err != nil || v != "old" {
+						t.Errorf("old waiter = %v %v", v, err)
+					}
+				}()
+				wstestutil.WaitSignal(t, "obsolete read entered", entered)
+				c.invalidate("/repo")
+				freshDone := make(chan struct{})
+				go func() {
+					defer close(freshDone)
+					v, err := c.get(context.Background(), key, func() (any, error) { return "fresh", nil })
+					if err != nil || v != "fresh" {
+						t.Errorf("post-invalidation waiter = %v %v", v, err)
+					}
+				}()
+				wstestutil.WaitSignal(t, "fresh read finished while obsolete read blocked", freshDone)
+				unblock()
+				wstestutil.WaitSignal(t, "obsolete read finished", finished)
+				v, err := c.get(context.Background(), key, func() (any, error) { t.Error("fresh entry overwritten or removed"); return nil, nil })
+				if err != nil || v != "fresh" {
+					t.Fatalf("cached fresh result = %v %v", v, err)
+				}
+			})
+		}
+	}
+}
+
+func TestGitReadCacheBoundsDetachedGenerations(t *testing.T) {
+	var c gitReadCache
+	const key = "/repo\x00status"
+	release := make(chan struct{})
+	var wg sync.WaitGroup
+	defer func() { close(release); wg.Wait() }()
+	for i := 0; i < gitReadCacheMax; i++ {
+		entered := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := c.get(context.Background(), key, func() (any, error) { close(entered); <-release; return "old", nil })
+			if err != nil {
+				t.Errorf("admitted read: %v", err)
+			}
+		}()
+		wstestutil.WaitSignal(t, "generation entered", entered)
+		c.invalidate("/repo")
+	}
+	if _, err := c.get(context.Background(), key, func() (any, error) { t.Error("read exceeded active limit"); return nil, nil }); err == nil {
+		t.Fatal("active generation limit not enforced")
+	}
+	c.mu.Lock()
+	active, retained := c.active, len(c.entries)
+	c.mu.Unlock()
+	if active != gitReadCacheMax || retained != 0 {
+		t.Fatalf("active=%d retained=%d", active, retained)
+	}
+}
