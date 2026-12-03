@@ -137,6 +137,31 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     const harnessResponse = await harnessSave;
     assert.equal(harnessResponse.status(), 200);
     assert.equal(harnessResponse.request().postDataJSON().selectors.harness, 'claude');
+
+    // M-01: searching agents.tier highlights the tier matrix card, not .sec-head
+    await jump('agents.tier');
+    await frame().locator('.tier-group.krow-jump').waitFor();
+    assert.equal(await frame().locator('.sec-head.krow-jump').count(), 0);
+
+    // F-03: filtered cross-section search jump activates matching harness bucket
+    for (const [k, v] of [['compaction.idle_nudge_seconds', '900'], ['workflow.whiteboard_enabled', 'on']]) {
+      const ovRes = await page.request.post(origin + '/api/config/set', {
+        headers: {Origin: origin},
+        data: {scope: 'global', key: k, selectors: {harness: 'codex'}, value: v}
+      });
+      assert.equal(ovRes.status(), 200);
+    }
+    await open('compaction');
+    await frame().locator('.compaction-buckets [data-settings-bucket="*"]').click();
+    await frame().locator('[data-settings-filters] button').nth(1).click();
+    await jump('compaction.idle_nudge_seconds');
+    await row('compaction.idle_nudge_seconds').and(frame().locator('.krow-jump')).waitFor();
+    await frame().locator('[data-bucket-key="compaction"][data-settings-bucket="codex"][aria-pressed="true"]').waitFor();
+    await jump('workflow.whiteboard_enabled');
+    await row('workflow.whiteboard_enabled').and(frame().locator('.krow-jump')).waitFor();
+    await frame().locator('[data-bucket-key="workflow.whiteboard_enabled"][data-settings-bucket="codex"][aria-pressed="true"]').waitFor();
+    await frame().locator('[data-settings-filters] button').nth(0).click();
+
     await page.setViewportSize({width: 960, height: 800});
     await search().waitFor();
     for (const sec of ['workflow','execution','compaction','review']) {

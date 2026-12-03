@@ -3,8 +3,10 @@ package wsagent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type idleNudgeRig struct {
@@ -612,5 +615,296 @@ func TestIdleCompactionNudgePromptDurations(t *testing.T) {
 		if got := c.idleCompactionNudgePrompt(); !strings.Contains(got, want) || !strings.Contains(got, "100.5k") {
 			t.Errorf("duration %d: %q", seconds, got)
 		}
+	}
+}
+
+type startGateClaudeBackend struct {
+	ClaudeBackend
+	mu      sync.Mutex
+	armed   bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *startGateClaudeBackend) arm() (<-chan struct{}, func()) {
+	b.mu.Lock()
+	b.armed = true
+	b.entered = make(chan struct{})
+	b.release = make(chan struct{})
+	entered, release := b.entered, b.release
+	b.mu.Unlock()
+	var once sync.Once
+	return entered, func() { once.Do(func() { close(release) }) }
+}
+
+func (b *startGateClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	b.mu.Lock()
+	armed, entered, release := b.armed, b.entered, b.release
+	b.armed = false
+	b.mu.Unlock()
+	if armed {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return b.ClaudeBackend.Start(ctx, spec)
+}
+
+func TestIdleCompactionNudgePostWakeRechecksPendingWorkAndIdle(t *testing.T) {
+	for _, tc := range []string{"user", "mail", "exec"} {
+		t.Run(tc, func(t *testing.T) {
+			h := newLeadHarness(t)
+			h.globalProfile(LeadProfileClaude, `{"backend":"claude","lead":true,"idle_timeout_seconds":900}`)
+			setNativeLeadCompaction(t, h)
+			gate := &startGateClaudeBackend{ClaudeBackend: ClaudeBackend{Command: fakeHarness("claude")}}
+			reg := h.opts.Backends[BackendClaude]
+			reg.Backend = gate
+			reg.Catalog = ClaudeCatalog()
+			h.opts.Backends[BackendClaude] = reg
+			timers := &leverTimers{}
+			h.opts.Timer = timers.start
+			h.execJobs = newFakeExecJobs()
+			h.start()
+
+			id, holder := h.runLead("initial work")
+			c := h.runner.conv(id)
+			f := &idleNudgeRig{h: h, c: c, id: id, holder: holder, timers: timers}
+			f.end(100_000)
+			f.assertArmed(true)
+
+			// Park the lead so the idle nudge must wake it via startProcess().
+			c.do(func() { c.stopProcess("") })
+			eventually(t, "lead parked", func() bool {
+				var parked bool
+				c.do(func() { parked = c.proc == nil })
+				return parked
+			})
+
+			entered, release := gate.arm()
+			t.Cleanup(release)
+
+			ch := f.timer()
+			timers.mu.Lock()
+			idx := -1
+			for i, cand := range timers.chans {
+				if (<-chan time.Time)(cand) == ch {
+					idx = i
+				}
+			}
+			timers.mu.Unlock()
+			if idx < 0 {
+				t.Fatal("idle nudge timer not found")
+			}
+			timers.fire(t, idx)
+			wstestutil.WaitSignal(t, "idle nudge entered startProcess", entered)
+
+			// Inject competing work or activity while startProcess is blocked.
+			switch tc {
+			case "user":
+				if _, err := h.runner.Send(id, "urgent user task"); err != nil {
+					t.Fatal(err)
+				}
+			case "mail":
+				h.mail.deliver(h.record(id).WSKey, "urgent peer mail")
+			case "exec":
+				jobs := h.execJobs.(*fakeExecJobs)
+				jobs.set(id, 1)
+				h.runner.ExecJobsChanged()
+				t.Cleanup(func() { jobs.set(id, 0); h.runner.ExecJobsChanged() })
+			}
+			release()
+
+			eventually(t, "wake finished", func() bool {
+				var done bool
+				c.do(func() { done = c.proc != nil && c.idleNudge.timerC != ch })
+				return done
+			})
+			h.quiesce(id)
+
+			woken := h.holder(id)
+			if woken == holder {
+				t.Fatal("expected new woken holder")
+			}
+			inputs := h.userInputs(woken)
+			for _, in := range inputs {
+				if strings.Contains(in, "ws/compact") {
+					t.Fatalf("background idle nudge overtook %s during wake: %q", tc, inputs)
+				}
+			}
+			switch tc {
+			case "user":
+				if len(inputs) != 1 || !strings.Contains(inputs[0], "urgent user task") {
+					t.Fatalf("expected only user task after wake, got %q", inputs)
+				}
+			case "mail":
+				if len(inputs) != 1 || !strings.Contains(inputs[0], "urgent peer mail") {
+					t.Fatalf("expected only mail after wake, got %q", inputs)
+				}
+			case "exec":
+				if len(inputs) != 0 {
+					t.Fatalf("expected no turn during active exec, got %q", inputs)
+				}
+				c.do(func() {
+					if c.idleNudge.latched || !c.idleNudge.eligibleForIdle || c.idle == nil {
+						t.Errorf("exec abort state: latched=%v eligible=%v idleTimer=%v", c.idleNudge.latched, c.idleNudge.eligibleForIdle, c.idle != nil)
+					}
+				})
+			}
+		})
+	}
+}
+
+type idleNudgeSlot2aBackend struct {
+	*wsCompactBackend
+}
+
+func (b *idleNudgeSlot2aBackend) slotAuthPreflight(string) error         { return nil }
+func (b *idleNudgeSlot2aBackend) migrateSlotSession(_, _, _ string) error { return nil }
+func (b *idleNudgeSlot2aBackend) isSlot2aTurnRejection(error) bool       { return false }
+
+func TestIdleCompactionNudgeQuotaFailoverPreservesInternalLatch(t *testing.T) {
+	for _, mode := range []string{"2a-claude", "2b-agy"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			home := t.TempDir()
+			now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+			backendName := BackendClaude
+			if mode == "2b-agy" {
+				backendName = BackendAgy
+			}
+			slotBDir := filepath.Join(t.TempDir(), mode+"-slot-b")
+			if backendName == BackendAgy {
+				writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
+			}
+
+			reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+			t.Cleanup(reg.Close)
+			if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: backendName, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
+				t.Fatal(err)
+			}
+
+			base := &wsCompactBackend{}
+			var b Backend = base
+			if backendName == BackendClaude {
+				b = &idleNudgeSlot2aBackend{wsCompactBackend: base}
+			}
+			timers := &leverTimers{}
+			runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{backendName: b}, func(opts *Options) {
+				opts.Now = func() time.Time { return now }
+				opts.Timer = timers.start
+			})
+			st, err := runner.CreateLead(backendName, root, LeadOptions{Model: "fixture-model"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := runner.conv(st.ID)
+
+			// Run one external turn ending above the idle compaction threshold.
+			if _, err := runner.Send(st.ID, "external task"); err != nil {
+				t.Fatal(err)
+			}
+			waitWSCompact(t, "external prompt sent", func() bool {
+				p := base.latest()
+				if p == nil {
+					return false
+				}
+				sends, _ := p.sent()
+				return len(sends) == 1
+			})
+			p1 := base.latest()
+			p1.events <- Event{SessionID: "sess-1", TurnStart: true}
+			p1.events <- idleNudgeUsage(105_000)
+			p1.events <- Event{TurnEnd: true}
+			waitWSCompact(t, "idle nudge timer armed", func() bool {
+				var armed bool
+				c.do(func() { armed = c.idleNudge.timerC != nil })
+				return armed
+			})
+
+			// Fire the idle compaction nudge.
+			var ch <-chan time.Time
+			c.do(func() { ch = c.idleNudge.timerC })
+			timers.mu.Lock()
+			idx := -1
+			for i, cand := range timers.chans {
+				if (<-chan time.Time)(cand) == ch {
+					idx = i
+				}
+			}
+			timers.mu.Unlock()
+			if idx < 0 {
+				t.Fatal("idle nudge timer missing")
+			}
+			timers.fire(t, idx)
+			waitWSCompact(t, "idle nudge delivered", func() bool {
+				sends, _ := p1.sent()
+				return len(sends) == 2
+			})
+
+			// Hit 429 during the idle compaction nudge -> auto-failover to slot-b.
+			p1.events <- Event{TurnStart: true}
+			p1.events <- Event{Alert: &wslive.Notice{
+				Kind:     wslive.NoticeUsageLimit,
+				Text:     "HTTP 429 rate limit exceeded",
+				ResetsAt: now.Add(2 * time.Hour).UnixMilli(),
+			}}
+			p1.events <- Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"}
+
+			waitWSCompact(t, "failover successor started on slot-b", func() bool {
+				starts, _, _ := base.snapshot()
+				if len(starts) < 2 {
+					return false
+				}
+				sends, _ := base.latest().sent()
+				return len(sends) == 1
+			})
+
+			// The failover successor turn MUST preserve internal/continuation classification.
+			c.do(func() {
+				if !c.compactInternalTurn || !c.idleNudge.continuationTurn || !c.idleNudge.latched {
+					t.Errorf("failover successor lost internal classification: compactInternal=%v cont=%v latched=%v",
+						c.compactInternalTurn, c.idleNudge.continuationTurn, c.idleNudge.latched)
+				}
+			})
+
+			// Complete the failover successor still above threshold: must NOT unlatch or re-arm.
+			p2 := base.latest()
+			p2.events <- Event{TurnStart: true}
+			p2.events <- idleNudgeUsage(110_000)
+			p2.events <- Event{TurnEnd: true}
+			waitWSCompact(t, "failover successor finished", func() bool {
+				var done bool
+				c.do(func() { done = !c.turn })
+				return done
+			})
+			c.do(func() {
+				c.maybeArmIdleCompactionNudge()
+				if !c.idleNudge.latched || c.idleNudge.eligibleForIdle || c.idleNudge.timerC != nil {
+					t.Errorf("failover successor cleared latch or rearmed: latched=%v eligible=%v timer=%v",
+						c.idleNudge.latched, c.idleNudge.eligibleForIdle, c.idleNudge.timerC != nil)
+				}
+			})
+
+			// A later real external turn MUST clear the latch and re-arm the idle timer.
+			if _, err := runner.Send(st.ID, "new external work"); err != nil {
+				t.Fatal(err)
+			}
+			waitWSCompact(t, "new external work sent", func() bool {
+				sends, _ := p2.sent()
+				return len(sends) == 2
+			})
+			p2.events <- Event{TurnStart: true}
+			p2.events <- idleNudgeUsage(115_000)
+			p2.events <- Event{TurnEnd: true}
+			waitWSCompact(t, "external turn rearmed idle nudge", func() bool {
+				var armed bool
+				c.do(func() { armed = !c.turn && !c.idleNudge.latched && c.idleNudge.eligibleForIdle && c.idleNudge.timerC != nil })
+				return armed
+			})
+		})
 	}
 }

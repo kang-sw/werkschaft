@@ -253,12 +253,16 @@ function makeEntries() {
       });
       continue;
     }
-    if (spec.key === "agents.tier.*") {
-      entries.push({
-        key: "agents.tier.small", type: "object", selectors: {harness: "claude"}, editable: true,
-        value: {backend: "claude", model: "haiku"}, default: {backend: "claude", model: "haiku"},
-        layers: [{scope: "builtin", status: "set", value: {backend: "claude", model: "haiku"}}]
-      });
+    if (spec.key === "agents.tier") {
+      for (const h of ["claude", "codex"]) {
+        const layers = [{scope: "builtin", status: "set", value: {backend: h, model: "haiku"}}];
+        if (h === "codex") layers.push({scope: "global", status: "set", selected: {backend: h, model: "gpt-5"}, value: {backend: h, model: "gpt-5"}});
+        entries.push({
+          key: "agents.tier", type: "object", selectors: {harness: h, tier: "small"}, editable: true,
+          value: h === "codex" ? {backend: h, model: "gpt-5"} : {backend: h, model: "haiku"},
+          default: {backend: h, model: "haiku"}, layers
+        });
+      }
       continue;
     }
     if (spec.key === "prompt.*") {
@@ -278,6 +282,17 @@ function makeEntries() {
       key: spec.key, type: spec.type, selectors: isHarnessScoped ? {harness: "*"} : {},
       editable: spec.control !== "werk_endpoints", value: baseVal, default: baseVal, layers
     });
+    if (spec.key === "compaction.idle_nudge_seconds" || spec.key === "workflow.whiteboard_enabled") {
+      const ovVal = spec.type === "boolean" ? true : 900;
+      entries.push({
+        key: spec.key, type: spec.type, selectors: {harness: "codex"},
+        editable: true, value: ovVal, default: baseVal,
+        layers: [
+          {scope: "builtin", status: "set", value: baseVal},
+          {scope: "global", status: "set", selected: ovVal, value: ovVal}
+        ]
+      });
+    }
   }
   return entries;
 }
@@ -830,4 +845,51 @@ test("all 11 locales provide every Phase 2 subgroup and search i18n key", () => 
     assert.match(table["js.settings.search.summary"], /\{1\}/, `${locale} summary keeps {1}`);
     assert.match(table["js.settings.search.hit_count"], /\{0\}/, `${locale} hit_count keeps {0}`);
   }
+});
+
+test("filtered search jump activates matching harness bucket for compaction, harness-scoped keys, and agents.tier (F-03 & M-01)", async () => {
+  const h = await mountSettings();
+
+  // M-01: unfiltered jump to catalog key agents.tier highlights .tier-group, not .sec-head
+  h.typeSearch("agents.tier");
+  const tierHit = h.content.querySelector("[data-search-hit-key='agents.tier']");
+  assert.ok(tierHit, "finds agents.tier catalog hit");
+  tierHit.click();
+  const tierCard = h.content.querySelector(".tier-group");
+  const secHead = h.content.querySelector(".sec-head");
+  assert.ok(tierCard && tierCard.classList.contains("krow-jump"), "agents.tier jump highlights tier matrix card");
+  assert.equal(secHead && secHead.classList.contains("krow-jump"), false, "agents.tier jump does not fall back to .sec-head");
+
+  // F-03: activate Overridden filter chip (index 1); active bucket is * while override is only on codex
+  h.filters.children[1].click();
+
+  // Shared compaction key overridden only on codex
+  h.typeSearch("compaction.idle_nudge_seconds");
+  const cmpHit = h.content.querySelector("[data-search-hit-key='compaction.idle_nudge_seconds']");
+  assert.ok(cmpHit, "overridden filter includes compaction.idle_nudge_seconds");
+  cmpHit.click();
+  const cmpRow = h.content.querySelector("[data-config-key='compaction.idle_nudge_seconds']");
+  assert.ok(cmpRow && cmpRow.classList.contains("krow-jump"), "activates codex compaction bucket and highlights target row");
+  const cmpCodexBtn = h.content.querySelector("[data-bucket-key='compaction'][data-settings-bucket='codex']");
+  assert.equal(cmpCodexBtn && cmpCodexBtn.getAttribute("aria-pressed"), "true", "compaction bucket switched to codex");
+
+  // Ordinary harness-scoped key overridden only on codex
+  h.typeSearch("workflow.whiteboard_enabled");
+  const wbHit = h.content.querySelector("[data-search-hit-key='workflow.whiteboard_enabled']");
+  assert.ok(wbHit, "overridden filter includes workflow.whiteboard_enabled");
+  wbHit.click();
+  const wbRow = h.content.querySelector("[data-config-key='workflow.whiteboard_enabled']");
+  assert.ok(wbRow && wbRow.classList.contains("krow-jump"), "activates codex harness bucket and highlights workflow.whiteboard_enabled");
+  const wbCodexBtn = h.content.querySelector("[data-bucket-key='workflow.whiteboard_enabled'][data-settings-bucket='codex']");
+  assert.equal(wbCodexBtn && wbCodexBtn.getAttribute("aria-pressed"), "true", "row bucket switched to codex");
+
+  // Tier matrix overridden only on codex
+  h.typeSearch("agents.tier");
+  const filteredTierHit = h.content.querySelector("[data-search-hit-key='agents.tier']");
+  assert.ok(filteredTierHit, "overridden filter includes agents.tier");
+  filteredTierHit.click();
+  const filteredTierCard = h.content.querySelector(".tier-group");
+  assert.ok(filteredTierCard && filteredTierCard.classList.contains("krow-jump"), "filtered agents.tier jump highlights tier card");
+  const codexTierTab = h.content.querySelector("[data-bucket-key='agents.tier'][data-settings-bucket='codex']");
+  assert.equal(codexTierTab && codexTierTab.getAttribute("aria-selected"), "true", "tier matrix bucket switched to codex");
 });

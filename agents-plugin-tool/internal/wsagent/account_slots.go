@@ -480,6 +480,7 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 // and one restored continuation. Queued input remains held until that turn ends.
 func (c *conv) recoverSlot2aTurn(cause error) error {
 	boundary := c.record()
+	internal := c.compactInternalTurn || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn
 	return afterRotation(c.fallbackSlot2aTo2b(cause), func(err error) error {
 		defer func() {
 			// Rotation's internal prompt can replace a held worker's boundary.
@@ -495,7 +496,7 @@ func (c *conv) recoverSlot2aTurn(cause error) error {
 		if err != nil {
 			return err
 		}
-		if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions."); err != nil {
+		if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions.", internal); err != nil {
 			return fmt.Errorf("slot 2b fallback continuation: %w", err)
 		}
 		c.reply = ""

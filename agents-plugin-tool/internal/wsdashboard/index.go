@@ -213,12 +213,15 @@ func (x *Index) effective(reg Registration, now time.Time) Registration {
 type Index struct {
 	opts IndexOptions
 
-	// lanesMu guards lanes and inflight; idle is signaled when inflight
-	// drops to zero (Settle).
+	// lanesMu guards lanes, inflight, closing, and closed; idle is signaled when
+	// inflight drops to zero (Settle/Close).
 	lanesMu  sync.Mutex
 	lanes    map[string]*lane
 	inflight int
 	idle     *sync.Cond
+	closing  bool          // bypass cooldown waits and flush queued rereads
+	closed   bool          // reject new async schedules after Close finishes
+	flushC   chan struct{} // closed once when Close starts, waking cooldown sleeps
 	// lastScheduled survives idle drain workers, so separate bursts still obey
 	// the per-session one-second limit. Guarded by lanesMu; dropped on removal.
 	lastScheduled map[string]time.Time
@@ -300,7 +303,7 @@ func NewIndex(opts IndexOptions) *Index {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
-	x := &Index{opts: opts, sessions: map[string]*indexEntry{}, lanes: map[string]*lane{}, readErrors: map[string]bool{}, readSem: make(chan struct{}, maxConcurrentReads), indexDeletes: map[string]bool{}}
+	x := &Index{opts: opts, sessions: map[string]*indexEntry{}, lanes: map[string]*lane{}, flushC: make(chan struct{}), readErrors: map[string]bool{}, readSem: make(chan struct{}, maxConcurrentReads), indexDeletes: map[string]bool{}}
 	x.idle = sync.NewCond(&x.lanesMu)
 	return x
 }
@@ -578,6 +581,24 @@ func (x *Index) Settle() {
 	x.lanesMu.Unlock()
 }
 
+// Close wakes any cooldown-sleeping reread workers, flushes all queued
+// asynchronous rereads, waits for in-flight workers to finish, and rejects new
+// async schedules. Safe to call multiple times.
+func (x *Index) Close() {
+	x.lanesMu.Lock()
+	if !x.closing {
+		x.closing = true
+		if x.flushC != nil {
+			close(x.flushC)
+		}
+	}
+	for x.inflight > 0 {
+		x.idle.Wait()
+	}
+	x.closed = true
+	x.lanesMu.Unlock()
+}
+
 // holds reports whether the index holds replyID.
 func (x *Index) holds(replyID string) bool {
 	x.mu.Lock()
@@ -611,6 +632,9 @@ func (x *Index) unhold(replyID string, l *lane) {
 func (x *Index) schedule(replyID string, full bool, stores LiveStores) {
 	x.lanesMu.Lock()
 	defer x.lanesMu.Unlock()
+	if x.closed {
+		return
+	}
 	l := x.lanes[replyID]
 	if l != nil && l.running {
 		l.queued = true
@@ -645,15 +669,23 @@ func (x *Index) drain(replyID string, l *lane) {
 		if x.scheduledNow != nil {
 			now = x.scheduledNow()
 		}
-		if delay := x.lastScheduled[replyID].Add(time.Second).Sub(now); delay > 0 {
-			x.lanesMu.Unlock()
-			l.mu.Unlock()
-			wait := time.Sleep
-			if x.scheduledWait != nil {
-				wait = x.scheduledWait
+		if !x.closing {
+			if delay := x.lastScheduled[replyID].Add(time.Second).Sub(now); delay > 0 {
+				flushC := x.flushC
+				x.lanesMu.Unlock()
+				l.mu.Unlock()
+				if x.scheduledWait != nil {
+					x.scheduledWait(delay)
+				} else {
+					t := time.NewTimer(delay)
+					select {
+					case <-t.C:
+					case <-flushC:
+						t.Stop()
+					}
+				}
+				continue // keep folding requests until the trailing read starts
 			}
-			wait(delay)
-			continue // keep folding requests until the trailing read starts
 		}
 		full, stores := l.full, l.stores
 		l.queued, l.full, l.stores = false, false, 0

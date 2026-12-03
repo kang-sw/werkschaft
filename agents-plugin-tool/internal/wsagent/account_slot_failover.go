@@ -154,6 +154,10 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	if c.released() != "" {
 		return false
 	}
+	// Preserve internal/nudge classification across failover successor turns
+	// (including async Path 2b rotations) so a failover cannot clear the idle
+	// compaction latch or re-arm nudges without new external work.
+	internal := c.idleNudge.lastTurnInternal || c.compactInternalTurn || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn
 	now := c.r.opts.Now()
 	nowMs := now.UnixMilli()
 	rec := c.record()
@@ -204,7 +208,7 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 		}
 	}
 	finish := func(mode string) error {
-		rotated2b, sendErr := c.sendQuotaFailoverContinuation(fromSlot, target)
+		rotated2b, sendErr := c.sendQuotaFailoverContinuation(fromSlot, target, internal)
 		return afterSessionRotation(rotated2b, sendErr, func(rotated2b bool, sendErr error) error {
 			if sendErr != nil {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s continuation send failed: %v\n", rec.ReplyID, fromSlot, target, sendErr)
@@ -285,8 +289,8 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	return err == nil || rotationPending(err) != nil
 }
 
-func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b bool, err error) {
-	err = c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
+func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string, internal bool) (rotated2b bool, err error) {
+	err = c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target), internal)
 	if err != nil && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
 		c.slot2aVerifyPending = false
 		c.slot2aFallbackRetried = true
@@ -295,17 +299,17 @@ func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b
 			if fbErr != nil {
 				return fbErr
 			}
-			return c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
+			return c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target), internal)
 		})
 	}
 	return rotated2b, err
 }
 
-func (c *conv) sendRestoredSlotContinuation(prompt string) error {
+func (c *conv) sendRestoredSlotContinuation(prompt string, internal bool) error {
 	if c.proc == nil {
 		return errors.New("failover target process not running")
 	}
-	if err := c.sendStandalonePrompt(true, func() error {
+	if err := c.sendStandalonePrompt(!internal, func() error {
 		if c.compactNote != "" {
 			note := strings.TrimSpace(c.renderPendingNote(c.compactNote))
 			if held := formatHeldMailRestore(c.record().Mail); held != "" {
@@ -323,6 +327,10 @@ func (c *conv) sendRestoredSlotContinuation(prompt string) error {
 	c.compactNote = ""
 	if c.rec.PendingCompaction != nil {
 		c.update(func(r *Record) { r.PendingCompaction = nil })
+	}
+	if internal {
+		c.compactInternalTurn = true
+		c.markIdleCompactionContinuationTurn()
 	}
 	c.beginTurn(false)
 	return nil

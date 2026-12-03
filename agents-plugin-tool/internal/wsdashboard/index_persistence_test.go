@@ -1,17 +1,22 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type countingIndexStore struct {
@@ -246,5 +251,101 @@ func TestSessionIndexBackfillRetriesFailedListing(t *testing.T) {
 	x.Refresh()
 	if !x.Loaded() || !loadIndexSnapshot(t, meta).SessionIndexSeeded {
 		t.Fatal("listing retry failed")
+	}
+}
+
+type boardHoldRestartSource struct {
+	mu   sync.Mutex
+	data SessionData
+	held []int
+}
+
+func (s *boardHoldRestartSource) ReadSession(reg Registration) (SessionData, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data, true, nil
+}
+
+func (s *boardHoldRestartSource) SetBoardHold(_ Registration, itemID int, held bool) ([]int, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if held {
+		s.held = []int{itemID}
+		s.data.CountPolicy = 1
+		s.data.OpenAskIDs = "2"
+		s.data.Fingerprint = "held-fp"
+		s.data.NonLiveFingerprint = "held-nonlive"
+	}
+	return append([]int(nil), s.held...), true, nil
+}
+
+func TestDaemonCloseDrainsAsyncBoardHoldRereadBeforeMetaClose(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	now := time.Now().Truncate(time.Millisecond)
+	const id = "holdclose1"
+	reg := register(t, dir, id, project, now.Add(-time.Hour))
+	reg.EndedAt = stampFor(now.Add(-time.Minute))
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	ageRegistration(t, dir, id)
+
+	src := &boardHoldRestartSource{data: SessionData{
+		HasBoard:           true,
+		CountPolicy:        2,
+		OpenAskIDs:         "1 2",
+		Fingerprint:        "initial-fp",
+		NonLiveFingerprint: "initial-nonlive",
+		Resumable:          true,
+		SnapshotUpdatedAt:  now.Add(-time.Hour),
+		SnapshotStaleAt:    now.Add(-time.Minute),
+		LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
+	}}
+	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Sessions: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "initial refresh done", d.InitialRefreshDone())
+	// Re-age after initial audit/sidecar setup so the persisted DirStamp is aged
+	// (matching a cold/ended session whose restart skips board reads).
+	ageRegistration(t, dir, id)
+	d.index.Refresh()
+	// Prime lastScheduled so the board-hold Reread enters the 1s cooldown path.
+	d.index.Reread(id)
+	d.index.Settle()
+
+	req := httptest.NewRequest(http.MethodPost, "/s/"+id+"/board/hold", bytes.NewBufferString(`{"id":1,"held":true}`))
+	req.Host = "127.0.0.1"
+	req.Header.Set("Origin", "http://127.0.0.1")
+	rec := httptest.NewRecorder()
+	d.handleBoardHold(rec, req, id)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("board hold status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Close immediately while the async reread is in its cooldown window.
+	// Daemon.Close must wake and flush it before closing d.meta.
+	d.Close()
+
+	// Reopen the SQLite store cleanly and verify cold hydration sees CountPolicy=1.
+	registrationCache.mu.Lock()
+	registrationCache.entries = nil
+	registrationCache.mu.Unlock()
+	reopened, snap := openTestMetaStore(t, dir)
+	row, ok := snap.SessionIndex[id]
+	if !ok {
+		t.Fatalf("missing persisted row for %s", id)
+	}
+	if row.CountPolicy != 1 || row.NonLiveFingerprint != "held-nonlive" {
+		t.Fatalf("stale row after Daemon.Close: CountPolicy=%d NonLiveFingerprint=%q", row.CountPolicy, row.NonLiveFingerprint)
+	}
+
+	coldSource := newFakeSource()
+	x2 := NewIndex(IndexOptions{Dir: dir, Source: coldSource, SessionIndex: reopened})
+	x2.HydrateFromSnapshot(snap)
+	x2.Refresh()
+	s, ok := x2.Session(id)
+	if !ok || s.CountPolicy != 1 {
+		t.Fatalf("hydrated session after restart = %+v (ok=%v), want CountPolicy=1", s, ok)
 	}
 }

@@ -23,6 +23,7 @@ type idleCompactionNudgeState struct {
 	latched          bool
 	nudgeTurn        bool
 	continuationTurn bool
+	lastTurnInternal bool
 	eligibleForIdle  bool
 
 	timerC    <-chan time.Time
@@ -85,7 +86,7 @@ func (c *conv) resetIdleCompactionNudge() {
 	c.idleNudge.snapshotValid = false
 	c.idleNudge.snapshotTokens, c.idleNudge.snapshotWindow = 0, 0
 	c.idleNudge.softAdvised, c.idleNudge.latched = false, false
-	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.eligibleForIdle = false, false, false
+	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnInternal, c.idleNudge.eligibleForIdle = false, false, false, false
 }
 
 func (c *conv) onIdleCompactionStart() {
@@ -113,7 +114,7 @@ func (c *conv) markIdleCompactionContinuationTurn() {
 func (c *conv) onIdleCompactionTurnBegin() {
 	c.stopIdleCompactionNudgeTimer()
 	if !c.compactInternalTurn && !c.idleNudge.nudgeTurn && !c.idleNudge.continuationTurn && !c.compactCommand && !c.compacting {
-		c.idleNudge.softAdvised, c.idleNudge.eligibleForIdle = false, false
+		c.idleNudge.softAdvised, c.idleNudge.eligibleForIdle, c.idleNudge.lastTurnInternal = false, false, false
 	}
 }
 
@@ -131,6 +132,9 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 		}
 	}
 	internal := wasInternal || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn || compactCommand || wasCompacting
+	if ran || internal {
+		c.idleNudge.lastTurnInternal = internal
+	}
 	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn = false, false
 	if internal || !ran {
 		return
@@ -207,8 +211,25 @@ func (c *conv) idleCompactionNudgeConsent() bool {
 	return true
 }
 
+func (c *conv) drainIdleNudgePendingSignals() {
+	select {
+	case <-c.inboxC:
+		c.inboxChanged()
+	default:
+	}
+	select {
+	case <-c.mailC:
+		c.mailChanged()
+	default:
+	}
+}
+
 func (c *conv) idleCompactionNudgeTimedOut() {
 	c.idleNudge.timerC, c.idleNudge.timerStop = nil, nil
+	if !c.idleNudgeEligibleLead() {
+		return
+	}
+	c.drainIdleNudgePendingSignals()
 	c.ensureIdleCompactionNudgeConfig()
 	if !c.canArmIdleCompactionNudge() || !c.idleNow() || !c.idleCompactionNudgeConsent() {
 		return
@@ -224,9 +245,23 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 		}
 		woke = true
 	}
+	if woke {
+		// startProcess may block while new user input, mail, config changes,
+		// or child/exec activity arrive. Revalidate before admitting the nudge
+		// so background advice never overtakes real work.
+		c.drainIdleNudgePendingSignals()
+		c.ensureIdleCompactionNudgeConfig()
+		if c.proc == nil || !c.canArmIdleCompactionNudge() || !c.idleNow() {
+			c.kick()
+			if c.proc != nil && !c.turn {
+				c.armIdle()
+			}
+			return
+		}
+	}
 	durable := c.r.durableProcess(c.rec.Backend)
-	if durable && !c.idleCompactionNudgeConsent() {
-		if woke {
+	if (woke || durable) && !c.idleCompactionNudgeConsent() {
+		if woke && c.proc != nil && !c.turn {
 			c.armIdle()
 		}
 		return
