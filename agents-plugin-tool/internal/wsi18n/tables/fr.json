@@ -2163,6 +2163,7 @@
   "js.relago.y": "il y a {0} an(s)",
   "js.remote.error": "Erreur de discussion à distance",
   "js.remote.loading": "Chargement de la discussion à distance…",
+  "js.remote.rail.bound": "Exposé au chat à distance",
   "js.remote.rail.disabled": "Accès à distance désactivé",
   "js.remote.rail.enabled": "Accès à distance activé",
   "js.remote.rail.more": "Options de discussion à distance",

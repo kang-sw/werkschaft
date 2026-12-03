@@ -1164,8 +1164,9 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 	for _, want := range []string{
 		` data-ap="1" data-ap-tool="mcp__ws__tracker_update" data-ap-args="git push origin develop">`,
 		`<span class="hb perm" data-h="claude" role="img" aria-label="claude · awaiting approval" title="claude · awaiting approval"></span>`,
-		`<span class="hosted" title="session the dashboard runs">`,
+		`data-host="1"`,
 		`<span class="chip perm" title="awaiting approval: tracker_update">`,
+		`</a><span class="d-rhover">`,
 	} {
 		if !strings.Contains(waits, want) {
 			t.Errorf("the waiting row lacks %s:\n%s", want, waits)
@@ -1174,8 +1175,8 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 	if strings.Contains(waits, `class="hbr"`) || strings.Contains(waits, `class="drmsg"`) {
 		t.Errorf("the waiting row shows a working ring or its last message:\n%s", waits)
 	}
-	if i, j := strings.Index(waits, `class="rid`), strings.Index(waits, `class="hosted"`); i < 0 || j < i {
-		t.Errorf("the hosted mark must follow the title:\n%s", waits)
+	if !strings.Contains(body, `hosted-row" data-rid="waits"`) || strings.Contains(waits, `class="hosted"`) {
+		t.Errorf("the hosted rail row must carry hosted-row without .hosted:\n%s", waits)
 	}
 	other := rowOf("plain")
 	for _, not := range []string{"data-ap", `class="hosted"`, "chip perm", `class="hb perm" data-h="pi"`} {

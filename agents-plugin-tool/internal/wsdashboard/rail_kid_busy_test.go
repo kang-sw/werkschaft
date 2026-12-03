@@ -71,17 +71,19 @@ func TestRailKidTokens(t *testing.T) {
 
 // TestRailMarkupAvatarBadges pins a row's line 1 and a parent's second
 // line: the harness icon in its wrap with the question dot (its count read
-// aloud) and the own-subagent robot icon (its count in title and aria-label),
-// nothing between the wrap and the name, no .bots badge or policy capsule; a
-// parent's toggle (chevron, person, count) and micro-dot tokens on its
+// aloud), the C1 subagent badge inside .rl immediately after .rid (with
+// data-digits, #i-robot, and ×N subscript), no .bots badge or policy capsule;
+// a parent's toggle (chevron, person, count) and micro-dot tokens on its
 // second line, without a message preview; and a child row with no second
 // line, badges or not.
 func TestRailMarkupAvatarBadges(t *testing.T) {
 	kid := RailRow{ReplyID: "kid", Harness: "pi", Live: true, Child: true, Group: "/w/folder", CountPolicy: 1, OpenAskIDs: "40", Subagents: 1, Message: "child text"}
 	par := RailRow{ReplyID: "par", Harness: "claude", Live: true, HasChildren: true, Children: []RailRow{kid}, KidBusy: 1}
 	q := RailRow{ReplyID: "q", Harness: "claude", Live: true, CountPolicy: 2, OpenAskIDs: "12 15", Subagents: 3, Message: "last reply"}
+	d2 := RailRow{ReplyID: "d2", Harness: "codex", Live: true, Subagents: 12}
+	d3 := RailRow{ReplyID: "d3", Harness: "codex", Live: true, Subagents: 100}
 	p := RailRow{ReplyID: "p", Harness: "codex", Live: true, Message: "plain"}
-	view := RailView{Workspaces: []RailWorkspace{{Name: "folder", Path: "/w/folder", Repo: true, Worktrees: []RailWorktree{{Path: "/w/folder", Sessions: []RailRow{par, q, p}}}}}}
+	view := RailView{Workspaces: []RailWorkspace{{Name: "folder", Path: "/w/folder", Repo: true, Worktrees: []RailWorktree{{Path: "/w/folder", Sessions: []RailRow{par, q, d2, d3, p}}}}}}
 	region, err := renderRailRegion(view, "en")
 	if err != nil {
 		t.Fatal(err)
@@ -94,11 +96,17 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 		return row
 	}
 	for _, want := range []string{
-		`></span><span class="qdot" role="img" aria-label="2 items to answer" title="2 items to answer"></span><span class="sbn" role="img" title="3 subagents running" aria-label="3 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg></span></span><span class="rid">q</span>`,
+		`></span><span class="qdot" role="img" aria-label="2 items to answer" title="2 items to answer"></span></span><span class="rid">q</span><span class="sbn" role="img" data-digits="1" title="3 subagents running" aria-label="3 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×3</span></span>`,
 	} {
 		if !strings.Contains(rowOf("q"), want) {
 			t.Errorf("row q lacks %s:\n%s", want, rowOf("q"))
 		}
+	}
+	if row := rowOf("d2"); !strings.Contains(row, `<span class="rid">d2</span><span class="sbn" role="img" data-digits="2" title="12 subagents running" aria-label="12 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×12</span></span>`) {
+		t.Errorf("row d2 lacks two-digit C1 badge:\n%s", row)
+	}
+	if row := rowOf("d3"); !strings.Contains(row, `<span class="rid">d3</span><span class="sbn" role="img" data-digits="3" title="100 subagents running" aria-label="100 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×100</span></span>`) {
+		t.Errorf("row d3 lacks three-digit C1 badge:\n%s", row)
 	}
 	if row := rowOf("p"); !strings.Contains(row, `<span class="hiw"><span class="hb" data-h="codex"`) || !strings.Contains(row, `></span></span><span class="rid">p</span>`) || strings.Contains(row, `class="sbn"`) {
 		t.Errorf("a row without badges must keep the bare wrap before its name:\n%s", row)
@@ -111,8 +119,8 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 			t.Errorf("root must be one row: %s", row)
 		}
 	}
-	if row := rowOf("kid"); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") || !strings.Contains(row, `aria-label="1 item to answer"`) || !strings.Contains(row, `<span class="sbn" role="img" title="1 subagents running" aria-label="1 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg></span>`) {
-		t.Errorf("a child row is one line with its badges on the icon:\n%s", row)
+	if row := rowOf("kid"); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") || !strings.Contains(row, `aria-label="1 item to answer"`) || !strings.Contains(row, `<span class="rid">kid</span><span class="sbn" role="img" data-digits="1" title="1 subagents running" aria-label="1 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×1</span></span>`) {
+		t.Errorf("a child row is one line with its qdot on the icon and C1 badge after .rid:\n%s", row)
 	}
 	for _, want := range []string{
 		`data-rid="q" data-asks="12 15"`,
@@ -131,19 +139,39 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 }
 
 func TestRailSubagentIconCSSContract(t *testing.T) {
-	cssBytes, err := dashboardTestAsset("dashboard.css")
+	leadsBytes, err := dashboardTestAsset("dashboard-rail-leads.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := string(cssBytes)
+	leads := string(leadsBytes)
 	for _, want := range []string{
-		`.rail .sbn { position: absolute;`,
-		`top: -4px; right: -4px;`,
-		`background: var(--rs-ground);`,
-		`.rail .hb.sm ~ .sbn {`,
+		`--sbn-accent:`,
+		`--sbn-glow:`,
+		`--sbn-num:`,
+		`@keyframes sbn-breathe-soft`,
+		`.rail .sbn {`,
+		`position: relative;`,
+		`.rail .sbn[data-digits="2"] { padding-right: 10px; }`,
+		`.rail .sbn[data-digits="3"] { padding-right: 14px; }`,
+		`.rail .sbn .i {`,
+		`animation: sbn-breathe-soft 2.8s ease-in-out infinite;`,
+		`.rail .sbn .d-sbn-sub {`,
+		`@container rail-s1 (max-width: 186px)`,
+		`:root[data-animation-paused] .rail .sbn .i,`,
+		`.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }`,
 	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("dashboard.css lacks %q", want)
+		if !strings.Contains(leads, want) {
+			t.Errorf("dashboard-rail-leads.css lacks %q", want)
+		}
+	}
+	railBytes, err := dashboardTestAsset("dashboard-rail.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rail := string(railBytes)
+	for _, gone := range []string{`@keyframes rail-blink`, `.rail .sbn`, `.rail .hb.sm ~ .sbn`} {
+		if strings.Contains(rail, gone) {
+			t.Errorf("dashboard-rail.css still contains retired %q", gone)
 		}
 	}
 }

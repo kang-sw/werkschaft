@@ -531,13 +531,17 @@
     rp = { P: null, kind: "", ws: "", btn: null, placeClean: false };
     if (b) {
       if (!row || b.classList.contains("rc-rail-more")) b.setAttribute("aria-expanded", "false");
-      if (refocus) b.focus();
+      if (refocus) {
+        var rfocus = b.closest && b.closest(".d-rhover") ? b.closest(".rs") : null;
+        if (rfocus && rfocus.classList) rfocus.classList.add("d-rfocus");
+        try { b.focus(); } finally { if (rfocus && rfocus.classList) rfocus.classList.remove("d-rfocus"); }
+      }
     }
   }
   function railPopRootState(on) {
     // Pause only animation owners; changing an ancestor class invalidates
     // every matching descendant in the document. Popover motion stays live.
-    q(on ? ".spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .dskel i, .tk .tk-qspin, .oq-pill.board-updated, .hud-ring, .rail .rs.attn, .rail .rs.attn .hb, .tt-cmp .d-now" : ".rpop-motion-paused").forEach(function (el) {
+    q(on ? ".spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .rail .sbn .i, .dskel i, .tk .tk-qspin, .oq-pill.board-updated, .hud-ring, .rail .rs.attn, .rail .rs.attn .hb, .tt-cmp .d-now" : ".rpop-motion-paused").forEach(function (el) {
       if (!on || !el.closest(".rpop")) el.classList.toggle("rpop-motion-paused", !!on);
     });
   }
@@ -1059,7 +1063,7 @@
         if (rev.getAttribute("aria-disabled") === "true") rb.setAttribute("aria-disabled", "true");
       }
       setupShow(false);
-      if (row.querySelector(".hosted")) {
+      if (row.classList.contains("hosted-row") || !!row.querySelector('.drgrip[data-host="1"]')) {
         if (!P.sess) {
           P.sess = rpSessMake(true);
           P.sess.shown = setupShow;
