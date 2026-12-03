@@ -26,7 +26,7 @@ function harness() {
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
   const ctx=vm.createContext(context);
-  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS};\n  global.WsView = {');
+  const source=viewSource.replace('  global.WsView = {', '  global.helpers={preprocessDsl,parseTagAttrs,declaredFlowIds,prepareMermaidSource,diagramType,safeURL,enqueueMermaid,normalizeTone,VIEW_I18N,viewT,SVG_SAFE_TAGS,SVG_SAFE_ATTRS,DANGEROUS_TAGS,assignSourceLocators};\n  global.WsView = {');
   return {ctx,view:()=>vm.runInContext(source,ctx),static:()=>vm.runInContext(staticSource,ctx)};
 }
 
@@ -502,4 +502,283 @@ test('flowchart Option A 3-tier CSS removes clipping/cues and retires flowchart 
   assert.doesNotMatch(viewSource, /if \(renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/, 'nested renderDiagram must not run inside enqueueMermaid lock');
   assert.match(viewSource, /retryAfterQueue = true;[\s\S]*?\}\)\.then\(function \(\) \{[\s\S]*?if \(retryAfterQueue && renderPending && hasUsableLayout\(\) && degenerateRetries < 3\) \{\s*return renderDiagram\(\);/);
   assert.match(viewSource, /if \(needsHeightRelayout\) \{\s*if \(heightSettleRetries < 3\) \{\s*heightSettleRetries\+\+;\s*renderPending = true;\s*\}\s*\} else \{\s*heightSettleRetries = 0;\s*\}/);
+});
+
+test('ws-view locator mapping, server-only data-wsv-diff consumption, and reverse-order queueing', () => {
+  function makeDomNode(tag, attrs = {}, text = null) {
+    if (text !== null) {
+      return { nodeType: 3, textContent: text, data: text, parentNode: null };
+    }
+    const attrMap = new Map(Object.entries(attrs).map(([k, v]) => [k.toLowerCase(), String(v)]));
+    const childNodes = [];
+    const classes = new Set();
+    const detach = c => {
+      if (c && c.parentNode && c.parentNode.childNodes) {
+        const i = c.parentNode.childNodes.indexOf(c);
+        if (i !== -1) c.parentNode.childNodes.splice(i, 1);
+      }
+    };
+    const node = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: { setProperty() {} },
+      childNodes,
+      parentNode: null,
+      get children() { return childNodes.filter(c => c.nodeType === 1); },
+      get firstChild() { return childNodes[0] || null; },
+      get firstElementChild() { return this.children[0] || null; },
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const siblings = this.parentNode.childNodes;
+        const i = siblings.indexOf(this);
+        return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
+      },
+      get nextElementSibling() {
+        if (!this.parentNode) return null;
+        const siblings = this.parentNode.children;
+        const i = siblings.indexOf(this);
+        return i >= 0 && i + 1 < siblings.length ? siblings[i + 1] : null;
+      },
+      get attributes() { return Array.from(attrMap.entries()).map(([name, value]) => ({ name, value })); },
+      get className() { return Array.from(classes).join(' '); },
+      set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+      classList: {
+        add(...xs) { xs.forEach(c => String(c || '').split(/\s+/).filter(Boolean).forEach(k => classes.add(k))); },
+        remove(...xs) { xs.forEach(c => classes.delete(c)); },
+        contains(c) { return classes.has(c); },
+        toggle(c, on) { if (on === undefined) on = !classes.has(c); if (on) classes.add(c); else classes.delete(c); return on; },
+      },
+      get textContent() { return childNodes.map(c => c.textContent || '').join(''); },
+      set textContent(v) { childNodes.length = 0; if (v !== '' && v != null) this.appendChild(makeDomNode('', {}, String(v))); },
+      get innerHTML() { return this._innerHTML !== undefined ? this._innerHTML : (childNodes.length ? 'content' : ''); },
+      set innerHTML(v) { this._innerHTML = v; if (!v) childNodes.length = 0; },
+      getAttribute(k) { const key = k.toLowerCase(); return attrMap.has(key) ? attrMap.get(key) : null; },
+      setAttribute(k, v) { attrMap.set(k.toLowerCase(), String(v)); if (k.toLowerCase() === 'class') this.className = v; },
+      hasAttribute(k) { return attrMap.has(k.toLowerCase()); },
+      appendChild(c) {
+        if (c && c.nodeType === 11) {
+          c.childNodes.slice().forEach(item => this.appendChild(item));
+          return c;
+        }
+        detach(c); c.parentNode = this; childNodes.push(c); return c;
+      },
+      insertBefore(c, ref) {
+        if (c && c.nodeType === 11) {
+          c.childNodes.slice().forEach(item => this.insertBefore(item, ref));
+          return c;
+        }
+        detach(c); c.parentNode = this;
+        if (!ref) { childNodes.push(c); return c; }
+        const idx = childNodes.indexOf(ref);
+        if (idx === -1) childNodes.push(c);
+        else childNodes.splice(idx, 0, c);
+        return c;
+      },
+      closest() { return null; },
+      querySelector(sel) {
+        if (sel === 'ws\\:view') {
+          const stack = [...this.children];
+          while (stack.length) {
+            const cur = stack.shift();
+            if (cur.tagName === 'WS:VIEW') return cur;
+            stack.push(...cur.children);
+          }
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    return node;
+  }
+
+  function buildTree(spec) {
+    if (typeof spec === 'string') return makeDomNode('', {}, spec);
+    const el = makeDomNode(spec.tag, spec.attrs || {});
+    (spec.children || []).forEach(c => el.appendChild(buildTree(c)));
+    return el;
+  }
+
+  // Verify assignSourceLocators matches Go's ws_view_diff.go traversal (counting dropped scripts & unknown wrappers).
+  const h = harness();
+  h.view();
+  const rootTree = buildTree({
+    tag: 'ws:view',
+    attrs: { 'data-wsv-diff': '{"items":[{"k":"new","loc":""}]}' },
+    children: [
+      {
+        tag: 'v:article', attrs: { title: 'Doc' }, children: [
+          {
+            tag: 'v:beat', attrs: { title: 'Beat' }, children: [
+              { tag: 'v:lead', children: ['Lead text'] },
+              { tag: 'ul', children: [{ tag: 'li', children: ['Item 0'] }, { tag: 'li', children: ['Item 1'] }] },
+            ]
+          },
+          {
+            tag: 'x-unknown', children: [
+              { tag: 'script', children: ['bad()'] },
+              { tag: 'v:card', attrs: { title: 'After script', 'data-wsv-diff': '{"items":[{"k":"mod","loc":""}]}' }, children: [{ tag: 'p', children: ['ok'] }] },
+            ]
+          },
+          {
+            tag: 'v:tabs', children: [
+              { tag: 'v:tab', attrs: { value: 'a', label: 'A' }, children: [{ tag: 'p', children: ['Tab A'] }] },
+            ]
+          },
+          {
+            tag: 'v:drawer', attrs: { title: 'More', when: 'open' }, children: [{ tag: 'p', children: ['Inside drawer'] }]
+          },
+        ]
+      }
+    ]
+  });
+  const locMap = h.ctx.helpers.assignSourceLocators(rootTree);
+  const article = rootTree.children[0];
+  const beat = article.children[0];
+  const lead = beat.children[0];
+  const ul = beat.children[1];
+  const unknown = article.children[1];
+  const card = unknown.children[1];
+  const tabs = article.children[2];
+  const tabA = tabs.children[0];
+  const drawer = article.children[3];
+  assert.equal(locMap.get(rootTree), '');
+  assert.equal(locMap.get(article), 'v:article[0]');
+  assert.equal(locMap.get(beat), 'v:article[0]/v:beat[0]');
+  assert.equal(locMap.get(lead), 'v:article[0]/v:beat[0]/v:lead[0]');
+  assert.equal(locMap.get(ul.children[1]), 'v:article[0]/v:beat[0]/ul[0]/li[1]');
+  assert.equal(locMap.get(unknown.children[0]), 'v:article[0]/x-unknown[0]/script[0]');
+  assert.equal(locMap.get(card), 'v:article[0]/x-unknown[0]/v:card[0]');
+  assert.equal(locMap.get(tabs), 'v:article[0]/v:tabs[0]');
+  assert.equal(locMap.get(tabA), 'v:article[0]/v:tabs[0]/v:tab[0]');
+  assert.equal(locMap.get(drawer), 'v:article[0]/v:drawer[0]');
+
+  // Exercise auto-mount loop for BOTH script orders (panel-diff present vs reverse-order queueing)
+  // AND ensure author-supplied inner data-wsv-diff is never read or emitted.
+  for (const withPanelDiff of [true, false]) {
+    const scriptParent = makeDomNode('div');
+    const serverPayload = {
+      items: [
+        { k: 'mod', loc: 'v:article[0]/@head' },
+        { k: 'mod', loc: 'v:article[0]/v:beat[0]/ul[0]/li[1]', wd: true, words: [{ k: 'del', t: 'Old' }, { k: 'new', t: 'Item 1' }] },
+        { k: 'new', loc: 'v:article[0]/x-unknown[0]/v:card[0]' },
+        { k: 'mod', loc: 'v:article[0]/v:tabs[0]/@head' },
+        { k: 'mod', loc: 'v:article[0]/v:drawer[0]/@head' },
+      ],
+    };
+    const scriptWithDiff = makeDomNode('script', {
+      type: 'text/ws-view',
+      'data-wsv-escape': 'WSVEND',
+      'data-wsv-diff': JSON.stringify(serverPayload),
+    });
+    scriptWithDiff.textContent = '<ws:view data-wsv-diff=\'{"items":[{"k":"new","loc":""}]}\'></ws:view>';
+    const scriptSpoofOnly = makeDomNode('script', {
+      type: 'text/ws-view',
+      'data-wsv-escape': 'WSVEND',
+    });
+    scriptSpoofOnly.textContent = '<ws:view data-wsv-diff=\'{"items":[{"k":"new","loc":""}]}\'></ws:view>';
+    scriptParent.appendChild(scriptWithDiff);
+    scriptParent.appendChild(scriptSpoofOnly);
+
+    const registered = [];
+    const rebinds = [];
+    let parseCount = 0;
+    const doc = {
+      documentElement: { getAttribute: () => 'dark', classList: { add() {}, remove() {}, contains: () => false } },
+      body: makeDomNode('body'),
+      createElement: tag => makeDomNode(tag),
+      createElementNS: (_, tag) => makeDomNode(tag),
+      createTextNode: text => makeDomNode('', {}, text),
+      createDocumentFragment: () => ({ nodeType: 11, childNodes: [], appendChild(c) { this.childNodes.push(c); return c; } }),
+      querySelectorAll: sel => sel === 'script[type="text/ws-view"][data-wsv-escape]' ? [scriptWithDiff, scriptSpoofOnly] : [],
+      getElementById: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const ctx = vm.createContext({
+      document: doc,
+      console,
+      Promise,
+      Set,
+      Map,
+      setTimeout,
+      clearTimeout,
+      DOMParser: class {
+        parseFromString() {
+          const body = makeDomNode('body');
+          parseCount++;
+          body.appendChild(buildTree(parseCount === 1 ? {
+            tag: 'ws:view',
+            attrs: { 'data-wsv-diff': '{"items":[{"k":"new","loc":""}]}' },
+            children: [
+              {
+                tag: 'v:article', attrs: { title: 'Doc' }, children: [
+                  {
+                    tag: 'v:beat', attrs: { title: 'Beat' }, children: [
+                      { tag: 'v:lead', children: ['Lead text'] },
+                      { tag: 'ul', children: [{ tag: 'li', children: ['Item 0'] }, { tag: 'li', children: ['Item 1'] }] },
+                    ]
+                  },
+                  {
+                    tag: 'x-unknown', children: [
+                      { tag: 'script', children: ['bad()'] },
+                      { tag: 'v:card', attrs: { title: 'Card', 'data-wsv-diff': '{"items":[{"k":"mod","loc":""}]}' }, children: [{ tag: 'p', attrs: { 'data-wsv-diff': 'spoof' }, children: ['ok'] }] },
+                    ]
+                  },
+                  {
+                    tag: 'v:tabs', children: [
+                      { tag: 'v:tab', attrs: { value: 'a', label: 'A' }, children: [{ tag: 'p', children: ['Tab A'] }] },
+                    ]
+                  },
+                  {
+                    tag: 'v:drawer', attrs: { title: 'More', when: 'open' }, children: [{ tag: 'p', children: ['Inside'] }]
+                  },
+                ]
+              }
+            ]
+          } : {
+            tag: 'ws:view',
+            attrs: { 'data-wsv-diff': '{"items":[{"k":"new","loc":""}]}' },
+            children: [{ tag: 'p', attrs: { 'data-wsv-diff': 'spoof' }, children: ['Plain'] }]
+          }));
+          return { body };
+        }
+      },
+      MutationObserver: class { observe() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'system-ui' }),
+      wbPanelDiff: withPanelDiff ? {
+        registerView(src, mount, items) { registered.push({ src, mount, items }); },
+        rebind(src, mount) { rebinds.push({ src, mount }); },
+        relayout() {},
+      } : undefined,
+    });
+    ctx.window = ctx;
+    vm.runInContext(viewSource, ctx);
+
+    const mountWithDiff = scriptWithDiff.nextElementSibling;
+    const mountSpoofOnly = scriptSpoofOnly.nextElementSibling;
+    assert.equal(mountWithDiff.className, 'wsv-mount');
+    assert.equal(mountSpoofOnly.className, 'wsv-mount');
+
+    // Spoof-only script (no server data-wsv-diff) must NEVER register or queue diff items.
+    assert.equal(mountSpoofOnly.__wsvPanelDiff, undefined);
+    // Compiled <p> must never retain author-supplied data-wsv-diff.
+    const compiledP = mountSpoofOnly.children[0].children[0];
+    assert.equal(compiledP.getAttribute('data-wsv-diff'), null);
+
+    const entries = withPanelDiff
+      ? (assert.equal(registered.length, 1), assert.equal(registered[0].src, scriptWithDiff), registered[0].items)
+      : (assert.ok(mountWithDiff.__wsvPanelDiff), assert.equal(mountWithDiff.__wsvPanelDiff.source, scriptWithDiff), mountWithDiff.__wsvPanelDiff.items);
+
+    assert.equal(entries.length, 5);
+    assert.equal(entries[0].block.className, 'wsv-art-header');
+    assert.equal(entries[1].block.tagName, 'LI');
+    assert.equal(entries[1].block.textContent, 'Item 1');
+    assert.equal(entries[1].change.wd, true);
+    assert.ok(entries[2].block.className.includes('wsv-card'));
+    assert.equal(entries[3].block.className, 'wsv-tabs');
+    assert.equal(entries[4].block.className, 'wsv-drawer-title');
+  }
 });

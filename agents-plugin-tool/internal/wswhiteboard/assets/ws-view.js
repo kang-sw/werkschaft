@@ -694,7 +694,23 @@
   }
 
 
-  function createView(rawDsl, mountTarget) {
+  function assignSourceLocators(root) {
+    var map = new Map();
+    function walk(node, loc) {
+      map.set(node, loc);
+      var counts = Object.create(null);
+      for (var c = node.firstElementChild; c; c = c.nextElementSibling) {
+        var tag = c.tagName.toLowerCase();
+        var idx = counts[tag] || 0;
+        counts[tag] = idx + 1;
+        walk(c, loc ? (loc + "/" + tag + "[" + idx + "]") : (tag + "[" + idx + "]"));
+      }
+    }
+    walk(root, "");
+    return map;
+  }
+
+  function createView(rawDsl, mountTarget, diffPayload, sourceEl) {
     var prep = preprocessDsl(rawDsl);
     var parsed = new DOMParser().parseFromString(prep.html, "text/html");
     var srcRoot = parsed.body.querySelector("ws\\:view") || parsed.body.firstElementChild;
@@ -711,6 +727,27 @@
 
     var viewEl = doc.createElement("div");
     viewEl.className = "wsv-view";
+
+    var hasDiff = !!(diffPayload && Array.isArray(diffPayload.items) && diffPayload.items.length);
+    var nodeToLoc = hasDiff ? assignSourceLocators(srcRoot) : null;
+    var locatorMap = hasDiff ? new Map() : null;
+    var containerBodyMap = hasDiff ? new Map() : null;
+    var diffDelContainers = hasDiff ? new Set() : null;
+    if (hasDiff) {
+      locatorMap.set("", mountTarget);
+      containerBodyMap.set("", { host: viewEl, block: mountTarget });
+      diffPayload.items.forEach(function (it) {
+        if (it && it.k === "del" && it.cont) diffDelContainers.add(it.cont);
+      });
+    }
+    function recordLocator(srcEl, outEl, headEl, bodyHost) {
+      if (!hasDiff || !outEl || outEl.nodeType !== 1) return;
+      var loc = nodeToLoc.get(srcEl);
+      if (loc === undefined) return;
+      locatorMap.set(loc, outEl);
+      if (headEl !== undefined) locatorMap.set(loc + "/@head", headEl || outEl);
+      containerBodyMap.set(loc, { host: bodyHost || outEl, block: outEl });
+    }
 
     function toneClass(tone, fallback) {
       return "wsv-tone-" + normalizeTone(tone, fallback || "default");
@@ -1219,6 +1256,18 @@
     }
 
     function compileElement(el, prevSibling) {
+      var built = compileElementInner(el, prevSibling);
+      if (hasDiff && built && built.nodeType === 1) {
+        var loc = nodeToLoc.get(el);
+        if (loc !== undefined && !locatorMap.has(loc)) {
+          locatorMap.set(loc, built);
+          containerBodyMap.set(loc, { host: built, block: built });
+        }
+      }
+      return built;
+    }
+
+    function compileElementInner(el, prevSibling) {
       var tag = el.tagName.toLowerCase();
 
       if (tag === "v:article") {
@@ -1227,8 +1276,9 @@
         var eyebrow = el.getAttribute("eyebrow");
         var artTitle = el.getAttribute("title");
         var subtitle = el.getAttribute("subtitle");
+        var header = null;
         if (eyebrow || artTitle || subtitle) {
-          var header = doc.createElement("header");
+          header = doc.createElement("header");
           header.className = "wsv-art-header";
           if (eyebrow) {
             var eb = doc.createElement("span");
@@ -1255,6 +1305,7 @@
         beatsStack.className = "wsv-beats-stack";
         compileEditorialChildren(el, beatsStack, false);
         art.appendChild(beatsStack);
+        recordLocator(el, art, header || art, beatsStack);
 
         return art;
       }
@@ -1266,8 +1317,9 @@
         if (beatId && /^[a-zA-Z0-9_-]+$/.test(beatId)) sec.id = beatId;
         var bNum = el.getAttribute("num");
         var bTitle = el.getAttribute("title");
+        var bHead = null;
         if (bNum || bTitle) {
-          var bHead = doc.createElement("div");
+          bHead = doc.createElement("div");
           bHead.className = "wsv-beat-head";
           if (bNum) {
             var nEl = doc.createElement("span");
@@ -1284,6 +1336,7 @@
           sec.appendChild(bHead);
         }
         compileEditorialChildren(el, sec, true);
+        recordLocator(el, sec, bHead || sec, sec);
         return sec;
       }
 
@@ -1335,8 +1388,9 @@
         var stepId = el.getAttribute("id");
         if (stepId && /^[a-zA-Z0-9_-]+$/.test(stepId)) stepSec.id = stepId;
         var sTitle = el.getAttribute("title");
+        var sHead = null;
         if (sNum || sTitle) {
-          var sHead = doc.createElement("div");
+          sHead = doc.createElement("div");
           sHead.className = "wsv-beat-head";
           if (sNum) {
             var snEl = doc.createElement("span");
@@ -1353,6 +1407,7 @@
           stepSec.appendChild(sHead);
         }
         compileEditorialChildren(el, stepSec, true);
+        recordLocator(el, stepSec, sHead || stepSec, stepSec);
         return stepSec;
       }
 
@@ -1463,6 +1518,12 @@
           rail.setAttribute("data-open", open ? "true" : "false");
           trigBtn.setAttribute("aria-expanded", open ? "true" : "false");
           if (open) hydrateViewMath(rail);
+          if (global.wbPanelDiff && global.wbPanelDiff.relayout) global.wbPanelDiff.relayout(mountTarget);
+        });
+        deepPanel.addEventListener("transitionend", function (ev) {
+          if (ev.target === deepPanel && global.wbPanelDiff && global.wbPanelDiff.relayout) {
+            global.wbPanelDiff.relayout(mountTarget);
+          }
         });
         return rail;
       }
@@ -1582,12 +1643,18 @@
           btn.textContent = tabSrc.getAttribute("label") || val;
           btn.addEventListener("click", function () { state[sk] = val; sync(); });
           bar.appendChild(btn);
+          var tabLoc = hasDiff ? nodeToLoc.get(tabSrc) : undefined;
           var panel = null;
-          if (tabSrc.innerHTML.trim()) {
+          if (tabSrc.innerHTML.trim() || (tabLoc && diffDelContainers.has(tabLoc))) {
             panel = doc.createElement("div");
             panel.className = "wsv-tab-panel";
             compileChildren(tabSrc, panel);
             wrap.appendChild(panel);
+          }
+          if (hasDiff && tabLoc !== undefined) {
+            var tabTarget = panel || wrap;
+            locatorMap.set(tabLoc, tabTarget);
+            containerBodyMap.set(tabLoc, { host: tabTarget, block: tabTarget });
           }
           watchers.push(function () {
             var active = String(state[sk] || "") === val;
@@ -1596,6 +1663,7 @@
             if (panel) panel.hidden = !active;
           });
         });
+        recordLocator(el, wrap, bar, wrap);
         return wrap;
       }
       if (tag === "v:card") {
@@ -1687,9 +1755,16 @@
         var dr = doc.createElement("div"); dr.className = "wsv-drawer"; dr.setAttribute("data-ws-open", "false");
         var clip = doc.createElement("div"); clip.className = "wsv-drawer-clip";
         var inner = doc.createElement("div"); inner.className = "wsv-drawer-inner";
-        if (el.getAttribute("title")) { var dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
+        var dt = null;
+        if (el.getAttribute("title")) { dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
         compileChildren(el, inner); clip.appendChild(inner); dr.appendChild(clip);
         watchers.push(function () { dr.setAttribute("data-ws-open", evalExpr(drExpr, state) ? "true" : "false"); });
+        dr.addEventListener("transitionend", function (ev) {
+          if (ev.target === dr && global.wbPanelDiff && global.wbPanelDiff.relayout) {
+            global.wbPanelDiff.relayout(mountTarget);
+          }
+        });
+        recordLocator(el, dr, dt || dr, inner);
         return dr;
       }
       if (tag === "v:mermaid") {
@@ -3188,6 +3263,7 @@
 
     function sync() {
       watchers.forEach(function (fn) { fn(); });
+      if (global.wbPanelDiff && global.wbPanelDiff.relayout) global.wbPanelDiff.relayout(mountTarget);
     }
 
     compileChildren(srcRoot, viewEl);
@@ -3196,6 +3272,64 @@
     mountTarget.appendChild(viewEl);
     hydrateViewMath(viewEl);
     sync();
+
+    if (hasDiff) {
+      var resolvedItems = [];
+      diffPayload.items.forEach(function (it) {
+        if (!it || (it.k !== "new" && it.k !== "mod" && it.k !== "del")) return;
+        var loc = typeof it.loc === "string" ? it.loc : "";
+        var change = { k: it.k };
+        if (it.after) change.after = true;
+        if (typeof it.old === "string" && it.old) change.old = it.old;
+        if (Array.isArray(it.words) && it.words.length) change.words = it.words;
+        if (it.wd) change.wd = true;
+
+        if (it.k === "del") {
+          var anchor = loc ? locatorMap.get(loc) : null;
+          if (anchor && anchor.parentNode) {
+            resolvedItems.push({
+              change: change,
+              block: anchor,
+              insertHost: anchor.parentNode,
+              insertBefore: it.after ? null : anchor,
+              insertAfter: it.after ? anchor : null
+            });
+          } else {
+            var contKey = typeof it.cont === "string" ? it.cont : "";
+            var cont = containerBodyMap.get(contKey) || containerBodyMap.get("");
+            if (!cont) return;
+            change.after = true;
+            resolvedItems.push({
+              change: change,
+              block: cont.block,
+              insertHost: cont.host,
+              insertBefore: null,
+              insertAfter: null
+            });
+          }
+          return;
+        }
+
+        var targetEl = locatorMap.get(loc);
+        if (!targetEl && loc.slice(-6) === "/@head") {
+          targetEl = locatorMap.get(loc.slice(0, -6));
+        }
+        if (!targetEl) {
+          targetEl = mountTarget;
+        }
+        resolvedItems.push({
+          change: change,
+          block: targetEl
+        });
+      });
+      if (resolvedItems.length) {
+        if (global.wbPanelDiff && typeof global.wbPanelDiff.registerView === "function") {
+          global.wbPanelDiff.registerView(sourceEl || null, mountTarget, resolvedItems);
+        } else {
+          mountTarget.__wsvPanelDiff = { source: sourceEl || null, items: resolvedItems };
+        }
+      }
+    }
 
     var readyPromise = Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(function () {
       sync();
@@ -3299,7 +3433,13 @@
     target.className = "wsv-mount";
     source.parentNode.insertBefore(target, source.nextSibling);
     var escape = source.getAttribute("data-wsv-escape");
-    createView(source.textContent.split(escape).join("<"), target);
+    var diffAttr = source.getAttribute("data-wsv-diff");
+    var diffPayload = null;
+    if (diffAttr) {
+      try { diffPayload = JSON.parse(diffAttr); } catch (e) { diffPayload = null; }
+    }
+    createView(source.textContent.split(escape).join("<"), target, diffPayload, source);
+    if (global.wbPanelDiff && global.wbPanelDiff.rebind) global.wbPanelDiff.rebind(source, target);
   });
 
   global.WsView = {

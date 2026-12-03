@@ -26,7 +26,8 @@ var scriptClose = regexp.MustCompile(`(?i)</script`)
 // pipelines register it; Markdown never interprets its HTML fragments.
 type wsViewBlock struct {
 	ast.BaseBlock
-	closed bool
+	closed   bool
+	diffJSON string
 }
 
 func (*wsViewBlock) Kind() ast.NodeKind           { return kindWSView }
@@ -80,7 +81,8 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	if !entering {
 		return ast.WalkContinue, nil
 	}
-	raw := node.(*wsViewBlock).source(src)
+	v := node.(*wsViewBlock)
+	raw := v.source(src)
 	resolved, mermaid, viewMath := preprocessView(raw, r.page)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
@@ -92,18 +94,26 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 `)
 		return ast.WalkSkipChildren, err
 	}
-	_, err := w.WriteString(string(viewPayload(resolved)) + "\n")
+	_, err := w.WriteString(string(viewPayloadWithDiff(resolved, v.diffJSON)) + "\n")
 	return ast.WalkSkipChildren, err
 }
 
 // viewPayload preserves authored script-closing sequences inside inert data.
 func viewPayload(resolved string) template.HTML {
+	return viewPayloadWithDiff(resolved, "")
+}
+
+func viewPayloadWithDiff(resolved, diffJSON string) template.HTML {
 	escape := "WSVEND"
 	for strings.Contains(resolved, escape) {
 		escape += "X"
 	}
 	safe := scriptClose.ReplaceAllStringFunc(resolved, func(s string) string { return escape + s[1:] })
-	return template.HTML(`<script type="text/ws-view" data-wsv-escape="` + escape + `">` + safe + `</script>`)
+	attrs := ""
+	if diffJSON != "" {
+		attrs = ` data-wsv-diff="` + template.HTMLEscapeString(diffJSON) + `"`
+	}
+	return template.HTML(`<script type="text/ws-view" data-wsv-escape="` + escape + `"` + attrs + `>` + safe + `</script>`)
 }
 
 // viewInlineTags stay inside an enclosing Markdown run (paragraph or list item)
