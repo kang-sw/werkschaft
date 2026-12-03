@@ -515,17 +515,7 @@
       "registered_at": "2026-12-03T14:12:37Z"
     },
     "261203-feat-user-alarm-and-call-user": {
-      "registered_at": "2026-12-03T06:46:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "track/v0.55.1",
-        "phase": "closed",
-        "touched_at": "2026-12-03T17:41:01Z",
-        "impl": {
-          "branch": "impl/track/v0.55.1/mouse-goofy-foyer"
-        }
-      }
+      "registered_at": "2026-12-03T06:46:07Z"
     },
     "261203-feat-ws-act-generic-chat-action-tag": {
       "registered_at": "2026-12-03T13:56:38Z"
