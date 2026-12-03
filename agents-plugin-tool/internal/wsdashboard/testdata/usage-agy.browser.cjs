@@ -170,7 +170,7 @@ const pendingPayload = {
         width: el.getBoundingClientRect().width,
         gridCols: getComputedStyle(el.querySelector('.up-cgrid')).gridTemplateColumns.split(' ').length,
       }));
-      assert.ok(Math.abs(wideLayout.width - 1080) <= 1, `${theme}: wide popover width ${wideLayout.width}`);
+      assert.ok(Math.abs(wideLayout.width - 1000) <= 1, `${theme}: wide popover width ${wideLayout.width}`);
       assert.equal(wideLayout.gridCols, 2, `${theme}: wide 2-column chart grid`);
       await pop.screenshot({ path: path.join(output, `agy-popover-${theme}.png`) });
 

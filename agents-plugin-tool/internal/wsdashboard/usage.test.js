@@ -318,8 +318,8 @@ test('handle redraw and sync preserve the sibling alert slot and Track 1 CSS rul
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle \{ width: 24px;/);
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle > :not\(\.usage-mini\) \{ display: none;/);
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle > \.usage-mini \{ display: inline-flex;/);
-  assert.match(css, /width: min\(1080px, calc\(100vw - 16px\)\)/);
-  assert.match(css, /height: min\(720px, calc\(100dvh - 84px\)\)/);
+  assert.match(css, /width: min\(1000px, calc\(100vw - 16px\)\)/);
+  assert.match(css, /height: min\(620px, calc\(100dvh - 84px\)\)/);
   assert.match(css, /@container usage-pop \(max-width: 559px\)/);
   assert.match(css, /@container usage-pop \(max-width: 420px\)/);
   assert.match(css, /:root\[data-theme="light"\] \.rpop\.usage-pop[\s\S]*--k-codex-bg:\s*#3b4049/);
@@ -364,4 +364,9 @@ test('agy renders compact footer groups and nested Group 1 rows with disabled di
   assert.equal(agyRows.length, 2);
   assert.equal(nodes(agyGroup, '.usage-disabled').length, 1);
   pop.close();
+});
+
+ test('usage styles use explicit state selectors', () => {
+  for (const name of ['usage.css', 'usage-werk.css', 'usage-token-views.css'])
+    assert.ok(!readAssetSource('wsdashboard', name).includes(':has('), name);
 });

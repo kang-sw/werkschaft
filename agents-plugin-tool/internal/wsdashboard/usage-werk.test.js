@@ -60,11 +60,13 @@ test('unified wide layout normalizes tabbed below 1240px without redraw; single 
   pop2.open();
   await flush();
   assert.equal(pop2.el.attributes['data-layout'], 'single');
-  assert.equal(pop2.el.querySelector('.up-col2').hidden, false);
+  assert.equal(pop2.el.querySelector('.up-col2').hidden, true);
   assert.equal(pop2.el.querySelector('.up-grp2').hidden, false);
-  assert.equal(pop2.el.querySelector('.up-bottom-split').attributes['data-split'], '2');
-  assert.ok(pop2.el.querySelector('.up-ph'));
-  const setupCta = pop2.el.querySelector('.up-ph').querySelector('.up-w-ghost');
+  assert.equal(pop2.el.querySelector('.up-bottom-split').attributes['data-split'], '1');
+  assert.ok(pop2.el.querySelector('.up-grp2').className.includes('is-werk-slim'));
+  assert.equal(pop2.el.querySelector('.up-grp2').parentNode, pop2.el.querySelector('.up-body-grid'));
+  assert.equal(pop2.el.querySelector('.up-bottom-split').getAttribute('data-after-werk'), 'empty');
+  const setupCta = pop2.el.querySelector('.up-w-slim').querySelector('.up-w-ghost');
   assert.ok(setupCta);
   setupCta.emit('click', { preventDefault() {}, stopPropagation() {} });
   assert.equal(settingsUrl, '/settings?section=account');
@@ -214,7 +216,7 @@ test('all 11 locales localize Group 2 Tab 1 & Tab 2 without raw js.usage.* keys'
   }
 });
 
-test('railPopPlace clamps 1080px wide usage popover within viewport margins from bottom bar and top header', () => {
+test('railPopPlace clamps 1000px wide usage popover within viewport margins from bottom bar and top header', () => {
   const railWin = {};
   vm.runInNewContext(RAIL_SOURCE, { window: railWin });
   const placeFn = POP_SOURCE.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
@@ -242,15 +244,15 @@ test('railPopPlace clamps 1080px wide usage popover within viewport margins from
     };
   }
 
-  // Bottom-right status bar anchor at 1280x760 with 1080px wide popover.
-  const bot = runPlace({ vw: 1280, vh: 760, popW: 1080, popH: 676, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1080, right: 1264 } });
-  assert.ok(bot.left >= 8 && bot.left + 1080 <= 1280 - 8, `bottom left=${bot.left}`);
-  assert.ok(bot.top >= 8 && bot.top + 676 <= 734, `bottom top=${bot.top}`);
+  // Bottom-right status bar anchor at 1280x760 with 1000px wide popover.
+  const bot = runPlace({ vw: 1280, vh: 760, popW: 1000, popH: 620, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1000, right: 1264 } });
+  assert.ok(bot.left >= 8 && bot.left + 1000 <= 1280 - 8, `bottom left=${bot.left}`);
+  assert.ok(bot.top >= 8 && bot.top + 620 <= 734, `bottom top=${bot.top}`);
   assert.ok(bot.maxHeight <= 734 - 14);
 
-  // Top header centered anchor at 1280x760 with 1080px wide popover.
-  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1080, popH: 676, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
-  assert.ok(hdr.left >= 8 && hdr.left + 1080 <= 1280 - 8, `header left=${hdr.left}`);
+  // Top header centered anchor at 1280x760 with 1000px wide popover.
+  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1000, popH: 620, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
+  assert.ok(hdr.left >= 8 && hdr.left + 1000 <= 1280 - 8, `header left=${hdr.left}`);
   assert.ok(hdr.top >= 8, `header top=${hdr.top}`);
   assert.ok(hdr.maxHeight <= 760 - 32 - 12, `header maxHeight=${hdr.maxHeight}`);
 });
@@ -657,7 +659,7 @@ test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes,
   pWo.close();
 
   const css = readAssetSource('wsdashboard', 'usage.css');
-  assert.match(css, /\.up-bottom-split\s*\{[^}]*grid-template-columns: minmax\(0, 1.05fr\) minmax\(0, 0.95fr\)/);
+  assert.match(css, /\.up-bottom-split\s*\{[^}]*grid-template-columns: minmax\(0, 1.08fr\) minmax\(0, 0.92fr\)/);
   assert.match(css, /\.up-col2 > \.up-sess\s*\{[^}]*margin-top: 0/);
   assert.match(css, /\.up-w-bstrip\s*\{[^}]*border-top:\s*1px solid/);
 });

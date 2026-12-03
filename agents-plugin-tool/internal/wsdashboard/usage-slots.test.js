@@ -356,7 +356,7 @@ test('pi-rpc renders compact multi-slot switcher and session rows without No cur
   // Active session row for pi-rpc resolves the Pi badge via defForHarness.
   const sessToggle = pop.el.querySelector('.up-sess-hd');
   assert.ok(sessToggle, 'expected active sessions toggle for multi-slot pi-rpc session');
-  sessToggle.emit('click', { stopPropagation() {} });
+  assert.equal(sessToggle.getAttribute('aria-expanded'), 'true');
   const piSessRow = nodes(pop.el, '.up-srow').find(r => r.attributes['data-conv-id'] === 'conv-pi-1');
   assert.ok(piSessRow, 'expected pi-rpc session row');
   const sessBadge = piSessRow.querySelector('.up-hb');
@@ -441,7 +441,7 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
   assert.deepEqual(after.map(p => p.attributes['aria-pressed']), ['false', 'true']);
 
   // agy conversations appear in the sessions drawer with slot pills.
-  pop.el.querySelector('.up-sess-hd').emit('click');
+  assert.equal(pop.el.querySelector('.up-sess-hd').getAttribute('aria-expanded'), 'true');
   const sRow = pop.el.querySelector('.up-srow');
   assert.ok(sRow, 'agy session row expected');
   assert.deepEqual(nodes(sRow, '.up-sp').map(p => p.attributes['data-slot-id']), ['default', 'work']);
@@ -510,7 +510,11 @@ test('sessions drawer requires positive liveness (excluding legacy parked rows),
   const hd = pop.el.querySelector('.up-sess-hd');
   assert.ok(hd, 'expected sessions drawer toggle');
   assert.ok(hd.textContent.includes('(4)'), 'only 4 eligible live sessions expected, got: ' + hd.textContent);
-  hd.emit('click');
+  assert.equal(hd.getAttribute('aria-expanded'), 'true');
+  assert.equal(pop.el.querySelector('.up-sess').parentNode, pop.el.querySelector('.up-col2'));
+  assert.ok(pop.el.querySelector('.up-sess').className.includes('open'));
+  assert.ok(pop.el.querySelector('.up-grp2').className.includes('is-werk-slim'));
+  assert.ok(pop.el.querySelector('.up-w-slim'));
   const rowIds = nodes(pop.el, '.up-srow').map(r => r.attributes['data-conv-id']);
   assert.deepEqual(rowIds, ['live-running', 'live-idle-lead', 'live-single-slot-pending', 'live-legacy-lead']);
 
