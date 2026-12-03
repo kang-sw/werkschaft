@@ -487,7 +487,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T12:22:44Z"
+        "touched_at": "2026-12-03T12:24:32Z",
+        "impl": {
+          "branch": "impl/develop/navy-judo-chute"
+        }
       }
     },
     "261203-feat-mcp-ts-sot-codegen-and-ws-doc": {
