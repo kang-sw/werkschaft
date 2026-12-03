@@ -482,17 +482,7 @@
       "registered_at": "2026-12-01T08:42:42Z"
     },
     "261203-bug-compaction-zero-tool-runaway-guard": {
-      "registered_at": "2026-12-03T03:16:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T06:00:42Z",
-        "impl": {
-          "branch": "impl/develop/omega-purr-gauze"
-        }
-      }
+      "registered_at": "2026-12-03T03:16:30Z"
     },
     "261203-epic-local-file-indexer-werk-sandbox": {
       "registered_at": "2026-12-03T05:41:54Z"
