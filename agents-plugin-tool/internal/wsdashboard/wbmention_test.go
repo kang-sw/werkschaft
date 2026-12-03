@@ -232,6 +232,22 @@ var controlText = new Text(t1.add(new El("button")), "Load older");
 sel = nativeSelection(summaryText, 0, controlText, controlText.nodeValue.length);
 check("collapsed entries and script text between visible nodes never leak", hostMention().m, { topic: "ship-gate", text: "system events 1\nLoad older" });
 
+var diagram = boundedEntry.add(new El("div", "wsv-cam-viewport"));
+var label = new Text(diagram.add(new El("span")), "SVG LABEL MUST NOT LEAK");
+sel = nativeSelection(label, 0, label, label.nodeValue.length);
+check("diagram-only selection makes no mention", hostMention(), null);
+sel = nativeSelection(boundedText, 7, label, label.nodeValue.length);
+check("prose into diagram excludes labels", hostMention().m, {topic:"ship-gate", text:"Complete sentence ending. STRAY next element", entry:"e40"});
+
+var sandwich = t1.add(new El("div", "entry", {"data-entry":"e41"}));
+var leftLabel = new Text(sandwich.add(new El("div", "wsv-cam-viewport")), "LEFT DIAGRAM");
+var middle = new Text(sandwich.add(new El("p")), "Keep this prose");
+var rightLabel = new Text(sandwich.add(new El("div", "wsv-cam-viewport")), "RIGHT DIAGRAM");
+[false, true].forEach(function (backwards) {
+  sel = nativeSelection(leftLabel, 0, rightLabel, rightLabel.nodeValue.length, backwards);
+  check("two-diagram sandwich retains prose " + backwards, hostMention().m, {topic:"ship-gate", text:"Keep this prose", entry:"e41"});
+});
+
 var pending = null; mpend = null;
 function placeMention(p) { pending = p; mpend = p; }
 function hideMention() { pending = null; mpend = null; }

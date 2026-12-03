@@ -353,6 +353,49 @@
       selQueued = false;
       var s = window.getSelection(), inside = s && body.contains(s.anchorNode) && body.contains(s.focusNode);
       var text = inside && !s.isCollapsed && s.rangeCount ? s.toString() : "";
+      if (text) {
+        var range = s.getRangeAt(0), base = range.commonAncestorContainer;
+        if (base.nodeType === 3) base = base.parentNode;
+        if (base.closest && base.closest(".wsv-cam-viewport")) text = "";
+        else if (base.querySelectorAll && Array.prototype.some.call(base.querySelectorAll(".wsv-cam-viewport"), function (el) { return range.intersectsNode(el); })) {
+          // Read styles on live nodes: stylesheet visibility is lost in a clone.
+          // Copy only intersecting nodes, clipping text at the range endpoints.
+          var fragment = d.createDocumentFragment(), root = range.commonAncestorContainer;
+          // A closed disclosure renders only its first direct summary branch.
+          function closedDetailBody(node) {
+            var parent = node.parentNode;
+            return parent && parent.nodeType === 1 && parent.matches("details:not([open])") && node !== parent.querySelector(":scope > summary");
+          }
+          function copySelected(node, parent) {
+            if (!range.intersectsNode(node) || closedDetailBody(node)) return;
+            if (node.nodeType === 3) {
+              var style = window.getComputedStyle(node.parentNode);
+              if (style.visibility === "hidden" || style.visibility === "collapse") return;
+              var start = node === range.startContainer ? range.startOffset : 0;
+              var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+              parent.appendChild(d.createTextNode(node.nodeValue.slice(start, end)));
+            } else if (node.nodeType === 1) {
+              if (node.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(node).display === "none") return;
+              var clone = node.cloneNode(false);
+              parent.appendChild(clone);
+              Array.prototype.forEach.call(node.childNodes, function (child) { copySelected(child, clone); });
+            }
+          }
+          // The common ancestor itself is not included by cloneContents either.
+          var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
+          for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
+            if (closedDetailBody(el) || el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+          }
+          if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
+          // Detached textContent omits rendered block and explicit line breaks.
+          fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
+            el.parentNode.insertBefore(d.createTextNode("\n"), el);
+            if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(d.createTextNode("\n"), el.nextSibling);
+            else el.remove();
+          });
+          text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
+        }
+      }
       if (!text && !selLast) return;
       selLast = text;
       var r = null;

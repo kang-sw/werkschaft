@@ -50,6 +50,28 @@ const base = process.argv[2];
       assert.equal(await page.evaluate(() => document.body.style.overflow), '');
       assert.equal(await sourceLocator.evaluate(el => el.inert), false);
     }
+    // Exercise browser defaults in inline fit and overflowing 100% modes.
+    const inline = source.locator('.wsv-canvas-shell').first();
+    await inline.evaluate(el => { el.style.width = '180px'; });
+    await inline.locator('.wsv-cam-viewport.wsv-pannable').waitFor();
+    async function dragInline(expectPan) {
+      const world = inline.locator('.wsv-cam-world');
+      const before = await world.getAttribute('style');
+      const box = await inline.locator('.wsv-cam-viewport').boundingBox();
+      await source.evaluate(() => window.getSelection().removeAllRanges());
+      await page.mouse.move(box.x + 80, box.y + 80);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 30, box.y + 80, { steps: 5 });
+      await page.mouse.up();
+      if (expectPan) assert.notEqual(await world.getAttribute('style'), before, 'inline canvas pans');
+      assert.equal(await source.evaluate(() => window.getSelection().toString()), '');
+      assert.equal(await source.evaluate(() => window.getSelection().isCollapsed), true);
+      assert.equal(await page.locator('[data-wbmention-pop]:visible').count(), 0);
+    }
+    await dragInline(true);
+    await inline.press("f");
+    await dragInline(false);
+    await inline.evaluate(el => { el.style.width = ''; });
     // Restore selection and scene from the live card, including an article-nested diagram.
     await source.locator('.wsv-tabs > .wsv-tab').nth(1).click();
     await source.locator('.wsv-scene-btn').nth(1).click();
@@ -146,6 +168,10 @@ const base = process.argv[2];
     await page.mouse.move(viewportBox.x + viewportBox.width / 2 - 150, viewportBox.y + 90, { steps: 4 });
     await page.mouse.up();
     assert.notEqual(await world.getAttribute('style'), panBefore, 'zoomed live canvas pans by dragging');
+    assert.equal(await focused.evaluate(() => window.getSelection().toString()), '', 'panning leaves selection empty');
+    assert.equal(await focused.evaluate(() => window.getSelection().isCollapsed), true);
+    assert.equal(await page.locator('[data-wbmention-pop]:visible').count(), 0);
+
     assert.equal(await root.locator('[data-cam="reset"]').isVisible(), true, 'reset button is visible in focused fullscreen');
     await root.locator('[data-cam="reset"]').click();
     await focused.waitForFunction(() => {
