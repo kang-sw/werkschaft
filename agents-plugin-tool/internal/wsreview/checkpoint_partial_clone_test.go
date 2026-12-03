@@ -2,6 +2,8 @@ package wsreview
 
 import (
 	"context"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +12,34 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
+
+// shortTempDir avoids embedding long subtest names in Git paths so partial-clone
+// promisor files stay well below Windows' 260-character MAX_PATH limit.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "wsrev-*")
+	if err != nil {
+		t.Fatalf("create short temp dir: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err == nil {
+			return
+		}
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			} else {
+				_ = os.Chmod(path, 0o600)
+			}
+			return nil
+		})
+		_ = os.RemoveAll(dir)
+	})
+	return dir
+}
 
 func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 	fileURL := func(dir string) string {
@@ -22,7 +52,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 	requirePolicy := ResolveCheckpointPolicy(t.TempDir(), func(string) (string, bool) { return WatermarkRequire, true })
 
 	t.Run("missing ledger blob fails open without lazy fetch", func(t *testing.T) {
-		origin := t.TempDir()
+		origin := shortTempDir(t)
 		reviewTestInitRepoOnBranch(t, origin, "main")
 		baseHead := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", "HEAD")))
 		if err := Append(origin, Entry{Base: baseHead, Head: baseHead, Verdict: VerdictPass}); err != nil {
@@ -36,7 +66,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 		reviewTestRunGit(t, origin, "config", "uploadpack.allowFilter", "true")
 		reviewTestRunGit(t, origin, "config", "uploadpack.allowAnySHA1InWant", "true")
 
-		cloneDir := filepath.Join(t.TempDir(), "clone")
+		cloneDir := filepath.Join(shortTempDir(t), "clone")
 		reviewTestRunGit(t, filepath.Dir(cloneDir), "clone", "--no-checkout", "--filter=blob:none", fileURL(origin), cloneDir)
 
 		missingBefore := strings.TrimSpace(string(reviewTestRunGitOutput(t, cloneDir, "rev-list", "--objects", "--missing=print", "HEAD")))
@@ -56,7 +86,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 	})
 
 	t.Run("missing tree in treeless clone fails open without lazy fetch", func(t *testing.T) {
-		origin := t.TempDir()
+		origin := shortTempDir(t)
 		reviewTestInitRepoOnBranch(t, origin, "main")
 		baseHead := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", "HEAD")))
 		if err := Append(origin, Entry{Base: baseHead, Head: baseHead, Verdict: VerdictPass}); err != nil {
@@ -69,7 +99,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 		reviewTestRunGit(t, origin, "config", "uploadpack.allowFilter", "true")
 		reviewTestRunGit(t, origin, "config", "uploadpack.allowAnySHA1InWant", "true")
 
-		cloneDir := filepath.Join(t.TempDir(), "clone")
+		cloneDir := filepath.Join(shortTempDir(t), "clone")
 		reviewTestRunGit(t, filepath.Dir(cloneDir), "clone", "--no-checkout", "--filter=tree:0", fileURL(origin), cloneDir)
 
 		missingBefore := strings.TrimSpace(string(reviewTestRunGitOutput(t, cloneDir, "rev-list", "--no-walk", "--filter=blob:none", "--objects", "--missing=print", "HEAD")))
@@ -96,7 +126,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 	})
 
 	t.Run("unrelated missing old blob preserves require gating when ledger and range blobs are local", func(t *testing.T) {
-		origin := t.TempDir()
+		origin := shortTempDir(t)
 		reviewTestInitRepoOnBranch(t, origin, "main")
 		checkpointTestCommitFiles(t, origin, "old-v1", map[string][]byte{"old-unrelated.txt": []byte("v1\n")})
 		baseHead := checkpointTestCommitFiles(t, origin, "old-v2", map[string][]byte{"old-unrelated.txt": []byte("v2\n")})
@@ -113,7 +143,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 		ledgerBlob := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", tip+":ai-docs/"+ledgerFileName)))
 		changedBlob := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", tip+":changed.txt")))
 
-		cloneDir := filepath.Join(t.TempDir(), "clone")
+		cloneDir := filepath.Join(shortTempDir(t), "clone")
 		reviewTestRunGit(t, filepath.Dir(cloneDir), "clone", "--no-checkout", "--filter=blob:none", fileURL(origin), cloneDir)
 		reviewTestRunGit(t, cloneDir, "fetch", "origin", ledgerBlob, changedBlob)
 
@@ -158,7 +188,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 	})
 
 	t.Run("missing old range blob fails open without lazy fetch even when ledger blob is local", func(t *testing.T) {
-		origin := t.TempDir()
+		origin := shortTempDir(t)
 		reviewTestInitRepoOnBranch(t, origin, "main")
 		baseHead := checkpointTestCommitFiles(t, origin, "base-tracked", map[string][]byte{"tracked.txt": []byte("v1\n")})
 		if err := Append(origin, Entry{Base: baseHead, Head: baseHead, Verdict: VerdictPass}); err != nil {
@@ -174,7 +204,7 @@ func TestCheckpointStatusAtCommitPartialClone(t *testing.T) {
 		ledgerBlob := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", tip+":ai-docs/"+ledgerFileName)))
 		newTrackedBlob := strings.TrimSpace(string(reviewTestRunGitOutput(t, origin, "rev-parse", tip+":tracked.txt")))
 
-		cloneDir := filepath.Join(t.TempDir(), "clone")
+		cloneDir := filepath.Join(shortTempDir(t), "clone")
 		reviewTestRunGit(t, filepath.Dir(cloneDir), "clone", "--no-checkout", "--filter=blob:none", fileURL(origin), cloneDir)
 		reviewTestRunGit(t, cloneDir, "fetch", "origin", ledgerBlob, newTrackedBlob)
 
@@ -214,7 +244,7 @@ func (r *deadlineRecordingRunner) RunGit(ctx context.Context, root string, args 
 
 func TestCheckpointObjectsLocalFastPathAndBoundedTimeout(t *testing.T) {
 	t.Run("non-partial clone skips rev-list history walk and bounds unbounded context", func(t *testing.T) {
-		root := t.TempDir()
+		root := shortTempDir(t)
 		reviewTestInitRepoOnBranch(t, root, "main")
 		head := strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-parse", "HEAD")))
 		if err := Append(root, Entry{Base: head, Head: head, Verdict: VerdictPass}); err != nil {
