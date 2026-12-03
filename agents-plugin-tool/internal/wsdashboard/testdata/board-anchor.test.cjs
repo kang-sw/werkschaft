@@ -237,8 +237,10 @@ test('Designated-Y free-canvas board: no snap-deck slot height caps or wheel int
   assert.match(cssSrc, /\[data-has-panel-max\]/);
   assert.match(cssSrc, /\[data-wb-offwindow="hidden"\]:not\(\[data-max\]\)/);
   assert.match(cssSrc, /\[data-wb-offwindow="parked"\]:not\(\[data-max\]\)/);
-  assert.match(cssSrc, /:root\[data-overview\][\s\S]*?\.r-board/);
-  assert.match(cssSrc, /\.overview-preview-stage/);
+  assert.doesNotMatch(cssSrc, /:root\[data-overview\]\s+\.r-board/);
+  const ovCssSrc = readAssetSource('wsdashboard', 'dashboard-overview.css');
+  assert.match(ovCssSrc, /\.d-ov-layer/);
+  assert.match(ovCssSrc, /\.overview-preview-stage/);
   assert.doesNotMatch(cssSrc, /scroll-padding-top:/);
   assert.doesNotMatch(cssSrc, /\.board-step\b/);
   assert.match(anchorSrc, /addEventListener\(ev, fn, \{ passive: true \}\)/);

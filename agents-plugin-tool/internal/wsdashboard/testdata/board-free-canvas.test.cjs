@@ -537,23 +537,33 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.equal(nodes[2].hasAttribute('data-wb-offwindow'), false);
   assert.equal(nodes[2].inert, false);
 
-  // suspendForOverview strips data-board-free, board.style.minHeight, all inline style.top, offwindow & inert.
-  ctx.WsBoardAnchor.select(nodes[15], { smooth: false });
-  ctx.WsBoardAnchor.suspendForOverview();
-  assert.equal(bcol.hasAttribute('data-board-free'), false);
-  assert.equal(board.style.minHeight, '');
-  for (const n of nodes) {
-    assert.equal(n.hasAttribute('data-wb-offwindow'), false);
-    assert.equal(n.inert, false);
-    assert.equal(n.style.top, '');
-  }
-
-  // resumeFromOverview + select restores free-canvas centered on selected card.
-  ctx.WsBoardAnchor.resumeFromOverview();
+  // Overview is a translucent overlay: suspendForOverview/resumeFromOverview are retired,
+  // data-overview leaves READY(free) untouched, and a keyed [data-overview-placeholder]
+  // holds the exact cached slot height and prefix-sum top with 0px geometry shift.
+  assert.equal(ctx.WsBoardAnchor.suspendForOverview, undefined);
+  assert.equal(ctx.WsBoardAnchor.resumeFromOverview, undefined);
   ctx.WsBoardAnchor.select(nodes[8], { smooth: false });
+  const beforeTop8 = nodes[8].style.top;
+  const beforeH8 = ctx.WsBoardAnchor.windowInfo().heightOf(nodes[8]);
+  ctx.doc.documentElement.setAttribute('data-overview', '');
+  const ph8 = makeEl('section', {
+    cls: ['overview-placeholder', 'overview-previewing', 'topic'],
+    attrs: { 'data-overview-placeholder': '', 'data-overview-target-topic': 't8', inert: '', 'aria-hidden': 'true' },
+    offsetHeight: 999,
+  });
+  board.insertBefore(ph8, nodes[8]);
+  ctx.WsBoardAnchor.releaseNode(nodes[8], { keepCoords: true });
+  nodes[8].remove();
+  ctx.WsBoardAnchor.settle({ skipVirtual: true });
   assert.equal(bcol.hasAttribute('data-board-free'), true);
   assert.equal(ctx.WsBoardAnchor.windowInfo().active, true);
-  assert.equal(ctx.WsBoardAnchor.windowInfo().anchorIdx, 8);
+  assert.equal(ph8.style.top, beforeTop8, 'placeholder preserves exact prefix-sum top');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(ph8), beforeH8, 'placeholder height stays locked to cached height');
+  board.insertBefore(nodes[8], ph8);
+  ph8.remove();
+  ctx.doc.documentElement.removeAttribute('data-overview');
+  ctx.WsBoardAnchor.settle();
+  assert.equal(nodes[8].style.top, beforeTop8, 'restored live node returns to exact same prefix-sum top');
 
   // Empty board suspends free-canvas so .empty renders normally.
   while (board.children.length) board.removeChild(board.children[0]);
@@ -562,8 +572,8 @@ test('4. Split data-wb-offwindow hidden vs parked+inert, VIRTUAL_KEEP_ATTRS, Ove
   assert.equal(ctx.WsBoardAnchor.windowInfo().active, false);
 
   // Cross-module call-site contracts in overview.js, cards.js, dashboard-conversation.js.
-  assert.match(overviewSrc, /WsBoardAnchor\.suspendForOverview/);
-  assert.match(overviewSrc, /WsBoardAnchor\.resumeFromOverview/);
+  assert.doesNotMatch(overviewSrc, /suspendForOverview/);
+  assert.doesNotMatch(overviewSrc, /resumeFromOverview/);
   assert.match(overviewSrc, /WsBoardAnchor\.releaseNode/);
   assert.match(cardsSrc, /WsBoardAnchor\.releaseNode/);
   assert.match(convSrc, /kept\.h\.apply\(\);[\s\S]{0,160}WsBoardAnchor\.settle\(\)[\s\S]{0,120}boardDialSync\(\)/);

@@ -151,6 +151,7 @@ function buildFixtureHtml(topicCount = 14) {
     readAsset(WSD, 'dashboard.css'),
     readAsset(WSD, 'dashboard-layout.css'),
     readAsset(WSD, 'dashboard-board.css'),
+    readAsset(WSD, 'dashboard-overview.css'),
     readAsset(WSD, 'dashboard-rail.css'),
     readAsset(WSD, 'dashboard-rail-popovers.css'),
     readAsset(WSD, 'dashboard-rail-leads.css'),
@@ -294,6 +295,13 @@ function buildBootstrapScript(savedCards) {
       function sweepOutImgs() {}
       function syncSpinnerPhases() {}
       function mermaid() {}
+      function math() {}
+      function convoFrame() { return false; }
+      function convoFrameSwap() {}
+      function convoFrameHeights() {}
+      function convoFramesSync() {}
+      function convoFrameNear() { return false; }
+      function convoFrameAllowed() { return false; }
       function syncChips() {}
       ${boardItemMatch[0]}
       ${applySentMatch[0]}
@@ -365,7 +373,6 @@ function buildBootstrapScript(savedCards) {
         palettePick: palettePick,
         applySent: applySent,
         effectJump: effectJump,
-        hasOverviewHeld: function () { return !!boardOverviewHeld; },
       };
     })();`,
   ].join('\n');
@@ -394,22 +401,17 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     t.after(async () => { await ctx.close(); });
 
     // Enter Overview and Quick Look folded Topic 1.
-    await page.evaluate((tid) => {
+    await page.evaluate(() => {
       window.WsCards.decorate();
       window.WsOverview.toggle();
-      const t1 = document.getElementById(tid);
-      // Trigger Quick Look preview by hovering/clicking preview on topic 1.
-      t1.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }));
-    }, topicHexId(1));
-    await page.waitForTimeout(350);
-
-    // Ensure preview is active on Topic 1; if hover timer didn't fire in headless, trigger mouseover/focus.
+    });
+    await page.waitForSelector(`.d-ov-card[data-ov-topic="${topicHexId(1)}"]`, { state: 'visible' });
     const isPreviewing = await page.evaluate((tid) => {
       const n = window.WsOverview.previewNode();
       return !!(n && n.id === tid);
     }, topicHexId(1));
     if (!isPreviewing) {
-      const box = await page.locator(`#${topicHexId(1)}`).boundingBox();
+      const box = await page.locator(`.d-ov-card[data-ov-topic="${topicHexId(1)}"]`).boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + 16);
       await page.waitForTimeout(350);
     }
@@ -742,56 +744,56 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.deepEqual(errors, []);
   });
 
-  await t.test('Finding #11: switching Quick Look from Topic A to Topic B immediately applies boardOverviewHeld to Topic B', async () => {
+  await t.test('Finding #11: live board SSE update while Overview is open applies immediately without freeze and reflects on Quick Look switch', async () => {
     const { ctx, page, errors } = await openHarness(browser, { topicCount: 6 });
     t.after(async () => { await ctx.close(); });
 
     // Open Overview and Quick Look Topic 1.
     await page.evaluate(() => { window.WsOverview.toggle(); });
-    await page.waitForTimeout(100);
-    const box1 = await page.locator(`#${topicHexId(1)}`).boundingBox();
+    await page.waitForSelector(`.d-ov-card[data-ov-topic="${topicHexId(1)}"]`, { state: 'visible' });
+    const box1 = await page.locator(`.d-ov-card[data-ov-topic="${topicHexId(1)}"]`).boundingBox();
     await page.mouse.move(box1.x + box1.width / 2, box1.y + 16);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(250);
 
-    // Emit SSE update changing Topic 2 while Topic 1 is previewed (held in boardOverviewHeld).
+    // Emit SSE update changing Topic 2 (visible, viewport-staged) and Topic 6 (off-viewport, admitted immediately)
+    // while Topic 1 is previewed (no full-board boardOverviewHeld freeze).
     const updatedBoardHtml = Array.from({ length: 6 }, (_, idx) =>
       buildTopicHtml(idx + 1, {
         withAsk: idx === 0,
-        rev: idx === 1 ? 'rev-2-held-v2' : `rev-${idx + 1}-v1`,
+        rev: idx === 1 ? 'rev-2-held-v2' : idx === 5 ? 'rev-6-live-v2' : `rev-${idx + 1}-v1`,
         streamNote: idx === 1 ? 'HeldRevisionForTopic2-v2' : undefined,
       })
     ).join('\n');
 
-    const heldState = await page.evaluate(([t1, html]) => {
+    const liveState = await page.evaluate(([t6, html]) => {
       window.__testApi.swapBoard('h-sse-11', html);
+      const t6Node = document.getElementById(t6);
       return {
         previewId: window.WsOverview.previewNode() ? window.WsOverview.previewNode().id : null,
-        hasHeld: window.__testApi.hasOverviewHeld(),
+        t6Rev: t6Node ? t6Node.getAttribute('data-th') : '',
       };
-    }, [topicHexId(1), updatedBoardHtml]);
-    assert.equal(heldState.previewId, topicHexId(1));
-    assert.equal(heldState.hasHeld, true, 'SSE update held in boardOverviewHeld');
+    }, [topicHexId(6), updatedBoardHtml]);
+    assert.equal(liveState.previewId, topicHexId(1));
+    assert.equal(liveState.t6Rev, 'rev-6-live-v2', 'Off-viewport topic updates live in #bcol without boardOverviewHeld freeze');
 
-    // Switch Quick Look to Topic 2 WITHOUT emitting any further board update.
-    const box2 = await page.locator(`#${topicHexId(2)}`).boundingBox();
+    // Switch Quick Look to Topic 2 via overlay card hover.
+    const box2 = await page.locator(`.d-ov-card[data-ov-topic="${topicHexId(2)}"]`).boundingBox();
     await page.mouse.move(box2.x + box2.width / 2, box2.y + 16);
-    await page.waitForTimeout(350);
+    await page.waitForFunction(t2 => window.WsOverview.previewNode()?.id === t2, topicHexId(2));
 
-    const switched = await page.evaluate((t2) => {
+    const switched = await page.evaluate(() => {
       const live = window.WsOverview.previewNode();
       return {
         previewId: live ? live.id : null,
-        hasHeld: window.__testApi.hasOverviewHeld(),
         rev: live ? live.getAttribute('data-th') : '',
         streamText: live && live.querySelector('#e202') ? live.querySelector('#e202').textContent : '',
       };
-    }, topicHexId(2));
+    });
 
     assert.deepEqual(errors, []);
     assert.equal(switched.previewId, topicHexId(2), 'Quick Look switched to Topic 2');
-    assert.equal(switched.hasHeld, true, 'boardOverviewHeld stays held for Overview tile list / other topics');
-    assert.equal(switched.rev, 'rev-2-held-v2', 'Topic 2 immediately reflects held revision data-th');
-    assert.equal(switched.streamText, 'HeldRevisionForTopic2-v2', 'Topic 2 immediately renders held stream content');
+    assert.equal(switched.rev, 'rev-2-held-v2', 'Topic 2 immediately reflects live revision data-th');
+    assert.equal(switched.streamText, 'HeldRevisionForTopic2-v2', 'Topic 2 immediately renders live stream content');
     assert.deepEqual(errors, []);
   });
 
@@ -1232,9 +1234,10 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       await page.waitForTimeout(350);
     }
 
-    const after = await page.evaluate(() => {
+    const after = await page.evaluate((tid1) => {
       const ph = document.querySelector('#r-board .overview-placeholder');
-      if (ph) ph.focus();
+      const card = document.querySelector(`.d-ov-card[data-ov-topic="${tid1}"]`);
+      if (card) card.focus();
       const phRect = ph ? ph.getBoundingClientRect() : null;
       const phBar = ph ? ph.querySelector(':scope > .tophead > .tbar') : null;
       const phSub = ph ? ph.querySelector(':scope > .tophead > .tsub') : null;
@@ -1244,15 +1247,14 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
         height: phRect ? Math.round(phRect.height) : null,
         tbarPadRight: phBar ? getComputedStyle(phBar).paddingRight : '',
         tsubDisplay: phSub ? getComputedStyle(phSub).display : '',
-        role: ph ? ph.getAttribute('role') : null,
-        ariaLabel: ph ? ph.getAttribute('aria-label') : null,
-        activeIsPh: document.activeElement === ph,
+        phInert: ph ? !!ph.inert : false,
+        phAriaHidden: ph ? ph.getAttribute('aria-hidden') : null,
+        activeIsCard: document.activeElement === card,
+        cardTitle: card ? card.querySelector('.d-ov-title')?.textContent?.trim() : '',
         headInert: phHead ? !!phHead.inert : false,
         headAriaHidden: phHead ? phHead.getAttribute('aria-hidden') : null,
       };
-    });
-
-    const ariaSnap = await page.locator('#r-board .overview-placeholder').ariaSnapshot();
+    }, t1);
 
     assert.deepEqual(errors, []);
     assert.equal(before.tsubDisplay, 'none', 'folded topic hides .tsub before Overview');
@@ -1260,11 +1262,11 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.equal(after.tsubDisplay, 'none', 'folded topic placeholder hides cloned .tsub');
     assert.equal(after.tbarPadRight, before.tbarPadRight, 'folded topic placeholder preserves .tbar padding-right');
     assert.equal(after.height, before.height, 'folded topic placeholder outer height matches folded topic');
-    assert.equal(after.activeIsPh, true, 'keyboard focus lands on placeholder');
-    assert.equal(after.role, 'button', 'placeholder exposes button role');
-    assert.equal(after.ariaLabel, before.tname, 'placeholder aria-label matches original topic title');
+    assert.equal(after.phInert, true, 'placeholder in #bcol is strictly inert');
+    assert.equal(after.phAriaHidden, 'true', 'placeholder in #bcol is aria-hidden');
+    assert.equal(after.activeIsCard, true, 'keyboard focus lands on overlay summary card');
+    assert.equal(after.cardTitle, before.tname, 'overlay summary card exposes original topic title');
     assert.equal(after.headInert, true, 'cloned header controls stay inert');
     assert.equal(after.headAriaHidden, 'true', 'cloned header stays aria-hidden');
-    assert.ok(ariaSnap.includes(`button "${before.tname}"`), `expected ariaSnapshot to expose button "${before.tname}", got: ${ariaSnap}`);
   });
 });

@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The picker must expose the focused header, not merely keep it somewhere in
-// the physical viewport behind a sticky face. Run the actual key handler.
+// Roving keyboard navigation in Overview scrolls only the overlay's own scroll
+// container (overlay.scroll), never #bcol or o.keep.
 func TestOverviewKeyboardExposedViewport(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -15,7 +15,7 @@ func TestOverviewKeyboardExposedViewport(t *testing.T) {
 
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
-	for _, name := range []string{"clearance", "key"} {
+	for _, name := range []string{"revealOverlayCard", "rove", "key"} {
 		pattern := `(?s)\n  function ` + name + `\([^\n]*\) \{.*?\n  \}\n`
 		f := regexp.MustCompile(pattern).FindString(js)
 		if f == "" {
@@ -23,48 +23,67 @@ func TestOverviewKeyboardExposedViewport(t *testing.T) {
 		}
 		src.WriteString(f)
 	}
-	runNode(t, "overview exposed keyboard viewport", `
-var bad = [], on = true, busy = false, pad = "76px", kept = [], viewport = {top:0,bottom:900,height:900};
+	runNode(t, "overview exposed overlay keyboard viewport", `
+var bad = [], on = true, rovedKey = null, kept = [];
 function check(name, got, want) { if (JSON.stringify(got)!==JSON.stringify(want)) bad.push(name+": "+JSON.stringify(got)); }
-function node(name, top) { return {name:name,top:top,hasAttribute:function(){return false;},querySelector:function(){return null;},getBoundingClientRect:function(){return {top:this.top,bottom:this.top+32,height:32};}}; }
-var list=[node("previous",-20),node("next",200)], doc={activeElement:list[1]};
-function items(){return list;}
-function layer(){return "overview";}
-function classify(){return "item";}
-function swallow(){}
-function rove(n){doc.activeElement=n;}
-function scroller(){return {};}
-function view(){return viewport;}
-function getComputedStyle(){return {scrollPaddingTop:pad};}
-function keep(n, offset){kept.push([n.name,offset]);}
+var scrollBox = { scrollTop: 100, getBoundingClientRect: function () { return { top: 80, bottom: 380, height: 300 }; } };
+function card(name, top) {
+  return {
+    name: name, top: top, attrs: { "data-ov-key": "t:" + name },
+    getAttribute: function (k) { return k in this.attrs ? this.attrs[k] : null; },
+    setAttribute: function (k, v) { this.attrs[k] = v; },
+    getBoundingClientRect: function () { return { top: this.top, bottom: this.top + 48, height: 48 }; },
+    focus: function () { doc.activeElement = this; }
+  };
+}
+var list = [card("previous", 40), card("next", 200)];
+var doc = { activeElement: list[1] };
+var overlay = { scroll: scrollBox, cards: new Map([["t:previous", list[0]], ["t:next", list[1]]]) };
+function overlayCards() { return list; }
+function layer() { return "overview"; }
+function classify() { return "item"; }
+function swallow() {}
+function canPreview() { return false; }
+function previewKeepsKey() { return false; }
+function exit() {}
+function keep() { kept.push("keep"); }
 `+src.String()+`
-function up(top) { list[0].top=top;doc.activeElement=list[1];kept=[];key({key:"ArrowUp",target:{}}); }
-up(-20);check("above viewport clears face and fixed host",kept,[["previous",76]]);
-check("roving identity retained",doc.activeElement===list[0],true);
-up(40);check("inside physical viewport but behind face is revealed",kept,[["previous",76]]);
-up(76);check("exact exposed boundary stays put",kept,[]);
-up(200);check("already exposed row stays put",kept,[]);
-list[1].top=890;doc.activeElement=list[0];kept=[];key({key:"ArrowDown",target:{}});
-check("lower edge still uses nearest exposed position",kept,[["next",868]]);
-viewport={top:50,bottom:888,height:838};pad="38px";up(80);
-check("column padding is relative to column top",kept,[["previous",38]]);
-pad="auto";viewport={top:0,bottom:900,height:900};up(-20);
-check("unconfigured host retains zero clearance",kept,[["previous",0]]);
+// ArrowUp to card above scrollBox top (40 < 80+8) scrolls overlay.scroll upward by 40 - 88 = -48.
+key({ key: "ArrowUp", target: list[1] });
+check("above overlay viewport scrolls overlay.scroll up", scrollBox.scrollTop, 52);
+check("roving identity moves to previous", doc.activeElement === list[0], true);
+check("board scroll keep is never called", kept, []);
+// Already exposed card stays put.
+list[1].top = 200;
+key({ key: "ArrowDown", target: list[0] });
+check("already exposed card leaves overlay.scrollTop unchanged", scrollBox.scrollTop, 52);
+// Below overlay viewport (bottom 408 > 380-8=372) scrolls overlay.scroll down by +36.
+list[1].top = 360;
+doc.activeElement = list[0];
+key({ key: "ArrowDown", target: list[0] });
+check("below overlay viewport scrolls overlay.scroll down", scrollBox.scrollTop, 88);
+check("board scroll keep still never called", kept, []);
 process.stdout.write(bad.join("\n"));
 `)
 }
 
-func TestOverviewEntryPreservesReturnOffset(t *testing.T) {
+func TestOverviewDismissDoesNotTouchBoardScroll(t *testing.T) {
 	js := mustAsset(t, "overview.js")
 	for _, want := range []string{
-		`entry = state || { key: identity(n), offset: (n || o.toolbar).getBoundingClientRect().top - v.top };`,
-		`var shown = n ? Math.max(entry.offset, clearance(n)) : entry.offset;`,
-		`motion(before, true, n || o.toolbar, entry.offset, shown, complete)`,
-		`keep(n || o.toolbar, shown)`,
-		`boardTarget && restore === boardTarget ? entry.offset`,
+		`if (!selKey) {`,
+		`teardownPreview();`,
+		`unmountOverlay();`,
+		`root.removeAttribute("data-overview");`,
+		`if (window.wbPill && window.wbPill.apply)`,
+		`commitLand(selKey, done, options);`,
 	} {
 		if !strings.Contains(js, want) {
-			t.Errorf("missing exposure/return contract %q", want)
+			t.Errorf("missing dismiss/commit contract %q", want)
+		}
+	}
+	for _, retired := range []string{"motion(", "suspendForOverview", "resumeFromOverview", "spacer"} {
+		if strings.Contains(js, retired) {
+			t.Errorf("retired flow-switching helper %q must not remain in overview.js", retired)
 		}
 	}
 }

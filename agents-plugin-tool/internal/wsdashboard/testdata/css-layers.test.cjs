@@ -17,7 +17,7 @@ const BIG_MAX = { // files already >= 40960 at HEAD: must not grow
   'dashboard-board.css': 57259,
 };
 const SMALL = [
-  'dashboard-companion.css', 'dashboard-gallery.css', 'dashboard-voice.css',
+  'dashboard-companion.css', 'dashboard-gallery.css', 'dashboard-overview.css', 'dashboard-voice.css',
   'dashboard-companion-quip.css', 'dashboard-daemon-guide.css', 'dashboard-daemon-guide-steps.css',
 ];
 

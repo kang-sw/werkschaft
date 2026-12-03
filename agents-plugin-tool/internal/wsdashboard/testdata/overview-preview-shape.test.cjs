@@ -7,6 +7,8 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const overviewSrc = readAssetSource('wsdashboard', 'overview.js');
 const boardCSS = readAssetSource('wsdashboard', 'dashboard-board.css');
+const overviewCSS = readAssetSource('wsdashboard', 'dashboard-overview.css');
+const shellCSS = readAssetSource('wsdashboard', 'dashboard-shell.css');
 
 function makeMiniDom() {
   const stats = { rafs: 0 };
@@ -36,9 +38,14 @@ function makeMiniDom() {
       this.attrs = {};
       this.children = [];
       this.parentNode = null;
-      this.style = {};
+      this.style = {
+        _vars: {},
+        setProperty(k, v) { this._vars[k] = String(v); },
+        getPropertyValue(k) { return this._vars[k] || ''; },
+      };
       this.hidden = false;
       this.inert = false;
+      this.scrollTop = 0;
       this._text = attrs._text || '';
       this._rect = attrs._rect || { top: 20, bottom: 108, left: 0, right: 400, width: 400, height: 88 };
       this.listeners = {};
@@ -57,11 +64,24 @@ function makeMiniDom() {
         remove: c => {
           self.attrs.class = (self.attrs.class || '').split(/\s+/).filter(x => x && x !== c).join(' ');
         },
+        toggle: (c, force) => {
+          const has = self.classList.contains(c);
+          const want = force === undefined ? !has : !!force;
+          if (want) self.classList.add(c);
+          else self.classList.remove(c);
+          return want;
+        },
       };
       for (const ch of children) this.appendChild(ch);
     }
     get parentElement() { return this.parentNode; }
     get firstChild() { return this.children[0] || null; }
+    get firstElementChild() { return this.children[0] || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.children.indexOf(this);
+      return i >= 0 ? this.parentNode.children[i + 1] || null : null;
+    }
     get className() { return this.attrs.class || ''; }
     set className(v) { this.attrs.class = String(v); }
     get id() { return this.attrs.id || ''; }
@@ -195,10 +215,10 @@ function collectIds(el, out = []) {
   return out;
 }
 
-test('buildPlaceholder clones inert, id-free summary shell for both section.topic and .bcard', () => {
+test('translucent overlay renders summary cards and Quick Look locks inert placeholder height from BoardViewport cache', () => {
   const { El, body, doc, stats } = makeMiniDom();
   const grid = new El('main', { class: 'dgrid live' });
-  const bcol = new El('div', { id: 'bcol' });
+  const bcol = new El('div', { id: 'bcol', _rect: { top: 0, bottom: 900, left: 20, right: 540, width: 520, height: 900 } });
   const board = new El('div', { id: 'r-board', class: 'r-board' });
   const toolbar = new El('div', { class: 'board-toolbar', _rect: { top: -80, bottom: -40, height: 40 } }, [
     new El('button', { class: 'board-overview', _rect: { top: -80, bottom: -40, height: 40 } }),
@@ -257,12 +277,24 @@ test('buildPlaceholder clones inert, id-free summary shell for both section.topi
   body.appendChild(grid);
   body.appendChild(bgal);
 
+  const cachedHeights = new Map([[topic, 420], [card, 180]]);
+  const released = [];
+  const settled = [];
   const storage = {};
   const win = {
     innerWidth: 1600,
     innerHeight: 900,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    WsBoardAnchor: {
+      windowInfo: () => ({
+        indexOf: n => (cachedHeights.has(n) ? 0 : -1),
+        heightOf: n => cachedHeights.get(n),
+      }),
+      releaseNode: (n, opts) => released.push({ n, opts }),
+      settle: opts => settled.push(opts || null),
+    },
+    wsT: k => k,
     addEventListener: () => {},
     removeEventListener: () => {},
   };
@@ -276,7 +308,7 @@ test('buildPlaceholder clones inert, id-free summary shell for both section.topi
       removeItem: k => { delete storage[k]; },
     },
     getComputedStyle: () => ({ overflowY: 'visible', marginBottom: '6px', scrollPaddingTop: '0', getPropertyValue: () => '' }),
-    requestAnimationFrame: fn => { stats.rafs++; return 1; },
+    requestAnimationFrame: () => { stats.rafs++; return 1; },
     performance: { now: () => 0 },
     innerHeight: 900,
     innerWidth: 1600,
@@ -295,55 +327,69 @@ test('buildPlaceholder clones inert, id-free summary shell for both section.topi
     keep: () => {},
   });
 
-  // Enter Overview: topic-alpha immediately enters Quick Look preview.
+  // Enter Overview: standalone overlay mounts on body and alpha enters Quick Look.
   win.WsOverview.toggle();
   assert.equal(win.WsOverview.active(), true);
-  assert.equal(stats.rafs, 0, 'reduced-motion Overview entry queues 0 rAF');
+  assert.equal(stats.rafs, 0, 'Overview entry queues 0 rAF');
+
+  const layer = body.querySelector('.d-ov-layer');
+  assert.ok(layer, 'standalone translucent overlay mounted on body');
+  const ovCards = layer.querySelectorAll('.d-ov-card');
+  assert.equal(ovCards.length, 2, 'overlay renders lightweight summary cards for topic and bcard');
+  assert.equal(ovCards[0].getAttribute('data-ov-topic'), 'alpha');
+  assert.equal(ovCards[0].getAttribute('role'), 'button');
+  assert.equal(ovCards[0].getAttribute('aria-label'), 'Alpha Topic');
+  assert.equal(ovCards[0].querySelector('.d-ov-title').textContent, 'Alpha Topic');
+  assert.equal(ovCards[0].querySelector('.d-ov-recap').textContent, 'Formatted recap text');
+  assert.equal(ovCards[0].classList.contains('d-ov-here'), true);
+  assert.equal(ovCards[0].classList.contains('d-ov-previewing'), true);
+  assert.equal(doc.activeElement, ovCards[0], 'keyboard focus lands on the overlay summary card');
 
   const topicPh = board.querySelector('.overview-placeholder');
   assert.ok(topicPh, 'topic placeholder inserted into board');
-  assert.equal(topicPh.tagName, 'SECTION', 'topic placeholder uses <section> so section.topic[data-size="fold"] rules apply');
-  assert.equal(topicPh.getAttribute('role'), 'button', 'topic placeholder exposes button role');
-  assert.equal(topicPh.getAttribute('aria-label'), 'Alpha Topic', 'topic placeholder exposes original topic accessible label');
-  assert.equal(topicPh.style.height, '92px');
+  assert.equal(topicPh.tagName, 'SECTION', 'topic placeholder uses <section>');
+  assert.equal(topicPh.inert, true, 'placeholder itself is inert');
+  assert.equal(topicPh.getAttribute('aria-hidden'), 'true', 'placeholder is aria-hidden');
+  assert.equal(topicPh.style.height, '420px', 'placeholder locks exact cached BoardViewport height');
   assert.equal(topicPh.getAttribute('data-overview-target-topic'), 'alpha');
   assert.equal(topicPh.hasAttribute('data-topic'), false, 'placeholder must not carry data-topic');
   assert.equal(topicPh.classList.contains('overview-previewing'), true);
   assert.equal(topicPh.classList.contains('topic'), true);
   assert.equal(topicPh.classList.contains('quiet'), true);
-  assert.equal(topicPh.classList.contains('overview-here'), true);
   assert.equal(topicPh.getAttribute('data-state'), 'discussing');
   assert.equal(topicPh.getAttribute('data-size'), 'open');
   assert.equal(topicPh.hasAttribute('data-board-held'), true);
+  assert.equal(released.length, 1);
+  assert.equal(released[0].n, topic);
+  assert.equal(released[0].opts.keepCoords, true);
 
   const clonedHead = topicPh.querySelector(':scope > .tophead');
   assert.ok(clonedHead, 'topic placeholder clones :scope > .tophead');
   assert.equal(clonedHead.inert, true, 'cloned .tophead must be inert');
   assert.equal(clonedHead.getAttribute('aria-hidden'), 'true', 'cloned .tophead must be aria-hidden');
   assert.equal(topicPh.querySelector('.tbody'), null, 'topic body must not be cloned into placeholder');
-  assert.equal(topicPh.querySelector('.tname').textContent, 'Alpha Topic');
-  assert.equal(topicPh.querySelector('.rtext').textContent, 'Formatted recap text');
   assert.deepEqual(collectIds(topicPh), [], 'topic placeholder subtree must contain 0 id attributes');
 
-  // Live topic moved to Quick Look stage keeps its own ids and data-overview-live.
   const stageTopic = bgal.querySelector('.overview-preview-stage > section.topic[data-topic="alpha"]');
   assert.ok(stageTopic, 'live topic moved into .overview-preview-stage');
   assert.equal(stageTopic.hasAttribute('data-overview-live'), true);
   assert.ok(collectIds(stageTopic).includes('th-alpha'), 'live topic keeps its original ids');
 
-  // ArrowDown switches Quick Look preview to .bcard[data-card="term-1"].
+  // ArrowDown switches roving focus and Quick Look preview to .bcard[data-card="term-1"].
   doc.dispatch('keydown', {
     key: 'ArrowDown',
-    target: topicPh,
+    target: ovCards[0],
     preventDefault: () => {},
     stopImmediatePropagation: () => {},
   });
 
+  assert.equal(doc.activeElement, ovCards[1], 'ArrowDown moves roving focus to second overlay card');
+  assert.equal(ovCards[1].classList.contains('d-ov-previewing'), true);
   const cardPh = board.querySelector('.overview-placeholder');
   assert.ok(cardPh, 'bcard placeholder inserted into board');
-  assert.equal(cardPh.getAttribute('role'), 'button', 'bcard placeholder exposes button role');
-  assert.equal(cardPh.getAttribute('aria-label'), 'Terminal 1', 'bcard placeholder exposes original card accessible label');
-  assert.equal(cardPh.style.height, '36px');
+  assert.equal(cardPh.inert, true);
+  assert.equal(cardPh.getAttribute('aria-hidden'), 'true');
+  assert.equal(cardPh.style.height, '180px', 'bcard placeholder locks cached BoardViewport height');
   assert.equal(cardPh.getAttribute('data-overview-target-card'), 'term-1');
   assert.equal(cardPh.hasAttribute('data-card'), false, 'placeholder must not carry data-card');
   assert.equal(cardPh.classList.contains('overview-previewing'), true);
@@ -352,79 +398,35 @@ test('buildPlaceholder clones inert, id-free summary shell for both section.topi
   assert.equal(cardPh.getAttribute('data-file-state'), 'preview');
   assert.equal(cardPh.hasAttribute('data-exited'), true);
   assert.equal(cardPh.getAttribute('data-size'), 'open');
-
-  const clonedBcIn = cardPh.querySelector(':scope > .bc-in');
-  const clonedBcHd = cardPh.querySelector(':scope > .bc-in > .bc-hd');
-  assert.ok(clonedBcIn, 'bcard placeholder wraps header in .bc-in');
-  assert.ok(clonedBcHd, 'bcard placeholder clones .bc-hd');
-  assert.equal(clonedBcIn.inert, true, 'cloned .bc-in must be inert');
-  assert.equal(clonedBcIn.getAttribute('aria-hidden'), 'true');
-  assert.equal(clonedBcHd.inert, true, 'cloned .bc-hd must be inert');
-  assert.equal(clonedBcHd.getAttribute('aria-hidden'), 'true');
   assert.equal(cardPh.querySelector('.bc-body'), null, 'bcard body must not be cloned into placeholder');
-  assert.equal(cardPh.querySelector('.bc-nm').textContent, 'Terminal 1');
   assert.deepEqual(collectIds(cardPh), [], 'bcard placeholder subtree must contain 0 id attributes');
 
-  // Live bcard is now in Quick Look stage, and topic-alpha is restored to board.
   assert.ok(bgal.querySelector('.overview-preview-stage > .bcard[data-card="term-1"]'));
   assert.ok(board.querySelector('section.topic[data-topic="alpha"]'));
   assert.equal(topic.hasAttribute('data-overview-live'), false);
 });
 
-test('dashboard-board.css Overview summary card geometry and inset ring contract', () => {
-  // 1. Overview topic clips vertically so all 4 border-radius corners render cleanly.
-  assert.match(
-    boardCSS,
-    /:root\[data-overview\] \.dgrid:is\(\.live, \.history, \.worktree\) > #bcol \.r-board section\.topic\[data-topic\] \{[^}]*overflow-y:\s*clip;/,
-    'Overview section.topic must use overflow-y: clip'
-  );
-  assert.doesNotMatch(
-    boardCSS,
-    /:root\[data-overview\] \.dgrid:is\(\.live, \.history, \.worktree\) > #bcol \.r-board section\.topic\[data-topic\] \{[^}]*overflow-y:\s*visible;/,
-    'Overview section.topic must not use overflow-y: visible'
-  );
+test('dashboard-overview.css and dashboard-board.css obey stacking, zero-folding, and zero-:has() contracts', () => {
+  assert.match(shellCSS, /--z-overview:\s*50;/, 'shell token defines --z-overview: 50 between panels (40) and popovers (60)');
+  assert.match(overviewCSS, /\.d-ov-layer\s*\{[^}]*z-index:\s*var\(--z-overview,\s*50\)/, 'overlay layer stacks at --z-overview');
+  assert.match(boardCSS, /\.board-state-pop\.tpop\s*\{[^}]*z-index:\s*var\(--z-popovers,\s*60\)/, 'board state popover stacks above overview at --z-popovers');
 
-  // 2. Sticky-mask negative box-shadow is cleared on .tophead in Overview.
-  assert.match(
-    boardCSS,
-    /:root\[data-overview\] \.r-board \.tophead \{[^}]*box-shadow:\s*none;/,
-    'Overview .tophead must clear sticky-mask box-shadow'
-  );
+  // Obsolete :root[data-overview] #bcol folding and flow-mode overrides are retired from dashboard-board.css.
+  assert.doesNotMatch(boardCSS, /:root\[data-overview\]\s+\.r-board\s+section\.topic/, 'no in-board Overview folding rules in dashboard-board.css');
+  assert.doesNotMatch(boardCSS, /:root\[data-overview\]\s+\.dgrid/, 'no in-board Overview free-canvas reset in dashboard-board.css');
 
-  // 3. Overview placeholder uses clean inset primary ring, border: 0, padding: 0, overflow: clip, no dashed border or outline-offset: -1px.
-  const phRuleMatch = boardCSS.match(/:root\[data-overview\] \.r-board \.overview-placeholder \{([^}]*)\}/);
-  assert.ok(phRuleMatch, 'found .overview-placeholder rule');
-  const phBody = phRuleMatch[1];
-  assert.match(phBody, /padding:\s*0;/);
-  assert.match(phBody, /border:\s*0;/);
-  assert.match(phBody, /border-radius:\s*var\(--wb-radius\);/);
-  assert.match(phBody, /overflow:\s*clip;/);
-  assert.match(phBody, /background:\s*var\(--wb-card\);/);
-  assert.match(phBody, /box-shadow:\s*inset 0 0 0 1\.5px var\(--wb-primary\), var\(--wb-shadow\);/);
-  assert.doesNotMatch(phBody, /dashed/, '.overview-placeholder must not use dashed border');
-
-  // 4. No protruding outline-offset: -1px on Overview items or placeholder hover.
-  const overviewBlockMatch = boardCSS.match(/\/\* ===== overview picker \(overview\.js\) =====[\s\S]*?\/\* ===== preview cards/);
-  assert.ok(overviewBlockMatch, 'found overview CSS block');
-  assert.doesNotMatch(overviewBlockMatch[0], /outline-offset:\s*-1px/, 'Overview block must not use outline-offset: -1px');
-  assert.doesNotMatch(overviewBlockMatch[0], /border:\s*1\.5px dashed/, 'Overview block must not use 1.5px dashed border');
-  assert.doesNotMatch(boardCSS, /\.overview-placeholder-(head|title|badge|recap)/, 'obsolete plain-text placeholder classes removed');
+  // Dedicated overview stylesheet uses 0 :has(), clean inset ring, and dims closed non-quiet titles only on overlay cards.
+  assert.doesNotMatch(overviewCSS, /:has\(/, 'dashboard-overview.css must not use :has() selectors');
+  assert.match(overviewCSS, /\.d-ov-card\.d-ov-closed:not\(\.d-ov-quiet\)\s+\.d-ov-title\s*\{\s*opacity:\s*0?\.7;\s*\}/);
+  assert.doesNotMatch(overviewCSS, /\.overview-preview-stage[^}]*\.tname\s*\{[^}]*opacity\s*:/);
+  assert.match(overviewCSS, /\.r-board\s+\.overview-placeholder\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--wb-primary\)/);
+  assert.doesNotMatch(overviewCSS, /dashed/, 'placeholder must not use dashed border');
 });
 
-test('dashboard-board.css Overview free-canvas reset keeps position: relative containing block on cards', () => {
-  const resetRuleMatch = boardCSS.match(
-    /:root\[data-overview\] \.dgrid:is\(\.live, \.history, \.worktree\) > #bcol \.r-board :is\(section\.topic\[data-topic\], \.bcard\[data-card\]\) \{([^}]*)\}/
-  );
-  assert.ok(resetRuleMatch, 'found Overview free-canvas card reset rule');
-  const resetBody = resetRuleMatch[1];
-  assert.match(resetBody, /\bposition:\s*relative;/, 'Overview free-canvas reset must keep position: relative for ::after / .overview-here::before containing block');
-  assert.doesNotMatch(resetBody, /\bposition:\s*static\b/, 'Overview free-canvas reset must not set position: static');
-});
-
-test('folded topic placeholder keeps <section> selector match for folded CSS and preserves accessible name with inert controls', () => {
+test('folded topic placeholder keeps <section> selector match and overlay card retains accessible name', () => {
   const { El, body, doc } = makeMiniDom();
   const grid = new El('main', { class: 'dgrid live' });
-  const bcol = new El('div', { id: 'bcol' });
+  const bcol = new El('div', { id: 'bcol', _rect: { top: 0, bottom: 900, left: 20, right: 540, width: 520, height: 900 } });
   const board = new El('div', { id: 'r-board', class: 'r-board' });
   const toolbar = new El('div', { class: 'board-toolbar', _rect: { top: -80, bottom: -40, height: 40 } }, [
     new El('button', { class: 'board-overview', _rect: { top: -80, bottom: -40, height: 40 } }),
@@ -470,6 +472,7 @@ test('folded topic placeholder keeps <section> selector match for folded CSS and
     innerHeight: 900,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
+    wsT: k => k,
     addEventListener: () => {},
     removeEventListener: () => {},
   };
@@ -495,6 +498,12 @@ test('folded topic placeholder keeps <section> selector match for folded CSS and
   win.WsOverview.mount({ board, toolbar, rid: 'folded-rid', place: () => {}, keep: () => {} });
   win.WsOverview.toggle();
 
+  const ovCard = body.querySelector('.d-ov-card[data-ov-topic="folded-spec"]');
+  assert.ok(ovCard, 'overlay summary card rendered for folded topic');
+  assert.equal(ovCard.getAttribute('role'), 'button');
+  assert.equal(ovCard.getAttribute('aria-label'), 'Folded Spec Topic');
+  assert.equal(doc.activeElement, ovCard, 'keyboard focus lands on the overlay summary card');
+
   const ph = board.querySelector('.overview-placeholder');
   assert.ok(ph, 'folded topic placeholder inserted');
   assert.equal(ph.tagName, 'SECTION', 'folded placeholder must be <section> to match dashboard-board.css folded rules');
@@ -502,12 +511,8 @@ test('folded topic placeholder keeps <section> selector match for folded CSS and
   assert.equal(ph.getAttribute('data-size'), 'fold');
   assert.equal(ph.hasAttribute('data-max'), false);
   assert.equal(ph.hasAttribute('data-overview-live'), false);
-  assert.equal(ph.getAttribute('role'), 'button');
-  assert.equal(ph.getAttribute('aria-label'), 'Folded Spec Topic');
-  assert.equal(doc.activeElement, ph, 'keyboard focus lands on the named placeholder');
-  const clonedHead = ph.querySelector(':scope > .tophead');
-  assert.equal(clonedHead.inert, true, 'cloned header controls stay inert');
-  assert.equal(clonedHead.getAttribute('aria-hidden'), 'true');
+  assert.equal(ph.inert, true);
+  assert.equal(ph.getAttribute('aria-hidden'), 'true');
   assert.match(
     boardCSS,
     /section\.topic\[data-size="fold"\]:not\(\[data-max\]\):not\(\[data-overview-live\]\) > \.tophead > :not\(\.tbar\),[\s\S]*?\{ display: none !important; \}/,
@@ -517,23 +522,5 @@ test('folded topic placeholder keeps <section> selector match for folded CSS and
     boardCSS,
     /section\.topic\[data-size="fold"\]:not\(\[data-max\]\):not\(\[data-overview-live\]\) > \.tophead > \.tbar \{ padding-right: 12px; \}/,
     'folded CSS rule preserves folded header padding on <section class="topic" data-size="fold">'
-  );
-});
-
-test('overview picker dims closed non-quiet topic titles without affecting open, quiet, or previewed topics', () => {
-  const overviewBlockMatch = boardCSS.match(/\/\* ===== overview picker \(overview\.js\) =====[\s\S]*?\/\* ===== preview cards/);
-  assert.ok(overviewBlockMatch, 'overview picker CSS block must exist');
-  const overviewBlock = overviewBlockMatch[0];
-
-  assert.doesNotMatch(overviewBlock, /:has\(/, 'overview CSS block must not use :has() selectors');
-  assert.match(
-    overviewBlock,
-    /:root\[data-overview\] \.r-board section\.topic\.closed:not\(\.quiet\) > \.tophead > \.tbar \.tname\s*\{\s*opacity:\s*0?\.7;\s*\}/,
-    'closed non-quiet overview cards dim only .tname via compositor-clean opacity: .7 inside :root[data-overview] .r-board'
-  );
-  assert.doesNotMatch(
-    overviewBlock,
-    /\.overview-preview-stage[^}]*\.tname\s*\{[^}]*opacity\s*:/,
-    'overview preview stage must not receive the closed-card title dim'
   );
 });
