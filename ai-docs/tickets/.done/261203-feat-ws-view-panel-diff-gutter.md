@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 668f325bafe84c5b
 sage-review-design-reviewed: 668f325bafe84c5b
+completed: 2026-12-04
 ---
 
 # Fix `<ws:view>` Mount Anchoring and Add Sub-Block Diff Gutters
@@ -122,6 +123,11 @@ Ensure panel diff gutters attach to and measure the mounted `div.wsv-mount` inst
 - Targeted Go unit tests for `internal/wswhiteboard` (`go test -run 'TestPanelDiff|TestWSView' ./internal/wswhiteboard` on `w5090`).
 - Full browser acceptance (`TestPanelDiffBrowser` with `WS_PLAYWRIGHT_MODULE` on `w5090`).
 
+### Result (28e4c3b58) - 2026-12-03
+- **What landed:** Redirected `<script type="text/ws-view">` panel-diff anchors onto mounted `div.wsv-mount` nodes regardless of script execution order via `window.wbPanelDiff.{init,rebind,relayout}` in `agents-plugin-tool/internal/wswhiteboard/assets/panel-diff.js` and mount/`sync()` hooks in `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.js`. Added `refreshEnd(body)` for `.pdg-end` placement, anchored `del` immediately before a `<ws:view>` to `div.wsv-mount`'s top edge, restricted nested-list height trimming to `LI` blocks, omitted inline `words()` on un-decomposed whole-view `wsViewBlock` diffs in `panel_diff.go`, and added Go (`panel_diff_test.go`) and light+dark headless Chromium (`panel_diff_browser_test.go`, `testdata/panel-diff.browser.cjs`) regression coverage.
+- **Decisions:** Used `window.wbPanelDiff.rebind(source, target)` + `relayout(mountTarget)` so pre-mounted and post-mounted script orders converge without extra DOM observers or I/O (`T0`).
+- **Verification:** Covered by integrated verification below (`go test -race -count=1 -run 'TestPanelDiff|TestWSView' ./internal/wswhiteboard`, `TestPanelDiffBrowser`, `GOOS=windows go vet ./internal/wswhiteboard/...`).
+
 ### Phase 2: Sub-Block Diff Gutters Inside `<ws:view>` Panels
 
 *Depends on Phase 1 (`div.wsv-mount` anchoring, `ws-view.js` ↔ `panel-diff.js` registration hook, and `<ws:view>` browser test harness).*
@@ -170,3 +176,14 @@ Upgrade paired `<ws:view>` edits from whole-view `~1` diff marks to unit-level d
 #### Verification Boundary
 - Go unit tests (`go test -race -run 'TestPanelDiff|TestWSView' ./internal/wswhiteboard` and Node runtime test `TestWSViewRuntime` on `w5090`).
 - Full browser acceptance (`TestPanelDiffBrowser` and `TestWSViewBrowser` with `WS_PLAYWRIGHT_MODULE` on `w5090`).
+
+### Result (6a72cd625) - 2026-12-04
+- **What landed:**
+  - **Server decomposition (`a47a3aede`, `6a72cd625`):** Added `agents-plugin-tool/internal/wswhiteboard/ws_view_diff.go` and `ws_view_diff_test.go` and wired `panel_diff.go` / `ws_view.go` to emit server-authored `data-wsv-diff` JSON (`{items:[{k,loc,after?,cont?,old?,words?,wd?}]}`) exclusively on `<script type="text/ws-view">` while keeping `<script>` text byte-clean (`TestWSViewDiffSnapshot`). Implemented deterministic HTML5 structural locators matching `ws-view.js` preprocessing (Mermaid -> term bodies -> self-closing expansion), identity-aware monotone DP alignment (`id` > `num` > `title` > similarity for `<v:beat>`/`<v:step>`; `value` > `label` for `<v:tab>`), hierarchical non-overlapping diffs, transparent wrapper + list container (`<ul>`/`<ol>`) residue marks for pure and mixed edits (`(72)`), opaque `<v:mermaid>`, reference-neutral count/render agreement, `maxDiffCells`/depth fallback, and server-sanitized/escaped `.pdg-gone` snapshots (`(74)`).
+  - **Client gutters, styling, and tests (`1a3e03616`):** Added `assignSourceLocators` + `locatorMap`/`containerBodyMap` + server-only `data-wsv-diff` registration (with reverse-order `mountTarget.__wsvPanelDiff` queueing and `<v:deep>` / `transitionend` / `sync()` relayout) in `assets/ws-view.js`, `registerView` + list-valid `insertViewGone` + hidden-container `resolveVisibleAnchor` (`(73)`: inactive `.wsv-tab-panel[hidden]`, false `.wsv-when[hidden]`, closed `.wsv-drawer[data-ws-open="false"]` with `grid-template-rows: 0fr`) in `assets/panel-diff.js`, and light+dark compare-mode tonal washes in `assets/page-panel-diff.css` and `assets/ws-view.css` (preserving `.wsv-scannable-list > li::before`, `[data-wb-max]` flex sizing, `.wsv-focused` fullscreen behavior, and Option A 340px flowchart cards). Extended `testdata/ws-view.test.cjs`, `panel_diff_browser_test.go`, and `testdata/panel-diff.browser.cjs`.
+- **Review & fixes:** Independent `code-review-lite` found 0 Critical, 1 Important, 0 Minor (`ws_view_diff.go:399` flattened `<ul>`/`<ol>` without list kind/attribute residue, dropping `ul`->`ol` in mixed edits under `(72)`). Fixed in `6a72cd625` by treating `<ul>`/`<ol>` as structural list wrapper units (shared `list` similarity prefix, kind+attrs in residue, `<li>` owning nested lists while keeping `omitLists=true` for `<li>` mod/word diffs) with Go regression coverage (`TestWSViewDiffListContainerChanges`).
+- **Verification:**
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 -run 'TestPanelDiff|TestWSView' ./internal/wswhiteboard` -> PASS (`3.107s`)
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -v -count=1 -run 'TestWSViewRuntime|TestWSViewDiffSnapshot' ./internal/wswhiteboard` -> PASS (`TestWSViewDiffSnapshot`, `TestWSViewRuntime` 20/20 Node tests)
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE PLAYWRIGHT_BROWSERS_PATH=/Users/kang-sw/Library/Caches/ms-playwright WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright go test -v -count=1 -run 'TestPanelDiffBrowser|TestWSViewBrowser|TestWSViewFullscreenBrowser' ./internal/wswhiteboard` -> PASS (`TestPanelDiffBrowser` 6.70s, `TestWSViewBrowser` 66.70s, `TestWSViewFullscreenBrowser` 3.68s)
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wswhiteboard/...` -> PASS (0 diagnostics)
