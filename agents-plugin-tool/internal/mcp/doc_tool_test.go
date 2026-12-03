@@ -1,0 +1,585 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsfs"
+)
+
+func docJSON(t *testing.T, s *Server, key string, args map[string]any, out any) string {
+	t.Helper()
+	copyArgs := map[string]any{"format": "json"}
+	for k, v := range args {
+		copyArgs[k] = v
+	}
+	if key != "" {
+		copyArgs["session_key"] = key
+	}
+	raw := callToolOnce(t, s, 1, "doc", copyArgs)
+	if callResponseIsError(t, raw) {
+		t.Fatalf("doc %v: %s", copyArgs, raw)
+	}
+	text := toolText(t, raw)
+	if err := json.Unmarshal([]byte(text), out); err != nil {
+		t.Fatalf("doc JSON: %v\n%s", err, text)
+	}
+	return text
+}
+
+func docList(t *testing.T, s *Server, key string, args map[string]any) docOverview {
+	t.Helper()
+	var overview docOverview
+	docJSON(t, s, key, args, &overview)
+	if overview.Count != len(overview.Tools) {
+		t.Fatalf("count=%d tools=%d", overview.Count, len(overview.Tools))
+	}
+	return overview
+}
+
+// Exercise all discovery paths; the only difference between a hidden tool
+// refusal and a nonexistent one must be the echoed request.
+func assertDocVisibility(t *testing.T, s *Server, key, name string, visible bool) {
+	t.Helper()
+	has := func(list docOverview) bool {
+		return slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name })
+	}
+	overview := docList(t, s, key, nil)
+	if has(overview) != visible {
+		t.Fatalf("%s overview visibility=%v want %v", name, has(overview), visible)
+	}
+	// A visible description may already refer to another tool; that is still
+	// a valid search hit. Only the hidden entry itself must stay absent.
+	search := docList(t, s, key, map[string]any{"query": name})
+	if has(search) != visible {
+		t.Fatalf("%s search visibility: %+v", name, search)
+	}
+	args := map[string]any{"tool": name, "format": "json"}
+	if key != "" {
+		args["session_key"] = key
+	}
+	raw := callToolOnce(t, s, 1, "doc", args)
+	if callResponseIsError(t, raw) == visible {
+		t.Fatalf("%s exact lookup: %s", name, raw)
+	}
+	if !visible {
+		want := "tool not found or not available in this session: " + name
+		if text := toolText(t, raw); text != want {
+			t.Fatalf("leaking refusal: %q want %q", text, want)
+		}
+		args["tool"] = "nonexistent.doc-test"
+		missing := callToolOnce(t, s, 1, "doc", args)
+		if !callResponseIsError(t, missing) || strings.ReplaceAll(missing, "nonexistent.doc-test", name) != raw {
+			t.Fatalf("hidden and nonexistent refusals differ:\n%s\n%s", raw, missing)
+		}
+	}
+}
+
+func decodeDocValue(t *testing.T, v any) any {
+	t.Helper()
+	var out any
+	if err := json.Unmarshal(mustGoldenJSON(t, v), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestDocLookupAndFilters(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	s := newCallTestServer(root)
+	defer s.Close()
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toolSchemaRequiresSessionKey("doc") || !toolDeclaresSessionKey("doc") ||
+		readOnlyRefusedTool("doc", nil) || noAgentHiddenTool("doc") || isLeadOnlyTool("doc") {
+		t.Fatal("doc must be unkeyed, read-only, and role-open")
+	}
+	meta, ok := ToolCatalogMetadata("doc")
+	if !ok || meta.ReturnType != "string" || meta.Tier != ToolTierDirect {
+		t.Fatalf("doc catalog: %+v", meta)
+	}
+	var detail map[string]any
+	docJSON(t, s, key, map[string]any{"tool": " git.status "}, &detail)
+	if detail["canonical_name"] != "git.status" || detail["name"] != "git.status" ||
+		!strings.HasPrefix(detail["signature"].(string), "ws.git.status(") {
+		t.Fatal(detail)
+	}
+	want, _ := ToolCatalogDetailForTool(generatedToolDefsByNames("git.status")[0], BriefCatalogOptions{})
+	if !reflect.DeepEqual(detail["input_schema"], decodeDocValue(t, want.InputSchema)) || detail["description"] != want.Description {
+		t.Fatal("detail did not retain full visible schema")
+	}
+	for _, prefix := range []string{"ws/", "ws:"} {
+		var got map[string]any
+		docJSON(t, s, key, map[string]any{"tool": prefix + "git.status"}, &got)
+		if !reflect.DeepEqual(got, detail) {
+			t.Fatalf("qualified lookup differs: %+v", got)
+		}
+	}
+	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"tool": "doc", "session_key": key}))
+	for _, fragment := range []string{"doc T0", "ws.doc(", "tier?: 0 | 1 | 2", "(optional)", "enum=[0,1,2]", "schema:"} {
+		if !strings.Contains(text, fragment) {
+			t.Fatalf("text missing %q: %s", fragment, text)
+		}
+	}
+	overview := docList(t, s, key, nil)
+	for i := 1; i < len(overview.Tools); i++ {
+		a, b := overview.Tools[i-1], overview.Tools[i]
+		if docNamespace(a.CanonicalName) > docNamespace(b.CanonicalName) ||
+			docNamespace(a.CanonicalName) == docNamespace(b.CanonicalName) && a.Name >= b.Name {
+			t.Fatal("unstable overview order")
+		}
+	}
+	if !reflect.DeepEqual(overview, docList(t, s, key, nil)) {
+		t.Fatal("nondeterministic overview")
+	}
+	text = toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"session_key": key}))
+	for _, fragment := range []string{"visible tools", "ws/doc({ tool: \"...\" })", "\ngit:\n", "git.status T1"} {
+		if !strings.Contains(text, fragment) {
+			t.Fatalf("overview missing %q", fragment)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		args  map[string]any
+		check func(docEntry) bool
+	}{
+		{"keyword", map[string]any{"query": "  BRANCH AND WORKTREE STATUS  "}, func(e docEntry) bool { return e.CanonicalName == "git.status" }},
+		{"namespace", map[string]any{"namespace": " GIT "}, func(e docEntry) bool { return strings.HasPrefix(e.CanonicalName, "git.") }},
+		{"single segment", map[string]any{"namespace": " DOC "}, func(e docEntry) bool { return e.CanonicalName == "doc" }},
+		{"direct", map[string]any{"tier": 0}, func(e docEntry) bool { return e.Tier == 0 }},
+		{"core", map[string]any{"tier": 1}, func(e docEntry) bool { return e.Tier == 1 }},
+		{"on demand", map[string]any{"tier": 2}, func(e docEntry) bool { return e.Tier == 2 }},
+		{"combined", map[string]any{"namespace": "git", "query": "status", "tier": 1}, func(e docEntry) bool { return e.CanonicalName == "git.status" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := docList(t, s, key, tc.args)
+			if list.Count == 0 {
+				t.Fatal("empty filtered results")
+			}
+			for _, e := range list.Tools {
+				if !tc.check(e) {
+					t.Fatalf("filter mismatch: %+v", e)
+				}
+			}
+			if q, ok := tc.args["query"].(string); ok && list.Filters.Query != strings.TrimSpace(q) {
+				t.Fatal(list.Filters)
+			}
+			if n, ok := tc.args["namespace"].(string); ok && list.Filters.Namespace != strings.TrimSpace(n) {
+				t.Fatal(list.Filters)
+			}
+		})
+	}
+	for _, tier := range []any{-1, 3, 0.5, "1", nil, true} {
+		raw := callToolOnce(t, s, 1, "doc", map[string]any{"tier": tier})
+		if !callResponseIsError(t, raw) || toolText(t, raw) != "doc: tier must be 0, 1, or 2" {
+			t.Fatalf("invalid tier %v: %s", tier, raw)
+		}
+	}
+	raw := callToolOnce(t, s, 1, "doc", map[string]any{"unexpected": true})
+	if !callResponseIsError(t, raw) || !strings.Contains(raw, "unexpected") {
+		t.Fatal("central precheck bypassed")
+	}
+}
+
+func TestDocAliasesHostedIdentityAndDirectTools(t *testing.T) {
+	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
+	defer s.Close()
+	if !listedToolNames(t, s)["doc"] || !s.isDirectTool(connectionDescriptor{}, "doc") {
+		t.Fatal("doc must always be direct")
+	}
+	var canonical, aliased map[string]any
+	docJSON(t, s, "", map[string]any{"tool": "git.status"}, &canonical)
+	docJSON(t, s, "", map[string]any{"tool": "git_status"}, &aliased)
+	if !reflect.DeepEqual(canonical, aliased) || aliased["name"] != "git_status" ||
+		!strings.HasPrefix(aliased["signature"].(string), "ws.git_status(") {
+		t.Fatalf("alias detail: %+v", aliased)
+	}
+	for _, args := range []map[string]any{nil, {"session_key": nil}, {"session_key": " "}} {
+		list := docList(t, s, "", args)
+		if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == "workflow_state" }) {
+			t.Fatal("hosted key was not auto-filled")
+		}
+	}
+	assertDocVisibility(t, s, f.child, "workflow_state", false)
+	assertDocVisibility(t, s, f.hosted, "workflow_state", true)
+	raw := callToolOnce(t, s, 1, "doc", map[string]any{"session_key": f.peer})
+	if !callResponseIsError(t, raw) || !strings.Contains(raw, "descendant sessions") {
+		t.Fatal("hosted foreign-key gate bypassed")
+	}
+}
+
+func TestDocRoleAndPermissionVisibility(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name                      string
+		role                      toolRole
+		level                     string
+		commit, workflow, acquire bool
+	}{
+		{"lead", roleLead, "full", true, true, true},
+		{"delegate", roleDelegate, "workdir-write", true, false, true},
+		{"leaf", roleLeaf, "full", false, false, false},
+		{"unkeyed", "", "full", false, false, false},
+		{"read-only", roleDelegate, "read-only", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(wsagent.EnvPermissionLevel, tc.level)
+			s := newCallTestServer(root)
+			defer s.Close()
+			key := ""
+			if tc.role != "" {
+				var err error
+				key, err = s.sessions.mint(root, tc.role, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertDocVisibility(t, s, key, "git.status", true)
+			assertDocVisibility(t, s, key, "git.commit", tc.commit)
+			assertDocVisibility(t, s, key, "workflow_state", tc.workflow)
+			assertDocVisibility(t, s, key, "worktree.acquire", tc.acquire)
+			assertDocVisibility(t, s, key, "doc", true)
+		})
+	}
+}
+
+func TestDocAgentlessAndProfileVisibility(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envNoAgent, "1")
+	t.Setenv(envAllowedTools, "")
+	s := NewServer(t.TempDir(), "test")
+	defer s.Close()
+	assertDocVisibility(t, s, "", "agent.spawn", false)
+	assertDocVisibility(t, s, "", "exec.run", false)
+	assertDocVisibility(t, s, "", "doc", true)
+	t.Setenv(envNoAgent, "")
+	t.Setenv(envAllowedTools, "doc,git.status")
+	profile := NewServer(t.TempDir(), "test")
+	defer profile.Close()
+	assertDocVisibility(t, profile, "", "git.status", true)
+	assertDocVisibility(t, profile, "", "git.log", false)
+	assertDocVisibility(t, profile, "", "doc", true)
+}
+
+func TestDocCompanionVisibilityAndPhonePiggyback(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "ai-docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := newCallTestServer(root)
+	defer s.Close()
+	host := &testCompanionHost{}
+	s.companion = host
+	body := mintCompanionTestKey(t, s, root, CompanionRoleBody)
+	work := mintCompanionTestKey(t, s, root, CompanionRoleWork)
+	assertDocVisibility(t, s, body, "doc", true)
+	assertDocVisibility(t, s, body, "project_tree", true)
+	assertDocVisibility(t, s, body, "git.commit", false)
+	assertDocVisibility(t, s, body, "studio.inspect", false)
+	raw := callToolOnce(t, s, 1, "project_tree", map[string]any{"session_key": body})
+	if callResponseIsError(t, raw) {
+		t.Fatalf("companion project_tree dispatch: %s", raw)
+	}
+	// An enqueued message deterministically triggers the badge. JSON must
+	// parse with the same unread message that appends a badge to text.
+	if _, _, err := host.store.EnqueueUserMessage("phone ping"); err != nil {
+		t.Fatal(err)
+	}
+	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"session_key": body, "tool": "doc"}))
+	if !strings.Contains(text, "[phone buzz: 1 unread]") {
+		t.Fatal(text)
+	}
+	docList(t, s, body, nil)
+	if _, err := host.CompanionPhonePickup(body); err != nil {
+		t.Fatal(err)
+	}
+	assertDocVisibility(t, s, body, "doc", true)
+	assertDocVisibility(t, s, body, "project_tree", false)
+	assertDocVisibility(t, s, body, companionSpeakTool, false)
+	assertDocVisibility(t, s, work, "doc", true)
+	assertDocVisibility(t, s, work, "project_tree", true)
+	assertDocVisibility(t, s, work, companionPhonePickupTool, false)
+	assertDocVisibility(t, s, work, "studio.inspect", false)
+	if !companionWorkAllowsWithoutApproval("doc", nil) {
+		t.Fatal("doc requires companion-work approval")
+	}
+}
+
+func TestDocRigStudioRefusal(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	base := NewServer(root, "test")
+	defer base.Close()
+	key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
+	s := hostedStudioServer(root, key, wsagent.BackendAgy, &fakeStudioHost{})
+	defer s.Close()
+	if listedToolNames(t, s)["doc"] {
+		t.Fatal("studio lists doc")
+	}
+	raw := callToolOnce(t, s, 1, "doc", map[string]any{"tool": "studio.inspect"})
+	if !callResponseIsError(t, raw) || !strings.Contains(raw, "rig-studio") {
+		t.Fatalf("studio doc gate bypassed: %s", raw)
+	}
+	ordinary := newCallTestServer(root)
+	defer ordinary.Close()
+	assertDocVisibility(t, ordinary, "", "studio.inspect", false)
+}
+
+func TestDocOptInVisibility(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			s := f.server
+			s.conversation = "lead"
+			s.recordReader = newTestRecordReader(wsagent.Record{ReplyID: "lead", Lead: true, DashboardControlAccess: enabled})
+			s.dashboardControlEffective = enabled
+			s.daemonControl = newFakeGuideHost()
+			s.convHistoryListed = enabled
+			s.conv = &fakeConvHost{access: map[string]bool{"lead": enabled}}
+			s.extChat = extChatTestHost(t)
+			if enabled {
+				s.extChatListed = []string{"chat-test"}
+			}
+			for _, name := range []string{daemonTabsTool, convSessionsTool, extChatSearchTool} {
+				assertDocVisibility(t, s, f.key, name, enabled)
+			}
+		})
+	}
+	// Live revocation narrows discovery even while start-time snapshots
+	// continue advertising opt-in schemas.
+	t.Run("live revocation", func(t *testing.T) {
+		f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+		s := f.server
+		s.conversation = "lead"
+		s.convHistoryListed = true
+		s.conv = &fakeConvHost{access: map[string]bool{"lead": false}}
+		s.extChat = extChatTestHost(t)
+		s.extChatListed = []string{"chat-test"}
+		s.recordReader = newTestRecordReader(wsagent.Record{ReplyID: "lead", Lead: true, ClosedAt: "closed"})
+		assertDocVisibility(t, s, f.key, convSessionsTool, false)
+		assertDocVisibility(t, s, f.key, extChatSearchTool, false)
+	})
+}
+
+func TestDocCutoverVisibility(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			if enabled {
+				hosted := &execjob.Hosted{}
+				f.server.conversation = "lead"
+				f.server.execCutover = wsagent.BackendWerk
+				f.server.exec = func() *execjob.Hosted { return hosted }
+				f.server.fileWrites = &FileWriteSession{
+					Root: f.root, Authority: wsfs.AuthorityFull,
+					Record: func(context.Context, FileWriteCall) error {
+						t.Fatal("documentation executed a file mutation")
+						return nil
+					},
+				}
+			}
+			names := append(slices.Clone(cutoverExecTools), fsReadToolNames...)
+			names = append(names, "fs.edit", "fs.write")
+			for _, name := range names {
+				assertDocVisibility(t, f.server, f.key, name, enabled)
+			}
+		})
+	}
+}
+
+func TestDocVisibleTransformations(t *testing.T) {
+	t.Run("forwarding worker", func(t *testing.T) {
+		setupMailboxTestEnv(t)
+		t.Setenv(wsagent.EnvPiToken, "token")
+		t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
+		t.Setenv(envAllowedTools, strings.Join(wsagent.AgentWSTools, ","))
+		root := t.TempDir()
+		s := NewServer(root, "test")
+		defer s.Close()
+		key, err := s.sessions.mint(root, roleDelegate, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail map[string]any
+		raw := docJSON(t, s, key, map[string]any{"tool": "agent.spawn"}, &detail)
+		for _, fragment := range []string{"Your own ws session key, from your instructions.", "your own working directory"} {
+			if !strings.Contains(raw, fragment) {
+				t.Fatalf("worker wording missing %q: %s", fragment, raw)
+			}
+		}
+	})
+	for _, enabled := range []bool{false, true} {
+		t.Run("compact summary "+strconv.FormatBool(enabled), func(t *testing.T) {
+			var agents AgentHost = newFakePiAgents()
+			if enabled {
+				agents = fakePiAgentsLeadModeWS{newFakePiAgents()}
+			}
+			f := agentLeadFixture(t, wsManifests(), agents)
+			if enabled {
+				f.server.conversation = "lead"
+			}
+			var detail map[string]any
+			raw := docJSON(t, f.server, f.key, map[string]any{"tool": "compact"}, &detail)
+			schema := detail["input_schema"].(map[string]any)
+			_, present := schema["properties"].(map[string]any)["summary"]
+			if present != enabled || strings.Contains(detail["signature"].(string), "summary?") != enabled {
+				t.Fatalf("summary visibility=%v want %v: %s", present, enabled, raw)
+			}
+			// Search covers visible tool descriptions, not parameter text.
+			search := docList(t, f.server, f.key, map[string]any{"query": "Self-compaction prose and reread paths"})
+			if search.Count != 0 {
+				t.Fatal("search consulted parameter text")
+			}
+			search = docList(t, f.server, f.key, map[string]any{"query": "Queue compaction"})
+			if !slices.ContainsFunc(search.Tools, func(e docEntry) bool { return e.CanonicalName == "compact" }) {
+				t.Fatal("visible description not searchable")
+			}
+		})
+	}
+}
+
+func TestDocFerruleObscurityAndNamespace(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envNamespace, "wsflow")
+	root := t.TempDir()
+	s := newCallTestServer(root)
+	defer s.Close()
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := "Reserved workflow primitive. See wsflow:workflow-manual before use."
+	for _, args := range []map[string]any{{"tool": bootstrapToolName}, {"query": bootstrapToolName}} {
+		args["session_key"] = key
+		text := toolText(t, callToolOnce(t, s, 1, "doc", args))
+		if !strings.Contains(text, reserved) || strings.Contains(text, "parent_session_key") || strings.Contains(text, "ws:") {
+			t.Fatal(text)
+		}
+		if args["tool"] != nil && text != reserved {
+			t.Fatal("ferrule exposes more than reserved text")
+		}
+	}
+	var exact map[string]any
+	docJSON(t, s, key, map[string]any{"tool": bootstrapToolName}, &exact)
+	if !reflect.DeepEqual(exact, map[string]any{"description": reserved}) {
+		t.Fatal(exact)
+	}
+	overview := docList(t, s, key, nil)
+	for _, e := range overview.Tools {
+		if e.CanonicalName == bootstrapToolName && e.Brief != reserved {
+			t.Fatal(e)
+		}
+	}
+	if list := docList(t, s, key, map[string]any{"query": "parent_session_key"}); list.Count != 0 {
+		t.Fatal("ferrule private parameters searchable")
+	}
+	var detail map[string]any
+	raw := docJSON(t, s, key, map[string]any{"tool": "doc"}, &detail)
+	if !strings.HasPrefix(detail["signature"].(string), "wsflow.doc(") || strings.Contains(raw, "visible ws tools") {
+		t.Fatal(raw)
+	}
+	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"session_key": key}))
+	if !strings.Contains(text, "wsflow/doc(") || strings.Contains(text, "ws/doc(") {
+		t.Fatal(text)
+	}
+}
+
+func TestDocMailboxPiggyback(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv(envMailbox, "alice@worktree")
+	a := NewServer(root, "test")
+	defer a.Close()
+	keyA := mailboxLogin(t, a, 1, root)
+	t.Setenv(envMailbox, "")
+	b := NewServer(root, "test")
+	defer b.Close()
+	keyB := mailboxLogin(t, b, 1, root)
+	callToolWithKey(t, b, 2, keyB, "mailbox.send", map[string]any{"to": "alice@worktree", "content": "doc mail"})
+	docList(t, a, keyA, nil)
+	text := callToolWithKey(t, a, 3, keyA, "doc", map[string]any{"tool": "doc"})
+	if !strings.Contains(text, "unread 1") {
+		t.Fatalf("doc lost mailbox badge: %s", text)
+	}
+}
+
+func TestCompanionAllowlistCanonicalNames(t *testing.T) {
+	if !companionBodyBaseAllows("project_tree") || !companionWorkAllowsWithoutApproval("project_tree", nil) {
+		t.Fatal("canonical project_tree must be companion-accessible")
+	}
+	registered := map[string]bool{}
+	for _, tool := range tools() {
+		registered[tool["name"].(string)] = true
+	}
+	// Only case literals in these functions are exact tool names; prefix
+	// predicates and argument values are intentionally outside this check.
+	source, err := os.ReadFile("server_inventory.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "server_inventory.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := []string{"companionBodyBaseAllows", "companionBodyPhonePostureAllows", "companionWorkAllowsWithoutApproval"}
+	found := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !slices.Contains(targets, fn.Name.Name) {
+			continue
+		}
+		found++
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			clause, ok := node.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			for _, expr := range clause.List {
+				lit, ok := expr.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				name, err := strconv.Unquote(lit.Value)
+				if err != nil || !registered[name] {
+					t.Errorf("%s references unregistered tool %q", fn.Name.Name, name)
+				}
+			}
+			return true
+		})
+	}
+	if found != len(targets) {
+		t.Fatalf("found %d allowlists", found)
+	}
+	for _, name := range []string{"doc", "project_tree"} {
+		if !registered[name] || !companionBodyBaseAllows(name) || !companionWorkAllowsWithoutApproval(name, nil) {
+			t.Fatal(name)
+		}
+	}
+	if !companionBodyPhonePostureAllows("doc") {
+		t.Fatal("phone posture refuses doc")
+	}
+	if !slices.Contains(wsagent.ChildSafeWSTools, "doc") || !slices.Contains(wsagent.AgentWSTools, "doc") {
+		t.Fatal("child loadouts missing doc")
+	}
+}

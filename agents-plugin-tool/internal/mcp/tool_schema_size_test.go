@@ -143,6 +143,9 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 				if isAgentTool(tool.name) {
 					agentSizes[tool.name] = tool.size
 				}
+				if tool.name == "doc" {
+					t.Logf("doc: %d B", tool.size)
+				}
 				if tool.name == "compact" {
 					seenCompact = &tool
 				}

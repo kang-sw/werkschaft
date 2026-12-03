@@ -272,6 +272,8 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case "doc":
+		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":
 		var names []string
 		for _, tool := range s.callDiscoveryTools(callerKey, caller, callerFound) {

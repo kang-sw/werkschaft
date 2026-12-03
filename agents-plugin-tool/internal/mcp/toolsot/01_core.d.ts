@@ -1,6 +1,29 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
+   * Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.
+   * @tier 0
+   * @brief Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.
+   * @additionalProperties false
+   */
+  function doc(args: {
+    /** Exact tool name (canonical or advertised alias) to inspect in full. */
+    tool?: string;
+    /** Case-insensitive keyword search across visible tool names, briefs, and descriptions. */
+    query?: string;
+    /** Filter visible tools by namespace prefix (e.g. "git", "tickets", "daemon", "conv"). */
+    namespace?: string;
+    /** Optional catalog tier filter: 0 (direct), 1 (core catalog), or 2 (on-demand). */
+    tier?: 0 | 1 | 2;
+    /** Caller ws session key for visibility and authority filtering. */
+    session_key?: string;
+    /** "json" for structured output; compact text by default. */
+    format?: string;
+  }): string;
+}
+
+declare namespace ws {
+  /**
    * Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.
    * @tier 1
    * @brief Queue compaction at the next hosted idle boundary; queued means pending. Defaults to self.
