@@ -201,3 +201,65 @@ func TestServiceEchoWithLostRPCResponseAndPendingMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceUncachedAndTombstonedMutations(t *testing.T) {
+	for _, state := range []string{"uncached", "tombstoned"} {
+		for _, method := range []string{MethodMsgEdit, MethodMsgDelete, MethodMsgReact} {
+			t.Run(state+"/"+method, func(t *testing.T) {
+				s, runtime := serviceFixture(t)
+				ctx := context.Background()
+				target := MessageTarget{ConversationTarget{"w", "c"}, "m"}
+				if state == "tombstoned" {
+					tomb := chatRecord("chat.message", "m", nil)
+					tomb.Tombstone = true
+					chatUpsert(t, s.cache, "test-chat", tomb)
+				}
+				runtime.handle = func(method string, in, out any) error {
+					switch method {
+					case MethodMsgEdit:
+						return reply(out, EditResult{ExtMsgID: "m", EditedTsMs: 2})
+					case MethodMsgDelete:
+						return reply(out, DeleteResult{ExtMsgID: "m", DeletedAtMs: 3})
+					default:
+						return reply(out, ReactResult{ExtMsgID: "m", Reactions: []Reaction{{Emoji: "ok", Count: 1}}})
+					}
+				}
+				var err error
+				switch method {
+				case MethodMsgEdit:
+					_, err = s.Edit(ctx, "test-chat", EditParams{MessageTarget: target, TextMD: "edited"})
+				case MethodMsgDelete:
+					_, err = s.Delete(ctx, "test-chat", target)
+				case MethodMsgReact:
+					_, err = s.React(ctx, "test-chat", ReactParams{MessageTarget: target, Emoji: "ok", Action: "add"})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(runtime.calls) != 1 || runtime.calls[0] != method {
+					t.Fatalf("calls=%v", runtime.calls)
+				}
+				msg, ok, err := s.Message(ctx, "test-chat", "w", "c", "m")
+				if err != nil || ok {
+					t.Fatalf("message=%+v found=%t err=%v", msg, ok, err)
+				}
+				rec, found, err := s.cache.GetRecord(ctx, "test-chat", "chat.message", targetKey(target))
+				if err != nil || found != (state == "tombstoned") || found && !rec.Tombstone {
+					t.Fatalf("source=%+v found=%t err=%v", rec, found, err)
+				}
+
+			})
+		}
+	}
+}
+
+func TestServiceEditRejectsInvalidMentionsBeforeRPC(t *testing.T) {
+	negative := -1
+	for _, mention := range []Mention{{ExtUserID: ""}, {ExtUserID: "u", Offset: &negative}} {
+		s, runtime := serviceFixture(t)
+		_, err := s.Edit(context.Background(), "test-chat", EditParams{MessageTarget: MessageTarget{ConversationTarget{"w", "c"}, "m"}, TextMD: "edit", Mentions: []Mention{mention}})
+		if err == nil || len(runtime.calls) != 0 {
+			t.Fatalf("mention=%+v calls=%v err=%v", mention, runtime.calls, err)
+		}
+	}
+}

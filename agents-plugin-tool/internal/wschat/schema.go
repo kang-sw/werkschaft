@@ -103,17 +103,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(
 );
 CREATE TRIGGER IF NOT EXISTS chat_messages_ai AFTER INSERT ON chat_messages BEGIN
     INSERT INTO chat_messages_fts(rowid, plain_fallback, text_md, mail_subject, attachment_names)
-    VALUES (new.rowid, new.plain_fallback, new.text_md, new.mail_subject, new.attachment_names);
+    VALUES (new.rowid, replace(replace(replace(replace(replace(new.plain_fallback, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), replace(replace(replace(replace(replace(new.text_md, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), new.mail_subject, new.attachment_names);
 END;
 CREATE TRIGGER IF NOT EXISTS chat_messages_ad AFTER DELETE ON chat_messages BEGIN
     INSERT INTO chat_messages_fts(chat_messages_fts, rowid, plain_fallback, text_md, mail_subject, attachment_names)
-    VALUES ('delete', old.rowid, old.plain_fallback, old.text_md, old.mail_subject, old.attachment_names);
+    VALUES ('delete', old.rowid, replace(replace(replace(replace(replace(old.plain_fallback, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), replace(replace(replace(replace(replace(old.text_md, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), old.mail_subject, old.attachment_names);
 END;
 CREATE TRIGGER IF NOT EXISTS chat_messages_au AFTER UPDATE ON chat_messages BEGIN
     INSERT INTO chat_messages_fts(chat_messages_fts, rowid, plain_fallback, text_md, mail_subject, attachment_names)
-    VALUES ('delete', old.rowid, old.plain_fallback, old.text_md, old.mail_subject, old.attachment_names);
+    VALUES ('delete', old.rowid, replace(replace(replace(replace(replace(old.plain_fallback, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), replace(replace(replace(replace(replace(old.text_md, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), old.mail_subject, old.attachment_names);
     INSERT INTO chat_messages_fts(rowid, plain_fallback, text_md, mail_subject, attachment_names)
-    VALUES (new.rowid, new.plain_fallback, new.text_md, new.mail_subject, new.attachment_names);
+    VALUES (new.rowid, replace(replace(replace(replace(replace(new.plain_fallback, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), replace(replace(replace(replace(replace(new.text_md, '&#39;', ''''), '&#34;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&'), new.mail_subject, new.attachment_names);
 END;
 
 CREATE TABLE IF NOT EXISTS chat_users (
@@ -243,20 +243,7 @@ func (p *Projector) Validate(recordType string, key map[string]string, data map[
 				err = fmt.Errorf("must be a boolean")
 			}
 		case "mentions":
-			err = validateObjectArray(value, func(m map[string]any) error {
-				if err := requiredString(m, "ext_user_id", true); err != nil {
-					return err
-				}
-				if v, ok := m["display_name"]; ok && v != nil {
-					if _, ok := v.(string); !ok {
-						return fmt.Errorf("display_name must be a string")
-					}
-				}
-				if v, ok := m["offset"]; ok {
-					return integerValue(v, true)
-				}
-				return nil
-			})
+			err = validateMentions(value)
 		case "reactions":
 			err = validateObjectArray(value, func(m map[string]any) error {
 				if err := requiredString(m, "emoji", true); err != nil {
@@ -543,4 +530,21 @@ func ftsQuery(query string) string {
 		words[i] = `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
 	}
 	return strings.Join(words, " ")
+}
+
+func validateMentions(value any) error {
+	return validateObjectArray(value, func(m map[string]any) error {
+		if err := requiredString(m, "ext_user_id", true); err != nil {
+			return err
+		}
+		if v, ok := m["display_name"]; ok && v != nil {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("display_name must be a string")
+			}
+		}
+		if v, ok := m["offset"]; ok {
+			return integerValue(v, true)
+		}
+		return nil
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"strings"
+	"unicode/utf8"
 )
 
 func (s *Service) Edit(ctx context.Context, plugin string, p EditParams) (EditResult, error) {
@@ -30,11 +31,14 @@ func (s *Service) Edit(ctx context.Context, plugin string, p EditParams) (EditRe
 			return EditResult{}, err
 		}
 	}
-	validation, err := rpcData(map[string]any{"ts_ms": 0, "text_md": p.TextMD, "mentions": p.Mentions})
+	validation, err := rpcData(map[string]any{"mentions": p.Mentions})
 	if err != nil {
 		return EditResult{}, err
 	}
-	if err = NewProjector(nil, nil, nil).Validate("chat.message", map[string]string{"workspace_id": p.WorkspaceID, "conv_id": p.ConversationExtID, "ext_msg_id": p.ExtMsgID}, validation); err != nil {
+	if !utf8.ValidString(p.TextMD) {
+		return EditResult{}, invalid("text_md must be a UTF-8 string")
+	}
+	if err = validateMentions(validation["mentions"]); err != nil {
 		return EditResult{}, invalid(err.Error())
 	}
 	var result EditResult
@@ -48,7 +52,7 @@ func (s *Service) Edit(ctx context.Context, plugin string, p EditParams) (EditRe
 	if err != nil {
 		return result, err
 	}
-	return result, s.upsert(ctx, plugin, record("chat.message", targetKey(p.MessageTarget), data))
+	return result, s.upsertLiveMessage(ctx, plugin, p.MessageTarget, data)
 }
 func (s *Service) Delete(ctx context.Context, plugin string, p MessageTarget) (DeleteResult, error) {
 	c, _, err := s.capabilities(ctx, plugin)
@@ -68,7 +72,7 @@ func (s *Service) Delete(ctx context.Context, plugin string, p MessageTarget) (D
 	if result.ExtMsgID != p.ExtMsgID || result.DeletedAtMs <= 0 {
 		return result, invalid("invalid msg/delete reply")
 	}
-	return result, s.upsert(ctx, plugin, record("chat.message", targetKey(p), map[string]any{"deleted_at_ms": result.DeletedAtMs}))
+	return result, s.upsertLiveMessage(ctx, plugin, p, map[string]any{"deleted_at_ms": result.DeletedAtMs})
 }
 func (s *Service) React(ctx context.Context, plugin string, p ReactParams) (ReactResult, error) {
 	c, l, err := s.capabilities(ctx, plugin)
@@ -89,7 +93,7 @@ func (s *Service) React(ctx context.Context, plugin string, p ReactParams) (Reac
 	if err != nil {
 		return result, err
 	}
-	return result, s.upsert(ctx, plugin, record("chat.message", targetKey(p.MessageTarget), data))
+	return result, s.upsertLiveMessage(ctx, plugin, p.MessageTarget, data)
 }
 
 // MarkRead advances local state even when the adapter is offline or implements
@@ -192,4 +196,19 @@ func (s *Service) BlobFetch(ctx context.Context, plugin, ref, purpose string) (w
 		return wsext.BlobFetchResult{}, errors.New("chat adapter unavailable")
 	}
 	return s.runtime.BlobFetch(ctx, plugin, ref, purpose)
+}
+
+// Remote mutations can succeed without a cached base. Only merge into a live
+// source record, atomically with the upsert, to avoid inventing a timestamp or
+// resurrecting a tombstone while recording the successful remote result.
+func (s *Service) upsertLiveMessage(ctx context.Context, plugin string, target MessageTarget, data map[string]any) error {
+	result, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(target), data)}}, func(tx *sql.Tx) (bool, error) {
+		var live bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ext_records WHERE plugin_id=? AND record_type='chat.message' AND tombstone=0 AND json_extract(key_json,'$.workspace_id')=? AND json_extract(key_json,'$.conv_id')=? AND json_extract(key_json,'$.ext_msg_id')=?)`, plugin, target.WorkspaceID, target.ConversationExtID, target.ExtMsgID).Scan(&live)
+		return live, err
+	})
+	if err == nil && len(result.Rejected) > 0 {
+		return invalid(result.Rejected[0].Message)
+	}
+	return err
 }
