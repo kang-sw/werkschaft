@@ -81,6 +81,23 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
     }, selectionMentionsSource);
     assert.equal(hiddenHostText.crossing, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)), 'crossing mention contains only visible prose and retains paragraph/br boundaries');
     assert.equal(hiddenHostText.sandwich, 'Between diagrams', 'selection between two diagrams retains only the intervening prose');
+    // Exercise the actual iframe selectionchange -> wbDoc message path too.
+    await page.evaluate(() => { window.diagramSelections = []; });
+    await frame.evaluate(() => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const tail = document.createElement('p');
+      tail.textContent = 'After diagram';
+      fixture.appendChild(tail);
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(tail.firstChild, tail.textContent.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    const visibleCrossing = ['First paragraph', '', 'Second', 'line', '', 'After diagram'].join(String.fromCharCode(10));
+    await page.waitForFunction(() => window.diagramSelections.length > 0);
+    assert.equal(await page.evaluate(() => window.diagramSelections.at(-1)), visibleCrossing,
+      'actual frame selection report excludes hidden/source/CSS-hidden text across a diagram');
     await frame.evaluate(() => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector('#diagram-selection-fixture .wsv-cam-viewport span'));

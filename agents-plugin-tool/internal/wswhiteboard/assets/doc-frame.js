@@ -358,8 +358,30 @@
         if (base.nodeType === 3) base = base.parentNode;
         if (base.closest && base.closest(".wsv-cam-viewport")) text = "";
         else if (base.querySelectorAll && Array.prototype.some.call(base.querySelectorAll(".wsv-cam-viewport"), function (el) { return range.intersectsNode(el); })) {
-          var fragment = range.cloneContents();
-          fragment.querySelectorAll("script, style, template, [hidden], .wsv-cam-viewport").forEach(function (el) { el.remove(); });
+          // Read styles on live nodes: stylesheet visibility is lost in a clone.
+          // Copy only intersecting nodes, clipping text at the range endpoints.
+          var fragment = d.createDocumentFragment(), root = range.commonAncestorContainer;
+          function copySelected(node, parent) {
+            if (!range.intersectsNode(node)) return;
+            if (node.nodeType === 3) {
+              var style = window.getComputedStyle(node.parentNode);
+              if (style.visibility === "hidden" || style.visibility === "collapse") return;
+              var start = node === range.startContainer ? range.startOffset : 0;
+              var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+              parent.appendChild(d.createTextNode(node.nodeValue.slice(start, end)));
+            } else if (node.nodeType === 1) {
+              if (node.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(node).display === "none") return;
+              var clone = node.cloneNode(false);
+              parent.appendChild(clone);
+              Array.prototype.forEach.call(node.childNodes, function (child) { copySelected(child, clone); });
+            }
+          }
+          // The common ancestor itself is not included by cloneContents either.
+          var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
+          for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
+            if (el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+          }
+          if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
           // Detached textContent omits rendered block and explicit line breaks.
           fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
             el.parentNode.insertBefore(d.createTextNode("\n"), el);
