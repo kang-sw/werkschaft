@@ -546,3 +546,124 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 .rail .admission-missing { overflow-wrap: anywhere; margin: 5px 0; color: var(--wb-fail); }
 .rail .rcap[hidden], .rail .rcap .seg[hidden], .rail .admission-feedback[hidden], .rail .admission-copy[hidden], .rail .admission-row-correction[hidden], .rail .admission-status[hidden], .rail .afx[hidden] { display: none; }
 .rail [data-admission-apply]:disabled { opacity: .5; cursor: progress; }
+
+/* ===== user-directed call_user / alarm alert banner stack ===== */
+.d-ualert-stack {
+  position: fixed;
+  top: calc(var(--top-h, 46px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--z-modal, 70) + 6);
+  width: min(560px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.d-ualert-stack[hidden] { display: none; }
+.d-ualert {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px 11px 16px;
+  border: 0;
+  border-radius: var(--wb-radius, 12px);
+  background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-card));
+  color: var(--wb-fg);
+  box-shadow: inset 3px 0 0 var(--wb-primary), var(--wb-shadow-hi);
+  font: 13px/1.45 var(--wb-sans);
+}
+.d-ualert-alarm {
+  background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card));
+  box-shadow: inset 3px 0 0 var(--wb-warn), var(--wb-shadow-hi);
+}
+.d-ualert-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.d-ualert-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.d-ualert-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+  font: 700 10.5px/1.4 var(--wb-sans);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.d-ualert-alarm .d-ualert-badge {
+  background: color-mix(in srgb, var(--wb-warn) 24%, var(--wb-card));
+  color: var(--wb-warn-ink, var(--wb-warn));
+}
+.d-ualert-title {
+  font-weight: 700;
+  color: var(--wb-fg);
+  overflow-wrap: anywhere;
+}
+.d-ualert-topic {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font: 600 11px/1.4 var(--wb-sans);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.d-ualert-body {
+  margin: 0;
+  color: var(--wb-fg);
+  opacity: .9;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.d-ualert-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+}
+.d-ualert-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  font: 600 12px/1 var(--wb-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.d-ualert-go {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+}
+.d-ualert-go:hover {
+  background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg));
+}
+.d-ualert-dismiss {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+.d-ualert-dismiss:hover {
+  background: color-mix(in srgb, var(--wb-muted) 80%, var(--wb-fg));
+}
+.d-ualert-btn:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
+}

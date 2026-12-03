@@ -70,7 +70,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 <script>{{.Assets.TerminalScript}}</script>{{end}}{{if and .SysOpen (not .Worktree)}}
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
-<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
+<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}</script>{{end}}
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
@@ -134,7 +134,8 @@ window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.St
 window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.SceneFiles}}
 window.wsCompanionSceneModules = { {{range $id, $file := .Assets.SceneFiles}}{{$id}}: "/s/{{$file}}", {{end}}};{{end}}{{if .Assets.EphemeralAuditFile}}
 window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}{{if .Assets.RemoteChatFile}}
-window.wsRemoteChatModule = "/s/{{.Assets.RemoteChatFile}}";{{end}}
+window.wsRemoteChatModule = "/s/{{.Assets.RemoteChatFile}}";{{end}}{{if .Assets.UserAlertFile}}
+window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}
 window.wbMath = function () {
 {{.Assets.MathInit}}};
 window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
@@ -513,7 +514,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.UsageScript}}</script>
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
-<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
+<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 {{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>

@@ -66,6 +66,10 @@
         if (swapBoot && location.hash) sessionRaf(function () { entryJumpFromHash(); });
         else entryJumpFromHash();
       }
+      if (typeof topicJumpFromHash === "function") {
+        if (swapBoot && location.hash) sessionRaf(function () { topicJumpFromHash(); });
+        else topicJumpFromHash();
+      }
       nearTop();
     });
   }
