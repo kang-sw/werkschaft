@@ -13,7 +13,7 @@ import (
 type idleCompactionNudgeState struct {
 	configLoaded    bool
 	tokensThreshold int
-	delaySeconds    int
+	delaySeconds    int64
 
 	snapshotTokens float64
 	snapshotWindow float64
@@ -21,7 +21,6 @@ type idleCompactionNudgeState struct {
 
 	softAdvised      bool
 	latched          bool
-	postCompact      bool
 	nudgeTurn        bool
 	continuationTurn bool
 	eligibleForIdle  bool
@@ -70,7 +69,7 @@ func (c *conv) observeIdleCompactionUsage(tokens, window float64) {
 
 func (c *conv) maybeResetIdleCompactionLatch(tokens float64) {
 	if c.idleNudge.configLoaded && c.idleNudge.tokensThreshold > 0 && tokens < float64(c.idleNudge.tokensThreshold) {
-		c.idleNudge.latched, c.idleNudge.postCompact = false, false
+		c.idleNudge.latched = false
 	}
 }
 
@@ -85,7 +84,7 @@ func (c *conv) resetIdleCompactionNudge() {
 	c.stopIdleCompactionNudgeTimer()
 	c.idleNudge.snapshotValid = false
 	c.idleNudge.snapshotTokens, c.idleNudge.snapshotWindow = 0, 0
-	c.idleNudge.softAdvised, c.idleNudge.latched, c.idleNudge.postCompact = false, false, false
+	c.idleNudge.softAdvised, c.idleNudge.latched = false, false
 	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.eligibleForIdle = false, false, false
 }
 
@@ -96,12 +95,10 @@ func (c *conv) onIdleCompactionStart() {
 
 func (c *conv) onIdleCompactionEnd() {
 	c.stopIdleCompactionNudgeTimer()
+	// Completion alone cannot prove a useful reduction. Keep latched intact
+	// until observed usage drops strictly below the idle threshold or a later
+	// real external turn completes.
 	c.idleNudge.eligibleForIdle, c.idleNudge.snapshotValid = false, false
-	// Completion alone cannot prove a useful reduction. Keep the latch until
-	// a fresh sample is strictly below the configured idle threshold.
-	if c.idleNudge.latched {
-		c.idleNudge.postCompact = true
-	}
 }
 
 func (c *conv) noteRegularSoftAdvisoryDelivered() {
@@ -138,9 +135,7 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 	if internal || !ran {
 		return
 	}
-	if !c.idleNudge.postCompact {
-		c.idleNudge.latched = false
-	}
+	c.idleNudge.latched = false
 	if c.compactUsageFresh {
 		c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	}
@@ -186,7 +181,11 @@ func (c *conv) maybeArmIdleCompactionNudge() {
 	if !c.canArmIdleCompactionNudge() || !c.idleNow() {
 		return
 	}
-	c.idleNudge.timerC, c.idleNudge.timerStop = c.r.opts.Timer(time.Duration(c.idleNudge.delaySeconds) * time.Second)
+	delay := time.Duration(c.idleNudge.delaySeconds) * time.Second
+	if c.idleNudge.delaySeconds > wsconfig.MaxCompactionIdleNudgeSeconds || delay <= 0 {
+		delay = time.Duration(wsconfig.DefaultCompactionIdleNudgeSeconds) * time.Second
+	}
+	c.idleNudge.timerC, c.idleNudge.timerStop = c.r.opts.Timer(delay)
 }
 
 // Consent is checked before waking as well as immediately before durable

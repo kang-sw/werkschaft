@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -92,6 +93,14 @@ func TestCompactionRegistryManifestParity(t *testing.T) {
 			_, err := normalizeTuneScalar(e, "0", true)
 			if (err == nil) != (key == wsconfig.ItemCompactionIdleNudgeTokens) {
 				t.Fatalf("%s zero: %v", key, err)
+			}
+			if key == wsconfig.ItemCompactionIdleNudgeSeconds {
+				if _, err := normalizeTuneScalar(e, strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds, 10), true); err != nil {
+					t.Fatalf("%s max: %v", key, err)
+				}
+				if _, err := normalizeTuneScalar(e, strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds+1, 10), true); err == nil {
+					t.Fatalf("%s accepted overflow", key)
+				}
 			}
 			continue
 		}
@@ -876,15 +885,19 @@ func TestIdleNudgeSecondsConfigAndDashboard(t *testing.T) {
 	if toolIsError(t, listed) || !strings.Contains(toolText(t, listed), key) {
 		t.Fatal(listed)
 	}
+	maxSec := strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds, 10)
+	overflowSec := strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds+1, 10)
 	for _, tc := range []struct {
 		value, harness, want string
 		invalid, reset       bool
 	}{
 		{"135", "*", "135", false, false},
 		{"150", "codex", "150", false, false},
-		{"-1", "codex", "150", true, false},
-		{"abc", "codex", "150", true, false},
-		{"0", "codex", "150", true, false},
+		{maxSec, "codex", maxSec, false, false},
+		{overflowSec, "codex", maxSec, true, false},
+		{"-1", "codex", maxSec, true, false},
+		{"abc", "codex", maxSec, true, false},
+		{"0", "codex", maxSec, true, false},
 		{"", "codex", "135", false, true},
 		{"", "*", "1500", false, true},
 	} {
@@ -919,14 +932,17 @@ func TestIdleNudgeSecondsConfigAndDashboard(t *testing.T) {
 		t.Fatal("missing dashboard key")
 	}
 	for _, e := range entries {
-		if e.Type != "integer" || e.Minimum == nil || *e.Minimum != 1 || e.Default != int64(1500) || e.Selectors["harness"] == "" {
+		if e.Type != "integer" || e.Minimum == nil || *e.Minimum != 1 || e.Maximum == nil || *e.Maximum != wsconfig.MaxCompactionIdleNudgeSeconds || e.Default != int64(1500) || e.Selectors["harness"] == "" {
 			t.Fatalf("%+v", e)
 		}
 	}
-	for _, value := range []string{"135", "-1", "abc"} {
-		_, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: value, Selectors: map[string]string{"harness": "codex"}})
-		if (err == nil) != (value == "135") {
-			t.Fatalf("%s: %v", value, err)
+	for _, tc := range []struct {
+		value string
+		ok    bool
+	}{{"135", true}, {maxSec, true}, {overflowSec, false}, {"0", false}, {"-1", false}, {"abc", false}} {
+		_, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: tc.value, Selectors: map[string]string{"harness": "codex"}})
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: %v", tc.value, err)
 		}
 	}
 }

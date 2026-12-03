@@ -476,7 +476,7 @@ func compactionIdleNudgeTokensEntry() configKeyEntry {
 
 var compactionIdleNudgeSecondsKey = declaredConfigKey{
 	Key:  wsconfig.ItemCompactionIdleNudgeSeconds,
-	Type: declaredTypeInteger, Minimum: int64Ptr(1),
+	Type: declaredTypeInteger, Minimum: int64Ptr(1), Maximum: int64Ptr(wsconfig.MaxCompactionIdleNudgeSeconds),
 	DefaultScope: wsconfig.ScopeProject,
 	Default:      wsconfig.CompactionDefaults[wsconfig.ItemCompactionIdleNudgeSeconds],
 	DefaultValue: int64(wsconfig.DefaultCompactionIdleNudgeSeconds),
@@ -490,7 +490,7 @@ func compactionIdleNudgeSecondsEntry() configKeyEntry {
 	e.ValueFields = []tuningField{{Name: "value", Description: "Idle duration in seconds before suggesting compaction; positive integer."}}
 	e.Normalize = func(value string) (string, error) {
 		n, err := wsconfig.ParseIdleNudgeSeconds(value)
-		return strconv.Itoa(n), err
+		return strconv.FormatInt(n, 10), err
 	}
 	return e
 }

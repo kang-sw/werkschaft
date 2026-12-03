@@ -3,7 +3,9 @@ package wsconfig
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 )
 
 type compactionSession map[string]string
@@ -311,13 +313,18 @@ func TestIdleNudgeTokens(t *testing.T) {
 }
 
 func TestIdleNudgeSeconds(t *testing.T) {
-	for raw, want := range map[string]int{"1": 1, "1500": 1500, " 150 ": 150} {
+	maxRaw := strconv.FormatInt(MaxCompactionIdleNudgeSeconds, 10)
+	overflowRaw := strconv.FormatInt(MaxCompactionIdleNudgeSeconds+1, 10)
+	for raw, want := range map[string]int64{"1": 1, "1500": 1500, " 150 ": 150, maxRaw: MaxCompactionIdleNudgeSeconds} {
 		got, err := ParseIdleNudgeSeconds(raw)
 		if err != nil || got != want {
 			t.Fatalf("%q: %d %v", raw, got, err)
 		}
+		if d := time.Duration(got) * time.Second; d <= 0 {
+			t.Fatalf("%q overflowed duration: %v", raw, d)
+		}
 	}
-	for _, raw := range []string{"", "0", "-5", "abc", "1.5"} {
+	for _, raw := range []string{"", "0", "-5", "abc", "1.5", overflowRaw, "9223372036854775807"} {
 		if _, err := ParseIdleNudgeSeconds(raw); err == nil {
 			t.Fatalf("accepted %q", raw)
 		}

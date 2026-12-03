@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -13,6 +14,7 @@ const (
 	DefaultCompactionIdleNudgeTokens       = 100000
 	ItemCompactionIdleNudgeSeconds         = "compaction.idle_nudge_seconds"
 	DefaultCompactionIdleNudgeSeconds      = 1500
+	MaxCompactionIdleNudgeSeconds    int64 = math.MaxInt64 / int64(time.Second)
 	ItemCompactionNativeFallbackPercent    = "compaction.native_fallback_percent"
 	DefaultCompactionNativeFallbackPercent = 120
 	// ItemCompactionLeadMode selects whether hosted leads use native or ws-managed compaction.
@@ -163,11 +165,12 @@ func ParseIdleNudgeTokens(value string) (int, error) {
 	return n, nil
 }
 
-// ParseIdleNudgeSeconds parses the positive idle duration in seconds.
-func ParseIdleNudgeSeconds(value string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || n < 1 {
-		return 0, fmt.Errorf("idle nudge seconds must be a base-10 integer >= 1; got %q", value)
+// ParseIdleNudgeSeconds parses the positive idle duration in seconds, bounded
+// so time.Duration(n) * time.Second never overflows signed int64 nanoseconds.
+func ParseIdleNudgeSeconds(value string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || n < 1 || n > MaxCompactionIdleNudgeSeconds {
+		return 0, fmt.Errorf("idle nudge seconds must be a base-10 integer from 1 to %d; got %q", MaxCompactionIdleNudgeSeconds, value)
 	}
 	return n, nil
 }

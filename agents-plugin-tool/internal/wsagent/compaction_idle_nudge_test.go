@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -274,52 +275,96 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 		NotifyCompactionConfigChanged()
 		f.c.do(func() {
 			f.c.ensureIdleCompactionNudgeConfig()
-			if f.c.idleNudge.latched || f.c.idleNudge.postCompact {
+			if f.c.idleNudge.latched {
 				t.Error("raised threshold did not reset latch")
 			}
 		})
+	})
+	t.Run("seconds upper bound and overflow fallback", func(t *testing.T) {
+		f := newIdleNudgeRig(t)
+		r := wsconfig.NewResolver(f.h.opts.Config, nil, nil, nil)
+		maxSec := wsconfig.MaxCompactionIdleNudgeSeconds
+		if err := r.Set(wsconfig.ItemCompactionIdleNudgeSeconds, strconv.FormatInt(maxSec, 10), wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
+		f.end(100_000)
+		f.assertArmed(true)
+		f.timers.mu.Lock()
+		gotMax := f.timers.durs[len(f.timers.durs)-1]
+		f.timers.mu.Unlock()
+		wantMax := time.Duration(maxSec) * time.Second
+		if gotMax != wantMax || gotMax <= 0 {
+			t.Fatalf("max seconds delay = %v, want positive %v", gotMax, wantMax)
+		}
+		if err := r.Set(wsconfig.ItemCompactionIdleNudgeSeconds, strconv.FormatInt(maxSec+1, 10), wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
+		f.h.send(f.id, "overflow fallback task")
+		eventually(t, "overflow turn running", func() bool { return f.h.state(f.id).Status == StatusRunning })
+		f.end(100_000)
+		f.assertArmed(true)
+		f.timers.mu.Lock()
+		gotFallback := f.timers.durs[len(f.timers.durs)-1]
+		f.timers.mu.Unlock()
+		if gotFallback != 25*time.Minute {
+			t.Fatalf("overflow seconds delay = %v, want default 25m0s", gotFallback)
+		}
 	})
 }
 
 func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
 	for _, post := range []int64{110_000, 40_000} {
-		t.Run(fmt.Sprint(post), func(t *testing.T) {
-			f := newIdleNudgeRig(t)
-			f.end(100_000)
-			f.fire()
-			if result := f.h.runner.Compact(f.h.record(f.id).WSKey, "", nil); result.Status != "queued" {
-				t.Fatal(result)
-			}
-			f.end(110_000)
-			if got := f.h.userInputs(f.holder); len(got) < 3 || got[2] != "/compact" {
-				t.Fatalf("native compaction missing: %q", got)
-			}
-			compactBoundary(f.h, f.id, f.holder)
-			f.c.do(func() {
-				if !f.c.idleNudge.latched || !f.c.idleNudge.postCompact || f.c.idleNudge.snapshotValid {
-					t.Error("CompactEnd reset latch or retained stale snapshot")
-				}
-				if !f.c.idleNudge.continuationTurn {
-					t.Error("compaction continuation not marked")
-				}
-			})
-			f.end(post)
-			f.assertArmed(false) // An internal continuation cannot establish new idle eligibility.
-			f.c.do(func() {
-				want := post >= 100_000
-				if f.c.idleNudge.latched != want || f.c.idleNudge.postCompact != want {
-					t.Errorf("post %d latch=%v postCompact=%v", post, f.c.idleNudge.latched, f.c.idleNudge.postCompact)
-				}
-				f.c.maybeArmIdleCompactionNudge()
-			})
-			f.assertArmed(false)
-			f.h.send(f.id, "later real work")
-			f.end(120_000)
-			f.assertArmed(post < 100_000)
-			if post < 100_000 {
+		for _, external := range []string{"user", "mail"} {
+			t.Run(fmt.Sprintf("%d/%s", post, external), func(t *testing.T) {
+				f := newIdleNudgeRig(t)
+				f.end(100_000)
 				f.fire()
-			}
-		})
+				if result := f.h.runner.Compact(f.h.record(f.id).WSKey, "", nil); result.Status != "queued" {
+					t.Fatal(result)
+				}
+				f.end(110_000)
+				if got := f.h.userInputs(f.holder); len(got) < 3 || got[2] != "/compact" {
+					t.Fatalf("native compaction missing: %q", got)
+				}
+				compactBoundary(f.h, f.id, f.holder)
+				f.c.do(func() {
+					if !f.c.idleNudge.latched || f.c.idleNudge.snapshotValid {
+						t.Error("CompactEnd reset latch or retained stale snapshot")
+					}
+					if !f.c.idleNudge.continuationTurn {
+						t.Error("compaction continuation not marked")
+					}
+				})
+				f.end(post)
+				f.assertArmed(false) // An internal continuation cannot establish new idle eligibility.
+				f.c.do(func() {
+					want := post >= 100_000
+					if f.c.idleNudge.latched != want {
+						t.Errorf("post %d latch=%v, want %v", post, f.c.idleNudge.latched, want)
+					}
+					f.c.maybeArmIdleCompactionNudge()
+					f.c.idleCompactionNudgeTimedOut()
+				})
+				f.assertArmed(false)
+				if got := len(f.h.userInputs(f.holder)); got != 4 {
+					t.Fatalf("post-compaction idle loop fired duplicate nudge: inputs=%d", got)
+				}
+				if external == "user" {
+					f.h.send(f.id, "later real work")
+				} else {
+					f.h.mail.deliver(f.h.record(f.id).WSKey, "later peer report")
+				}
+				eventually(t, "external turn after compaction", func() bool { return f.h.state(f.id).Status == StatusRunning })
+				f.end(120_000)
+				f.assertArmed(true)
+				f.fire()
+				if got := len(f.h.userInputs(f.holder)); got != 6 {
+					t.Fatalf("external turn after compaction did not rearm: inputs=%d, want 6", got)
+				}
+			})
+		}
 	}
 }
 
@@ -458,10 +503,10 @@ func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
 			f.c.do(func() {
 				switch action {
 				case "reset":
-					f.c.idleNudge.latched, f.c.idleNudge.postCompact, f.c.idleNudge.nudgeTurn, f.c.idleNudge.continuationTurn = true, true, true, true
+					f.c.idleNudge.latched, f.c.idleNudge.nudgeTurn, f.c.idleNudge.continuationTurn = true, true, true
 					f.c.apply(wslive.Event{Kind: wslive.KindReset})
 					n := f.c.idleNudge
-					if n.snapshotValid || n.snapshotTokens != 0 || n.snapshotWindow != 0 || n.latched || n.postCompact || n.nudgeTurn || n.continuationTurn || n.softAdvised || n.eligibleForIdle {
+					if n.snapshotValid || n.snapshotTokens != 0 || n.snapshotWindow != 0 || n.latched || n.nudgeTurn || n.continuationTurn || n.softAdvised || n.eligibleForIdle {
 						t.Error("reset retained idle nudge state")
 					}
 				case "close":
@@ -562,7 +607,7 @@ func TestIdleCompactionNudgeWerkConsentAndDurableDelivery(t *testing.T) {
 func TestIdleCompactionNudgePromptDurations(t *testing.T) {
 	c := &conv{}
 	c.idleNudge.snapshotTokens = 100_500
-	for seconds, want := range map[int]string{1500: "25 minutes", 60: "1 minute", 30: "30s", 61: "1m 1s"} {
+	for seconds, want := range map[int64]string{1500: "25 minutes", 60: "1 minute", 30: "30s", 61: "1m 1s"} {
 		c.idleNudge.delaySeconds = seconds
 		if got := c.idleCompactionNudgePrompt(); !strings.Contains(got, want) || !strings.Contains(got, "100.5k") {
 			t.Errorf("duration %d: %q", seconds, got)
