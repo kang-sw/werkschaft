@@ -886,8 +886,7 @@
   window.addEventListener("ws-titlebar-change", function (e) {
     if (!root.hasAttribute("data-desktop-titlebar")) return;
     var detail = e.detail || {};
-    var inset = Number(detail.inset), value = inset + "px";
-    if (Number.isFinite(inset) && inset >= 0 && root.style.getPropertyValue("--desktop-caption-inset") !== value) root.style.setProperty("--desktop-caption-inset", value);
+    window.WsDesktopTitlebarInset.set(root, detail.inset);
     if (typeof detail.maximized === "boolean" && detail.maximized !== lastMaximized) {
       lastMaximized = detail.maximized;
       if (detail.maximized) root.setAttribute("data-desktop-maximized", "1");

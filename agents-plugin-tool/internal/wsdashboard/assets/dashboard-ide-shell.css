@@ -238,54 +238,34 @@
   max-width: none;
 }
 
-/* ===== Seamless 36px 3-column IDE topbar (Per-Session Left / Centered Search / Global Right) =====
-   Background stays transparent so iframe-owned Top-Right handles sit visibly
-   on the outer chrome (--d-shell-bg painted behind .frames) and receive clicks
-   straight through empty .top-right space (pointer-events: none). */
+/* Equal side tracks keep search centered. Each side shares spare space
+   with an empty drag sibling, separate from controls and frame handles. */
 :root[data-shell] .dwrap > .top {
-  margin: 0;
-  padding: 0 8px;
-  height: var(--toph, 36px);
-  min-height: var(--toph, 36px);
+  --tb-edge-pad: 8px;
+  margin: 0; padding: 0 var(--tb-edge-pad);
+  height: var(--toph, 36px); min-height: var(--toph, 36px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(calc(var(--sh-right-w, 0px) + 34px), 1fr);
-  align-items: center;
-  column-gap: 10px;
-  background: transparent;
-  user-select: none;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) var(--tb-caption-w);
+  align-items: center; column-gap: 0; background: transparent; user-select: none;
 }
-:root[data-shell] .dwrap > .top > .top-left {
-  grid-column: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
+:root[data-shell] .top-start, :root[data-shell] .top-end {
+  display: flex; align-items: center; min-width: 0; height: 100%; gap: 6px; box-sizing: border-box;
+}
+:root[data-shell] .top-start { padding-right: 10px; }
+:root[data-shell] .top-end { padding-left: 10px; }
+:root[data-shell] .top-left {
+  min-width: 0; max-width: 100%; height: 100%; display: flex;
+  align-items: center; gap: 4px; overflow: hidden; pointer-events: auto;
 }
 :root[data-shell] .dwrap > .top > .top-center {
-  grid-column: 2;
-  justify-self: center;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-self: center; min-width: 0; height: 100%; display: flex;
+  align-items: center; justify-content: center; gap: 6px; pointer-events: auto;
 }
-:root[data-shell] .dwrap > .top > .top-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 0;
-  box-sizing: border-box;
-  grid-column: 3;
-  justify-self: end;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  pointer-events: none;
+:root[data-shell] .top-right {
+  display: flex; flex: none; align-items: center; justify-content: flex-end;
+  height: 100%; pointer-events: auto;
 }
+:root[data-shell] .tb-frame-inset { flex: none; width: max(0px, calc(var(--sh-right-w, 0px) - var(--tb-edge-pad))); height: 100%; }
 :root[data-shell] .dwrap > .top .back {
   display: inline-flex;
   align-items: center;
@@ -531,8 +511,7 @@
 }
 @media (max-width: 820px) {
   :root[data-shell] .dwrap > .top {
-    column-gap: 6px;
-    padding: 0 6px;
+    --tb-edge-pad: 6px;
   }
   :root[data-shell] .top-center .tkqs-btn {
     width: 26px;
@@ -765,126 +744,3 @@
     transition: none;
   }
 }
-
-/* Unified chrome is negotiated by the shell-owned preload. */
-.desktop-logo, .desktop-menu, .rail-panel-icon { display: none; }
-:root[data-desktop-titlebar] .desktop-logo,
-:root[data-desktop-titlebar] .desktop-menu {
-  display: inline-flex; align-items: center; justify-content: center;
-  flex: none; width: 28px; height: 28px; padding: 4px; border: 0;
-  border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer;
-}
-:root[data-desktop-titlebar] .desktop-logo svg { width: 20px; height: 20px; }
-:root[data-desktop-titlebar] :is(.desktop-logo, .desktop-menu):hover { background: var(--wb-wash); }
-:root[data-desktop-titlebar] .rail-menu-icon { display: none; }
-:root[data-desktop-titlebar] .rail-panel-icon { display: block; }
-:root[data-shell][data-desktop-titlebar] .dwrap > .top {
-  position: relative; isolation: isolate;
-  padding-right: calc(8px + var(--desktop-caption-inset, 0px));
-  pointer-events: none;
-}
-:root[data-shell][data-desktop-titlebar] .dwrap > .top > .top-center { pointer-events: auto; }
-:root[data-desktop-titlebar] .top :is(button, a, input, select, textarea, [role="button"], [contenteditable]) { -webkit-app-region: no-drag; }
-/* Keep the client island content-sized: its unused grid track remains a drag
-   target. Avoid clipping a pointer-transparent ancestor of no-drag buttons;
-   Windows native caption hit testing happens before DOM click dispatch. */
-:root[data-shell][data-desktop-titlebar] .dwrap > .top > .top-left {
-  justify-self: start;
-  width: fit-content;
-  max-width: 100%;
-  overflow: visible;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
-:root[data-shell][data-desktop-titlebar] .top-left * { -webkit-app-region: no-drag; }
-/* Preserve frame dimming even though the client island accepts pointer input. */
-:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top,
-:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-left,
-:root[data-shell][data-desktop-titlebar][data-fdim] .dwrap > .top > .top-center { pointer-events: none; }
-/* Electron needs a pointer-active drag surface. Keep its native rectangle clear
-   of frame handles, the remote trigger and caption buttons, regardless of z-order. */
-.desktop-drag-strip { display: none; }
-:root[data-shell][data-desktop-titlebar] .dwrap > .top > .desktop-drag-strip {
-  display: block; position: absolute; left: 0; top: 0; bottom: 0;
-  right: calc(8px + var(--desktop-caption-inset, 0px) + var(--sh-right-w, 0px) + 34px);
-  z-index: -1; pointer-events: auto; -webkit-app-region: drag;
-}
-:root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .dwrap > .top > .desktop-drag-strip {
-  pointer-events: none; -webkit-app-region: no-drag;
-}
-:root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top,
-:root[data-shell][data-desktop-titlebar]:is([data-fpopover], [data-fdim]) .top * { -webkit-app-region: no-drag; }
-:root[data-shell][data-desktop-titlebar] #workflow-settings { top: 36px; height: min(960px, calc(100% - 52px)); }
-
-:root[data-shell][data-desktop-titlebar] .dwrap > .top.sh-own .top-left > :is(.desktop-logo, .desktop-menu) { display: inline-flex; }
-
-/* Linux custom caption controls: 46px x full topbar height, rectangular, outside .dwrap and above .frames/--z-modal. */
-.desktop-caps { display: none; }
-:root[data-desktop-titlebar="linux"] .desktop-caps {
-  position: fixed;
-  top: 0;
-  right: 0;
-  left: auto;
-  bottom: auto;
-  width: auto;
-  height: var(--toph, 36px);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  overflow: visible;
-  z-index: calc(var(--z-modal, 70) + 10);
-  display: flex;
-  align-items: stretch;
-  pointer-events: auto;
-  user-select: none;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-:root[data-desktop-titlebar="linux"] .desktop-caps::backdrop { display: none; }
-:root[data-desktop-titlebar="linux"] .desktop-cap {
-  box-sizing: border-box;
-  width: 46px;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--wb-muted-fg);
-  display: grid;
-  place-items: center;
-  cursor: default;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap svg {
-  width: 10px;
-  height: 10px;
-  display: block;
-  overflow: visible;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1;
-  shape-rendering: crispEdges;
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap:hover {
-  background: var(--wb-muted);
-  color: var(--wb-fg);
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap:active {
-  background: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-muted));
-  color: var(--wb-fg);
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover {
-  background: #c42b1c;
-  color: #ffffff;
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:active {
-  background: #b22a1b;
-  color: #ffffff;
-}
-:root[data-desktop-titlebar="linux"] .desktop-cap .restore,
-:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .maximize { display: none; }
-:root[data-desktop-titlebar="linux"][data-desktop-maximized="1"] .desktop-cap .restore { display: block; }

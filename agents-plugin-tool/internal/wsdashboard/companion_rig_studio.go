@@ -23,6 +23,7 @@ const companionRigStudioRoute = "/companion/studio"
 // nonce) into the standalone /companion/studio page. Studio-only files live
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
+	"dashboard-desktop-caps.js",
 	"hold-confirm.js",
 	// The built-in scenario table: the Event Simulator's built-in engine and
 	// the catalog the state-machine sandbox validates intents against.
@@ -125,6 +126,12 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 		return "", "", fmt.Errorf("read studio author css: %w", err)
 	}
 	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
+
+	titlebarCSS, err := readCompanionRigStudioAsset("dashboard-titlebar.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio titlebar css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), titlebarCSS...)
 
 	var jsBuf strings.Builder
 	for i, name := range companionRigStudioScriptFiles {

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, shots, mockup, titlebarMockup, titlebarOnly] = process.argv.slice(2);
+const [base, shots, mockup, titlebarMockup, titlebarOnly, loginBase] = process.argv.slice(2);
 
 const at = Date.now();
 const usage = { warnPercent: 80, critPercent: 95, entries: [
@@ -32,8 +32,8 @@ function geometry(page) {
       return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height };
     };
     const top = document.querySelector('.dwrap > .top'), cs = getComputedStyle(top);
-    const left = top.querySelector(':scope > .top-left') || top;
-    const center = top.querySelector(':scope > .top-center');
+    const left = top.querySelector('.top-left') || top;
+    const center = top.querySelector('.top-center');
     const items = [...left.querySelectorAll(':scope > :not(.r-head), :scope > .r-head > *')]
       .map(e => ({ cls: e.className, box: box(e) })).filter(i => i.box);
     const fdoc = document.querySelector('.sframe.on').contentDocument;
@@ -66,7 +66,268 @@ function checkStrip(label, g) {
   }
 }
 
+// Read rectangles before testing the native mask: browser hit-testing and
+// z-index cannot establish that Electron's native drag rectangles are disjoint.
+function titlebarGeometry(page) {
+  return page.evaluate(() => {
+    const root = document.documentElement;
+    const top = document.querySelector('.dwrap > .top, .desktop-fallback');
+    const rect = el => {
+      const r = el.getBoundingClientRect();
+      return {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height};
+    };
+    const visible = el => {
+      const s = getComputedStyle(el), r = rect(el);
+      return s.display !== 'none' && s.visibility === 'visible' && r.w > 0 && r.h > 0;
+    };
+    const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '.' + String(el.className).replace(/\s+/g, '.'));
+    const item = el => ({name: name(el), rect: rect(el)});
+    const region = el => getComputedStyle(el).getPropertyValue('app-region') || getComputedStyle(el).getPropertyValue('-webkit-app-region');
+    // document order, deliberately without z-index sorting or elementFromPoint.
+    const regions = [...document.querySelectorAll('*')].filter(el => visible(el) && getComputedStyle(el).pointerEvents !== 'none')
+      .map(el => ({...item(el), region: region(el)})).filter(e => e.region === 'drag' || e.region === 'no-drag');
+    const controls = [...document.querySelectorAll('button, a, input, select, textarea, [role="button"], [contenteditable], [tabindex], .sname, .snm, .sren, .tph-branch, .chip, #sse')]
+      .filter(el => visible(el) && getComputedStyle(el).pointerEvents !== 'none' && rect(el).t < 36 && rect(el).b > 0).map(item);
+    const frame = document.querySelector('.sframe.on');
+    const handles = [];
+    if (frame?.contentDocument) {
+      const fr = rect(frame), win = frame.contentWindow;
+      for (const el of frame.contentDocument.querySelectorAll('.tk-handle, .dr-search-handle, #tkadd, [id^="tkh-"]')) {
+        const s = win.getComputedStyle(el), r = el.getBoundingClientRect();
+        if (s.display === 'none' || s.visibility !== 'visible' || s.pointerEvents === 'none' || r.width <= 0 || r.height <= 0) continue;
+        const sx = fr.w / frame.clientWidth, sy = fr.h / frame.clientHeight;
+        handles.push({name: 'iframe ' + name(el), rect: {l: fr.l + r.left * sx, t: fr.t + r.top * sy,
+          r: fr.l + r.right * sx, b: fr.t + r.bottom * sy, w: r.width * sx, h: r.height * sy}});
+      }
+    }
+    const leaves = [...top.querySelectorAll('.tb-drag')].map(el => ({...item(el), visible: visible(el),
+      empty: el.childNodes.length === 0, region: region(el), position: getComputedStyle(el).position}));
+    const reservations = [...top.querySelectorAll('.tb-caption-inset, .tb-frame-inset')].filter(visible).map(item);
+    const inset = parseFloat(root.style.getPropertyValue('--desktop-caption-inset')) || 0;
+    const os = root.getAttribute('data-desktop-titlebar');
+    if (os === 'win32' || os === 'linux') {
+      const width = os === 'linux' ? Math.max(138, inset) : inset;
+      reservations.push({name: 'native caption rectangle', rect: {l: innerWidth - width, t: 0, r: innerWidth, b: 36, w: width, h: 36}});
+    }
+    return {regions, controls, handles, leaves, reservations, os, railOpen: root.classList.contains('rail-open'), top: rect(top),
+      own: top.classList.contains('sh-own'), frameInset: top.querySelector('.tb-frame-inset') ? rect(top.querySelector('.tb-frame-inset')) : null,
+      frameMetrics: frame?.contentDocument ? {
+        shellRightWidth: top.style.getPropertyValue('--sh-right-w'),
+        captionInset: root.style.getPropertyValue('--desktop-caption-inset'),
+        tkhw: frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement).getPropertyValue('--tkhw'),
+        drhw: frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement).getPropertyValue('--drhw'),
+        triggerInset: frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement).getPropertyValue('--rc-trigger-inset')
+      } : null,
+      layout: [...top.querySelectorAll('.top-start, .top-left, .top-center, .top-end, .top-right, .tb-drag, .tb-frame-inset, .tb-caption-inset')].map(item)};
+  });
+}
+
+function intersection(a, b) {
+  const l = Math.max(a.l, b.l), t = Math.max(a.t, b.t), r = Math.min(a.r, b.r), bottom = Math.min(a.b, b.b);
+  return r > l && bottom > t ? {l, t, r, b: bottom} : null;
+}
+
+function subtractRect(a, b) {
+  const i = intersection(a, b);
+  if (!i) return [a];
+  return [{l: a.l, t: a.t, r: a.r, b: i.t}, {l: a.l, t: i.b, r: a.r, b: a.b},
+    {l: a.l, t: i.t, r: i.l, b: i.b}, {l: i.r, t: i.t, r: a.r, b: i.b}]
+    .filter(r => r.r > r.l && r.b > r.t);
+}
+
+function effectiveDragMask(regions) {
+  let mask = [];
+  for (const {region, rect} of regions) {
+    // Union a drag rectangle; subtract a client rectangle from the union.
+    mask = mask.flatMap(r => subtractRect(r, rect));
+    if (region === 'drag') mask.push(rect);
+  }
+  return mask;
+}
+
+function checkTitlebar(label, g, {active, shell = true} = {}) {
+  assert.equal(g.top.t, 0, label + ': titlebar starts at top');
+  assert.equal(g.top.h, 36, label + ': titlebar preserves 36px height');
+  assert.equal(g.leaves.length, shell ? 2 : 1, label + ': empty filler count');
+  const drags = g.regions.filter(r => r.region === 'drag');
+  const protectedRects = [...g.controls, ...g.handles, ...g.reservations];
+  for (const a of drags) {
+    assert.ok(g.leaves.some(l => l.name === a.name), label + ': only filler leaves declare drag: ' + a.name);
+    for (const b of protectedRects) {
+      assert.equal(intersection(a.rect, b.rect), null,
+        label + ': native drag overlaps ' + b.name + ' (stacking cannot repair this): ' + JSON.stringify({drag: a, protected: b}));
+    }
+  }
+  for (let i = 0; i < drags.length; i++) for (let j = i + 1; j < drags.length; j++) {
+    assert.equal(intersection(drags[i].rect, drags[j].rect), null, label + ': fillers overlap each other');
+  }
+  const mask = effectiveDragMask(g.regions);
+  const inMask = r => mask.some(m => {
+    const x = (r.l + r.r) / 2, y = (r.t + r.b) / 2;
+    return x >= m.l && x < m.r && y >= m.t && y < m.b;
+  });
+  for (const c of protectedRects) assert.equal(inMask(c.rect), false, label + ': client center in native drag mask: ' + c.name);
+  for (const filler of g.leaves) {
+    assert.equal(filler.empty, true, label + ': filler is an empty leaf');
+    assert.ok(!['absolute', 'fixed'].includes(filler.position), label + ': filler participates in layout');
+    if (active && filler.rect.w > 0 && filler.rect.h > 0) {
+      assert.equal(filler.visible, true, label + ': filler visible');
+      assert.equal(filler.region, 'drag', label + ': filler drags');
+      assert.equal(inMask(filler.rect), true, label + ': filler center belongs to native mask');
+    } else {
+      assert.equal(inMask(filler.rect), false, label + ': inactive filler center clear');
+    }
+  }
+  if (active) assert.ok(drags.length > 0, label + ': has usable native drag area');
+  else assert.equal(drags.length, 0, label + ': no native drag rectangles');
+  if (shell) {
+    assert.ok(g.frameInset, label + ': explicit iframe reservation exists');
+    for (const h of g.handles) {
+      assert.ok(h.rect.l >= g.frameInset.l - 0.5 && h.rect.r <= g.frameInset.r + 0.5,
+        label + ': iframe handle lies in its reservation: ' + JSON.stringify({handle: h, reservation: g.frameInset, frameMetrics: g.frameMetrics, layout: g.layout}));
+    }
+  }
+}
+
+// Prove the oracle catches the historical full-width negative-z-index strip,
+// even when a later client rectangle subtracts the button from the final mask.
+function titlebarOracleRegression() {
+  const wide = {l: 0, t: 0, r: 800, b: 36, w: 800, h: 36};
+  const button = {l: 20, t: 4, r: 48, b: 32, w: 28, h: 28};
+  const sample = {top: wide, leaves: [{name: 'div.tb-drag', rect: wide, empty: true, visible: true, region: 'drag', position: 'static'}],
+    regions: [{name: 'div.tb-drag', rect: wide, region: 'drag', zIndex: '-1'}, {name: 'button', rect: button, region: 'no-drag'}],
+    controls: [{name: 'button', rect: button}], handles: [], reservations: []};
+  assert.throws(() => checkTitlebar('overlaid strip regression', sample, {active: true, shell: false}), /native drag overlaps button/);
+  const mask = effectiveDragMask(sample.regions);
+  assert.equal(mask.some(r => intersection(r, button)), false, 'client region subtracts from preceding drag union');
+  const reversed = effectiveDragMask([...sample.regions].reverse());
+  assert.ok(reversed.some(r => intersection(r, button)), 'later drag union restores previously subtracted pixels');
+  for (const protectedKind of ['handles', 'reservations']) {
+    const changed = {...sample, controls: [], [protectedKind]: [{name: protectedKind, rect: button}]};
+    assert.throws(() => checkTitlebar('reserved overlap regression', changed, {active: true, shell: false}), /native drag overlaps/);
+  }
+}
+
+async function titlebarMode(page, os, inset) {
+  // A fresh browser page has no desktop inset. Reset through the real host
+  // event before removing its attribute, so its frame receives that reset too.
+  const appliedInset = os === 'browser' ? 0 : inset;
+  await page.evaluate(({os, inset}) => {
+    const root = document.documentElement;
+    root.setAttribute('data-desktop-titlebar', os === 'browser' ? 'win32' : os);
+    window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset, height: 36, maximized: false}}));
+  }, {os, inset: appliedInset});
+  await page.waitForFunction(({os, inset}) => {
+    if (os === 'linux' && document.documentElement.hasAttribute('data-shell')) inset = Math.max(138, inset);
+    const frame = document.querySelector('.sframe.on');
+    return document.documentElement.style.getPropertyValue('--desktop-caption-inset') === inset + 'px'
+      && (!frame || frame.contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === inset + 'px');
+  }, {os, inset: appliedInset});
+  if (os === 'browser') await page.evaluate(() => document.documentElement.removeAttribute('data-desktop-titlebar'));
+}
+
+async function settleTitlebar(page) {
+  // ResizeObserver and shell/frame postMessage updates finish before sampling.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function titlebarMatrix(page, theme, report) {
+  const original = await page.evaluate(() => [...document.querySelectorAll('.top .snm, .top .tph-r1')].map(el => el.textContent));
+  let cases = 0, handleCases = 0;
+  for (const width of [800, 960, 1280, 1680]) {
+    await page.setViewportSize({width, height: 900});
+    // Darwin is simulated CSS coverage. The shipping macOS window uses its
+    // native frame and does not negotiate data-desktop-titlebar.
+    for (const os of ['win32', 'linux', 'darwin', 'browser']) for (const inset of [92, 138]) {
+      await titlebarMode(page, os, inset);
+      for (const breadcrumb of ['short', 'long']) for (const railOpen of [false, true]) {
+        await page.evaluate(({breadcrumb, railOpen}) => {
+          document.documentElement.classList.toggle('rail-open', railOpen);
+          for (const el of document.querySelectorAll('.top .snm, .top .tph-r1')) {
+            el.textContent = breadcrumb === 'short' ? 'ws' : 'a-very-long-project-and-session-breadcrumb-that-must-ellipsize-without-entering-drag-space';
+          }
+        }, {breadcrumb, railOpen});
+        await settleTitlebar(page);
+        const normal = await titlebarGeometry(page);
+        for (const overlay of ['', 'data-fdim', 'data-fpopover']) {
+          await page.evaluate(overlay => {
+            const root = document.documentElement;
+            root.removeAttribute('data-fdim'); root.removeAttribute('data-fpopover');
+            if (overlay) root.setAttribute(overlay, '');
+          }, overlay);
+          const g = await titlebarGeometry(page);
+          const label = [theme, width, os, inset, breadcrumb, railOpen ? 'rail-open' : 'rail-closed', overlay || 'normal'].join('/');
+          checkTitlebar(label, g, {active: os !== 'browser' && !overlay && !railOpen});
+          // Hiding native drag must not move any grid track or reservation.
+          assert.deepEqual(g.layout, normal.layout, label + ': overlays preserve titlebar geometry');
+          if (shots && [800, 1280].includes(width) && os === 'linux' && inset === 138 && breadcrumb === 'short' && !railOpen) {
+            await shot(page, 'titlebar-zones-' + theme + '-' + width + '-' + (overlay || 'normal'));
+          }
+          if (g.handles.length) handleCases++;
+          cases++;
+        }
+        await page.evaluate(() => {
+          document.documentElement.removeAttribute('data-fdim'); document.documentElement.removeAttribute('data-fpopover');
+        });
+      }
+    }
+  }
+  assert.ok(handleCases > 0, theme + ': matrix exercises real iframe handles');
+  report.push({theme, titlebarMatrix: cases, handleCases});
+  await page.evaluate(original => {
+    document.documentElement.classList.remove('rail-open');
+    [...document.querySelectorAll('.top .snm, .top .tph-r1')].forEach((el, i) => { el.textContent = original[i]; });
+  }, original);
+}
+
+async function headerlessTitlebars(page, theme, report) {
+  let cases = 0;
+  for (const route of ['Home', 'Drawer']) {
+    if (route === 'Drawer') {
+      await page.locator('#qsslot #tkqs').click();
+      // Home mounts the standalone tracker palette below the topbar; it
+      // has no session #drawer and does not necessarily lift its frame.
+      await page.frameLocator('.sframe.on').locator('#tkqpop').waitFor({state: 'visible'});
+    }
+    for (const width of [800, 960, 1280, 1680]) {
+      await page.setViewportSize({width, height: 900});
+      for (const os of ['win32', 'linux', 'darwin', 'browser']) for (const inset of [92, 138]) {
+        await titlebarMode(page, os, inset);
+        await settleTitlebar(page);
+        const g = await titlebarGeometry(page);
+        assert.equal(g.own, true, route + ': real route uses shell-owned header');
+        const lifted = await page.evaluate(() => document.documentElement.hasAttribute('data-fpopover') || document.documentElement.hasAttribute('data-fdim'));
+        if (route === 'Drawer') assert.equal(await page.frameLocator('.sframe.on').locator('#tkqpop').isVisible(), true, 'Drawer keeps its actual search palette open');
+        checkTitlebar([theme, route, width, os, inset].join('/'), g, {active: os !== 'browser' && !lifted && !g.railOpen});
+        if (os !== 'browser') for (const id of ['#desktop-home', '#desktop-menu']) assert.equal(await page.locator(id).isVisible(), true, route + ': ' + id);
+        if (shots && [800, 1280].includes(width) && os === 'linux' && inset === 138) await shot(page, 'titlebar-' + route.toLowerCase() + '-' + theme + '-' + width);
+        cases++;
+      }
+    }
+  }
+  report.push({theme, headerlessMatrix: cases});
+}
+
+async function fallbackTitlebars(page, route, theme, report) {
+  let cases = 0;
+  for (const width of [800, 960, 1280, 1680]) {
+    await page.setViewportSize({width, height: 900});
+    for (const os of ['win32', 'linux', 'darwin', 'browser']) for (const inset of [92, 138]) {
+      await titlebarMode(page, os, inset);
+      const g = await titlebarGeometry(page);
+      if (os === 'browser') {
+        assert.equal(await page.locator('.desktop-fallback').isVisible(), false, route + ': browser hides fallback chrome');
+        assert.equal(g.regions.length, 0, route + ': browser has no native drag mask');
+      } else checkTitlebar([theme, route, width, os, inset].join('/'), g, {active: true, shell: false});
+      if (shots && [800, 1280].includes(width) && os === 'linux' && inset === 138) await shot(page, 'titlebar-secondary-' + route.split('/').pop() + '-' + theme + '-' + width);
+      cases++;
+    }
+  }
+  report.push({theme, route, fallbackMatrix: cases});
+}
+
 (async () => {
+  titlebarOracleRegression();
   const browser = await chromium.launch({ headless: true });
   const report = [];
   try {
@@ -106,7 +367,10 @@ function checkStrip(label, g) {
       await reference.close();
     }
     for (const theme of ['dark', 'light']) {
-      const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme });
+      const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme, reducedMotion: titlebarOnly ? 'reduce' : 'no-preference' });
+      // The dashboard's saved choice is cookie-driven; OS colorScheme
+      // does not select the served light theme.
+      await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;
@@ -114,7 +378,7 @@ function checkStrip(label, g) {
       });
       await context.route('**/*', route => {
         const url = new URL(route.request().url());
-        if (url.origin !== base) return route.abort();
+        if (url.origin !== base && url.origin !== loginBase) return route.abort();
         if (url.pathname === '/rail/usage') return route.fulfill({ json: usage });
         return route.continue();
       });
@@ -154,81 +418,15 @@ function checkStrip(label, g) {
 
         await page.locator('#desktop-menu').click();
         assert.ok(await page.evaluate(() => window.titlebarPopup.y > 0 && window.titlebarPopup.y <= 36));
-        const drag = await page.evaluate(() => {
-          const css = el => getComputedStyle(el).getPropertyValue('-webkit-app-region');
-          const top = document.querySelector('.dwrap > .top');
-          return {top: css(top.querySelector('.desktop-drag-strip')), menu: css(document.getElementById('desktop-menu')),
-            reserved: getComputedStyle(document.getElementById('rc-trigger-btn')).getPropertyValue('-webkit-app-region')};
-        });
-        assert.deepEqual(drag, {top: 'drag', menu: 'no-drag', reserved: 'no-drag'});
-        for (const attr of ['data-fpopover', 'data-fdim']) {
-          assert.equal(await page.evaluate(attr => {
-            document.documentElement.setAttribute(attr, '');
-            const result = getComputedStyle(document.querySelector('.dwrap > .top')).getPropertyValue('-webkit-app-region');
-            document.documentElement.removeAttribute(attr); return result;
-          }, attr), 'no-drag');
-        }
         await page.waitForFunction(() => {
           const f = document.querySelector('.sframe.on');
           return f?.contentDocument.querySelector('#tkadd') && parseFloat(document.querySelector('.top').style.getPropertyValue('--sh-right-w')) > 0;
         });
-        const hits = await page.evaluate(() => {
-          const frame = document.querySelector('.sframe.on'), doc = frame.contentDocument;
-          const hit = el => {
-            const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
-            return document.elementFromPoint(x, y) === frame && !!doc.elementFromPoint(x, y)?.closest('#' + el.id);
-          };
-          const handles = [doc.querySelector('#tkadd'), doc.querySelector('[id^="tkh-"]')];
-          const btn = document.getElementById('rc-trigger-btn'), r = btn.getBoundingClientRect();
-          const strip = document.querySelector('.desktop-drag-strip'), b = strip.getBoundingClientRect();
-          let empty = false;
-          for (let x = b.left; x < b.right; x += 4) {
-            if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
-          }
-          return {handles: handles.map(el => !!el && hit(el)), bubble: !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#rc-trigger-btn'),
-            empty, pointer: getComputedStyle(strip).pointerEvents, drag: getComputedStyle(strip).getPropertyValue('-webkit-app-region')};
+        await titlebarMatrix(page, theme, report);
+        await page.evaluate(() => {
+          document.documentElement.setAttribute('data-desktop-titlebar', 'win32');
+          window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36}}));
         });
-        assert.deepEqual(hits, {handles: [true, true], bubble: true, empty: true, pointer: 'auto', drag: 'drag'});
-        assert.equal(await page.locator('#railbtn .rail-panel-icon').isVisible(), true);
-        await page.evaluate(() => window.dispatchEvent(new CustomEvent('ws-titlebar-change', {detail: {inset: 138, height: 36, maximized: false}})));
-        await page.waitForFunction(() => document.querySelector('.sframe.on').contentDocument.documentElement.style.getPropertyValue('--desktop-caption-inset') === '138px');
-        for (const width of [1680, 1280, 960, 800]) {
-          await page.setViewportSize({width, height: 900});
-          await shot(page, 'titlebar-unified-' + theme + '-' + width);
-        }
-        const headerlessControls = await page.evaluate(() => {
-          const root = document.documentElement;
-          const top = document.querySelector('.dwrap > .top'), strip = top.querySelector(':scope > .desktop-drag-strip');
-          const own = top.classList.contains('sh-own'), titlebar = root.getAttribute('data-desktop-titlebar');
-          const stripState = () => {
-            const style = getComputedStyle(strip), rect = strip.getBoundingClientRect();
-            let empty = false;
-            for (let x = rect.left; x < rect.right; x += 4) {
-              if (document.elementFromPoint(x, 18) === strip) { empty = true; break; }
-            }
-            return {display: style.display, width: rect.width, height: rect.height, empty,
-              pointer: style.pointerEvents, appRegion: style.getPropertyValue('-webkit-app-region')};
-          };
-          top.classList.add('sh-own');
-          root.removeAttribute('data-desktop-titlebar');
-          const outside = stripState();
-          root.setAttribute('data-desktop-titlebar', titlebar);
-          const inside = stripState();
-          const shown = ['desktop-home', 'desktop-menu'].map(id => {
-            const el = document.getElementById(id), style = getComputedStyle(el), rect = el.getBoundingClientRect();
-            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
-          });
-          top.classList.toggle('sh-own', own);
-          if (titlebar === null) root.removeAttribute('data-desktop-titlebar');
-          return {shown, outside, inside};
-        });
-        assert.deepEqual(headerlessControls.shown, [true, true], 'headerless Home keeps unified app controls visible');
-        assert.equal(headerlessControls.outside.display, 'none', 'headerless strip stays hidden outside desktop titlebar');
-        assert.notEqual(headerlessControls.inside.display, 'none', 'headerless strip is visible inside desktop titlebar');
-        assert.ok(headerlessControls.inside.width > 0 && headerlessControls.inside.height > 0, 'headerless strip has non-zero geometry');
-        assert.equal(headerlessControls.inside.empty, true, 'headerless strip receives empty titlebar hit-testing');
-        assert.equal(headerlessControls.inside.appRegion, 'drag', 'headerless strip carries native drag region');
-        assert.equal(headerlessControls.inside.pointer, 'auto', 'headerless strip accepts pointer hit-testing');
 
         // Phase 2: Linux frameless custom 46px caption controls geometry, commands, maximized toggle, and stacking.
         await page.setViewportSize({ width: 1280, height: 900 });
@@ -327,6 +525,18 @@ function checkStrip(label, g) {
 
         await page.locator('#desktop-home').click();
         await page.waitForURL(url => url.pathname === '/');
+        await page.waitForFunction(() => document.querySelector('.dwrap > .top')?.classList.contains('sh-own'));
+        await headerlessTitlebars(page, theme, report);
+
+        // These are real secondary documents, each with its own fallback header.
+        // The login gate intentionally returns 401 and needs no asset credentials.
+        for (const route of ['/login', '/companion/studio']) {
+          const secondary = await context.newPage();
+          await secondary.goto(route === '/login' ? loginBase : base + route);
+          await secondary.locator('.desktop-fallback').waitFor({state: 'attached'});
+          await fallbackTitlebars(secondary, route, theme, report);
+          await secondary.close();
+        }
 
         assert.deepEqual(errors, [], theme + ': page errors');
         await context.close();

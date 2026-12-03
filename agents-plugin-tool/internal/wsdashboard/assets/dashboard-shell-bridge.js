@@ -408,7 +408,7 @@
         var dpad = hasGP ? (parseFloat(topCS.getPropertyValue("--dpad")) || 16) : 16;
         var handlesW = (drhw > 0 || tkhw > 0) ? Math.ceil(drhw + tkhw + dpad) : 0;
         head = top ? {
-          html: h ? h.innerHTML : null, qs: qs ? inline(qs) : "",
+          html: h && h.innerHTML.trim() ? h.innerHTML : null, qs: qs ? inline(qs) : "",
           pad: Math.max((parseFloat(topCS.paddingRight) || 0), handlesW) + Math.max(0, window.innerWidth - root.clientWidth),
           side: Math.round((parseFloat(topCS.marginRight) || 0) * 100) / 100,
           top: top.offsetHeight
@@ -548,10 +548,7 @@
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
       } else if (m.wsShell === "settings") {
-        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) {
-          var captionInset = m.titlebarInset + "px";
-          if (root.style.getPropertyValue("--desktop-caption-inset") !== captionInset) root.style.setProperty("--desktop-caption-inset", captionInset);
-        }
+        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) window.WsDesktopTitlebarInset.set(root, m.titlebarInset);
         setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);

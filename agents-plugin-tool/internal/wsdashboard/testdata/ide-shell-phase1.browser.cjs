@@ -47,6 +47,9 @@ function rgbToHex(rgb) {
         viewport: { width: 1920, height: 1080 },
         colorScheme: theme
       });
+      // The dashboard's saved choice is cookie-driven; OS colorScheme
+      // does not select the served light theme.
+      await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;

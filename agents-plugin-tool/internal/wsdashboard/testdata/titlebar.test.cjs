@@ -13,7 +13,7 @@ const context = { shell: true, Number, root: {
   getAttribute: key => (attrs.has(key) ? attrs.get(key) : null),
   setAttribute: (key, value) => attrs.set(key, String(value)),
   removeAttribute: key => attrs.delete(key),
-  style: {setProperty: (key, value) => { properties.set(key, value); writes++; }}
+  style: {getPropertyValue: key => properties.get(key) || '', setProperty: (key, value) => { properties.set(key, value); writes++; }}
 }, $: id => ({
   addEventListener: (_, fn) => {clicks[id] = fn;},
   getBoundingClientRect: () => ({left: 12, bottom: 36}),
@@ -27,7 +27,9 @@ window: {addEventListener: (name, fn) => {events[name] = fn;}, __wsDesktopTitleb
 }},
 railHome: () => {home++;}, shTop: {style: {transform: 'translateY(-100px)'}},
 shFrames: [{id: 1}, {id: 2}], shSettings: () => {broadcasts++;}, shSettingsEntry: null };
-vm.createContext(context); vm.runInContext(block, context);
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(assets, 'dashboard-desktop-caps.js'), 'utf8'), context);
+vm.runInContext(block, context);
 const change = detail => events['ws-titlebar-change']({detail});
 change({inset: 138}); clicks['desktop-home'](); clicks['desktop-menu']();
 clicks['desktop-caps']({target: {closest: () => ({getAttribute: () => 'minimize'})}});
@@ -52,6 +54,7 @@ for (const cap of ['minimize', 'toggle-maximize', 'close']) {
 assert.deepEqual(capCalls, ['minimize', 'toggleMaximize', 'close']);
 for (const inset of [-1, NaN, Infinity, 'invalid']) change({inset});
 assert.equal(writes, 1);
+attrs.set('data-desktop-titlebar', 'win32');
 change({inset: 92}); assert.equal(writes, 2); assert.equal(broadcasts, 4);
 clicks['desktop-home'](); clicks['desktop-menu']();
 assert.equal(home, 1); assert.equal(popup.x, 12); assert.equal(popup.y, 36);
@@ -66,7 +69,7 @@ context.shScroll({y: 100}); context.shScroll({y: 200});
 assert.equal(scrollWrites, 0, 'unified scrolling leaves settled topbar untouched');
 
 const test = require('node:test');
-const css = fs.readFileSync(path.join(assets, 'dashboard-ide-shell.css'), 'utf8');
+const css = fs.readFileSync(path.join(assets, 'dashboard-titlebar.css'), 'utf8');
 const shellCSS = fs.readFileSync(path.join(assets, 'dashboard-shell.css'), 'utf8');
 const captionCSS = [
   fs.readFileSync(path.join(assets, 'dashboard-companion-rig-studio.css'), 'utf8'),
@@ -74,14 +77,8 @@ const captionCSS = [
   fs.readFileSync(path.join(__dirname, '../../../desktop/ui/titlebar.css'), 'utf8'),
 ];
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-const shellRules = [...shellCSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
 function rule(selector) {
   const found = rules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*(?=:root)/).includes(selector));
-  assert.ok(found, selector);
-  return found[2];
-}
-function shellRule(selector) {
-  const found = shellRules.find(r => r[1].trim() === selector || r[1].trim().split(/,\s*/).includes(selector));
   assert.ok(found, selector);
   return found[2];
 }
@@ -96,53 +93,34 @@ function specificityAtLeast(close, generic) {
   const a = selectorSpecificity(close), b = selectorSpecificity(generic);
   return a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] >= b[2])));
 }
-const desktop = ':root[data-shell][data-desktop-titlebar]';
-test('left client island is bounded by content and accepts input without ancestor clipping', () => {
-  const left = rule(desktop + ' .dwrap > .top > .top-left');
-  for (const declaration of ['justify-self: start', 'width: fit-content', 'max-width: 100%', 'overflow: visible', 'pointer-events: auto', '-webkit-app-region: no-drag']) {
-    assert.ok(left.includes(declaration), declaration);
-  }
-  assert.match(rule(desktop + ' .top-left *'), /-webkit-app-region: no-drag/);
-  // The wildcard includes nested spans as well as buttons and dynamically
-  // mirrored or editing controls; no tag/role allowlist can omit a status.
+test('native drag belongs only to empty filler leaves', () => {
   const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
-  for (const item of ['desktop-home', 'desktop-menu', 'tph-id', 'tph-branch', 'tph-chips', 'chip policy', 'sse', 'snm', 'sren']) {
-    assert.ok(template.includes(item), item + ' still exists in the covered titlebar');
+  assert.equal((template.match(/class="tb-drag"/g) || []).length, 2);
+  assert.match(template, /class="tb-drag"[^>]*>\s*<\/div>/);
+  assert.match(template, /class="tb-frame-inset"[^>]*>\s*<\/div>/);
+  assert.match(template, /class="tb-caption-inset"[^>]*>\s*<\/div>/);
+  assert.match(css, /\.tb-drag[^{}]*\{[^{}]*app-region:\s*drag/);
+  assert.doesNotMatch(css, /no-drag|desktop-drag-strip/);
+  for (const item of ['desktop-home', 'desktop-menu', 'tph-id', 'tph-branch', 'tph-chips', 'sse', 'snm', 'sren']) {
+    assert.ok(template.includes(item), item + ' remains in the titlebar');
   }
-  assert.match(rule(desktop + '[data-fdim] .dwrap > .top > .top-left'), /pointer-events: none/);
-});
-test('empty titlebar space drags while search and iframe handles retain client hit targets', () => {
-  assert.match(rule(desktop + ' .dwrap > .top'), /pointer-events: none/);
-  const strip = rule(desktop + ' .dwrap > .top > .desktop-drag-strip');
-  assert.match(strip, /pointer-events: auto/);
-  assert.match(strip, /-webkit-app-region: drag/);
-  assert.ok(strip.includes('var(--sh-right-w, 0px) + 34px'));
-  for (const selector of [' .dwrap > .top > .top-center']) {
-    assert.match(rule(desktop + selector), /pointer-events: auto/);
-    assert.match(rule(desktop + '[data-fdim]' + selector), /pointer-events: none/);
-  }
-  const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
-  assert.match(template, /<button[^>]+id="tkqs"/);
-  assert.match(css, /\.top :is\(button, a, input, select, textarea, \[role="button"\], \[contenteditable\]\) \{ -webkit-app-region: no-drag/);
-  assert.match(rule(':root[data-shell] .dwrap > .top > .top-right'), /pointer-events: none/);
-  assert.match(shellCSS, /\.top-center > \* \{ pointer-events: auto/);
   const bridge = fs.readFileSync(path.join(assets, 'dashboard-shell-bridge.js'), 'utf8');
   assert.ok(bridge.includes('if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }'));
 });
 
-test('headerless shell-owned titlebar keeps the drag strip scoped to desktop chrome', () => {
-  const ownHide = shellRule(':root[data-shell] .dwrap > .top.sh-own > :not(.back):not(.tcen):not(.top-left):not(.top-center):not(.top-right):not(.desktop-drag-strip)');
-  assert.match(ownHide, /display: none/);
-  assert.match(rule('.desktop-drag-strip'), /display: none/);
-  const desktopStrip = rule(desktop + ' .dwrap > .top > .desktop-drag-strip');
-  assert.match(desktopStrip, /display: block/);
-  assert.match(desktopStrip, /pointer-events: auto/);
-  assert.match(desktopStrip, /-webkit-app-region: drag/);
-  assert.match(desktopStrip, /position: absolute/);
-  assert.match(desktopStrip, /left: 0/);
-  assert.match(desktopStrip, /top: 0/);
-  assert.match(desktopStrip, /bottom: 0/);
+test('shared caption writer validates and suppresses unchanged DOM writes', () => {
+  const inset = context.window.WsDesktopTitlebarInset;
+  assert.equal(typeof inset.set, 'function');
+  const before = writes;
+  assert.equal(inset.set(context.root, 92), false);
+  for (const invalid of [-1, NaN, Infinity, 'invalid']) assert.equal(inset.set(context.root, invalid), false);
+  assert.equal(writes, before);
+  assert.equal(inset.set(context.root, 138), true);
+  assert.equal(properties.get('--desktop-caption-inset'), '138px');
+  assert.equal(writes, before + 1);
+  assert.equal(inset.set(context.root, 138), false);
 });
+
 test('mirrored header keeps delegated copy and rename behavior after replacement', () => {
   const actions = fs.readFileSync(path.join(assets, 'dashboard-actions.js'), 'utf8');
   const fn = actions.slice(actions.indexOf('  function labelClick(t)'), actions.indexOf('  // labelHead is'));
@@ -162,13 +140,13 @@ test('mirrored header keeps delegated copy and rename behavior after replacement
 });
 
 
-test('frame popovers keep their stacking and disable native drag hit testing', () => {
+test('frame popovers hide drag leaves without changing grid geometry', () => {
   for (const state of ['data-fpopover', 'data-fdim']) {
     assert.ok(shellCSS.includes(':root[data-shell][' + state + '] .frames { z-index: var(--z-'));
+    const matching = rules.filter(r => r[1].includes(state) && r[1].includes('.tb-drag'));
+    assert.ok(matching.some(r => /visibility:\s*hidden/.test(r[2])), state + ' hides filler');
+    for (const r of matching) assert.doesNotMatch(r[2], /display:\s*none/);
   }
-  const inactive = rule(`${desktop}:is([data-fpopover], [data-fdim]) .top,
-${desktop}:is([data-fpopover], [data-fdim]) .top *`);
-  assert.match(inactive, /-webkit-app-region: no-drag/);
 });
 
 test('Linux custom caption controls live outside .dwrap above --z-modal with 46px rectangular geometry', () => {
@@ -179,11 +157,11 @@ test('Linux custom caption controls live outside .dwrap above --z-modal with 46p
   assert.ok(dwrapClose > 0 && capsAt > dwrapClose, 'desktop-caps lives outside .dwrap');
   assert.match(rule('.desktop-caps'), /display: none/);
   const caps = rule(':root[data-desktop-titlebar="linux"] .desktop-caps');
-  for (const decl of ['position: fixed', 'top: 0', 'right: 0', 'z-index: calc(var(--z-modal, 70) + 10)', 'pointer-events: auto', '-webkit-app-region: no-drag']) {
+  for (const decl of ['position: fixed', 'top: 0', 'right: 0', 'z-index: calc(var(--z-modal, 70) + 10)', 'pointer-events: auto']) {
     assert.ok(caps.includes(decl), decl);
   }
   const cap = rule(':root[data-desktop-titlebar="linux"] .desktop-cap');
-  for (const decl of ['width: 46px', 'height: 100%', 'border-radius: 0', '-webkit-app-region: no-drag']) {
+  for (const decl of ['width: 46px', 'height: 100%', 'border-radius: 0']) {
     assert.ok(cap.includes(decl), decl);
   }
   assert.match(rule(':root[data-desktop-titlebar="linux"] .desktop-cap.desktop-cap-close:hover'), /background: #c42b1c/);
@@ -197,7 +175,7 @@ test('Linux close caption keeps generic hover/active specificity in light and da
   assert.ok(specificityAtLeast(closeLight, genericLight));
   assert.ok(specificityAtLeast(closeActive, ':root[data-desktop-titlebar="linux"] .desktop-cap:active'));
   assert.ok(specificityAtLeast(closeLight, genericDark));
-  for (const cssText of [css, ...captionCSS]) {
+  for (const cssText of [css, captionCSS[2]]) {
     assert.ok(cssText.includes(closeLight), 'close hover selector keeps both cap classes');
     assert.ok(cssText.includes(closeActive), 'close active selector keeps both cap classes');
   }

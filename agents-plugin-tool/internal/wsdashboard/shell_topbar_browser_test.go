@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +67,14 @@ func runShellTopbarBrowser(t *testing.T, unified bool) {
 	}
 	args := []string{"testdata/shell-topbar.browser.cjs", f.base, shots, mockup, titlebarMockup}
 	if unified {
-		args = append(args, "unified")
+		// The login gate is the unauthenticated response to a navigation,
+		// not a /login route. Serve its real renderer on a test-only origin
+		// while the shell fixture keeps its authenticated loopback behavior.
+		gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.d.serveLoginGate(w, r, false)
+		}))
+		defer gate.Close()
+		args = append(args, "unified", gate.URL)
 	}
 	out, err := exec.CommandContext(ctx, "node", args...).CombinedOutput()
 	t.Log(string(out))
