@@ -78,6 +78,7 @@
     }, function () {
       st.load = null;
       if (++st.fails < STUB_FAILS) boardStubSchedule(STUB_RETRY_MS * st.fails);
+      else if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
       return 0;
     });
     return st.load;
@@ -131,7 +132,13 @@
     boardStubCanon(t.name, t.hash, node);
     var wanted = st.want.delete(t.name);
     st.filled++;
-    if (!board || !board.contains(sec)) { boardStubDocked(sec, node); return true; }
+    if (!board || !board.contains(sec)) {
+      if (!sec.hasAttribute("data-overview-live")) { boardStubDocked(sec, node); return true; }
+      sec.removeAttribute("data-wb-stub");
+      virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+      vpInvVirtual(t.name);
+      return sec;
+    }
     sec.removeAttribute("data-wb-stub");
     virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
     if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
@@ -145,7 +152,10 @@
     return n;
   }
   function stubSettle(mount) {
-    mount.forEach(function (sec) { virtualHydrate(sec, { immediate: true }); });
+    mount.forEach(function (sec) {
+      virtualHydrate(sec, { immediate: true });
+      if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+    });
     virtualReconcile({ full: true });
     if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
     stubSt().filled = 0;

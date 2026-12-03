@@ -133,7 +133,7 @@
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
     boardPaged = Object.create(null); swapDotPending = Object.create(null);
     boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
-    deferred = headHeld = boardOverviewHeld = boardDragHeld = null;
+    deferred = headHeld = boardDragHeld = null;
     openState = {};
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;
     if (typeof lead !== "undefined") {

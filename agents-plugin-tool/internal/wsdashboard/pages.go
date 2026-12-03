@@ -255,6 +255,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-bootstrap-prompt.css",
 	"dashboard-gallery.css",
 	"dashboard-gallery-launch.css",
+	"dashboard-overview.css",
 	"dashboard-new-session.css",
 	"dashboard-shell.css",
 	"dashboard-account-consent.css",

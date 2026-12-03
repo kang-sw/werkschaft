@@ -170,7 +170,7 @@
     }, true);
   }
   var cardBoard = mode !== "index" && window.WsCards ? region("board") : null;
-  var PIN_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null, boardDragHeld = null, boardOverviewHeld = null;
+  var PIN_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null, boardDragHeld = null;
   function afterOverview(fn) { if (window.WsOverview) window.WsOverview.after(fn); else fn(); }
   // galMode is what the gallery's layout reads: the viewport width and
   // whether the layout menu shows one column at a time.
@@ -332,18 +332,14 @@
       onPreview: function (node) {
         if (!node) return;
         if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) window.WsBoardAnchor.hydrate(node, { immediate: true });
-        if (boardOverviewHeld && boardOverviewHeld.html) patchOverviewPreview(boardOverviewHeld.html);
+        var pk = topicKey(node);
+        if (pk !== null && boardPending[pk] && boardLatest && boardLatest.html) patchOverviewPreview(boardLatest.html);
         var cur = (window.WsOverview && window.WsOverview.previewNode && window.WsOverview.previewNode()) || node;
         if (cur) {
           mountFrames(cur);
           q("iframe.doc-frame", cur).forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
           scheduleFrameViewports();
         }
-      },
-      release: function () {
-        var h = boardOverviewHeld;
-        boardOverviewHeld = null;
-        if (h) swap("board", h.hash, h.html, true);
       }
       });
     }
@@ -430,7 +426,7 @@
   // While Overview is open with Quick Look active, admit keyed patches for the
   // actively previewed topic ONLY so live interactions (e.g. answering an ask)
   // reflect immediately without shifting the Overview tile list in #bcol.
-  function patchOverviewPreview(html) {
+  function patchOverviewPreview(html, prev) {
     if (!window.WsOverview || !window.WsOverview.previewNode) return;
     var liveNode = window.WsOverview.previewNode();
     if (!liveNode || !liveNode.isConnected) return;
@@ -452,7 +448,8 @@
     if (!incoming) return;
     var seenKey = "t:" + key, h = topicSeen(incoming);
     if (boardSeen[seenKey] === h) return;
-    var held = holdEcho(liveNode, boardRendered && boardRendered.topics ? boardRendered.topics[key] : null, incoming);
+    var prevTopics = prev && prev.topics ? prev.topics : (boardRendered && boardRendered.topics ? boardRendered.topics : null);
+    var held = holdEcho(liveNode, prevTopics ? prevTopics[key] : null, incoming);
     boardSeen[seenKey] = h;
     if (boardRendered && boardRendered.topics) boardRendered.topics[key] = incoming.cloneNode(true);
     if (held) { if (window.wbForm) window.wbForm(); return; }

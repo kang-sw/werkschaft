@@ -61,12 +61,6 @@
     if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
     try {
-    if (board && window.WsOverview && window.WsOverview.holding()) {
-      boardOverviewHeld = { hash: hash, html: html };
-      var preview = function () { patchOverviewPreview(html); };
-      preview.dispose = function () {};
-      return preview;
-    }
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
@@ -164,7 +158,9 @@
               } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
             }
             else if (board) {
+              var ovLive = window.WsOverview && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
               ins = morphBoard(el, html, boardPrev);
+              if (ovLive && ovLive.isConnected) patchOverviewPreview(html, boardPrev);
               if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
               ins.forEach(bandBoard);
               ins.forEach(function (n) {
@@ -248,6 +244,7 @@
           anchorSettle(anchored);
           boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
           if (typeof boardDialSync === "function") boardDialSync();
+          if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();
           boardApplied();
         }
@@ -388,6 +385,10 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", "morphBoard") : null;
     try {
     var docked = window.WsCards.docked();
+    var ovLive = window.WsOverview && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
+    var ovPh = window.WsOverview && window.WsOverview.placeholderNode ? window.WsOverview.placeholderNode() : null;
+    var ovTopic = ovLive && ovPh && ovPh.parentNode ? topicKey(ovLive) : null;
+    var ovSeen = false;
     Array.prototype.forEach.call(el.children, function (n) {
       var k = topicKey(n);
       if (n.tagName === "TEMPLATE" && n.hasAttribute("data-history-topic") && n.hasAttribute("data-lazy")) lazyLive.set(n.getAttribute("data-history-topic"), n);
@@ -420,6 +421,12 @@
         return;
       }
       var h = topicSeen(n), key = "t:" + k;
+      if (ovTopic !== null && k === ovTopic) {
+        ovSeen = true;
+        seen[key] = boardSeen[key];
+        want.push(ovPh);
+        return;
+      }
       seen[key] = h;
       // A topic that closes while the page shows it folds once: the
       // server folds a closed topic's body and settled rows under the same
@@ -507,6 +514,14 @@
     // them, so a changed one whose old section stands there keeps it, the
     // wrapper (.gal-pbody) its graft target.
     var plan = window.WsCards.weave(want);
+    if (ovLive && ovPh && ovPh.isConnected) {
+      var ovIdx = plan.board.indexOf(ovLive);
+      if (ovIdx >= 0) {
+        var phDup = plan.board.indexOf(ovPh);
+        if (phDup >= 0 && phDup !== ovIdx) { plan.board.splice(phDup, 1); if (phDup < ovIdx) ovIdx--; }
+        plan.board[ovIdx] = ovPh;
+      }
+    }
     var woven = plan.board;
     // A changed topic's unchanged entry frames are kept, moved aside before
     // the grafts and the settle would detach them (frameKeep), and moved
@@ -521,6 +536,7 @@
     });
     window.WsCards.settle(el, plan);
     frameKept(reuse);
+    if (ovTopic !== null && !ovSeen && window.WsOverview && window.WsOverview.onPreviewRemoved) window.WsOverview.onPreviewRemoved();
     if (typeof virtualPrune === "function") virtualPrune();
     return ins;
     } finally {

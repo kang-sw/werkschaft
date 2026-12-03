@@ -92,8 +92,13 @@ Findings (develop `14ddb7712`):
    rejected the hotfix (`(2013)=a`); it leaves the split ownership that
    produced the bug.
 2. **Lifecycle state machine.**
-   `DETACHED -> RESET -> MOUNTING -> READY(flow | free) <-> SUSPENDED(hidden | overview)`;
-   any phase -> `RESET` atomically. `SUSPENDED` (page hidden, Overview) keeps
+   `DETACHED -> RESET -> MOUNTING -> READY(flow | free) <-> SUSPENDED(hidden)`;
+   *(Supersession note: `SUSPENDED(overview)` and Overview suspend/resume in
+   Decisions 2/5/9 are superseded by
+   `261203-refactor-ws-dashboard-board-overview-translucent-overlay` — Overview
+   renders as a standalone translucent overlay over an untouched `READY(free)`
+   board; `SUSPENDED(hidden)` remains active.)*
+   any phase -> `RESET` atomically. `SUSPENDED` (page hidden) keeps
    the session's reading reference, caches and body store and resumes into
    `READY` through the geometry pipeline; it is distinct from a session
    `RESET`, which discards them. Interaction state is orthogonal and valid
