@@ -16,7 +16,8 @@ Views also render directly in finished chat and Companion Messenger replies: ser
 
 Composition:
 - Use `<v:beat num="01" title="...">` for article sections; use `<v:lead>` and Markdown paragraphs for prose—never invent `<v:section>` or `<v:p>`.
-- Keep `<v:kv k="..." v="..."/>` for short scalar values such as numbers, flags, and paths.
+- Use `<v:kv k="..." v="..." mono/>` for compact single-line scalar values. Body-form `<v:kv k="...">...</v:kv>` stacks longer values left-aligned below the key; use `<v:card>` or `<v:callout>` for full prose paragraphs.
+- `<v:compare cols="1:1">` expects block card/callout/figure children. `<v:row align>` is a flex container for body children; it accepts no `label`/`left`/`right` attributes and is unsuitable as a compare cell.
 - Use `<v:grid>` + `<v:metric>` for headline stats, Markdown tables or `<v:card>` bullets for comparisons/explanations, and `<v:deep>` for detail.
 - Keep `<v:em>` to 1–3 punch words: it is a filled inline chip, so avoid multi-line clauses and inline `<code>`.
 

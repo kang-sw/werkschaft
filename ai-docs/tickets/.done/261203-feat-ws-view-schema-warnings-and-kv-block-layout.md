@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 3b22924055053c18
 sage-review-design-reviewed: 3b22924055053c18
+completed: 2026-12-03
 ---
 
 # ws:view Non-Blocking Schema Warnings and Multi-Line `v:kv` Block Layout
@@ -107,3 +108,56 @@ Implement all three coordinated changes:
 
 4. **Verification:**
    - Run targeted Go tests (`internal/wswhiteboard/...`, `internal/mcp/...`, `internal/wsdoc/...`) and relevant JS frontend tests on `w5090` (plus `GOOS=windows go vet ./...`).
+
+### Result (f02cf3b6a) - 2026-12-03
+
+Implemented in `f02cf3b6a`, with review repairs in `8bee9d87a` and
+`7562c8692`. Phase 1 is complete.
+
+- Apply emits advisory schema diagnostics for renderer-recognized view blocks
+  in changed topic bodies and new entries. The existing Mermaid diagnostics and
+  schema pass share one 16-warning budget; writes preserve authored source.
+  Goldmark discovery and shared literal/article scanners protect examples.
+- Body-form KV values stack beneath their keys, left-aligned. Scalar values
+  retain the original layout. The convention documents comparison children,
+  row attributes, and scalar/body KV composition.
+- Independent lite review found two Important issues and no Critical issues.
+  Repairs restrict interactive attributes to bound handlers and recognize
+  attribute-only/generated content. The follow-up handler audit covers article
+  eyebrows, beat/step numbers, ancestor-scoped automatic step numbering,
+  disclosure defaults, term dots, badge dots, tab labels, and diagram chrome.
+  Regression cases cover rows and comparison cards, including truly empty
+  handlers that must still warn.
+- Review artifacts:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/c2e02b4f-01-findings.md`
+  and lead-provided follow-up
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc/review-paths/c76f39b1-01-findings.md`.
+  Both findings are resolved by the commits above.
+
+Verification on macOS after the final code repair:
+
+- `go test -count=1 ./internal/wswhiteboard -run 'Test(ViewSchema|WSView|Mermaid)'`:
+  PASS (`ok`, 1.266s).
+- `go test -count=1 ./internal/wsdoc/...`: PASS (`ok`, 11.254s).
+- `node --test internal/wswhiteboard/testdata/ws-view.test.cjs internal/wswhiteboard/testdata/mermaid-init.test.cjs`:
+  PASS (33 tests, zero failures).
+- `GOOS=windows go vet ./...`: PASS (exit 0, no diagnostics).
+- Whitespace, LF, file-size/net-growth and forbidden selector/type-guard checks:
+  PASS. Oversized JS/CSS/store files shrink by 1/44/3 bytes respectively; new
+  linter and test files remain below 40,960 bytes.
+- Broad `wswhiteboard`, `mcp`, and `wsdashboard` package runs failed. On
+  2026-12-03 the lead verified every failure against base `393f32552`: all are
+  pre-existing baseline failures or missing unbuilt `generated/inventory.json`,
+  with zero failures caused by this branch. This supersedes the temporary
+  verification-blocker checkpoint from `430a99623`; broad failures are not
+  claimed as passes. Local logs: `/tmp/view-whiteboard-tests.log` and
+  `/tmp/view-package-tests.log`.
+
+Decisions: retain the existing warning response semantics and T0 compatibility;
+no persisted format or API signature changes. Lint stays in memory with no
+additional file operations. The lead accepted the independently checked broad
+baseline and directed closure after targeted verification.
+
+Unresolved: none for this phase. Omitted: remote w5090 runs (lead requested
+local macOS); visual comparison (no linked reference); additional worker
+re-review under the allocated lite policy. No merge or push performed.
