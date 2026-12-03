@@ -1,0 +1,571 @@
+package wsagent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+type idleNudgeRig struct {
+	h          *leadHarness
+	c          *conv
+	id, holder string
+	timers     *leverTimers
+}
+
+func newIdleNudgeRig(t *testing.T) *idleNudgeRig {
+	t.Helper()
+	h := newLeadHarness(t)
+	h.globalProfile(LeadProfileClaude, `{"backend":"claude","lead":true,"idle_timeout_seconds":900}`)
+	setNativeLeadCompaction(t, h)
+	reg := h.opts.Backends[BackendClaude]
+	reg.Catalog = ClaudeCatalog()
+	h.opts.Backends[BackendClaude] = reg
+	timers := &leverTimers{}
+	h.opts.Timer = timers.start
+	h.execJobs = newFakeExecJobs()
+	h.start()
+	id, holder := h.runLead("real work")
+	c := h.runner.conv(id)
+	return &idleNudgeRig{h, c, id, holder, timers}
+}
+
+func idleNudgeUsage(tokens int64) Event {
+	return Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 1_000_000}}}
+}
+
+func (f *idleNudgeRig) end(tokens int64) {
+	f.h.t.Helper()
+	f.c.do(func() {
+		f.c.handle(idleNudgeUsage(tokens))
+		f.c.endTurn("", false)
+	})
+	f.h.quiesce(f.id)
+}
+
+func (f *idleNudgeRig) timer() <-chan time.Time {
+	var ch <-chan time.Time
+	f.c.do(func() { ch = f.c.idleNudge.timerC })
+	return ch
+}
+
+// fire waits for the loop to consume the injected timer, so both positive
+// and negative assertions observe the expiry boundary, not scheduler timing.
+func (f *idleNudgeRig) fire() {
+	f.h.t.Helper()
+	ch := f.timer()
+	if ch == nil {
+		f.h.t.Fatal("idle nudge timer was not armed")
+	}
+	f.timers.mu.Lock()
+	index := -1
+	for i, candidate := range f.timers.chans {
+		if (<-chan time.Time)(candidate) == ch {
+			index = i
+		}
+	}
+	f.timers.mu.Unlock()
+	if index < 0 {
+		f.h.t.Fatal("timer not found in fixture")
+	}
+	f.timers.fire(f.h.t, index)
+	eventually(f.h.t, "idle nudge timer consumed", func() bool { return f.timer() != ch })
+	f.h.quiesce(f.id)
+}
+
+func (f *idleNudgeRig) assertArmed(want bool) {
+	f.h.t.Helper()
+	if got := f.timer() != nil; got != want {
+		f.h.t.Fatalf("armed = %v, want %v", got, want)
+	}
+}
+
+func TestIdleCompactionNudgeAwakeOnceAndExternalRearm(t *testing.T) {
+	for _, external := range []string{"user", "mail"} {
+		t.Run(external, func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			f.end(100_000)
+			f.assertArmed(true)
+			first := f.timer()
+			f.c.do(func() { f.c.maybeArmIdleCompactionNudge() })
+			if f.timer() != first {
+				t.Fatal("already armed timer was restarted")
+			}
+			f.timers.mu.Lock()
+			delay := f.timers.durs[len(f.timers.durs)-1]
+			f.timers.mu.Unlock()
+			if delay != 25*time.Minute {
+				t.Fatalf("delay = %v", delay)
+			}
+			f.fire()
+			inputs := f.h.userInputs(f.holder)
+			if len(inputs) != 2 {
+				t.Fatalf("inputs = %q", inputs)
+			}
+			prompt := inputs[1]
+			for _, text := range []string{"100k tokens", "25 minutes", "ws/compact", "not a requirement", "feel free to ignore"} {
+				if !strings.Contains(prompt, text) {
+					t.Errorf("prompt missing %q: %q", text, prompt)
+				}
+			}
+			if strings.Contains(prompt, " /compact") {
+				t.Fatalf("forced native compaction: %q", prompt)
+			}
+			f.end(110_000) // Ignore the suggestion.
+			f.assertArmed(false)
+			f.c.do(func() {
+				if !f.c.idleNudge.latched {
+					t.Error("ignored nudge unlatched")
+				}
+				f.c.maybeArmIdleCompactionNudge()
+			})
+			f.assertArmed(false)
+			if external == "user" {
+				f.h.send(f.id, "next real task")
+			} else {
+				f.h.mail.deliver(f.h.record(f.id).WSKey, "peer report")
+			}
+			eventually(t, "new external turn", func() bool { return f.h.state(f.id).Status == StatusRunning })
+			f.end(120_000)
+			f.assertArmed(true)
+			f.fire()
+			if got := len(f.h.userInputs(f.holder)); got != 4 {
+				t.Fatalf("new stretch inputs = %d, want 4", got)
+			}
+		})
+	}
+}
+
+func TestIdleCompactionNudgeParkedAndManualSleepWakeOnce(t *testing.T) {
+	for _, mode := range []string{"auto park", "manual rail sleep"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			f.end(105_000)
+			ch := f.timer()
+			if ch == nil {
+				t.Fatal("missing initial timer")
+			}
+			f.c.do(func() {
+				if mode == "manual rail sleep" {
+					f.c.stopProcess("")
+				} else {
+					if f.c.idle == nil {
+						t.Error("normal IdleAfter timer not armed")
+						return
+					}
+					// Drive the existing production idle timer through its loop
+					// select without waiting fifteen real minutes.
+					f.c.idle.Reset(0)
+				}
+			})
+			eventually(t, "lead parked", func() bool {
+				var parked bool
+				f.c.do(func() { parked = f.c.proc == nil })
+				return parked
+			})
+			f.c.do(func() {
+				if f.c.compactUsageFresh || !f.c.idleNudge.snapshotValid || f.c.idleNudge.snapshotTokens != 105_000 || f.c.idleNudge.timerC != ch {
+					t.Error("process stop discarded timer or captured usage")
+				}
+			})
+			f.fire()
+			woken := f.h.holder(f.id)
+			if woken == f.holder {
+				t.Fatal("parked process did not restart")
+			}
+			if got := f.h.userInputs(woken); len(got) != 1 || !strings.Contains(got[0], "105k tokens") {
+				t.Fatalf("wake input = %q", got)
+			}
+			f.end(105_000)
+			f.assertArmed(false)
+			f.c.do(func() {
+				if f.c.idle == nil {
+					t.Error("nudge end did not rearm normal idle parking")
+					return
+				}
+				f.c.idle.Reset(0)
+			})
+			eventually(t, "woken lead reparked", func() bool {
+				var parked bool
+				f.c.do(func() { parked = f.c.proc == nil })
+				return parked
+			})
+			f.c.do(func() {
+				f.c.maybeArmIdleCompactionNudge()
+				f.c.idleCompactionNudgeTimedOut()
+				if f.c.proc != nil {
+					t.Error("latched parked lead woke twice")
+				}
+			})
+		})
+	}
+}
+
+func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
+	t.Run("below threshold", func(t *testing.T) {
+		f := newIdleNudgeRig(t)
+		f.end(99_000)
+		f.assertArmed(false)
+	})
+	for _, when := range []string{"before arm", "after arm"} {
+		t.Run("disabled "+when, func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			if when == "after arm" {
+				f.end(100_000)
+				f.assertArmed(true)
+			}
+			r := wsconfig.NewResolver(f.h.opts.Config, nil, nil, nil)
+			if err := r.Set(wsconfig.ItemCompactionIdleNudgeTokens, "0", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
+			if when == "after arm" {
+				f.fire()
+			} else {
+				f.end(100_000)
+			}
+			f.assertArmed(false)
+			if got := len(f.h.userInputs(f.holder)); got != 1 {
+				t.Fatalf("disabled nudge delivered: %d inputs", got)
+			}
+		})
+	}
+	t.Run("regular soft advisory wins stretch", func(t *testing.T) {
+		f := newIdleNudgeRig(t)
+		f.end(190_000)
+		if got := f.h.userInputs(f.holder); len(got) != 2 {
+			t.Fatalf("regular soft advisory missing: %q", got)
+		}
+		f.c.do(func() {
+			if !f.c.idleNudge.softAdvised {
+				t.Error("regular advisory was not recorded")
+			}
+		})
+		f.end(190_000)
+		f.assertArmed(false)
+		f.c.do(func() { f.c.idleCompactionNudgeTimedOut() })
+		if got := len(f.h.userInputs(f.holder)); got != 2 {
+			t.Fatalf("duplicate idle advisory: %d", got)
+		}
+	})
+	t.Run("duration and threshold reload", func(t *testing.T) {
+		f := newIdleNudgeRig(t)
+		r := wsconfig.NewResolver(f.h.opts.Config, nil, nil, nil)
+		if err := r.Set(wsconfig.ItemCompactionIdleNudgeSeconds, "60", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
+		f.end(100_000)
+		f.fire()
+		if got := f.h.userInputs(f.holder); !strings.Contains(got[1], "1 minute") {
+			t.Fatalf("duration reload prompt: %q", got)
+		}
+		f.end(100_000)
+		if err := r.Set(wsconfig.ItemCompactionIdleNudgeTokens, "130000", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
+		f.c.do(func() {
+			f.c.ensureIdleCompactionNudgeConfig()
+			if f.c.idleNudge.latched || f.c.idleNudge.postCompact {
+				t.Error("raised threshold did not reset latch")
+			}
+		})
+	})
+}
+
+func TestIdleCompactionNudgePostCompactionLatch(t *testing.T) {
+	for _, post := range []int64{110_000, 40_000} {
+		t.Run(fmt.Sprint(post), func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			f.end(100_000)
+			f.fire()
+			if result := f.h.runner.Compact(f.h.record(f.id).WSKey, "", nil); result.Status != "queued" {
+				t.Fatal(result)
+			}
+			f.end(110_000)
+			if got := f.h.userInputs(f.holder); len(got) < 3 || got[2] != "/compact" {
+				t.Fatalf("native compaction missing: %q", got)
+			}
+			compactBoundary(f.h, f.id, f.holder)
+			f.c.do(func() {
+				if !f.c.idleNudge.latched || !f.c.idleNudge.postCompact || f.c.idleNudge.snapshotValid {
+					t.Error("CompactEnd reset latch or retained stale snapshot")
+				}
+				if !f.c.idleNudge.continuationTurn {
+					t.Error("compaction continuation not marked")
+				}
+			})
+			f.end(post)
+			f.assertArmed(false) // An internal continuation cannot establish new idle eligibility.
+			f.c.do(func() {
+				want := post >= 100_000
+				if f.c.idleNudge.latched != want || f.c.idleNudge.postCompact != want {
+					t.Errorf("post %d latch=%v postCompact=%v", post, f.c.idleNudge.latched, f.c.idleNudge.postCompact)
+				}
+				f.c.maybeArmIdleCompactionNudge()
+			})
+			f.assertArmed(false)
+			f.h.send(f.id, "later real work")
+			f.end(120_000)
+			f.assertArmed(post < 100_000)
+			if post < 100_000 {
+				f.fire()
+			}
+		})
+	}
+}
+
+func TestIdleCompactionNudgeActivityCancelsAndRestartsWindow(t *testing.T) {
+	for _, activity := range []string{"child", "exec", "background"} {
+		t.Run(activity, func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			f.end(100_000)
+			old := f.timer()
+			var stop func()
+			switch activity {
+			case "child":
+				child := &conv{r: f.h.runner, rec: Record{ReplyID: "fixture-child", Parent: &ParentRef{Kind: ParentLead, ReplyID: f.id}}, turn: true}
+				f.h.runner.mu.Lock()
+				f.h.runner.convs["fixture-child"] = child
+				f.h.runner.mu.Unlock()
+				stop = func() { f.h.runner.mu.Lock(); delete(f.h.runner.convs, "fixture-child"); f.h.runner.mu.Unlock() }
+			case "exec":
+				jobs := f.h.execJobs.(*fakeExecJobs)
+				jobs.set(f.id, 1)
+				f.h.runner.ExecJobsChanged()
+				stop = func() { jobs.set(f.id, 0); f.h.runner.ExecJobsChanged() }
+			case "background":
+				f.c.do(func() { n := 1; f.c.handle(Event{BackgroundTasks: &n}) })
+				stop = func() { f.c.do(func() { n := 0; f.c.handle(Event{BackgroundTasks: &n}) }) }
+			}
+			t.Cleanup(stop)
+			if activity == "child" {
+				f.c.spawnC <- struct{}{}
+			}
+			eventually(t, "activity event cancels idle countdown", func() bool { return f.timer() == nil })
+			f.c.do(func() {
+				f.c.maybeArmIdleCompactionNudge()
+				if f.c.idleNudge.timerC != nil {
+					t.Error("activity retained timer")
+				}
+				// Model expiry racing with activity must recheck all idle guards.
+				f.c.idleCompactionNudgeTimedOut()
+				if !f.c.idleNudge.eligibleForIdle || f.c.idleNudge.latched {
+					t.Error("active expiry consumed eligibility")
+				}
+			})
+			if got := len(f.h.userInputs(f.holder)); got != 1 {
+				t.Fatalf("nudge fired during %s: %d", activity, got)
+			}
+			stop()
+			if activity == "child" {
+				f.c.spawnC <- struct{}{}
+			}
+			eventually(t, "activity completion rearms idle countdown", func() bool { return f.timer() != nil })
+			if now := f.timer(); now == nil || now == old {
+				t.Fatal("activity completion did not start full fresh window")
+			}
+			f.fire()
+		})
+	}
+}
+
+func TestIdleCompactionNudgePendingWorkAndSessionGuards(t *testing.T) {
+	cases := []struct {
+		name  string
+		block func(*conv) func()
+	}{
+		{"worker", func(c *conv) func() { c.rec.Lead = false; return func() { c.rec.Lead = true } }},
+		{"hidden", func(c *conv) func() { c.hidden = true; return func() { c.hidden = false } }},
+		{"closed", func(c *conv) func() { c.closed = true; return func() { c.closed = false } }},
+		{"quitting", func(c *conv) func() { c.quitting = true; return func() { c.quitting = false } }},
+		{"replaying", func(c *conv) func() { c.replaying = true; return func() { c.replaying = false } }},
+		{"body companion", func(c *conv) func() {
+			c.rec.CompanionRole = companionRoleBody
+			return func() { c.rec.CompanionRole = "" }
+		}},
+		{"foreign", func(c *conv) func() { c.foreignRow.Store(true); return func() { c.foreignRow.Store(false) } }},
+		{"active turn", func(c *conv) func() { c.turn = true; return func() { c.turn = false } }},
+		{"compacting", func(c *conv) func() { c.compacting = true; return func() { c.compacting = false } }},
+		{"compact command", func(c *conv) func() { c.compactCommand = true; return func() { c.compactCommand = false } }},
+		{"summary rotation", func(c *conv) func() { c.summaryPending = &pendingRotation{}; return func() { c.summaryPending = nil } }},
+		{"steered", func(c *conv) func() { c.steered = []steeredReport{{}}; return func() { c.steered = nil } }},
+		{"quota continuation", func(c *conv) func() { c.quotaC = make(chan time.Time); return func() { c.quotaC = nil } }},
+		{"pending compact", func(c *conv) func() { c.compactPending = &compactRequest{}; return func() { c.compactPending = nil } }},
+		{"resume", func(c *conv) func() { c.compactResume = true; return func() { c.compactResume = false } }},
+		{"stage one", func(c *conv) func() { c.compactStage1Active = true; return func() { c.compactStage1Active = false } }},
+		{"regular nudge", func(c *conv) func() {
+			c.compactNudge = compactionNudge{standalone: true, level: 1}
+			return func() { c.compactNudge = compactionNudge{} }
+		}},
+		{"wrap hold", func(c *conv) func() { c.wrapHold = true; return func() { c.wrapHold = false } }},
+		{"approval", func(c *conv) func() { c.approvals = []ApprovalRequest{{}}; return func() { c.approvals = nil } }},
+		{"inbox", func(c *conv) func() { c.held = 1; return func() { c.held = 0 } }},
+		{"queued", func(c *conv) func() {
+			c.rec.Queued = []QueuedInput{{Text: "waiting"}}
+			return func() { c.rec.Queued = nil }
+		}},
+		{"mail", func(c *conv) func() { c.rec.Mail = []string{"waiting"}; return func() { c.rec.Mail = nil } }},
+		{"report", func(c *conv) func() { c.rec.Reports = []string{"waiting"}; return func() { c.rec.Reports = nil } }},
+		{"durable turn", func(c *conv) func() {
+			c.rec.DurableTurn = &durableTurnInput{}
+			return func() { c.rec.DurableTurn = nil }
+		}},
+		{"backoff", func(c *conv) func() {
+			c.modelWaitBackoffC = make(chan time.Time)
+			return func() { c.modelWaitBackoffC = nil }
+		}},
+	}
+	f := newIdleNudgeRig(t)
+	f.end(100_000)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.c.do(func() {
+				restore := tc.block(f.c)
+				defer restore()
+				f.c.maybeArmIdleCompactionNudge()
+				if f.c.idleNudge.timerC != nil {
+					t.Error("blocked session retained timer")
+				}
+				f.c.idleCompactionNudgeTimedOut()
+				if f.c.idleNudge.latched {
+					t.Error("blocked session fired")
+				}
+			})
+			if got := len(f.h.userInputs(f.holder)); got != 1 {
+				t.Fatalf("guard sent nudge: %d", got)
+			}
+			f.c.do(func() { f.c.maybeArmIdleCompactionNudge() })
+			f.assertArmed(true)
+		})
+	}
+}
+
+func TestIdleCompactionNudgeResetCloseHide(t *testing.T) {
+	for _, action := range []string{"reset", "close", "hide"} {
+		t.Run(action, func(t *testing.T) {
+			f := newIdleNudgeRig(t)
+			f.end(100_000)
+			f.assertArmed(true)
+			f.c.do(func() {
+				switch action {
+				case "reset":
+					f.c.idleNudge.latched, f.c.idleNudge.postCompact, f.c.idleNudge.nudgeTurn, f.c.idleNudge.continuationTurn = true, true, true, true
+					f.c.apply(wslive.Event{Kind: wslive.KindReset})
+					n := f.c.idleNudge
+					if n.snapshotValid || n.snapshotTokens != 0 || n.snapshotWindow != 0 || n.latched || n.postCompact || n.nudgeTurn || n.continuationTurn || n.softAdvised || n.eligibleForIdle {
+						t.Error("reset retained idle nudge state")
+					}
+				case "close":
+					if err := f.c.close(); err != nil {
+						t.Error(err)
+					}
+				case "hide":
+					if err := f.c.setHidden(true); err != nil {
+						t.Error(err)
+					}
+				}
+				if f.c.idleNudge.timerC != nil {
+					t.Error("lifecycle cleanup retained timer")
+				}
+			})
+		})
+	}
+}
+
+func TestIdleCompactionNudgeWerkConsentAndDurableDelivery(t *testing.T) {
+	for _, parked := range []bool{false, true} {
+		for _, allowed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("parked=%v/consent=%v", parked, allowed), func(t *testing.T) {
+				requests := make(chan cronModelRequest, 4)
+				release := make(chan struct{}, 1)
+				t.Cleanup(func() { close(release) })
+				model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
+					werkMessage("external done"),
+					func(ctx context.Context, req werk.Request) (*werk.Response, error) {
+						requests <- cronModelRequest{werk.InteractiveTurn(ctx), req.Input}
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+						return werkMessage("ignored")(ctx, req)
+					},
+				}}
+				h, _, _ := werkHarnessWithBackend(t, model, WerkBackend{credentials: cronPlanStatus{allowed: allowed}})
+				timers := &leverTimers{}
+				h.runner.opts.Timer = timers.start // No conversations exist yet.
+				id := h.lead(BackendWerk, LeadOptions{Provider: string(wscred.ProviderOpenAI), Model: "fixture-model"}).ID
+				h.send(id, "external task")
+				h.idle(id)
+				c := h.runner.conv(id)
+				f := &idleNudgeRig{h: h, c: c, id: id, timers: timers}
+				var before Process
+				c.do(func() {
+					c.handle(idleNudgeUsage(100_000))
+					// Initial model completion was below threshold; its external
+					// end already established eligibility for this idle stretch.
+					c.maybeArmIdleCompactionNudge()
+					if parked {
+						c.stopProcess("")
+					}
+					before = c.proc
+				})
+				f.assertArmed(true)
+				f.fire()
+				if !allowed {
+					c.do(func() {
+						if c.proc != before || !c.idleNudge.latched || c.idleNudge.eligibleForIdle || c.lastErr != "" || c.rec.DurableTurn != nil {
+							t.Error("denied consent woke process, admitted input or dirtied state")
+						}
+					})
+					if model.requestCount() != 1 {
+						t.Error("denied nudge reached model history")
+					}
+					return
+				}
+				req := nextCronModelRequest(t, requests)
+				if req.interactive || !req.contains("ws/compact") || !req.contains("100k tokens") {
+					t.Fatalf("durable nudge interactive=%v input=%q", req.interactive, req.input)
+				}
+				c.do(func() {
+					if c.rec.DurableTurn == nil || c.rec.DurableTurn.Operator || !c.idleNudge.latched || !c.idleNudge.nudgeTurn || !c.compactInternalTurn {
+						t.Error("durable nudge did not use noninteractive internal admission")
+					}
+				})
+				release <- struct{}{}
+				h.idle(id)
+				c.do(func() {
+					if c.rec.DurableTurn != nil {
+						t.Error("completed internal nudge left durable input pending")
+					}
+					if c.idleNudge.eligibleForIdle || c.idleNudge.timerC != nil {
+						t.Error("completed durable nudge rearmed itself")
+					}
+				})
+				if model.requestCount() != 2 {
+					t.Errorf("durable nudge replayed: %d model requests", model.requestCount())
+				}
+			})
+		}
+	}
+}
+
+func TestIdleCompactionNudgePromptDurations(t *testing.T) {
+	c := &conv{}
+	c.idleNudge.snapshotTokens = 100_500
+	for seconds, want := range map[int]string{1500: "25 minutes", 60: "1 minute", 30: "30s", 61: "1m 1s"} {
+		c.idleNudge.delaySeconds = seconds
+		if got := c.idleCompactionNudgePrompt(); !strings.Contains(got, want) || !strings.Contains(got, "100.5k") {
+			t.Errorf("duration %d: %q", seconds, got)
+		}
+	}
+}

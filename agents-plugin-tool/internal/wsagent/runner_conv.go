@@ -217,12 +217,14 @@ type conv struct {
 	compactModeMu  sync.Mutex
 	compactModeGen uint64
 	// compactWorkerMode caches compaction.worker_mode under its own generation.
-	compactWorkerMode                                                                                              string
-	compactWorkerModeGen                                                                                           uint64
-	compactLeadMode                                                                                                string
-	compactTokens, compactWindow                                                                                   float64
-	compactPrevTokens, compactPrevWindow                                                                           int64
-	compactGen                                                                                                     uint64
+	compactWorkerMode                    string
+	compactWorkerModeGen                 uint64
+	compactLeadMode                      string
+	compactTokens, compactWindow         float64
+	compactPrevTokens, compactPrevWindow int64
+	compactGen                           uint64
+	idleNudge                            idleCompactionNudgeState
+
 	compactLoaded                                                                                                  bool
 	compactUsageFresh, compactAdvised, compactM1Issued, compactM2Issued, compactHardIssued, compactAdvisoryEnabled bool
 	compactAwaitTurn                                                                                               bool
@@ -689,6 +691,7 @@ func (c *conv) loop() {
 		c.stopModelWaitTimer()
 		c.stopModelWaitBackoff()
 		c.stopQuotaTimer()
+		c.stopIdleCompactionNudgeTimer()
 		if c.spawnTimer != nil {
 			c.spawnTimer.Stop()
 		}
@@ -740,6 +743,7 @@ func (c *conv) loop() {
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
+		idleNudgeC := c.idleNudge.timerC
 		leverC = c.leverC
 		compactC = c.compactC
 		modelWaitC = c.modelWaitC
@@ -793,6 +797,9 @@ func (c *conv) loop() {
 			if c.idleNow() {
 				c.armIdle()
 				c.restartIfDue()
+				c.maybeArmIdleCompactionNudge()
+			} else if c.idleNudge.timerC != nil {
+				c.stopIdleCompactionNudgeTimer()
 			}
 		case <-spawnC:
 			c.spawnTimer, c.spawnNext = nil, time.Time{}
@@ -806,6 +813,8 @@ func (c *conv) loop() {
 			} else {
 				c.handle(ev)
 			}
+		case <-idleNudgeC:
+			c.idleCompactionNudgeTimedOut()
 		case <-idleC:
 			c.idle = nil
 			if c.idleNow() {
@@ -825,6 +834,7 @@ func (c *conv) loop() {
 				c.armIdle()
 				c.restartIfDue()
 				c.kickCompactionNudge()
+				c.maybeArmIdleCompactionNudge()
 			}
 		case <-streamC:
 			c.live.flushPendingStream()
