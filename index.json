@@ -478,7 +478,14 @@
       "registered_at": "2026-12-03T05:01:43Z"
     },
     "261203-chore-align-todo-trivial-delegate-convention": {
-      "registered_at": "2026-12-03T04:24:34Z"
+      "registered_at": "2026-12-03T04:24:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-03T05:38:43Z"
+      }
     },
     "261203-feat-compaction-restore-mail-1kib-cap": {
       "registered_at": "2026-12-03T05:31:53Z"
