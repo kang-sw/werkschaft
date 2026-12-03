@@ -512,7 +512,14 @@
       "registered_at": "2026-12-03T03:38:55Z"
     },
     "261203-fix-compaction-native-fallback-threshold-120pct": {
-      "registered_at": "2026-12-02T22:44:58Z"
+      "registered_at": "2026-12-02T22:44:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T04:07:02Z"
+      }
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
       "registered_at": "2026-12-02T22:30:08Z",
