@@ -50,7 +50,7 @@ function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speec
   fs.cpSync(dist, target, { recursive: true, errorOnExist: true, force: false });
   fs.renameSync(path.join(target, ELECTRON_EXE), path.join(target, EXE));
   app.checkArchitecture(path.join(target, EXE), 'win32');
-  require('./windows-version-info.cjs').stamp(path.join(target, EXE), version, 'desktop');
+  require('./windows-version-info.cjs').stamp(path.join(target, EXE), version, 'desktop', { iconPath: path.join(root, 'icons', 'icon.ico') });
   const resources = path.join(target, 'resources');
   fs.rmSync(path.join(resources, 'default_app.asar'), { force: true });
   fs.rmSync(path.join(resources, app.BUNDLE_TYPE_FILE), { force: true });
