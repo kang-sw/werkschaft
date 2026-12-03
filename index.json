@@ -472,7 +472,14 @@
       "registered_at": "2026-12-03T05:41:54Z"
     },
     "261203-feat-compaction-restore-mail-1kib-cap": {
-      "registered_at": "2026-12-03T05:31:53Z"
+      "registered_at": "2026-12-03T05:31:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/v0.55.1",
+        "phase": "active",
+        "touched_at": "2026-12-03T13:02:44Z"
+      }
     },
     "261203-feat-companion-weather-season-backdrop": {
       "registered_at": "2026-12-03T03:04:19Z"
