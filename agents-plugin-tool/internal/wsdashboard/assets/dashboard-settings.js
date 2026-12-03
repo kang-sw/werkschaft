@@ -528,21 +528,29 @@ var wsSettingsChoiceLabels = {
     throw err;
   }
 
+  function sectionVisible(name) {
+    return name === "account" ? !!account : name === "voice" ? !!voice : name === "extensions" ? !!extensionsPanel : true;
+  }
+
   var moduleCtx = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
-    renderCounts, renderContent, syncAccountRemedy, openTransfer,
-    callerState: {},
-    catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
+    renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
+    visible: sectionVisible, callerState: {},
+    view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
+    adapters, scopes, filterLabels, sectionNotes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
-    getActiveSection: () => activeSection, getAccount: () => account,
+    getActiveSection: () => activeSection, getAccount: () => account, getFilter: () => filter,
     getPreferenceEditor: () => preferenceEditor, getFocusedTierProvider: () => focusedTierProvider,
-    setFocusedTierProvider: v => { focusedTierProvider = v; }
+    setFocusedTierProvider: v => { focusedTierProvider = v; },
+    setAdapter: v => { adapter = v; adapterTouched = true; },
+    setCompactionRole: v => { compactionRole = v; }
   };
   var rows = window.WsSettingsRows.create(moduleCtx);
   moduleCtx.rows = rows;
   var tierMatrix = window.WsSettingsTierMatrix.create(moduleCtx);
   moduleCtx.tierMatrix = tierMatrix;
+  var searchUI = window.WsSettingsSearch.create(moduleCtx);
 
   function accountLink(label, action) {
     return append(button("account-link", tr(label), action), svgIcon("l-chevron-right"));
@@ -551,7 +559,8 @@ var wsSettingsChoiceLabels = {
   function selectSection(name, provider) {
     if (name === "profiles") name = "execution";
     if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
-    if ((name === "account" && !account) || (name === "voice" && !voice)) return;
+    if (!sectionVisible(name)) return;
+    if (searchUI.query()) searchUI.clear(true);
     var wasAccount = activeSection === "account", wasVoice = activeSection === "voice";
     var wasAuth = wasAccount || wasVoice, wasMachine = isMachineSection(activeSection);
     var goingToAccount = name === "account", goingToVoice = name === "voice";
@@ -610,15 +619,7 @@ var wsSettingsChoiceLabels = {
       accountLink("js.settings.account.manage", function () { selectSection("account", provider); }));
   }
 
-  function matches(entry, spec) {
-    var term = search.value.trim().toLocaleLowerCase();
-    var text = [entry.key, window.wsT(spec.label), window.wsT(spec.description)].join(" ").toLocaleLowerCase();
-    if (term && !text.includes(term)) return false;
-    if (filter === "overridden") return rows.selected(entry) !== undefined;
-    if (filter === "shadowed") return rows.shadowed(entry);
-    if (filter === "editable") return editable(entry, spec);
-    return true;
-  }
+  function matches(entry, spec) { return searchUI.matches(entry, spec); }
 
   function sectionEntries(name) {
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
@@ -676,8 +677,7 @@ var wsSettingsChoiceLabels = {
   function renderSections() {
     var nav = view.querySelector("[data-settings-sections]");
     nav.replaceChildren(...window.WsSettingsNav.render({
-      el, button, append, tr, sectionName, active: activeSection, select: selectSection,
-      visible: function (name) { return name === "account" ? !!account : name === "voice" ? !!voice : true; }
+      el, button, append, tr, sectionName, active: activeSection, select: selectSection, visible: sectionVisible
     }));
     var bar = view.querySelector("[data-settings-filters]");
     bar.replaceChildren(...Object.keys(filterLabels).map(function (name) {
@@ -710,6 +710,12 @@ var wsSettingsChoiceLabels = {
     if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
       extensionsPanel.teardownPanels();
     }
+    if (searchUI.query()) {
+      preferenceEditor = null;
+      searchUI.renderResults();
+      return;
+    }
+    searchUI.syncNav();
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
@@ -829,14 +835,7 @@ var wsSettingsChoiceLabels = {
       });
       if (preferenceEditor) list.append(preferenceEditor.card);
     }
-    var rowGroup = null;
-    function appendRow(node) {
-      if (!rowGroup) {
-        rowGroup = el("div", "sgroup");
-        list.append(rowGroup);
-      }
-      rowGroup.append(node);
-    }
+    var grouper = searchUI.createGrouper(list);
     var compactionWidgetMounted = false;
     function buildCompactionWidget(compactionEntries) {
       if (!window.WsCompactionWidget) return null;
@@ -939,17 +938,13 @@ var wsSettingsChoiceLabels = {
           if (!compactionWidgetMounted) {
             compactionWidgetMounted = true;
             var cmpWidget = buildCompactionWidget(compaction);
-            if (cmpWidget) {
-              rowGroup = null;
-              list.append(cmpWidget);
-            }
+            if (cmpWidget) grouper.add(spec, cmpWidget, "block");
           }
           continue;
         }
         if (spec.control === "tier") {
           if (listRows.some(function (entry) { return matches(entry, spec); })) {
-            rowGroup = null;
-            list.append(tierMatrix.renderTier(listRows, spec));
+            grouper.add(spec, tierMatrix.renderTier(listRows, spec), "block");
           }
           continue;
         }
@@ -958,15 +953,13 @@ var wsSettingsChoiceLabels = {
         var selectedRow = listRows.find(function (entry) { return entry.selectors.harness === bucket; });
         if (selectedRow && matches(selectedRow, spec)) {
           if (spec.control === "tier_routing" && window.WsSettingsTierRouting) {
-            rowGroup = null;
-            list.append(tierMatrix.tierRoutingRow(selectedRow, spec));
+            grouper.add(spec, tierMatrix.tierRoutingRow(selectedRow, spec), "block");
           } else if (spec.control === "profile" || spec.control === "prompt") {
-            rowGroup = null;
-            list.append(rows.renderRow(selectedRow, spec));
+            grouper.add(spec, rows.renderRow(selectedRow, spec), "block");
           } else {
-            appendRow(rows.renderRow(selectedRow, spec));
+            grouper.add(spec, rows.renderRow(selectedRow, spec), "row");
             if (key === "agent.worker_supervisor") {
-              appendRow(append(el("div", "info-note"), accountLink("js.settings.supervisor.tier_routing", showTierRouting), el("span", "", " " + tr("js.settings.supervisor.stages"))));
+              grouper.add(spec, append(el("div", "info-note"), accountLink("js.settings.supervisor.tier_routing", showTierRouting), el("span", "", " " + tr("js.settings.supervisor.stages"))), "note");
             }
           }
         }

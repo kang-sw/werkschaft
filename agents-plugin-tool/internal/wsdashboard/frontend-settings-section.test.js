@@ -71,7 +71,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
     }
   };
   vm.createContext(ctx);
-  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings.js"]) {
+  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings.js"]) {
     vm.runInContext(read(name), ctx);
   }
   await new Promise(resolve => setImmediate(resolve));

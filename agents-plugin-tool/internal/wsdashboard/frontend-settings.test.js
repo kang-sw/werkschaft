@@ -9,6 +9,10 @@ function read(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 }
 
+function runSettingsCore(ctx) {
+  for (const name of ["rows", "tier-matrix", "nav", "search"]) vm.runInContext(read(`dashboard-settings-${name}.js`), ctx);
+}
+
 function readLocale(name) {
   return JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", name + ".json"), "utf8"));
 }
@@ -474,9 +478,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
     }
   });
   vm.runInContext(holdConfirmSource, ctx);
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -691,9 +693,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
       throw new Error("unexpected fetch " + url);
     }
   });
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -1335,9 +1335,7 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
       }
     };
     vm.createContext(ctx);
-    vm.runInContext(rowsSource, ctx);
-    vm.runInContext(tierMatrixSource, ctx);
-    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+    runSettingsCore(ctx);
     vm.runInContext(source, ctx);
     await flush();
 
@@ -1787,9 +1785,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
       }
     };
     vm.createContext(ctx);
-    vm.runInContext(rowsSource, ctx);
-    vm.runInContext(tierMatrixSource, ctx);
-    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+    runSettingsCore(ctx);
     vm.runInContext(source, ctx);
     await flush();
     const nav = name => sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.dataset.settingsSection === name);
@@ -2072,9 +2068,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
     }
   });
   vm.runInContext(holdConfirmSource, ctx);
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -2373,9 +2367,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
       throw new Error("unexpected fetch " + url);
     }
   });
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -2539,10 +2531,11 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
       throw new Error("unexpected fetch " + url);
     }
   });
-  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-companion-agents.js",
-    "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-vrm-discovery.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
-    "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings.js"]) {
-    vm.runInContext(read(name), ctx);
+  for (const name of ["settings-rows", "settings-tier-matrix", "settings-nav", "settings-search",
+    "settings-companion-agents", "companion-scenes", "settings-companion", "vrm-discovery",
+    "settings-companion-packs", "settings-companion-sources", "settings-companion-soul",
+    "settings-companion-memory-queue", "settings"]) {
+    vm.runInContext(read(`dashboard-${name}.js`), ctx);
   }
   for (let i = 0; i < 4; i++) await flush();
   const group = id => content.querySelector(`[data-companion-group="${id}"]`);

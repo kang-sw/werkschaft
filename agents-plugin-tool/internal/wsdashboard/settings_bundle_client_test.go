@@ -42,6 +42,14 @@ func TestFrontendSettingsNav(t *testing.T) {
 	runNodeTestSuite(t, "frontend-settings-nav.test.js")
 }
 
+func TestFrontendSettingsSearch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "frontend-settings-search.test.js")
+}
+
 func TestOpenSettingsAllowsEverySidebarSection(t *testing.T) {
 	for _, name := range []string{"workflow", "prompts", "agents", "tier_routing", "execution", "review", "hosted", "extensions", "profiles", "account", "voice",
 		"companion", "companion_avatars", "companion_soul", "compaction", "adapters"} {
