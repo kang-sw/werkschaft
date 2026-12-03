@@ -1,0 +1,336 @@
+{
+  "version": "v0.55.0",
+  "date": "2026-12-03",
+  "locales": {
+    "en": {
+      "subtitle": "Setup guidance and release highlights",
+      "items": [
+        {
+          "category": "new",
+          "title": "Home Tutorial Hub",
+          "body": "Explore a seven-chapter interactive setup and reference guide: Basic chapters 1–3 offer setup with live progress, and Advanced chapters 4–7 cover configuration and workflows."
+        },
+        {
+          "category": "new",
+          "title": "Multilingual release notes",
+          "body": "Read embedded notes in all 11 dashboard languages, with a collapsible side card, a compact popup on narrow screens, and version switching."
+        },
+        {
+          "category": "improved",
+          "title": "Context compaction controls",
+          "body": "Adjust the live token-budget slider and preview the compaction threshold during setup and in settings."
+        },
+        {
+          "category": "improved",
+          "title": "Playbook tier routing and harness matrix",
+          "body": "Assign tiers per role and choose models and effort levels inline."
+        },
+        {
+          "category": "fixed",
+          "title": "Everyday polish",
+          "body": "Enjoy cleaner numeric inputs, refined themes, and more reliable cross-platform packaging."
+        }
+      ]
+    },
+    "de": {
+      "subtitle": "Einrichtung und Neuigkeiten",
+      "items": [
+        {
+          "category": "new",
+          "title": "Tutorial-Zentrale auf der Startseite",
+          "body": "Ein interaktiver Leitfaden mit sieben Kapiteln: Die Basiskapitel 1–3 begleiten die Einrichtung mit Live-Fortschritt, die erweiterten Kapitel 4–7 erklären Konfiguration und Arbeitsabläufe."
+        },
+        {
+          "category": "new",
+          "title": "Mehrsprachige Versionshinweise",
+          "body": "Lies integrierte Hinweise in allen 11 Dashboard-Sprachen – mit einklappbarer Seitenkarte, kompaktem Popup auf schmalen Bildschirmen und Versionsauswahl."
+        },
+        {
+          "category": "improved",
+          "title": "Steuerung der Kontextkomprimierung",
+          "body": "Passe das Token-Budget per Live-Schieberegler an und prüfe den Komprimierungsschwellenwert bei der Einrichtung und in den Einstellungen."
+        },
+        {
+          "category": "improved",
+          "title": "Playbook-Tierstufen und Harness-Matrix",
+          "body": "Weise jeder Rolle eine Stufe zu und wähle Modell und Aufwand direkt aus."
+        },
+        {
+          "category": "fixed",
+          "title": "Feinschliff im Alltag",
+          "body": "Übersichtlichere Zahleneingaben, verfeinerte Designs und zuverlässigere Pakete für alle Plattformen."
+        }
+      ]
+    },
+    "es": {
+      "subtitle": "Guía de configuración y novedades",
+      "items": [
+        {
+          "category": "new",
+          "title": "Centro de tutoriales en Inicio",
+          "body": "Explora una guía interactiva de siete capítulos: los básicos 1–3 ofrecen configuración con progreso en vivo y los avanzados 4–7 cubren ajustes y flujos de trabajo."
+        },
+        {
+          "category": "new",
+          "title": "Notas de versión multilingües",
+          "body": "Lee notas integradas en los 11 idiomas del panel, con tarjeta lateral plegable, ventana compacta en pantallas estrechas y selector de versión."
+        },
+        {
+          "category": "improved",
+          "title": "Controles de compactación del contexto",
+          "body": "Ajusta el presupuesto de tokens con el deslizador en vivo y consulta el umbral de compactación durante la configuración y en los ajustes."
+        },
+        {
+          "category": "improved",
+          "title": "Niveles de playbooks y matriz de harnesses",
+          "body": "Asigna niveles por rol y elige modelos y niveles de esfuerzo directamente."
+        },
+        {
+          "category": "fixed",
+          "title": "Mejoras cotidianas",
+          "body": "Campos numéricos más claros, temas más cuidados y paquetes multiplataforma más fiables."
+        }
+      ]
+    },
+    "fr": {
+      "subtitle": "Configuration guidée et nouveautés",
+      "items": [
+        {
+          "category": "new",
+          "title": "Centre de tutoriels sur l’accueil",
+          "body": "Découvrez un guide interactif en sept chapitres : les chapitres de base 1–3 accompagnent la configuration avec une progression en direct, et les chapitres avancés 4–7 présentent les réglages et les flux de travail."
+        },
+        {
+          "category": "new",
+          "title": "Notes de version multilingues",
+          "body": "Lisez les notes intégrées dans les 11 langues du tableau de bord, avec une carte latérale repliable, une fenêtre compacte sur écran étroit et un sélecteur de version."
+        },
+        {
+          "category": "improved",
+          "title": "Contrôle de la compaction du contexte",
+          "body": "Ajustez le budget de tokens avec le curseur en direct et prévisualisez le seuil de compaction pendant la configuration et dans les paramètres."
+        },
+        {
+          "category": "improved",
+          "title": "Niveaux des playbooks et matrice des harnesses",
+          "body": "Attribuez un niveau à chaque rôle et choisissez directement le modèle et le niveau d’effort."
+        },
+        {
+          "category": "fixed",
+          "title": "Améliorations au quotidien",
+          "body": "Des champs numériques plus clairs, des thèmes affinés et des paquets multiplateformes plus fiables."
+        }
+      ]
+    },
+    "it": {
+      "subtitle": "Configurazione guidata e novità",
+      "items": [
+        {
+          "category": "new",
+          "title": "Centro tutorial nella Home",
+          "body": "Esplora una guida interattiva in sette capitoli: i capitoli base 1–3 guidano la configurazione con avanzamento in tempo reale, mentre quelli avanzati 4–7 illustrano impostazioni e flussi di lavoro."
+        },
+        {
+          "category": "new",
+          "title": "Note di rilascio multilingue",
+          "body": "Leggi le note integrate in tutte le 11 lingue della dashboard, con scheda laterale richiudibile, popup compatto sugli schermi stretti e selezione della versione."
+        },
+        {
+          "category": "improved",
+          "title": "Controlli di compattazione del contesto",
+          "body": "Regola il budget di token con il cursore in tempo reale e visualizza l’anteprima della soglia durante la configurazione e nelle impostazioni."
+        },
+        {
+          "category": "improved",
+          "title": "Livelli dei playbook e matrice degli harness",
+          "body": "Assegna livelli per ruolo e scegli direttamente modelli e livelli di impegno."
+        },
+        {
+          "category": "fixed",
+          "title": "Migliorie quotidiane",
+          "body": "Campi numerici più chiari, temi rifiniti e pacchetti multipiattaforma più affidabili."
+        }
+      ]
+    },
+    "ja": {
+      "subtitle": "セットアップガイドと新機能",
+      "items": [
+        {
+          "category": "new",
+          "title": "ホームのチュートリアルハブ",
+          "body": "全7章の対話型セットアップ・リファレンスガイドです。基本編の第1〜3章では進捗を確認しながら設定でき、応用編の第4〜7章では構成やワークフローを学べます。"
+        },
+        {
+          "category": "new",
+          "title": "多言語リリースノート",
+          "body": "ダッシュボードの全11言語で内蔵の更新情報を読めます。折りたたみ式サイドカード、狭い画面向けのポップアップ、バージョン切り替えに対応しています。"
+        },
+        {
+          "category": "improved",
+          "title": "コンテキスト圧縮の制御",
+          "body": "セットアップと設定画面で、トークン予算をスライダーで調整し、圧縮しきい値をプレビューできます。"
+        },
+        {
+          "category": "improved",
+          "title": "プレイブックのティア割り当てとハーネスマトリクス",
+          "body": "役割ごとにティアを割り当て、モデルと推論努力レベルをその場で選択できます。"
+        },
+        {
+          "category": "fixed",
+          "title": "日々の使いやすさを改善",
+          "body": "数値入力とテーマを改善し、各プラットフォーム向けパッケージの信頼性を高めました。"
+        }
+      ]
+    },
+    "ko": {
+      "subtitle": "설정 가이드와 새로운 소식",
+      "items": [
+        {
+          "category": "new",
+          "title": "홈 튜토리얼 허브",
+          "body": "7개 장으로 구성된 대화형 설정 및 참고 가이드를 만나보세요. 기본편 1–3장에서는 실시간 진행 상황을 보며 설정하고, 고급편 4–7장에서는 구성과 워크플로를 살펴볼 수 있습니다."
+        },
+        {
+          "category": "new",
+          "title": "다국어 릴리스 노트",
+          "body": "대시보드의 11개 언어로 내장 릴리스 노트를 읽어보세요. 접을 수 있는 사이드 카드, 좁은 화면용 팝업, 버전 전환을 지원합니다."
+        },
+        {
+          "category": "improved",
+          "title": "컨텍스트 압축 제어",
+          "body": "설정 안내와 설정 화면에서 실시간 토큰 예산 슬라이더를 조정하고 압축 임계값을 미리 확인할 수 있습니다."
+        },
+        {
+          "category": "improved",
+          "title": "플레이북 티어 라우팅과 하네스 매트릭스",
+          "body": "역할별로 티어를 배정하고 모델과 추론 강도를 바로 선택할 수 있습니다."
+        },
+        {
+          "category": "fixed",
+          "title": "일상적인 사용성 개선",
+          "body": "숫자 입력과 테마를 다듬고 크로스 플랫폼 패키징의 안정성을 높였습니다."
+        }
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Guia de configuração e novidades",
+      "items": [
+        {
+          "category": "new",
+          "title": "Central de tutoriais na página inicial",
+          "body": "Explore um guia interativo de sete capítulos: os básicos 1–3 orientam a configuração com progresso ao vivo, e os avançados 4–7 abordam ajustes e fluxos de trabalho."
+        },
+        {
+          "category": "new",
+          "title": "Notas de versão multilíngues",
+          "body": "Leia notas integradas nos 11 idiomas do painel, com cartão lateral recolhível, janela compacta em telas estreitas e seleção de versão."
+        },
+        {
+          "category": "improved",
+          "title": "Controles de compactação de contexto",
+          "body": "Ajuste o orçamento de tokens pelo controle deslizante ao vivo e visualize o limite de compactação durante a configuração e nos ajustes."
+        },
+        {
+          "category": "improved",
+          "title": "Níveis de playbooks e matriz de harnesses",
+          "body": "Atribua níveis por função e escolha modelos e níveis de esforço diretamente."
+        },
+        {
+          "category": "fixed",
+          "title": "Melhorias no dia a dia",
+          "body": "Campos numéricos mais claros, temas refinados e pacotes multiplataforma mais confiáveis."
+        }
+      ]
+    },
+    "ru": {
+      "subtitle": "Настройка и обзор новинок",
+      "items": [
+        {
+          "category": "new",
+          "title": "Учебный центр на главной странице",
+          "body": "Интерактивное руководство из семи глав: базовые главы 1–3 помогают с настройкой и показывают прогресс в реальном времени, а продвинутые главы 4–7 посвящены конфигурации и рабочим процессам."
+        },
+        {
+          "category": "new",
+          "title": "Многоязычные заметки о выпусках",
+          "body": "Читайте встроенные заметки на всех 11 языках панели. Доступны сворачиваемая боковая карточка, компактное окно для узких экранов и выбор версии."
+        },
+        {
+          "category": "improved",
+          "title": "Управление сжатием контекста",
+          "body": "Меняйте бюджет токенов ползунком и просматривайте порог сжатия при начальной настройке и в параметрах."
+        },
+        {
+          "category": "improved",
+          "title": "Уровни плейбуков и матрица сред запуска",
+          "body": "Назначайте уровни по ролям и выбирайте модель и уровень усилий прямо в строке."
+        },
+        {
+          "category": "fixed",
+          "title": "Повседневные улучшения",
+          "body": "Более удобный ввод чисел, доработанные темы и надёжная упаковка для разных платформ."
+        }
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "设置指南与更新亮点",
+      "items": [
+        {
+          "category": "new",
+          "title": "首页教程中心",
+          "body": "探索包含七章的交互式设置与参考指南：基础篇第1–3章提供实时进度引导，高级篇第4–7章介绍配置与工作流程。"
+        },
+        {
+          "category": "new",
+          "title": "多语言发行说明",
+          "body": "使用全部11种仪表盘语言阅读内置更新说明，支持可折叠侧边卡片、窄屏弹窗和版本切换。"
+        },
+        {
+          "category": "improved",
+          "title": "上下文压缩控制",
+          "body": "在初始设置和设置页面中，使用实时令牌预算滑块调整预算，并预览压缩阈值。"
+        },
+        {
+          "category": "improved",
+          "title": "剧本层级路由与运行环境矩阵",
+          "body": "按角色分配层级，并直接选择模型和推理强度。"
+        },
+        {
+          "category": "fixed",
+          "title": "日常体验优化",
+          "body": "优化数字输入与主题，提升跨平台打包的可靠性。"
+        }
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "設定指南與更新亮點",
+      "items": [
+        {
+          "category": "new",
+          "title": "首頁教學中心",
+          "body": "探索包含七章的互動式設定與參考指南：基礎篇第1–3章提供即時進度引導，進階篇第4–7章介紹組態與工作流程。"
+        },
+        {
+          "category": "new",
+          "title": "多語言版本說明",
+          "body": "使用全部11種儀表板語言閱讀內建更新說明，支援可摺疊側邊卡片、窄螢幕彈出視窗及版本切換。"
+        },
+        {
+          "category": "improved",
+          "title": "上下文壓縮控制",
+          "body": "在初始設定與設定頁面中，使用即時權杖預算滑桿調整預算，並預覽壓縮門檻。"
+        },
+        {
+          "category": "improved",
+          "title": "劇本層級路由與執行環境矩陣",
+          "body": "依角色分配層級，並直接選擇模型與推理強度。"
+        },
+        {
+          "category": "fixed",
+          "title": "日常體驗最佳化",
+          "body": "改善數字輸入與佈景主題，提升跨平台封裝的可靠性。"
+        }
+      ]
+    }
+  }
+}

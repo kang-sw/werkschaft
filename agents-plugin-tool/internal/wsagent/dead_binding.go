@@ -168,12 +168,10 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.r.mu.Lock()
 	delete(c.r.convs, rec.ReplyID)
 	c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
-	c.r.closed[rec.ReplyID] = rec
-	if c.r.closedRows == nil {
-		c.r.closedRows = map[string]State{}
-	}
-	c.r.closedRows[rec.ReplyID] = st
+	c.r.storeHydratedClosedLocked(rec, st)
+	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
 	c.r.mu.Unlock()
+	c.r.pruneClosedBase()
 	c.lifecycle("closed")
 	return nil
 }
@@ -270,13 +268,16 @@ type deadBindingOccupancy struct {
 func (r *Runner) DrainDeadBindingMail(id string) {
 	r.mu.Lock()
 	refusal := r.deadRefusals[id]
-	c, rec := r.convs[id], r.closed[id]
+	c := r.convs[id]
+	rec, _ := r.closedRecordLocked(id)
 	r.mu.Unlock()
 	if refusal == nil {
 		return
 	}
 	if c != nil {
 		rec = c.record()
+	} else {
+		rec, _ = r.loadClosedRecord(id)
 	}
 	if rec.ReplyID != "" {
 		r.drainDeadMail(rec, refusal)
@@ -359,7 +360,7 @@ func (r *Runner) boundDeadProcesses(target string, release checkoutRelease) []re
 				r.deadBindings[id] = binding
 			}
 			if binding.holderExited || !live && complete {
-				if _, retained := r.closed[id]; !retained && r.convs[id] == nil {
+				if _, retained := r.closedIndex[id]; !retained && r.convs[id] == nil {
 					delete(r.deadBindings, id)
 				}
 				continue
@@ -519,9 +520,10 @@ func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 		}
 		r.mu.Lock()
 		delete(r.deadBindings, rec.ReplyID)
-		if _, ok := r.closed[rec.ReplyID]; ok {
-			r.closed[rec.ReplyID] = rec
+		if _, ok := r.closedIndex[rec.ReplyID]; ok {
+			r.storeClosedLocked(rec, r.memoryClosedState(rec))
 		}
 		r.mu.Unlock()
+		r.pruneClosedBase()
 	}
 }

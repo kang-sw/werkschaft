@@ -186,20 +186,6 @@ func (r *Runner) tokenHolder(token string) (*conv, string, error) {
 	return c, binding.allowedTools, nil
 }
 
-// recordOf is conversation id's record, open or closed.
-func (r *Runner) recordOf(id string) (Record, bool) {
-	r.mu.Lock()
-	c, open := r.convs[id]
-	rec, closed := r.closed[id]
-	r.mu.Unlock()
-	if open {
-		return c.record(), true
-	}
-	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
-	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
-	return rec, closed
-}
-
 // depth is rec's depth in its spawn tree (a lead is 0), walking the
 // parent chain through the runner's records; ok is false when the chain
 // cannot be traced to a lead.
@@ -213,7 +199,7 @@ func (r *Runner) depth(rec Record) (int, bool) {
 		if rec.Parent.Kind != ParentConversation {
 			return d, true
 		}
-		next, ok := r.recordOf(rec.Parent.ReplyID)
+		next, ok := r.memoryRecordOf(rec.Parent.ReplyID)
 		if !ok {
 			return 0, false
 		}
@@ -1094,8 +1080,8 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 	}
 	r.mu.Lock()
 	c, open := r.convs[id]
-	rec, closed := r.closed[id]
 	r.mu.Unlock()
+	rec, closed := r.loadClosedRecord(id)
 	switch {
 	case closed:
 		return closedTurn(rec, asParent), nil

@@ -99,17 +99,32 @@ Each session key is a directory, `<cache root>/sessions/<key>/`, holding
 `key.json` (the identity - root, scope, parent - plus the session-scope
 config overrides, the child note, and the once-only flags), `agenda.json`,
 and `todos.json`. A pre-0.50 `whiteboard.json` remains an immutable rollback
-snapshot. Whiteboards now live under the project's
-`ai-docs/whiteboards/<reply-id>/`: versioned session `meta.json`, opaque topic
-folders holding `meta.json`, immutable panel versions, and append-only
-`log.jsonl`. The daemon renders pages from this store without writing page
-artifacts. Its first board open schedules one background cleanup per project
-and cache root: retired index/stamp and hashed Mermaid files, plus dead
-sessions' repository embed snapshots. The cleanup preserves board data and
-live embeds and uses no marker or recurring GC. The first board open (queries and
-dashboard reads included) converts the old snapshot once under the folder
-lock. New writes never update either old board representation, and key expiry
-does not delete authoritative topic folders. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
+snapshot. Active whiteboards live in the daemon cache at
+`<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite` (SQLite-only
+active storage holding board state and snapshotted `mockup_bundles`; authoring
+mockup files remain under `ai-docs/assets/mockups/`). Opening or mutating a
+board creates no repository `ai-docs/whiteboards/` directory and registers no
+`<git-common-dir>/info/exclude` entry.
+
+On a cold open, when `<cache root>/dashboard/whiteboards/<reply-id>/` is absent
+and legacy `<root>/ai-docs/whiteboards/<reply-id>/` exists, the daemon performs
+a non-destructive, copy-once lazy migration: it copies legacy files read-only
+(WAL-safe) into a dot-prefixed staging directory under
+`<cache root>/dashboard/whiteboards/`, verifies and checkpoints only the staged
+copy, fsyncs it, and atomically renames it into place. It never deletes or
+modifies legacy repository files, writes a legacy sentinel, or re-migrates once
+the cache board exists; leftover legacy copies cannot resurrect retired
+sessions.
+
+The daemon's first board open schedules one cache-root artifact sweep of
+`<cache root>/dashboard/whiteboards/` (liveness comes from the daemon's own
+cache root; aged backups, retired boards, and stale migration staging
+directories) and one per-project legacy retirement sweep on existing
+`<root>/ai-docs/whiteboards/` directories (retired index/stamp/Mermaid/embed
+files and aged retired legacy boards). It uses no recovery marker. The first
+board open (queries and dashboard reads included) converts the pre-0.50 snapshot
+only when neither cache nor legacy board exists. New writes never update the old
+snapshot, and key expiry does not delete active board databases. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
 the lookup every keyed call makes reads `key.json` alone, except
 `dashboard.intake`'s: intake and the live snapshot writer's activity check
 keep each key's identity (root, scope, parent, written only at mint) in

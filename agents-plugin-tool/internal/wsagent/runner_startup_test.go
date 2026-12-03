@@ -44,7 +44,7 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 			t.Fatal(err)
 		}
 		rec := Record{ReplyID: id, WSKey: "fixture", Root: h.root, Backend: BackendClaude,
-			ClosedAt: "2026-11-22T12:00:00Z", Parent: &ParentRef{Kind: ParentConversation, ReplyID: worker}}
+			ClosedAt: h.opts.Now().UTC().Format(time.RFC3339), Parent: &ParentRef{Kind: ParentConversation, ReplyID: worker}}
 		if err := writeRecord(session, rec); err != nil {
 			t.Fatal(err)
 		}

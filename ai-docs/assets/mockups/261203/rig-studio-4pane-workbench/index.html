@@ -1,0 +1,2580 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rig Studio 4-Pane Workbench · Werkschaft</title>
+<style>
+:root {
+  --wb-bg: #141518;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-hover: #25272c;
+  --wb-well: #16181c;
+  --wb-topic: #2a2d33;
+  --wb-on-topic: #e4e5e8;
+  --wb-fg: #e7e7e4;
+  --wb-muted-fg: #a2a6ad;
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-now: #243457;
+  --wb-on-now: #d3defb;
+  --wb-ok: #6cc39a;
+  --wb-warn: #e0a36c;
+  --wb-fail: #f0797e;
+  --wb-hot: #fb923c;
+  --wb-think: #b7a5f5;
+  --wb-ph-perm-bg: #55400f;
+  --wb-ph-perm-fg: #f6dfae;
+  --wb-ph-tool-bg: #26385e;
+  --wb-ph-tool-fg: #d2dcf6;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --d-shell-bg: #111216;
+  --d-stage-bg: #16181d;
+  --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  --wb-radius: 12px;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Gizmo canonical accents */
+  --c-r: #ff8a80;
+  --c-l: #5fd0e0;
+  --c-pole: #ffd479;
+  --c-look: #b7a5f5;
+  --c-prop: #8fe0a8;
+
+  --chat-w: 344px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--d-shell-bg);
+  color: var(--wb-fg);
+  font: 13.5px/1.5 var(--wb-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; border: 0; background: transparent; cursor: pointer; padding: 0; }
+button:disabled { opacity: .42; cursor: default; }
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+.rs-mono { font-family: var(--wb-mono); }
+.rs-num { font-variant-numeric: tabular-nums; }
+.rs-grow { flex: 1 1 auto; min-width: 8px; }
+
+.rs-app { display: flex; flex-direction: column; height: 100vh; min-height: 0; }
+
+/* ───────── Topbar (continuous shell chrome) ───────── */
+.rs-topbar {
+  height: 44px; flex: none;
+  display: flex; align-items: center; gap: 8px; padding: 0 12px; min-width: 0;
+}
+.rs-brand { display: flex; align-items: center; gap: 7px; margin-right: 2px; white-space: nowrap; }
+.rs-logo {
+  width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 13px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary);
+}
+.rs-brand b { font-size: 13px; font-weight: 750; letter-spacing: .01em; }
+
+.rs-pack-wrap { position: relative; }
+.rs-pill {
+  height: 28px; display: inline-flex; align-items: center; gap: 7px; padding: 0 11px; border-radius: 999px;
+  background: var(--wb-card); box-shadow: var(--wb-shadow); font-size: 12.5px; white-space: nowrap; min-width: 0;
+}
+.rs-pack-pill { font-weight: 650; transition: background .15s; }
+.rs-pack-pill:hover { background: var(--wb-muted); }
+.rs-vdot { width: 8px; height: 8px; border-radius: 50%; background: var(--wb-ok); flex: none; }
+.rs-vdot.off { background: var(--wb-muted-fg); }
+.rs-pack-pill .rs-sw { color: var(--wb-muted-fg); font-size: 11px; margin-left: 2px; }
+
+.rs-live-badge {
+  height: 24px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card)); color: var(--wb-ok);
+  transition: background .15s, color .15s;
+}
+.rs-live-badge.inactive {
+  background: var(--wb-card); color: var(--wb-muted-fg);
+}
+.rs-live-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+.rs-pack-menu {
+  position: absolute; top: 34px; left: 0; z-index: 60; width: 276px;
+  padding: 6px; border-radius: 10px; background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.rs-menu-lbl {
+  padding: 5px 8px 3px; font-size: 10.5px; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--wb-muted-fg);
+}
+.rs-menu-sep { height: 1px; background: var(--wb-wash); margin: 4px 4px; }
+.rs-pack-opt {
+  width: 100%; padding: 7px 9px; border-radius: 7px; text-align: left;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px;
+  transition: background .12s;
+}
+.rs-pack-opt:hover { background: var(--wb-muted); }
+.rs-pack-opt.on { background: color-mix(in srgb, var(--wb-primary) 15%, transparent); color: var(--wb-primary); font-weight: 700; }
+.rs-pack-opt-l { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.rs-pack-opt-sub { font-size: 10.5px; font-weight: 700; color: var(--wb-muted-fg); padding: 1px 6px; border-radius: 999px; background: var(--wb-wash); }
+.rs-pack-opt-sub.live { background: color-mix(in srgb, var(--wb-ok) 15%, transparent); color: var(--wb-ok); }
+
+.rs-tbtn {
+  height: 28px; padding: 0 11px; border-radius: 8px; background: var(--wb-card);
+  font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+  box-shadow: var(--wb-shadow); white-space: nowrap; transition: background .15s, filter .15s;
+}
+.rs-tbtn:hover:not(:disabled) { background: var(--wb-muted); }
+.rs-tbtn.primary { background: var(--wb-primary); color: var(--wb-primary-fg); font-weight: 750; }
+.rs-tbtn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.rs-tbtn.ghost { background: var(--wb-muted); box-shadow: none; }
+.rs-tbtn.ghost:hover:not(:disabled) { background: var(--wb-hover); }
+.rs-undo-grp { display: inline-flex; align-items: center; gap: 4px; }
+.rs-tbtn-icon { width: 28px; padding: 0; justify-content: center; font-size: 14px; color: var(--wb-muted-fg); }
+.rs-tbtn-icon:hover:not(:disabled) { color: var(--wb-fg); }
+.rs-tbtn .rs-cnt {
+  font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 999px;
+  background: rgb(12 20 36 / .24); font-variant-numeric: tabular-nums;
+}
+.rs-bc-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-ok) 60%, transparent);
+  transition: transform .2s;
+}
+.rs-bc-dot.pulse { animation: bcPulse .7s ease-out; }
+@keyframes bcPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-ok) 70%, transparent); transform: scale(1.3); }
+  100% { box-shadow: 0 0 0 8px transparent; transform: scale(1); }
+}
+
+.rs-stage-toggle {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px;
+  background: var(--wb-card); box-shadow: var(--wb-shadow);
+}
+.rs-stage-toggle button {
+  height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+  color: var(--wb-muted-fg); transition: background .12s, color .12s;
+}
+.rs-stage-toggle button:hover { color: var(--wb-fg); background: var(--wb-wash); }
+.rs-stage-toggle button.on { background: var(--wb-muted); color: var(--wb-fg); }
+
+/* ───────── 4-Pane Workspace Grid ───────── */
+.rs-work {
+  flex: 1; display: grid;
+  grid-template-columns: 238px minmax(360px, 1fr) var(--chat-w);
+  gap: 10px; padding: 0 10px 10px; min-height: 0;
+}
+.rs-card {
+  background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow);
+  min-height: 0; min-width: 0;
+}
+
+/* ───────── Pane ①: AI Asset Deck ───────── */
+.rs-rail { display: flex; flex-direction: column; overflow: hidden; }
+.rs-rail-head {
+  padding: 11px 12px 9px; flex: none;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.rs-rail-title-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.rs-rail-title-row b { font-size: 13px; font-weight: 750; letter-spacing: -.01em; }
+.rs-deck-cnt {
+  font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  background: var(--wb-wash); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums;
+}
+.rs-present-tag {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px;
+  background: var(--wb-well); font-size: 11px; color: var(--wb-muted-fg); line-height: 1.35;
+}
+.rs-present-tag code {
+  font-family: var(--wb-mono); font-size: 10px; color: var(--wb-primary); font-weight: 650; flex: none;
+}
+.rs-present-tag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rs-rail-scroll {
+  overflow-y: auto; padding: 2px 8px 8px; min-height: 0; flex: 1;
+  scrollbar-width: thin; scrollbar-color: var(--wb-muted) transparent;
+}
+.rs-deck-sec {
+  padding: 8px 6px 5px; font-size: 10.5px; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--wb-muted-fg); display: flex; justify-content: space-between;
+}
+
+.rs-deck-card {
+  width: 100%; display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 9px 8px 11px; border-radius: 8px; text-align: left; position: relative;
+  margin-bottom: 3px; transition: background .12s, transform .12s;
+}
+.rs-deck-card:hover { background: var(--wb-hover); }
+.rs-deck-card.cur { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.rs-deck-card.cur::before {
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2.5px;
+  border-radius: 2px; background: var(--wb-primary);
+}
+.rs-deck-card.flash { animation: cardFlash 1.1s ease-out; }
+@keyframes cardFlash {
+  0% { background: color-mix(in srgb, var(--wb-primary) 28%, transparent); }
+  100% { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+}
+
+.rs-dc-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.rs-dc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wb-muted-fg); }
+.rs-dc-dot.warn { background: var(--wb-warn); }
+.rs-dc-dot.ok { background: var(--wb-ok); }
+.rs-dc-dot.std { background: var(--wb-primary); opacity: .75; }
+.rs-dc-dot.v1 { background: var(--wb-muted-fg); opacity: .6; }
+.rs-dc-dot.cal { background: var(--c-prop); }
+.rs-dc-dot.sm { background: var(--wb-think); }
+.rs-dc-name {
+  font-family: var(--wb-mono); font-size: 12px; font-weight: 650;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+}
+.rs-dc-name.ko { font-family: var(--wb-sans); font-size: 12.5px; font-weight: 650; }
+.rs-dc-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-left: 14px; }
+.rs-chip-tag {
+  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: var(--wb-wash); color: var(--wb-muted-fg); white-space: nowrap;
+}
+.rs-chip-tag.warn { background: color-mix(in srgb, var(--wb-warn) 16%, transparent); color: var(--wb-warn); }
+.rs-chip-tag.ok { background: color-mix(in srgb, var(--wb-ok) 15%, transparent); color: var(--wb-ok); }
+.rs-chip-tag.info { background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); }
+.rs-chip-tag.sm { background: color-mix(in srgb, var(--wb-think) 16%, transparent); color: var(--wb-think); }
+.rs-chip-tag.v2 { font-family: var(--wb-mono); }
+
+.rs-convert-inline {
+  margin-left: auto; height: 19px; padding: 0 7px; border-radius: 5px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary);
+  font-size: 10.5px; font-weight: 750; flex: none; transition: background .12s;
+}
+.rs-convert-inline:hover { background: var(--wb-primary); color: var(--wb-primary-fg); }
+
+/* Quiet Collapsible Pack Explorer Accordion */
+.rs-pack-acc {
+  flex: none; background: var(--wb-well); margin: 0 8px 8px; border-radius: 9px; overflow: hidden;
+}
+.rs-pack-acc summary {
+  list-style: none; cursor: pointer; padding: 8px 10px; font-size: 11.5px; font-weight: 650;
+  color: var(--wb-muted-fg); display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  user-select: none; transition: background .12s, color .12s;
+}
+.rs-pack-acc summary::-webkit-details-marker { display: none; }
+.rs-pack-acc summary:hover { background: var(--wb-wash); color: var(--wb-fg); }
+.rs-pack-acc[open] summary { color: var(--wb-fg); }
+.rs-pack-acc summary .chev { font-size: 10px; transition: transform .15s; }
+.rs-pack-acc[open] summary .chev { transform: rotate(90deg); }
+.rs-acc-body { max-height: 156px; overflow-y: auto; padding: 0 6px 6px; scrollbar-width: thin; }
+.rs-acc-grp { font-size: 10px; font-weight: 800; color: var(--wb-muted-fg); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
+.rs-acc-item {
+  width: 100%; text-align: left; padding: 4px 8px; border-radius: 5px; font: 11px var(--wb-mono);
+  color: var(--wb-muted-fg); display: flex; justify-content: space-between; align-items: center;
+}
+.rs-acc-item:hover { background: var(--wb-hover); color: var(--wb-fg); }
+
+.rs-drop-hint {
+  margin: 0 8px 8px; padding: 7px 10px; border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-fg) 3%, var(--wb-well));
+  font-size: 11px; color: var(--wb-muted-fg); text-align: center; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.rs-drop-hint:hover, .rs-drop-hint.dragover {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-well)); color: var(--wb-primary);
+}
+.rs-drop-hint code { font-family: var(--wb-mono); font-size: 10.5px; }
+
+/* ───────── Center Workbench: Pane ② Viewport + Pane ③ Context Timeline ───────── */
+.rs-stage {
+  display: grid; grid-template-rows: minmax(0, 1fr) 196px; min-width: 0; min-height: 0;
+  background: var(--d-stage-bg); border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--stage-rim); overflow: hidden;
+}
+.rs-viewport {
+  position: relative; min-height: 0; min-width: 0; overflow: hidden; transition: background .25s;
+  background: radial-gradient(ellipse 72% 82% at 50% 48%, #262a35 0%, #181a20 62%, #121317 100%);
+  user-select: none;
+}
+.rs-viewport[data-theme="light"] {
+  background: radial-gradient(ellipse 72% 82% at 50% 48%, #fbfaf6 0%, #e6e5de 62%, #d3d2ca 100%);
+  --vp-grid: rgb(27 29 33 / .10);
+  --vp-grid-maj: rgb(47 95 208 / .24);
+  --vp-shadow: rgb(20 22 28 / .16);
+  --vp-text: #22242a;
+}
+.rs-viewport[data-theme="dark"] {
+  --vp-grid: rgb(231 231 228 / .07);
+  --vp-grid-maj: rgb(122 162 255 / .22);
+  --vp-shadow: rgb(0 0 0 / .48);
+  --vp-text: #e7e7e4;
+}
+
+.rs-stage-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+}
+
+.rs-float { position: absolute; z-index: 6; display: flex; align-items: center; gap: 6px; }
+.rs-f-tl { top: 10px; left: 10px; flex-wrap: wrap; max-width: calc(100% - 250px); }
+.rs-f-tr { top: 10px; right: 10px; flex-direction: column; align-items: flex-end; gap: 8px; }
+.rs-f-tr-row { display: flex; align-items: center; gap: 6px; }
+.rs-f-bl { bottom: 10px; left: 10px; }
+.rs-f-br { bottom: 10px; right: 10px; }
+
+.rs-focus-pill {
+  height: 30px; padding: 0 11px; border-radius: 10px; background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px;
+}
+.rs-focus-pill b { font-family: var(--wb-mono); font-size: 12px; font-weight: 700; }
+.rs-focus-pill .fmt {
+  font-size: 10.5px; font-weight: 750; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary);
+}
+.rs-focus-pill .fmt.v1 { background: var(--wb-wash); color: var(--wb-muted-fg); }
+.rs-focus-pill .fmt.cal { background: color-mix(in srgb, var(--c-prop) 16%, transparent); color: var(--c-prop); }
+.rs-focus-pill .fmt.sm { background: color-mix(in srgb, var(--wb-think) 18%, transparent); color: var(--wb-think); }
+
+.rs-seg {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px;
+  background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+}
+.rs-seg-btn {
+  width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  font-size: 14px; color: var(--wb-muted-fg); transition: background .12s, color .12s;
+}
+.rs-seg-btn:hover { color: var(--wb-fg); background: var(--wb-muted); }
+.rs-seg-lbl {
+  font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--wb-muted-fg); padding: 0 5px 0 6px; white-space: nowrap;
+}
+.rs-seg button {
+  height: 24px; padding: 0 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600;
+  color: var(--wb-muted-fg); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+  transition: background .12s, color .12s;
+}
+.rs-seg button:hover { background: var(--wb-wash); color: var(--wb-fg); }
+.rs-seg button.on { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-primary); }
+
+.rs-sw-chip { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+.rs-sw-ik { background: var(--c-l); }
+.rs-sw-look { background: var(--c-look); border-radius: 50%; }
+.rs-sw-pole { background: var(--c-pole); transform: rotate(45deg) scale(.85); }
+.rs-sw-prop { background: var(--c-prop); }
+.rs-modes button.on[data-mode="ik"] { color: var(--c-l); background: color-mix(in srgb, var(--c-l) 16%, var(--wb-card)); }
+.rs-modes button.on[data-mode="look"] { color: var(--c-look); background: color-mix(in srgb, var(--c-look) 17%, var(--wb-card)); }
+.rs-modes button.on[data-mode="pole"] { color: var(--c-pole); background: color-mix(in srgb, var(--c-pole) 15%, var(--wb-card)); }
+.rs-modes button.on[data-mode="prop"] { color: var(--c-prop); background: color-mix(in srgb, var(--c-prop) 15%, var(--wb-card)); }
+
+/* PiP Live Dashboard Bust Preview (top-right under slot toggle) */
+.rs-pip {
+  border-radius: 10px; overflow: hidden; background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  transition: width .2s ease;
+}
+.rs-pip-head {
+  height: 25px; padding: 0 7px 0 8px; display: flex; align-items: center; gap: 5px;
+  background: var(--wb-card); font-size: 11px; font-weight: 650; color: var(--wb-fg);
+}
+.rs-pip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); flex: none; }
+.rs-pip-badge {
+  font-family: var(--wb-mono); font-size: 10px; font-weight: 700; color: var(--wb-muted-fg);
+  padding: 0 5px; height: 15px; border-radius: 999px; background: var(--wb-wash);
+  display: inline-flex; align-items: center; margin-left: auto;
+}
+.rs-pip-toggle {
+  width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
+  font-size: 12px; color: var(--wb-muted-fg);
+}
+.rs-pip-toggle:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rs-pip-view {
+  height: 126px; width: 172px; position: relative; overflow: hidden;
+  background: radial-gradient(ellipse 80% 90% at 50% 60%, #242731 0%, #16181c 100%);
+  box-shadow: inset 0 1px 0 var(--wb-line); transition: width .2s ease;
+}
+.rs-viewport[data-slot="220"] .rs-pip-view { width: 138px; }
+.rs-viewport[data-slot="280"] .rs-pip-view { width: 172px; }
+.rs-viewport[data-slot="360"] .rs-pip-view { width: 214px; }
+.rs-pip[data-collapsed="true"] .rs-pip-view { display: none; }
+.rs-pip-live-lbl {
+  position: absolute; bottom: 6px; left: 7px; right: 7px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 9.5px; font-weight: 650; color: var(--wb-muted-fg);
+  background: color-mix(in srgb, var(--wb-card) 84%, transparent);
+  padding: 2px 6px; border-radius: 6px; backdrop-filter: blur(6px);
+}
+
+.rs-vp-hint {
+  font-size: 11.5px; color: var(--wb-muted-fg); padding: 4px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 86%, transparent);
+  box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wb-line);
+  white-space: nowrap; backdrop-filter: blur(6px);
+}
+.rs-gizmo-readout {
+  font-family: var(--wb-mono); font-size: 11px; font-variant-numeric: tabular-nums;
+  padding: 4px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 90%, transparent);
+  box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wb-line);
+  color: var(--wb-fg);
+}
+.rs-gizmo-readout b { color: var(--wb-primary); }
+
+/* SVG Gizmo interactivity */
+.gizmo-handle { cursor: grab; }
+.gizmo-handle:active { cursor: grabbing; }
+.gizmo-handle .g-ring { transition: r .12s, stroke-width .12s; }
+.gizmo-handle:hover .g-ring { r: 16; stroke-width: 2.5; }
+
+/* Toast inside stage */
+.rs-toast {
+  position: absolute; left: 50%; bottom: 48px; transform: translate(-50%, 8px); z-index: 20;
+  padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 650;
+  background: var(--wb-muted); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi);
+  opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap;
+}
+.rs-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ───────── Pane ③: Context-Aware Fine-Tuning Timeline ───────── */
+.rs-tl {
+  background: var(--wb-card); display: flex; flex-direction: column; min-width: 0;
+  box-shadow: 0 -2px 12px rgb(0 0 0 / .24); position: relative; z-index: 7; overflow: hidden;
+}
+.rs-tl-bar {
+  height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 12px; flex: none; min-width: 0;
+}
+.rs-ibtn {
+  width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
+  font-size: 12px; color: var(--wb-muted-fg); transition: background .12s, color .12s; flex: none;
+}
+.rs-ibtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rs-ibtn.play { background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 11px; }
+.rs-ibtn.play:hover { filter: brightness(1.08); }
+.rs-ibtn.on { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
+
+.rs-tl-time { font-family: var(--wb-mono); font-size: 11.5px; color: var(--wb-muted-fg); padding: 0 4px; white-space: nowrap; }
+.rs-tl-time b { color: var(--wb-fg); font-weight: 700; }
+
+.rs-tpill {
+  height: 24px; padding: 0 9px; border-radius: 999px; background: var(--wb-muted);
+  font-size: 11px; font-weight: 650; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+.rs-tpill:hover:not(:disabled) { background: var(--wb-hover); color: var(--wb-fg); }
+.rs-tpill.on { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
+.rs-tpill.expose.on { background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card)); color: var(--wb-ok); }
+.rs-tpill i { font-style: normal; color: var(--wb-muted-fg); font-weight: 700; font-size: 9.5px; }
+
+.rs-track {
+  position: relative; height: 68px; margin: 2px 12px 6px;
+  background: var(--wb-well); border-radius: 9px; overflow: hidden; cursor: ew-resize; flex: none;
+}
+.rs-ruler { position: absolute; left: 44px; right: 44px; top: 0; height: 18px; }
+.rs-tick { position: absolute; top: 10px; width: 1px; height: 5px; background: var(--wb-line); }
+.rs-tick.maj { top: 6px; height: 9px; }
+.rs-tick-l {
+  position: absolute; top: 1px; transform: translateX(-50%);
+  font-size: 9.5px; color: var(--wb-muted-fg); font-family: var(--wb-mono); line-height: 11px;
+}
+.rs-lane { position: absolute; left: 44px; right: 44px; top: 20px; bottom: 6px; }
+.rs-lane::before {
+  content: ""; position: absolute; left: -32px; right: -32px; top: 50%; height: 2px;
+  margin-top: -1px; background: var(--wb-muted); border-radius: 2px;
+}
+.rs-cue-pill {
+  position: absolute; top: 50%; transform: translate(-50%, -50%);
+  height: 30px; padding: 0 9px; border-radius: 8px;
+  background: var(--wb-card); box-shadow: var(--wb-shadow);
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer; z-index: 2;
+  font-family: var(--wb-mono); font-size: 10.5px; white-space: nowrap;
+  transition: background .12s, transform .1s;
+}
+.rs-cue-pill:hover { background: var(--wb-muted); }
+.rs-cue-pill.sel {
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
+  box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 62%, transparent);
+  color: var(--wb-fg);
+}
+.rs-cue-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-primary); flex: none; }
+.rs-cue-pill span { color: var(--wb-muted-fg); font-size: 9.5px; }
+
+.rs-playhead { position: absolute; top: 0; bottom: 0; width: 0; z-index: 4; pointer-events: none; }
+.rs-playhead::before { content: ""; position: absolute; left: -1px; top: 17px; bottom: 0; width: 2px; background: var(--wb-hot); opacity: .9; }
+.rs-playhead::after { content: ""; position: absolute; left: -5px; top: 11px; width: 10px; height: 7px; border-radius: 2px 2px 5px 5px; background: var(--wb-hot); }
+
+/* Inline Numeric Chips Strip */
+.rs-chips-strip {
+  flex: 1; min-height: 0; padding: 4px 12px 10px;
+  display: flex; align-items: center; gap: 8px; overflow-x: auto;
+}
+.rs-strip-label {
+  font-size: 10.5px; font-weight: 750; color: var(--wb-muted-fg); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.rs-strip-label code { font-family: var(--wb-mono); color: var(--wb-primary); font-size: 11px; }
+
+.rsa-number {
+  display: inline-flex; align-items: center; background: var(--wb-well); border-radius: 7px;
+  height: 28px; font: 11px var(--wb-mono); flex: none; overflow: hidden;
+  transition: background .12s;
+}
+.rsa-number.modified { background: color-mix(in srgb, var(--wb-warn) 13%, var(--wb-well)); }
+.rsa-number-label { font-size: 10.5px; color: var(--wb-muted-fg); padding: 0 6px 0 8px; }
+.rsa-step {
+  color: var(--wb-muted-fg); width: 20px; height: 100%; display: grid; place-items: center;
+  font-size: 12px; transition: background .1s, color .1s;
+}
+.rsa-step:hover { background: var(--wb-muted); color: var(--wb-primary); }
+.rsa-chip {
+  color: var(--wb-fg); padding: 0 6px; cursor: ew-resize; touch-action: none;
+  font-variant-numeric: tabular-nums; font-weight: 650; user-select: none; min-width: 44px; text-align: center;
+}
+.rsa-number.modified .rsa-chip { color: var(--wb-warn); }
+
+/* JSON source drawer inside timeline area */
+.rs-json-pop {
+  position: absolute; right: 12px; bottom: 186px; width: 410px; max-width: calc(100% - 24px); z-index: 30;
+  border-radius: 10px; background: var(--wb-card); padding: 10px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+}
+.rs-json-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; }
+.rs-json-pre {
+  margin: 0; padding: 9px 10px; border-radius: 8px; background: var(--wb-well);
+  font: 10.5px/1.5 var(--wb-mono); color: var(--wb-fg); max-height: 210px; overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* Mode B: Legacy v1 Read-Only Banner */
+.rs-v1-panel {
+  flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 0 14px 12px;
+}
+.rs-v1-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 10px; background: var(--wb-well);
+}
+.rs-v1-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rs-v1-copy b { font-size: 12.5px; color: var(--wb-fg); }
+.rs-v1-copy span { font-size: 11.5px; color: var(--wb-muted-fg); }
+
+/* Mode C: Pack Calibration Strip */
+.rs-cal-panel {
+  flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 10px 14px 12px; min-height: 0;
+}
+.rs-cal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rs-cal-tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px; background: var(--wb-well); }
+.rs-cal-tabs button {
+  height: 24px; padding: 0 10px; border-radius: 6px; font-size: 11.5px; font-weight: 650;
+  color: var(--wb-muted-fg); transition: background .12s, color .12s;
+}
+.rs-cal-tabs button:hover { color: var(--wb-fg); }
+.rs-cal-tabs button.on { background: var(--wb-muted); color: var(--wb-fg); }
+.rs-cal-grid {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.rs-cal-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rs-cal-glbl { font-size: 10.5px; font-weight: 800; color: var(--wb-muted-fg); text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
+
+/* Mode D: State Machine Event Simulator Strip */
+.rs-sim-panel {
+  flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 10px 14px 12px; min-height: 0;
+}
+.rs-sim-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rs-sim-intent {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
+  background: var(--wb-well); font-size: 11.5px;
+}
+.rs-sim-intent .st-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); }
+.rs-sim-intent b { font-family: var(--wb-mono); color: var(--wb-primary); font-size: 11.5px; }
+.rs-sim-intent span { color: var(--wb-muted-fg); font-size: 11px; }
+.rs-sim-events { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.rs-evt-chip {
+  height: 30px; padding: 0 12px; border-radius: 999px; background: var(--wb-muted);
+  font-size: 12px; font-weight: 650; display: inline-flex; align-items: center; gap: 6px;
+  transition: background .12s, color .12s, transform .1s;
+}
+.rs-evt-chip:hover { background: var(--wb-hover); transform: translateY(-1px); }
+.rs-evt-chip.on {
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
+  color: var(--wb-primary); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 45%, transparent);
+}
+.rs-evt-chip.perm.on { background: var(--wb-ph-perm-bg); color: var(--wb-ph-perm-fg); box-shadow: none; }
+.rs-evt-chip.err.on { background: color-mix(in srgb, var(--wb-fail) 20%, var(--wb-card)); color: var(--wb-fail); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 45%, transparent); }
+.rs-evt-chip.seq {
+  background: color-mix(in srgb, var(--wb-think) 16%, var(--wb-card)); color: var(--wb-think);
+}
+.rs-evt-chip.seq:hover { background: color-mix(in srgb, var(--wb-think) 24%, var(--wb-card)); }
+.rs-sim-foot { font-size: 11px; color: var(--wb-muted-fg); display: flex; align-items: center; gap: 10px; }
+
+/* ───────── Pane ④: Studio Agent Chat ───────── */
+.rs-chat-pane {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+}
+.rs-chat-resize {
+  position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 10;
+}
+.rs-chat-resize::after {
+  content: ""; position: absolute; left: 4px; top: 50%; width: 2px; height: 28px; margin-top: -14px;
+  border-radius: 2px; background: var(--wb-muted); opacity: 0; transition: opacity .15s;
+}
+.rs-chat-resize:hover::after { opacity: 1; }
+
+.rs-chat-head {
+  padding: 10px 12px; display: flex; align-items: center; gap: 7px; flex: none;
+  background: var(--wb-card);
+}
+.rs-chat-head b { font-size: 13px; font-weight: 750; }
+.rs-scope-pill {
+  font-family: var(--wb-mono); font-size: 10.5px; font-weight: 650;
+  padding: 1px 7px; border-radius: 999px; background: var(--wb-wash); color: var(--wb-muted-fg);
+}
+.rs-slash-chip {
+  margin-left: auto; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-think) 15%, transparent); color: var(--wb-think);
+  font: 650 10.5px var(--wb-mono); white-space: nowrap; transition: background .12s;
+}
+.rs-slash-chip:hover { background: color-mix(in srgb, var(--wb-think) 25%, transparent); }
+
+.rs-chat-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 10px;
+  display: flex; flex-direction: column; gap: 10px;
+  scrollbar-width: thin; scrollbar-color: var(--wb-muted) transparent;
+}
+.rs-msg-user {
+  align-self: flex-end; max-width: 88%; padding: 8px 11px; border-radius: 11px 11px 3px 11px;
+  background: var(--wb-now); color: var(--wb-on-now); font-size: 12.5px; line-height: 1.48;
+}
+.rs-msg-ai {
+  display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.52; color: var(--wb-fg);
+}
+.rs-tool-stack { display: flex; flex-direction: column; gap: 3px; }
+.rs-tool-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 7px;
+  background: var(--wb-well); font-size: 11px; color: var(--wb-muted-fg); width: fit-content; max-width: 100%;
+}
+.rs-tool-chip .ok { color: var(--wb-ok); font-weight: 800; }
+.rs-tool-chip code { font-family: var(--wb-mono); color: var(--wb-fg); font-size: 10.5px; }
+.rs-msg-ai p { margin: 0; }
+.rs-msg-ai ul { margin: 2px 0 0; padding-left: 16px; color: var(--wb-muted-fg); font-size: 12px; }
+.rs-msg-ai li b { color: var(--wb-fg); }
+
+/* Scenario Quick Action Chips */
+.rs-scenarios {
+  padding: 6px 10px 6px; display: flex; flex-wrap: wrap; gap: 5px; flex: none;
+  background: color-mix(in srgb, var(--wb-well) 55%, var(--wb-card));
+}
+.rs-scen-btn {
+  padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--wb-muted); color: var(--wb-fg); transition: background .12s, color .12s;
+  text-align: left;
+}
+.rs-scen-btn:hover { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-muted)); color: var(--wb-primary); }
+
+/* Live <ws-studio-context> Footer Strip */
+.rs-ctx-strip {
+  margin: 0 10px 6px; padding: 6px 9px; border-radius: 8px; background: var(--wb-well);
+  display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--wb-muted-fg);
+  transition: background .25s, color .25s; flex: none; overflow: hidden;
+}
+.rs-ctx-strip.flash {
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-well));
+  color: var(--wb-fg);
+}
+.rs-ctx-tag {
+  font-family: var(--wb-mono); font-size: 10px; font-weight: 700; color: var(--wb-primary); flex: none;
+}
+.rs-ctx-text {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+
+/* Composer */
+.rs-composer {
+  margin: 0 10px 10px; padding: 6px 8px; border-radius: 10px; background: var(--wb-well);
+  display: flex; align-items: flex-end; gap: 6px; flex: none;
+}
+.rs-composer textarea {
+  flex: 1; border: 0; background: transparent; color: var(--wb-fg); resize: none;
+  font: 12.5px/1.45 var(--wb-sans); max-height: 74px; min-height: 22px; padding: 2px 4px;
+}
+.rs-composer textarea::placeholder { color: var(--wb-muted-fg); }
+.rs-send-btn {
+  height: 26px; padding: 0 10px; border-radius: 7px; background: var(--wb-primary);
+  color: var(--wb-primary-fg); font-size: 11.5px; font-weight: 750; flex: none;
+}
+.rs-send-btn:hover { filter: brightness(1.08); }
+
+/* ───────── Modals (Export Pack .zip Checklist & VRM Drop) ───────── */
+.rs-scrim {
+  position: fixed; inset: 0; z-index: 70; background: rgb(8 9 12 / .64);
+  display: grid; place-items: center; padding: 16px;
+}
+.rs-modal {
+  width: min(500px, 94vw); background: var(--wb-card); border-radius: 12px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.rs-modal header {
+  padding: 12px 16px; background: var(--wb-muted); display: flex; align-items: center; gap: 8px;
+  font-size: 14px; font-weight: 750;
+}
+.rs-modal-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.rs-chk-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 11px; border-radius: 8px; background: var(--wb-well);
+}
+.rs-chk-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rs-chk-l b { font-family: var(--wb-mono); font-size: 12px; font-weight: 650; }
+.rs-chk-l span { font-size: 11px; color: var(--wb-muted-fg); }
+.rs-chk-ok {
+  font-size: 11px; font-weight: 750; padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 15%, transparent); color: var(--wb-ok); white-space: nowrap;
+}
+.rs-modal footer {
+  padding: 10px 16px 14px; display: flex; justify-content: flex-end; gap: 8px;
+}
+
+@media (max-width: 1120px) {
+  .rs-work { grid-template-columns: 210px minmax(300px, 1fr) 300px; }
+}
+</style>
+</head>
+<body>
+<div class="rs-app" id="studioApp">
+  <!-- 1. Compact Studio Topbar -->
+  <header class="rs-topbar">
+    <div class="rs-brand">
+      <span class="rs-logo" aria-hidden="true">◈</span>
+      <b>Rig Studio</b>
+    </div>
+
+    <div class="rs-pack-wrap">
+      <button type="button" class="rs-pill rs-pack-pill" id="packPill" aria-haspopup="menu" aria-expanded="false">
+        <span class="rs-vdot" id="packDot"></span>
+        <span id="packName">ws-vrm-boy · Local</span>
+        <span class="rs-sw" aria-hidden="true">▾</span>
+      </button>
+
+      <div class="rs-pack-menu" id="packMenu" role="menu" hidden>
+        <div class="rs-menu-lbl">보유 팩 전환</div>
+        <button type="button" class="rs-pack-opt on" data-pack="ws-vrm-boy">
+          <span class="rs-pack-opt-l"><span class="rs-vdot"></span><span class="rs-mono">ws-vrm-boy</span></span>
+          <span class="rs-pack-opt-sub live">Local · 현재</span>
+        </button>
+        <button type="button" class="rs-pack-opt" data-pack="hana">
+          <span class="rs-pack-opt-l"><span class="rs-vdot off"></span><span class="rs-mono">hana</span></span>
+          <span class="rs-pack-opt-sub">Official</span>
+        </button>
+        <button type="button" class="rs-pack-opt" data-pack="suho">
+          <span class="rs-pack-opt-l"><span class="rs-vdot off"></span><span class="rs-mono">suho</span></span>
+          <span class="rs-pack-opt-sub">Official</span>
+        </button>
+
+        <div class="rs-menu-sep"></div>
+        <div class="rs-menu-lbl">팩 라이프사이클</div>
+        <button type="button" class="rs-pack-opt" id="actImportVrm">
+          <span>↥ .vrm 모델 드롭 / 가져오기</span>
+          <span class="rs-pack-opt-sub">.vrm</span>
+        </button>
+        <button type="button" class="rs-pack-opt" id="actForkOfficial">
+          <span>⎇ 공식 팩 포크 (Fork Official Pack)</span>
+          <span class="rs-pack-opt-sub">v1</span>
+        </button>
+        <button type="button" class="rs-pack-opt" id="actToggleLive">
+          <span>● 라이브 대시보드에 적용</span>
+          <span class="rs-pack-opt-sub live" id="menuLiveBadge">라이브 적용 중</span>
+        </button>
+        <button type="button" class="rs-pack-opt" id="actExportZip">
+          <span>📦 공식 팩 .zip 내보내기</span>
+          <span class="rs-pack-opt-sub">.zip</span>
+        </button>
+      </div>
+    </div>
+
+    <button type="button" class="rs-live-badge" id="topLiveBadge" title="클릭하여 라이브 대시보드 적용 상태 전환">
+      <span class="dot"></span>
+      <span id="topLiveText">라이브 적용 중</span>
+    </button>
+
+    <span class="rs-grow"></span>
+
+    <span class="rs-undo-grp" role="group" aria-label="실행 취소 및 다시 실행">
+      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="실행 취소 (Undo)" disabled>↶</button>
+      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="다시 실행 (Redo)" disabled>↷</button>
+    </span>
+
+    <div class="rs-stage-toggle" id="stageThemeSeg" role="group" aria-label="스테이지 배경 테마">
+      <button type="button" data-stage-theme="dark" class="on">다크 스테이지</button>
+      <button type="button" data-stage-theme="light">라이트</button>
+    </div>
+
+    <button type="button" class="rs-tbtn primary" id="btnSave" title="팩 변경사항 저장 및 BroadcastChannel 실시간 동기화">
+      <span class="rs-bc-dot" id="bcDot" aria-hidden="true"></span>
+      <span>저장</span>
+      <span class="rs-cnt rs-num" id="saveCnt">1</span>
+    </button>
+  </header>
+
+  <!-- 2. 4-Pane Workbench -->
+  <main class="rs-work" id="studioWork">
+    <!-- Pane ①: AI Asset Deck -->
+    <aside class="rs-card rs-rail" aria-label="AI 작업 덱">
+      <div class="rs-rail-head">
+        <div class="rs-rail-title-row">
+          <b>AI 작업 덱</b>
+          <span class="rs-deck-cnt" id="deckCount">6개 항목</span>
+        </div>
+        <div class="rs-present-tag" title="AI가 현재 작업 컨텍스트에 맞춰 선별한 덱">
+          <code>studio.present</code>
+          <span id="presentPromptText">"어색한 모션·노트북 위치 점검"</span>
+        </div>
+      </div>
+
+      <div class="rs-rail-scroll" id="deckList"></div>
+
+      <!-- Quiet Collapsible Pack Explorer -->
+      <details class="rs-pack-acc" id="packAccordion">
+        <summary>
+          <span>전체 팩 탐색 (19 std · 7 센티넬 · 4 액션)</span>
+          <span class="chev">▸</span>
+        </summary>
+        <div class="rs-acc-body" id="packAccBody"></div>
+      </details>
+
+      <div class="rs-drop-hint" id="dropHint" title="클릭하거나 파일을 드롭하여 가져오기 시뮬레이션">
+        <code>.vrm</code> 또는 향후 <code>.vrma → v2</code> 드롭하여 추가
+      </div>
+    </aside>
+
+    <!-- Pane ② + Pane ③: Center Stage + Context-Aware Timeline -->
+    <section class="rs-stage" aria-label="3D 뷰포트 및 미세 조정 타임라인">
+      <!-- Pane ②: 3D Viewport -->
+      <div class="rs-viewport" id="vp" data-theme="dark" data-slot="280">
+        <svg class="rs-stage-svg" id="stageSvg" viewBox="0 0 800 520" preserveAspectRatio="xMidYMid meet" aria-label="3D VRM 스튜디오 뷰포트"></svg>
+
+        <!-- Floating Top-Left: Active Asset Badge & Gizmo Modes -->
+        <div class="rs-float rs-f-tl">
+          <div class="rs-focus-pill" id="vpFocusPill">
+            <b id="vpAssetName">phone_check</b>
+            <span class="fmt" id="vpAssetFmt">clip/v2</span>
+          </div>
+          <div class="rs-seg rs-modes" id="segModes" role="group" aria-label="기즈모 모드">
+            <button type="button" data-mode="ik" class="on"><span class="rs-sw-chip rs-sw-ik"></span>IK</button>
+            <button type="button" data-mode="look"><span class="rs-sw-chip rs-sw-look"></span>시선</button>
+            <button type="button" data-mode="pole"><span class="rs-sw-chip rs-sw-pole"></span>골반</button>
+            <button type="button" data-mode="prop"><span class="rs-sw-chip rs-sw-prop"></span>소품</button>
+          </div>
+        </div>
+
+        <!-- Floating Top-Right: Slot Toggle + Camera Reset + PiP Bust Preview -->
+        <div class="rs-float rs-f-tr">
+          <div class="rs-f-tr-row">
+            <div class="rs-seg" id="segSlot" role="group" aria-label="대시보드 슬롯 프레이밍">
+              <span class="rs-seg-lbl">PiP</span>
+              <button type="button" data-slot="220">220px</button>
+              <button type="button" data-slot="280" class="on">280px</button>
+              <button type="button" data-slot="360">360px</button>
+            </div>
+            <button type="button" class="rs-seg-btn" id="btnCamReset" title="카메라 & 기즈모 뷰 초기화">↺</button>
+          </div>
+
+          <div class="rs-pip" id="pipCard" data-collapsed="false">
+            <div class="rs-pip-head">
+              <span class="rs-pip-dot" aria-hidden="true"></span>
+              <span>실시간 대시보드 뷰</span>
+              <span class="rs-pip-badge rs-num" id="pipSlotBadge">280px</span>
+              <button type="button" class="rs-pip-toggle" id="btnPipToggle" title="PiP 접기/펼치기">−</button>
+            </div>
+            <div class="rs-pip-view">
+              <svg id="pipSvg" viewBox="0 0 220 175" width="100%" height="100%" aria-label="대시보드 상반신 프리뷰"></svg>
+              <div class="rs-pip-live-lbl">
+                <span id="pipPoseLabel">phone_check · curious</span>
+                <span class="rs-mono" id="pipSyncState">LIVE</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Bottom Hints -->
+        <div class="rs-float rs-f-bl">
+          <span class="rs-vp-hint" id="vpHint">기즈모 핸들을 드래그해 손/시선/소품 오프셋을 미세 조정하세요</span>
+        </div>
+        <div class="rs-float rs-f-br">
+          <span class="rs-gizmo-readout" id="gizmoReadout"><b>hand_l</b> (+0.00, +0.00, +0.00)</span>
+        </div>
+
+        <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- Pane ③: Context-Aware Fine-Tuning Timeline -->
+      <section class="rs-tl" id="paneTimeline" aria-label="컨텍스트 미세 조정 패널">
+        <!-- Populated dynamically by mode (clip/v2 | v1 | calibration | simulator) -->
+      </section>
+
+      <!-- JSON Source Drawer Popover -->
+      <div class="rs-json-pop" id="jsonDrawer" hidden>
+        <div class="rs-json-head">
+          <span class="rs-mono" id="jsonDrawerTitle">phone_check.clip2.json</span>
+          <button type="button" class="rs-tbtn ghost" id="btnCloseJson" style="height:22px;font-size:11px;padding:0 8px;">닫기</button>
+        </div>
+        <pre class="rs-json-pre" id="jsonDrawerPre"></pre>
+      </div>
+    </section>
+
+    <!-- Pane ④: Studio Agent Chat -->
+    <aside class="rs-card rs-chat-pane" id="chatPane" aria-label="스튜디오 에이전트 채팅">
+      <div class="rs-chat-resize" id="chatResize" role="separator" aria-label="채팅 패널 너비 조절"></div>
+      <header class="rs-chat-head">
+        <b>스튜디오 에이전트</b>
+        <span class="rs-scope-pill">ws-vrm-boy</span>
+        <button type="button" class="rs-slash-chip" id="btnOptimize">/optimize-avatar-animation</button>
+      </header>
+
+      <div class="rs-chat-scroll" id="chatScroll">
+        <div class="rs-msg-user">이 팩에 있는 모션 중 어색한 거랑 노트북 위치 같이 점검하자</div>
+        <div class="rs-msg-ai">
+          <div class="rs-tool-stack">
+            <div class="rs-tool-chip"><span class="ok">✓</span><code>studio.inspect</code><span>ws-vrm-boy · 30 clips &amp; calibration</span></div>
+            <div class="rs-tool-chip"><span class="ok">✓</span><code>studio.present</code><span>작업 덱에 6개 항목 게시</span></div>
+            <div class="rs-tool-chip"><span class="ok">✓</span><code>studio.preview</code><span>phone_check (0.84s)</span></div>
+          </div>
+          <p>어색할 수 있는 포인트와 관련 항목을 왼쪽 <b>AI 작업 덱</b>에 모아뒀어요.</p>
+          <ul>
+            <li><b>phone_check</b>: <code>0.42s grab</code> 이후 왼팔 상완 회전이 살짝 높아 시선과 어긋납니다. 뷰포트 기즈모나 하단 <code>lift / tilt</code> 칩으로 바로 맞춰보세요.</li>
+            <li><b>소품 · 노트북</b>: 데스크 부착 기준이 살짝 뒤로 밀려 있어 캘리브레이션 점검이 필요합니다.</li>
+            <li><b>old_wave</b>: 구형 v1 포맷이라 읽기 전용입니다. 필요 시 카드에서 바로 v2로 변환할 수 있어요.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Interactive Scenario Chips -->
+      <div class="rs-scenarios" aria-label="시나리오 빠른 실행">
+        <button type="button" class="rs-scen-btn" data-scenario="coffee">☕ 커피 마시는 액션 새로 만들기</button>
+        <button type="button" class="rs-scen-btn" data-scenario="laptop">💻 노트북 소품 위치 맞추기</button>
+        <button type="button" class="rs-scen-btn" data-scenario="perm">⚡ 권한 대기 반응 시뮬레이션</button>
+        <button type="button" class="rs-scen-btn" data-scenario="export">📦 공식 팩 .zip 내보내기 점검</button>
+      </div>
+
+      <!-- Live <ws-studio-context> Footer Strip -->
+      <div class="rs-ctx-strip" id="ctxStrip">
+        <span class="rs-ctx-tag">&lt;ws-studio-context&gt;</span>
+        <span class="rs-ctx-text" id="ctxText">선택: phone_check · 0.84s · 기즈모 조정 0건</span>
+      </div>
+
+      <!-- Composer -->
+      <form class="rs-composer" id="chatForm">
+        <textarea id="chatInput" rows="1" placeholder="에이전트에게 모션 수정, v2 생성, 규칙 테스트를 요청하세요…"></textarea>
+        <button type="submit" class="rs-send-btn">전송</button>
+      </form>
+    </aside>
+  </main>
+</div>
+
+<!-- Export Pack .zip Checklist Modal -->
+<div class="rs-scrim" id="exportModal" hidden>
+  <div class="rs-modal" role="dialog" aria-modal="true" aria-labelledby="expTitle">
+    <header>
+      <span id="expTitle">공식 팩 .zip 내보내기 점검</span>
+      <span class="rs-grow"></span>
+      <span class="rs-chip-tag info rs-mono">ws-companion-vrm/v1</span>
+    </header>
+    <div class="rs-modal-body">
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>model/ws-vrm-boy.vrm</b>
+          <span>VRM 1.0 스켈레톤 · 본 매핑 및 블렌드쉐입 검증 완료 (4.8 MB)</span>
+        </div>
+        <span class="rs-chk-ok">✓ 정상</span>
+      </div>
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>clips-v2/ (phone_check, coffee_sip, laptop_work 등)</b>
+          <span>schema: ws-companion-clip/v2 · 미완료 v1 클립 1개(old_wave) 제외 또는 변환</span>
+        </div>
+        <span class="rs-chk-ok" id="expV2Status">✓ 11개 검증</span>
+      </div>
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>calibration.json</b>
+          <span>laptop / smartphone / ci_badge 오프셋 및 스케일 범위 유효</span>
+        </div>
+        <span class="rs-chk-ok">✓ 정상</span>
+      </div>
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>state-machine.js</b>
+          <span>onEvent / tick 계약 및 우선순위 밴드(1..55) 검증 통과</span>
+        </div>
+        <span class="rs-chk-ok">✓ 정상</span>
+      </div>
+    </div>
+    <footer>
+      <button type="button" class="rs-tbtn ghost" id="expClose">닫기</button>
+      <button type="button" class="rs-tbtn primary" id="expDownload">ws-vrm-boy.zip 내보내기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- VRM Drop / Import Modal -->
+<div class="rs-scrim" id="vrmModal" hidden>
+  <div class="rs-modal" role="dialog" aria-modal="true" aria-labelledby="vrmTitle">
+    <header>
+      <span id="vrmTitle">.vrm 모델 / .vrma 가져오기</span>
+      <span class="rs-grow"></span>
+      <span class="rs-chip-tag info rs-mono">ws-vrm-boy</span>
+    </header>
+    <div class="rs-modal-body">
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>모델 교체 또는 새 팩 생성 (.vrm)</b>
+          <span>VRM 0.x / 1.0 휴머노이드 본을 자동 정규화하고 기존 캘리브레이션을 유지합니다.</span>
+        </div>
+        <button type="button" class="rs-tbtn ghost" id="simDropVrm">샘플 .vrm 적용</button>
+      </div>
+      <div class="rs-chk-row">
+        <div class="rs-chk-l">
+          <b>외부 모션 임포트 (.vrma → clip/v2)</b>
+          <span>키프레임 트랙을 절차적 IK/블렌드 기반 clip/v2로 자동 언팩합니다.</span>
+        </div>
+        <button type="button" class="rs-tbtn primary" id="simDropVrma">stretch.vrma 변환</button>
+      </div>
+    </div>
+    <footer>
+      <button type="button" class="rs-tbtn ghost" id="vrmClose">닫기</button>
+    </footer>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const state = {
+    packId: "ws-vrm-boy",
+    liveApplied: true,
+    stageTheme: "dark",
+    slotSize: "280",
+    pipCollapsed: false,
+    gizmoMode: "ik", // ik | look | pole | prop
+    selectedId: "phone_check",
+    dirtyCount: 1,
+    pendingGizmoCount: 0,
+    lastGizmoMsg: "",
+    playing: false,
+    loop: true,
+    speed: 1.0,
+    showJson: false,
+    activeCalTarget: "laptop", // laptop | smartphone | ci_badge
+    activeSimEvent: "ask.open",
+    undoStack: [],
+    redoStack: [],
+
+    // Live interactive offsets driven by 3D gizmos
+    gizmos: {
+      hand_l: { x: 0.00, y: 0.00, z: 0.00 },
+      hand_r: { x: 0.00, y: 0.00, z: 0.00 },
+      look:   { x: 0.00, y: 0.00, z: 0.00 },
+      pole:   { x: 0.00, y: 0.00, z: 0.00 },
+      prop:   { x: 0.00, y: 0.00, z: 0.00 }
+    },
+
+    // Pack Calibration state
+    calibration: {
+      laptop:     { posX: 0.00, posY: -0.02, posZ: 0.04, rotX: 0, rotY: -12, rotZ: 0, scale: 1.00 },
+      smartphone: { posX: 0.02, posY: 0.01, posZ: 0.00, rotX: -6, rotY: 8, rotZ: 0, scale: 1.00 },
+      ci_badge:   { posX: -0.07, posY: 0.05, posZ: 0.02, rotX: 0, rotY: 0, rotZ: -4, scale: 0.96 }
+    },
+
+    // State Machine simulation definitions
+    simEvents: [
+      { id: "ask.open",         label: "권한 대기",    intent: "attention_point", priority: 65, pose: "point",  expr: "oo",      fx: "alert", kind: "perm", desc: "사용자의 승인/입력을 기다리며 화면 쪽을 가리킴" },
+      { id: "session.replying", label: "도구 실행",    intent: "working_tatata",  priority: 10, pose: "laptop", expr: "focused", fx: "code",  kind: "std",  desc: "노트북 앞에서 집중해 코드를 작성하고 도구를 실행함" },
+      { id: "turn.done",        label: "턴 완료",      intent: "cheer_complete",  priority: 30, pose: "cheer",  expr: "happy",   fx: "spark", kind: "std",  desc: "작업 완료를 알리며 가볍게 손을 들어 반김" },
+      { id: "session.error",    label: "오류",         intent: "gloom_fail",      priority: 70, pose: "gloom",  expr: "sad",     fx: "err",   kind: "err",  desc: "어깨를 숙이고 당황한 표정으로 오류를 알림" },
+      { id: "mail.unread",      label: "미읽음 메신저", intent: "phone_glance",   priority: 25, pose: "phone",  expr: "curious", fx: "ping",  kind: "std",  desc: "스마트폰을 들어 새 메일/메시지를 확인함" }
+    ],
+
+    // Deck Items
+    items: [
+      {
+        id: "phone_check",
+        name: "phone_check",
+        type: "clip2",
+        badges: [
+          { text: "센티넬", cls: "" },
+          { text: "v2", cls: "v2 info" },
+          { text: "수정 필요", cls: "warn" }
+        ],
+        dot: "warn",
+        exposed: true,
+        dur: 2.74,
+        time: 0.84,
+        prop: "smartphone",
+        poseBase: "phone",
+        expr: "curious",
+        activeCue: 1,
+        cues: [
+          { t: 0.00, label: "enter",    params: { lift: 0.04, tilt: 0,   hold: 0.15, damp: 0.35 } },
+          { t: 0.42, label: "grab",     params: { lift: 0.18, tilt: -11, hold: 0.40, damp: 0.42 } },
+          { t: 0.85, label: "tap_loop", params: { lift: 0.14, tilt: -8,  hold: 0.65, damp: 0.48 } },
+          { t: 2.20, label: "putdown",  params: { lift: 0.02, tilt: 2,   hold: 0.25, damp: 0.30 } }
+        ]
+      },
+      {
+        id: "coffee_sip",
+        name: "coffee_sip",
+        type: "clip2",
+        badges: [
+          { text: "커스텀 액션", cls: "" },
+          { text: "exposed", cls: "ok" },
+          { text: "v2", cls: "v2 info" }
+        ],
+        dot: "ok",
+        exposed: true,
+        dur: 2.40,
+        time: 0.94,
+        prop: "coffee",
+        poseBase: "coffee",
+        expr: "relaxed",
+        activeCue: 2,
+        cues: [
+          { t: 0.00, label: "enter",  params: { lift: 0.00, tilt: 0,   hold: 0.10, damp: 0.30 } },
+          { t: 0.41, label: "reach",  params: { lift: 0.12, tilt: -5,  hold: 0.29, damp: 0.38 } },
+          { t: 0.94, label: "sip",    params: { lift: 0.24, tilt: -16, hold: 0.55, damp: 0.52 } },
+          { t: 1.87, label: "settle", params: { lift: 0.04, tilt: 0,   hold: 0.31, damp: 0.34 } }
+        ]
+      },
+      {
+        id: "laptop_work",
+        name: "laptop_work",
+        type: "clip2",
+        badges: [
+          { text: "센티넬", cls: "" },
+          { text: "std: 승계", cls: "info" }
+        ],
+        dot: "std",
+        exposed: false,
+        dur: 2.40,
+        time: 1.10,
+        prop: "laptop",
+        poseBase: "laptop",
+        expr: "focused",
+        activeCue: 1,
+        cues: [
+          { t: 0.00, label: "enter",    params: { lift: 0.06, tilt: 6,  hold: 0.24, damp: 0.40 } },
+          { t: 0.80, label: "type_loop",params: { lift: 0.08, tilt: 9,  hold: 1.20, damp: 0.45 } },
+          { t: 2.10, label: "breathe",  params: { lift: 0.05, tilt: 5,  hold: 0.28, damp: 0.36 } }
+        ]
+      },
+      {
+        id: "old_wave",
+        name: "old_wave",
+        type: "clip1",
+        badges: [
+          { text: "v1 읽기전용", cls: "" }
+        ],
+        dot: "v1",
+        exposed: false,
+        dur: 1.60,
+        time: 0.62,
+        prop: "none",
+        poseBase: "wave",
+        expr: "happy",
+        activeCue: 1,
+        cues: [
+          { t: 0.00, label: "start", params: { lift: 0.10, tilt: 4,  hold: 0.20, damp: 0.30 } },
+          { t: 0.65, label: "wave",  params: { lift: 0.26, tilt: -6, hold: 0.60, damp: 0.40 } },
+          { t: 1.35, label: "rest",  params: { lift: 0.02, tilt: 0,  hold: 0.25, damp: 0.32 } }
+        ]
+      },
+      {
+        id: "calibration",
+        name: "소품 · 노트북 & CI 뱃지",
+        koName: true,
+        type: "calibration",
+        badges: [
+          { text: "팩 캘리브레이션", cls: "ok" }
+        ],
+        dot: "cal",
+        prop: "laptop",
+        poseBase: "idle",
+        expr: "neutral"
+      },
+      {
+        id: "state_machine",
+        name: "반응 규칙 (state-machine.js)",
+        koName: true,
+        type: "simulator",
+        badges: [
+          { text: "시뮬레이터", cls: "sm" }
+        ],
+        dot: "sm",
+        prop: "none",
+        poseBase: "point",
+        expr: "oo"
+      }
+    ],
+
+    stdCatalog: {
+      "std: motion (19)": ["cheer", "coffee", "dangle", "headrub", "laptop_work", "nod", "phone_check", "point", "shake", "wave"],
+      "센티넬 오버라이드 (7)": ["idle_breath", "listening", "thinking", "phone_check", "laptop_work", "ask_point", "error_slump"],
+      "커스텀 액션 (4)": ["coffee_sip", "desk_stretch", "high_five", "tea_break"]
+    }
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const fmtSigned = (n, dec = 2) => (n >= 0 ? "+" : "") + n.toFixed(dec);
+
+  function showToast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._tid);
+    showToast._tid = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  function pushUndo() {
+    state.undoStack.push(JSON.stringify({
+      gizmos: state.gizmos,
+      calibration: state.calibration,
+      cues: state.items.filter(i => i.cues).map(i => ({ id: i.id, cues: i.cues }))
+    }));
+    if (state.undoStack.length > 30) state.undoStack.shift();
+    state.redoStack.length = 0;
+    syncHistoryButtons();
+  }
+
+  function applySnapshot(snapStr) {
+    const snap = JSON.parse(snapStr);
+    state.gizmos = snap.gizmos;
+    state.calibration = snap.calibration;
+    snap.cues.forEach(c => {
+      const it = state.items.find(x => x.id === c.id);
+      if (it) it.cues = c.cues;
+    });
+    renderAll();
+  }
+
+  function syncHistoryButtons() {
+    $("btnUndo").disabled = state.undoStack.length === 0;
+    $("btnRedo").disabled = state.redoStack.length === 0;
+    const cntEl = $("saveCnt");
+    cntEl.textContent = String(state.dirtyCount);
+    cntEl.hidden = state.dirtyCount === 0;
+  }
+
+  function markDirty(ctxMsg) {
+    state.dirtyCount += 1;
+    syncHistoryButtons();
+    if (ctxMsg) updateStudioContext(ctxMsg, true);
+  }
+
+  function currentItem() {
+    return state.items.find(x => x.id === state.selectedId) || state.items[0];
+  }
+
+  function updateStudioContext(extra, flash = false) {
+    const it = currentItem();
+    let base = `선택: ${it.name}`;
+    if (it.type === "clip2" || it.type === "clip1") {
+      base += ` · ${it.time.toFixed(2)}s`;
+    } else if (it.type === "calibration") {
+      base += ` · ${state.activeCalTarget}`;
+    } else if (it.type === "simulator") {
+      const ev = state.simEvents.find(e => e.id === state.activeSimEvent);
+      base += ` · ${ev ? ev.label : state.activeSimEvent}`;
+    }
+    const suffix = extra || (state.pendingGizmoCount > 0 ? `기즈모 조정 ${state.pendingGizmoCount}건 대기` : "동기화됨");
+    $("ctxText").textContent = `${base} · ${suffix}`;
+    if (flash) {
+      const strip = $("ctxStrip");
+      strip.classList.remove("flash");
+      void strip.offsetWidth;
+      strip.classList.add("flash");
+      clearTimeout(updateStudioContext._tid);
+      updateStudioContext._tid = setTimeout(() => strip.classList.remove("flash"), 900);
+    }
+  }
+
+  /* ───────── Pane ①: AI Asset Deck & Pack Explorer ───────── */
+  function renderDeck() {
+    const list = $("deckList");
+    list.innerHTML = "";
+    $("deckCount").textContent = `${state.items.length}개 항목`;
+
+    const sec1 = document.createElement("div");
+    sec1.className = "rs-deck-sec";
+    sec1.innerHTML = `<span>스튜디오 작업 항목</span><span>${state.items.length}</span>`;
+    list.appendChild(sec1);
+
+    state.items.forEach(item => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rs-deck-card" + (item.id === state.selectedId ? " cur" : "");
+      btn.dataset.id = item.id;
+
+      const top = document.createElement("div");
+      top.className = "rs-dc-top";
+      const dot = document.createElement("span");
+      dot.className = "rs-dc-dot " + item.dot;
+      const name = document.createElement("span");
+      name.className = "rs-dc-name" + (item.koName ? " ko" : "");
+      name.textContent = item.name;
+      top.append(dot, name);
+
+      if (item.type === "clip1") {
+        const conv = document.createElement("span");
+        conv.className = "rs-convert-inline";
+        conv.role = "button";
+        conv.tabIndex = 0;
+        conv.textContent = "v2로 변환";
+        conv.title = "clip/v2 포맷으로 즉시 변환";
+        conv.addEventListener("click", (e) => {
+          e.stopPropagation();
+          convertV1ToV2(item.id);
+        });
+        top.appendChild(conv);
+      }
+
+      const badges = document.createElement("div");
+      badges.className = "rs-dc-badges";
+      item.badges.forEach(b => {
+        const sp = document.createElement("span");
+        sp.className = "rs-chip-tag " + (b.cls || "");
+        sp.textContent = b.text;
+        badges.appendChild(sp);
+      });
+
+      btn.append(top, badges);
+      btn.addEventListener("click", () => selectItem(item.id));
+      list.appendChild(btn);
+    });
+  }
+
+  function renderPackAccordion() {
+    const body = $("packAccBody");
+    body.innerHTML = "";
+    Object.entries(state.stdCatalog).forEach(([grp, names]) => {
+      const h = document.createElement("div");
+      h.className = "rs-acc-grp";
+      h.textContent = grp;
+      body.appendChild(h);
+      names.forEach(n => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "rs-acc-item";
+        row.innerHTML = `<span>${n}</span><span style="opacity:.6">미리보기</span>`;
+        row.addEventListener("click", () => {
+          const existing = state.items.find(x => x.id === n || x.name === n);
+          if (existing) {
+            selectItem(existing.id);
+          } else {
+            showToast(`전체 팩 항목 "${n}" 로드됨 (읽기 참조)`);
+            updateStudioContext(`팩 탐색 참조: ${n}`, true);
+          }
+        });
+        body.appendChild(row);
+      });
+    });
+  }
+
+  function convertV1ToV2(id) {
+    const it = state.items.find(x => x.id === id);
+    if (!it || it.type !== "clip1") return;
+    pushUndo();
+    it.type = "clip2";
+    it.dot = "ok";
+    it.exposed = true;
+    it.badges = [
+      { text: "커스텀 액션", cls: "" },
+      { text: "exposed", cls: "ok" },
+      { text: "v2", cls: "v2 info" }
+    ];
+    state.selectedId = id;
+    markDirty(`${it.name} → clip/v2 변환됨`);
+    renderAll();
+    const card = $("deckList").querySelector(`[data-id="${id}"]`);
+    if (card) card.classList.add("flash");
+    showToast(`${it.name} → clip/v2 변환 완료`);
+  }
+
+  function selectItem(id) {
+    state.selectedId = id;
+    state.showJson = false;
+    $("jsonDrawer").hidden = true;
+    const it = currentItem();
+    if (it.type === "calibration") state.gizmoMode = "prop";
+    else if (it.type === "clip2" && it.prop === "none") state.gizmoMode = "ik";
+    else if (it.type === "simulator") state.gizmoMode = "look";
+    renderAll();
+    updateStudioContext();
+  }
+
+  /* ───────── Pane ②: 3D Viewport + Interactive Gizmos + PiP ───────── */
+  function computeCurrentPose() {
+    const it = currentItem();
+    let pose = it.poseBase || "idle";
+    let expr = it.expr || "neutral";
+    let prop = it.prop || "none";
+    let lift = 0.14;
+    let tilt = -6;
+    let fx = null;
+
+    if (it.type === "clip2" || it.type === "clip1") {
+      const cues = it.cues || [];
+      // Interpolate lift & tilt from cues based on current time
+      let prev = cues[0], next = cues[cues.length - 1];
+      for (let i = 0; i < cues.length - 1; i++) {
+        if (it.time >= cues[i].t && it.time <= cues[i + 1].t) {
+          prev = cues[i]; next = cues[i + 1]; break;
+        }
+      }
+      const span = Math.max(0.01, next.t - prev.t);
+      const u = clamp((it.time - prev.t) / span, 0, 1);
+      const ease = u * u * (3 - 2 * u);
+      lift = prev.params.lift + (next.params.lift - prev.params.lift) * ease;
+      tilt = prev.params.tilt + (next.params.tilt - prev.params.tilt) * ease;
+    } else if (it.type === "calibration") {
+      prop = state.activeCalTarget === "ci_badge" ? "laptop" : state.activeCalTarget;
+      pose = state.activeCalTarget === "smartphone" ? "phone" : "laptop";
+      lift = 0.08;
+      tilt = 4;
+    } else if (it.type === "simulator") {
+      const ev = state.simEvents.find(e => e.id === state.activeSimEvent) || state.simEvents[0];
+      pose = ev.pose;
+      expr = ev.expr;
+      fx = ev.fx;
+      prop = pose === "laptop" ? "laptop" : pose === "phone" ? "smartphone" : "none";
+      lift = pose === "cheer" ? 0.28 : pose === "gloom" ? -0.06 : 0.15;
+      tilt = pose === "gloom" ? 12 : -4;
+    }
+
+    return { pose, expr, prop, lift, tilt, fx };
+  }
+
+  function renderCharacterSVG(svgEl, isPip) {
+    const { pose, expr, prop, lift, tilt, fx } = computeCurrentPose();
+    const isLight = !isPip && state.stageTheme === "light";
+    const gL = state.gizmos.hand_l;
+    const gR = state.gizmos.hand_r;
+    const gLook = state.gizmos.look;
+    const gPole = state.gizmos.pole;
+    const gProp = state.gizmos.prop;
+    const calL = state.calibration.laptop;
+    const calP = state.calibration.smartphone;
+    const calB = state.calibration.ci_badge;
+
+    const headYaw = clamp(gLook.x * 22 + (pose === "phone" ? -8 : 0), -25, 25);
+    const headPitch = clamp(gLook.y * 18 + tilt * 0.65, -22, 22);
+    const bodyShiftX = clamp(gPole.x * 28, -28, 28);
+    const bodyBob = clamp(gPole.y * 18 + (pose === "gloom" ? 10 : 0), -18, 20);
+
+    // Base coordinates in 800x520 stage
+    const cx = 400 + bodyShiftX;
+    const baseHipY = 400 + bodyBob;
+    const shoulderY = baseHipY - 122;
+    const headX = cx + headYaw * 0.45;
+    const headY = shoulderY - 76 + headPitch * 0.35;
+
+    // Left & Right hand targets based on pose + lift + gizmo offsets
+    let lHand = { x: cx - 72, y: shoulderY + 62 };
+    let rHand = { x: cx + 74, y: shoulderY + 62 };
+
+    if (pose === "phone") {
+      lHand = { x: cx - 42 + gL.x * 90, y: shoulderY + 18 - lift * 140 + gL.y * 90 };
+      rHand = { x: cx + 68 + gR.x * 80, y: shoulderY + 64 + gR.y * 80 };
+    } else if (pose === "coffee") {
+      lHand = { x: cx - 68 + gL.x * 80, y: shoulderY + 66 + gL.y * 80 };
+      rHand = { x: cx + 38 + gR.x * 90, y: shoulderY + 12 - lift * 155 + gR.y * 90 };
+    } else if (pose === "laptop") {
+      lHand = { x: cx - 34 + gL.x * 80, y: shoulderY + 56 - lift * 40 + gL.y * 80 };
+      rHand = { x: cx + 36 + gR.x * 80, y: shoulderY + 56 - lift * 40 + gR.y * 80 };
+    } else if (pose === "wave" || pose === "cheer") {
+      rHand = { x: cx + 108 + gR.x * 90, y: shoulderY - 48 - lift * 90 + gR.y * 90 };
+      lHand = { x: cx - (pose === "cheer" ? 104 : 68) + gL.x * 80, y: (pose === "cheer" ? shoulderY - 42 : shoulderY + 62) + gL.y * 80 };
+    } else if (pose === "point") {
+      rHand = { x: cx + 102 + gR.x * 90, y: shoulderY - 10 - lift * 75 + gR.y * 90 };
+      lHand = { x: cx - 64 + gL.x * 80, y: shoulderY + 58 + gL.y * 80 };
+    } else if (pose === "gloom") {
+      lHand = { x: cx - 54 + gL.x * 60, y: shoulderY + 84 + gL.y * 60 };
+      rHand = { x: cx + 54 + gR.x * 60, y: shoulderY + 84 + gR.y * 60 };
+    }
+
+    const lSh = { x: cx - 44, y: shoulderY + 6 };
+    const rSh = { x: cx + 44, y: shoulderY + 6 };
+    const lElb = { x: (lSh.x + lHand.x) / 2 - 22, y: Math.max(lSh.y, lHand.y) + 28 };
+    const rElb = { x: (rSh.x + rHand.x) / 2 + 22, y: Math.max(rSh.y, rHand.y) + 28 };
+
+    // Laptop desk position
+    const lapX = cx + (calL.posX + gProp.x) * 260;
+    const lapY = baseHipY - 38 + (calL.posY + gProp.y) * 200;
+    const lapS = calL.scale;
+
+    // Eye expressions
+    let eyeSvg = "";
+    if (expr === "oo") {
+      eyeSvg = `
+        <circle cx="-13" cy="2" r="5" fill="#1b1d24"/>
+        <circle cx="13" cy="2" r="5" fill="#1b1d24"/>
+        <circle cx="-11.5" cy="0.5" r="1.7" fill="#fff"/>
+        <circle cx="14.5" cy="0.5" r="1.7" fill="#fff"/>
+        <ellipse cx="0" cy="18" rx="4.5" ry="5.5" fill="#c96b70"/>`;
+    } else if (expr === "happy" || expr === "relaxed") {
+      eyeSvg = `
+        <path d="M-19 2 Q-13 -4 -7 2" fill="none" stroke="#1b1d24" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M7 2 Q13 -4 19 2" fill="none" stroke="#1b1d24" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M-6 15 Q0 21 6 15" fill="none" stroke="#b55d62" stroke-width="2.2" stroke-linecap="round"/>`;
+    } else if (expr === "sad") {
+      eyeSvg = `
+        <path d="M-19 4 Q-13 8 -7 4" fill="none" stroke="#1b1d24" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M7 4 Q13 8 19 4" fill="none" stroke="#1b1d24" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M-5 19 Q0 14 5 19" fill="none" stroke="#855a60" stroke-width="2" stroke-linecap="round"/>`;
+    } else {
+      const ex = clamp(headYaw * 0.14, -3, 3);
+      const ey = clamp(headPitch * 0.12, -2.5, 2.5);
+      eyeSvg = `
+        <ellipse cx="${-13 + ex}" cy="${2 + ey}" rx="4.2" ry="5.2" fill="#1b1d24"/>
+        <ellipse cx="${13 + ex}" cy="${2 + ey}" rx="4.2" ry="5.2" fill="#1b1d24"/>
+        <circle cx="${-11.5 + ex}" cy="${0.4 + ey}" r="1.5" fill="#fff"/>
+        <circle cx="${14.5 + ex}" cy="${0.4 + ey}" r="1.5" fill="#fff"/>
+        <path d="M-18 -6 L-8 -5" stroke="#2c3140" stroke-width="2" stroke-linecap="round"/>
+        <path d="M8 -5 L18 -6" stroke="#2c3140" stroke-width="2" stroke-linecap="round"/>
+        <path d="M-4 16 Q0 18 5 16" fill="none" stroke="#9e6268" stroke-width="2" stroke-linecap="round"/>`;
+    }
+
+    // Perspective 3D grid (only on main viewport)
+    let gridSvg = "";
+    if (!isPip) {
+      const gridColor = isLight ? "rgba(27,29,33,0.10)" : "rgba(231,231,228,0.07)";
+      const axisZ = isLight ? "rgba(47,95,208,0.28)" : "rgba(122,162,255,0.28)";
+      const axisX = isLight ? "rgba(217,76,68,0.24)" : "rgba(255,138,128,0.24)";
+      const lines = [];
+      for (let i = -5; i <= 5; i++) {
+        const xTop = 400 + i * 38;
+        const xBot = 400 + i * 74;
+        lines.push(`<line x1="${xTop}" y1="340" x2="${xBot}" y2="510" stroke="${i === 0 ? axisZ : gridColor}" stroke-width="${i === 0 ? 1.4 : 1}"/>`);
+      }
+      [352, 372, 396, 424, 458, 496].forEach((y, idx) => {
+        const w = 190 + idx * 36;
+        lines.push(`<line x1="${400 - w}" y1="${y}" x2="${400 + w}" y2="${y}" stroke="${idx === 2 ? axisX : gridColor}" stroke-width="${idx === 2 ? 1.3 : 1}"/>`);
+      });
+      gridSvg = `<g class="stage-grid">${lines.join("")}</g>`;
+    }
+
+    // FX badge around character
+    let fxSvg = "";
+    if (fx === "alert") {
+      fxSvg = `
+        <g transform="translate(${headX + 54}, ${headY - 46})">
+          <rect x="-14" y="-14" width="28" height="28" rx="9" fill="#55400f" stroke="#f6dfae" stroke-width="1.5"/>
+          <text x="0" y="5" text-anchor="middle" fill="#f6dfae" font-size="16" font-weight="800">!</text>
+        </g>`;
+    } else if (fx === "err") {
+      fxSvg = `
+        <g transform="translate(${headX + 56}, ${headY - 38})">
+          <circle r="14" fill="rgba(240,121,126,0.2)" stroke="#f0797e" stroke-width="1.5"/>
+          <path d="M-5 -5 L5 5 M5 -5 L-5 5" stroke="#f0797e" stroke-width="2.2" stroke-linecap="round"/>
+        </g>`;
+    } else if (fx === "spark") {
+      fxSvg = `
+        <g transform="translate(${headX + 58}, ${headY - 42})" fill="#6cc39a">
+          <path d="M0 -11 L3 -3 L11 0 L3 3 L0 11 L-3 3 L-11 0 L-3 -3 Z"/>
+        </g>`;
+    }
+
+    // Props
+    let propSvg = "";
+    if (prop === "laptop") {
+      propSvg = `
+        <g transform="translate(${lapX}, ${lapY}) scale(${lapS})">
+          <ellipse cx="0" cy="24" rx="88" ry="14" fill="rgba(0,0,0,0.34)"/>
+          <path d="M-74 16 L74 16 L90 26 L-90 26 Z" fill="#323744"/>
+          <rect x="-64" y="-44" width="128" height="62" rx="7" fill="#232732" stroke="#454c5e" stroke-width="1.5"/>
+          <rect x="-58" y="-38" width="116" height="50" rx="4" fill="#182030"/>
+          <path d="M-46 -24 H18 M-46 -14 H36 M-46 -4 H4 M-46 6 H28" stroke="#7aa2ff" stroke-opacity=".65" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="0" cy="-13" r="4" fill="#6cc39a" opacity=".7"/>
+        </g>`;
+    } else if (prop === "smartphone") {
+      const px = lHand.x + (calP.posX + gProp.x) * 40;
+      const py = lHand.y - 12 + (calP.posY + gProp.y) * 40;
+      propSvg = `
+        <g transform="translate(${px}, ${py}) rotate(-12) scale(${calP.scale})">
+          <rect x="-13" y="-23" width="26" height="46" rx="5" fill="#20242e" stroke="#5c667d" stroke-width="1.5"/>
+          <rect x="-10" y="-18" width="20" height="34" rx="2.5" fill="#1a2c44"/>
+          <circle cx="0" cy="-1" r="4.5" fill="#5fd0e0" opacity=".8"/>
+          <line x1="-6" y1="8" x2="6" y2="8" stroke="#e7e7e4" stroke-opacity=".5" stroke-width="1.8" stroke-linecap="round"/>
+        </g>`;
+    } else if (prop === "coffee") {
+      propSvg = `
+        <g transform="translate(${rHand.x - 4}, ${rHand.y - 8}) rotate(${tilt * 0.7})">
+          <path d="M8 -6 C17 -6 17 8 8 8" fill="none" stroke="#d8cfc4" stroke-width="2.6"/>
+          <rect x="-10" y="-11" width="20" height="24" rx="4" fill="#ece6dd"/>
+          <rect x="-8" y="-9" width="16" height="4" rx="2" fill="#6b442a"/>
+          <path d="M-3 -17 Q-5 -23 -1 -27 M4 -16 Q2 -22 6 -26" fill="none" stroke="rgba(231,231,228,0.45)" stroke-width="1.6" stroke-linecap="round"/>
+        </g>`;
+    }
+
+    // CI Badge on chest
+    const badgeX = cx + 18 + calB.posX * 140;
+    const badgeY = shoulderY + 46 + calB.posY * 140;
+    const badgeSvg = `
+      <g transform="translate(${badgeX}, ${badgeY}) rotate(${calB.rotZ}) scale(${calB.scale})">
+        <rect x="-14" y="-8" width="28" height="16" rx="4" fill="#243457" stroke="#7aa2ff" stroke-opacity=".6" stroke-width="1"/>
+        <circle cx="-6" cy="0" r="3" fill="#6cc39a"/>
+        <rect x="0" y="-2" width="9" height="4" rx="1.5" fill="#d3defb" opacity=".85"/>
+      </g>`;
+
+    // Gizmos overlay (only main viewport)
+    let gizmoSvg = "";
+    if (!isPip) {
+      const m = state.gizmoMode;
+      if (m === "ik") {
+        gizmoSvg = `
+          <line x1="${lSh.x}" y1="${lSh.y}" x2="${lElb.x}" y2="${lElb.y}" stroke="#5fd0e0" stroke-opacity=".35" stroke-dasharray="4 3" stroke-width="1.5"/>
+          <line x1="${lElb.x}" y1="${lElb.y}" x2="${lHand.x}" y2="${lHand.y}" stroke="#5fd0e0" stroke-opacity=".35" stroke-dasharray="4 3" stroke-width="1.5"/>
+          <line x1="${rSh.x}" y1="${rSh.y}" x2="${rElb.x}" y2="${rElb.y}" stroke="#ff8a80" stroke-opacity=".35" stroke-dasharray="4 3" stroke-width="1.5"/>
+          <line x1="${rElb.x}" y1="${rElb.y}" x2="${rHand.x}" y2="${rHand.y}" stroke="#ff8a80" stroke-opacity=".35" stroke-dasharray="4 3" stroke-width="1.5"/>
+          <g class="gizmo-handle" data-gizmo="hand_l" transform="translate(${lHand.x}, ${lHand.y})">
+            <circle class="g-ring" r="13" fill="rgba(95,208,224,0.14)" stroke="#5fd0e0" stroke-width="1.8"/>
+            <circle r="4" fill="#5fd0e0"/>
+            <text x="-18" y="-14" fill="#5fd0e0" font-size="10.5" font-family="ui-monospace,monospace" font-weight="700">hand_l</text>
+          </g>
+          <g class="gizmo-handle" data-gizmo="hand_r" transform="translate(${rHand.x}, ${rHand.y})">
+            <circle class="g-ring" r="13" fill="rgba(255,138,128,0.14)" stroke="#ff8a80" stroke-width="1.8"/>
+            <circle r="4" fill="#ff8a80"/>
+            <text x="16" y="-14" fill="#ff8a80" font-size="10.5" font-family="ui-monospace,monospace" font-weight="700">hand_r</text>
+          </g>`;
+      } else if (m === "look") {
+        const lx = headX + gLook.x * 130;
+        const ly = headY + 6 + gLook.y * 100;
+        gizmoSvg = `
+          <line x1="${headX}" y1="${headY}" x2="${lx}" y2="${ly}" stroke="#b7a5f5" stroke-opacity=".45" stroke-dasharray="5 4" stroke-width="1.5"/>
+          <g class="gizmo-handle" data-gizmo="look" transform="translate(${lx}, ${ly})">
+            <circle class="g-ring" r="15" fill="rgba(183,165,245,0.14)" stroke="#b7a5f5" stroke-width="1.8"/>
+            <line x1="-9" y1="0" x2="9" y2="0" stroke="#b7a5f5" stroke-width="1.3"/>
+            <line x1="0" y1="-9" x2="0" y2="9" stroke="#b7a5f5" stroke-width="1.3"/>
+            <circle r="3.5" fill="#b7a5f5"/>
+            <text x="18" y="4" fill="#b7a5f5" font-size="10.5" font-family="ui-monospace,monospace" font-weight="700">look_target</text>
+          </g>`;
+      } else if (m === "pole") {
+        const px = cx;
+        const py = baseHipY - 16;
+        gizmoSvg = `
+          <g class="gizmo-handle" data-gizmo="pole" transform="translate(${px}, ${py})">
+            <circle class="g-ring" r="15" fill="rgba(255,212,121,0.14)" stroke="#ffd479" stroke-width="1.8"/>
+            <rect x="-5" y="-5" width="10" height="10" transform="rotate(45)" fill="#ffd479"/>
+            <text x="18" y="4" fill="#ffd479" font-size="10.5" font-family="ui-monospace,monospace" font-weight="700">hips / spine</text>
+          </g>`;
+      } else if (m === "prop") {
+        const targetX = prop === "smartphone" ? lHand.x + gProp.x * 40 : lapX;
+        const targetY = prop === "smartphone" ? lHand.y - 12 + gProp.y * 40 : lapY - 10;
+        gizmoSvg = `
+          <g class="gizmo-handle" data-gizmo="prop" transform="translate(${targetX}, ${targetY})">
+            <line x1="0" y1="0" x2="36" y2="0" stroke="#ff8a80" stroke-width="2"/>
+            <line x1="0" y1="0" x2="0" y2="-36" stroke="#8fe0a8" stroke-width="2"/>
+            <circle class="g-ring" r="14" fill="rgba(143,224,168,0.16)" stroke="#8fe0a8" stroke-width="1.8"/>
+            <circle r="4.5" fill="#8fe0a8"/>
+            <text x="16" y="-14" fill="#8fe0a8" font-size="10.5" font-family="ui-monospace,monospace" font-weight="700">prop_offset</text>
+          </g>`;
+      }
+    }
+
+    const avatarGroup = `
+      <g class="ws-boy-rig">
+        <!-- Studio Ground Contact Shadow -->
+        ${!isPip ? `<ellipse cx="${cx}" cy="432" rx="84" ry="18" fill="${isLight ? "rgba(20,22,28,0.14)" : "rgba(0,0,0,0.45)"}"/>` : ""}
+
+        <!-- Torso / Hoodie Silhouette -->
+        <path d="M${cx - 38} ${baseHipY} L${cx - 48} ${shoulderY + 10} Q${cx - 48} ${shoulderY - 12} ${cx - 18} ${shoulderY - 12} L${cx + 18} ${shoulderY - 12} Q${cx + 48} ${shoulderY - 12} ${cx + 48} ${shoulderY + 10} L${cx + 38} ${baseHipY} Z"
+              fill="#2e364a"/>
+        <path d="M${cx - 24} ${shoulderY - 10} Q${cx} ${shoulderY + 18} ${cx + 24} ${shoulderY - 10} L${cx + 18} ${shoulderY - 16} Q${cx} ${shoulderY + 4} ${cx - 18} ${shoulderY - 16} Z"
+              fill="#3d4963"/>
+        <line x1="${cx}" y1="${shoulderY + 6}" x2="${cx}" y2="${baseHipY - 10}" stroke="#1f2534" stroke-width="2"/>
+
+        ${badgeSvg}
+
+        <!-- Left & Right Arms -->
+        <path d="M${lSh.x} ${lSh.y} Q${lElb.x} ${lElb.y} ${lHand.x} ${lHand.y}"
+              fill="none" stroke="#364057" stroke-width="20" stroke-linecap="round"/>
+        <circle cx="${lHand.x}" cy="${lHand.y}" r="10.5" fill="#f3cbb8"/>
+
+        <path d="M${rSh.x} ${rSh.y} Q${rElb.x} ${rElb.y} ${rHand.x} ${rHand.y}"
+              fill="none" stroke="#364057" stroke-width="20" stroke-linecap="round"/>
+        <circle cx="${rHand.x}" cy="${rHand.y}" r="10.5" fill="#f3cbb8"/>
+
+        <!-- Neck & Head -->
+        <rect x="${cx - 11}" y="${shoulderY - 34}" width="22" height="26" rx="8" fill="#ecc0ab"/>
+        <g transform="translate(${headX}, ${headY}) rotate(${headYaw * 0.25})">
+          <!-- Back hair / Headphones -->
+          <path d="M-40 -4 C-42 -36 42 -36 40 -4 Z" fill="#232836"/>
+          <path d="M-42 -6 C-42 -38 42 -38 42 -6" fill="none" stroke="#56627d" stroke-width="5" stroke-linecap="round"/>
+          <rect x="-46" y="-12" width="10" height="24" rx="5" fill="#3a4358"/>
+          <rect x="36" y="-12" width="10" height="24" rx="5" fill="#3a4358"/>
+          <circle cx="-41" cy="0" r="2.5" fill="#7aa2ff"/>
+          <circle cx="41" cy="0" r="2.5" fill="#7aa2ff"/>
+
+          <!-- Face -->
+          <rect x="-35" y="-26" width="70" height="62" rx="30" fill="#f5d2c0"/>
+          ${eyeSvg}
+          <!-- Front Hair Bangs -->
+          <path d="M-37 -12 C-34 -38 34 -38 37 -12 C28 -22 14 -14 4 -25 C-6 -12 -18 -23 -37 -12 Z" fill="#272e3f"/>
+        </g>
+
+        ${propSvg}
+        ${fxSvg}
+      </g>
+    `;
+
+    if (isPip) {
+      // Crop cleanly around bust for PiP preview
+      svgEl.setAttribute("viewBox", `${cx - 115} ${headY - 62} 230 190`);
+      svgEl.innerHTML = avatarGroup;
+    } else {
+      svgEl.innerHTML = gridSvg + avatarGroup + gizmoSvg;
+      bindGizmoHandlers();
+    }
+
+    $("pipPoseLabel").textContent = `${it.type === "simulator" ? pose : it.name} · ${expr}`;
+  }
+
+  function bindGizmoHandlers() {
+    const svg = $("stageSvg");
+    svg.querySelectorAll(".gizmo-handle").forEach(handle => {
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const key = handle.dataset.gizmo;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const orig = { ...state.gizmos[key] };
+        pushUndo();
+
+        const onMove = (ev) => {
+          const rect = svg.getBoundingClientRect();
+          const dx = (ev.clientX - startX) / Math.max(200, rect.width * 0.36);
+          const dy = (ev.clientY - startY) / Math.max(200, rect.height * 0.36);
+          state.gizmos[key].x = clamp(orig.x + dx, -0.45, 0.45);
+          state.gizmos[key].y = clamp(orig.y + dy, -0.45, 0.45);
+          state.gizmos[key].z = clamp(orig.z - dx * 0.25, -0.30, 0.30);
+
+          const gx = state.gizmos[key].x;
+          const gy = state.gizmos[key].y;
+          const gz = state.gizmos[key].z;
+          $("gizmoReadout").innerHTML = `<b>${key}</b> (${fmtSigned(gx)}, ${fmtSigned(-gy)}, ${fmtSigned(gz)})`;
+          renderViewport();
+        };
+
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          state.pendingGizmoCount += 1;
+          const g = state.gizmos[key];
+          const msg = `기즈모 조정 전달됨: ${key} offset (${fmtSigned(g.x)}, ${fmtSigned(-g.y)}, ${fmtSigned(g.z)})`;
+          markDirty(msg);
+          showToast(msg);
+        };
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+    });
+  }
+
+  function renderViewport() {
+    const it = currentItem();
+    $("vpAssetName").textContent = it.name;
+    const fmt = $("vpAssetFmt");
+    fmt.className = "fmt";
+    if (it.type === "clip2") fmt.textContent = "clip/v2";
+    else if (it.type === "clip1") { fmt.textContent = "v1 읽기전용"; fmt.classList.add("v1"); }
+    else if (it.type === "calibration") { fmt.textContent = "캘리브레이션"; fmt.classList.add("cal"); }
+    else { fmt.textContent = "State Machine"; fmt.classList.add("sm"); }
+
+    document.querySelectorAll("#segModes button").forEach(b => {
+      b.classList.toggle("on", b.dataset.mode === state.gizmoMode);
+    });
+
+    const gKey = state.gizmoMode === "ik" ? "hand_l" : state.gizmoMode === "look" ? "look" : state.gizmoMode === "pole" ? "pole" : "prop";
+    const g = state.gizmos[gKey];
+    $("gizmoReadout").innerHTML = `<b>${gKey}</b> (${fmtSigned(g.x)}, ${fmtSigned(-g.y)}, ${fmtSigned(g.z)})`;
+
+    renderCharacterSVG($("stageSvg"), false);
+    renderCharacterSVG($("pipSvg"), true);
+  }
+
+  /* ───────── Pane ③: Context-Aware Fine-Tuning Timeline ───────── */
+  function makeScrubChip(label, val, step, min, max, unit, onChange) {
+    const wrap = document.createElement("div");
+    wrap.className = "rsa-number";
+    const lbl = document.createElement("span");
+    lbl.className = "rsa-number-label";
+    lbl.textContent = label;
+
+    const dec = document.createElement("button");
+    dec.type = "button";
+    dec.className = "rsa-step";
+    dec.textContent = "−";
+
+    const chip = document.createElement("span");
+    chip.className = "rsa-chip";
+    chip.title = "좌우로 드래그하여 미세 조정";
+
+    const inc = document.createElement("button");
+    inc.type = "button";
+    inc.className = "rsa-step";
+    inc.textContent = "+";
+
+    let currentVal = val;
+    const formatVal = (v) => (step >= 1 ? Math.round(v) : v.toFixed(2)) + (unit || "");
+    chip.textContent = formatVal(currentVal);
+
+    const commit = (nv) => {
+      currentVal = clamp(nv, min, max);
+      chip.textContent = formatVal(currentVal);
+      wrap.classList.add("modified");
+      onChange(currentVal);
+    };
+
+    dec.addEventListener("click", () => { pushUndo(); commit(currentVal - step); });
+    inc.addEventListener("click", () => { pushUndo(); commit(currentVal + step); });
+
+    chip.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      pushUndo();
+      const sx = e.clientX;
+      const sv = currentVal;
+      const onMove = (ev) => {
+        const delta = (ev.clientX - sx) * (step * 0.25);
+        commit(sv + delta);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    wrap.append(lbl, dec, chip, inc);
+    return wrap;
+  }
+
+  function renderTimeline() {
+    const host = $("paneTimeline");
+    const it = currentItem();
+    host.innerHTML = "";
+
+    if (it.type === "clip2") {
+      renderClip2Timeline(host, it);
+    } else if (it.type === "clip1") {
+      renderClip1Banner(host, it);
+    } else if (it.type === "calibration") {
+      renderCalibrationStrip(host);
+    } else if (it.type === "simulator") {
+      renderSimulatorStrip(host);
+    }
+  }
+
+  function renderClip2Timeline(host, it) {
+    const bar = document.createElement("div");
+    bar.className = "rs-tl-bar";
+
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "rs-ibtn play";
+    playBtn.textContent = state.playing ? "⏸" : "▶";
+    playBtn.title = "재생 / 일시정지";
+    playBtn.addEventListener("click", () => {
+      state.playing = !state.playing;
+      renderTimeline();
+    });
+
+    const loopBtn = document.createElement("button");
+    loopBtn.type = "button";
+    loopBtn.className = "rs-ibtn" + (state.loop ? " on" : "");
+    loopBtn.textContent = "⟳";
+    loopBtn.title = "반복 재생";
+    loopBtn.addEventListener("click", () => { state.loop = !state.loop; renderTimeline(); });
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "rs-tl-time rs-num";
+    timeEl.innerHTML = `<b>${it.time.toFixed(2)}s</b> / ${it.dur.toFixed(2)}s`;
+
+    const grow = document.createElement("span");
+    grow.className = "rs-grow";
+
+    const spdBtn = document.createElement("button");
+    spdBtn.type = "button";
+    spdBtn.className = "rs-tpill rs-num";
+    spdBtn.innerHTML = `<i>SPEED</i><span>${state.speed.toFixed(1)}×</span>`;
+    spdBtn.addEventListener("click", () => {
+      const speeds = [0.5, 1.0, 1.5];
+      state.speed = speeds[(speeds.indexOf(state.speed) + 1) % speeds.length];
+      renderTimeline();
+    });
+
+    const expBtn = document.createElement("button");
+    expBtn.type = "button";
+    expBtn.className = "rs-tpill expose" + (it.exposed ? " on" : "");
+    expBtn.textContent = it.exposed ? "✓ 에이전트 노출됨" : "에이전트 미노출";
+    expBtn.addEventListener("click", () => {
+      it.exposed = !it.exposed;
+      markDirty(`${it.name} expose=${it.exposed}`);
+      renderDeck();
+      renderTimeline();
+    });
+
+    const jsonBtn = document.createElement("button");
+    jsonBtn.type = "button";
+    jsonBtn.className = "rs-tpill" + (state.showJson ? " on" : "");
+    jsonBtn.textContent = "{ } JSON 소스";
+    jsonBtn.addEventListener("click", () => {
+      state.showJson = !state.showJson;
+      toggleJsonDrawer(it);
+      renderTimeline();
+    });
+
+    bar.append(playBtn, loopBtn, timeEl, grow, spdBtn, expBtn, jsonBtn);
+
+    // Scrubber Track
+    const track = document.createElement("div");
+    track.className = "rs-track";
+    const ruler = document.createElement("div");
+    ruler.className = "rs-ruler";
+    const ticks = 8;
+    for (let i = 0; i <= ticks; i++) {
+      const pct = (i / ticks) * 100;
+      const tk = document.createElement("span");
+      tk.className = "rs-tick" + (i % 2 === 0 ? " maj" : "");
+      tk.style.left = pct + "%";
+      ruler.appendChild(tk);
+      if (i % 2 === 0) {
+        const lbl = document.createElement("span");
+        lbl.className = "rs-tick-l";
+        lbl.style.left = pct + "%";
+        lbl.textContent = ((i / ticks) * it.dur).toFixed(1) + "s";
+        ruler.appendChild(lbl);
+      }
+    }
+
+    const lane = document.createElement("div");
+    lane.className = "rs-lane";
+    it.cues.forEach((cue, idx) => {
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "rs-cue-pill" + (idx === it.activeCue ? " sel" : "");
+      pill.style.left = ((cue.t / it.dur) * 100) + "%";
+      pill.innerHTML = `<span class="rs-cue-dot"></span><b>${cue.t.toFixed(1)}s</b><span>${cue.label}</span>`;
+      pill.addEventListener("click", (e) => {
+        e.stopPropagation();
+        it.activeCue = idx;
+        it.time = cue.t;
+        renderViewport();
+        renderTimeline();
+        updateStudioContext();
+      });
+      lane.appendChild(pill);
+    });
+
+    const ph = document.createElement("div");
+    ph.className = "rs-playhead";
+    const pct = clamp(it.time / it.dur, 0, 1);
+    ph.style.left = `calc(44px + (100% - 88px) * ${pct})`;
+
+    track.append(ruler, lane, ph);
+
+    const scrubAt = (clientX) => {
+      const rect = lane.getBoundingClientRect();
+      const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+      it.time = ratio * it.dur;
+      ph.style.left = `calc(44px + (100% - 88px) * ${ratio})`;
+      timeEl.innerHTML = `<b>${it.time.toFixed(2)}s</b> / ${it.dur.toFixed(2)}s`;
+      renderViewport();
+      updateStudioContext();
+    };
+    track.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      scrubAt(e.clientX);
+      const onMove = (ev) => scrubAt(ev.clientX);
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    // Inline Numeric Chips Strip
+    const strip = document.createElement("div");
+    strip.className = "rs-chips-strip";
+    const activeCue = it.cues[it.activeCue] || it.cues[0];
+    const lbl = document.createElement("span");
+    lbl.className = "rs-strip-label";
+    lbl.innerHTML = `큐 파라미터 <code>${activeCue.t.toFixed(2)}s ${activeCue.label}</code>`;
+    strip.appendChild(lbl);
+
+    const p = activeCue.params;
+    strip.append(
+      makeScrubChip("lift", p.lift, 0.02, -0.2, 0.5, "", (v) => {
+        p.lift = v; markDirty(`${activeCue.label} lift=${v.toFixed(2)}`); renderViewport();
+      }),
+      makeScrubChip("tilt", p.tilt, 1, -35, 35, "°", (v) => {
+        p.tilt = Math.round(v); markDirty(`${activeCue.label} tilt=${p.tilt}°`); renderViewport();
+      }),
+      makeScrubChip("hold", p.hold, 0.05, 0.05, 2.0, "s", (v) => {
+        p.hold = v; markDirty(`${activeCue.label} hold=${v.toFixed(2)}s`);
+      }),
+      makeScrubChip("damp", p.damp, 0.02, 0.1, 1.0, "", (v) => {
+        p.damp = v; markDirty(`${activeCue.label} damp=${v.toFixed(2)}`);
+      })
+    );
+
+    host.append(bar, track, strip);
+    if (state.showJson) toggleJsonDrawer(it);
+  }
+
+  function toggleJsonDrawer(it) {
+    const drawer = $("jsonDrawer");
+    drawer.hidden = !state.showJson;
+    if (!state.showJson) return;
+    $("jsonDrawerTitle").textContent = `${it.name}.clip2.json`;
+    const activeCue = it.cues[it.activeCue] || it.cues[0];
+    $("jsonDrawerPre").textContent = JSON.stringify({
+      schema: "ws-companion-clip/v2",
+      key: it.name,
+      mask: "touched",
+      dur: it.dur,
+      exposed: it.exposed,
+      steps: it.cues.map(c => ["at", c.t, ["mark", c.label], { lift: Number(c.params.lift.toFixed(2)), tilt: c.params.tilt, hold: Number(c.params.hold.toFixed(2)), damp: Number(c.params.damp.toFixed(2)) }])
+    }, null, 2);
+  }
+
+  function renderClip1Banner(host, it) {
+    const bar = document.createElement("div");
+    bar.className = "rs-tl-bar";
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "rs-ibtn play";
+    playBtn.textContent = state.playing ? "⏸" : "▶";
+    playBtn.addEventListener("click", () => { state.playing = !state.playing; renderTimeline(); });
+    const timeEl = document.createElement("span");
+    timeEl.className = "rs-tl-time rs-num";
+    timeEl.innerHTML = `<b>${it.time.toFixed(2)}s</b> / ${it.dur.toFixed(2)}s`;
+    const roBadge = document.createElement("span");
+    roBadge.className = "rs-chip-tag";
+    roBadge.textContent = "T0 호환 재생 (v1 읽기 전용)";
+    bar.append(playBtn, timeEl, roBadge);
+
+    const panel = document.createElement("div");
+    panel.className = "rs-v1-panel";
+    panel.innerHTML = `
+      <div class="rs-v1-banner">
+        <div class="rs-v1-copy">
+          <b>v1 레거시 클립은 읽기 전용으로 재생됩니다</b>
+          <span>구형 키프레임 슬라이더 UI는 은퇴했습니다. clip/v2로 변환하면 AI 공동 편집, 큐 칩, 에이전트 노출을 바로 사용할 수 있습니다.</span>
+        </div>
+        <button type="button" class="rs-tbtn primary" id="btnConvertTimeline">clip/v2로 변환해 편집</button>
+      </div>`;
+    host.append(bar, panel);
+    $("btnConvertTimeline").addEventListener("click", () => convertV1ToV2(it.id));
+  }
+
+  function renderCalibrationStrip(host) {
+    const panel = document.createElement("div");
+    panel.className = "rs-cal-panel";
+
+    const head = document.createElement("div");
+    head.className = "rs-cal-head";
+
+    const tabs = document.createElement("div");
+    tabs.className = "rs-cal-tabs";
+    [
+      { id: "laptop", label: "Laptop" },
+      { id: "smartphone", label: "Smartphone" },
+      { id: "ci_badge", label: "CI Badge" }
+    ].forEach(t => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = t.label;
+      b.className = state.activeCalTarget === t.id ? "on" : "";
+      b.addEventListener("click", () => {
+        state.activeCalTarget = t.id;
+        renderViewport();
+        renderTimeline();
+        updateStudioContext();
+      });
+      tabs.appendChild(b);
+    });
+
+    const grow = document.createElement("span");
+    grow.className = "rs-grow";
+
+    const rayBtn = document.createElement("button");
+    rayBtn.type = "button";
+    rayBtn.className = "rs-tbtn ghost";
+    rayBtn.style.height = "26px";
+    rayBtn.style.fontSize = "11.5px";
+    rayBtn.textContent = "✦ Auto Raycast Fit";
+    rayBtn.addEventListener("click", () => {
+      pushUndo();
+      const c = state.calibration[state.activeCalTarget];
+      c.posX = 0.00; c.posY = 0.00; c.posZ = 0.02;
+      markDirty(`${state.activeCalTarget} Auto Raycast Fit 적용`);
+      renderViewport();
+      renderTimeline();
+      showToast(`${state.activeCalTarget} 표면 밀착 자동 보정 완료`);
+    });
+
+    const rstBtn = document.createElement("button");
+    rstBtn.type = "button";
+    rstBtn.className = "rs-tbtn ghost";
+    rstBtn.style.height = "26px";
+    rstBtn.style.fontSize = "11.5px";
+    rstBtn.textContent = "↺ Reset";
+    rstBtn.addEventListener("click", () => {
+      pushUndo();
+      state.calibration[state.activeCalTarget] = { posX: 0, posY: 0, posZ: 0, rotX: 0, rotY: 0, rotZ: 0, scale: 1.0 };
+      markDirty(`${state.activeCalTarget} 초기화`);
+      renderViewport();
+      renderTimeline();
+    });
+
+    head.append(tabs, grow, rayBtn, rstBtn);
+
+    const cal = state.calibration[state.activeCalTarget];
+    const grid = document.createElement("div");
+    grid.className = "rs-cal-grid";
+
+    const gPos = document.createElement("div");
+    gPos.className = "rs-cal-group";
+    gPos.innerHTML = `<span class="rs-cal-glbl">Pos</span>`;
+    gPos.append(
+      makeScrubChip("X", cal.posX, 0.01, -0.35, 0.35, "", v => { cal.posX = v; markDirty(`cal.${state.activeCalTarget}.posX`); renderViewport(); }),
+      makeScrubChip("Y", cal.posY, 0.01, -0.35, 0.35, "", v => { cal.posY = v; markDirty(`cal.${state.activeCalTarget}.posY`); renderViewport(); }),
+      makeScrubChip("Z", cal.posZ, 0.01, -0.35, 0.35, "", v => { cal.posZ = v; markDirty(`cal.${state.activeCalTarget}.posZ`); renderViewport(); })
+    );
+
+    const gRot = document.createElement("div");
+    gRot.className = "rs-cal-group";
+    gRot.innerHTML = `<span class="rs-cal-glbl">Rot</span>`;
+    gRot.append(
+      makeScrubChip("X", cal.rotX, 2, -90, 90, "°", v => { cal.rotX = Math.round(v); markDirty(`cal.${state.activeCalTarget}.rotX`); renderViewport(); }),
+      makeScrubChip("Y", cal.rotY, 2, -90, 90, "°", v => { cal.rotY = Math.round(v); markDirty(`cal.${state.activeCalTarget}.rotY`); renderViewport(); }),
+      makeScrubChip("Z", cal.rotZ, 2, -90, 90, "°", v => { cal.rotZ = Math.round(v); markDirty(`cal.${state.activeCalTarget}.rotZ`); renderViewport(); })
+    );
+
+    const gScale = document.createElement("div");
+    gScale.className = "rs-cal-group";
+    gScale.append(
+      makeScrubChip("Scale", cal.scale, 0.02, 0.5, 1.6, "×", v => { cal.scale = v; markDirty(`cal.${state.activeCalTarget}.scale`); renderViewport(); })
+    );
+
+    grid.append(gPos, gRot, gScale);
+    panel.append(head, grid);
+    host.appendChild(panel);
+  }
+
+  function renderSimulatorStrip(host) {
+    const panel = document.createElement("div");
+    panel.className = "rs-sim-panel";
+
+    const ev = state.simEvents.find(e => e.id === state.activeSimEvent) || state.simEvents[0];
+
+    const top = document.createElement("div");
+    top.className = "rs-sim-top";
+    top.innerHTML = `
+      <div class="rs-sim-intent">
+        <span class="st-dot"></span>
+        <b>${ev.intent}</b>
+        <span>priority ${ev.priority} · pose:${ev.pose} · expr:${ev.expr}</span>
+      </div>
+      <span class="rs-chip-tag sm rs-mono">state-machine.js · 활성</span>
+    `;
+
+    const eventsRow = document.createElement("div");
+    eventsRow.className = "rs-sim-events";
+    state.simEvents.forEach(item => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `rs-evt-chip ${item.kind}` + (item.id === state.activeSimEvent ? " on" : "");
+      b.textContent = item.label;
+      b.addEventListener("click", () => {
+        state.activeSimEvent = item.id;
+        renderViewport();
+        renderTimeline();
+        updateStudioContext(`이벤트 발생: ${item.label} → ${item.intent}`, true);
+      });
+      eventsRow.appendChild(b);
+    });
+
+    const seqBtn = document.createElement("button");
+    seqBtn.type = "button";
+    seqBtn.className = "rs-evt-chip seq";
+    seqBtn.textContent = "▶ 시퀀스 실행";
+    seqBtn.addEventListener("click", runSimulatorSequence);
+    eventsRow.appendChild(seqBtn);
+
+    const foot = document.createElement("div");
+    foot.className = "rs-sim-foot";
+    foot.innerHTML = `<span>트리거 <code class="rs-mono">${ev.id}</code></span><span>·</span><span>${ev.desc}</span>`;
+
+    panel.append(top, eventsRow, foot);
+    host.appendChild(panel);
+  }
+
+  function runSimulatorSequence() {
+    const ids = state.simEvents.map(e => e.id);
+    let idx = 0;
+    showToast("시퀀스 리허설 실행 중 (5개 이벤트)…");
+    const step = () => {
+      if (state.selectedId !== "state_machine" || idx >= ids.length) return;
+      state.activeSimEvent = ids[idx++];
+      renderViewport();
+      renderTimeline();
+      updateStudioContext(`시퀀스 (${idx}/${ids.length}): ${state.activeSimEvent}`, true);
+      if (idx < ids.length) setTimeout(step, 950);
+    };
+    step();
+  }
+
+  /* ───────── Pane ④: Chat Scenarios & Interactions ───────── */
+  function appendChatTurn(userText, toolChips, aiHtml) {
+    const scroll = $("chatScroll");
+    const u = document.createElement("div");
+    u.className = "rs-msg-user";
+    u.textContent = userText;
+    scroll.appendChild(u);
+
+    const a = document.createElement("div");
+    a.className = "rs-msg-ai";
+    if (toolChips && toolChips.length) {
+      const stack = document.createElement("div");
+      stack.className = "rs-tool-stack";
+      toolChips.forEach(tc => {
+        const chip = document.createElement("div");
+        chip.className = "rs-tool-chip";
+        chip.innerHTML = `<span class="ok">✓</span><code>${tc.tool}</code><span>${tc.detail}</span>`;
+        stack.appendChild(chip);
+      });
+      a.appendChild(stack);
+    }
+    const body = document.createElement("div");
+    body.innerHTML = aiHtml;
+    a.appendChild(body);
+    scroll.appendChild(a);
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function runScenario(type) {
+    if (type === "coffee") {
+      $("presentPromptText").textContent = '"커피 마시는 커스텀 액션 생성 및 미세조정"';
+      const coffee = state.items.find(x => x.id === "coffee_sip");
+      coffee.time = 0.94;
+      coffee.activeCue = 2;
+      selectItem("coffee_sip");
+      state.gizmoMode = "ik";
+      renderViewport();
+      const card = $("deckList").querySelector('[data-id="coffee_sip"]');
+      if (card) card.classList.add("flash");
+      appendChatTurn(
+        "☕ 커피 마시는 액션 새로 만들기",
+        [
+          { tool: "studio.author", detail: "coffee_sip.clip2.json 생성 (4 cues)" },
+          { tool: "studio.present", detail: "coffee_sip 포커스 · 0.94s sip" }
+        ],
+        `<p>새 커스텀 액션 <code>coffee_sip</code>을 <b>clip/v2</b>로 구성해 뷰포트에 열었습니다. <code>0.94s sip</code> 큐에서 컵 기울기(<code>tilt: -16°</code>)나 오른손 높이를 기즈모로 조절해보세요.</p>`
+      );
+      updateStudioContext("coffee_sip 생성됨 · 0.94s sip", true);
+    } else if (type === "laptop") {
+      $("presentPromptText").textContent = '"노트북 소품 위치 및 CI 뱃지 캘리브레이션"';
+      state.activeCalTarget = "laptop";
+      selectItem("calibration");
+      state.gizmoMode = "prop";
+      renderViewport();
+      appendChatTurn(
+        "💻 노트북 소품 위치 맞추기",
+        [
+          { tool: "studio.present", detail: "소품 · 노트북 & CI 뱃지 포커스" },
+          { tool: "studio.gizmo", detail: "prop_offset 모드 활성화" }
+        ],
+        `<p>하단 패널을 <b>팩 캘리브레이션 스트립</b>으로 전환했습니다. 뷰포트의 초록색 <code>prop_offset</code> 핸들을 드래그하거나 하단 <code>Pos / Rot / Scale</code> 칩을 밀어 데스크와 손 간격을 맞춰보세요.</p>`
+      );
+      updateStudioContext("소품 캘리브레이션 · laptop", true);
+    } else if (type === "perm") {
+      $("presentPromptText").textContent = '"권한 대기 이벤트 반응 리허설"';
+      state.activeSimEvent = "ask.open";
+      selectItem("state_machine");
+      appendChatTurn(
+        "⚡ 권한 대기 반응 시뮬레이션",
+        [
+          { tool: "studio.sim", detail: "ask.open → attention_point (priority 65)" }
+        ],
+        `<p><code>state-machine.js</code>의 <b>권한 대기(ask.open)</b> 이벤트를 실행했습니다. 하단 시뮬레이터 스트립에서 다른 상태 칩이나 <b>▶ 시퀀스 실행</b>을 눌러 전환을 바로 검증할 수 있습니다.</p>`
+      );
+      updateStudioContext("시뮬레이션: ask.open (attention_point)", true);
+    } else if (type === "export") {
+      $("exportModal").hidden = false;
+      appendChatTurn(
+        "📦 공식 팩 .zip 내보내기 점검",
+        [
+          { tool: "pack.validate", detail: "ws-vrm-boy · 4개 번들 체크 통과" }
+        ],
+        `<p>공식 팩 도그푸딩용 <b>.zip 번들 무결성 점검</b> 결과를 열었습니다. VRM 1.0 모델, clip/v2 세트, 캘리브레이션, <code>state-machine.js</code> 모두 내보내기 준비가 완료되었습니다.</p>`
+      );
+    }
+  }
+
+  /* ───────── Topbar & Dropdown & Resizer Wiring ───────── */
+  function wireControls() {
+    // Pack Switcher Dropdown
+    const packPill = $("packPill");
+    const packMenu = $("packMenu");
+    packPill.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = packMenu.hidden;
+      packMenu.hidden = !open;
+      packPill.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", (e) => {
+      if (!packMenu.hidden && !packMenu.contains(e.target) && e.target !== packPill) {
+        packMenu.hidden = true;
+        packPill.setAttribute("aria-expanded", "false");
+      }
+    });
+
+    packMenu.querySelectorAll("[data-pack]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.packId = btn.dataset.pack;
+        $("packName").textContent = state.packId === "ws-vrm-boy" ? "ws-vrm-boy · Local" : `${state.packId} · Official`;
+        packMenu.querySelectorAll("[data-pack]").forEach(x => x.classList.toggle("on", x === btn));
+        packMenu.hidden = true;
+        showToast(`팩 전환됨: ${state.packId}`);
+      });
+    });
+
+    $("actImportVrm").addEventListener("click", () => { packMenu.hidden = true; $("vrmModal").hidden = false; });
+    $("actForkOfficial").addEventListener("click", () => {
+      packMenu.hidden = true;
+      showToast("공식 팩을 로컬 작업 팩(ws-vrm-boy-fork)으로 포크했습니다");
+      markDirty("공식 팩 포크됨");
+    });
+
+    const toggleLive = () => {
+      state.liveApplied = !state.liveApplied;
+      $("topLiveBadge").classList.toggle("inactive", !state.liveApplied);
+      $("topLiveText").textContent = state.liveApplied ? "라이브 적용 중" : "미적용 (초안)";
+      $("menuLiveBadge").textContent = state.liveApplied ? "라이브 적용 중" : "비활성";
+      $("menuLiveBadge").classList.toggle("live", state.liveApplied);
+      $("packDot").classList.toggle("off", !state.liveApplied);
+      $("pipSyncState").textContent = state.liveApplied ? "LIVE" : "DRAFT";
+      showToast(state.liveApplied ? "라이브 대시보드에 팩 적용 활성화" : "라이브 대시보드 적용 일시 해제");
+    };
+    $("actToggleLive").addEventListener("click", () => { packMenu.hidden = true; toggleLive(); });
+    $("topLiveBadge").addEventListener("click", toggleLive);
+
+    $("actExportZip").addEventListener("click", () => { packMenu.hidden = true; $("exportModal").hidden = false; });
+
+    // Undo / Redo / Save
+    $("btnUndo").addEventListener("click", () => {
+      if (!state.undoStack.length) return;
+      state.redoStack.push(JSON.stringify({
+        gizmos: state.gizmos, calibration: state.calibration,
+        cues: state.items.filter(i => i.cues).map(i => ({ id: i.id, cues: i.cues }))
+      }));
+      applySnapshot(state.undoStack.pop());
+      syncHistoryButtons();
+      showToast("실행 취소됨");
+    });
+    $("btnRedo").addEventListener("click", () => {
+      if (!state.redoStack.length) return;
+      state.undoStack.push(JSON.stringify({
+        gizmos: state.gizmos, calibration: state.calibration,
+        cues: state.items.filter(i => i.cues).map(i => ({ id: i.id, cues: i.cues }))
+      }));
+      applySnapshot(state.redoStack.pop());
+      syncHistoryButtons();
+      showToast("다시 실행됨");
+    });
+    $("btnSave").addEventListener("click", () => {
+      state.dirtyCount = 0;
+      state.pendingGizmoCount = 0;
+      syncHistoryButtons();
+      const dot = $("bcDot");
+      dot.classList.remove("pulse"); void dot.offsetWidth; dot.classList.add("pulse");
+      updateStudioContext("저장 및 BroadcastChannel 동기화 완료", true);
+      showToast("팩 저장 완료 · 라이브 대시보드에 즉시 반영됨");
+    });
+
+    // Stage Dark / Light toggle
+    $("stageThemeSeg").querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", () => {
+        state.stageTheme = b.dataset.stageTheme;
+        $("vp").setAttribute("data-theme", state.stageTheme);
+        $("stageThemeSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+        renderViewport();
+      });
+    });
+
+    // Gizmo modes
+    $("segModes").querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", () => {
+        state.gizmoMode = b.dataset.mode;
+        renderViewport();
+      });
+    });
+
+    // PiP Slot sizes & collapse & Camera Reset
+    $("segSlot").querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", () => {
+        state.slotSize = b.dataset.slot;
+        $("vp").setAttribute("data-slot", state.slotSize);
+        $("pipSlotBadge").textContent = state.slotSize + "px";
+        $("segSlot").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      });
+    });
+    $("btnPipToggle").addEventListener("click", () => {
+      state.pipCollapsed = !state.pipCollapsed;
+      $("pipCard").setAttribute("data-collapsed", String(state.pipCollapsed));
+      $("btnPipToggle").textContent = state.pipCollapsed ? "+" : "−";
+    });
+    $("btnCamReset").addEventListener("click", () => {
+      pushUndo();
+      Object.keys(state.gizmos).forEach(k => state.gizmos[k] = { x: 0, y: 0, z: 0 });
+      renderViewport();
+      showToast("카메라 뷰 및 기즈모 오프셋 초기화");
+    });
+
+    // Dropzone & Modals
+    $("dropHint").addEventListener("click", () => $("vrmModal").hidden = false);
+    $("dropHint").addEventListener("dragover", (e) => { e.preventDefault(); $("dropHint").classList.add("dragover"); });
+    $("dropHint").addEventListener("dragleave", () => $("dropHint").classList.remove("dragover"));
+    $("dropHint").addEventListener("drop", (e) => { e.preventDefault(); $("dropHint").classList.remove("dragover"); $("vrmModal").hidden = false; });
+
+    $("btnCloseJson").addEventListener("click", () => { state.showJson = false; $("jsonDrawer").hidden = true; renderTimeline(); });
+    $("expClose").addEventListener("click", () => $("exportModal").hidden = true);
+    $("expDownload").addEventListener("click", () => {
+      $("exportModal").hidden = true;
+      showToast("ws-vrm-boy.zip (5.2 MB) 패키징 내보내기 완료");
+    });
+    $("vrmClose").addEventListener("click", () => $("vrmModal").hidden = true);
+    $("simDropVrm").addEventListener("click", () => {
+      $("vrmModal").hidden = true;
+      showToast("새 .vrm 모델 로드됨 · 본 매핑 및 캘리브레이션 유지");
+      markDirty("VRM 모델 교체됨");
+    });
+    $("simDropVrma").addEventListener("click", () => {
+      $("vrmModal").hidden = true;
+      if (!state.items.find(x => x.id === "stretch")) {
+        state.items.splice(3, 0, {
+          id: "stretch", name: "stretch", type: "clip2",
+          badges: [{ text: ".vrma → v2", cls: "info" }, { text: "exposed", cls: "ok" }],
+          dot: "ok", exposed: true, dur: 2.0, time: 0.7, prop: "none", poseBase: "cheer", expr: "relaxed", activeCue: 1,
+          cues: [
+            { t: 0.0, label: "enter", params: { lift: 0.05, tilt: 0, hold: 0.2, damp: 0.35 } },
+            { t: 0.7, label: "reach_up", params: { lift: 0.28, tilt: -10, hold: 0.8, damp: 0.45 } },
+            { t: 1.6, label: "settle", params: { lift: 0.02, tilt: 0, hold: 0.3, damp: 0.35 } }
+          ]
+        });
+      }
+      selectItem("stretch");
+      markDirty("stretch.vrma → clip/v2 임포트");
+      showToast("stretch.vrma를 clip/v2로 언팩하여 작업 덱에 추가했습니다");
+    });
+
+    // Scenarios & Slash Command & Composer
+    document.querySelectorAll("[data-scenario]").forEach(b => {
+      b.addEventListener("click", () => runScenario(b.dataset.scenario));
+    });
+    $("btnOptimize").addEventListener("click", () => {
+      appendChatTurn(
+        "/optimize-avatar-animation",
+        [
+          { tool: "studio.audit", detail: "전신 관절 범위 & idle 블렌드 점검" },
+          { tool: "studio.present", detail: "개선 후보 2건 강조" }
+        ],
+        `<p>현재 팩의 <code>fade</code> 전환과 손목 회전 한계를 점검했어요. <code>phone_check</code>의 복귀 구간 감쇠(<code>damp</code>)를 <code>0.48 → 0.40</code>으로 낮추면 전환이 더 자연스럽습니다.</p>`
+      );
+      selectItem("phone_check");
+    });
+    $("chatForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const txt = $("chatInput").value.trim();
+      if (!txt) return;
+      $("chatInput").value = "";
+      appendChatTurn(
+        txt,
+        [{ tool: "studio.context", detail: $("ctxText").textContent }],
+        `<p>현재 포커스(<b>${currentItem().name}</b>) 기준으로 요청을 반영할 수 있습니다. 상단 시나리오 칩이나 뷰포트 기즈모로 원하는 위치를 먼저 잡아주시면 바로 <code>clip/v2</code>에 적용할게요.</p>`
+      );
+    });
+    $("chatInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        $("chatForm").dispatchEvent(new Event("submit"));
+      }
+    });
+
+    // Chat Pane Left-Edge Resize
+    const resizer = $("chatResize");
+    resizer.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = $("chatPane").getBoundingClientRect().width;
+      const onMove = (ev) => {
+        const nw = clamp(startW + (startX - ev.clientX), 280, 480);
+        document.documentElement.style.setProperty("--chat-w", Math.round(nw) + "px");
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
+
+  /* ───────── Smooth Playback Loop ───────── */
+  let lastTs = 0;
+  function tick(ts) {
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    const it = currentItem();
+    if (state.playing && (it.type === "clip2" || it.type === "clip1")) {
+      it.time += dt * state.speed;
+      if (it.time >= it.dur) {
+        if (state.loop) it.time = 0;
+        else { it.time = it.dur; state.playing = false; renderTimeline(); }
+      }
+      const ph = $("paneTimeline").querySelector(".rs-playhead");
+      const tm = $("paneTimeline").querySelector(".rs-tl-time");
+      if (ph && tm) {
+        const pct = clamp(it.time / it.dur, 0, 1);
+        ph.style.left = `calc(44px + (100% - 88px) * ${pct})`;
+        tm.innerHTML = `<b>${it.time.toFixed(2)}s</b> / ${it.dur.toFixed(2)}s`;
+      }
+      renderCharacterSVG($("stageSvg"), false);
+      renderCharacterSVG($("pipSvg"), true);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function renderAll() {
+    renderDeck();
+    renderViewport();
+    renderTimeline();
+    syncHistoryButtons();
+    updateStudioContext();
+  }
+
+  renderPackAccordion();
+  wireControls();
+  renderAll();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

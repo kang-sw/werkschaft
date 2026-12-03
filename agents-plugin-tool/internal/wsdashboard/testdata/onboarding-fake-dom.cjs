@@ -167,10 +167,16 @@ class El extends Events {
     if (deep) this.children.forEach((k) => c.appendChild(k.cloneNode(true)));
     return c;
   }
-  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  setAttribute(k, v) {
+    this.attrs.set(k, String(v));
+    if (this.ownerDocument) this.ownerDocument._mut(this, "attributes", k);
+  }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
-  removeAttribute(k) { this.attrs.delete(k); }
+  removeAttribute(k) {
+    this.attrs.delete(k);
+    if (this.ownerDocument) this.ownerDocument._mut(this, "attributes", k);
+  }
   descendants() {
     const out = [];
     const walk = (n) => n.children.forEach((c) => { out.push(c); walk(c); });
@@ -191,8 +197,11 @@ class El extends Events {
   focus() { this.ownerDocument.activeElement = this; }
   click() {
     if (this.disabled) return;
-    const ev = { type: "click", target: this, bubbles: true };
-    for (let n = this; n && n.nodeType === 1; n = n.parentNode) n.dispatchEvent(Object.assign(ev, { currentTarget: n }));
+    const ev = { type: "click", target: this, bubbles: true, stopped: false, stopPropagation() { this.stopped = true; } };
+    for (let n = this; n && n.nodeType === 1; n = n.parentNode) {
+      n.dispatchEvent(Object.assign(ev, { currentTarget: n }));
+      if (ev.stopped) break;
+    }
   }
   // all text below this node, for assertions
   text() { return this.textContent; }
@@ -213,11 +222,22 @@ class Doc extends Events {
     this.visibilityState = "visible";
   }
   createElement(tag) { return new El(this, tag); }
+  createElementNS(_ns, tag) { return new El(this, tag); }
   getElementById(id) { return this.documentElement.querySelector("#" + id); }
   querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
   querySelector(sel) { return this.documentElement.querySelector(sel); }
-  _mut(target) {
-    this.observers.forEach((o) => { if (o.target && (o.target === target)) o.pending = true; });
+  _mut(target, kind, attr) {
+    const k = kind || "childList";
+    this.observers.forEach((o) => {
+      if (!o.target || o.target !== target) return;
+      if (k === "attributes") {
+        if (!o.opts.attributes) return;
+        if (o.opts.attributeFilter && !o.opts.attributeFilter.includes(attr)) return;
+      } else if (o.opts.childList === false) {
+        return;
+      }
+      o.pending = true;
+    });
   }
 }
 
@@ -325,8 +345,8 @@ function page(opts) {
     getComputedStyle: (el) => ({ display: el.style.display || "block", visibility: el.style.visibility || "visible" }),
     wsT: (k, ...a) => (a.length ? k + "|" + a.join(",") : k),
     MutationObserver: class {
-      constructor(fn) { this.fn = fn; this.target = null; this.pending = false; this.live = false; }
-      observe(target) { this.target = target; this.live = true; doc.observers.push(this); }
+      constructor(fn) { this.fn = fn; this.target = null; this.opts = {}; this.pending = false; this.live = false; }
+      observe(target, opts) { this.target = target; this.opts = opts || {}; this.live = true; doc.observers.push(this); }
       disconnect() { this.live = false; doc.observers = doc.observers.filter((o) => o !== this); }
     },
     BroadcastChannel: class {
@@ -370,6 +390,7 @@ const ONBOARDING_FILES = [
   "dashboard-onboarding-tour.js",
   "dashboard-onboarding-routing.js",
   "dashboard-onboarding-advanced.js",
+  "dashboard-onboarding-release-notes.js",
   "dashboard-onboarding.js"
 ];
 

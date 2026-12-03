@@ -57,7 +57,8 @@ func (r *Runner) DurableSessions() []wsdashboard.DurableSession {
 		live = append(live, liveEntry{id: id, c: c})
 	}
 	var sessions []wsdashboard.DurableSession
-	for id, rec := range r.closed {
+	for id, summary := range r.closedIndex {
+		rec := summary.record()
 		if r.convs[id] == nil && r.durableProcess(rec.Backend) && rec.ClosedAt == "" && rec.handedOff() {
 			sessions = append(sessions, wsdashboard.DurableSession{ID: id, Unavailable: true})
 		}
@@ -78,7 +79,7 @@ func (r *Runner) DurableSessions() []wsdashboard.DurableSession {
 // StopDurableSession closes an editable durable lifetime through the same
 // descendant and exec fences as an explicit conversation close.
 func (r *Runner) StopDurableSession(id string) error {
-	rec, ok := r.recordOf(id)
+	rec, ok := r.memoryRecordOf(id)
 	if !ok || !r.durableProcess(rec.Backend) || rec.ClosedAt != "" {
 		return wsdashboard.ErrUnknownDurableSession
 	}
@@ -105,6 +106,9 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 	}
 	now := c.r.opts.Now()
 	closed, err := c.commitDurableRecordIf(done, func(rec *Record) {
+		if done != nil {
+			clearTransientQueues(rec)
+		}
 		rec.ClosedAt = now.UTC().Format(time.RFC3339)
 		rec.OpenGen++
 		finishActiveTurn(rec, now.UnixMilli())

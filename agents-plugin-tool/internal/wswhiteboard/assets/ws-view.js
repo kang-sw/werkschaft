@@ -1814,7 +1814,7 @@
       if (tag === "v:badge") {
         var bd = doc.createElement("span");
         bd.className = "wsv-badge " + toneClass(el.getAttribute("tone") || "default");
-        if (el.getAttribute("dot") === "true" || el.hasAttribute("dot")) { var dot = doc.createElement("span"); dot.className = "wsv-badge-dot"; bd.appendChild(dot); }
+        if (el.hasAttribute("dot")) { var dot = doc.createElement("span"); dot.className = "wsv-badge-dot"; bd.appendChild(dot); }
         compileChildren(el, bd);
         bindInteractiveAttrs(el, bd);
         return bd;
@@ -1823,10 +1823,11 @@
         var row = doc.createElement("div"); row.className = "wsv-kv";
         var kEl = doc.createElement("span"); kEl.className = "wsv-kv-k"; kEl.textContent = el.getAttribute("k") || el.getAttribute("label") || "";
         var vEl = doc.createElement("span"); vEl.className = "wsv-kv-v";
-        if (el.getAttribute("mono") === "true" || el.hasAttribute("mono")) vEl.classList.add("wsv-mono");
+        if (el.hasAttribute("mono")) vEl.classList.add("wsv-mono");
         if (el.getAttribute("tone")) vEl.classList.add(toneClass(el.getAttribute("tone")));
         var vAttr = el.getAttribute("v") || el.getAttribute("value");
-        if (vAttr) vEl.textContent = vAttr; else compileChildren(el, vEl);
+        if (vAttr) vEl.textContent = vAttr;
+        else { compileChildren(el, vEl); if (vEl.childNodes.length) row.classList.add("wsv-kv-block"); }
         row.appendChild(kEl); row.appendChild(vEl);
         return row;
       }

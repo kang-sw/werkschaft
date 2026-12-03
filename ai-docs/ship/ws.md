@@ -65,7 +65,8 @@ the rest of Pre-flight in the worktree the lead hands it.
   `git branch -m release/<version>`.
 - Frozen branch: limit `release/pending-*` and its renamed release branch to
   the reviewed cut, prescribed release-target integration, and mechanical
-  release edits. Route source fixes through `develop` and recut. Any new
+  release edits: the version bump and the Pre-flight multilingual release-notes
+  authoring commit. Route source fixes through `develop` and recut. Any new
   persistence, replay, or merge subsystem on the frozen branch requires an
   explicit owner decision on scope before implementation.
 - Merge release target: when `git merge-base --is-ancestor main <cut>` fails
@@ -154,6 +155,27 @@ fetched state.
   bumped or reused version. A non-empty result means a concurrent release claimed the
   version; increment the patch again, commit the regenerated version edits,
   rename the branch, re-run tests, and restart the tag check.
+- **Multilingual release notes:** Author
+  `agents-plugin-tool/internal/wsdashboard/release_notes/v<version>.json` from
+  the release-range highlights on `release/<version>`. Draft concise,
+  user-facing English highlights with a `subtitle` and categorized `items`
+  (`new`, `improved`, and `fixed`); keep the copy free of raw
+  `/settings?section=...` URLs and internal developer disclaimers. Translate
+  and review the entry across all 11 dashboard locales registered in
+  `agents-plugin-tool/internal/wsi18n/`: `de`, `en`, `es`, `fr`, `it`, `ja`,
+  `ko`, `pt-BR`, `ru`, `zh-Hans`, and `zh-Hant`.
+  Verify locale parity and copy hygiene with
+  `cd agents-plugin-tool && go test -count=1 -run TestReleaseNotes ./internal/wsdashboard`.
+  Commit the embedded release-notes file on `release/<version>` as the
+  prescribed release-branch edit alongside the version bump, before
+  `generate-package-assets.py`, `ci-test-shard.sh all`, and `<release-head>`
+  freeze; this makes both Pre-flight tests and Publish `ws-mcp CI` verify the
+  exact final `<release-head>`. If the unclaimed-tag check bumps the patch
+  version again after release-notes authoring, re-key/rename
+  `agents-plugin-tool/internal/wsdashboard/release_notes/v<version>.json` and
+  its `"version"` field to the final version, rerun
+  `go test -count=1 -run TestReleaseNotes ./internal/wsdashboard`, and commit
+  before running Pre-flight tests and recording `<release-head>`.
 - `cd agents-plugin-tool && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`
   on the release branch head so embedded workflow packages are populated before
   running tests in a fresh worktree.

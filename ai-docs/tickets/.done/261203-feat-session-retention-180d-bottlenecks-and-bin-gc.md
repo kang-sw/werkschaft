@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 10a1d90c278c6e95
 sage-review-completeness-reviewed: 10a1d90c278c6e95
+completed: 2026-12-03
 ---
 
 # 180-Day Session Retention Runtime Bottlenecks & `bin/` GC Fix
@@ -86,6 +87,14 @@ Empirical inspection of `C:\Users\user\.cache\ws@kang-sw-devenv\dashboard\` (~11
 **Verification:**
 - Targeted `go test ./internal/wsdashboard/...` on w5090 with file-I/O assertions.
 
+### Result (10a19c7) - 2026-12-03
+
+- Added value equality helpers (`Registration.equal`, `Session.equal`) in `agents-plugin-tool/internal/wsdashboard/registry.go` and `index.go` so `HostExitCode`/`HostExitSignal` pointer clones no longer defeat `endedApplied`, `coldApplied`, or `applyRead` no-op detection on ended/stopped hosted sessions.
+- Added `Index.withClosedAt` (called outside `x.mu` to preserve lock order) in `endedApplied` and `coldApplied` so runner-closed sessions with stale disk `EndedAt == ""` freeze after initial apply and still re-read immediately on reopen.
+- Extended `readRegistrationListed` (`agents-plugin-tool/internal/wsdashboard/registry_listed.go`) to use a 24-hour revalidation interval (`registrationListedEndedRevalidate`) for cached registrations with `EndedAt != ""` while keeping 1-hour revalidation for active registrations and immediate invalidation on atomic-rename edits or `Nudge`.
+- Added `agents-plugin-tool/internal/wsdashboard/index_retention_test.go` covering ended/runner-closed/`pending_deletion` freeze, 1h vs 24h revalidation boundaries, atomic reopen invalidation, and `wsstate.FileIOCounters` O(1) sweep invariance across N=5 and N=30 ended sessions (exactly 2 counted ops: 1 `read_dir` on `sessions/` + 1 `stat` on project root).
+- Verified locally with `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run 'TestRefresh|TestReadRegistrations|TestIndex|TestTransientRead|TestEnded|TestSessionLifecycle|...'` (PASS) and `go test -short -count=1 ./internal/wstestutil` (PASS).
+
 ### Phase 2: Retire Expired Children for Retention & Bound `r.closed` Memory
 
 **Goal:** Preserve expired child history up to `dashboard.session_retention_days` (supporting 180-day retention) without leaking full `Record` / `closedRows` RAM over months or regressing any closed-record enumeration consumer.
@@ -102,6 +111,15 @@ Empirical inspection of `C:\Users\user\.cache\ws@kang-sw-devenv\dashboard\` (~11
 **Verification:**
 - Targeted `go test ./internal/wsagent/... ./internal/wsdashboard/...` on w5090 covering runtime and startup child expiry retirement (including cleared `Mail`/`Queued` and `Send`/`reopen` refusal), parked-child preservation, `childrenIndex` closed-bridge traversal after eviction, `r.closed` LRU/warm-window eviction with preserved `Runner.List`/`agent.list`/`WSKey` results and lazy `reopen` reload, and retention-based pruning.
 
+### Result (25d32cf) - 2026-12-03
+
+- Implemented in `a27afc4` with `code-review-lite` follow-up fixes in `25d32cf`:
+  - Updated runtime expiry (`expireChecked` / `closeOneExpiry` in `agent_delivery.go`, `runner_operations.go`, `runner_events.go`, `durable_close.go`) and startup expiry (`expireBeforeServing` / `retireExpiredAtStart` in `runner_startup.go`, `runner_closed_cache.go`) to retire expired children instead of deleting them via `forget`/`deleteSessionRecord`: stamps `ClosedAt` and registration `EndedAt`, drains all five transient queues (`Mail`, `Queued`, `Reports`, `Steered`, `PendingReports`), drops pinned ring handles without deleting ring files, preserves native `SessionID`/`AccountSlotID`/unknown JSON fields (compatible with `261203-feat-harness-native-session-discard-and-slot-cleanup`), and keeps `Send`/`Reopen` refusal intact.
+  - Added bounded `r.closed` / `r.closedRows` residency (`agents-plugin-tool/internal/wsagent/runner_closed_cache.go`) with a 24-hour warm window and 256-entry cold LRU cap (`PushFront` for newly aged warm entries), keeping parked children, live-descendant bridges, and unfinished dead-holder closures pinned, skipping startup snapshot hydration of >24h retired records, and pruning evicted `r.recordBase` baselines outside `r.mu`.
+  - Maintained a compact zero-I/O `r.closedIndex` summary projection with `hydrated` and `commandsLoaded` tracking across all closed-record scan/enumeration/routing consumers (`List`, `Children`, `IsLead`, `IsChild`, `SessionMeta`, `AgentRecord`, `WSKey`, `Subtree`, `DurableSessions`, `expiredAtStart`, `ReconcileClosedRegistration`, `lastCommands` with single-candidate cold-restart fallback and memoization) while lazily reloading full `Record` from `wsmeta`/durable/disk on explicit detail lookups, mutations, and `Runner.reopen`. Preserved `childrenIndex` edges across eviction and cleaned both indexes and `wsmeta` on `ForgetClosed`.
+  - Added regression suites `agents-plugin-tool/internal/wsagent/closed_retention_test.go` and `agents-plugin-tool/internal/wsdashboard/registry_child_retention_test.go` confirming runtime/startup retirement, parked wake-on-mail under cache pressure, evicted closed-bridge traversal, warm/cold snapshot & slash-command preservation, lazy `Reopen` unknown-field preservation, and hourly pruning reaping retired children past retention while leaving `retainsPiHistory` and `retired-pi-history/` untouched.
+- Guardrails & verification: `children.go` shrank 351 B (41,406 B -> 41,055 B), `record.go` untouched, all other changed files <40,960 B and LF-only; `go test -race -count=1 ./internal/wsagent/...` PASS (408.888s), `go test -race -count=1 ./internal/wsdashboard -run 'TestPrune|TestPollPrunes|TestRetiredPi|TestCacheGC|TestRetiredExpiredChildRetention'` PASS, `go test -short -count=1 ./internal/wstestutil` PASS, host and `GOOS=windows` `go vet` PASS.
+
 ### Phase 3: Fix `dashboard/bin/` GC Retention Rule & Fail-Closed Logging
 
 **Goal:** Stop `dashboard/bin/` from accumulating dozens of ~80 MB staged binaries within 7 days and make fail-closed pin errors visible.
@@ -113,3 +131,15 @@ Empirical inspection of `C:\Users\user\.cache\ws@kang-sw-devenv\dashboard\` (~11
 
 **Verification:**
 - Targeted `go test -race ./internal/wsdashboard/... ./internal/wsagent/...` on w5090.
+
+### Result (5eeccc7) - 2026-12-03
+
+- Updated `pruneStagedExecutables` in `agents-plugin-tool/internal/wsdashboard/cache_gc.go` per Decisions `(52)=a` and `(53)=a`: changed the keep predicate to `age < cfg.grace() || (age <= maxAge && fresh && rank < keep) || pins.has(b.path, b.sum)` without adding `BinMaxBytes`, bounding unpinned non-grace staged builds to at most `BinKeep=5` distinct builds within `BinMaxAge=7d` while protecting pinned binaries and `<24h` grace builds regardless of age.
+- Changed `stagedPins` and `pruneStagedExecutables` to return descriptive errors on unreadable or corrupt `last-running-executable.json` while keeping exported `PruneStagedExecutables` unchanged (T0), and logged a clear warning line to `d.log` from `Daemon.runCacheGC` when staged bin pruning fails closed.
+- Updated `agents-plugin-tool/internal/wsdashboard/cache_gc_test.go` for `(52)=a` and added `agents-plugin-tool/internal/wsdashboard/cache_gc_bin_test.go` covering >`BinKeep` builds younger than `BinMaxAge`, unpinned non-grace builds older than `BinMaxAge` when <=`BinKeep`, grace/pin protection regardless of age, and fail-closed warning logging in `runCacheGC`.
+- Verified locally with `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run 'TestRefresh|TestReadRegistrations|TestIndex|TestTransientRead|TestEnded|TestSessionLifecycle|TestCacheGC|TestPruneStaged|TestStagedBuild|TestPruneRollback|TestRunCacheGC|TestDaemonRunCacheGC|TestStartDaemonRunsBackgroundCacheGC|TestPruneRegistrations|TestPollPrunes|TestRetiredPi|TestRetiredExpiredChildRetention'` (PASS) and `go test -short -count=1 ./internal/wstestutil` (PASS).
+
+
+## Resolution (2026-12-03)
+
+Completed Phases 1–3 on `impl/develop/dice-spilt-hardy` (`10a19c7`, `a27afc4`, `5eeccc7`, and `code-review-lite` follow-up `25d32cf`), resolving 180-day session retention polling and memory bottlenecks and enforcing staged `dashboard/bin/` count+age GC with fail-closed logging under T0 compatibility. Verified locally with `go test -race` on `internal/wsagent/...` and all affected `internal/wsdashboard` suites, `go test -short ./internal/wstestutil`, and host + Windows `go vet`.

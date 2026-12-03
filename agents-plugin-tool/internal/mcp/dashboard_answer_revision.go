@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"path/filepath"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -10,7 +9,13 @@ import (
 
 // LockBoardIncarnation uses the registered board's in-memory admission gate.
 func (src *DashboardSessionSource) LockBoardIncarnation(reg wsdashboard.Registration, token string) (func(), bool) {
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	if src.store == nil || src.store.boards == nil {
+		return nil, false
+	}
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
+	if dir == "" {
+		return nil, false
+	}
 	return wswhiteboard.LockBoardIncarnation(dir, token)
 }
 

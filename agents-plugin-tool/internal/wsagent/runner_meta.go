@@ -196,7 +196,7 @@ func (r *Runner) RecordByReplyID(replyID string) (Record, bool) {
 // AgentRecord implements wsdashboard.AgentMetadataHost using the runner's
 // in-memory conversation records.
 func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, bool) {
-	rec, ok := r.RecordByReplyID(replyID)
+	rec, ok := r.memoryRecordOf(replyID)
 	if !ok {
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}

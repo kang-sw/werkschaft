@@ -55,6 +55,8 @@ reviewers** check the result, and the lead carries it to merge and release.
 - **Multi-Harness Orchestration** — bring your own Claude Code, Codex CLI,
   Antigravity, and Pi. Tier routing sends each task to the right model, and
   reviews run on an independent model, not the one that wrote the code.
+- **In-App Onboarding** — the desktop app opens with a 7-chapter Home Tutorial
+  Hub for interactive setup, plus embedded Release Notes in 11 languages.
 - **Ticket-Driven Workflow (`wsflow`) & Isolated Worktrees** — work lives in
   `ai-docs/tickets/` and moves `idea/ → todo/ → ready/ → .done/`; workers run
   in parallel, isolated Git worktrees. Plain non-Git folders work too, with

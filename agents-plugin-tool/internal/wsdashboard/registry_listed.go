@@ -12,9 +12,13 @@ import (
 // directory's listing stamp without one real stat of the registration file.
 // Every in-tree writer replaces the file whole (rename into the directory),
 // which moves the directory's mtime; only a foreign in-place edit would not,
-// and this bound lets even that surface within the hour. Point reads
+// and this bound surfaces active edits within an hour and ended edits within
+// 24 hours. Atomic replacements still invalidate immediately. Point reads
 // (ReadRegistration: nudges, resume, delivery) always stat and are unaffected.
 const registrationListedRevalidate = time.Hour
+const registrationListedEndedRevalidate = 24 * time.Hour
+
+var registrationListedNow = time.Now
 
 // readRegistrationListed is ReadRegistration for a directory listing's entry.
 // A sweep over hundreds of mostly ended or idle sessions otherwise stats every
@@ -37,7 +41,12 @@ func readRegistrationListed(dir string, entry os.DirEntry) (Registration, error)
 	if infoErr != nil {
 		listed = nil
 	}
-	if ok && listed != nil && cached.dirInfo != nil && time.Since(cached.dirAt) < registrationListedRevalidate && wsstate.SameDirMetadata(cached.dirInfo, listed) {
+	now := registrationListedNow()
+	revalidate := registrationListedRevalidate
+	if cached.reg.EndedAt != "" {
+		revalidate = registrationListedEndedRevalidate
+	}
+	if ok && listed != nil && cached.dirInfo != nil && now.Sub(cached.dirAt) < revalidate && wsstate.SameDirMetadata(cached.dirInfo, listed) {
 		return cached.reg.clone(), nil
 	}
 	reg, err := ReadRegistration(dir, id)
@@ -46,7 +55,7 @@ func readRegistrationListed(dir string, entry os.DirEntry) (Registration, error)
 	}
 	registrationCache.mu.Lock()
 	if e, ok := registrationCache.entries[path]; ok {
-		e.dirInfo, e.dirAt = listed, time.Now()
+		e.dirInfo, e.dirAt = listed, now
 		registrationCache.entries[path] = e
 	}
 	registrationCache.mu.Unlock()

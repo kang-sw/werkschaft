@@ -636,7 +636,8 @@ func (r *Runner) replyIDByWSKey(wsKey string) (string, bool) {
 		convs = append(convs, c)
 	}
 	var closedID string
-	for id, rec := range r.closed {
+	for id, summary := range r.closedIndex {
+		rec := summary.record()
 		if rec.WSKey == wsKey {
 			closedID = id
 			break

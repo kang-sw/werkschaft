@@ -88,14 +88,46 @@ func (r pageReader) adapterPresent(replyID string, now time.Time) bool {
 // snapshot after the pre-render stamp, and it must not reuse that older stamp
 // merely because both the old and new evidence later read as absent.
 func (r pageReader) adapterStamp(replyID string, now time.Time) (bool, string) {
-	snap := r.snapshots.lastKnown(r.dir, replyID)
+	return adapterStampOf(r.snapshots.lastKnown(r.dir, replyID), now)
+}
+
+func adapterStampOf(snap *wslive.Snapshot, now time.Time) (bool, string) {
 	if snap == nil {
 		return false, ""
 	}
-	if adapterPresent(snap, now) {
-		return true, "" // a healthy heartbeat alone changes no visible stamp
+	if !adapterPresent(snap, now) {
+		return false, fmt.Sprintf("%d/%d/%d/%s", snap.SchemaVersion, snap.UpdatedAt, snap.HeartbeatMs, snap.Adapter)
 	}
-	return false, fmt.Sprintf("%d/%d/%d/%s", snap.SchemaVersion, snap.UpdatedAt, snap.HeartbeatMs, snap.Adapter)
+	// A healthy heartbeat alone changes no visible stamp (omit UpdatedAt),
+	// while rail-visible working, permission/approval, subagent, background,
+	// and failure indicators must advance the stamp if a liveDep wake is
+	// missed.
+	running := 0
+	for _, a := range snap.Agents {
+		if a.Status == wslive.StatusRunning {
+			running++
+		}
+	}
+	subagents := levelOneRunning(snap.Agents)
+	bg, mon := taskBadgeCounts(snap)
+	var permTool, permArgs string
+	var permStartedAt int64
+	hasPerm := snap.Lead.Permission != nil
+	if hasPerm {
+		permTool = snap.Lead.Permission.ToolName
+		permArgs = snap.Lead.Permission.ArgsPreview
+		permStartedAt = snap.Lead.Permission.StartedAt
+	}
+	var failKind, failText string
+	var failResetsAt int64
+	if snap.Host != nil && snap.Host.Failure != nil {
+		failKind = snap.Host.Failure.Kind
+		failText = snap.Host.Failure.Text
+		failResetsAt = snap.Host.Failure.ResetsAt
+	}
+	return true, fmt.Sprintf("%s\x00%s\x00%t\x00%s\x00%s\x00%d\x00%d\x00%d\x00%d\x00%d\x00%s\x00%s\x00%d",
+		snap.Adapter, snap.Lead.Phase, hasPerm, permTool, permArgs, permStartedAt,
+		subagents, running, bg, mon, failKind, failText, failResetsAt)
 }
 
 func (r pageReader) readPage(s Session) (PageContent, bool, error) {

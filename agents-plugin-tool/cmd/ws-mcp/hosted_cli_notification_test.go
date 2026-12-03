@@ -25,7 +25,7 @@ func TestWhiteboardCLIAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(hello.Cwd, "ai-docs", "whiteboards", wsmailbox.ReplyID(key))
+	dir := filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard", "whiteboards", wsmailbox.ReplyID(key))
 	commands := `<wb:topic name="owned"><wb:log>daemon committed</wb:log></wb:topic>`
 	update, _ := json.Marshal(map[string]string{"session_key": key, "commands": commands})
 	query, _ := json.Marshal(map[string]string{"session_key": key})
@@ -51,7 +51,7 @@ func TestWhiteboardCLIAuthority(t *testing.T) {
 		})
 	}
 
-	boards := mcp.NewWhiteboardStores(io.Discard)
+	boards := mcp.NewWhiteboardStores(filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard"), io.Discard)
 	t.Cleanup(func() {
 		if err := boards.Close(); err != nil {
 			t.Error(err)

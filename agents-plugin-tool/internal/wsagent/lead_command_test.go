@@ -169,7 +169,7 @@ func TestLeadSeedsCommandsFromLastSession(t *testing.T) {
 	oldKey := "lead-key-old"
 	old := Record{
 		ReplyID: wsmailbox.ReplyID(oldKey), Profile: LeadProfileFor(BackendClaude), Backend: BackendClaude, Root: h.root,
-		WSKey: oldKey, Lead: true, CreatedAt: "2026-01-01T00:00:00Z", ClosedAt: "2026-01-02T00:00:00Z",
+		WSKey: oldKey, Lead: true, CreatedAt: h.opts.Now().Add(-time.Hour).UTC().Format(time.RFC3339), ClosedAt: h.opts.Now().UTC().Format(time.RFC3339),
 	}
 	if err := WriteRecordForTest(h.dir, old); err != nil {
 		t.Fatal(err)

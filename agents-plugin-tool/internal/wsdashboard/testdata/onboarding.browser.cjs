@@ -1,18 +1,6 @@
 // Run by TestOnboardingWizardBrowser against a fresh real daemon.
-// argv: <loginLink> [shotsDir]. Drives the permanent 7-chapter Home tutorial
-// hub in headless Chromium: 2 TOC groups (Basic 1-3, Advanced 4-7) with live
-// marks, empty hidden Release Notes slots, docked session rail on Home at 1440,
-// 1024, 960x840, and 1700 (with collapsed preference preserved, Ctrl+` included),
-// Ch. 1 Harnesses readiness & inline 4-tier drawer, Ch. 2 Workflow & Whiteboard
-// (one-time workflow.lang auto-seed without touching ws_dashboard_lang cookie +
-// 11-locale picker + toggles), Ch. 3 Companion levels (off/messenger/avatar/BYO
-// .vrm) + embedded Live Tour over the real rail, Ch. 4 Playbook Tier Routing
-// interactive 3-stage diagram + lazy-loaded single-source WsSettingsTierRouting
-// editor, Ch. 5 Context & Compaction modes + shared WsCompactionWidget & numeric
-// input UX + legacy custom-% preservation, Ch. 6 Worktree Management, Ch. 7
-// Review & Quality Gates, /settings?section=compaction shared widget + numeric
-// UX, viewport-fitted internal scroll, reload persistence, and zero console
-// errors. Waits are Playwright's event-driven locator and function waits only.
+// argv: <loginLink> [shotsDir]. Drives the 7-chapter Home tutorial hub,
+// Release Notes side card, rail docking, live tour, settings sync, and layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -90,13 +78,12 @@ async function layout(page, home) {
   });
   const frame = await home.evaluate(() => {
     const box = document.querySelector('.dlanding'), b = box.getBoundingClientRect();
-    const card = document.querySelector('.wob').getBoundingClientRect();
+    const stage = document.querySelector('.wob-stage').getBoundingClientRect();
     const toc = document.querySelector('.wob-toc').getBoundingClientRect();
     const mid = b.left + box.clientLeft + box.clientWidth / 2;
     return {
-      cardLeft: card.left, cardRight: card.right, cardWidth: card.width, tocWidth: toc.width, tocTop: toc.top, mainTop: document.querySelector('.wob-main').getBoundingClientRect().top,
-      off: Math.abs((card.left + card.right) / 2 - mid), across: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      // the landing stays its own window-tall scroll box; the document never scrolls
+      cardLeft: stage.left, cardRight: stage.right, cardWidth: stage.width, tocWidth: toc.width, tocTop: toc.top, mainTop: document.querySelector('.wob-main').getBoundingClientRect().top,
+      off: Math.abs((stage.left + stage.right) / 2 - mid), across: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth,
       own: b.bottom <= innerHeight + 0.5 && document.documentElement.scrollHeight <= document.documentElement.clientHeight + 0.5
     };
   });
@@ -142,8 +129,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(await home.locator('.dlanding').getAttribute('data-onboarding'), 'card');
     assert.equal(await home.locator('.dguide').count(), 0, 'deprecated landing guide is removed');
     assert.equal(await home.locator('.wob-stage .wob[data-onboarding="card"]').count(), 1, 'hub sits inside .wob-stage');
-    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'Release Notes slot exists and stays hidden');
-    assert.equal(await home.locator('[data-wob-slot="release-notes-badge"]').isHidden(), true, 'Release Notes badge slot exists and stays hidden');
+    await home.locator('[data-wob-slot="release-notes-badge"] [data-wob-rn="badge"]').waitFor();
+    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'Release Notes starts collapsed');
+    assert.equal(await home.locator('[data-wob-slot="release-notes-badge"]').isVisible(), true, 'Release Notes badge visible');
     assert.deepEqual(
       await home.locator('.wob-toc-list').evaluateAll(n => n.map(g => g.dataset.group)),
       ['basic', 'advanced']
