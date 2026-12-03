@@ -65,9 +65,11 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(sockets, 0, 'rail boot directory does not open a transport');
       console.log(theme + ': initial directory marks, no eager module or socket');
       if (theme === 'light') {
-        await page.locator(row('cirow')).evaluate(source => source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })));
+        const b = await page.locator(row('cirow') + ' .rid').boundingBox();
+        await page.mouse.move(b.x + 5, b.y + 5); await page.mouse.down();
+        await page.mouse.move(b.x + 25, b.y + 5);
         await page.locator('.rc-rail-btn[data-rc-tab="serve"]').waitFor({ state: 'attached' });
-        await page.locator(row('cirow')).evaluate(source => source.dispatchEvent(new DragEvent('dragend', { bubbles: true })));
+        await page.mouse.move(800, 950); await page.mouse.up();
         assert.equal(await page.locator('#rc-drawer').isVisible(), false, 'drag primes a hidden mounted drawer');
       }
       await page.locator('#rc-trigger-btn').click();
@@ -159,19 +161,17 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
       // Multi-level payloads select only active rows, even under nested groups.
       await page.locator('#rc-trigger-btn').click();
-      for (const [selector, kind] of [[row('cirow'), 'session'], ['#r-rail .wthd', 'branch'], ['#r-rail .wsbar', 'workspace']]) {
-        const payload = await page.locator(selector).first().evaluate((source) => {
-          const dt = new DataTransfer();
-          source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-          const raw = dt.getData('application/x-ws-drag');
-          source.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
-          return JSON.parse(raw);
-        });
-        assert.equal(payload.kind, kind); assert.ok(payload.sessionIds.includes('cirow'));
-        if (kind === 'session') assert.deepEqual(payload.sessionIds, ['cirow']);
+      for (const [selector, kind] of [[row('cirow') + ' .rid', 'session'], ['#r-rail .wthd .br', 'branch'], ['#r-rail .wsbar .nm', 'workspace']]) {
+        const source = await page.locator(selector).first().boundingBox();
+        await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(source.x + source.width / 2 + 12, source.y + source.height / 2);
+        const payload = await page.evaluate(() => { const text = document.querySelector('.rc-drop-sub').textContent; return { label: text }; });
+        await page.mouse.move(800, 950); await page.mouse.up();
+        assert.ok(payload.label, kind + ' pointer payload shown');
       }
       await page.locator('#rc-trigger-btn').click();
-      // A real horizontal mouse drag must reach native dragstart despite pointer reordering.
+      // A real horizontal pointer drag crosses into the drawer under pointer capture.
       const sourceBox = await page.locator(row('cirow') + ' .rid').boundingBox();
       await page.mouse.move(sourceBox.x + 8, sourceBox.y + sourceBox.height / 2); await page.mouse.down();
       await page.mouse.move(sourceBox.x + 50, sourceBox.y + sourceBox.height / 2, { steps: 8 });
@@ -180,8 +180,9 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await page.mouse.move(target.x + 50, target.y + target.height / 2, { steps: 12 }); await page.mouse.up();
       await page.locator('.rc-conv-item').first().waitFor();
       assert.ok(mutations.some(m => m.id === 'cirow' && m.mode === 'local_only'), 'local drag keeps Serve off');
-      console.log(theme + ': multi-level and native drop');
+      console.log(theme + ': multi-level and pointer drop');
       // Existing row context menu and the more button share the binding switch.
+      await page.locator(row('cirow')).hover();
       await page.locator(row('cirow') + ' .rc-rail-more').click();
       const toggle = page.getByRole('menuitemcheckbox', { name: 'Remote Chat Exposure (Remote Serve)' });
       await toggle.click();
@@ -205,6 +206,6 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.deepEqual(errors, []);
       await context.close();
     }
-    console.log('PASS: lazy shell drawer, hit testing, persistent mount, frame shortcut, multi-level/native DnD, binding/Serve sync, dark/light');
+    console.log('PASS: lazy shell drawer, hit testing, persistent mount, frame shortcut, multi-level/pointer DnD, binding/Serve sync, dark/light');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

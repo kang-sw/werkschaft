@@ -95,13 +95,13 @@ async function life(page, id, act, body) {
 
 // drag points from startSel (or row's .rid/.drgrip) past threshold so revealed
 // 0/0 folds are laid out BEFORE evaluating targetFn(), then moves to targetFn().
-async function drag(page, fromId, targetFn, { grip = false, inspect = null, waitMs = 150 } = {}) {
+async function drag(page, fromId, targetFn, { grip = false, inspect = null, waitMs = 150, diagonal = false } = {}) {
   const fb = await box(page, row(fromId) + (grip ? ' .drgrip' : ' .rid'));
   const sx = fb.x + fb.width / 2;
   const sy = fb.y + Math.min(fb.height / 2, 10);
   await page.mouse.move(sx, sy);
   await page.mouse.down();
-  await page.mouse.move(sx, sy + 8, { steps: 2 });
+  await page.mouse.move(sx + (diagonal ? 24 : 0), sy + 8, { steps: 2 });
   await page.waitForTimeout(30);
   const [tx, ty] = await targetFn();
   await page.mouse.move(tx, ty, { steps: 10 });
@@ -142,6 +142,38 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, wait
         await closeFoldPopup(page);
       }
     }
+
+    // Shell link body: horizontal-first movement must never hand off to URL drag.
+    // This fixture serves the index rail; enable shell mode before scripts boot.
+    await page.route(base + '/', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-shell="1" ') });
+    });
+    await page.reload();
+    await showRail(page);
+    assert.equal(await page.locator('html').getAttribute('data-shell') !== null, true);
+    await page.evaluate(() => {
+      document.querySelector('.rs[data-rid="solorow"]').classList.remove("stopped");
+      window.__nativeCancels = 0;
+      document.addEventListener('pointercancel', () => window.__nativeCancels++);
+    });
+    const archiveResponse = page.waitForResponse(r => r.url().endsWith('/agents/solorow/hide') && r.request().method() === 'POST');
+    await drag(page, 'solorow', async () => {
+      const b = await box(page, DEVENV_SOLO + ' > .wthd .rfh[data-k="arch"]');
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    }, { diagonal: true });
+    assert.equal((await archiveResponse).status(), 200);
+    assert.equal(await page.evaluate(() => window.__nativeCancels), 0);
+    await page.reload();
+    await until(page, 'diagonal body archived', async () => (await where(page, 'solorow')) === 'arch');
+    await life(page, 'solorow', 'unhide');
+
+
+    await page.unroute(base + '/');
+    await page.goto(base + '/');
+    await showRail(page);
+
+    await until(page, 'diagonal fixture restored', async () => (await where(page, 'solorow')) === 'live');
 
     // Seed parent-child, star, and game row order via /rail/layout, then reload cleanly.
     assert.equal((await apiPost(page, '/rail/layout', { op: 'star', rid: 'starlead' })).status, 200);

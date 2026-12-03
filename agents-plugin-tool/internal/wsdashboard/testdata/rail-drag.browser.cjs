@@ -36,7 +36,7 @@ async function showRail(page) {
   await page.locator(row('discuss')).waitFor({ state: 'attached' });
   await page.waitForTimeout(300);
   // Visibility can remain true briefly while the overlay is closing.
-  if (!(await page.locator('html').evaluate(e => e.classList.contains('rail-open')))) {
+  if (!(await page.locator(row('discuss')).isVisible())) {
     await page.locator('#railbtn').click();
     await page.locator(row('discuss')).waitFor();
   }

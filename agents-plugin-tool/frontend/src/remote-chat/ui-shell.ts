@@ -147,6 +147,25 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     setText(dropSub, drag ? `${drag.label ?? ""} · ${drag.sessionIds.length}${t("개 세션")}` : "");
     if (!dragging) { hover?.classList.remove("rc-drop-hover"); hover = undefined; }
   }
+  function pointerTarget(x: number, y: number) {
+    const hit = doc.elementFromPoint(x, y);
+    return hit && root.contains(hit) ? hit : null;
+  }
+  function moveRailPointer(x: number, y: number) {
+    const hit = pointerTarget(x, y);
+    if (hit && drag) openTab("chats", false);
+    const target = hit?.closest<HTMLElement>("[data-drop-new],[data-drop-conv]");
+    if (target !== hover) { hover?.classList.remove("rc-drop-hover"); hover = target ?? undefined; hover?.classList.add("rc-drop-hover"); }
+    return !!hit;
+  }
+  function dropRailPointer(x: number, y: number) {
+    moveRailPointer(x, y);
+    const payload = drag, target = hover;
+    if (!payload || !target) return false;
+    setRailDragState(null);
+    run(async () => { const room = await broker.handleRailDrop(payload, target.dataset.dropConv); select(room.conv_id); });
+    return true;
+  }
   root.addEventListener("dragover", (event) => {
     if (mode !== "desktop" || (!drag && !event.dataTransfer?.types.includes("application/x-ws-drag"))) return;
     event.preventDefault();
@@ -176,7 +195,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   }, { signal });
   openTab("chats"); render();
   run(async () => { await broker.ready; await loadMessages(); options.onUnreadChange?.(broker.getTotalUnreadCount()); await refreshPush(); await serve?.refresh(); });
-  return { mode, element, broker, setRailDragState, openTab,
+  return { mode, element, broker, setRailDragState, moveRailPointer, dropRailPointer, openTab,
     setVisible(value: boolean) {
       visible = value;
       serve?.setVisible(visible && tab === "serve");
