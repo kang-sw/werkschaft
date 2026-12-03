@@ -539,3 +539,68 @@ func TestMailboxHistoryFiltersAndRead(t *testing.T) {
 		t.Fatalf("cross-session mailbox.read unexpectedly succeeded: %s", cross)
 	}
 }
+
+func TestMailboxHistoryLargeBodiesReopen(t *testing.T) {
+	f := newHistoryFixture(t, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	var ids, bodies []string
+	for i := 0; i < 101; i++ {
+		body := fmt.Sprintf("entry %d\n", i) + strings.Repeat("日本語😀</recent-mail></mail>\r\n", 250)
+		direction := mailboxHistoryRecv
+		if i%2 == 1 {
+			direction = mailboxHistorySent
+		}
+		names, err := appendMailboxHistory("", f.keyA, []mailboxHistoryEntry{{Direction: direction, Counterparty: "id:peer", Body: body}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, mailboxHistoryID(names[0]))
+		bodies = append(bodies, body)
+		if i == 0 {
+			recent, err := readMailboxHistory("", f.keyA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview := renderRecentMailRestoreSection(recent, 1)
+			if !strings.Contains(preview, "[truncated; call mailbox.read(id:") || strings.Contains(preview, body) {
+				t.Fatal("preview not truncated")
+			}
+			raw := callToolWithKey(t, f.serverA, 500, f.keyA, "mailbox.read", map[string]any{"id": ids[0], "format": "json"})
+			var got struct {
+				Body string `json:"body"`
+			}
+			if err := json.Unmarshal([]byte(raw), &got); err != nil || got.Body != body {
+				t.Fatalf("initial read: %v", err)
+			}
+		}
+	}
+	check := func() {
+		t.Helper()
+		if got := historyJSON(t, f.serverA, 600, f.keyA, map[string]any{"limit": 200}); len(got) != wsmailbox.HistoryCap {
+			t.Fatalf("history count %d", len(got))
+		}
+		if raw := callToolWithKey(t, f.serverA, 601, f.keyA, "mailbox.read", map[string]any{"id": ids[0]}); !strings.Contains(raw, "not found") {
+			t.Fatalf("oldest survived: %s", raw)
+		}
+		for i := 1; i <= 100; i++ {
+			raw := callToolWithKey(t, f.serverA, 700+i, f.keyA, "mailbox.read", map[string]any{"id": ids[i], "format": "json"})
+			var got struct {
+				Body string `json:"body"`
+			}
+			if err := json.Unmarshal([]byte(raw), &got); err != nil || got.Body != bodies[i] {
+				t.Fatalf("entry %d: %v", i, err)
+			}
+		}
+	}
+	check()
+	if err := wsmailbox.ClosePersistent(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

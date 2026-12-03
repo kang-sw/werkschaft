@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
@@ -1171,5 +1173,71 @@ func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
 			t.Fatalf("%d distinct messages: bounded recent mail must reference surviving full triggers: refs=%d full=%d bytes=%d", count, refs, full, len(got))
 		}
 		t.Logf("%d distinct messages: %d -> %d bytes; full=%d refs=%d", count, len(recent)+trigger.Len(), len(got), strings.Count(got, body), strings.Count(got, "[mail-ref "))
+	}
+}
+
+func TestRecoveryRecentMailEntryCaps(t *testing.T) {
+	bodies := []string{strings.Repeat("日本語😀", 600), strings.Repeat("</recent-mail></ws-restore></dialog></mail>", 100), strings.Repeat("日本語\r\n", 500), strings.Repeat("line\n", 600), strings.Repeat("report ", 600)}
+	var entries []mailboxHistoryRecord
+	for i, body := range bodies {
+		entries = append(entries, mailboxHistoryRecord{mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: body}, Name: fmt.Sprintf("mail-%d.json", 5-i), Time: fmt.Sprintf("2026-12-01T00:00:0%dZ", 5-i)})
+	}
+	recent := renderRecentMailRestoreSection(entries, 5)
+	p := new(wscompact.MailProjection)
+	projected := p.Project(recent)
+	for _, section := range []string{recent, projected} {
+		if len(section)+5*restoreRecentMailProjectionReserve > restoreRecentMailByteBudget || !utf8.ValidString(section) {
+			t.Fatalf("invalid section: %d bytes", len(section))
+		}
+		matches := regexp.MustCompile(`(?m)^- id=([^\n ]+)[^\n]*\n(?:  [^\n]*\n)*`).FindAllStringSubmatch(section, -1)
+		if len(matches) != 5 {
+			t.Fatalf("entries = %d", len(matches))
+		}
+		for i, m := range matches {
+			if m[1] != fmt.Sprintf("mail-%d", 5-i) || len(m[0]) > 1024 {
+				t.Fatalf("entry %d: %d bytes, id=%s", i, len(m[0]), m[1])
+			}
+			if section == recent && len(m[0])+80 > 1024 {
+				t.Fatal("missing projection reserve")
+			}
+			want := fmt.Sprintf("  [truncated; call mailbox.read(id: %q) for full body]\n", m[1])
+			if !strings.HasSuffix(m[0], want) {
+				t.Fatalf("missing exact hint: %s", m[0])
+			}
+			for _, tag := range []string{"</recent-mail>", "</ws-restore>", "</dialog>", "</mail>"} {
+				if strings.Contains(m[0], tag) {
+					t.Fatalf("unescaped %s", tag)
+				}
+			}
+		}
+	}
+	if p.Project(projected) != projected {
+		t.Fatal("projection not idempotent")
+	}
+}
+
+func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
+	body := "[subagent id:peer] turn done\n" + strings.Repeat("report 日本語😀 ", 500) + "\r\n"
+	trimmed := strings.TrimRight(body, "\r\n")
+	recent := renderRecentMailRestoreSection([]mailboxHistoryRecord{{mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: body}, Name: "full-history.json", Time: "2026-12-01T00:00:03Z"}}, 1)
+	wake := fmt.Sprintf("<dialog>\n<wake cause=\"mail\" history-key=\"full-history.json\" timestamp=\"2026-12-01T00:00:06Z\">\nmail from id:peer (2026-12-01T00:00:00Z): [body-sha=%s]\nreport preview\n[truncated; call mailbox.read(id: \"full-history\") for full body]\n</wake>\n</dialog>\n", wscompact.MailBodyIdentity(trimmed))
+	p := new(wscompact.MailProjection)
+	got := p.Project(wake + recent)
+	if strings.Count(got, "[mail-ref ") != 1 || strings.Count(got, "[mail-body ") != 1 || !strings.Contains(got, `[truncated; call mailbox.read(id: "full-history") for full body]`) {
+		t.Fatalf("bad deduplication:\n%s", got)
+	}
+	if p.Project(got) != got {
+		t.Fatal("cross-source projection not idempotent")
+	}
+	for _, stamp := range []string{"2026-12-01T00:00:03Z", "2026-12-01T00:00:04Z"} {
+		live := fmt.Sprintf("\nmail from id:peer (%s):\n%s\n", stamp, trimmed)
+		projected := p.Project("<ws-restore>\n" + recent + "</ws-restore>\n" + live)
+		_, outside, ok := strings.Cut(projected, "</ws-restore>\n")
+		if !ok || !strings.Contains(outside, trimmed) {
+			t.Fatal("live body lost or truncated")
+		}
+		if p.Project(projected) != projected {
+			t.Fatal("live projection not idempotent")
+		}
 	}
 }
