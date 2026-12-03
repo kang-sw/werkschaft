@@ -237,7 +237,9 @@ func worktreePoolRoots(pools []string, primary string) []string {
 // resolveWorktreeMatchPath canonicalizes symlinks along path so a caller path
 // (for example macOS /var/folders/...) matches git worktree list's realpath
 // (/private/var/folders/...). When the leaf directory is already absent, it
-// resolves the parent directory and reattaches the base name.
+// resolves the parent directory and reattaches the base name. Only call at
+// explicit I/O boundaries (such as checkWorktreeDelete), never from pure
+// rail-building helpers like worktreePooled.
 func resolveWorktreeMatchPath(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return filepath.Clean(real)
@@ -251,23 +253,32 @@ func resolveWorktreeMatchPath(path string) string {
 	return ""
 }
 
-// worktreePooled reports a path at or below one of roots.
+// worktreePooled reports a path at or below one of roots, using purely lexical
+// comparison (zero filesystem I/O so buildRailView stays pure).
 func worktreePooled(roots []string, path string) bool {
-	realPath := ""
-	realPathResolved := false
+	for _, r := range roots {
+		if r != "" && pathWithin(r, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// worktreePooledCanonical reports whether path sits at or below any root in
+// roots, matching both raw lexical paths and symlink-canonicalized paths. It
+// performs filesystem I/O via resolveWorktreeMatchPath and must only be called
+// at explicit I/O boundaries such as checkWorktreeDelete.
+func worktreePooledCanonical(roots []string, path string) bool {
+	if worktreePooled(roots, path) {
+		return true
+	}
+	realPath := resolveWorktreeMatchPath(path)
+	if realPath != "" && worktreePooled(roots, realPath) {
+		return true
+	}
 	for _, r := range roots {
 		if r == "" {
 			continue
-		}
-		if pathWithin(r, path) {
-			return true
-		}
-		if !realPathResolved {
-			realPath = resolveWorktreeMatchPath(path)
-			realPathResolved = true
-		}
-		if realPath != "" && pathWithin(r, realPath) {
-			return true
 		}
 		if realRoot := resolveWorktreeMatchPath(r); realRoot != "" {
 			if pathWithin(realRoot, path) || (realPath != "" && pathWithin(realRoot, realPath)) {
@@ -504,7 +515,7 @@ func (d *Daemon) checkWorktreeDelete(ctx context.Context, root, path string, now
 	if err != nil {
 		return c, err
 	}
-	if worktreePooled(worktreePoolRoots(pools, c.primary), c.Path) {
+	if worktreePooledCanonical(worktreePoolRoots(pools, c.primary), c.Path) {
 		c.Refusal = deletePooled
 		return c, nil
 	}
