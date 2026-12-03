@@ -32,8 +32,8 @@ func TestWhiteboardUpdatesCommitWithoutDerivedFiles(t *testing.T) {
 	if resultLine(t, text, "full: ") != "page not yet served" {
 		t.Fatal(text)
 	}
-	if excludeEntries(t, f.root) != 1 {
-		t.Fatal("board data missing git exclusion")
+	if excludeEntries(t, f.root) != 0 {
+		t.Fatal("board changed git exclusion")
 	}
 	name, _ := wswhiteboard.MermaidAsset()
 	for _, path := range []string{"index.html", "index.stamp.js", name} {

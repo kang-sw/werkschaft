@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -17,6 +20,7 @@ const whiteboardBoardIdle = 30 * time.Minute
 // WhiteboardStores shares held boards across the daemon's MCP connections,
 // dashboard and nudge scheduler. Each board has its own admission lock.
 type WhiteboardStores struct {
+	dashboardDir   string
 	mu             sync.Mutex
 	slots          map[string]*whiteboardSlot
 	agentRelations map[string]map[string]bool
@@ -45,8 +49,13 @@ type whiteboardSlot struct {
 	timer *time.Timer
 }
 
-func NewWhiteboardStores(log io.Writer) *WhiteboardStores {
-	s := &WhiteboardStores{slots: make(map[string]*whiteboardSlot), idle: whiteboardBoardIdle}
+func NewWhiteboardStores(dashboardDir string, log io.Writer) *WhiteboardStores {
+	if strings.TrimSpace(dashboardDir) == "" {
+		dashboardDir, _ = wsdashboard.Dir("")
+	} else {
+		dashboardDir = filepath.Clean(dashboardDir)
+	}
+	s := &WhiteboardStores{dashboardDir: dashboardDir, slots: make(map[string]*whiteboardSlot), idle: whiteboardBoardIdle}
 	if log != nil {
 		s.options.Logf = func(format string, args ...any) {
 			fmt.Fprintf(log, format+"\n", args...)
@@ -112,7 +121,7 @@ func (s *WhiteboardStores) SetOnLoadArchive(fn func(dir string)) {
 // lease as an active use does, and never opens, imports, or creates one:
 // false when no board is held.
 func (s *WhiteboardStores) peekHeld(root, key string, fn func(*wswhiteboard.BoardDB)) bool {
-	dir := whiteboardBoardDir(root, key)
+	dir := s.boardDirForKey(key)
 	s.mu.Lock()
 	slot := s.slots[dir]
 	if s.closed || slot == nil {
@@ -136,7 +145,7 @@ func (s *WhiteboardStores) use(root, key string, legacy *wswhiteboard.State, act
 }
 
 func (s *WhiteboardStores) useLegacy(root, key string, legacy func() (*wswhiteboard.State, error), activity bool, fn func(*whiteboardSlot) error) error {
-	return s.useDirectory(whiteboardBoardDir(root, key), root, key, legacy, activity, fn)
+	return s.useDirectory(s.boardDirForKey(key), root, key, legacy, activity, fn)
 }
 
 func (s *WhiteboardStores) useDirectory(dir, root, key string, legacy legacyBoardReader, activity bool, fn func(*whiteboardSlot) error) error {
@@ -220,7 +229,7 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 // admitted use. A caller compares two reads to learn whether the board changed
 // in between; a board opened in between also reads as changed.
 func (s *WhiteboardStores) Revision(root, key string) uint64 {
-	dir := whiteboardBoardDir(root, key)
+	dir := s.boardDirForKey(key)
 	s.mu.Lock()
 	slot := s.slots[dir]
 	s.mu.Unlock()

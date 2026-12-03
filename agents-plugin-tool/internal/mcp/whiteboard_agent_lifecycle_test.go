@@ -53,7 +53,7 @@ func TestWhiteboardAgentLifecycleRoutingReplayAndQueueDrain(t *testing.T) {
 		t.Fatal("unrelated event did file I/O")
 	}
 	// Dashboard reads use an anonymous key; they must retain the board owner.
-	if err := stores.useDirectory(whiteboardBoardDir(f.root, f.key), f.root, "", nil, false, func(*whiteboardSlot) error { return nil }); err != nil {
+	if err := stores.useDirectory(stores.boardDirForKey(f.key), f.root, "", nil, false, func(*whiteboardSlot) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if target := stores.relatedAgentBoards(lead, "child"); len(target) != 1 || target[0].key != f.key {

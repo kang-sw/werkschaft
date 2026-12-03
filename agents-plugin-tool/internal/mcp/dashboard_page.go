@@ -418,7 +418,7 @@ func (src *DashboardSessionSource) BoardArchive(reg wsdashboard.Registration) ([
 	if src.store.boards == nil {
 		return nil, false, errWhiteboardOwner
 	}
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
 	var data []byte
 	err := src.store.boards.useDirectory(dir, reg.Project, "", nil, true, func(slot *whiteboardSlot) error {
 		if slot.board == nil {
@@ -439,7 +439,7 @@ func (src *DashboardSessionSource) SetBoardHold(reg wsdashboard.Registration, it
 	if src.store.boards == nil {
 		return nil, false, errWhiteboardOwner
 	}
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
 	run := func() ([]int, bool, error) {
 		var ids []int
 		var hasBoard bool
@@ -474,7 +474,7 @@ func (src *DashboardSessionSource) LookupMockup(reg wsdashboard.Registration, en
 	if src.store.boards == nil {
 		return wsdashboard.MockupLookup{}, false, errWhiteboardOwner
 	}
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
 	var out wsdashboard.MockupLookup
 	found := false
 	err := src.store.boards.useDirectory(dir, reg.Project, "", nil, true, func(slot *whiteboardSlot) error {
@@ -503,7 +503,7 @@ func (src *DashboardSessionSource) ReadMockupBundle(reg wsdashboard.Registration
 	if src.store.boards == nil {
 		return wswhiteboard.MockupBundle{}, false, errWhiteboardOwner
 	}
-	dir := filepath.Join(reg.Project, filepath.FromSlash(whiteboardDirRel), reg.ReplyID)
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
 	var out wswhiteboard.MockupBundle
 	found := false
 	err := src.store.boards.useDirectory(dir, reg.Project, "", nil, true, func(slot *whiteboardSlot) error {

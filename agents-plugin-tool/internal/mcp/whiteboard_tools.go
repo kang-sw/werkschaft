@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,11 +8,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -26,10 +23,9 @@ import (
 
 const (
 	whiteboardPlaybookName = "whiteboard"
-	// whiteboardDirRel is the whiteboard folder under a session root. It is
-	// registered in the repository's local exclude file when a board is created.
-	whiteboardDirRel  = "ai-docs/whiteboards"
-	whiteboardOnValue = "on"
+	// legacyWhiteboardDirRel is retained for legacy migration and retirement.
+	legacyWhiteboardDirRel = "ai-docs/whiteboards"
+	whiteboardOnValue      = "on"
 )
 
 var (
@@ -418,10 +414,7 @@ func (s *Server) handleWhiteboardLoad(id json.RawMessage, args map[string]any) r
 	if _, err := s.sessions.readWhiteboard(key); err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", whiteboardLoadTool, err))
 	}
-	dir := whiteboardBoardDir(rec.Root, key)
-	if err := registerWhiteboardExclude(s.gitRunner(), rec.Root, filepath.Dir(dir)); err != nil {
-		return toolTextResponse(id, "", fmt.Errorf("%s: register %s in the git exclude file: %w", whiteboardLoadTool, whiteboardDirRel, err))
-	}
+	dir := s.sessions.boards.boardDirForKey(key)
 	var backup string
 	var topics int
 	err = s.sessions.boards.use(rec.Root, key, nil, true, func(slot *whiteboardSlot) error {
@@ -523,31 +516,6 @@ func responseIsError(resp response) bool {
 	return isError
 }
 
-// registerWhiteboardExclude adds /ai-docs/whiteboards/ to the repository's
-// local exclude file in the common git dir, so every worktree is covered and
-// nothing is committed. A root outside git has nothing to exclude.
-func registerWhiteboardExclude(runner wsgit.Runner, root, dir string) error {
-	if common, ok := whiteboardCommonDirs.Load(root); ok {
-		// A removed or moved repository must not get a stray exclude file.
-		if _, err := wsstate.Stat(common.(string)); err == nil {
-			return registerPoolExclude(common.(string), root, dir)
-		}
-		whiteboardCommonDirs.Delete(root)
-	}
-	out, err := runner.RunGit(context.Background(), root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return nil
-	}
-	common := strings.TrimSpace(string(out))
-	whiteboardCommonDirs.Store(root, common)
-	return registerPoolExclude(common, root, dir)
-}
-
-// whiteboardCommonDirs memoizes each root's git common dir, which a
-// repository keeps for its lifetime, so registration stats instead of spawning a git
-// subprocess. A root outside git is not remembered and is asked again.
-var whiteboardCommonDirs sync.Map // root -> common dir
-
 // liveReplyIDs returns the reply id of every session key on disk, in either
 // layout. ok is false when the key store cannot be read, does not exist, or
 // lists no key: none of those shows that a session is gone. It never creates
@@ -558,6 +526,13 @@ func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
 	// session is gone, so it reports unknown and creates nothing.
 	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
 	if err != nil {
+		return nil, false
+	}
+	return liveReplyIDsInCache(cacheRoot)
+}
+
+func liveReplyIDsInCache(cacheRoot string) (map[string]bool, bool) {
+	if cacheRoot == "" {
 		return nil, false
 	}
 	d := sessionDirs{
@@ -571,7 +546,7 @@ func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
 	}
 	// listKeys reads directory names only, including in-progress claims.
 	// The background sweep must not hold up a session response on s.mu.
-	keys, err := s.listKeys(d)
+	keys, err := (&sessionStore{}).listKeys(d)
 	if err != nil || len(keys) == 0 {
 		return nil, false
 	}
