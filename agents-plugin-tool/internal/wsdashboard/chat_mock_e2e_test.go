@@ -327,3 +327,15 @@ func TestChatMockE2E(t *testing.T) {
 		})
 	}
 }
+
+// No HTTP sync or explicit Supervisor.SyncStart: the background lifecycle seeds cache.
+func TestChatMockBackgroundSyncStart(t *testing.T) {
+	d, _, ctx, _ := chatMockFixture(t, "lv1-basic")
+	if _, err := d.extSupervisor.SetRunMode(ctx, chatMockPlugin, wsext.RunModeBackground); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "background mock seeded messages", func() (bool, string) {
+		n := chatMockCount(t, d, "SELECT count(*) FROM chat_messages")
+		return n > 0, fmt.Sprintf("messages=%d", n)
+	})
+}
