@@ -448,7 +448,7 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 				lineNum++
 			}
 		}
-		if part.file != "" {
+		if part.file != "" && charPos > startChar {
 			endLine := lineNum
 			if len(part.content) > 0 && part.content[len(part.content)-1] == '\n' && endLine > startLine {
 				endLine--
@@ -478,14 +478,17 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 func readNamedScriptParts(read func(string) ([]byte, error), names []string, sep string) ([]scriptPart, string, error) {
 	parts := make([]scriptPart, 0, len(names)*2)
 	var buf strings.Builder
-	for i, name := range names {
-		if i > 0 && sep != "" {
-			parts = append(parts, scriptPart{content: sep})
-			buf.WriteString(sep)
-		}
+	for _, name := range names {
 		raw, err := read(name)
 		if err != nil {
 			return nil, "", err
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		if buf.Len() > 0 && sep != "" {
+			parts = append(parts, scriptPart{content: sep})
+			buf.WriteString(sep)
 		}
 		s := string(raw)
 		parts = append(parts, scriptPart{file: name, content: s})

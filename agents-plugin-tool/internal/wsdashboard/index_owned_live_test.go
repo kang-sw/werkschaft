@@ -54,3 +54,31 @@ func TestOwnedLiveSessionNeedsNoHeartbeatOrReread(t *testing.T) {
 		t.Fatal("a released session still reads live")
 	}
 }
+
+// Even when the directory-listing periodic revalidation clock expires across
+// hours, an unchanged owned live session must not re-read its stores from disk.
+func TestOwnedLiveSessionSkipsListedPeriodicRevalidation(t *testing.T) {
+	dir := t.TempDir()
+	project := t.TempDir()
+	src := newFakeSource()
+	clock := testNow
+	oldListedNow := registrationListedNow
+	registrationListedNow = func() time.Time { return clock }
+	t.Cleanup(func() { registrationListedNow = oldListedNow })
+
+	idx := NewIndex(IndexOptions{
+		Dir: dir, Source: src, Now: func() time.Time { return clock },
+		OwnedLive: func(id string) bool { return id == "ownedreval" },
+	})
+	register(t, dir, "ownedreval", project, clock)
+	ageRegistration(t, dir, "ownedreval")
+	idx.Refresh()
+	reads := src.readCounts()["ownedreval"]
+
+	clock = clock.Add(6 * time.Hour)
+	idx.Refresh()
+	idx.Settle()
+	if got := src.readCounts()["ownedreval"]; got != reads {
+		t.Fatalf("owned session re-read %d times on listed periodic revalidation", got-reads)
+	}
+}

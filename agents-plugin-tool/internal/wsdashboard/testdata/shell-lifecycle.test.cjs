@@ -28,7 +28,7 @@ function fixture(cacheLimit = 0, deepHash = '', opts = {}) {
     for (const [id, timer] of timers) if (timer.at <= clock) { timers.delete(id); timer.fn(); }
   };
   context.timerCount = () => timers.size;
-  vm.runInContext(harness + historyHarness + readAssetSource('wsdashboard', 'shell.js') + `
+  vm.runInContext(harness + historyHarness + readAssetSource('wsdashboard', 'dashboard-desktop-caps.js') + readAssetSource('wsdashboard', 'shell.js') + `
     window.productionCacheLimit = window.WsShell.cacheLimit;
     ${cacheLimit === null ? '' : `window.WsShell.cacheLimit = ${cacheLimit};`}
     root.getAttribute = function (key) { return attrs[key] || null; };

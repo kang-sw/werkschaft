@@ -373,3 +373,27 @@ func TestAssembleInlineCRLFMetadata(t *testing.T) {
 		t.Fatalf("CRLF pair split between source fragments: %+v", sm.InlineFiles)
 	}
 }
+
+func TestReadNamedScriptPartsSkipsEmptyOptionalPart(t *testing.T) {
+	files := map[string][]byte{
+		"mention.js":             []byte("var a = 1;"),
+		"macos-word-nav-classic": nil,
+		"capsules.js":            []byte("var b = 2;"),
+	}
+	parts, joined, err := readNamedScriptParts(func(name string) ([]byte, error) {
+		return files[name], nil
+	}, []string{"mention.js", "macos-word-nav-classic", "capsules.js"}, "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined != "var a = 1;\nvar b = 2;" {
+		t.Fatalf("joined = %q, want no extra separator for empty part", joined)
+	}
+	_, ranges, _, _ := assembleScriptParts(parts)
+	if len(ranges) != 2 || ranges[0].File != "mention.js" || ranges[1].File != "capsules.js" {
+		t.Fatalf("ranges = %+v, want only non-empty files", ranges)
+	}
+	if ranges[0].EndChar <= ranges[0].StartChar || ranges[1].StartChar < ranges[0].EndChar || ranges[1].EndChar <= ranges[1].StartChar {
+		t.Fatalf("non-monotonic ranges: %+v", ranges)
+	}
+}
