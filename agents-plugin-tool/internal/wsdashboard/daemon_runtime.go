@@ -192,6 +192,7 @@ func (d *Daemon) poll(interval time.Duration) {
 		interval = DefaultPollInterval
 	}
 	phase := wsstate.BeginStartupPhase()
+	d.index.HydrateFromSnapshot(d.metaSnap)
 	d.index.Refresh()
 	if d.initialRefreshDone != nil {
 		close(d.initialRefreshDone)

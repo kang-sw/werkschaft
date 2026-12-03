@@ -379,6 +379,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		idxOpts := IndexOptions{Dir: opts.Dir, Source: d.source, Log: logw, ClosedAt: d.closedAt, OnChange: d.sessionChanged, OnRemove: d.auditSessionRemoved}
 		if d.meta != nil {
 			idxOpts.LabelLookup = d.sessionLabel
+			idxOpts.SessionIndex = d.meta
 		}
 		if h, ok := opts.Agents.(interface{ OwnsLive(replyID string) bool }); ok {
 			// The runner's sessions never rewrite their heartbeat on disk:

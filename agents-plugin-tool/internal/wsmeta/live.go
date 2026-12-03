@@ -600,7 +600,7 @@ func (s *Store) DeleteSession(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		for _, table := range []string{"agent_records", "permissions", "labels", "ack_checks", "hiring", "durable_agent_records"} {
+		for _, table := range []string{"agent_records", "permissions", "labels", "ack_checks", "hiring", "durable_agent_records", "session_index"} {
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM `+table+` WHERE reply_id = ?`, replyID); err != nil {
 				return err
 			}

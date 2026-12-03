@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b18fbdcec06af9d1
 sage-review-completeness-reviewed: b18fbdcec06af9d1
+completed: 2026-12-03
 ---
 
 # Lightweight `wsmeta` SQLite `session_index` to Eliminate Cold-Start Session Directory Enumeration
@@ -112,6 +113,15 @@ As retention scales to 180 days (`261203-feat-session-retention-180d-bottlenecks
   - `DirStampOf`/`MatchDirStamp` parity with `SameDirMetadata` and racily-clean (`< 2s`) suppression.
   - Write-through parity across add/update/hide/end/remove (with zero writes on unchanged re-reads), one-time aged `DirStamp` backfill on the first sweep after `fileCacheRacyWindow` (`(70)`), crash/restart recovery, and interrupted-backfill retry when `session_index_seeded` is unset.
 
+### Result (73c89c088) - 2026-12-03
+
+- Added the additive `session_index` table, opaque registration/live-store blobs, all frozen projection fields, directory stamps, and the explicit seeded marker. `SchemaVersion = 1` and legacy cutover keyed tables remain unchanged (T0); `DeleteSession` includes the cache row in its existing transaction.
+- Added Unix/Windows `DirStamp` identity helpers, optional index store wiring, batched first backfill, meaningful-change write-through, retryable failed puts/deletes, and one-time aged-stamp persistence. Per-session registration/visibility files retain external-writer authority.
+- Pre-edit audit: read-only explorer `id:unwornbouncyrelockantihero` mapped callers/readers at base `7daea2e82`. Kept existing listed-reader and apply wrappers, using internal detailed/stamped helpers in `index_persistence.go`; no shared caller signature changes.
+- Verification (macOS, module cwd, namespace unset): `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsmeta ./internal/wsstate` passed (25.905s / 9.554s). Tests cover every row field and unknown blob members, atomic failed-batch rollback, schema version, both deletion APIs, directory identity/metadata parity, no-op/heartbeat write suppression, failed persistence retry, and aged-stamp backfill.
+- First dashboard test failure was a fixture precision mismatch: schema timestamps are Unix milliseconds, while the fixture used nanoseconds. Truncated fixture timestamps to the specified precision; the subsequent race runs passed.
+- omitted: native Windows execution; Windows compilation/type checking is recorded under Phase 2.
+
 ### Phase 2: O(1) Cold-Start Hydration, Zero-Stat Reconciliation & Retention GC Alignment
 
 **Goal:** Eliminate per-session disk scanning on daemon cold start so loading 2,925+ (or 180-day) ended/cold sessions completes in O(1) file-system operations (at most 1 `ReadDir(sessions/)` and 0 per-session `Stat`/`ReadFile`/`ReadSession` on unchanged ended/cold rows, `(66)=a`) before `InitialRefreshDone()`, while preserving zero-stat periodic/GC sweeps and full T0 rollback / external-writer consistency.
@@ -135,3 +145,26 @@ As retention scales to 180 days (`261203-feat-session-retention-180d-bottlenecks
 
 **Verification:**
 - Targeted `go test -race ./internal/wsstate/... ./internal/wsmeta/... ./internal/wsdashboard/...` on w5090 + real Windows/V3 startup `initial_index_refresh` phase-timing comparison against `261203-feat-daemon-startup-observability-and-quick-wins` baseline.
+
+
+### Result (73c89c088) - 2026-12-03
+
+- Hydrates frozen sessions at Rev 1 without change callbacks, boot-anchors cached directory validation, then performs the existing single initial registry sweep before Loaded/InitialRefreshDone. Active/owned rows, runner closure divergence, unstamped rows, and directory replacements receive full verification.
+- Persists pre-read directory evidence conservatively, detects visibility-only replacements even after point-cache replacement, and preserves startup-hook reads under session lanes so hydration cannot roll back newer state. Keeps filesystem removal ahead of metadata deletion; non-expired prune scans use listing stamps and expired candidates receive an authoritative point read.
+- Regression coverage includes offline/T0 registration addition/replacement, visibility-only replacement, holder exit evidence, deletion, runner closure/ownership, readiness consumers, unseeded restart, failed listing retry, failed prune preservation, crash-orphan cleanup, and preservation of a pre-hydration startup read.
+- Measured wrapped file-operation counts at N=10 and N=500 after simulated 72-hour downtime: boot uses **1 ReadDir, 1 shared project Stat, 0 ReadFile, and 0 ReadSession**. After advancing five minutes, index refresh + registry/cache-GC reader + non-expired prune use 3 listings, 1 shared project Stat, and zero per-session Stat/ReadFile. Directory-entry Info and SQLite internal I/O are outside these counters.
+- Final verification on macOS from `agents-plugin-tool/` (all with `env -u WS_MCP_NAMESPACE`):
+  - `go test -race -count=1 -v ./internal/wsdashboard -run '^TestSessionIndex'`: pass, 4.416s, including startup-hook preservation and constant-count logs.
+  - `go test -race -count=1 ./internal/wsdashboard -run '^Test(SessionIndex|Index|Refresh|ReadRegistrations|ReadRegistration|InitialRefresh|MetaStores|Prune|Ended|Transient|CacheGC|SessionLifecycle|Cold)'`: pass, final source, 59.968s.
+  - `go test -race -count=1 ./internal/wsagent -run '^Test(RunnerSQLite|RunnerCanForget|RunnerSetMeta|SupportSQLite|RetiredPi|ColdRecovery|Closed|Retention|Startup)'`: pass, 11.497s.
+  - `go test -short -count=1 ./internal/wstestutil`: pass, 3.600s.
+  - `GOOS=windows go vet ./...`: pass, no output.
+- Repository guardrails: `python3 /tmp/wsmeta-index-guardrails.py` passed for all changed files (LF-only, <40,960 B or no oversized growth, no added time.Sleep, `git diff --check`).
+- Fresh independent `code-review-lite`, reviewer `id:rangingharddiskreplayremoved`, independently selected `7daea2e82..73c89c088`: **clean**, no Critical/Important findings. Full artifact read: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c28b770d/review-paths/448328bd-01-findings.md`.
+- unresolved: none.
+- omitted: live Windows/AhnLab V3 phase-timing comparison and native Windows race execution (explicit local macOS verification scope); full repository test suite and exhaustive concurrency exploration. Reviewer performed static review without independently rerunning tests. No approved visual reference was linked.
+
+
+## Resolution (2026-12-03)
+
+Both phases implemented in 73c89c088, locally verified on macOS, and independently reviewed clean. Implementation branch retained for lead integration; no merge or push. Native Windows/V3 timing remains outside the explicitly requested local verification scope.

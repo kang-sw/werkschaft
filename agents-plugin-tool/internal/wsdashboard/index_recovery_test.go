@@ -1,0 +1,220 @@
+package wsdashboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func TestSessionIndexOfflineWritersReconciledBeforeLoaded(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	source := newFakeSource()
+	now := time.Now().Truncate(time.Millisecond)
+	opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return now }, LabelLookup: func(string) string { return "" }, SessionIndex: meta}
+	for _, id := range []string{"unchanged", "modified", "visibility", "deleted", "active", "owned", "closed"} {
+		reg := register(t, dir, id, project, now.Add(-time.Hour))
+		reg.Hosted = true
+		if id != "active" && id != "owned" && id != "closed" {
+			reg.EndedAt = stampFor(now.Add(-time.Hour))
+		}
+		if id == "active" {
+			reg.HeartbeatAt = stampFor(now)
+		}
+		if err := WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
+		ageRegistration(t, dir, id)
+	}
+	first := NewIndex(opts)
+	first.Refresh()
+	snap := loadIndexSnapshot(t, meta)
+	// All mutations ignore session_index, just as an old binary/standalone MCP
+	// and holder_exit do while the current daemon is offline.
+	reg, _ := ReadRegistration(dir, "modified")
+	reg.Harness = "codex"
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSessionHidden(dir, "visibility", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(SessionDir(dir, "deleted")); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ = ReadRegistration(dir, "active")
+	exit := 17
+	reg.HostExitCode = &exit
+	reg.EndedAt = stampFor(now)
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	register(t, dir, "offlinecreated", project, now)
+	// Drop all in-process parse caches to make this a real cold cache fixture.
+	registrationCache.mu.Lock()
+	registrationCache.entries = nil
+	registrationCache.mu.Unlock()
+	source = newFakeSource()
+	opts.Source = source
+	opts.OwnedLive = func(id string) bool { return id == "owned" }
+	opts.ClosedAt = func(id string) string {
+		if id == "closed" {
+			return stampFor(now)
+		}
+		return ""
+	}
+	reconciled := map[string]bool{}
+	opts.ReconcileRegistration = func(r Registration) Registration { reconciled[r.ReplyID] = true; return r }
+	x := NewIndex(opts)
+	x.HydrateFromSnapshot(snap)
+	if x.Loaded() {
+		t.Fatal("hydration marked ready")
+	}
+	x.Refresh()
+	if !x.Loaded() {
+		t.Fatal("reconciliation not ready")
+	}
+	if s, _ := x.Session("modified"); s.Harness != "codex" {
+		t.Fatalf("old writer registration: %+v", s)
+	}
+	if s, _ := x.Session("visibility"); !s.Hidden {
+		t.Fatal("visibility-only old writer missed")
+	}
+	if _, ok := x.Session("deleted"); ok {
+		t.Fatal("removed old writer row survived")
+	}
+	if s, _ := x.Session("active"); s.HostExitCode == nil || *s.HostExitCode != 17 || s.EndedAt == "" {
+		t.Fatalf("holder exit missed: %+v", s)
+	}
+	if _, ok := x.Session("offlinecreated"); !ok {
+		t.Fatal("offline MCP row missing at readiness")
+	}
+	if s, _ := x.Session("closed"); s.EndedAt == "" {
+		t.Fatal("runner ClosedAt overlay missed")
+	}
+	for _, id := range []string{"modified", "visibility", "active", "owned", "closed", "offlinecreated"} {
+		if !reconciled[id] || source.readCounts()[id] != 1 {
+			t.Fatalf("%s not verified before Loaded: reconcile=%t reads=%v", id, reconciled[id], source.readCounts())
+		}
+	}
+	if source.readCounts()["unchanged"] != 0 {
+		t.Fatal("unchanged frozen source reread")
+	}
+	if _, ok := loadIndexSnapshot(t, meta).SessionIndex["deleted"]; ok {
+		t.Fatal("crash orphan persisted")
+	}
+	// The public readiness barrier must include both hydration and offline reads.
+	if err := meta.Close(); err != nil {
+		t.Fatal(err)
+	}
+	register(t, dir, "readycreated", project, now)
+	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Sessions: source, PollInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	wstestutil.WaitSignal(t, "offline sessions reconciled before initial ready", d.InitialRefreshDone())
+	if _, ok := d.Index().Session("readycreated"); !ok || !d.Index().Loaded() {
+		t.Fatal("offline row absent at InitialRefreshDone")
+	}
+	if !d.Index().hierarchyReady("readycreated") {
+		t.Fatal("offline session unavailable to readiness consumers")
+	}
+}
+
+func TestSessionIndexPruneFailureAndCrashOrphan(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			dir, project := t.TempDir(), t.TempDir()
+			meta, _ := openTestMetaStore(t, dir)
+			now := time.Now()
+			register(t, dir, "pruneindex", project, now.Add(-time.Hour))
+			ageRegistration(t, dir, "pruneindex")
+			x := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), SessionIndex: meta})
+			x.Refresh()
+			snap := loadIndexSnapshot(t, meta)
+			original := removeSessionDir
+			t.Cleanup(func() { removeSessionDir = original })
+			if fail {
+				removeSessionDir = func(string) error { return errors.New("locked by fixture") }
+			}
+			callbacks := 0
+			count := pruneRegistrationsWith(dir, now, time.Minute, func(string) (agentRecordEnd, bool) { return agentRecordEnd{}, false }, nil, func(string, bool) { callbacks++ })
+			if fail {
+				if count != 0 || callbacks != 0 || len(loadIndexSnapshot(t, meta).SessionIndex) != 1 {
+					t.Fatal("failed removal lost metadata")
+				}
+				if _, err := os.Stat(SessionDir(dir, "pruneindex")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Simulate a crash after successful filesystem removal, before the metadata
+				// callback: deliberately leave the SQLite row present.
+				if count != 1 || callbacks != 1 || len(loadIndexSnapshot(t, meta).SessionIndex) != 1 {
+					t.Fatal("crash fixture not orphaned")
+				}
+				cold := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), SessionIndex: meta})
+				cold.HydrateFromSnapshot(snap)
+				cold.Refresh()
+				if len(cold.Sessions()) != 0 || len(loadIndexSnapshot(t, meta).SessionIndex) != 0 {
+					t.Fatal("crash orphan not self-healed")
+				}
+			}
+		})
+	}
+}
+
+func TestSessionIndexInvalidHydrationAndUnseededRestart(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	register(t, dir, "unseeded", project, time.Now().Add(-time.Hour))
+	if err := meta.PutSessionIndex(context.Background(), wsmeta.SessionIndexEntry{ReplyID: "unseeded", RegistrationJSON: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	snap := loadIndexSnapshot(t, meta)
+	source := newFakeSource()
+	x := NewIndex(IndexOptions{Dir: dir, Source: source, SessionIndex: meta})
+	x.HydrateFromSnapshot(snap)
+	if len(x.Sessions()) != 0 {
+		t.Fatal("partly seeded rows hydrated")
+	}
+	x.Refresh()
+	if source.readCounts()["unseeded"] != 1 || !loadIndexSnapshot(t, meta).SessionIndexSeeded {
+		t.Fatal("unseeded restart skipped full backfill")
+	}
+}
+
+func TestSessionIndexHydrationPreservesStartupHookRead(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	source := newFakeSource()
+	reg := register(t, dir, "startuprow", project, time.Now().Add(-time.Hour))
+	reg.EndedAt = stampFor(time.Now().Add(-time.Minute))
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	ageRegistration(t, dir, reg.ReplyID)
+	opts := IndexOptions{Dir: dir, Source: source, SessionIndex: meta}
+	first := NewIndex(opts)
+	first.Refresh()
+	snap := loadIndexSnapshot(t, meta)
+	source.set(reg.ReplyID, SessionData{Fingerprint: "new startup evidence"})
+	next := NewIndex(opts)
+	next.RefreshSession(reg.ReplyID)
+	before, _ := next.Session(reg.ReplyID)
+	next.HydrateFromSnapshot(snap)
+	after, _ := next.Session(reg.ReplyID)
+	if !before.equal(after) || next.sessions[reg.ReplyID].fingerprint != "new startup evidence" {
+		t.Fatal("hydration rolled back startup hook read")
+	}
+	next.Refresh()
+	if loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID].Fingerprint != "new startup evidence" {
+		t.Fatal("pending startup write not flushed")
+	}
+}

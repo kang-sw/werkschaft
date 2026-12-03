@@ -1,0 +1,250 @@
+package wsdashboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+type countingIndexStore struct {
+	SessionIndexStore
+	puts, batches, deletes int
+	fail                   bool
+}
+
+func (s *countingIndexStore) PutSessionIndex(ctx context.Context, e wsmeta.SessionIndexEntry) error {
+	s.puts++
+	if s.fail {
+		return errors.New("fixture write failure")
+	}
+	return s.SessionIndexStore.PutSessionIndex(ctx, e)
+}
+func (s *countingIndexStore) PutSessionIndexBatch(ctx context.Context, es []wsmeta.SessionIndexEntry, seed bool) error {
+	s.batches++
+	if s.fail {
+		return errors.New("fixture batch failure")
+	}
+	return s.SessionIndexStore.PutSessionIndexBatch(ctx, es, seed)
+}
+func (s *countingIndexStore) DeleteSessionIndex(ctx context.Context, id string) error {
+	s.deletes++
+	if s.fail {
+		return errors.New("fixture delete failure")
+	}
+	return s.SessionIndexStore.DeleteSessionIndex(ctx, id)
+}
+
+func loadIndexSnapshot(t *testing.T, s *wsmeta.Store) *wsmeta.Snapshot {
+	t.Helper()
+	snap, err := s.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func TestSessionIndexWriteThroughAndAgedStamp(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	store := &countingIndexStore{SessionIndexStore: meta}
+	source := newFakeSource()
+	now := time.Now().Truncate(time.Millisecond)
+	x := NewIndex(IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return now }, LabelLookup: func(string) string { return "" }, SessionIndex: store})
+	// The empty install still commits an explicit marker.
+	x.Refresh()
+	if !loadIndexSnapshot(t, meta).SessionIndexSeeded {
+		t.Fatal("empty install unseeded")
+	}
+	reg := register(t, dir, "persist001", project, now)
+	reg.Hosted = true
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	source.set(reg.ReplyID, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "a b", Resumable: true, Fingerprint: "a", NonLiveFingerprint: "non", LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"a", "b", "c", "d"}}, SnapshotUpdatedAt: now, SnapshotStaleAt: now.Add(time.Minute)})
+	x.RefreshSession(reg.ReplyID)
+	row := loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID]
+	if row.DirIdentity != "" || !row.HasBoard || row.CountPolicy != 2 || row.SnapshotUpdatedAt != now.UnixMilli() {
+		t.Fatalf("new row: %+v", row)
+	}
+	before := store.puts
+	x.RefreshSession(reg.ReplyID)
+	if store.puts != before {
+		t.Fatal("no-op wrote SQLite")
+	}
+	reg.HeartbeatAt = stampFor(now.Add(time.Second))
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	x.RefreshSession(reg.ReplyID)
+	if store.puts != before {
+		t.Fatal("heartbeat wrote SQLite")
+	}
+	if err := WriteSessionHidden(dir, reg.ReplyID, true); err != nil {
+		t.Fatal(err)
+	}
+	x.RefreshSession(reg.ReplyID)
+	if !loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID].Hidden {
+		t.Fatal("hidden not persisted")
+	}
+	reg.EndedAt = stampFor(now)
+	if err := WriteRegistration(dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	x.RefreshSession(reg.ReplyID)
+	if loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID].EndedAt != reg.EndedAt {
+		t.Fatal("end not persisted")
+	}
+	ageRegistration(t, dir, reg.ReplyID)
+	before = store.puts
+	x.Refresh()
+	if row = loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID]; row.DirIdentity == "" || store.puts != before+1 {
+		t.Fatalf("aged stamp not persisted once: %+v puts %d -> %d", row, before, store.puts)
+	}
+	x.Refresh()
+	if store.puts != before+1 {
+		t.Fatal("aged stamp wrote repeatedly")
+	}
+	// Persistence errors on a changed row retry even if the next read is a no-op.
+	store.fail = true
+	source.set(reg.ReplyID, SessionData{Fingerprint: "changed"})
+	x.RefreshSession(reg.ReplyID)
+	store.fail = false
+	x.RefreshSession(reg.ReplyID)
+	if loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID].Fingerprint != "changed" {
+		t.Fatal("failed write not retried")
+	}
+	if err := os.RemoveAll(SessionDir(dir, reg.ReplyID)); err != nil {
+		t.Fatal(err)
+	}
+	store.fail = true
+	x.Refresh()
+	store.fail = false
+	x.Refresh()
+	if _, ok := loadIndexSnapshot(t, meta).SessionIndex[reg.ReplyID]; ok {
+		t.Fatal("failed deletion not retried")
+	}
+}
+
+func TestSessionIndexColdStartConstantIO(t *testing.T) {
+	for _, n := range []int{10, 500} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			dir, project := t.TempDir(), t.TempDir()
+			meta, _ := openTestMetaStore(t, dir)
+			source := newFakeSource()
+			now := time.Now().Truncate(time.Millisecond)
+			opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return now }, LabelLookup: func(string) string { return "label" }, SessionIndex: meta}
+			for i := 0; i < n; i++ {
+				id := fmt.Sprintf("cold%05d", i)
+				reg := register(t, dir, id, project, now.Add(-time.Hour))
+				if i%2 == 0 {
+					reg.EndedAt = stampFor(now.Add(-time.Minute))
+					if err := WriteRegistration(dir, reg); err != nil {
+						t.Fatal(err)
+					}
+				}
+				source.set(id, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "1 2", Fingerprint: id, NonLiveFingerprint: "non", Resumable: true, SnapshotUpdatedAt: now.Add(-time.Hour), SnapshotStaleAt: now.Add(-time.Minute), LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}}})
+				ageRegistration(t, dir, id)
+			}
+			first := NewIndex(opts)
+			first.Refresh()
+			snap := loadIndexSnapshot(t, meta)
+			if !snap.SessionIndexSeeded || len(snap.SessionIndex) != n {
+				t.Fatalf("backfill: %d rows seeded=%t", len(snap.SessionIndex), snap.SessionIndexSeeded)
+			}
+			// Simulate a process restart: no registration or source cache survives.
+			registrationCache.mu.Lock()
+			registrationCache.entries = nil
+			registrationCache.mu.Unlock()
+			coldSource := newFakeSource()
+			opts.Source = coldSource
+			changes := 0
+			opts.OnChange = func(string) { changes++ }
+			// A multi-day downtime must not expire all restored validation stamps.
+			now = now.Add(72 * time.Hour)
+			oldListedNow := registrationListedNow
+			registrationListedNow = func() time.Time { return now }
+			t.Cleanup(func() { registrationListedNow = oldListedNow })
+			x := NewIndex(opts)
+			before := wsstate.FileIOCounters()
+			x.HydrateFromSnapshot(snap)
+			if x.Loaded() {
+				t.Fatal("hydration published readiness before reconciliation")
+			}
+			x.Refresh()
+			after := wsstate.FileIOCounters()
+			assertFrozenIndexIO(t, before, after)
+			t.Logf("%d frozen rows at boot: stat=%d read_file=%d read_dir=%d", n, after["file_io_stat"]-before["file_io_stat"], after["file_io_read_file"]-before["file_io_read_file"], after["file_io_read_dir"]-before["file_io_read_dir"])
+			if !x.Loaded() || len(x.Sessions()) != n || len(coldSource.readCounts()) != 0 || changes != 0 {
+				t.Fatalf("cold hydration: loaded=%t count=%d reads=%v changes=%d", x.Loaded(), len(x.Sessions()), coldSource.readCounts(), changes)
+			}
+			s, _ := x.Session("cold00000")
+			if s.Rev != 1 || s.Label != "label" || !s.HasBoard || s.CountPolicy != 2 || !s.Resumable || s.OpenAskIDs != "1 2" {
+				t.Fatalf("frozen session lost: %+v", s)
+			}
+			if !reflect.DeepEqual(first.sessions["cold00000"].data, x.sessions["cold00000"].data) {
+				t.Fatal("frozen SessionData lost")
+			}
+			now = now.Add(5 * time.Minute)
+			before = wsstate.FileIOCounters()
+			x.Refresh()
+			if _, err := ReadRegistrations(dir); err != nil {
+				t.Fatal(err)
+			}
+			if got := pruneRegistrationsWith(dir, now, 180*24*time.Hour, func(string) (agentRecordEnd, bool) { return agentRecordEnd{}, false }, nil, nil); got != 0 {
+				t.Fatal("non-expired pruned")
+			}
+			after = wsstate.FileIOCounters()
+			if after["file_io_read_dir"]-before["file_io_read_dir"] != 3 {
+				t.Fatal("unexpected steady-state listings")
+			}
+			for _, site := range []string{"registry.go", "registry_listed.go", "index_persistence.go"} {
+				if ioDelta(before, after, site, "stat")+ioDelta(before, after, site, "read_file") != 0 {
+					t.Fatalf("steady-state per-row I/O at %s", site)
+				}
+			}
+			t.Logf("%d frozen rows: cold stat=%d read_file=%d read_dir=%d", n, after["file_io_stat"]-before["file_io_stat"], after["file_io_read_file"]-before["file_io_read_file"], after["file_io_read_dir"]-before["file_io_read_dir"])
+		})
+	}
+}
+
+func assertFrozenIndexIO(t *testing.T, before, after map[string]int64) {
+	t.Helper()
+	if d := after["file_io_read_dir"] - before["file_io_read_dir"]; d != 1 {
+		t.Fatalf("cold ReadDir=%d want 1", d)
+	}
+	if d := after["file_io_stat"] - before["file_io_stat"]; d > 1 {
+		t.Fatalf("cold Stat=%d want at most one project probe", d)
+	}
+	if d := after["file_io_read_file"] - before["file_io_read_file"]; d != 0 {
+		t.Fatalf("cold ReadFile=%d want 0", d)
+	}
+}
+
+func TestSessionIndexBackfillRetriesFailedListing(t *testing.T) {
+	dir := t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	// A non-directory sessions path fails ReadDir without platform permissions.
+	if err := os.WriteFile(filepath.Join(dir, sessionsDirName), []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), SessionIndex: meta})
+	x.Refresh()
+	if x.Loaded() || loadIndexSnapshot(t, meta).SessionIndexSeeded {
+		t.Fatal("failed listing marked complete")
+	}
+	if err := os.Remove(filepath.Join(dir, sessionsDirName)); err != nil {
+		t.Fatal(err)
+	}
+	x.Refresh()
+	if !x.Loaded() || !loadIndexSnapshot(t, meta).SessionIndexSeeded {
+		t.Fatal("listing retry failed")
+	}
+}

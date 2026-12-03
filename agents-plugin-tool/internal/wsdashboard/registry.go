@@ -279,8 +279,9 @@ type registrationCacheEntry struct {
 	reg  Registration
 	// dirInfo and dirAt are the session directory's listing stamp and when it
 	// last backed a full stat check; see readRegistrationListed.
-	dirInfo os.FileInfo
-	dirAt   time.Time
+	dirInfo  os.FileInfo
+	dirStamp wsstate.DirStamp
+	dirAt    time.Time
 }
 
 // forgetRegistration drops path's parsed row after this process replaced or
@@ -389,6 +390,10 @@ func ReadRegistrations(dir string) ([]Registration, error) {
 // failed reports uncertainty without changing the public best-effort listing.
 // Consumers needing admission authority must not treat unreadable as absent.
 func readRegistrations(dir string, failed func(string, error)) ([]Registration, error) {
+	return readRegistrationsDetailed(dir, failed, nil)
+}
+
+func readRegistrationsDetailed(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool)) ([]Registration, error) {
 	entries, err := wsstate.ReadDir(filepath.Join(dir, sessionsDirName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -401,7 +406,10 @@ func readRegistrations(dir string, failed func(string, error)) ([]Registration, 
 		if !entry.IsDir() || !ValidReplyID(entry.Name()) {
 			continue
 		}
-		if reg, err := readRegistrationListed(dir, entry); err == nil {
+		if reg, stamp, changed, err := readRegistrationListedDetail(dir, entry); err == nil {
+			if listed != nil {
+				listed(reg, stamp, changed)
+			}
 			out = append(out, reg)
 		} else if failed != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {
 			failed(entry.Name(), err)
