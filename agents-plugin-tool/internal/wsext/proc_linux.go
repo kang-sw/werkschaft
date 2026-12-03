@@ -3,6 +3,8 @@
 package wsext
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -78,7 +80,7 @@ func (p *managedProc) Kill() error {
 		}
 	}
 	if p.cmd != nil && p.cmd.Process != nil {
-		if err := p.cmd.Process.Kill(); err != nil && firstErr == nil {
+		if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) && firstErr == nil {
 			firstErr = err
 		}
 	}
