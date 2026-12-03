@@ -63,39 +63,6 @@ func (s *Server) convPeekRefusal(name string, companion bool) string {
 	return ""
 }
 
-func convPeekTools() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        convBoardTool,
-			"description": "Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"session_id":  stringProperty("Target session reply-id (required)."),
-					"payload":     objectProperty("Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview."),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-				"required": []string{"session_id"},
-			},
-		},
-		{
-			"name":        convWorkspaceTool,
-			"description": "Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): ready/todo tickets plus, in a git project, branch, status, and recent commits; a plain folder reports plain.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": stringProperty(sessionKeyPropertyDescription),
-					"session_id":  stringProperty("Target session reply-id (required)."),
-					"log_limit":   integerProperty("Recent commits to show. Defaults to 10; max 30."),
-					"format":      stringProperty(formatPropertyDescription),
-				},
-				"required": []string{"session_id"},
-			},
-		},
-	}
-}
-
 func convRequiredSessionID(tool string, args map[string]any) (string, error) {
 	sessionID, err := optionalStringArg(args, "session_id")
 	if err != nil {

@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 57a4fb53ba19777e
 sage-review-design-reviewed: 57a4fb53ba19777e
+completed: 2026-12-04
 ---
 
 # MCP Tool TypeScript SoT, Reverse Codegen, 2-Tier Catalog, and ws/doc
@@ -440,6 +441,20 @@ Verify:
   rewrite, byte-cap (`TestListedToolSchemasFitByteCap`), and `internal/wsagent`
   tests remain green on `w5090`.
 
+### Result (e1622883) - 2026-12-04
+
+Commits: `1e60d467` (golden baseline + pure-Go `toolgen` compiler & CLI), `e1622883` (156-tool TS SoT, codegen migration, 2-tier catalog & detail API), plus post-review catalog fix `41ee82ef`.
+
+- **Golden baseline & pure-Go codegen (`1e60d467`):** Captured exact pre-migration `tools()` JSON output at base `9d406b05f` (156 tools: 151 baseline + 5 `ext.chat.*` tools from `2820c321`) in `agents-plugin-tool/internal/mcp/testdata/tools_golden.json` with `TestToolsGoldenParity` (`tool_golden_test.go`), shared catalog spine types (`tool_catalog_types.go`), pure-Go declaration compiler (`internal/mcp/toolgen`), and freshness-checking CLI (`cmd/ws-toolgen`).
+- **156-tool TS SoT & schema migration (`e1622883`):** Authored all 156 tools under `agents-plugin-tool/internal/mcp/toolsot/` (`00_common.d.ts`–`19_agent.d.ts`, `tsconfig.json`) with exact `@tier` annotations (12 Tier 0 direct tools including `whiteboard.update` and cutover `exec.*`/`fs.*`; exact 49 Tier 1 tools; 95 Tier 2 tools including pinned `web.fetch` and all 5 `ext.chat.*` tools), downstream-neutral `@brief` summaries, `ferrule` obscurity preserved verbatim, live Go refs (`wscompact.LeadSummarySchema()`, `wsconfig.ScopeSchemaEnum()`, `wsusercmd.Max*` interpolation, live enum slices), and handler-audited `ReturnType` declarations (XML-returning `ext.chat.*` reads and `studio.std_read` typed `string`; JSON-returning tools typed structured). Generated `agents-plugin-tool/internal/mcp/tools_generated.go` (`//go:generate`) with fresh per-call maps/slices, per-tool `switch` constructors, and concrete Go types (`map[string]string` / `[]string`), retiring 2,528 lines of hand-coded schema map literals while keeping thin generated-backed wrappers for existing callers/tests and preserving all dynamic Go post-processing (`withSessionKeyToolSchemas`, `filteredToolsFor`, `agentWorkerTool`, `compactToolWithoutSummary`, `hostedSessionKeyRule`, `handlerOwnedArguments`).
+- **2-tier `@brief` catalog & visible-detail API (`e1622883`, `41ee82ef`):** Added `agents-plugin-tool/internal/mcp/tool_catalog.go` (`ToolCatalogMetadata`, `AllToolCatalogMetadata`, `ToolCatalogDetailForTool`, `RenderBriefCatalog`, `Server.renderBriefCatalogForTools`) operating purely in memory with zero runtime TS/Node or disk I/O, omitting repeated `session_key`/`format` in brief catalogs, honoring dynamic removals (`compactToolWithoutSummary`) and root-level `additionalProperties` (`route.resolve_implement`), and supporting arbitrary dotted paths (`ws.ext.chat.search`), keyword properties (`memo.delete`), namespace rewriting, and aliases.
+- **Verification:**
+  - `env -u WS_MCP_NAMESPACE go test -race ./internal/mcp/toolgen ./cmd/ws-toolgen`: PASS (93.6% race coverage on `toolgen`).
+  - `env -u WS_MCP_NAMESPACE go test -race -v ./internal/mcp -run 'TestToolsGoldenParity|TestCompactSummarySchemaParity|TestGeneratedToolsMutationIsolation|TestToolsGeneratedFreshness|TestToolCatalog|TestListedToolSchemasFitByteCap|TestAgentWorker'`: PASS (156/156 pre-migration golden parity, freshness, mutation isolation, `LeadSummarySchema` parity, root `additionalProperties` index signature, JSON return contract parity).
+  - Measured `@brief` catalog byte budgets (Phase 1 156 tools -> Phase 2 post-review 157 tools): standard lead `20,632 B` (92 tools) -> `20,876 B` (93 tools); full lead `27,837 B` (113 tools) -> `28,081 B` (114 tools); Tier 1 lead `11,194 B` (49 tools); worker Tier 1 `6,800 B` (31 tools).
+  - TypeScript validation (`tsc --noEmit` on `toolsot/tsconfig.json` and rendered `catalog.d.ts`): PASS during Leaf 1B and Leaf 2 verification (note: `TestToolCatalogTypeScriptSyntax` skips automatically when `tsc` is absent from `PATH` in an isolated worktree without `node_modules`).
+  - Full pre-Phase-2 `internal/mcp` run (`-timeout 45m`, 1128.2s) passed all schema/catalog/dispatch/inventory tests; only pre-existing `TestHarnessWordingGolden` (reproduced via `-overlay` at `1e60d467`) and `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance` failed under `WS_RSRC_DEV_CHECKOUT`.
+
 ### Phase 2: `ws/doc` MCP tool, strict visibility gating, runtime wiring, and `project_tree` fix
 
 Depends on Phase 1's landed TS SoT, generated tier metadata, and lossless
@@ -499,3 +514,25 @@ Verify:
     `test_wsflow_runtime_contract.py`), `generate-package-assets.py --check`,
     and final broader `-race` Go test gate on `w5090`; record commands and
     output in `### Result`.
+
+### Result (41ee82ef) - 2026-12-04
+
+Commits: `a46d9261` (`ws/doc`, visibility gating, runtime/allowlist wiring, `project_tree` fix, tests) and `41ee82ef` (`code-review-lite` fix preserving root-level `additionalProperties` in rendered argument signatures).
+
+- **`ws/doc` declaration & handler (`a46d9261`, `41ee82ef`):** Added `doc` (`@tier 0`, `ReturnType: string`, `additionalProperties: false`) to `agents-plugin-tool/internal/mcp/toolsot/01_core.d.ts` and regenerated `tools_generated.go` (157 total tools; `testdata/tools_golden.json` unchanged with `TestToolsGoldenParity` asserting exact 156-tool parity on all pre-existing tools plus `doc` schema). Implemented `handleDoc` (`agents-plugin-tool/internal/mcp/doc_tool.go`) wired into `server_dispatch.go` behind the shared `hostedSessionKeyRule`, central mailbox/companion phone piggyback, auth, and precheck pipeline. Strictly computes visible tools via `callDiscoveryTools`, derives lookup documentation from the caller's visible transformed definition (`ToolCatalogDetailForTool`), returns identical non-leaking refusals for hidden/unauthorized/nonexistent tools, restricts `ferrule` lookup to its existing public sentence, supports canonical/sanitized alias lookup, `query`/`namespace`/`tier` filtering, default grouped overview, compact text and `format: "json"`, and serves purely from compiled memory with zero per-call disk I/O.
+- **Wiring & `project_tree` fix (`a46d9261`):** Wired `doc` into `ChildSafeWSTools` / `AgentWSTools` (`internal/wsagent/builtin.go`), `AgyBackend.DirectTools` (`internal/wsagent/agy.go`), `isDirectTool` (`internal/mcp/server_exec_cutover.go`), `companionBodyBaseAllows` / `companionBodyPhonePostureAllows` / `companionWorkAllowsWithoutApproval` (`internal/mcp/server_inventory.go`), and `agents-plugin-wsflow/runtime.json` with regenerated embedded package assets (`scripts/generate-package-assets.py`). Fixed `"project.tree"` -> `"project_tree"` in `companionBodyBaseAllows` and `companionWorkAllowsWithoutApproval`, and added `TestCompanionAllowlistCanonicalNames` pinning that every literal tool name in companion allowlists resolves to a registered tool in `tools()`.
+- **Review (`code-review-lite`, `c6c4fe11-01-findings.md`):** Found 0 Critical, 1 Important, 0 Minor: `catalogFunctionSignature` omitted root-level `additionalProperties` (affecting `route.resolve_implement`'s unwrapped call shape). Fixed in `41ee82ef` across `tool_catalog.go`, `tool_catalog_test.go`, and `doc_tool_test.go`.
+- **T0 compatibility reconfirmation (`9d406b05f..41ee82ef`):** Confirmed T0 transparent. All 156 pre-existing tools preserve exact wire definitions (`TestToolsGoldenParity` pass), dispatch/precheck/hosted-key rules are unchanged, `doc` is strictly additive (returning standard unknown-tool refusal on older daemons with zero state writes), `project.tree` -> `project_tree` unlocks an already-canonical read-only tool for companion sessions, and zero SQLite/ring/hello/config-manifest shapes changed (`agents-plugin-wsflow/runtime.json` received only additive `"doc"`).
+- **Verification (post-review HEAD `41ee82ef`):**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0 (PASS).
+  - `python3 -m unittest discover -s agents-plugin-wsflow/tests -p test_wsflow_runtime_contract.py -v`: Ran 3 tests in 2.535s — OK (broader `python3 -m unittest discover agents-plugin-wsflow/tests` ran 206 tests: 202 pass, 3 skip, 1 pre-existing failure in untouched `internal/wschat/schema.go:165,174`; zero violations in Phase 1/2 files).
+  - `env -u WS_MCP_NAMESPACE go vet ./...` and `GOOS=windows go vet ./...`: exit 0 (PASS).
+  - `env -u WS_MCP_NAMESPACE go test -race ./internal/mcp/toolgen ./cmd/ws-toolgen ./internal/wspackage`: PASS.
+  - `env -u WS_MCP_NAMESPACE go test -race ./internal/mcp -run 'TestToolsGoldenParity|TestCompactSummarySchemaParity|TestGeneratedToolsMutationIsolation|TestToolsGeneratedFreshness|TestToolCatalog|TestDoc|TestCompanionAllowlist|TestListedToolSchemasFitByteCap|TestAgentWorker|TestToolAlias|TestPrecheck|TestExtChat|TestCompanion|TestUserCommand|TestNoteTools|TestCall|TestCutover|TestStudio|TestConv|TestDaemon|TestCompaction'`: PASS (`45.591s`; `doc` serialized size `925 B` under `ws` and `929 B` under `wsflow`, well below `1450 B` cap).
+  - `env -u WS_MCP_NAMESPACE go test -race -timeout 15m ./internal/wsagent`: PASS (`390.239s`).
+  - Note on pre-existing out-of-scope failures observed and left untouched: `internal/wschat/schema.go:165,174` (downstream-neutrality ticket citation), `cmd/ws-mcp/usercmd_prod_test.go:190` (`tokenAgents` missing `ResolveMCPTokenContext` override -> 401), and `TestHarnessWordingGolden` / `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance` under `WS_RSRC_DEV_CHECKOUT`.
+
+
+## Resolution (2026-12-04)
+
+Completed Phases 1 and 2 on impl/track/v0.55.1/glass-hunk-maybe (commits 1e60d467..41ee82ef): TypeScript .d.ts SoT covering all 156 pre-existing tools plus additive Tier 0 doc (157 total), pure-Go codegen with 100% golden parity on all 156 pre-existing tools, compiled 2-tier @brief catalog and visible-detail registry API, strict visibility-scoped ws/doc handler and wiring, companion allowlist project_tree fix, and code-review-lite resolution. T0 compatibility reconfirmed.

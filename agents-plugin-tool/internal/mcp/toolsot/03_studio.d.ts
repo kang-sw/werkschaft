@@ -1,0 +1,109 @@
+// Full wire descriptions and schema metadata; edit here, then run go generate.
+declare namespace ws {
+  namespace studio {
+    /**
+     * List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.
+     * @tier 2
+     * @brief List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count).
+     */
+    function std_list(args: {
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>[];
+  }
+}
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list). Read-only.
+     * @tier 2
+     * @brief Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list).
+     */
+    function std_read(args: {
+      /**
+       * Std clip ref, for example std:motion/nod.
+       */
+      ref: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.
+     * @tier 2
+     * @brief Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes.
+     */
+    function unpack(args: {
+      /**
+       * Std clip ref from studio.std_list.
+       */
+      ref: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+      /**
+       * Replace an existing clip with the same key. Defaults to false.
+       */
+      overwrite?: boolean;
+      /**
+       * Optional local clip key; defaults to the template's own key.
+       */
+      target_key?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.
+     * @tier 2
+     * @brief Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions.
+     */
+    function inspect(args: {
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload. Waits briefly for the tab to acknowledge; returns connected:false at once when no tab is open.
+     * @tier 2
+     * @brief Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload.
+     */
+    function preview(args: {
+      /**
+       * Preview action.
+       */
+      action: "select" | "play" | "pause" | "seek" | "reload";
+      /**
+       * select: a clips-v2 key in this pack.
+       */
+      clip_key?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+      /**
+       * select: a std template ref.
+       */
+      std_ref?: string;
+      /**
+       * seek: playhead time in seconds.
+       */
+      time_sec?: number;
+    }): Record<string, unknown>;
+  }
+}
+

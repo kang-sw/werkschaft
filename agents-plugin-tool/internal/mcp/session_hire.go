@@ -108,27 +108,3 @@ func (s *Server) readSessionRoster(replyID string) ([]wsdashboard.SessionRosterR
 	err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rows)
 	return rows, err
 }
-
-func objectSchema(properties map[string]any, required ...string) map[string]any {
-	return map[string]any{"type": "object", "properties": properties, "required": required}
-}
-
-// Retained name check: legacy hire requests (TestRetiredPiHireRefuses).
-func sessionHireTools() []map[string]any {
-	return []map[string]any{
-		{"name": "session.request_hire", "description": "Request an owner-approved hosted peer without blocking; only owner-enabled top-level leads may hire. reason is owner-facing; recovery_context (max 16 KiB) aids compaction recovery. Optional harness, model, effort and label prefill owner controls. The peer uses your worktree. Outcomes (approved, rejected, expired after 30 minutes, withdrawn) arrive by mail with recovery_context. A hired peer cannot hire and grants no stop/close authority.", "inputSchema": objectSchema(map[string]any{
-			"session_key":      stringProperty("Caller's lead session key."),
-			"reason":           stringProperty("Owner-facing explanation (required)."),
-			"recovery_context": stringProperty("Context to recover this request after compaction; required, at most 16 KiB."),
-			"label":            stringProperty("Suggested session label."),
-			"harness":          stringProperty("Suggested hosted lead harness; omitted uses the new-session default."),
-			"model":            stringProperty("Suggested model; omitted uses the new-session default."),
-			"effort":           stringProperty("Suggested effort; omitted uses the new-session default."),
-			"format":           stringProperty("json for structured output; compact text otherwise."),
-		}, "session_key", "reason", "recovery_context")},
-		{"name": "session.roster", "description": "Read the sessions nested under this lead in the dashboard rail hierarchy. Owner drag-to-nest/detach changes this scope; the hierarchy grants no control or authority. Each row has exactly mailbox, harness, observed model (null when unknown/stale), label, idle/busy state, running direct-subagent count, and last tool activity (null when unknown). Any lead-scope session may read it.", "inputSchema": objectSchema(map[string]any{
-			"session_key": stringProperty("Caller's lead session key."),
-			"format":      stringProperty("json for structured rows; compact text otherwise."),
-		}, "session_key")},
-	}
-}

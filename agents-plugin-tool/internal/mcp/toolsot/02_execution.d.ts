@@ -1,0 +1,544 @@
+// Full wire descriptions and schema metadata; edit here, then run go generate.
+declare namespace ws {
+  namespace exec {
+    /**
+     * Start a durable structured command job using argv, with bounded inline output when it completes quickly (unavailable to read-only workers).
+     * @tier 2
+     * @brief Start a durable structured command job using argv, with bounded inline output when it completes quickly (unavailable to read-only workers).
+     */
+    function spawn(args: {
+      /**
+       * Executable argv0 to run; not a shell command line.
+       */
+      cmd: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Optional argv arguments.
+       */
+      args?: Array<string>;
+      /**
+       * Environment variable overlay.
+       */
+      env?: Record<string, string>;
+      /**
+       * Text stdin for the process.
+       */
+      stdin?: string;
+      /**
+       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root.
+       */
+      working_dir?: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion. Legacy: command, working_dir, shell; do not mix forms.
+     * @tier 0
+     * @brief Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only).
+     */
+    function shell(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Return exec id immediately (new form).
+       */
+      async?: boolean;
+      /**
+       * Shell line (new form).
+       */
+      cmd?: string;
+      /**
+       * Shell command (legacy form).
+       */
+      command?: string;
+      /**
+       * Working dir, default worktree root (new form).
+       */
+      cwd?: string;
+      /**
+       * Environment variable overlay.
+       */
+      env?: Record<string, string>;
+      /**
+       * Explicit shell executable (legacy form).
+       */
+      shell?: string;
+      /**
+       * Text written to stdin before closing it.
+       */
+      stdin?: string;
+      /**
+       * Keep stdin open for exec.write; omit stdin (new form).
+       */
+      stdin_open?: boolean;
+      /**
+       * Working dir, default worktree root (legacy form).
+       */
+      working_dir?: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns the id immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion.
+     * @tier 0
+     * @brief Run a program and argv without a shell (read-only workers: allowlisted read commands only).
+     */
+    function run(args: {
+      /**
+       * The program to run: a name looked up on PATH, or a path. Not a shell line; use exec.shell for one.
+       */
+      exe: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Arguments passed to the program as given, without shell parsing.
+       */
+      args?: Array<string>;
+      /**
+       * Answer with the exec id at once instead of waiting up to the execution window.
+       */
+      async?: boolean;
+      /**
+       * Working directory. Defaults to the session's worktree root; a relative path resolves beneath it.
+       */
+      cwd?: string;
+      /**
+       * Environment variable overlay.
+       */
+      env?: Record<string, string>;
+      /**
+       * Text written to stdin, which then closes. Stdin closes immediately by default.
+       */
+      stdin?: string;
+      /**
+       * Keep stdin open for exec.write. Omit stdin when setting this to true.
+       */
+      stdin_open?: boolean;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Stop a running exec job and its whole process group, keeping its output.
+     * @tier 0
+     * @brief Stop a running exec job and its whole process group, keeping its output.
+     */
+    function stop(args: {
+      /**
+       * The exec id a launch answered with.
+       */
+      exec_id: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Read an exec job's trailing output (default) or forward from optional from_byte, with status and byte offsets. Defaults to 4096 bytes; at most 65536 bytes per call.
+     * @tier 0
+     * @brief Read an exec job's trailing output (default) or forward from optional from_byte, with status and byte offsets.
+     */
+    function tail(args: {
+      /**
+       * The exec id a launch answered with.
+       */
+      exec_id: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * How many output bytes to read. Defaults to 4096; at most 65536 bytes per call.
+       */
+      bytes?: int;
+      /**
+       * Optional 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.
+       */
+      from_byte?: int;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * List this conversation's running and recent exec jobs.
+     * @tier 0
+     * @brief List this conversation's running and recent exec jobs.
+     */
+    function list(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Write text to a running exec job launched with stdin_open: true. Set eof to close stdin after the text.
+     * @tier 0
+     * @brief Write text to a running exec job launched with stdin_open: true.
+     */
+    function write(args: {
+      /**
+       * The exec id a launch answered with.
+       */
+      exec_id: string;
+      /**
+       * Text written to the job's stdin.
+       */
+      data: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Close the job's stdin after data.
+       */
+      eof?: boolean;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000). A binary file is refused. The reply holds at most 4 KiB and says where to continue when cut.
+     * @tier 0
+     * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
+     */
+    function read(args: {
+      /**
+       * The file to read. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
+       */
+      path: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * How many lines to return. Defaults to 200; at most 2000.
+       */
+      limit?: int;
+      /**
+       * How many lines to skip before the first returned line. Defaults to 0.
+       */
+      offset?: int;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax). Matches come back as path:line:text with one-based line numbers; binary files and .git directories are skipped, and glob filters file names. At most 100 matches and 4 KiB per reply, with the cut said.
+     * @tier 0
+     * @brief Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax).
+     */
+    function grep(args: {
+      /**
+       * The regular expression (RE2 syntax) a line must match.
+       */
+      pattern: string;
+      /**
+       * The file or directory to search. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
+       */
+      path: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Optional file-name pattern (for example *.go) a searched file's name must match.
+       */
+      glob?: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * List a directory's entries, sorted, with a trailing / on directories; glob filters names. At most 500 entries and 4 KiB per reply, with the cut said.
+     * @tier 0
+     * @brief List a directory's entries, sorted, with a trailing / on directories; glob filters names.
+     */
+    function list(args: {
+      /**
+       * The directory to list. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
+       */
+      path: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Optional name pattern (for example *.md) an entry's name must match.
+       */
+      glob?: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Apply unique, non-overlapping exact text replacements to a file and return a unified diff.
+     * @tier 0
+     * @brief Apply unique, non-overlapping exact text replacements to a file and return a unified diff.
+     */
+    function edit(args: {
+      /**
+       * File to edit, absolute or relative to your working directory.
+       */
+      path: string;
+      /**
+       * @minItems 1
+       */
+      edits: Array<{
+        /**
+         * Text to replace, occurring exactly once in the original file.
+         */
+        oldText: string;
+        /**
+         * Replacement text.
+         */
+        newText: string;
+      }>;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Create a file and any missing parent directories, or replace an existing file's entire contents.
+     * @tier 0
+     * @brief Create a file and any missing parent directories, or replace an existing file's entire contents.
+     */
+    function write(args: {
+      /**
+       * File to write, absolute or relative to your working directory.
+       */
+      path: string;
+      /**
+       * Complete file contents.
+       */
+      content: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace web {
+    /**
+     * Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
+     * @tier 2
+     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
+     */
+    function fetch(args: {
+      /**
+       * Public http:// or https:// URL to fetch.
+       */
+      url: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Return lifecycle status and stream sizes for a durable exec job.
+     * @tier 2
+     * @brief Return lifecycle status and stream sizes for a durable exec job.
+     */
+    function status(args: {
+      /**
+       * Durable exec job key.
+       */
+      exec_key: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Return terminal exec job metadata and at most the fixed 4096-byte inline output budget; positive timeout_seconds waits for completion.
+     * @tier 2
+     * @brief Return terminal exec job metadata and at most the fixed 4096-byte inline output budget; positive timeout_seconds waits for completion.
+     */
+    function result(args: {
+      /**
+       * Durable exec job key.
+       */
+      exec_key: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Maximum seconds to wait for a running job to become terminal. Omit or set 0 for non-blocking behavior.
+       */
+      timeout_seconds?: number;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
+     * Best-effort terminate a running exec job while preserving partial output.
+     * @tier 2
+     * @brief Best-effort terminate a running exec job while preserving partial output.
+     */
+    function abort(args: {
+      /**
+       * Durable exec job key.
+       */
+      exec_key: string;
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    namespace raw {
+      /**
+       * Read bounded tail text from a persisted exec stdout, stderr, or combined stream.
+       * @tier 2
+       * @brief Read bounded tail text from a persisted exec stdout, stderr, or combined stream.
+       */
+      function tail(args: {
+        /**
+         * Durable exec job key.
+         */
+        exec_key: string;
+        /**
+         * Your ws session key.
+         */
+        session_key: string;
+        /**
+         * Number of tail lines. Defaults to 40 and is capped.
+         */
+        lines?: int;
+        /**
+         * Stream to read. Defaults to stdout.
+         */
+        stream?: "stdout" | "stderr" | "combined";
+      }): string;
+    }
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    namespace raw {
+      /**
+       * Read bytes from a persisted exec stream with offset continuation.
+       * @tier 2
+       * @brief Read bytes from a persisted exec stream with offset continuation.
+       */
+      function read(args: {
+        /**
+         * Durable exec job key.
+         */
+        exec_key: string;
+        /**
+         * Your ws session key.
+         */
+        session_key: string;
+        /**
+         * Maximum bytes to read. Defaults to 4096 and is capped.
+         */
+        limit?: int;
+        /**
+         * Byte offset. Defaults to 0.
+         */
+        offset?: int;
+        /**
+         * Stream to read. Defaults to stdout.
+         */
+        stream?: "stdout" | "stderr" | "combined";
+      }): string;
+    }
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    namespace raw {
+      /**
+       * Search persisted exec streams with literal matching by default and opt-in regex mode.
+       * @tier 2
+       * @brief Search persisted exec streams with literal matching by default and opt-in regex mode.
+       */
+      function grep(args: {
+        /**
+         * Durable exec job key.
+         */
+        exec_key: string;
+        /**
+         * Search pattern. Literal unless regex is true.
+         */
+        pattern: string;
+        /**
+         * Your ws session key.
+         */
+        session_key: string;
+        /**
+         * Context lines after each match.
+         */
+        after?: int;
+        /**
+         * Context lines before each match.
+         */
+        before?: int;
+        /**
+         * Maximum matches to return.
+         */
+        max_matches?: int;
+        /**
+         * Treat pattern as a regular expression when true.
+         */
+        regex?: boolean;
+        /**
+         * Stream to search. Defaults to stdout.
+         */
+        stream?: "stdout" | "stderr" | "combined";
+      }): string;
+    }
+  }
+}
+

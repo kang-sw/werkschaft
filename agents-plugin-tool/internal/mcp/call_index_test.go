@@ -55,7 +55,7 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 			}
 			direct := strings.HasSuffix(name, " [direct]")
 			name = strings.TrimSuffix(name, " [direct]")
-			if direct != (name == "call" || name == "todo_list" || name == "workflow_manual") {
+			if direct != (name == "doc" || name == "call" || name == "todo_list" || name == "workflow_manual") {
 				t.Fatalf("%s: wrong direct marker on %s", source, name)
 			}
 			indexed = append(indexed, name)
@@ -126,7 +126,7 @@ func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 	names := toolText(t, callToolOnce(t, s, 1, "call", map[string]any{}))
 
 	aliases := s.connectionDescriptor().aliases
-	wantDirect := map[string]bool{"call": true, "todo_list": true, "workflow_manual": true}
+	wantDirect := map[string]bool{"doc": true, "call": true, "todo_list": true, "workflow_manual": true}
 	for _, name := range cutoverExecTools {
 		wantDirect[aliases.advertised(name)] = true
 	}

@@ -47,7 +47,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
+		"doc", "path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
 		"config.resolve_agent", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
 		"git.status", "git.merge_base", "git.merge_plan", "api.list", "project_tree", "runtime.read", "compact",
 		"review.marker", "agent.spawn_playbook",

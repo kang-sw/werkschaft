@@ -60,11 +60,11 @@ func companionBodyBaseAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", "runtime.read",
+	case "doc", "call", "workflow_manual", "workflow_state", "runtime.read",
 		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.followups",
 		"tickets.query", "tickets.verify",
 		"agenda.list", "todo.list", "todo.read",
-		"api.list", "project.tree", "rationale.query", "review.marker",
+		"api.list", "project_tree", "rationale.query", "review.marker",
 		"config.get", "config.list", "config.resolve_agent",
 		"infra.read", "convention.read", "playbook.read",
 		dashboardIntakeTool, dashboardInboxDrainTool:
@@ -86,7 +86,7 @@ func companionBodyPhonePostureAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
+	case "doc", "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
 	default:
 		return false
@@ -156,10 +156,10 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		return strings.EqualFold(strings.TrimSpace(layer), "session")
 	}
 	switch name {
-	case "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
+	case "doc", "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
 		"config.get", "config.list", "config.resolve_agent",
 		"route.resolve_implement", "playbook.read", "playbook.render",
-		"infra.read", "convention.read", "api.list", "project.tree",
+		"infra.read", "convention.read", "api.list", "project_tree",
 		"rationale.query", "review.marker", "review.stamp",
 		"path.generate", "path.write", "note.query", "compact", "session.children",
 		convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convBoardTool, convWorkspaceTool,

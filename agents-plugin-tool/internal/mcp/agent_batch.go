@@ -131,38 +131,3 @@ func agentReleaseResponse(id json.RawMessage, collection string, err error) resp
 	}
 	return toolJSONResponse(id, map[string]string{"id": collection}, nil)
 }
-
-func agentBatchToolDefinitions(key map[string]string) []map[string]any {
-	return []map[string]any{
-		{
-			"name":        spawnBatchTool,
-			"description": "Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": key,
-					"agents": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
-						"type": "object", "description": "Use agent.spawn_playbook arguments when playbook is present, else agent.spawn arguments. Omit session_key and format.",
-					}},
-					"collect": boolProperty("Enable collection. Defaults to false."),
-					"mode": map[string]any{"type": "string", "enum": []string{"turn_done", "any_mail"},
-						"description": "Wait for each turn and its notice (default), or for one mail or notice per member."},
-					"timeout_sec": map[string]any{"type": "integer", "minimum": 1, "description": "Optional release timeout starting after admission."},
-				},
-				"required": []string{"session_key", "agents"},
-			},
-		},
-		{
-			"name":        collectionReleaseTool,
-			"description": "Release your active collection and deliver held messages together.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"session_key": key,
-					"id":          stringProperty("Collection id returned by agent.spawn_batch."),
-				},
-				"required": []string{"session_key", "id"},
-			},
-		},
-	}
-}
