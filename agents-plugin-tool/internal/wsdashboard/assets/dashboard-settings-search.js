@@ -390,6 +390,10 @@
         if (syncTab && syncTab.getAttribute("aria-selected") !== "true") syncTab.click();
       }
       if (item.key) {
+        if (item.key === "agents.tier" || item.key === "agents.tier.*") {
+          var tierCard = content.querySelector("[data-bucket-key='agents.tier']") || content.querySelector(".tier-group");
+          if (tierCard) return tierCard.closest(".sgroup") || tierCard;
+        }
         var byAttr = Array.from(content.querySelectorAll("[data-config-key]")).find(function (node) {
           return node.dataset.configKey === item.key;
         });
@@ -401,10 +405,6 @@
         if (item.key === "dashboard.companion_pack") {
           var heroCard = content.querySelector("[data-companion-avatar-hero='1']") || content.querySelector("[data-companion-settings-panel]");
           if (heroCard) return heroCard;
-        }
-        if (item.key === "agents.tier.*") {
-          var tierCard = content.querySelector("[data-bucket-key='agents.tier']") || content.querySelector(".tier-group");
-          if (tierCard) return tierCard.closest(".sgroup") || tierCard;
         }
       }
       return content.querySelector(".sec-head") || content.firstElementChild;
@@ -424,9 +424,55 @@
       }
     }
 
+    function ensureMatchingBucket(item) {
+      if (!item || !item.key || !ctx.buckets) return;
+      var filterName = ctx.getFilter();
+      if (filterName === "all") return;
+      var spec = ctx.specFor(item.key);
+      if (!spec) return;
+      var snap = ctx.getSnapshot();
+      if (!snap || !Array.isArray(snap.entries)) return;
+      var harnessRows = snap.entries.filter(function (entry) {
+        return entry.key === item.key && entry.selectors && entry.selectors.harness &&
+          (spec.control !== "tier" || entry.selectors.harness !== "default");
+      });
+      if (!harnessRows.length) return;
+      var matching = harnessRows.filter(function (entry) {
+        return entryMatchesFilter(entry, spec, filterName);
+      });
+      if (!matching.length) return;
+      var groupKey = item.section === "compaction" ? "compaction" : item.key;
+      var order = spec.control === "tier"
+        ? ["claude", "codex", "agy", "werk", "pi-rpc"]
+        : ["*", "default", "claude", "codex", "agy", "werk", "pi-rpc"];
+      var current = "";
+      if (spec.control === "tier") {
+        var tierSet = new Set(harnessRows.map(function (entry) { return entry.selectors.harness; }));
+        var tierChoices = order.filter(function (h) { return tierSet.has(h); }).concat(
+          [...tierSet].filter(function (h) { return !order.includes(h); }).sort()
+        );
+        var saved = ctx.buckets.get(groupKey);
+        var sessionH = window.WsSettingsRows ? window.WsSettingsRows.sessionHarness(snap) : "";
+        current = tierChoices.includes(saved) ? saved : (tierChoices.includes(sessionH) ? sessionH : (tierChoices[0] || ""));
+      } else {
+        var bucketPool = item.section === "compaction" ? ctx.sectionEntries("compaction") : harnessRows;
+        current = ctx.rows.activeBucket(groupKey, bucketPool);
+      }
+      if (current && matching.some(function (entry) { return entry.selectors.harness === current; })) return;
+      matching.sort(function (a, b) {
+        var ah = a.selectors.harness;
+        var bh = b.selectors.harness;
+        var ai = order.indexOf(ah);
+        var bi = order.indexOf(bh);
+        return (ai < 0 ? order.length : ai) - (bi < 0 ? order.length : bi) || ah.localeCompare(bh);
+      });
+      ctx.buckets.set(groupKey, matching[0].selectors.harness);
+    }
+
     function jumpTo(item) {
       activeJumpItem = null;
       if (item.adapterTab) ctx.setAdapter(item.adapterTab);
+      ensureMatchingBucket(item);
       var cmpRole = item.key && compactionRoleByKey[item.key];
       if (cmpRole) ctx.setCompactionRole(cmpRole);
       clear(true);

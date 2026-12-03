@@ -329,6 +329,13 @@ func (d *Daemon) Close() {
 			}
 		}()
 		teardownWG.Wait()
+		// Flush and join async index reread workers (bypassing per-session
+		// cooldowns) after HTTP, poller, web, foreign, and agent callbacks have
+		// stopped, and strictly before audit/SQLite teardown so pending
+		// board-hold or label updates write through before d.meta.Close().
+		if d.index != nil {
+			d.index.Close()
+		}
 		// After the runner and holders let go, so no capture appends race
 		// the final flush. Each store teardown below is independent, so run
 		// them in parallel before removing the endpoint and releasing the lock.

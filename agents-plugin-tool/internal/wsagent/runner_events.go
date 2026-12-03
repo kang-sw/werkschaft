@@ -686,10 +686,10 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	// goes as the next one (children.go).
 	c.unsteer(false)
 	c.applySettings()
+	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
-	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
 	c.kick()
