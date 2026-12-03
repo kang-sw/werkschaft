@@ -116,7 +116,7 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 .wsv-fullscreen-sheet { margin: 0 auto; max-width: 1280px; }
 .wsv-fullscreen-sheet.wsv-fullscreen-extended { max-width: none; }
 .wsv-fullscreen-width { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
-.wsv-fullscreen-width .li { width: 16px; height: 16px; }
+.wsv-fullscreen-width > svg { width: 16px; height: 16px; }
 .wsv-fullscreen-width[hidden] { display: none; }
 .wsv-fullscreen-width:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .wsv-fullscreen-width:focus-visible { outline: 2px solid var(--wb-primary); }

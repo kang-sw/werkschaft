@@ -715,16 +715,16 @@ func TestRenderRegionsFollowsViewLanguage(t *testing.T) {
 	view.Lang = "ko"
 	ko := render(t, view)
 
-	for _, want := range []string{`title="` + wsi18n.T("ko", "chip.bulk.policy") + `"`, `title="` + wsi18n.T("ko", "wb.allok") + `"`} {
+	for _, want := range []string{`data-status-label="` + wsi18n.T("ko", "chip.answer") + `"`, `title="` + wsi18n.T("ko", "wb.allok") + `"`} {
 		if !strings.Contains(ko, want) {
 			t.Errorf("Korean page lacks %q", want)
 		}
 	}
-	for _, english := range []string{wsi18n.T("en", "chip.bulk.policy"), wsi18n.T("en", "wb.allok")} {
-		if !strings.Contains(en, `title="`+english+`"`) {
+	for _, english := range []string{`data-status-label="` + wsi18n.T("en", "chip.answer") + `"`, `title="` + wsi18n.T("en", "wb.allok") + `"`} {
+		if !strings.Contains(en, english) {
 			t.Errorf("English page lacks %q", english)
 		}
-		if strings.Contains(ko, `title="`+english+`"`) {
+		if strings.Contains(ko, english) {
 			t.Errorf("Korean page still carries the English %q", english)
 		}
 	}
