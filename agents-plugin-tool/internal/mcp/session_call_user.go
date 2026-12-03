@@ -51,6 +51,7 @@ func (s *Server) handleSessionCallUser(ctx context.Context, id json.RawMessage, 
 	request.Title, _ = args["title"].(string)
 	request.Title = strings.TrimSpace(request.Title)
 	request.Topic, _ = args["topic"].(string)
+	request.Topic = strings.TrimSpace(request.Topic)
 	request.AlarmID, _ = args["alarm_id"].(string)
 	request.AlarmID = strings.TrimSpace(request.AlarmID)
 	request.Urgency, _ = args["urgency"].(string)

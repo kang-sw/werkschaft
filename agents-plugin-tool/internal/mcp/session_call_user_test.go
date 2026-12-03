@@ -136,9 +136,12 @@ func TestSessionCallUserValidation(t *testing.T) {
 	if len(h.requests) != 0 {
 		t.Fatalf("invalid calls reached host: %+v", h.requests)
 	}
-	resp := callUserResponse(t, s, map[string]any{"session_key": key, "message": " " + strings.Repeat("界", 1000) + " ", "title": strings.Repeat("界", 200), "topic": strings.Repeat("a", 256)})
+	resp := callUserResponse(t, s, map[string]any{"session_key": key, "message": " " + strings.Repeat("界", 1000) + " ", "title": strings.Repeat("界", 200), "topic": " \t" + strings.Repeat("a", 256) + "\n "})
 	if responseIsError(resp) || len(h.requests) != 1 {
 		t.Fatal(doResponseText(resp))
+	}
+	if h.requests[0].Topic != strings.Repeat("a", 256) {
+		t.Fatalf("topic was not trimmed before validation: %q", h.requests[0].Topic)
 	}
 	h.err = errors.New("sink failed")
 	resp = callUserResponse(t, s, map[string]any{"session_key": key, "message": "Ready", "alarm_id": "a"})
