@@ -1,8 +1,8 @@
 'use strict';
-// Build-time only. Retain icons, manifests and arbitrary resource entries.
+// Build-time only. Retain manifests and arbitrary resources; replace icons only when requested.
 // Rebranding invalidates upstream Authenticode; the generated image is unsigned.
 const fs = require('node:fs');
-const { NtExecutable, NtExecutableResource, Resource } = require('resedit');
+const { NtExecutable, NtExecutableResource, Resource, Data } = require('resedit');
 
 function numericVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/.exec(version || '');
@@ -27,8 +27,8 @@ function resources(bytes) {
   return { exe, res: NtExecutableResource.from(exe) };
 }
 
-function retained(entries) {
-  return entries.filter(e => e.type !== 16).map(e =>
+function retained(entries, replaceIcons = false) {
+  return entries.filter(e => e.type !== 16 && !(replaceIcons && [3, 14].includes(e.type))).map(e =>
     [e.type, e.id, e.lang, e.codepage, Buffer.from(e.bin).toString('base64')])
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
@@ -54,9 +54,9 @@ function verify(bytes, version, kind) {
   return { version, kind, resources: res.entries.length, languages: infos.map(i => i.lang) };
 }
 
-function stamp(file, version, kind) {
+function stamp(file, version, kind, { iconPath } = {}) {
   const { exe, res } = resources(fs.readFileSync(file));
-  const before = retained(res.entries), values = strings(version, kind);
+  const before = retained(res.entries, !!iconPath), values = strings(version, kind);
   const infos = Resource.VersionInfo.fromEntries(res.entries);
   if (!infos.length) infos.push(Resource.VersionInfo.create({ lang: 1033,
     fixedInfo: { fileOS: 0x40004, fileType: 1, fileFlagsMask: 0x3f }, strings: [] }));
@@ -70,10 +70,26 @@ function stamp(file, version, kind) {
     }
     info.outputToResourceEntries(res.entries);
   }
+  let expectedIcons;
+  if (iconPath) {
+    const icons = Data.IconFile.from(fs.readFileSync(iconPath)).icons.map(i => i.data);
+    if (!icons.length) throw new Error('Icon override has no frames');
+    const groups = res.entries.filter(e => e.type === 14).map(({ id, lang }) => ({ id, lang }));
+    if (!groups.length) groups.push({ id: 1, lang: 1033 });
+    // Rebuild all groups together: resedit's single-group replacement can retain
+    // frames referenced by other groups (or orphaned upstream icon entries).
+    res.entries = res.entries.filter(e => ![3, 14].includes(e.type));
+    for (const { id, lang } of groups)
+      Resource.IconGroupEntry.replaceIconsForResource(res.entries, id, lang, icons);
+    expectedIcons = retained(res.entries.filter(e => [3, 14].includes(e.type)));
+  }
   res.outputResource(exe);
   const output = Buffer.from(exe.generate());
-  if (JSON.stringify(before) !== JSON.stringify(retained(resources(output).res.entries)))
+  if (JSON.stringify(before) !== JSON.stringify(retained(resources(output).res.entries, !!iconPath)))
     throw new Error('PE stamping changed existing non-version resources');
+  if (expectedIcons && JSON.stringify(expectedIcons) !== JSON.stringify(
+    retained(resources(output).res.entries.filter(e => [3, 14].includes(e.type)))))
+    throw new Error('Windows executable icons differ from supplied ICO');
   const result = verify(output, version, kind);
   fs.writeFileSync(file, output);
   return result;
@@ -81,8 +97,9 @@ function stamp(file, version, kind) {
 
 if (require.main === module) {
   try {
-    const [file, version, kind] = process.argv.slice(2);
-    console.log(JSON.stringify(stamp(file, version, kind)));
+    const [file, version, kind, flag, iconPath] = process.argv.slice(2);
+    if (flag && (flag !== '--icon' || !iconPath)) throw new Error('Expected --icon <path>');
+    console.log(JSON.stringify(stamp(file, version, kind, { iconPath })));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 module.exports = { numericVersion, strings, resources, retained, stamp, verify };
