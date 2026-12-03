@@ -607,7 +607,14 @@
       }
     },
     "261203-feat-wsmeta-sqlite-session-index-cold-start": {
-      "registered_at": "2026-12-03T05:05:05Z"
+      "registered_at": "2026-12-03T05:05:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T13:32:17Z"
+      }
     },
     "261203-refactor-whiteboard-storage-to-daemon-cache": {
       "registered_at": "2026-12-03T05:02:02Z",
