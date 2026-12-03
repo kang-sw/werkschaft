@@ -71,7 +71,7 @@ export function createStudioHostActions(S: StudioBridge, ui: HostActionUI) {
       const matches = groups.flatMap(g => g.cues.map(c => ({ g, c }))).filter(({ c }) => {
         const s = item!.clip!.steps[c.stepIndex]!;
         if (!target) return s[0] === (gizmo === "pole" ? "ik" : gizmo);
-        return canonical(String(s[1])) === canonical(target) || s[0] === target || target === "head" && s[0] === "look";
+        return (typeof s[1] === "string" && canonical(s[1]) === canonical(target)) || s[0] === target || target === "head" && s[0] === "look";
       });
       const match = matches.find(({ g }) => g.atS === state.playTime) ?? matches[0];
       const boneOK = !!match || state.vrmMeta?.bones?.includes(canonical(target));
@@ -101,7 +101,11 @@ export function createStudioHostActions(S: StudioBridge, ui: HostActionUI) {
     if (data.wsHostAction !== "invoke" || typeof data.requestId !== "string" || !data.requestId.length || typeof data.action !== "string") return false;
     const handled = data.action.startsWith("studio.");
     ack({ wsHostAction: "ack", requestId: data.requestId, handled });
-    if (handled) void dispatch(data.action, data.params).catch(toast);
+    // Let the frame receive its ack before rendering or opening another asset.
+    const action = data.action;
+    if (handled) requestAnimationFrame(() => {
+      setTimeout(() => { void dispatch(action, data.params).catch(toast); }, 0);
+    });
     return true;
   };
 }

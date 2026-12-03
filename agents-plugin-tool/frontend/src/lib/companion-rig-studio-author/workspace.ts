@@ -14,6 +14,7 @@ import { renderStudioInspector, studioButton, studioNode, studioText } from "./i
 import type { DrawerMode, StudioBridge, StudioItem, StudioClipAPI, StudioSelectOptions, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
+import { SIM_PRESETS } from "./sm-presets.ts";
 import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
 import { mountStudioDeck } from "./deck.ts";
@@ -118,7 +119,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       } else {
         S.syncStageMode?.();
       }
-    } else if (prev === "calibration") {
+    } else if (nextMode === "sm") {
+      S.stage?.setAuthorGizmo?.(null);
+      S.stage?.setCalibrationProp?.("none");
+      S.syncStageMode?.();
+    } else if (prev === "calibration" || prev === "sm") {
       S.stage?.setCalibrationProp?.("");
       S.syncStageMode?.();
       pose();
@@ -243,7 +248,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       let row = ends.findIndex(end => end + 4 <= x - half);
       if (row < 0) row = ends.length;
       ends[row] = x + half;
-      button.style.left = group.atS / Math.max(.01, duration) * 100 + "%";
+      const pct = (group.atS / Math.max(.01, duration) * 100).toFixed(2);
+      button.style.left = `clamp(${half + 2}px, ${pct}%, calc(100% - ${half + 2}px))`;
       button.style.top = row * 21 + "px"; button.style.width = half * 2 + "px";
       button.title = button.textContent || "";
       button.dataset.at = String(group.atS); S.ui.lane.append(button);
@@ -282,7 +288,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     });
   }
   async function postContext(previewAck?: string) {
-    if (!state.packInfo || !editable()) return;
+    if (!state.packInfo || !editable() || boundPack !== state.packInfo.id) return;
     const item = current(), clip = item?.kind === "clip-v2" ? item.clip : undefined;
     const body = contextBody(state.packInfo.id, false, previewAck);
     if (ambient) ambient.textContent = state.packInfo.id + " · " + (clip?.key ?? "—") + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
@@ -318,7 +324,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     drawerUi.resetDeleteArm();
     const unpackBtn = byId("studioUnpack");
     if (unpackBtn) unpackBtn.hidden = !editable() || !item?.stdRef;
-    if (item?.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);
+    if (item?.kind === "clip-v2" && item.clip && !baselines.has(item.key)) baselines.set(item.key, item.clip);
     if (manual && state.drawerMode !== "calibration" && state.drawerMode !== "sm") {
       state.drawerMode = drawerUi.timelineModeFor(item);
     }
@@ -435,6 +441,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   async function pack() {
+    // A simulator snapshot belongs to the previous pack; never restore it here.
+    driver.manual(); simulator.stop();
     if (boundPack && boundPack !== state.packInfo?.id) clearContext(boundPack);
     boundPack = "";
     const gen = ++packGeneration; events?.close(); events = undefined;
@@ -509,10 +517,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         if (gen === packGeneration) await context(applied ? command.id : undefined);
       }).catch(showError);
     });
-    boundPack = id;
     try {
       const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
       if (gen !== packGeneration) return;
+      boundPack = id;
       if (frame) frame.src = String(data.frame_url);
       if (status) status.textContent = studioText("js.companion.rig_studio.author.status_ready");
     } catch (error) { if (gen === packGeneration) { if (status) status.textContent = message(error); showError(error); } }
@@ -563,7 +571,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     previewStd, drawer: setDrawerMode, seek,
     cue(step, slot) { selectedStep = step; selectedSlot = slot; pose(); inspector(); },
     calibration: target => calibrationStrip.selectTarget(target),
-    simulator: (event, label) => simulator.focusEvent(event, label),
+    simulator: (event, label) => {
+      simulator.focusEvent(event, label);
+      const preset = SIM_PRESETS.find(p => p.id === event);
+      if (preset) void simulator.session.preset(preset).catch(showError);
+    },
     export: () => modals.openExportModal(), flash: key => deck.flashItem(key),
   });
 

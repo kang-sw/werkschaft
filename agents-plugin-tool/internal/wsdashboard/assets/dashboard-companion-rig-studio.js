@@ -742,16 +742,16 @@
       setPropMode(state.propId);
 
       if (stage?.loadVrm && state.manifest?.model) {
-        const modelUrl = "/api/companion/packs/" + encodeURIComponent(chosen.id) + "/" +
+        const modelUrl = "/api/companion/packs/" + encodeURIComponent(chosen.id) + "/assets/" +
           encodeURIComponent(state.manifest.model) + "?rev=" + encodeURIComponent(state.rev);
         const vrm = await stage.loadVrm(modelUrl, state.manifest.expressionMap || {}, state.calibration);
         if (gen !== bootGen) return;
         if (vrm) {
           state.vrmMeta = {
-            name: vrm.meta?.name || chosen.name || chosen.id,
-            metaVersion: String(vrm.meta?.metaVersion ?? "1"),
-            bones: Object.keys(vrm.humanoid?.humanBones || {}),
-            expressions: (vrm.expressionManager?.expressions || []).map(e => e.expressionName || e.name).filter(Boolean)
+            name: vrm.name || chosen.name || chosen.id,
+            metaVersion: vrm.metaVersion,
+            bones: vrm.bones,
+            expressions: vrm.expressions
           };
         }
       }
@@ -863,6 +863,7 @@
   }
 
   ui.track?.addEventListener("pointerdown", ev => {
+    if (ev.target.closest?.("button")) return;
     if (ev.button && ev.button !== 0) return;
     scrubbing = true;
     scrubPointerId = ev.pointerId ?? null;

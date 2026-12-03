@@ -363,8 +363,8 @@
       // preview runs on that same desk set, so the laptop stays visible with it.
       const deskSet = activePropId === "smartphone" || activePropId === "both" || !!clipPreview;
       for (const o of objs) {
-        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || deskSet;
-        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || activePropId === "both" || (!!clipPreview && o.visible);
+        if (o.name === "ws-colead-laptop") o.visible = activePropId !== "none" && (activePropId === "laptop" || deskSet);
+        else if (o.name === "ws-colead-phone") o.visible = activePropId !== "none" && (activePropId === "smartphone" || activePropId === "both" || (!!clipPreview && o.visible));
       }
       if (activePropId === "smartphone" || activePropId === "both") {
         // Held, inspectable foreground phone (and lit desk laptop when "both").
@@ -564,6 +564,8 @@
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
+      // Clip prop steps can show objects again; explicit None remains authoritative.
+      if (activePropId === "none") updatePropVisibility();
       requestRender();
     }
 

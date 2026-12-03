@@ -5,8 +5,9 @@ import type { HostActionUI } from "./host-actions.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
-const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 function fixture() {
+  Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; } });
   const calls: unknown[][] = [], acks: unknown[] = [];
   const item = { key: "wave", kind: "clip-v2", clip: { steps: [["at", 0], ["hips", [0, 0, 0]], ["at", 1], ["mark", "hello"], ["ik", "r_hand", [0, 0, 0]]] } as ClipV2Document,
     v2Asset: { duration: 2 } } as StudioItem;
@@ -30,7 +31,7 @@ test("ack is synchronous for every Studio action and unknown namespaces", async 
   const f = fixture(); let release!: () => void;
   f.S.selectClip = () => new Promise<void>(resolve => { release = resolve; });
   f.invoke("studio.clip.focus", { clip: "wave", t: 1 });
-  assert.equal(f.acks.length, 1); assert.equal(f.calls.length, 0); release(); await tick();
+  assert.equal(f.acks.length, 1); assert.equal(f.calls.length, 0); await tick(); release(); await tick();
   assert.equal(f.handle({ wsHostAction: "invoke", requestId: "", action: "studio.export.open" }, () => assert.fail()), false);
 });
 test("clip navigation converts frames, clamps, selects cues and previews bundled references", async () => {
@@ -46,32 +47,32 @@ test("clip navigation converts frames, clamps, selects cues and previews bundled
     const f = fixture(); f.invoke("studio.clip.focus", params); await tick(); assert.deepEqual(f.calls, [["toast"]]);
   }
 });
-test("bone selection resolves aliases, pole slots and calibration props safely", () => {
+test("bone selection resolves aliases, pole slots and calibration props safely", async () => {
   for (const target of ["rightHand", "hand_r", "r_hand"]) {
-    const f = fixture(); f.invoke("studio.bone.select", { gizmo: "pole", bone: target });
+    const f = fixture(); f.invoke("studio.bone.select", { gizmo: "pole", bone: target }); await tick();
     assert.ok(f.calls.some(c => c[0] === "cue" && c[1] === 4 && c[2] === "pole"));
   }
   for (const target of ["laptop", "smartphone", "ci_badge"]) {
-    const f = fixture(); f.invoke("studio.bone.select", { target }); assert.deepEqual(f.calls, [["drawer", "calibration"], ["calibration", target]]);
+    const f = fixture(); f.invoke("studio.bone.select", { target }); await tick(); assert.deepEqual(f.calls, [["drawer", "calibration"], ["calibration", target]]);
   }
   for (const params of [{}, { gizmo: "delete" }, { bone: "missing" }]) {
-    const f = fixture(); f.invoke("studio.bone.select", params); assert.deepEqual(f.calls, [["toast"]]);
+    const f = fixture(); f.invoke("studio.bone.select", params); await tick(); assert.deepEqual(f.calls, [["toast"]]);
   }
 });
-test("tabs, canonical simulator events, export checklist and unsupported actions", () => {
-  const f = fixture(); f.invoke("studio.tab.open", { tab: "simulator", event: "approval" });
+test("tabs, canonical simulator events, export checklist and unsupported actions", async () => {
+  const f = fixture(); f.invoke("studio.tab.open", { tab: "simulator", event: "approval" }); await tick();
   assert.deepEqual(f.calls, [["drawer", "sm"], ["sim", "approval", undefined]]);
-  const p = fixture(); p.invoke("studio.tab.open", { tab: "calibration", prop: "hat" });
+  const p = fixture(); p.invoke("studio.tab.open", { tab: "calibration", prop: "hat" }); await tick();
   assert.deepEqual(p.calls, [["drawer", "calibration"], ["calibration", "hat"]]);
   for (const event of SIM_PRESETS.map(p => p.id)) {
-    const f = fixture(); f.invoke("studio.sm.focus", { event, state: "idle" }); assert.deepEqual(f.calls, [["drawer", "sm"], ["sim", event, "idle"]]);
+    const f = fixture(); f.invoke("studio.sm.focus", { event, state: "idle" }); await tick(); assert.deepEqual(f.calls, [["drawer", "sm"], ["sim", event, "idle"]]);
   }
   for (const event of ["ask.open", "session.replying"]) {
-    const f = fixture(); f.invoke("studio.sm.focus", { event }); assert.deepEqual(f.calls, [["drawer", "sm"], ["toast"]]);
+    const f = fixture(); f.invoke("studio.sm.focus", { event }); await tick(); assert.deepEqual(f.calls, [["drawer", "sm"], ["toast"]]);
   }
-  const bad = fixture(); bad.invoke("studio.tab.open", { tab: "delete" }); assert.deepEqual(bad.calls, [["toast"]]);
+  const bad = fixture(); bad.invoke("studio.tab.open", { tab: "delete" }); await tick(); assert.deepEqual(bad.calls, [["toast"]]);
   for (const params of [{ tab: "calibration", prop: "missing" }, { tab: "sm", event: "ask.open" }, { tab: "timeline", prop: "laptop" }]) {
-    const f = fixture(); f.invoke("studio.tab.open", params); assert.deepEqual(f.calls, [["toast"]]);
+    const f = fixture(); f.invoke("studio.tab.open", params); await tick(); assert.deepEqual(f.calls, [["toast"]]);
   }
-  const exp = fixture(); exp.invoke("studio.export.open"); assert.deepEqual(exp.calls, [["export"]]);
+  const exp = fixture(); exp.invoke("studio.export.open"); await tick(); assert.deepEqual(exp.calls, [["export"]]);
 });

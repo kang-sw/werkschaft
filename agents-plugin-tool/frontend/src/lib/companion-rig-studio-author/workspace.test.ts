@@ -39,7 +39,7 @@ async function fixture() {
   const node = (id: string) => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id)!; };
   const timers = new Map<number, () => void>(); let timer = 0;
   const doc = { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] };
-  Object.assign(globalThis, { document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
+  Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; }, document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
     clearTimeout: (id: number) => timers.delete(id),
     window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
   const first = await asset();
@@ -440,7 +440,7 @@ test("embedded host actions acknowledge immediately and reject untrusted message
   send("studio.unknown", "https://wrong.test"); send("studio.unknown", "http://studio.test", {});
   send("studio.clip.focus", "https://wrong.test");
   assert.deepEqual(frame.messages, []); assert.equal(toasts, 0); assert.equal(selections, 0);
-  await tick();
+  await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick();
 });
 
 
@@ -452,10 +452,10 @@ test("host clip navigation seeks and export opens only the checklist request", a
     data: { wsHostAction: "invoke", requestId: "nav", action, params } });
   invoke("studio.clip.focus", { clip: "hips", frame: "30" });
   assert.deepEqual(frame.messages.at(-1), { wsHostAction: "ack", requestId: "nav", handled: true });
-  await tick(); assert.equal(f.state.playTime, 1); assert.equal(f.state.drawerMode, "timeline-v2");
-  invoke("studio.clip.focus", { clip: "hips", cue: "keep" }); await tick(); assert.equal(f.state.playTime, 0);
-  invoke("studio.tab.open", { tab: "simulator", event: "approval" }); assert.equal(f.state.drawerMode, "sm");
-  invoke("studio.export.open"); await tick();
+  await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick(); assert.equal(f.state.playTime, 1); assert.equal(f.state.drawerMode, "timeline-v2");
+  invoke("studio.clip.focus", { clip: "hips", cue: "keep" }); await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick(); assert.equal(f.state.playTime, 0);
+  invoke("studio.tab.open", { tab: "simulator", event: "approval" }); await new Promise<void>(resolve => setTimeout(resolve, 0)); assert.equal(f.state.drawerMode, "sm");
+  invoke("studio.export.open"); await new Promise<void>(resolve => setTimeout(resolve, 0)); await tick();
   assert.equal(f.nodes.get("exportModal")!.hidden, false);
   assert.deepEqual(requests, ["/api/companion/packs/one/export-check"]);
 });

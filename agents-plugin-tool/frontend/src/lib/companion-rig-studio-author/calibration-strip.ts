@@ -12,13 +12,13 @@ export interface CalibrationStrip {
 }
 
 interface BadgeAPI {
-  LIMITS: { offset: [number, number]; scale: [number, number] };
+  LIMITS: Record<"x" | "y" | "z" | "scale", [number, number]>;
   normalizeBadgeCalibration(cal: StudioCalibration | undefined): { enabled: boolean; offset: [number, number, number]; scale: number };
-  writeBadgeCalibration(cal: StudioCalibration, next: { enabled: boolean; offset: [number, number, number]; scale: number }): void;
+  writeBadgeCalibration(cal: StudioCalibration, next: { enabled?: boolean; x?: number; y?: number; z?: number; scale?: number }): void;
   resetBadgeCalibration(cal: StudioCalibration): void;
 }
 
-const DEFAULT_BADGE_LIMITS = { offset: [-0.2, 0.2] as [number, number], scale: [0.6, 1.6] as [number, number] };
+const DEFAULT_BADGE_LIMITS: BadgeAPI["LIMITS"] = { x: [-0.08, 0.08], y: [-0.08, 0.08], z: [-0.02, 0.04], scale: [0.6, 1.6] };
 
 function badgeAPI(): BadgeAPI {
   const c = (globalThis as { window?: { WsCompanion?: { vrmBadge?: BadgeAPI } } }).window?.WsCompanion?.vrmBadge;
@@ -35,7 +35,8 @@ function badgeAPI(): BadgeAPI {
       };
     },
     writeBadgeCalibration(cal, next) {
-      cal.badge = { enabled: !!next.enabled, offset: [...next.offset], scale: next.scale };
+      const cur = this.normalizeBadgeCalibration(cal);
+      cal.badge = { enabled: next.enabled ?? cur.enabled, offset: [next.x ?? cur.offset[0], next.y ?? cur.offset[1], next.z ?? cur.offset[2]], scale: next.scale ?? cur.scale };
     },
     resetBadgeCalibration(cal) {
       delete cal.badge;
@@ -209,8 +210,6 @@ export function mountCalibrationStrip(S: StudioBridge): CalibrationStrip {
     if (target === "ci_badge") {
       const api = badgeAPI();
       const b = api.normalizeBadgeCalibration(state.calibration);
-      const minMm = Math.round(api.LIMITS.offset[0] * 1000);
-      const maxMm = Math.round(api.LIMITS.offset[1] * 1000);
 
       const toggleGroup = studioNode("div", "rsa-cal-group");
       toggleGroup.append(studioNode("div", "rsa-cal-group-h", studioText("js.companion.rig_studio.cal.ci_badge")));
@@ -222,9 +221,8 @@ export function mountCalibrationStrip(S: StudioBridge): CalibrationStrip {
       chk.addEventListener("change", () => {
         if (readOnly) return;
         state.calibration = state.calibration || { props: {} };
-        const cur = api.normalizeBadgeCalibration(state.calibration);
         history.runTx({ kind: "calibration" }, () => {
-          api.writeBadgeCalibration(state.calibration!, { ...cur, enabled: chk.checked });
+          api.writeBadgeCalibration(state.calibration!, { enabled: chk.checked });
         });
         applyLive();
       });
@@ -240,18 +238,15 @@ export function mountCalibrationStrip(S: StudioBridge): CalibrationStrip {
         posGroup.append(makeSliderRow({
           id: "badge.off." + idx,
           label: axis,
-          min: minMm,
-          max: maxMm,
+          min: Math.round(api.LIMITS[axis.toLowerCase() as "x" | "y" | "z"][0] * 1000),
+          max: Math.round(api.LIMITS[axis.toLowerCase() as "x" | "y" | "z"][1] * 1000),
           step: 1,
           value: Math.round(b.offset[idx]! * 1000),
           disabled: readOnly,
           fmt: v => `${Math.round(v)}mm`,
           onInput: mm => {
             state.calibration = state.calibration || { props: {} };
-            const cur = api.normalizeBadgeCalibration(state.calibration);
-            const nextOff: [number, number, number] = [...cur.offset];
-            nextOff[idx] = Number((mm / 1000).toFixed(4));
-            api.writeBadgeCalibration(state.calibration, { ...cur, offset: nextOff });
+            api.writeBadgeCalibration(state.calibration, { [axis.toLowerCase()]: Number((mm / 1000).toFixed(4)) });
           },
         }));
       });
@@ -269,8 +264,7 @@ export function mountCalibrationStrip(S: StudioBridge): CalibrationStrip {
         fmt: v => v.toFixed(2) + "×",
         onInput: sc => {
           state.calibration = state.calibration || { props: {} };
-          const cur = api.normalizeBadgeCalibration(state.calibration);
-          api.writeBadgeCalibration(state.calibration, { ...cur, scale: Number(sc.toFixed(3)) });
+          api.writeBadgeCalibration(state.calibration, { scale: Number(sc.toFixed(3)) });
         },
       }));
       grid.append(toggleGroup, posGroup, scaleGroup);

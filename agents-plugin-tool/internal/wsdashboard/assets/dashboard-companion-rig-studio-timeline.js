@@ -325,7 +325,7 @@
         }
       } else if (item.kind === "clip" && !item.clip && item.saved && state.packInfo && C.fetchPackClip) {
         try {
-          const fetched = await C.fetchPackClip(state.packInfo, item.file || ("clips/" + item.key + ".clip.json"), state.rev);
+          const fetched = await C.fetchPackClip({ ...state.packInfo, rev: state.rev }, item.file || ("clips/" + item.key + ".clip.json"), signal);
           if (gen !== selectGen) return;
           if (fetched?.rev && state.rev && fetched.rev !== state.rev) {
             showBanner(tr("js.companion.rig_studio.err.conflict"), { error: true, reload: true });
