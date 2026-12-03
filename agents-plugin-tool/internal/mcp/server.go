@@ -119,6 +119,7 @@ type Server struct {
 	// userCommandsDiscovery is the lookup the tool list uses (ServerOptions
 	// .UserCommandsDiscovery); nil uses userCommands.
 	userCommandsDiscovery func() UserCommandHost
+	userAlerts            UserAlertHost
 	// execCutover is the harness of the bound conversation when its
 	// process launched with native shell tools removed (wsagent's exec
 	// cutover): the exec tools are listed, and Codex's fs.* read tools

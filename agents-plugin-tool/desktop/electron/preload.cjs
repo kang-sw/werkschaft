@@ -38,6 +38,8 @@ const CHANNELS = Object.freeze({
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
   BROWSER_STATE: 'ws:browser-state',
+  NOTIFY_CLICK: 'ws:notify-click',
+  NOTIFY_CLEAR_ATTENTION: 'ws:notify-clear-attention',
   NOTIFY: 'ws:notify',
   CAPTURE: 'ws:capture',
   DRAG: 'ws:drag',
@@ -165,13 +167,33 @@ function installNotify() {
     Array.from(String(value ?? ''), (c) => (c.length === 1 && c >= '\uD800' && c <= '\uDFFF' ? '�' : c))
       .slice(0, limit)
       .join('');
-  const notify = (title, body, tag) => request(
+  const notify = (title, body, tag, opts) => {
+    const extra = {};
+    if (opts && typeof opts === 'object' && (Object.getPrototypeOf(opts) === Object.prototype || Object.getPrototypeOf(opts) === null)) {
+      for (const key of ['urgency', 'sessionId', 'topic']) {
+        if (opts[key] !== undefined) extra[key] = opts[key];
+      }
+    }
+    return request(
     CHANNELS.NOTIFY,
-    { title: text(title, 200), body: text(body, 1000), tag: text(tag, 300) },
+    { title: text(title, 200), body: text(body, 1000), tag: text(tag, 300), ...extra },
     // A shell that does not answer counts as a failed native delivery.
     10000, false, false, (shown) => shown === true,
   );
-  expose('werkschaftNotify', Object.freeze({ notify }));
+  };
+  const listeners = new Set();
+  ipcRenderer.on(CHANNELS.NOTIFY_CLICK, (_event, notice) => {
+    for (const cb of [...listeners]) {
+      try { cb({ tag: notice.tag, sessionId: notice.sessionId, topic: notice.topic }); } catch {}
+    }
+  });
+  const onClick = (cb) => {
+    if (typeof cb !== 'function') return () => false;
+    listeners.add(cb);
+    return () => listeners.delete(cb);
+  };
+  const clearAttention = () => ipcRenderer.send(CHANNELS.NOTIFY_CLEAR_ATTENTION);
+  expose('werkschaftNotify', Object.freeze({ notify, onClick, clearAttention }));
 }
 
 // capture-bridge.js.

@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: eeb293b3ae7d9ed9
 sage-review-design-reviewed: eeb293b3ae7d9ed9
+completed: 2026-12-04
 ---
 
 # Agent User Call (ws/session.call_user) and Idle-Boundary Condition Alarm (/alarm)
@@ -205,6 +206,15 @@ Build Layer 1 end to end so any top-level lead connected to the dashboard daemon
 - Electron Node tests (`node --test` under `agents-plugin-tool/desktop/test/` (existing suites: `agents-plugin-tool/desktop/test/notify.test.cjs`, `agents-plugin-tool/desktop/test/native-bridges.test.cjs`, `agents-plugin-tool/desktop/test/preload.test.cjs`)): `preload.test.cjs` channel parity; `notify.cjs` & `native-bridges.cjs` tests covering backward-compatible 3-arg notify, additive `{ urgency, sessionId, topic }`, `flashFrame(true)` / focus clear, `dock.bounce`, and `NOTIFY_CLICK` push on click.
 - Frontend TS tests (`npm run verify` under `agents-plugin-tool/frontend/`): `user-alert.test.ts` covering `normal` vs `alarm` WebAudio synthesis scheduling, autoplay-blocked fallback, cross-tab claim dedupe, played-`alert_id` `localStorage` memory (TTL pruning + visual-only replay on reload/reconnect without replaying audio), and dismiss broadcast + daemon dismiss call.
 
+### Result (1e92d6ce) - 2026-12-04
+
+- **Landed:** `fabd0dcb`, `9ad32b5d`, `35e79486`, `91f5c2ff`, `1e92d6ce`, plus `code-review-lite` follow-up `76c8e398`.
+  - Backend: `UserAlertRouter`, `AlertRoutePolicy`/`FanOutAlertPolicy`, `UserAlertSink`, RAM-only `LocalDashboardSink` (cap `16`, TTL `30m`, zero disk I/O, SSE/WS replay + live push), `POST /api/alerts/<id>/dismiss` (`TrustedWrite`), `POST /internal/user-alert` (`accessExempt` loopback+bearer+empty `Origin`, explicit `daemonCurlAccessExemptPolicy` `false`), `ws/session.call_user` MCP tool (`toolsot/13_session.d.ts`, top-level-lead-only gate, loopback HTTP fallback, `agents-plugin-wsflow/runtime.json`, 159-tool codegen/golden sync).
+  - Electron: additive `{ urgency, sessionId, topic }` in `desktop/electron/{ipc-channels,preload,notify,native-bridges,main}.cjs`, `NOTIFY_CLICK` + `NOTIFY_CLEAR_ATTENTION`, `flashFrame(true)` / `app.dock.bounce`, focus & dismiss clearing, secondary-window silence.
+  - Frontend: strict ESM TS `frontend/src/user-alert.ts` + `user-alert.test.ts` (zero-asset WebAudio normal chime & 4.5s/120s alarm cadence, exclusive `navigator.locks` + deterministic `CLAIM_SETTLE_MS` BroadcastChannel/localStorage cross-tab election & late-claim loser yield, 30m played-`alert_id` replay memory, focus/urgency OS notify policy, borderless `.d-ualert-*` banner with `role="alert"` and Escape dismiss), `/s/user-alert-<hash>.mjs` (`user_alert_asset.go`), `dashboard-stream.js` / `dashboard-notifications.js` + `#ws-topic=` jump, and 5 `js.alert.*` keys across all 11 locale tables.
+- **Decisions / deviations:** `daemonCurlAccessExemptPolicy` explicitly excludes `/internal/user-alert`; `code-review-lite` finding on non-atomic cross-tab claim races resolved in `76c8e398` by serializing election via Web Locks + settle-window fallbacks and deferred-delivery concurrent tests.
+- **Verification:** Go `-race` suites (`internal/mcp`, `internal/wsdashboard`, `cmd/ws-mcp`, `internal/wsi18n`), Electron `node --test` (`43/43`), and frontend `npm run verify && node build.mjs --check` (`685/685`, 21 bundles) all pass.
+
 ---
 
 ### Phase 2: `/alarm` User Slash Command, Memory-First Alarm Store & Idle-Boundary 2-Stage Watcher
@@ -265,6 +275,15 @@ Full end-to-end invariant stress tests and shipped lead manual guidance are comp
 - Go unit tests: alarm store CRUD, caps, lazy SQLite open/reload, zero-I/O read path, one-shot disarm via `CallUser`; HTTP route tests (localhost/same-origin checks, hosted-only refusal, SSE `user-alarms` rev bump); `wsagent` `OnLeadIdle`/`OnLeadBusy`/`alarmCheckOnly` tests; watcher unit tests with fake `SupervisorPool` and fake clock verifying debounce, batching, and cancellation on busy.
 - Frontend TS & Node tests: `/alarm` parser unit tests (`npm run verify`) and composer intercept regression test verifying `/alarm` never hits the message outbox.
 
+### Result (d2de44da) - 2026-12-04
+
+- **Landed:** `33eafc88`, `b5b08438`, `fb7fb818`, `f4c4a491`, `0ae5e1e0`, `6242c083`, `25dd941e`, `6183d65e`, `55fb1bc6`, `d2de44da`.
+  - Alarm store & HTTP/SSE: memory-first Storage Type 2 SQLite `internal/wsalarm/store.go` (`user-alarms.db`, lazy open, single-tx schema+first insert, `Ops()` counter, 16-alarm & 500-rune caps, RAM-only `ActivityFingerprint` + rejection memory & 60s cooldown + `evalPending`), `WhiteboardStores.AuditVersion` (`activity=false`), `wsagent.TopLevelLeadTarget` (resident-only), `/s/<rid>/alarms` (`GET`, `POST`, `DELETE`, `DELETE /<id>`), `event: user-alarms` (`{"rev": N}`), atomic `SetAlarmDisarmer` on `CallUser` dispatch acceptance, and `SessionForgotten` / `BeforeUnlock` teardown.
+  - Watcher & `wsagent` hooks: `internal/wsalarm/watcher.go` (8s injectable debounce, `OnLeadBusy` timer + Stage 1 ctx cancellation, `evalPending` preservation across `DaemonInternal` turns and cancelled runs, 30-record pinned ring + held board snapshot + RAM-only active child/exec summary, explicit JSON reply schema in system prompt, `<ws:alarm-check>` delivery requiring matching `alarm_id`, post-turn rejection recording & delivery finalization race guard) and `internal/wsagent/` (`OnLeadBusy`, `OnLeadTurnSettled`, `OnLeadIdle`, `OnLeadClosed`, `alarmCheckOnly`/`DaemonInternal` provenance across native compaction & pooled rotation boundaries, `DeliverAlarmCheck`, `ActiveChildrenSummary`, `RunAlarmWatcher` on `small` `PureOneShot`).
+  - Frontend `/alarm`: strict ESM TS `frontend/src/alarm-command.ts` + `alarm-command.test.ts`, `/s/alarm-command-<hash>.mjs` (`alarm_command_asset.go`), synchronous `/alarm` intercept before outbox/sendCommand (`dashboard-composer-delivery.js`, `dashboard-composer-pickers.js`), borderless `.d-ualarm-*` chip & accessible popover, `user-alarms` SSE sync & session reset isolation, 18 `js.alarm.*` keys across all 11 locale tables, and `testdata/composer-alarm.test.cjs`.
+- **Decisions / deviations:** Alarm-only turns queue external inbox/mail steering so incoming real activity gets a separate turn; native auto-compaction inside an ordinary turn retains external provenance while daemon-triggered compaction/nudge/pooled rotations carry `DaemonInternal: true`; watcher shutdown joins before closing boards, alarm store, and ephemeral pool.
+- **Verification:** `internal/wsalarm` `-race` PASS; targeted `internal/wsagent`, `internal/wsdashboard`, `cmd/ws-mcp`, `internal/wsi18n` `-race` PASS; `frontend` `npm run verify && node build.mjs --check` PASS (`685/685`); `TestFrontendComposerAlarmContracts` (`8/8`) & `TestFrontendComposerSleepContracts` (`9/9`) PASS; `TestTestwaitRatchet` PASS; `GOOS=windows go vet ./...` PASS.
+
 ---
 
 ### Phase 3: End-to-End Guard Verification, Shipped Lead Guidance & Operational Polish
@@ -301,3 +320,22 @@ Lock down all safety invariants with comprehensive end-to-end tests, add concise
 - Run `npm run verify` and `node build.mjs --check` in `agents-plugin-tool/frontend/`.
 - Run Electron `node --test` suites in `agents-plugin-tool/desktop/test/`.
 - Confirm `WSRSRC_REGEN=1` produces a clean, zero-drift resource manifest and `runtime.json` passes all contract tests.
+
+### Result (76c8e398) - 2026-12-04
+
+- **Landed:** `5966b2c1`, `93ca5dcba`, `0f88a770`, `dc6726cc`, `b2c6e456`, `f72d7fdc`, `c8905a20`, `76c8e398`.
+  - End-to-end invariant matrix: `cmd/ws-mcp/useralarms_e2e_test.go`, `internal/wsagent/alarms_watcher_integration_test.go`, and `internal/mcp/whiteboard_audit_version_test.go` covering all 10 invariants with real `Runner`, `Store`, `Watcher`, `WhiteboardStores`, pinned ring, `Daemon`, `UserAlertRouter`, `LocalDashboardSink`, HTTP/SSE, and MCP `session.call_user` (loop prevention, direct & queued-input rejection + 240-rune summary + 60s cooldown, real 5-child burst coalescing + debounce/queued/standalone `DaemonInternal` compaction interruption, in-flight Stage 1 cancellation & late-reply discard, 4-alarm single-call batching, one-shot disarm + queued zero-client replay + dismiss + dispatch-failure retention, pluggable local/chat/email `AlertRoutePolicy`, delegate & parented lead-scoped worker refusal, zero-file-I/O & zero-board-lease-renewal measurement, and session close/forget cleanup).
+  - Hardening fixes discovered during Phase 3 & `code-review-lite`: added non-renewing `AuditSnapshotNoActivity` for background alarm snapshots (preserving user-triggered `AuditSnapshot` lease renewal), wired `sessionForgotten` to invalidate active watcher timers/in-flight runs, hardened focus restoration on banner/popover dismissal, and serialized cross-tab user-alert election before playback (`76c8e398`).
+  - Shipped guidance & contracts: added downstream-neutral `session.call_user` and `<ws:alarm-check>` guidance to `agents-plugin-wsflow/rsrc/lead-workflow-manual/lead-workflow-manual.md`, regenerated `agents-plugin-wsflow/rsrc/manifest.json` (`WSRSRC_REGEN=1`), and verified `generate-package-assets.py --check`.
+- **Decisions / deviations:** Split the 10-invariant E2E matrix across `cmd/ws-mcp`, `internal/wsagent`, and `internal/mcp` to assert package-private zero-I/O and lease-due counters without exposing test-only hooks; used canonical `rec.Root` in E2E tests for macOS `/var` symlink parity; existing Electron focus/attention-clear and topic-navigation regressions already passed (`43/43`) without desktop edits.
+- **Verification (post-review HEAD `76c8e398`):**
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsalarm/... ./internal/wsrsrc/...` — PASS (`wsalarm` 1.781s, `wsrsrc` 5.701s).
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 25m -run 'Test(UserAlarm|UserAlert|LocalDashboardSink|DaemonDispatchUserAlert|InternalUserAlert|SessionCallUser|WhiteboardAuditVersion|AuditVersion|Alarm|LeadIdle|LeadBusy|LeadTurnSettled|DeliverAlarmCheck|RunAlarmWatcher|ActiveChildren|TopLevelLeadTarget|RuntimeManifest|Rsrc|GeneratedAsset|AlarmCommand|FrontendComposerSleep|FrontendComposerAlarm)' ./internal/mcp/... ./internal/wsagent/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` — PASS (`mcp` 5.082s, `wsagent` 6.675s, `wsdashboard` 11.054s, `cmd/ws-mcp` 6.347s).
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsi18n/... -run 'TestOtherTables|TestPlaceholders|TestDuplicate|TestTable|TestI18n'` — PASS (2.290s).
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -short -count=1 -run TestTestwaitRatchet ./internal/wstestutil` — PASS (1.082s).
+  - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS (0 diagnostics).
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs --check` — PASS (`685/685`, 21 bundles).
+  - `cd agents-plugin-tool/desktop && node --test test/notify.test.cjs test/native-bridges.test.cjs test/preload.test.cjs` — PASS (`43/43`).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — PASS.
+  - `python3 -m unittest discover -s agents-plugin-wsflow/tests` — 206 tests, 3 skipped, only pre-existing unrelated baseline failure (`internal/wschat/schema.go:165,174`); zero new failures.
+  - `git diff --check` — PASS.

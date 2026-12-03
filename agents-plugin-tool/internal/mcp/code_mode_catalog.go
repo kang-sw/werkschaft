@@ -193,6 +193,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isNoteMutationTool(name) && !ck.TopLevelLead {
 			continue
 		}
+		if name == sessionCallUserTool && !ck.TopLevelLead {
+			continue
+		}
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
 			continue
 		}

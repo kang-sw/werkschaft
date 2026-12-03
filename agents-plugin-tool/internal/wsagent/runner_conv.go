@@ -16,6 +16,14 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Alarm provenance and activity are loop-owned and never persisted.
+	alarmActivityGen     uint64
+	alarmCheckPending    bool
+	alarmCheckReport     string
+	turnAlarmCheckOnly   bool
+	turnDaemonInternal   bool
+	alarmNudgeSuppressed bool
+
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
 	r                 *Runner

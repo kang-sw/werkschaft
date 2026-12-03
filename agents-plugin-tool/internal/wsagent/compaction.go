@@ -965,6 +965,13 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 
 // compactIdle precedes inbox reads. All crossing/lifecycle state is in memory.
 func (c *conv) compactIdle() bool {
+	defer func() {
+		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
+			c.finishAlarmCompactionBoundary()
+			c.armIdle()
+			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
+		}
+	}()
 	defer c.publishCompaction(false)
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
@@ -1060,6 +1067,8 @@ func (c *conv) compactIdle() bool {
 			return false
 		}
 		c.compactPending = nil
+		c.notifyLeadBusy()
+		c.turnDaemonInternal = true
 		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled() {
 			req.stage1 = false
 			if req.lead == nil {
@@ -1333,6 +1342,7 @@ postCompact:
 		}
 		c.compactNote = ""
 		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
+		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
@@ -2090,6 +2100,10 @@ func withoutNewestRingCompact(records []wslive.RingRecord) []wslive.RingRecord {
 // stageCompactionNudge prepares the note and the levels its delivery covers.
 // A jump from below soft still uses the first advisory's wording.
 func (c *conv) stageCompactionNudge(hard float64) {
+	if c.turnAlarmCheckOnly || c.alarmCheckPending || c.alarmNudgeSuppressed {
+		c.compactNudge = compactionNudge{}
+		return
+	}
 	if !c.rec.Lead && (c.compactWorkerBand > 0 || (c.workerUsesMidTurnCompactionSteers() && !c.r.durableProcess(c.rec.Backend))) {
 		// Steer-capable external workers receive mid-turn escalating milestone
 		// steers during active turns; avoid waking an idle worker with a
@@ -2162,7 +2176,7 @@ func (c *conv) consumeCompactionNudge() {
 
 func (c *conv) compactionNudgeReady() bool {
 	// A worker may still be waiting for the harness to resume its held turn.
-	return c.compactNudge.standalone && c.compactUsageFresh && c.proc != nil &&
+	return !c.turnAlarmCheckOnly && !c.alarmCheckPending && !c.alarmNudgeSuppressed && c.compactNudge.standalone && c.compactUsageFresh && c.proc != nil &&
 		!c.compacting && !c.compactCommand && c.compactPending == nil && c.compactNote == "" &&
 		(c.rec.Lead || c.bgTasks == 0 && c.bgGraceTimer == nil)
 }
@@ -2239,6 +2253,15 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	defer func() { c.publishCompaction(completed) }()
 	switch ev.Phase {
 	case wslive.CompactStart:
+		if !c.compacting {
+			c.notifyLeadBusy()
+		}
+		// Native auto-compaction may happen inside an ordinary model turn.
+		// That turn still owns real input; only a separate compaction turn
+		// carries daemon provenance through its eventual settlement.
+		if !c.turn || c.compactCommand || c.compactInternalTurn {
+			c.turnDaemonInternal = true
+		}
 		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {

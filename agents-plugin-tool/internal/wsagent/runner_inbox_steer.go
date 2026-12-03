@@ -9,7 +9,7 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // a backend that takes no message mid-turn, or a rejoin that cannot tell
 // whether the turn runs (wrapHold), keeps it held.
 func (c *conv) steer() {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn || c.turnAlarmCheckOnly {
 		return
 	}
 	if c.released() != "" {

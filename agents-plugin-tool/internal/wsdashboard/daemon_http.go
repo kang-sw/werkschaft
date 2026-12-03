@@ -84,6 +84,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(DaemonBridgeReplyPath, d.handleDaemonBridgeReply)
 	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
 	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)
+	mux.HandleFunc("/api/alerts/", d.handleUserAlertDismiss)
+	mux.HandleFunc("/internal/user-alert", d.handleInternalUserAlert)
 	d.registerCompanionPackRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
@@ -129,6 +131,55 @@ func (d *Daemon) Handler() http.Handler {
 		return d.remoteChatGuard(guarded)
 	}
 	return d.remoteChatGuard(hostGuard(guarded))
+}
+
+func (d *Daemon) handleUserAlertDismiss(w http.ResponseWriter, r *http.Request) {
+	local, own := TrustedWrite(r)
+	if !local {
+		http.NotFound(w, r)
+		return
+	}
+	if !own {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/alerts/"), "/dismiss")
+	if !ok || strings.TrimSpace(id) == "" || strings.Contains(id, "/") {
+		http.Error(w, "non-empty alert ID required", http.StatusBadRequest)
+		return
+	}
+	d.LocalAlertSink().Dismiss(id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alert_id": id})
+}
+
+func (d *Daemon) handleInternalUserAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !d.endpointBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !localViewer(r) || r.Header.Get("Origin") != "" {
+		http.Error(w, "loopback machine caller required", http.StatusForbidden)
+		return
+	}
+	var alert UserAlert
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&alert); err != nil {
+		http.Error(w, "malformed alert JSON", http.StatusBadRequest)
+		return
+	}
+	result, err := d.DispatchUserAlert(r.Context(), alert)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // hostGuard refuses a request whose Host header is not a loopback name. A

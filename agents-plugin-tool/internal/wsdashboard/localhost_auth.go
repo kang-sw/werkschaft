@@ -109,7 +109,7 @@ func accessExempt(r *http.Request) bool {
 		// The token route checks the session bearer, the change route the
 		// endpoint token (credential_routes.go).
 		return r.Method == http.MethodPost && loopbackExemptCaller(r)
-	case MetaAgentRecordPath, MetaHostedDescendantPath, MetaUnregisterCheckPath, MetaPrunePath:
+	case MetaAgentRecordPath, MetaHostedDescendantPath, MetaUnregisterCheckPath, MetaPrunePath, "/internal/user-alert":
 		// Machine-only metadata routes: loopback + no Origin + Bearer endpoint token.
 		return r.Method == http.MethodPost && loopbackExemptCaller(r)
 	}

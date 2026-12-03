@@ -241,6 +241,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		},
 	}
+	d.SetAlarmDisarmer(opts.AlarmDisarmer)
+	d.initUserAlerts()
 	d.piLogin.daemon = d
 	if d.accountSlots != nil {
 		if err := d.accountSlots.Load(); err != nil {

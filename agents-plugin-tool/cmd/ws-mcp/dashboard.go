@@ -31,6 +31,22 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+// CallUser uses the daemon's channel router for an authenticated MCP lead.
+func (h *proxyHost) CallUser(ctx context.Context, req mcp.UserAlertRequest) (mcp.UserAlertResult, error) {
+	d := h.live.Load()
+	if d == nil {
+		return mcp.UserAlertResult{}, fmt.Errorf("user alerts require the dashboard daemon; start Werkschaft or reconnect after daemon startup")
+	}
+	result, err := d.DispatchUserAlert(ctx, wsdashboard.UserAlert{
+		ReplyID: req.ReplyID, Title: req.Title, Message: req.Message,
+		Urgency: req.Urgency, Topic: req.Topic, AlarmID: req.AlarmID,
+	})
+	return mcp.UserAlertResult{
+		AlertID: result.AlertID, Status: result.Status, DeliveredTo: result.DeliveredTo,
+		AlarmDisarmed: result.AlarmDisarmed,
+	}, err
+}
+
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
 // The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
 // detached through wsdashboard.Ensure; running it by hand is for diagnosis
@@ -198,6 +214,7 @@ func dashboardCommand(args []string) {
 	// the lock); their holders' records and exits go through execLink.
 	execLink := &hostedExecLink{}
 	cron := &cronHost{}
+	alarmsHost := &userAlarmsHost{}
 	holders := newDashboardHolders(dir, logw, execLink)
 	// Mail sender labels read the runner and the daemon once each exists.
 	labels := &mailLabels{}
@@ -239,7 +256,7 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -361,7 +378,10 @@ func dashboardCommand(args []string) {
 		HostedExecJobs: func() map[string]int { return host.exec.Load().RunningOwners() },
 		// A session that left the index may have ended for good: its
 		// scheduled prompts go once the runner no longer knows it.
-		SessionForgotten: func(id string) { cron.sessionForgotten(agents, id) },
+		SessionForgotten: func(id string) {
+			cron.sessionForgotten(agents, id)
+			alarmsHost.sessionForgotten(id)
+		},
 		// The companion director's lightweight warm pool, shared across the
 		// daemon's registered harness backends.
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
@@ -379,6 +399,7 @@ func dashboardCommand(args []string) {
 			onHired.Store(&hiredFn)
 		},
 		BeforeUnlock: func() {
+			alarmsHost.closeWatcher()
 			remoteStartupMu.Lock()
 			cancelRemoteMail()
 			stopRemoteMail.call()
@@ -402,6 +423,7 @@ func dashboardCommand(args []string) {
 			run(stopTrackers.call)
 			// Under the lock, so the successor never fires the same schedules.
 			run(func() { cron.close(logw) })
+			run(func() { alarmsHost.close(logw) })
 			// And so the successor's user commands are the only ones that commit.
 			run(func() {
 				if u := host.userCmds.Load(); u != nil {
@@ -521,6 +543,21 @@ func dashboardCommand(args []string) {
 	}
 	// Settled either way: a lead that connected during the start lists its tools now.
 	close(userCmdsReady)
+	if alarms, err := openUserAlarms(dir, alarmTargets{agents}, boards, daemon.UserAlarmsChanged, logw); err != nil {
+		fmt.Fprintf(logw, "dashboard: alarms unavailable: %v\n", err)
+	} else {
+		alarms.watcher = newAlarmWatcher(alarms, agents, boards, ephemeralPool, host, logw)
+		alarmsHost.alarms.Store(alarms)
+		daemon.SetUserAlarms(alarms)
+		daemon.SetAlarmDisarmer(alarms.Disarm)
+		// Recheck after binding: a forgotten notice during open had no store
+		// to clean up yet. This examines only sessions with active alarms.
+		if len(alarms.store.Sessions()) != 0 {
+			if _, err := alarms.store.Reconcile(alarms.runner.Exists); err != nil {
+				fmt.Fprintf(logw, "dashboard: alarm reconciliation: %v\n", err)
+			}
+		}
+	}
 	// The jobs a predecessor left are settled: the runner's report holds,
 	// sleep and close cascade read them from now on.
 	if hostedExec != nil {
@@ -596,6 +633,7 @@ func dashboardCommand(args []string) {
 		}
 	}
 	cron.close(logw)
+	alarmsHost.close(logw)
 	stopAllTrackers()
 	companion.Close()
 	closePool()

@@ -7,11 +7,36 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
+// AuditVersion peeks at an already-held board without renewing its idle lease
+// or serializing its contents. An absent board has no activity fingerprint.
+func (s *WhiteboardStores) AuditVersion(root, replyID string) string {
+	if root == "" || replyID == "" {
+		return ""
+	}
+	version, err := s.withHeldBoard(root, replyID, false, func(board *wswhiteboard.BoardDB) (uint64, error) {
+		return board.Revision(), nil
+	})
+	if err != nil {
+		return ""
+	}
+	return version
+}
+
 // AuditSnapshot reads only an already held BoardDB. It never opens a store;
 // instance plus revision protects results across board replacement/reopening.
 func (s *WhiteboardStores) AuditSnapshot(root, replyID, topic string) ([]byte, string, error) {
+	return s.auditSnapshot(root, replyID, topic, true)
+}
+
+// AuditSnapshotNoActivity reads an already held BoardDB without renewing its
+// idle lease. Alarm evaluation is background observation, not user activity.
+func (s *WhiteboardStores) AuditSnapshotNoActivity(root, replyID, topic string) ([]byte, string, error) {
+	return s.auditSnapshot(root, replyID, topic, false)
+}
+
+func (s *WhiteboardStores) auditSnapshot(root, replyID, topic string, activity bool) ([]byte, string, error) {
 	var payload []byte
-	version, err := s.withHeldBoard(root, replyID, true, func(board *wswhiteboard.BoardDB) (revision uint64, err error) {
+	version, err := s.withHeldBoard(root, replyID, activity, func(board *wswhiteboard.BoardDB) (revision uint64, err error) {
 		payload, revision, err = board.AuditSnapshot(topic)
 		return revision, err
 	})

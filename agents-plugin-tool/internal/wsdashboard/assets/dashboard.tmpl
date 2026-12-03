@@ -1,5 +1,5 @@
 {{define "capture"}}{{if .Frame}}<script src="/s/{{.Assets.FrameCaptureFile}}"></script>{{else}}<script>{{.Assets.CaptureScript}}</script>{{end}}{{end}}{{define "session"}}<!DOCTYPE html>
-<html data-mode="{{.Mode}}" data-rid="{{.ReplyID}}"{{if .Assets.BoardAuditFile}} data-board-audit-module="/s/{{.Assets.BoardAuditFile}}"{{end}}{{if .HasBoard}} data-board-incarnation="{{.BoardIncarnation}}"{{end}}{{with .Worktree}} data-worktree="{{.}}"{{end}} data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}{{if .Hosted}} data-hosted="1"{{end}}{{if .IsChild}} data-child="1"{{end}}{{if .CanEditSettings}} data-can-edit-settings="1"{{end}}{{if .HandedOff}} data-handed="1"{{end}}{{with .Terminal}} data-term="{{.}}"{{end}}{{if .Frame}} data-frame="1" data-kind="{{.Kind}}"{{end}}{{if .Compact}} data-compact="1"{{end}}>
+<html data-mode="{{.Mode}}" data-rid="{{.ReplyID}}"{{if .Assets.BoardAuditFile}} data-board-audit-module="/s/{{.Assets.BoardAuditFile}}"{{end}}{{if .Assets.AlarmCommandFile}} data-alarm-command-module="/s/{{.Assets.AlarmCommandFile}}"{{end}}{{if .HasBoard}} data-board-incarnation="{{.BoardIncarnation}}"{{end}}{{with .Worktree}} data-worktree="{{.}}"{{end}} data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}{{if .Hosted}} data-hosted="1"{{end}}{{if .IsChild}} data-child="1"{{end}}{{if .CanEditSettings}} data-can-edit-settings="1"{{end}}{{if .HandedOff}} data-handed="1"{{end}}{{with .Terminal}} data-term="{{.}}"{{end}}{{if .Frame}} data-frame="1" data-kind="{{.Kind}}"{{end}}{{if .Compact}} data-compact="1"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{if .Worktree}}{{.Workspace}} · {{.WorktreeBranch}} - Werkschaft (alpha){{else}}{{template "stitle" .}}{{end}}</title>
 {{if .Frame}}<link rel="stylesheet" href="/s/{{.Assets.FrameWhiteboardFile}}">{{if .Terminal}}
@@ -70,7 +70,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 <script>{{.Assets.TerminalScript}}</script>{{end}}{{if and .SysOpen (not .Worktree)}}
 <script>{{.Assets.WebScript}}</script>{{end}}
 <script>{{.Assets.SelectAllScript}}</script>
-<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>{{end}}
+<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}</script>{{end}}
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
@@ -134,7 +134,8 @@ window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.St
 window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.SceneFiles}}
 window.wsCompanionSceneModules = { {{range $id, $file := .Assets.SceneFiles}}{{$id}}: "/s/{{$file}}", {{end}}};{{end}}{{if .Assets.EphemeralAuditFile}}
 window.wsEphemeralAuditModule = "/s/{{.Assets.EphemeralAuditFile}}";{{end}}{{if .Assets.RemoteChatFile}}
-window.wsRemoteChatModule = "/s/{{.Assets.RemoteChatFile}}";{{end}}
+window.wsRemoteChatModule = "/s/{{.Assets.RemoteChatFile}}";{{end}}{{if .Assets.UserAlertFile}}
+window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}
 window.wbMath = function () {
 {{.Assets.MathInit}}};
 window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
@@ -513,7 +514,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.UsageScript}}</script>
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
-<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
+<script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
 {{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>

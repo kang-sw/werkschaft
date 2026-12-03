@@ -75,6 +75,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	opts := mcp.ServerOptions{Root: root, Version: version, SourceCommit: sourceCommit,
 		Env: c.env, OwnerPID: c.hello.OwnerPID, Harness: c.hello.Harness, Diag: c.stderr}
 	if c.host != nil {
+		opts.UserAlerts = c.host
 		opts.BoardOwner = true
 		opts.Boards = c.host.boards
 		opts.WhiteboardSeen = c.host.whiteboardSeen

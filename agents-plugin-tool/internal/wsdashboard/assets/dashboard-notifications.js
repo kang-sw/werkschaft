@@ -154,3 +154,85 @@
       if (t && t.closest && t.closest("#csend")) notifAsk();
     });
   }
+  // --- user-directed alerts (call_user / alarms) -------------------------------
+  // Lazy-loads the TypeScript user-alert module (window.wsUserAlertModule) and
+  // queues early reconnect/replay events until it resolves so no alert is lost.
+  var userAlertApi = null, userAlertLoading = null, userAlertQueue = [], userAlertClickBound = false;
+  function userAlertGo(sessionId, topic) {
+    var t = typeof topic === "string" ? topic.trim() : "";
+    if (!sessionId) return;
+    if (t) {
+      if (!shell && sessionId === rid && typeof focusTopicNote === "function") {
+        focusTopicNote(t);
+        return;
+      }
+      if (sessionId !== rid) saveDraft();
+      go("/s/" + encodeURIComponent(sessionId) + "#ws-topic=" + encodeURIComponent(t));
+      return;
+    }
+    notifGo(sessionId);
+  }
+  function userAlertBindNativeClick() {
+    if (userAlertClickBound || framed || window.werkschaftSecondary === true) return;
+    var bridge = window.werkschaftNotify;
+    if (!bridge || typeof bridge.onClick !== "function") return;
+    userAlertClickBound = true;
+    bridge.onClick(userAlertClick);
+  }
+  function userAlertFlush(api) {
+    var pending = userAlertQueue;
+    userAlertQueue = [];
+    pending.forEach(function (item) {
+      if (item.kind === "alert") api.receiveAlert(item.payload);
+      else if (item.kind === "dismiss") api.handleRemoteDismiss(item.alertId);
+      else if (item.kind === "click") api.handleNotificationClick(item.payload);
+    });
+  }
+  function userAlertEnsure() {
+    if (framed || window.werkschaftSecondary === true) return null;
+    userAlertBindNativeClick();
+    if (userAlertApi) return userAlertApi;
+    if (userAlertLoading || !window.wsUserAlertModule) return null;
+    userAlertLoading = import(window.wsUserAlertModule).then(function (mod) {
+      userAlertLoading = null;
+      if (!mod || typeof mod.mountUserAlerts !== "function") { userAlertQueue = []; return; }
+      userAlertApi = mod.mountUserAlerts({ navigate: userAlertGo });
+      userAlertFlush(userAlertApi);
+    }).catch(function () {
+      userAlertLoading = null;
+      userAlertQueue = [];
+    });
+    return null;
+  }
+  function userAlertReceive(ev) {
+    if (framed || window.werkschaftSecondary === true) return;
+    var api = userAlertEnsure();
+    if (api) api.receiveAlert(ev);
+    else userAlertQueue.push({ kind: "alert", payload: ev });
+  }
+  function userAlertRemoteDismiss(alertId) {
+    if (framed || window.werkschaftSecondary === true) return;
+    var api = userAlertEnsure();
+    if (api) api.handleRemoteDismiss(alertId);
+    else userAlertQueue.push({ kind: "dismiss", alertId: alertId });
+  }
+  function userAlertClick(payload) {
+    if (framed || window.werkschaftSecondary === true || !payload) return;
+    var tag = typeof payload.tag === "string" ? payload.tag : "";
+    if (tag.indexOf("ws-call-user:") !== 0) return;
+    var api = userAlertEnsure();
+    if (api) { api.handleNotificationClick(payload); return; }
+    if (window.wsUserAlertModule) {
+      userAlertQueue.push({ kind: "click", payload: payload });
+      return;
+    }
+    if (payload.sessionId) userAlertGo(payload.sessionId, payload.topic || "");
+    var id = tag.slice("ws-call-user:".length).trim();
+    if (id && typeof fetch === "function") {
+      fetch("/api/alerts/" + encodeURIComponent(id) + "/dismiss", { method: "POST", credentials: "same-origin" }).catch(function () {});
+    }
+  }
+  userAlertBindNativeClick();
+  if (!framed && window.werkschaftSecondary !== true && !userAlertClickBound) {
+    window.addEventListener("load", userAlertBindNativeClick, { once: true });
+  }
