@@ -18,22 +18,30 @@
       <div class="m-group">
         <span class="m-lbl">비교</span>
         <div class="m-seg" id="m-polish-mode" role="group" aria-label="Before / After 전환">
-          <button type="button" class="m-opt" data-mode="before" aria-pressed="false">Before (현행 105768de5)</button>
-          <button type="button" class="m-opt is-on" data-mode="after" aria-pressed="true">After (여백·밀도 개선)</button>
+          <button type="button" class="m-opt" data-mode="before" aria-pressed="false">Before (현행 1080×720)</button>
+          <button type="button" class="m-opt is-on" data-mode="after" aria-pressed="true">After (v2 1000×620)</button>
+        </div>
+      </div>
+
+      <div class="m-group">
+        <span class="m-lbl">Werk</span>
+        <div class="m-seg" id="m-werk-mode" role="group" aria-label="Werk 연결 상태 전환">
+          <button type="button" class="m-opt is-on" data-werk="disconnected" aria-pressed="true">미연결</button>
+          <button type="button" class="m-opt" data-werk="connected" aria-pressed="false">연결됨</button>
         </div>
       </div>
 
       <div class="m-group">
         <span class="m-lbl">뷰포트</span>
         <div class="m-seg" id="m-vp-size" role="group" aria-label="팝오버 크기 선택">
-          <button type="button" class="m-opt is-on" data-w="1080" data-h="720" aria-pressed="true">1080×720 기본</button>
-          <button type="button" class="m-opt" data-w="920" data-h="680" aria-pressed="false">920×680</button>
-          <button type="button" class="m-opt" data-w="720" data-h="720" aria-pressed="false">720×720</button>
+          <button type="button" class="m-opt is-on" data-preset="default" data-w="1000" data-h="620" aria-pressed="true">기본 (Before 1080×720 ↔ After 1000×620)</button>
+          <button type="button" class="m-opt" data-preset="920x620" data-w="920" data-h="620" aria-pressed="false">920×620</button>
+          <button type="button" class="m-opt" data-preset="720x620" data-w="720" data-h="620" aria-pressed="false">720×620</button>
         </div>
       </div>
 
       <div class="m-meta">
-        <span>프레임 <span class="m-dim" id="m-dim">1080 × 720</span></span>
+        <span>프레임 <span class="m-dim" id="m-dim">1000 × 620 px</span> <span class="m-dim-note" id="m-dim-note">· 탭 전환 시 0px 고정</span></span>
         <button type="button" class="m-opt" id="m-reopen" hidden>팝오버 다시 열기</button>
       </div>
     </header>
