@@ -563,14 +563,7 @@
       }
     },
     "261203-feat-ws-usage-popover-unified-size": {
-      "registered_at": "2026-12-03T03:04:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T06:38:18Z"
-      }
+      "registered_at": "2026-12-03T03:04:25Z"
     },
     "261203-feat-ws-view-3tier-diagram-cards-and-prompt-cleanup": {
       "registered_at": "2026-12-03T03:48:36Z"
