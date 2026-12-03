@@ -334,14 +334,6 @@
     return String(s).split(",").map(function (x) { return x.trim(); }).filter(Boolean);
   }
 
-  function visualLen(s) {
-    var n = 0;
-    for (var i = 0; i < (s || "").length; i++) {
-      n += s.charCodeAt(i) > 255 ? 1.55 : 0.95;
-    }
-    return n;
-  }
-
   function extractTermBodies(raw, bodies) {
     // Keep block definitions out of the inline term until after HTML parsing:
     // a nested <p> would otherwise close its surrounding prose paragraph.
@@ -402,21 +394,24 @@
             var title = a.title || a["for"] || "";
             var summary = a.summary || a.subtitle || "";
             var badge = a.badge || "";
-            var estW = Math.round(Math.max(
-              visualLen(title) * 8.2 + (badge ? visualLen(badge) * 6.5 + 34 : 26) + 22,
-              visualLen(summary) * 6.8 + 30
-            ));
-            var w = parseInt(a.w || "", 10) || Math.min(238, Math.max(174, estW));
-            var h = parseInt(a.h || "", 10) || (summary ? 64 : 46);
+            var detailHtml = (nBody || "").trim();
+            var parsedW = parseInt(a.w || "", 10);
+            var parsedH = parseInt(a.h || "", 10);
+            var explicitW = (parsedW > 0) ? parsedW : 0;
+            var explicitH = (parsedH > 0) ? parsedH : 0;
+            var w = explicitW > 0 ? Math.max(160, explicitW) : 340;
+            var h = Math.max(explicitH, detailHtml ? 140 : (summary ? 74 : 52));
             nodes.push({
               id: a["for"] || a.node || "",
               title: title,
               summary: summary,
               badge: badge,
               tone: a.tone || "default",
+              explicitW: explicitW,
+              explicitH: explicitH,
               w: w,
               h: h,
-              detailHtml: (nBody || "").trim()
+              detailHtml: detailHtml
             });
             return "";
           }
@@ -567,15 +562,18 @@
   function prepareMermaidSource(source, nodes) {
     if (!isFlowDiagram(source)) return source;
     var out = source;
+    // Calibrated against vendored Mermaid 11 with flowchart.padding = 14:
+    // Mermaid wraps foreignObject with 4*padding (56px) horizontally and 2*padding (28px) vertically.
     var padX = 56;
-    var padY = 26;
+    var padY = 28;
+    var declared = declaredFlowIds(source);
     var extraDefs = [];
 
     nodes.forEach(function (n) {
-      if (!n.id || !declaredFlowIds(source).has(n.id)) return;
-      var innerW = Math.max(48, n.w - padX);
-      var innerH = Math.max(20, n.h - padY);
-      var marker = "<span data-wsv-node='" + n.id + "' style='display:inline-block;width:" + innerW + "px;height:" + innerH + "px;'></span>";
+      if (!n.id || !declared.has(n.id)) return;
+      var innerW = Math.max(48, Math.ceil(n.w - padX));
+      var innerH = Math.max(20, Math.ceil(n.h - padY));
+      var marker = "<span data-wsv-node='" + n.id + "' style='display:block;width:" + innerW + "px;height:" + innerH + "px;'></span>";
       // Append clean node definition override so Mermaid Dagre reserves exact tile geometry
       extraDefs.push("  " + n.id + '["' + marker + '"]');
     });
@@ -1762,6 +1760,7 @@
       var targetIds = Array.from(new Set(spec.nodes.map(function (n) { return n.id; }).concat.apply(spec.nodes.map(function (n) { return n.id; }), spec.scenes.concat(spec.beats).map(function (x) { return x.focus; }))));
       var hasBeats = spec.beats.length > 0;
       var hasDetailNodes = spec.nodes.some(function (n) { return !!n.detailHtml; });
+      var useDetailPanel = !flow && !hasBeats && hasDetailNodes;
       var canvasH = parseInt(spec.attrs.height || (hasBeats ? "540" : "430"), 10) || 430;
       var reducedMotion = !!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
@@ -1771,7 +1770,7 @@
       shell.setAttribute("role", "region");
       shell.setAttribute("aria-label", spec.attrs.title || "인터랙티브 2D 다이어그램");
       if (hasBeats) shell.classList.add("wsv-has-beats");
-      else if (hasDetailNodes) shell.classList.add("wsv-has-detail");
+      else if (useDetailPanel) shell.classList.add("wsv-has-detail");
       shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
 
       function focusShell() {
@@ -1837,19 +1836,31 @@
       minimapEl.setAttribute("aria-label", "다이어그램 미니맵 (클릭/드래그하여 이동)");
       main.appendChild(minimapEl);
 
-      // Plane 2 Floating Frosted-Glass Detail Popover (narrow mode)
-      var glassPop = doc.createElement("div");
-      glassPop.className = "wsv-glass-popover";
-      glassPop.hidden = true;
-      glassPop.addEventListener("click", function (ev) { ev.stopPropagation(); });
-      main.appendChild(glassPop);
+      // Plane 2 Floating Frosted-Glass Detail Popover (narrow mode; non-flowchart native diagrams only)
+      var glassPop = null;
+      if (useDetailPanel) {
+        glassPop = doc.createElement("div");
+        glassPop.className = "wsv-glass-popover";
+        glassPop.hidden = true;
+        glassPop.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        main.appendChild(glassPop);
+      }
 
-      // Wide mode Docked Detail Side Sheet (when <v:node> has detail and no <v:beat>)
+      // Wide mode Docked Detail Side Sheet (non-flowchart native diagrams only)
       var sideSheet = null;
-      if (!hasBeats && hasDetailNodes) {
+      if (useDetailPanel) {
         sideSheet = doc.createElement("aside");
         sideSheet.className = "wsv-side-sheet";
         shell.appendChild(sideSheet);
+      }
+
+      // Offscreen real-DOM measurement host mounted inside shell so it stays laid out in fullscreen (.wsv-focused).
+      var measureHost = null;
+      if (flow) {
+        measureHost = doc.createElement("div");
+        measureHost.className = "wsv-measure-host";
+        measureHost.setAttribute("aria-hidden", "true");
+        shell.appendChild(measureHost);
       }
 
       // ---- 100%-Scale / Fit Overview 2D Camera & Conditional Minimap State ----
@@ -1894,7 +1905,7 @@
         }
 
         if (worldSize.h <= availH) {
-          var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+          var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
           if (narrowGlassOpen) {
             cy = Math.max(pad.top - 56, Math.min(pad.top + availH - worldSize.h, ty));
           } else {
@@ -2008,7 +2019,7 @@
           resetBtn.hidden = true;
         }
         updateMinimapViewport();
-        if (activeNodeId && !hasBeats) positionGlassPopover();
+        if (useDetailPanel && activeNodeId) positionGlassPopover();
       }
 
       function applyFitOverview(animate) {
@@ -2017,10 +2028,10 @@
         var pad = computePadding();
         var availW = Math.max(80, vw - pad.x * 2);
         var availH = Math.max(80, vh - pad.top - pad.bottom);
-        var k = Math.min(1, Math.max(0.28, Math.min(availW / worldSize.w, availH / worldSize.h)));
+        var k = Math.min(1, Math.max(0.14, Math.min(availW / worldSize.w, availH / worldSize.h)));
         cam.k = k;
         cam.tx = (vw - worldSize.w * k) / 2;
-        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
         if (narrowGlassOpen) {
           cam.ty = pad.top + 8;
         } else {
@@ -2072,7 +2083,7 @@
         var availH = vh - pad.top - pad.bottom;
         manuallyPanned = false;
         cam.tx = vw / 2 - cx;
-        var narrowGlassOpen = !hasBeats && !!activeNodeId && shell.clientWidth < 860;
+        var narrowGlassOpen = useDetailPanel && !!activeNodeId && shell.clientWidth < 860;
         if (narrowGlassOpen) {
           cam.ty = pad.top + 8 - minY;
         } else {
@@ -2125,15 +2136,15 @@
       viewport.addEventListener("selectstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
       viewport.addEventListener("mousedown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, a[href]")) return;
         focusShell();
         ev.preventDefault();
       });
       viewport.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref, a[href]")) return;
         focusShell();
         if ((!overflows || camMode !== "100") && !(focusedMode && camMode === "zoom")) {
-          if (activeNodeId && !hasBeats && shell.clientWidth < 860) {
+          if (activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
             activeNodeId = "";
             refreshFocusState(false);
           }
@@ -2160,7 +2171,7 @@
         drag = null;
         viewport.classList.remove("wsv-panning");
         try { viewport.releasePointerCapture(ev.pointerId); } catch (e) { /* noop */ }
-        if (!wasMoved && activeNodeId && !hasBeats && shell.clientWidth < 860) {
+        if (!wasMoved && activeNodeId && !hasBeats && (!useDetailPanel || shell.clientWidth < 860)) {
           activeNodeId = "";
           refreshFocusState(false);
         }
@@ -2337,7 +2348,7 @@
       }
 
       function positionGlassPopover() {
-        if (glassPop.hidden || !activeNodeId) return;
+        if (!useDetailPanel || !glassPop || glassPop.hidden || !activeNodeId) return;
         // Read one geometry snapshot, then write the final position.
         var b = nodeBoxMap[activeNodeId];
         var mw = main.clientWidth, mh = main.clientHeight;
@@ -2368,7 +2379,7 @@
 
       var detailCache = Object.create(null), mountedDetailId = "";
       function renderDetailViews() {
-        if (hasBeats || !hasDetailNodes) return;
+        if (!useDetailPanel || !glassPop) return;
         var found = detailNodes.find(function (n) { return n.id === activeNodeId; });
         var wasOpen = shell.getAttribute("data-detail-open") === "true";
         if (!found) {
@@ -2641,43 +2652,74 @@
         }
       }
 
-      // ---- Build Machined Plane 1 Tiles ONCE ----
+      // ---- Build 3-Tier Tonal Inset Flowchart Cards ONCE ----
       spec.nodes.forEach(function (n) {
         if (!flow || !declared.has(n.id)) return;
         var item = doc.createElement("div");
         item.className = "wsv-slot-item";
-        var tile = doc.createElement("button");
-        tile.type = "button";
+        var tile = doc.createElement("div");
         tile.className = "wsv-tile " + toneClass(n.tone);
+        tile.setAttribute("role", "button");
+        tile.setAttribute("tabindex", "0");
+        tile.setAttribute("data-node-id", n.id);
+        tile.setAttribute("data-ws-active", "false");
 
-        var top = doc.createElement("div"); top.className = "wsv-tile-top";
-        var tRow = doc.createElement("div"); tRow.className = "wsv-tile-title-row";
-        var dot = doc.createElement("span"); dot.className = "wsv-tile-dot";
-        var titleSpan = doc.createElement("span"); titleSpan.className = "wsv-tile-title"; titleSpan.textContent = n.title;
-        tRow.appendChild(dot); tRow.appendChild(titleSpan);
+        var t12 = doc.createElement("div");
+        t12.className = "wsv-tile-t12";
+
+        var top = doc.createElement("div");
+        top.className = "wsv-tile-top";
+        var tRow = doc.createElement("div");
+        tRow.className = "wsv-tile-title-row";
+        var dot = doc.createElement("span");
+        dot.className = "wsv-tile-dot";
+        var titleSpan = doc.createElement("span");
+        titleSpan.className = "wsv-tile-title";
+        titleSpan.textContent = n.title;
+        tRow.appendChild(dot);
+        tRow.appendChild(titleSpan);
         top.appendChild(tRow);
 
-        var right = doc.createElement("div"); right.className = "wsv-tile-right";
         if (n.badge) {
-          var badgeSpan = doc.createElement("span"); badgeSpan.className = "wsv-tile-badge"; badgeSpan.textContent = n.badge;
-          right.appendChild(badgeSpan);
+          var badgeSpan = doc.createElement("span");
+          badgeSpan.className = "wsv-tile-badge";
+          badgeSpan.textContent = n.badge;
+          top.appendChild(badgeSpan);
         }
-        if (n.detailHtml) {
-          var cue = doc.createElement("span"); cue.className = "wsv-tile-cue"; cue.textContent = "↗";
-          right.appendChild(cue);
-        }
-        top.appendChild(right);
-        tile.appendChild(top);
+        t12.appendChild(top);
 
         if (n.summary) {
-          var sum = doc.createElement("div"); sum.className = "wsv-tile-summary"; sum.textContent = n.summary;
-          tile.appendChild(sum);
+          var sum = doc.createElement("div");
+          sum.className = "wsv-tile-summary";
+          sum.textContent = n.summary;
+          t12.appendChild(sum);
+        }
+        tile.appendChild(t12);
+
+        var detailEl = null;
+        if (n.detailHtml) {
+          detailEl = doc.createElement("div");
+          detailEl.className = "wsv-tile-detail";
+          compileHtmlFragment(n.detailHtml, detailEl);
+          if (detailEl.childNodes.length) {
+            tile.appendChild(detailEl);
+          } else {
+            detailEl = null;
+          }
         }
 
-        tile.addEventListener("mouseenter", function () { hoveredNodeId = n.id; updateEdgeClasses(); });
-        tile.addEventListener("mouseleave", function () { hoveredNodeId = ""; updateEdgeClasses(); });
-        tile.addEventListener("click", function (ev) {
-          ev.stopPropagation();
+        function isInteractiveDescendant(ev) {
+          if (!ev) return false;
+          if (isChipEvent(ev)) return true;
+          var t = ev.target;
+          if (!t || !t.closest) return false;
+          var hit = t.closest("a[href], button, input, textarea, select, summary");
+          return !!(hit && hit !== tile);
+        }
+
+        function activateTile(ev) {
+          if (isInteractiveDescendant(ev)) return;
+          if (ev) ev.stopPropagation();
           if (hasBeats) {
             // Jump to the beat focusing this node
             var beatMatch = beatItems.findIndex(function (bi) { return bi.spec.focus.indexOf(n.id) !== -1; });
@@ -2686,22 +2728,97 @@
             activeNodeId = (activeNodeId === n.id) ? "" : n.id;
             refreshFocusState(true);
           }
+        }
+
+        tile.addEventListener("mouseenter", function () { hoveredNodeId = n.id; updateEdgeClasses(); });
+        tile.addEventListener("mouseleave", function () { hoveredNodeId = ""; updateEdgeClasses(); });
+        tile.addEventListener("click", activateTile);
+        tile.addEventListener("keydown", function (ev) {
+          if (isInteractiveDescendant(ev)) return;
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activateTile(ev);
+          }
         });
 
         item.appendChild(tile);
         slotLayer.appendChild(item);
-        tileMap[n.id] = { spec: n, itemEl: item, tileEl: tile, hostG: null };
+        tileMap[n.id] = { spec: n, itemEl: item, tileEl: tile, detailEl: detailEl, hostG: null };
       });
 
-      var preparedSrc = prepareMermaidSource(spec.source, spec.nodes);
       var knownNodeIds = Array.from(declared);
       var hasValidRender = false;
       var renderPending = false;
       var isRendering = false;
       var degenerateRetries = 0;
+      var heightRelayouts = 0;
+      var tileCheckRaf = 0;
 
       // Hide tile overlay until a non-degenerate Mermaid layout positions every node
       slotLayer.style.visibility = "hidden";
+
+      function measureFlowTiles() {
+        if (!flow || !measureHost) return false;
+        var ids = Object.keys(tileMap);
+        if (!ids.length) return false;
+        // Hydrate any unhydrated math inside flowchart tiles before measuring.
+        hydrateViewMath(slotLayer);
+        measureHost.replaceChildren();
+        var probes = [];
+        // Batch all DOM writes before layout reads.
+        ids.forEach(function (id) {
+          var entry = tileMap[id];
+          var targetW = entry.spec.explicitW > 0 ? Math.max(160, entry.spec.explicitW) : 340;
+          var slot = doc.createElement("div");
+          slot.className = "wsv-measure-slot";
+          slot.style.width = targetW + "px";
+          var clone = entry.tileEl.cloneNode(true);
+          clone.style.height = "auto";
+          clone.style.minHeight = "0";
+          slot.appendChild(clone);
+          measureHost.appendChild(slot);
+          probes.push({ entry: entry, targetW: targetW, clone: clone });
+        });
+        var changed = false;
+        probes.forEach(function (p) {
+          var rect = p.clone.getBoundingClientRect ? p.clone.getBoundingClientRect() : { height: 0 };
+          var measuredH = Math.ceil(Math.max(rect.height || 0, p.clone.scrollHeight || 0));
+          if (measuredH > 8) {
+            var nextW = p.targetW;
+            var nextH = Math.max(measuredH, p.entry.spec.explicitH || 0, 52);
+            if (Math.abs(nextW - p.entry.spec.w) > 2 || Math.abs(nextH - p.entry.spec.h) > 2) {
+              changed = true;
+            }
+            p.entry.spec.w = nextW;
+            p.entry.spec.h = nextH;
+          }
+        });
+        measureHost.replaceChildren();
+        return changed;
+      }
+
+      function scheduleTileHeightCheck() {
+        if (!flow || !hasValidRender || isRendering || heightRelayouts >= 3 || tileCheckRaf) return;
+        tileCheckRaf = requestAnimationFrame(function () {
+          tileCheckRaf = 0;
+          if (!hasValidRender || isRendering || !hasUsableLayout() || heightRelayouts >= 3) return;
+          var grew = false;
+          Object.keys(tileMap).forEach(function (id) {
+            var entry = tileMap[id];
+            var box = nodeBoxMap[id];
+            if (!box) return;
+            var actualH = Math.ceil(Math.max(entry.tileEl.scrollHeight || 0, entry.tileEl.offsetHeight || 0));
+            if (actualH > box.h + 2) {
+              entry.spec.h = Math.max(entry.spec.h, actualH);
+              grew = true;
+            }
+          });
+          if (grew) {
+            heightRelayouts++;
+            renderDiagram();
+          }
+        });
+      }
 
       function hasUsableLayout() {
         if (!viewport.isConnected) return false;
@@ -2802,6 +2919,19 @@
           }
         });
 
+        var needsHeightRelayout = false;
+        if (flow) {
+          Object.keys(tileMap).forEach(function (id) {
+            var entry = tileMap[id], box = nodeBoxMap[id];
+            if (!box) return;
+            var actualH = Math.ceil(Math.max(entry.tileEl.scrollHeight || 0, entry.tileEl.offsetHeight || 0));
+            if (actualH > box.h + 2) {
+              entry.spec.h = Math.max(entry.spec.h, actualH);
+              needsHeightRelayout = true;
+            }
+          });
+        }
+
         world.style.transform = prevT;
 
         if (isDegenerateLayout()) {
@@ -2826,6 +2956,10 @@
         if (camMode === "fit") applyFitOverview(false);
         else if (initFocus.length) focusCameraOn(initFocus, false);
         else fitAll(false);
+        if (needsHeightRelayout && heightRelayouts < 3) {
+          heightRelayouts++;
+          renderPending = true;
+        }
         return true;
       }
 
@@ -2849,47 +2983,55 @@
         isRendering = true;
         renderPending = false;
 
-        return enqueueMermaid(function () {
-          if (!hasUsableLayout()) {
-            isRendering = false;
-            renderPending = true;
-            return;
-          }
-          var dark = isDarkTheme();
-          var palette = resolvePalette(dark);
-          var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
-          mm.initialize(flow ? buildMermaidConfig(dark, palette, font) : sharedMermaid.config("card"));
-          var id = "wsvm" + (++mmdSeq);
-          return Promise.resolve()
-            .then(function () { return mm.render(id, preparedSrc); })
-            .then(function (res) {
-              svgHost.innerHTML = res.svg;
-              if (res.bindFunctions) res.bindFunctions(svgHost);
-              var ok = mountSvgGeometry();
-              if (!ok && degenerateRetries < 3) {
-                degenerateRetries++;
-                renderPending = true;
-                setTimeout(function () {
-                  if (renderPending && hasUsableLayout()) renderDiagram();
-                }, 90 * degenerateRetries);
-              }
-            }, function (err) {
-              var msg = String(err && err.message ? err.message : err || "Mermaid render error");
-              var key = doc.querySelector('meta[name="wb-doc-key"]');
-              if (key && global.parent !== global) global.parent.postMessage({
-                wbDoc: "mermaid-error", docKey: key.content, error: msg.split("\n")[0].slice(0, 240)
-              }, "*");
-              svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
-                msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
-            })
-            .then(function () {
+        var fontGate = (flow && doc.fonts && doc.fonts.status !== "loaded" && doc.fonts.ready)
+          ? doc.fonts.ready.catch(function () {})
+          : Promise.resolve();
+
+        return fontGate.then(function () {
+          return enqueueMermaid(function () {
+            if (!hasUsableLayout()) {
               isRendering = false;
-              var stray = doc.getElementById("d" + id);
-              if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
-              if (renderPending && hasUsableLayout() && degenerateRetries < 3) {
-                renderDiagram();
-              }
-            });
+              renderPending = true;
+              return;
+            }
+            if (flow) measureFlowTiles();
+            var renderSrc = flow ? prepareMermaidSource(spec.source, spec.nodes) : spec.source;
+            var dark = isDarkTheme();
+            var palette = resolvePalette(dark);
+            var font = getComputedStyle(doc.body).fontFamily || "system-ui, sans-serif";
+            mm.initialize(flow ? buildMermaidConfig(dark, palette, font) : sharedMermaid.config("card"));
+            var id = "wsvm" + (++mmdSeq);
+            return Promise.resolve()
+              .then(function () { return mm.render(id, renderSrc); })
+              .then(function (res) {
+                svgHost.innerHTML = res.svg;
+                if (res.bindFunctions) res.bindFunctions(svgHost);
+                var ok = mountSvgGeometry();
+                if (!ok && degenerateRetries < 3) {
+                  degenerateRetries++;
+                  renderPending = true;
+                  setTimeout(function () {
+                    if (renderPending && hasUsableLayout()) renderDiagram();
+                  }, 90 * degenerateRetries);
+                }
+              }, function (err) {
+                var msg = String(err && err.message ? err.message : err || "Mermaid render error");
+                var key = doc.querySelector('meta[name="wb-doc-key"]');
+                if (key && global.parent !== global) global.parent.postMessage({
+                  wbDoc: "mermaid-error", docKey: key.content, error: msg.split("\n")[0].slice(0, 240)
+                }, "*");
+                svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 구문 오류: ' +
+                  msg.replace(/</g, "&lt;") + "</div><pre>" + spec.source.replace(/</g, "&lt;") + "</pre></div>";
+              })
+              .then(function () {
+                isRendering = false;
+                var stray = doc.getElementById("d" + id);
+                if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+                if (renderPending && hasUsableLayout() && degenerateRetries < 3) {
+                  return renderDiagram();
+                }
+              });
+          });
         });
       }
 
@@ -2910,12 +3052,17 @@
         if (Math.abs(cw - lastW) > 6 || Math.abs(ch - lastH) > 6) {
           lastW = cw;
           lastH = ch;
+          if (flow && heightRelayouts < 3 && measureFlowTiles()) {
+            heightRelayouts++;
+            renderDiagram();
+            return;
+          }
           rebuildMinimap();
           var curFocus = getFocusedIds();
           if (camMode === "fit") applyFitOverview(true);
           else if (curFocus.length) focusCameraOn(curFocus, true);
           else fitAll(true);
-          positionGlassPopover();
+          if (useDetailPanel) positionGlassPopover();
         }
       }
 
@@ -2926,6 +3073,39 @@
         var ro = new ResizeObserver(onLayoutRevealOrResize);
         ro.observe(viewport);
         cleanups.push(function () { ro.disconnect(); });
+      }
+
+      // Observe post-layout Tier 3 growth (e.g., async KaTeX hydration, relayed images, or DOM growth).
+      if (flow && typeof ResizeObserver !== "undefined") {
+        var tileIds = Object.keys(tileMap);
+        if (tileIds.length) {
+          var tileRo = new ResizeObserver(function (entries) {
+            if (!hasValidRender || isRendering || heightRelayouts >= 3) return;
+            for (var i = 0; i < entries.length; i++) {
+              var el = entries[i].target;
+              var id = el.getAttribute("data-node-id");
+              var box = id && nodeBoxMap[id];
+              if (!box) continue;
+              var h = Math.ceil(Math.max(el.scrollHeight || 0, el.offsetHeight || 0));
+              if (h > box.h + 2) {
+                scheduleTileHeightCheck();
+                return;
+              }
+            }
+          });
+          tileIds.forEach(function (id) { tileRo.observe(tileMap[id].tileEl); });
+          cleanups.push(function () { tileRo.disconnect(); });
+        }
+      }
+      if (flow) {
+        var onTileImgLoad = function (ev) {
+          if (ev.target && ev.target.tagName === "IMG") scheduleTileHeightCheck();
+        };
+        slotLayer.addEventListener("load", onTileImgLoad, true);
+        cleanups.push(function () {
+          slotLayer.removeEventListener("load", onTileImgLoad, true);
+          if (tileCheckRaf) { cancelAnimationFrame(tileCheckRaf); tileCheckRaf = 0; }
+        });
       }
 
       // IntersectionObserver & visibility/window resize safety nets for display:none / 0x0 iframe reveals
@@ -2950,9 +3130,14 @@
       if (doc.fonts && doc.fonts.ready) {
         doc.fonts.ready.then(function () {
           if (!hasValidRender && hasUsableLayout()) renderDiagram();
-          else if (hasValidRender && hasUsableLayout() && isDegenerateLayout() && degenerateRetries < 3) {
-            hasValidRender = false;
-            renderDiagram();
+          else if (hasValidRender && hasUsableLayout()) {
+            if (isDegenerateLayout() && degenerateRetries < 3) {
+              hasValidRender = false;
+              renderDiagram();
+            } else if (flow && heightRelayouts < 3 && measureFlowTiles()) {
+              heightRelayouts++;
+              renderDiagram();
+            }
           }
         });
       }
@@ -2971,6 +3156,7 @@
 
       mermaidControllers.push({ el: shell, render: renderDiagram, focus: function (snapshot) {
         focusedMode = true;
+        heightRelayouts = 0;
         activeNodeId = typeof snapshot.activeNodeId === "string" ? snapshot.activeNodeId : "";
         activeSceneIdx = Number.isInteger(snapshot.activeSceneIndex) && spec.scenes[snapshot.activeSceneIndex] ? snapshot.activeSceneIndex : (spec.scenes.length ? 0 : -1);
         activeBeatIdx = Number.isInteger(snapshot.activeBeatIndex) && spec.beats[snapshot.activeBeatIndex] ? snapshot.activeBeatIndex : (hasBeats ? 0 : -1);

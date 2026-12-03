@@ -77,6 +77,39 @@ flowchart LR
 <v:node for="2" title="Two">Second detail</v:node>
 <v:node for="sends" title="Label typo">Unresolved label detail</v:node>
 </v:mermaid></ws:view>`
+	cases["cards3tier"] = `<ws:view><v:article title="3-tier Option A cards">
+Intro note with $E = mc^2$.
+<v:mermaid height="560" title="3-tier Option A cards">
+flowchart TD
+  A --> B
+  A --> C
+  B --> D
+  C --> D
+  <v:node for="A" title="긴 한국어 제목과 English Title이 줄바꿈 없이 잘리지 않고 자연스럽게 표시되는 진입 단계" summary="Multi-line Tier 2 summary explaining the incoming request pipeline, validation latency, and state handoff." badge="Step 1" tone="blue">
+    <v:kv k="Protocol" v="JSON-RPC 2.0" mono/>
+    <v:kv k="Budget" v="12 ms p95" mono/>
+    <ul>
+      <li>Validates <code>session_key</code> and workspace lease before dispatch.</li>
+      <li>Reference <ws:wref q="123">Question</ws:wref> and <a href="#item-123">Anchor link</a> inline.</li>
+    </ul>
+    <p>Inline math: <span class="ws-math ws-math-inline" data-ws-math="inline">E = mc^2</span>.</p>
+  </v:node>
+  <v:node for="B" title="Explicit Width &amp; Min-Height Floor" summary="Explicit w=420 and h=260 floor should never truncate." badge="Wide" tone="green" w="420" h="260">
+    <p>Short Tier 3 body inside a taller explicit floor card.</p>
+  </v:node>
+  <v:node for="C" title="Compact Two-Tier Card" summary="No Tier 3 body so the recessed well is omitted cleanly." badge="Compact" tone="amber"/>
+  <v:node for="D" title="Tall Unconstrained Aggregator Card" summary="Auto-measured offscreen height expands Dagre spacing with zero overlap." badge="Sink" tone="purple">
+    <v:kv k="Merge" v="Deterministic serial plan" mono/>
+    <v:kv k="Retries" v="Bounded 3 passes" mono/>
+    <ul>
+      <li>Collects branch diffs and verifies clean worktree state.</li>
+      <li>Runs full unit and Chromium Playwright geometry sweeps.</li>
+      <li>Emits final structured report with <code>box.w</code> and <code>box.h</code>.</li>
+    </ul>
+    <v:callout tone="blue" title="Invariant">Zero click gating for flowchart cards; native SVG diagrams keep detail panels.</v:callout>
+  </v:node>
+</v:mermaid>
+</v:article></ws:view>`
 	orbital, err := os.ReadFile("testdata/ws-view-orbital-article.md")
 	if err != nil {
 		t.Fatal(err)
