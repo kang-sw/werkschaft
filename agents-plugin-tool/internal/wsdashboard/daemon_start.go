@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 // endpoint file, and starts serving. It returns ErrLocked when another
 // daemon still holds the lock after the lock wait.
 func StartDaemon(opts DaemonOptions) (*Daemon, error) {
+	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
 	}
@@ -71,6 +73,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	if logw == nil {
 		logw = io.Discard
 	}
+	defer totalPhase.Log(logw, "dashboard", "StartDaemon_total")
 	floor, hasFloor, err := checkMinorFloorForIntent(opts.Dir, opts.Version, opts.StartIntent, opts.BelowFloor)
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
@@ -79,7 +82,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
 	// (2122) and run the one-time legacy cutover (2125, 2135, 2136).
+	metaPhase := wsstate.BeginStartupPhase()
 	openedMeta, err := wsmeta.Open(opts.Dir, wsmeta.Options{})
+	metaPhase.Log(logw, "dashboard", "wsmeta.Open")
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: open metadata store: %v\n", err)
 		return nil, fmt.Errorf("open metadata store: %w", err)
@@ -94,7 +99,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	} else if v, ok := opts.Agents.(AgentRecordValidatorHost); ok {
 		validators[wsmeta.StoreAgentRecord] = v.ValidateLegacyRecord
 	}
+	metaPhase = wsstate.BeginStartupPhase()
 	if _, err := openedMeta.Cutover(context.Background(), wsmeta.CutoverOptions{Validate: validators}); err != nil {
+		metaPhase.Log(logw, "dashboard", "wsmeta.Cutover")
 		_ = openedMeta.Close()
 		if errors.Is(err, wsmeta.ErrCutoverUnsupported) {
 			fmt.Fprintf(logw, "dashboard: metadata SQLite cutover unsupported, staying on legacy files: %v\n", err)
@@ -109,7 +116,10 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			return nil, fmt.Errorf("metadata cutover: %w", err)
 		}
 	} else {
+		metaPhase.Log(logw, "dashboard", "wsmeta.Cutover")
+		metaPhase = wsstate.BeginStartupPhase()
 		snap, err := openedMeta.Load(context.Background())
+		metaPhase.Log(logw, "dashboard", "wsmeta.Load")
 		if err != nil {
 			_ = openedMeta.Close()
 			fmt.Fprintf(logw, "dashboard: load metadata snapshot: %v\n", err)
@@ -134,7 +144,10 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		return nil, err
 	}
 	if opts.Executable != "" {
-		if err := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime); err != nil {
+		phase := wsstate.BeginStartupPhase()
+		runningErr := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime)
+		phase.Log(logw, "dashboard", "recordRunningExecutable")
+		if err := runningErr; err != nil {
 			_ = listener.Close()
 			return nil, fmt.Errorf("record running executable: %w", err)
 		}
@@ -379,9 +392,15 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	d.loadSessionRetention()
 	d.loadBootstrapAlarm()
+	phaseopenAudit := wsstate.BeginStartupPhase()
 	d.openAudit(logw)
+	phaseopenAudit.Log(logw, "dashboard", "openAudit")
+	phaseopenConvIndex := wsstate.BeginStartupPhase()
 	d.openConvIndex(logw)
+	phaseopenConvIndex.Log(logw, "dashboard", "openConvIndex")
+	phaseopenExtensions := wsstate.BeginStartupPhase()
 	d.openExtensions(logw)
+	phaseopenExtensions.Log(logw, "dashboard", "openExtensions")
 	d.server = &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	accepting := make(chan struct{})
 	// Bind runner/support/hiring hooks onto the single daemon-owned SQLite
@@ -449,7 +468,10 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		cleanupBeforePublish()
 		return nil, fmt.Errorf("write minor floor: %w", err)
 	}
-	if err := writeEndpoint(opts.Dir, d.endpoint); err != nil {
+	endpointPhase := wsstate.BeginStartupPhase()
+	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
+	endpointPhase.Log(logw, "dashboard", "writeEndpoint")
+	if err := endpointErr; err != nil {
 		// A detached daemon's returned error has no reader; the log does.
 		fmt.Fprintf(logw, "dashboard: write endpoint file: %v\n", err)
 		cleanupBeforePublish()

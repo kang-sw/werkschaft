@@ -114,7 +114,9 @@ func (r *Runner) Start(notify func(replyID, project string)) {
 // run once it accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
 	r.startWithServing(notify, serving)
+	rejoinPhase := wsstate.BeginStartupPhase()
 	<-r.rejoined
+	rejoinPhase.Log(r.opts.Log, "agents", "rejoined")
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
@@ -140,7 +142,10 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		r.notify = notify
 	}
 	private := r.openDurableAgentRecords()
+	restorePhase := wsstate.BeginStartupPhase()
 	r.restoreRetiredPiHistory()
+	restorePhase.Log(r.opts.Log, "agents", "restoreRetiredPiHistory")
+	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
 		privateIDs := make([]string, 0, len(private))
@@ -279,6 +284,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		binding := target.binding
 		startup = append(startup, r.startConvWith(target.rec, nil, false, nil, &binding))
 	}
+	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
 	close(startupLoaded)
 	for _, c := range startup {
 		c.do(func() {
@@ -325,7 +331,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		scanPhase := wsstate.BeginStartupPhase()
 		r.opts.Holders.Scan()
+		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
 		stillRecovering := r.holdersScanned(retiredPiHolders)
 		r.finishMCPRejoinWithActive(stillRecovering)

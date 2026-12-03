@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"path/filepath"
 	"sync"
 	"time"
@@ -190,7 +191,9 @@ func (d *Daemon) poll(interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultPollInterval
 	}
+	phase := wsstate.BeginStartupPhase()
 	d.index.Refresh()
+	phase.Log(d.log, "dashboard", "initial_index_refresh")
 	d.scheduleConvBackfill()
 	d.auditFirstSweep()
 	d.pokeHires()

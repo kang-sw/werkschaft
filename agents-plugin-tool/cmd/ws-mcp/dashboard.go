@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -36,6 +37,7 @@ import (
 // and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
 // live.
 func dashboardCommand(args []string) {
+	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
 	lan := fs.Bool("lan", false, "listen on every network interface and admit a request from another device only with the LAN access token; the starter (daemon-start, or ws-mcp serve) passes it when the global dashboard.lan_enabled value is on")
@@ -70,10 +72,12 @@ func dashboardCommand(args []string) {
 	// The content hash is this executable's own: the staged copy a launcher
 	// made has the plugin binary's content, so the launcher's and the
 	// starter's hashes of their binaries compare against it.
+	hashPhase := wsstate.BeginStartupPhase()
 	contentHash := ""
 	if exe != "" {
 		contentHash = wsdashboard.ExecutableContentHash(exe)
 	}
+	hashPhase = hashPhase.Finish()
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
 	// Dev assets switch on before the daemon serves its first request. The
@@ -428,13 +432,18 @@ func dashboardCommand(args []string) {
 		closeTracker()
 		fatal("dashboard", err)
 	}
+	hashPhase.Log(logw, "dashboard", "executableHash")
 	// Open the store now, so the start's import of the legacy files (and a
 	// wait on a predecessor still releasing the ring) is not on a session's
 	// first mailbox call.
+	mailPhase := wsstate.BeginStartupPhase()
 	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
 		fmt.Fprintf(logw, "dashboard: mailbox store: %v\n", err)
 	}
+	mailPhase.Log(logw, "dashboard", "OpenPersistent")
+	indexPhase := wsstate.BeginStartupPhase()
 	daemon.Index().Refresh()
+	indexPhase.Log(logw, "dashboard", "initial_index_refresh_command")
 	if err := remoteMail.reconcile(context.Background()); err != nil {
 		fmt.Fprintf(logw, "dashboard: remote mailbox reconcile: %v\n", err)
 	}
@@ -553,6 +562,7 @@ func dashboardCommand(args []string) {
 		})
 	}
 	stopTrackers.set(stopAllTrackers)
+	totalPhase.Log(logw, "dashboard", "dashboardCommand_total")
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	select {
