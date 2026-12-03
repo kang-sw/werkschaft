@@ -71,6 +71,7 @@
 
   function createFixture() {
     var now = Date.now();
+    var werkConnected = false;
 
     var slots = {
       claude: [
@@ -135,8 +136,11 @@
             { kind: "five_hour", percent: 9, resetsAt: agyReset5, asOf: curNow },
             { kind: "seven_day", percent: 82, resetsAt: agyReset7, asOf: curNow }
           ]
-        },
-        {
+        }
+      ];
+
+      if (werkConnected) {
+        entries.push({
           harness: "openrouter",
           group: "",
           label: "OpenRouter",
@@ -148,11 +152,11 @@
             balance: 34.06,
             totalCredits: 100.00,
             limitRemaining: 50.00,
-            usageDaily: 0,
-            totalCostUsd: 0
+            usageDaily: 2.18,
+            totalCostUsd: 15.24
           }
-        }
-      ];
+        });
+      }
 
       var samples = []
         .concat(buildCurveSamples("claude", "", "seven_day", claudeReset7 - 7 * D, claudeReset7, curNow, 92, 101))
@@ -179,13 +183,51 @@
         }
       };
 
-      // Group 2 Werk history: flat $34.06 balance curve, 0 spend in last 7 days (triggers Korean empty-state wrap test)
       var bMs = 3 * H;
       var windowEnd = (Math.floor(curNow / bMs) + 1) * bMs;
       var windowStart = windowEnd - 56 * bMs;
+      var modelBuckets = [];
       var balanceBuckets = [];
-      for (var bi = 0; bi < 56; bi += 4) {
-        balanceBuckets.push({ bucketStart: windowStart + bi * bMs, balance: 34.06 });
+
+      if (werkConnected) {
+        var wkRand = rng(909);
+        var werkModels = [
+          { id: "anthropic/claude-sonnet-4.5", share: 0.44, tokPerUsd: 95000 },
+          { id: "google/gemini-2.5-pro", share: 0.28, tokPerUsd: 160000 },
+          { id: "openai/gpt-4.1", share: 0.18, tokPerUsd: 120000 },
+          { id: "deepseek/deepseek-r1", share: 0.10, tokPerUsd: 380000 }
+        ];
+        var bal = 49.30;
+        for (var bi = 0; bi < 56; bi++) {
+          var bStart = windowStart + bi * bMs;
+          var dtB = new Date(bStart);
+          var hrB = dtB.getHours();
+          var activeW = (hrB >= 9 && hrB <= 23) ? (0.6 + wkRand() * 1.1) : (wkRand() < 0.3 ? wkRand() * 0.35 : 0);
+          if (bi === 55) activeW = 0.85;
+          var bucketCost = 0;
+          if (activeW > 0) {
+            werkModels.forEach(function (wm) {
+              var c = Math.round((0.36 * wm.share * activeW) * 1000) / 1000;
+              if (c <= 0.001) return;
+              var totTok = Math.round(c * wm.tokPerUsd);
+              var inpTok = Math.round(totTok * 0.72);
+              var outTok = Math.max(100, totTok - inpTok);
+              modelBuckets.push({
+                provider: "openrouter",
+                bucketStart: bStart,
+                model: wm.id,
+                costUsd: c,
+                inputTokens: inpTok,
+                outputTokens: outTok
+              });
+              bucketCost += c;
+            });
+          }
+          bal = Math.max(34.06, Math.round((bal - bucketCost) * 100) / 100);
+          if (bi % 4 === 0 || bi === 55) {
+            balanceBuckets.push({ bucketStart: bStart, balance: bi === 55 ? 34.06 : bal });
+          }
+        }
       }
 
       // Token Matrix / Heatmap / Telemetry payload
@@ -200,7 +242,7 @@
         werkHistory: {
           bucketMs: bMs,
           windowEnd: windowEnd,
-          modelBuckets: [],
+          modelBuckets: modelBuckets,
           balanceBuckets: balanceBuckets
         },
         tokenMatrix: tokenMatrix
@@ -477,11 +519,17 @@
     return {
       usagePayload: buildUsagePayload,
       accountStatusPayload: buildAccountStatus,
-      switchSlot: switchSlot
+      switchSlot: switchSlot,
+      isWerkConnected: function () { return werkConnected; },
+      setWerkConnected: function (v) { werkConnected = !!v; }
     };
   }
 
   var fixture = createFixture();
+  window.WsMockUsage = {
+    isWerkConnected: fixture.isWerkConnected,
+    setWerkConnected: fixture.setWerkConnected
+  };
   var realFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
 
   function jsonResponse(status, obj) {

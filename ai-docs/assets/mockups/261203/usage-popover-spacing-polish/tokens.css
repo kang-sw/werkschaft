@@ -184,6 +184,11 @@ button { font: inherit; color: inherit; }
   color: var(--wb-ok);
 }
 
+.m-opt[data-werk="connected"].is-on {
+  background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card));
+  color: var(--wb-ok);
+}
+
 .m-meta {
   margin-left: auto;
   display: inline-flex;
@@ -199,6 +204,15 @@ button { font: inherit; color: inherit; }
   color: var(--wb-fg);
 }
 
+.m-dim-note {
+  color: var(--wb-ok);
+  font-weight: 600;
+}
+
+.m-dim-note.is-before {
+  color: var(--wb-muted-fg);
+}
+
 .m-stage {
   flex: 1 1 auto;
   display: flex;
@@ -212,8 +226,9 @@ button { font: inherit; color: inherit; }
 
 .m-vp {
   flex: none;
-  width: 1080px;
-  height: 720px;
+  width: min(1000px, calc(100vw - 16px));
+  height: min(620px, calc(100dvh - 84px));
+  max-width: calc(100vw - 16px);
   position: relative;
   display: flex;
   align-items: stretch;
