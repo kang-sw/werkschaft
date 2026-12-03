@@ -130,7 +130,7 @@ func (p *MailProjection) Project(payload string) string {
 			all = append(all, envelopeOccurrences(payload, m[4], m[5], "dialog-wake", mailKey(a["mail-id"]), stampKey(a["timestamp"]))...)
 		}
 	}
-	for _, tag := range []string{"dialog", "session-state", "rereads", "task", "lead-summary", "worker-summary"} {
+	for _, tag := range []string{"dialog", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"} {
 		re := regexp.MustCompile(`(?ms)^<` + tag + `\b[^>]*>.*?^</` + tag + `>`)
 		for _, m := range re.FindAllStringIndex(payload, -1) {
 			protected = append(protected, [2]int{m[0], m[1]})
@@ -559,6 +559,31 @@ func compactConsumedExecWakes(items []DialogItem) {
 		}
 		item.Text = fmt.Sprintf("exec_id=%s exit_code=%s elapsed=%s; output handled; use exec.tail(exec_id) for retained output", fields["exec_id"], code, fields["elapsed"])
 	}
+}
+
+var toolCatalogBlockRE = regexp.MustCompile(`(?ms)^<tool-catalog hash="([^"\r\n<>]+)">\n.*?^</tool-catalog>`)
+var toolCatalogHashRE = regexp.MustCompile(`<tool-catalog hash="([^"\r\n<>]+)"(?:>| status="current"/>)`)
+
+// ExtractToolCatalogHash reads the catalog installed in the launch prompt.
+func ExtractToolCatalogHash(text string) string {
+	if match := toolCatalogHashRE.FindStringSubmatch(text); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// DedupToolCatalog compares against the permanent launch prompt, never a prior
+// restore: transient replacements do not survive the next compaction.
+func DedupToolCatalog(bundle, installedHash string) string {
+	if installedHash == "" {
+		return bundle
+	}
+	return toolCatalogBlockRE.ReplaceAllStringFunc(bundle, func(block string) string {
+		if ExtractToolCatalogHash(block) == installedHash {
+			return `<tool-catalog hash="` + installedHash + `" status="current"/>`
+		}
+		return block
+	})
 }
 
 // OmitWhiteboardQuickCard removes only the renderer-owned card section. The

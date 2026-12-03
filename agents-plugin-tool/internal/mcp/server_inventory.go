@@ -60,7 +60,7 @@ func companionBodyBaseAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "doc", "call", "workflow_manual", "workflow_state", "runtime.read",
+	case "doc", "do", "call", "workflow_manual", "workflow_state", "runtime.read",
 		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.followups",
 		"tickets.query", "tickets.verify",
 		"agenda.list", "todo.list", "todo.read",
@@ -86,7 +86,7 @@ func companionBodyPhonePostureAllows(name string) bool {
 		return true
 	}
 	switch name {
-	case "doc", "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
+	case "doc", "do", "call", "workflow_manual", "workflow_state", dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
 	default:
 		return false
@@ -156,7 +156,7 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		return strings.EqualFold(strings.TrimSpace(layer), "session")
 	}
 	switch name {
-	case "doc", "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
+	case "doc", "do", "call", "workflow_manual", "workflow_state", "runtime.read", "runtime.debug_events",
 		"config.get", "config.list", "config.resolve_agent",
 		"route.resolve_implement", "playbook.read", "playbook.render",
 		"infra.read", "convention.read", "api.list", "project_tree",

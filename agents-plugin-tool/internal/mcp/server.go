@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -28,7 +29,18 @@ import (
 )
 
 type Server struct {
-	boardOwner bool
+	codeModeConnectionOnce   sync.Once
+	codeModeConnectionBypass bool
+	codeModeWorkerForwards   bool
+	codeCatalog              codeModeCatalogCache
+	lastSurfaceMu            sync.Mutex
+	lastSurfaceHash          map[string]string
+	codeModeMu               sync.Mutex
+	codeModeResolved         bool
+	codeModeOn               bool
+	codeModeHarness          string
+	auditSink                wsaudit.Sink
+	boardOwner               bool
 
 	root           string
 	version        string
@@ -463,7 +475,9 @@ func (s *Server) handle(ctx context.Context, req request) response {
 			return errorResponse(req.ID, -32000, err.Error())
 		}
 		listed := s.filteredTools()
-		if descriptor.directTools != nil {
+		if s.codeModeEnabled() && !s.codeModeBypassConnection() {
+			listed = s.filterCodeModeTier0(descriptor, listed)
+		} else if descriptor.directTools != nil {
 			listed = slices.DeleteFunc(listed, func(tool map[string]any) bool {
 				name := descriptor.aliases.canonical(tool["name"].(string))
 				return !s.isDirectTool(descriptor, name)

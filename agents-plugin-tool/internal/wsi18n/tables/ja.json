@@ -3100,6 +3100,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "リードのアイドル休止時間",
   "js.settings.key.hosted.plugin_package.description": "デーモンが起動するプロセスのプラグインを選びます。",
   "js.settings.key.hosted.plugin_package.label": "ホスト用プラグインパッケージ",
+  "js.settings.key.mcp.code_mode.description": "次回の接続開始時に簡潔なオーケストレーションと有効な実行ツールを表示します。",
+  "js.settings.key.mcp.code_mode.label": "コードモード",
   "js.settings.key.preference.*.description": "優先設定セクションに含める名前付きの指示です。",
   "js.settings.key.preference.*.label": "ワークフローの優先設定",
   "js.settings.key.prompt.*.description": "ポイントとハーネスバケットごとの上書きテキストです。",

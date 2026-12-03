@@ -21,7 +21,7 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // session key and direct parent's reply address, followed by steer, the
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
 // manuals summary index when present. It returns "" when there is nothing to append.
-func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string) (string, error) {
+func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
@@ -53,6 +53,11 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	for _, catalog := range toolCatalog {
+		if text := strings.TrimSpace(catalog); text != "" {
+			parts = append(parts, text)
+		}
 	}
 	// Snapshot the child's checkout once per instruction build, never per turn.
 	// ManualsList opens/stat/reads/closes one directory and reads each markdown

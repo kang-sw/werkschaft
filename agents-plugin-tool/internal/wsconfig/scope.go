@@ -288,6 +288,9 @@ const (
 	// reads it at its start.
 	ItemExecNativeToolRemoval = "exec.native_tool_removal"
 
+	// ItemMCPCodeMode selects compact tool discovery at connection start.
+	ItemMCPCodeMode = "mcp.code_mode"
+
 	// ItemAgentQuotaContinuation controls whether a hosted lead session
 	// automatically schedules a continuation turn after hitting a usage limit:
 	// off (builtin default) keeps continuation manual per session, auto
@@ -319,6 +322,11 @@ func init() {
 	RegisterDefaultScope(ItemWorkflowTrackerEnabled, ScopeGlobal)
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
 		RegisterDefaultScope(ItemWorkflowTrackerEnabled+"."+bucket, ScopeGlobal)
+	}
+	// Code mode defaults to global on the bare key and every harness bucket.
+	RegisterDefaultScope(ItemMCPCodeMode, ScopeGlobal)
+	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
+		RegisterDefaultScope(ItemMCPCodeMode+"."+bucket, ScopeGlobal)
 	}
 	// exec.native_tool_removal is a machine-wide rollout switch, global on
 	// the bare key and every bucket key.

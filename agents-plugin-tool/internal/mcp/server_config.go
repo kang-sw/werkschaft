@@ -24,6 +24,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemWorkflowPreferDiagram:                "off",
 		wsconfig.ItemWorkflowWhiteboardLogEmoji:           "off",
 		wsconfig.ItemWorkflowTrackerEnabled:               "off",
+		wsconfig.ItemMCPCodeMode:                          "off",
 		wsconfig.ItemExecNativeToolRemoval:                "on",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",

@@ -81,7 +81,7 @@ var workerWorkflowTools = append(append([]string{
 // ticket, note, worktree, whiteboard, config, and orchestration tools stay
 // excluded; workdir-write children keep their existing behavior for those.
 var ChildSafeWSTools = []string{
-	"doc",
+	"doc", "do",
 	"path.generate",
 	"path.write",
 	"tickets.query",

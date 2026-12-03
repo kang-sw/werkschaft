@@ -23,6 +23,8 @@ import (
 // PreferNativeSubagent selects the native-first wording of the text the lead
 // executes itself (nativeFirstTerminology).
 type HostedRender struct {
+	// InstalledCatalogHash is the catalog in the permanent launch prompt.
+	InstalledCatalogHash string
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
@@ -123,6 +125,26 @@ func RenderLeadManual(env []string, root string, render HostedRender, key string
 	return strings.TrimSpace(strings.TrimPrefix(text, workflowManualReadFullNotice)), nil
 }
 
+// RenderWorkerToolCatalog renders the worker's allowlisted, authority-filtered
+// catalog using the same package and backend environment as its connection.
+func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key string) (string, error) {
+	s, release, err := hostedRenderServer(env, root, render, key)
+	if err != nil {
+		return "", fmt.Errorf("worker tool catalog: %w", err)
+	}
+	defer release()
+	if !s.codeModeEnabledForKey(key) {
+		return "", nil
+	}
+	entry, found := s.lookupSession(key)
+	if s.codeModeBypassEntry(entry) {
+		return "", nil
+	}
+	s.prepareCodeModeAuthority(key, entry)
+	block, _, _ := s.codeModeCatalog(key, entry, found)
+	return block, nil
+}
+
 // RenderHostedSessionState reads the current state for a hosted lead's first
 // turn, using the daemon's agent key and whiteboard stores.
 func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
@@ -153,7 +175,23 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 		}
 	}
 	recentRecv, totalRecv := recentRecvMailForRestore(s.getenv(wsstate.EnvCacheHome), key)
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv), nil
+	catalog := ""
+	if s.codeModeEnabledForKey(key) {
+		entry, found := s.lookupSession(key)
+		if !found {
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+		}
+		if !s.codeModeBypassEntry(entry) {
+			s.prepareCodeModeAuthority(key, entry)
+			block, hash, surface := s.codeModeCatalog(key, entry, true)
+			catalog = block
+			if cause == "compaction" && render.InstalledCatalogHash != "" && render.InstalledCatalogHash == hash {
+				catalog = fmt.Sprintf("<tool-catalog hash=%q status=\"current\"/>", hash)
+			}
+			s.setLastSurfaceHash(key, surface)
+		}
+	}
+	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, recentRecv, totalRecv, catalog), nil
 }
 
 func recentRecvMailForRestore(cacheHome, key string) ([]mailboxHistoryRecord, int) {

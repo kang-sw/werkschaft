@@ -192,7 +192,7 @@ const (
 	restoreRecentMailProjectionReserve = 80
 )
 
-func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool, recentRecv []mailboxHistoryRecord, totalRecv int) string {
+func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool, recentRecv []mailboxHistoryRecord, totalRecv int, catalogs ...string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "<ws-restore cause=\"%s\">\n", wscompact.EscapeXMLAttr(cause))
 	sb.WriteString("## Hosted Session Restore\n\n")
@@ -246,6 +246,11 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 	if mailSection := renderRecentMailRestoreSection(recentRecv, totalRecv); mailSection != "" {
 		sb.WriteString("\n")
 		sb.WriteString(mailSection)
+	}
+	for _, catalog := range catalogs {
+		if catalog != "" {
+			sb.WriteString("\n" + catalog + "\n")
+		}
 	}
 	sb.WriteString("</ws-restore>\n")
 	return sb.String()
@@ -529,6 +534,18 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	//    (RenderLeadManual), so omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
 	state := s.withCollectionState(withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root)), key)
+	if s.codeModeEnabledForKey(key) {
+		entry, found := s.lookupSession(key)
+		if !found {
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+		}
+		if !s.codeModeBypassEntry(entry) {
+			s.prepareCodeModeAuthority(key, entry)
+			block, _, surface := s.codeModeCatalog(key, entry, true)
+			state += "\n\n" + block
+			s.setLastSurfaceHash(key, surface)
+		}
+	}
 	if s.hostedSessionKey() != "" {
 		return toolTextResponse(id, state+"\n(Notes already in system prompt; use note.query if fresh notes are needed.)\n", nil)
 	}
@@ -808,9 +825,22 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 		}
 	}
 
-	if s.connectionDescriptor().callFallback && key != freshBootstrapKey {
+	if key != freshBootstrapKey {
 		entry := sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
-		body += "\n\n" + s.renderCallToolIndex(key, entry)
+		enabled := s.codeModeEnabledForKey(key)
+		if enabled {
+			if resolved, found := s.lookupSession(key); found {
+				entry = resolved
+			}
+		}
+		if enabled && !s.codeModeBypassEntry(entry) {
+			s.prepareCodeModeAuthority(key, entry)
+			block, _, surface := s.codeModeCatalog(key, entry, true)
+			body += "\n\n" + block
+			s.setLastSurfaceHash(key, surface)
+		} else if s.connectionDescriptor().callFallback {
+			body += "\n\n" + s.renderCallToolIndex(key, entry)
+		}
 	}
 	return toolTextResponse(id, workflowManualReadFullNotice+"\n\n"+body+"\n", nil)
 }

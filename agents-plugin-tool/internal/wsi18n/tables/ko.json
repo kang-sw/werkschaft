@@ -3100,6 +3100,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "리드 유휴 파킹 시간",
   "js.settings.key.hosted.plugin_package.description": "데몬이 실행하는 프로세스가 사용할 플러그인 패키지를 선택합니다 (ws 또는 wsflow).",
   "js.settings.key.hosted.plugin_package.label": "호스팅 플러그인 패키지",
+  "js.settings.key.mcp.code_mode.description": "다음 연결 시작 시 간결한 오케스트레이션 및 활성 실행 도구를 표시합니다.",
+  "js.settings.key.mcp.code_mode.label": "코드 모드",
   "js.settings.key.preference.*.description": "워크플로의 선호사항 섹션에 포함되는 이름 있는 지침입니다.",
   "js.settings.key.preference.*.label": "워크플로 선호사항",
   "js.settings.key.prompt.*.description": "이름 있는 플레이북 지점과 하네스 버킷의 지침 텍스트입니다.",

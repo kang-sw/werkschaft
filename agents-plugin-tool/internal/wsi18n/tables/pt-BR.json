@@ -3100,6 +3100,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Tempo de inatividade do líder",
   "js.settings.key.hosted.plugin_package.description": "Seleciona o pacote usado pelos processos iniciados pelo daemon.",
   "js.settings.key.hosted.plugin_package.label": "Pacote de plug-in hospedado",
+  "js.settings.key.mcp.code_mode.description": "Mostrar ferramentas compactas de orquestração e execução ativas no início da próxima conexão.",
+  "js.settings.key.mcp.code_mode.label": "Modo de código",
   "js.settings.key.preference.*.description": "Instrução nomeada incluída na seção de preferências.",
   "js.settings.key.preference.*.label": "Preferência do fluxo de trabalho",
   "js.settings.key.prompt.*.description": "Texto substituto para um ponto do manual e grupo do ambiente.",

@@ -3100,6 +3100,8 @@
   "js.settings.key.hosted.lead_idle_timeout_seconds.label": "Délai de mise en veille du responsable",
   "js.settings.key.hosted.plugin_package.description": "Choisit le paquet des processus lancés par le démon.",
   "js.settings.key.hosted.plugin_package.label": "Paquet de l’extension hébergée",
+  "js.settings.key.mcp.code_mode.description": "Afficher les outils compacts d’orchestration et d’exécution actifs au démarrage de la prochaine connexion.",
+  "js.settings.key.mcp.code_mode.label": "Mode code",
   "js.settings.key.preference.*.description": "Consigne nommée incluse dans la section des préférences.",
   "js.settings.key.preference.*.label": "Préférence de flux de travail",
   "js.settings.key.prompt.*.description": "Texte de remplacement pour un point du guide et un groupe d’environnement.",

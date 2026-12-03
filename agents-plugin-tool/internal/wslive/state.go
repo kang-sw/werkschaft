@@ -343,6 +343,26 @@ func NewState(sessionKey string) *State {
 // working tree, and never moves back (a reset keeps it).
 func (st *State) BatchesEnded() uint64 { return st.batchesEnded }
 
+// RecordDoSubCall records a finished orchestration call in memory. It deliberately
+// leaves the adapter's current batches and their deduplication map untouched.
+func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
+	st.batchesEnded++
+	failures := 0
+	if failed {
+		failures = 1
+		st.lead.failed++
+	} else {
+		st.lead.done++
+	}
+	st.gap.add(BatchView{
+		Epoch: "ws-do", Seq: int64(st.batchesEnded), ToolNames: []string{tool},
+		CallCount: 1, Failed: failures, StartedAt: startedAt, EndedAt: endedAt,
+		Calls: []BatchCall{{Name: tool, ID: cleanLine(callID, CallIDMaxBytes),
+			ArgsPreview: cleanLine(st.scrub.scrub(argsPreview), ArgsPreviewCap),
+			StartedAt:   startedAt, EndedAt: endedAt, Failed: failed}},
+	})
+}
+
 // ReplyID is the session's reply-id.
 func (st *State) ReplyID() string { return st.replyID }
 

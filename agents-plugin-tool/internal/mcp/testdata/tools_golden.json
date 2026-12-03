@@ -1,5 +1,65 @@
 [
   {
+    "name": "doc",
+    "description": "Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "description": "Exact tool name (canonical or advertised alias) to inspect in full."
+        },
+        "query": {
+          "type": "string",
+          "description": "Case-insensitive keyword search across visible tool names, briefs, and descriptions."
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Filter visible tools by namespace prefix (e.g. \"git\", \"tickets\", \"daemon\", \"conv\")."
+        },
+        "tier": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "description": "Optional catalog tier filter: 0 (direct), 1 (core catalog), or 2 (on-demand)."
+        },
+        "session_key": {
+          "type": "string",
+          "description": "Caller ws session key for visibility and authority filtering."
+        },
+        "format": {
+          "type": "string",
+          "description": "\"json\" for structured output; compact text by default."
+        }
+      }
+    }
+  },
+  {
+    "name": "do",
+    "description": "Execute a plain ES6+ JS script calling ws tools in one turn. Write plain ES6+ JS (no TypeScript type annotations, as, or interface); ws.* signatures follow the TS catalog. Pre-validates syntax, security rules, tool visibility, and literal arguments before step 1; returns result and line-indexed trace.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations)."
+        },
+        "session_key": {
+          "type": "string",
+          "description": "Your ws session key (auto-filled for hosted lead connections)."
+        }
+      }
+    }
+  },
+  {
     "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.",
     "inputSchema": {
       "properties": {
