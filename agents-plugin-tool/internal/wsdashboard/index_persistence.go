@@ -81,7 +81,7 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
 		cold := !eff.Live(now) && !row.CachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
-		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != ""}
+		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
 		lane := x.hold(id)
 		x.lanesMu.Unlock()
@@ -201,16 +201,25 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed,
 	x.mu.Lock()
 	entry := x.sessions[reg.ReplyID]
 	var observed, persisted wsstate.DirStamp
+	var validatedAt time.Time
 	var retry, dirStampPersisted, persistPending bool
 	if entry != nil {
 		observed, persisted, retry = entry.observedStamp, entry.dirStamp, entry.retry
 		dirStampPersisted, persistPending = entry.dirStampPersisted, entry.persistPending
+		validatedAt = entry.validatedAt
 	}
 	if x.opts.SessionIndex != nil && entry != nil && observed.Identity != "" && observed != stamp {
 		changed = true
 	}
 	x.mu.Unlock()
-	if !changed && (x.endedApplied(reg) || x.coldApplied(reg)) {
+	revalidate := registrationListedRevalidate
+	if reg.EndedAt != "" {
+		revalidate = registrationListedEndedRevalidate
+	}
+	if !validatedAt.IsZero() && x.opts.Now().Sub(validatedAt) >= revalidate {
+		revalidated = true
+	}
+	if !changed && !revalidated && (x.endedApplied(reg) || x.coldApplied(reg)) {
 		x.persistAgedStamp(reg.ReplyID, stamp)
 		return
 	}

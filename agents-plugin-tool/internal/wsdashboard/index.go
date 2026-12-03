@@ -288,6 +288,7 @@ type indexEntry struct {
 	retry             bool // bypass endedApplied until a successful read
 	snapshotStaleAt   time.Time
 	snapshotStale     bool
+	validatedAt       time.Time
 }
 
 type indexLiveClock struct {
@@ -880,11 +881,14 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	next := Session{Registration: *reg, Live: reg.Live(now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: DeriveSessionLifecycle(*reg, hidden, now)}
 	if !known {
 		next.Rev = 1
-		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale}
+		x.sessions[replyID] = &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now}
 		fmt.Fprintf(x.opts.Log, "dashboard: session %s added (project %s)\n", replyID, reg.Project)
 		return true
 	}
 	entry.retry = false
+	if full {
+		entry.validatedAt = now
+	}
 	entry.raw = raw
 	entry.data = data
 	sameClock := entry.snapshotStale == snapshotStale

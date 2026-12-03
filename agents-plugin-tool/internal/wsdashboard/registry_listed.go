@@ -57,18 +57,24 @@ func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, 
 	}
 	knownStamp := cached.dirStamp.Identity != "" || cached.dirInfo != nil
 	matches := stamp.Identity != "" && (wsstate.MatchDirStamp(cached.dirStamp, listed) || wsstate.SameDirMetadata(cached.dirInfo, listed))
-	revalidated := ok && knownStamp && now.Sub(cached.dirAt) >= revalidate
-	changed := ok && knownStamp && (!matches || revalidated)
+	revalidated := ok && !cached.dirAt.IsZero() && now.Sub(cached.dirAt) >= revalidate
+	changed := (ok && knownStamp && !matches) || revalidated
 	if ok && matches && !revalidated {
 		return cached.reg.clone(), stamp, false, false, nil
 	}
 	reg, err := ReadRegistration(dir, id)
-	if err != nil || stamp.Identity == "" {
+	if err != nil {
 		return reg, stamp, changed, revalidated, err
 	}
 	registrationCache.mu.Lock()
 	if e, ok := registrationCache.entries[path]; ok {
-		e.dirInfo, e.dirStamp, e.dirAt = listed, stamp, now
+		if stamp.Identity != "" {
+			e.dirInfo, e.dirStamp, e.dirAt = listed, stamp, now
+		} else if cached.dirAt.IsZero() || revalidated {
+			e.dirAt = now
+		} else {
+			e.dirAt = cached.dirAt
+		}
 		registrationCache.entries[path] = e
 	}
 	registrationCache.mu.Unlock()

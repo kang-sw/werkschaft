@@ -448,6 +448,79 @@ func TestSessionIndexHydratedSkipWhenListingLagsBehindStatStamp(t *testing.T) {
 	}
 }
 
+type laggingZeroDirEntry struct {
+	os.DirEntry
+}
+
+func (laggingZeroDirEntry) Info() (os.FileInfo, error) {
+	return nil, os.ErrNotExist
+}
+
+func setupHydratedPeriodicRevalidation(t *testing.T, id string, ended bool, clock *time.Time) (dir string, reg Registration, snap *wsmeta.Snapshot, restarted *fakeSource, x2 *Index, entries []os.DirEntry) {
+	t.Helper()
+	dir, project := t.TempDir(), t.TempDir()
+	meta, _ := openTestMetaStore(t, dir)
+	source := newFakeSource()
+	oldListedNow := registrationListedNow
+	registrationListedNow = func() time.Time { return *clock }
+	t.Cleanup(func() { registrationListedNow = oldListedNow })
+
+	reg = register(t, dir, id, project, clock.Add(-time.Hour))
+	if ended {
+		reg.EndedAt = stampFor(clock.Add(-time.Minute))
+		if err := WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ageRegistration(t, dir, id)
+	source.set(id, SessionData{
+		HasBoard:           true,
+		CountPolicy:        1,
+		OpenAskIDs:         "1",
+		Fingerprint:        "fp-initial",
+		NonLiveFingerprint: "non-initial",
+		SnapshotUpdatedAt:  clock.Add(-time.Hour),
+		SnapshotStaleAt:    clock.Add(-time.Minute),
+		LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
+	})
+	opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return *clock }, SessionIndex: meta}
+	first := NewIndex(opts)
+	first.Refresh()
+	ageRegistration(t, dir, id)
+	first.RefreshSession(id)
+	snap = loadIndexSnapshot(t, meta)
+	row := snap.SessionIndex[id]
+	if row.DirIdentity == "" || row.CountPolicy != 1 {
+		t.Fatalf("unexpected persisted row: %+v", row)
+	}
+
+	registrationCache.mu.Lock()
+	registrationCache.entries = nil
+	registrationCache.mu.Unlock()
+	restarted = newFakeSource()
+	// Simulate an in-place store change that leaves SessionDir's os.Stat stamp unchanged.
+	restarted.set(id, SessionData{
+		HasBoard:           true,
+		CountPolicy:        3,
+		OpenAskIDs:         "1 2 3",
+		Fingerprint:        "fp-inplace",
+		NonLiveFingerprint: "non-inplace",
+		SnapshotUpdatedAt:  clock.Add(-time.Hour),
+		SnapshotStaleAt:    clock.Add(-time.Minute),
+		LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
+	})
+	opts.Source = restarted
+	x2 = NewIndex(opts)
+	x2.HydrateFromSnapshot(snap)
+
+	var err error
+	entries, err = os.ReadDir(filepath.Join(dir, sessionsDirName))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ReadDir = %d, err=%v", len(entries), err)
+	}
+	return dir, reg, snap, restarted, x2, entries
+}
+
 func TestSessionIndexHydratedListingLagPreservesPeriodicRevalidation(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -459,71 +532,15 @@ func TestSessionIndexHydratedListingLagPreservesPeriodicRevalidation(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, project := t.TempDir(), t.TempDir()
-			meta, _ := openTestMetaStore(t, dir)
-			source := newFakeSource()
 			clock := time.Now().Truncate(time.Millisecond)
-			oldListedNow := registrationListedNow
-			registrationListedNow = func() time.Time { return clock }
-			t.Cleanup(func() { registrationListedNow = oldListedNow })
-
-			id := "reval" + tc.name
-			reg := register(t, dir, id, project, clock.Add(-time.Hour))
-			if tc.ended {
-				reg.EndedAt = stampFor(clock.Add(-time.Minute))
-				if err := WriteRegistration(dir, reg); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ageRegistration(t, dir, id)
-			source.set(id, SessionData{
-				HasBoard:           true,
-				CountPolicy:        1,
-				OpenAskIDs:         "1",
-				Fingerprint:        "fp-initial",
-				NonLiveFingerprint: "non-initial",
-				SnapshotUpdatedAt:  clock.Add(-time.Hour),
-				SnapshotStaleAt:    clock.Add(-time.Minute),
-				LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
-			})
-			opts := IndexOptions{Dir: dir, Source: source, Now: func() time.Time { return clock }, SessionIndex: meta}
-			first := NewIndex(opts)
-			first.Refresh()
-			ageRegistration(t, dir, id)
-			first.RefreshSession(id)
-			snap := loadIndexSnapshot(t, meta)
+			dir, reg, snap, restarted, x2, entries := setupHydratedPeriodicRevalidation(t, "reval"+tc.name, tc.ended, &clock)
+			id := reg.ReplyID
 			row := snap.SessionIndex[id]
-			if row.DirIdentity == "" || row.CountPolicy != 1 {
-				t.Fatalf("unexpected persisted row: %+v", row)
-			}
-
-			registrationCache.mu.Lock()
-			registrationCache.entries = nil
-			registrationCache.mu.Unlock()
-			restarted := newFakeSource()
-			// Simulate an in-place store change that leaves SessionDir's os.Stat stamp unchanged.
-			restarted.set(id, SessionData{
-				HasBoard:           true,
-				CountPolicy:        3,
-				OpenAskIDs:         "1 2 3",
-				Fingerprint:        "fp-inplace",
-				NonLiveFingerprint: "non-inplace",
-				SnapshotUpdatedAt:  clock.Add(-time.Hour),
-				SnapshotStaleAt:    clock.Add(-time.Minute),
-				LiveStores:         LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}},
-			})
-			opts.Source = restarted
-			x2 := NewIndex(opts)
-			x2.HydrateFromSnapshot(snap)
 
 			staleStamp := indexStamp(row)
 			staleStamp.MtimeNS -= int64(time.Minute)
 
 			// Seed registration cache as if a prior lagged listing matched and set dirAt.
-			entries, err := os.ReadDir(filepath.Join(dir, sessionsDirName))
-			if err != nil || len(entries) != 1 {
-				t.Fatalf("ReadDir = %d, err=%v", len(entries), err)
-			}
 			listedInfo, err := entries[0].Info()
 			if err != nil {
 				t.Fatal(err)
@@ -555,6 +572,71 @@ func TestSessionIndexHydratedListingLagPreservesPeriodicRevalidation(t *testing.
 			x2.refreshListed(gotReg, staleStamp, changedAt, revalAt, &RefreshSweep{})
 			if s, ok := x2.Session(id); !ok || s.CountPolicy != 3 || s.Rev != 2 || restarted.readCounts()[id] != 1 {
 				t.Fatalf("deadline revalidation skipped under lagged listing: session=%+v ok=%v reads=%v", s, ok, restarted.readCounts())
+			}
+		})
+	}
+}
+
+func TestSessionIndexHydratedZeroedListingChainedRevalidation(t *testing.T) {
+	cases := []struct {
+		name       string
+		ended      bool
+		revalidate time.Duration
+	}{
+		{name: "cold", ended: false, revalidate: registrationListedRevalidate},
+		{name: "ended", ended: true, revalidate: registrationListedEndedRevalidate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := time.Now().Truncate(time.Millisecond)
+			dir, reg, _, restarted, x2, entries := setupHydratedPeriodicRevalidation(t, "chain"+tc.name, tc.ended, &clock)
+			id := reg.ReplyID
+			zeroEntry := laggingZeroDirEntry{DirEntry: entries[0]}
+
+			// First zeroed sweep: ReadRegistration overwrites the registrationCache entry,
+			// dropping dirInfo/dirStamp, while dirAt and entry.validatedAt remain anchored.
+			gotReg1, gotStamp1, changed1, reval1, err := readRegistrationListedDetail(dir, zeroEntry)
+			if err != nil || !changed1 || reval1 || gotStamp1.Identity != "" {
+				t.Fatalf("sweep 1: stamp=%+v changed=%v reval=%v err=%v", gotStamp1, changed1, reval1, err)
+			}
+			x2.refreshListed(gotReg1, gotStamp1, changed1, reval1, &RefreshSweep{})
+			if s, ok := x2.Session(id); !ok || s.CountPolicy != 1 || s.Rev != 1 || restarted.readCounts()[id] != 0 {
+				t.Fatalf("sweep 1 reread unexpectedly: session=%+v ok=%v reads=%v", s, ok, restarted.readCounts())
+			}
+
+			// Second zeroed sweep just before deadline: knownStamp is now false, yet
+			// listing lag must stay suppressed until the periodic deadline expires.
+			clock = clock.Add(tc.revalidate - time.Second)
+			gotReg2, gotStamp2, changed2, reval2, err := readRegistrationListedDetail(dir, zeroEntry)
+			if err != nil || changed2 || reval2 || gotStamp2.Identity != "" {
+				t.Fatalf("sweep 2 before deadline: stamp=%+v changed=%v reval=%v err=%v", gotStamp2, changed2, reval2, err)
+			}
+			x2.refreshListed(gotReg2, gotStamp2, changed2, reval2, &RefreshSweep{})
+			if s, ok := x2.Session(id); !ok || s.CountPolicy != 1 || s.Rev != 1 || restarted.readCounts()[id] != 0 {
+				t.Fatalf("sweep 2 reread before deadline: session=%+v ok=%v reads=%v", s, ok, restarted.readCounts())
+			}
+
+			// Third zeroed sweep once deadline expires: must force a reread despite zeroed
+			// listing and unchanged os.Stat, picking up the in-place store edit.
+			clock = clock.Add(time.Second)
+			gotReg3, gotStamp3, changed3, reval3, err := readRegistrationListedDetail(dir, zeroEntry)
+			if err != nil || !changed3 || !reval3 || gotStamp3.Identity != "" {
+				t.Fatalf("sweep 3 at deadline: stamp=%+v changed=%v reval=%v err=%v", gotStamp3, changed3, reval3, err)
+			}
+			x2.refreshListed(gotReg3, gotStamp3, changed3, reval3, &RefreshSweep{})
+			if s, ok := x2.Session(id); !ok || s.CountPolicy != 3 || s.Rev != 2 || restarted.readCounts()[id] != 1 {
+				t.Fatalf("sweep 3 missed deadline revalidation: session=%+v ok=%v reads=%v", s, ok, restarted.readCounts())
+			}
+
+			// Fourth zeroed sweep immediately after revalidation: anchor updated so it does
+			// not loop rereading before the next 1h/24h window.
+			gotReg4, gotStamp4, changed4, reval4, err := readRegistrationListedDetail(dir, zeroEntry)
+			if err != nil || changed4 || reval4 || gotStamp4.Identity != "" {
+				t.Fatalf("sweep 4 post-reval: stamp=%+v changed=%v reval=%v err=%v", gotStamp4, changed4, reval4, err)
+			}
+			x2.refreshListed(gotReg4, gotStamp4, changed4, reval4, &RefreshSweep{})
+			if s, ok := x2.Session(id); !ok || s.CountPolicy != 3 || s.Rev != 2 || restarted.readCounts()[id] != 1 {
+				t.Fatalf("sweep 4 looped reread: session=%+v ok=%v reads=%v", s, ok, restarted.readCounts())
 			}
 		})
 	}
