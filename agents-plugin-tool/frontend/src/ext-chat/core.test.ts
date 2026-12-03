@@ -5,8 +5,9 @@ import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
 import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
-import { parseAST, renderBody, safeURL } from './wsext-render.ts';
-import { RoomPane } from './chat-view.ts';
+import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
+import { Composer, ChatView, RoomPane } from './chat-view.ts';
+import { SearchView } from './search-view.ts';
 import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import { hierarchy, profile } from './contacts-org-view.ts';
@@ -17,6 +18,12 @@ class Node {
   tag: string; children: Node[]=[]; parent: Node|null=null; attributes=new Map<string,string>();
   dataset:Record<string,string>={};
   value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
+  style:Record<string,string>={};isConnected=true;
+  classList={add:(..._names:string[])=>{},remove:(..._names:string[])=>{}};
+  replaceChildren(...nodes:Node[]){for(const n of [...this.children])n.detach();this.text='';this.append(...nodes);}
+  querySelector(_selector:string):null{return null;}
+  contains(node:Node):boolean{return this.children.includes(node);}
+  focus(){}
   static operations=0;
   constructor(tag='text',text=''){this.tag=tag;this.text=text;}
   set innerHTML(_:string){throw Error('unsafe HTML');}
@@ -32,8 +39,10 @@ class Node {
   get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
 }
 const dom={
+  getElementById:(_id:string)=>null,
   createElement:(tag:string)=>new Node(tag),
   createTextNode:(text:string)=>new Node('text',text),
+  createElementNS:(_ns:string,tag:string)=>new Node(tag),
 };
 Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
 Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
@@ -301,4 +310,74 @@ test('unnamed senders stay text and cannot open an unrelated directory profile',
   let requests=0;
   profile({call:()=>{requests++;}} as unknown as ChatAPI,'p','w','',new Set(['open_dm']),()=>{throw Error('unexpected DM');});
   assert.equal(requests,0,'empty profile ids cannot become a directory listing');
+});
+
+
+test('persisted HTML entities decode once, including Go apostrophe and quote escapes',()=>{
+  assert.equal(unescapeText('&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;'),
+    `& ' " < > <wsext:mention user="u"> &lt;`);
+});
+
+test('edit saves the original markup and punctuation without entity corruption',async()=>{
+  const body=new Node('body');Object.assign(dom,{body});
+  const create=dom.createElement;
+  dom.createElement=(tag:string)=>Object.assign(new Node(tag),{showModal:()=>{},close:()=>{}});
+  try {
+    const pane=Object.create(RoomPane.prototype) as RoomPane;
+    let saved:unknown;
+    Object.assign(pane,{mutate:async(_m:Message,_s:string,method:string,payload:unknown)=>{assert.equal(method,'PATCH');saved=payload;}});
+    pane.edit({...message('edit'),text_md:'&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;'});
+    const dialog=body.children[0]!,input=dialog.children[0]!;
+    const original=`& ' " < > <wsext:mention user="u"> &lt;`;
+    assert.equal(input.value,original);dialog.children[1]!.onclick!();
+    await Promise.resolve();assert.deepEqual(saved,{text_md:original});
+  } finally {dom.createElement=create;}
+});
+
+const escapedPreview='&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;';
+const plainPreview=unescapeText(escapedPreview);
+
+test('chat quote decodes its preview while mail drafts preserve raw subjects',()=>{
+  const composer=new Composer(new Set(),{},async()=>{},true);
+  const m={...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}};
+  composer.quote(m);composer.mailReply(m);
+  assert.equal(composer.context.firstElementChild!.textContent,plainPreview);
+  assert.equal(composer.metaInputs.get('subject')!.value,escapedPreview);
+});
+
+test('mail rows decode previews and preserve raw subjects',()=>{
+  const load=RoomPane.prototype.load,proposals=RoomPane.prototype.proposals;
+  RoomPane.prototype.load=async()=>{};RoomPane.prototype.proposals=async()=>{};
+  try {
+    const view=new MailView({api:new ChatAPI(),plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{},channel:()=>{},quote:()=>{}}});
+    view.rooms=[{...folder('r'),display_name:'Room',topic:'Topic'}];const pane=view.getPane('r')!;
+    pane.rows=[{...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}];
+    pane.render();
+    const row=pane.mailList.children[0]!;
+    assert.equal(row.children[0]!.textContent,escapedPreview);
+    assert.equal(row.children[2]!.textContent,plainPreview);
+    assert.equal(pane.mailBody.firstElementChild!.firstElementChild!.textContent,escapedPreview);
+  } finally {RoomPane.prototype.load=load;RoomPane.prototype.proposals=proposals;}
+});
+
+test('search hits decode snippets and preserve raw subjects',async()=>{
+  let complete!:()=>void;const done=new Promise<void>(resolve=>{complete=resolve;});
+  const view=new SearchView({call:async()=>({hits:[{...message('m'),snippet:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}]})} as unknown as ChatAPI,'p','w',new Set(),()=>{});
+  const host=view.host as unknown as Node,form=host.children[0]!,input=form.children[0]!.children[1]!;
+  input.value='query';
+  const results=host.children[2]!,insert=results.insertBefore.bind(results);
+  results.insertBefore=(node,before)=>{insert(node,before);complete();};
+  (form as unknown as HTMLFormElement).onsubmit!({preventDefault:()=>{}} as SubmitEvent);
+  await done;assert.equal(results.firstElementChild!.textContent,escapedPreview+' · '+plainPreview);
+});
+
+test('drawer quote context decodes the persisted snippet once',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const drawer=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawer,{active:{plugin_id:'p'},runtime:{limits:{}},caps:new Set(['chat']),rooms:[],workspace:'w',views:new Map(),main:asElement(new Node()),viewSlot:asElement(new Node()),renderEphemeral:()=>{}});
+  drawer.showTab('chat');const view=drawer.views.get('chat') as ChatView;
+  Object.assign(view,{pane:{rows:[{...message('m'),plain_fallback:escapedPreview}]}});
+  assert.equal(view.options.ctx.snippet!('m'),plainPreview);
 });

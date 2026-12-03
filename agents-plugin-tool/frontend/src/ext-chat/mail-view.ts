@@ -1,3 +1,4 @@
+import { unescapeText } from './wsext-render.ts';
 import { button, el, tr } from './api.ts';
 import type { Conversation, MailMeta, Message } from './api.ts';
 import { composeTarget, roomVisible } from './capabilities.ts';
@@ -14,7 +15,7 @@ class MailRoom extends RoomPane {
     if(!this.rows.some(m=>m.ext_msg_id===this.selectedMessage))this.selectedMessage=this.rows.at(-1)?.ext_msg_id || '';
     this.mailRows.update([...this.rows].reverse(),messageKey,m=>{
       const b=button('',()=>{this.selectedMessage=m.ext_msg_id;this.render();this.settle();},'ec-mail-row'+(m.ext_msg_id===this.selectedMessage?' active':''));
-      b.append(el('strong','',(m.mail_meta?.is_starred?'★ ':'')+(m.mail_meta?.subject || tr("js.extchat.no_subject"))),el('small','',m.sender_ext_id+' → '+(m.mail_meta?.to || []).join(', ')),el('span','ec-muted',m.plain_fallback || m.text_md));
+      b.append(el('strong','',(m.mail_meta?.is_starred?'★ ':'')+(m.mail_meta?.subject || tr("js.extchat.no_subject"))),el('small','',m.sender_ext_id+' → '+(m.mail_meta?.to || []).join(', ')),el('span','ec-muted',unescapeText(m.plain_fallback || m.text_md)));
       return b;
     },m=>JSON.stringify([m,m.ext_msg_id===this.selectedMessage]));
     const message=this.rows.find(m=>m.ext_msg_id===this.selectedMessage);

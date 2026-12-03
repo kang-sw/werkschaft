@@ -1,3 +1,4 @@
+import { unescapeText } from './ext-chat/wsext-render.ts';
 import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, report, tr } from './ext-chat/api.ts';
 import type { Challenge, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './ext-chat/api.ts';
 import { drawerAccent, tabs } from './ext-chat/capabilities.ts';
@@ -124,7 +125,7 @@ export class DrawerClient {
     const d=this.active,r=this.runtime;if(!d || !r || !tabs(this.caps).includes(tab))return;this.tab=tab;
     let view=this.views.get(tab);
     if(!view){
-      const ctx:RenderContext={plugin:d.plugin_id,mention:id=>profile(this.api,d.plugin_id,this.workspace,id,this.caps,ids=>{void this.openDM(ids);}),channel:id=>{this.showTab('chat');const v=this.views.get('chat');if(v instanceof ChatView)v.pick(id);},quote:id=>{void this.jump(id);},snippet:id=>this.currentRoom()?.rows.find(m=>m.ext_msg_id===id)?.plain_fallback || ''};
+      const ctx:RenderContext={plugin:d.plugin_id,mention:id=>profile(this.api,d.plugin_id,this.workspace,id,this.caps,ids=>{void this.openDM(ids);}),channel:id=>{this.showTab('chat');const v=this.views.get('chat');if(v instanceof ChatView)v.pick(id);},quote:id=>{void this.jump(id);},snippet:id=>unescapeText(this.currentRoom()?.rows.find(m=>m.ext_msg_id===id)?.plain_fallback || '')};
       const opts={api:this.api,plugin:d.plugin_id,workspace:this.workspace,caps:this.caps,limits:r.limits || {},ctx,selected:()=>this.renderEphemeral(),sent:()=>{void this.reload();void this.loadRooms();}};
       if(tab==='chat'){view=new ChatView(opts);view.update(this.rooms);}
       else if(tab==='mail'){view=new MailView(opts);view.update(this.rooms);}

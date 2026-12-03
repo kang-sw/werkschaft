@@ -98,6 +98,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == "/api/ext/chat" || strings.HasPrefix(lower, "/api/ext/chat/"):
+		// Chat reads require per-conversation agent opt-in through the chat tools.
+		return true
 	case isExtensionIngressPath(lower):
 		// Webhook secrets and OAuth callbacks stay outside agent self-curl.
 		return true
