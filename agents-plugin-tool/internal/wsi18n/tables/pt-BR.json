@@ -2009,6 +2009,8 @@
   "js.preview.reload": "Recarregar",
   "js.preview.sandbox": "Executa em um ambiente isolado do painel",
   "js.preview.source.note": "Exibido como código-fonte: HTML e SVG só são renderizados sob a raiz da sessão",
+  "js.preview.split.row": "Dividir lado a lado",
+  "js.preview.split.col": "Dividir em cima e embaixo",
   "js.preview.state.open": "Aberto",
   "js.preview.state.pinned": "Fixado",
   "js.preview.state.preview": "Prévia",

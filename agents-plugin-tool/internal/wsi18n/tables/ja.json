@@ -2009,6 +2009,8 @@
   "js.preview.reload": "再読み込み",
   "js.preview.sandbox": "ダッシュボードから隔離されたサンドボックスで実行されます",
   "js.preview.source.note": "ソースとして表示しています。HTML と SVG はセッションルート内でのみレンダリングされます",
+  "js.preview.split.row": "左右に分割",
+  "js.preview.split.col": "上下に分割",
   "js.preview.state.open": "開いている",
   "js.preview.state.pinned": "固定",
   "js.preview.state.preview": "プレビュー",

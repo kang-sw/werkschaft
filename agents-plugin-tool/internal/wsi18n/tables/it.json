@@ -2009,6 +2009,8 @@
   "js.preview.reload": "Ricarica",
   "js.preview.sandbox": "Viene eseguito in una sandbox, isolato dalla dashboard",
   "js.preview.source.note": "Mostrato come sorgente: HTML e SVG vengono resi solo sotto la radice della sessione",
+  "js.preview.split.row": "Dividi affiancato",
+  "js.preview.split.col": "Dividi sopra e sotto",
   "js.preview.state.open": "Aperto",
   "js.preview.state.pinned": "Fissato",
   "js.preview.state.preview": "Anteprima",

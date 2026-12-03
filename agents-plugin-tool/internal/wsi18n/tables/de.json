@@ -2009,6 +2009,8 @@
   "js.preview.reload": "Neu laden",
   "js.preview.sandbox": "Läuft in einer Sandbox, vom Dashboard isoliert",
   "js.preview.source.note": "Als Quelltext angezeigt: HTML und SVG werden nur unter dem Sitzungsstamm gerendert",
+  "js.preview.split.row": "Nebeneinander teilen",
+  "js.preview.split.col": "Übereinander teilen",
   "js.preview.state.open": "Geöffnet",
   "js.preview.state.pinned": "Angeheftet",
   "js.preview.state.preview": "Vorschau",

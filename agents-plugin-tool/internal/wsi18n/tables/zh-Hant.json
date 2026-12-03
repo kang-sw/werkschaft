@@ -2009,6 +2009,8 @@
   "js.preview.reload": "重新載入",
   "js.preview.sandbox": "在與儀表板隔離的沙箱中執行",
   "js.preview.source.note": "以原始碼顯示：HTML 和 SVG 僅在工作階段根目錄內轉譯",
+  "js.preview.split.row": "左右分割",
+  "js.preview.split.col": "上下分割",
   "js.preview.state.open": "已開啟",
   "js.preview.state.pinned": "已固定",
   "js.preview.state.preview": "預覽",
