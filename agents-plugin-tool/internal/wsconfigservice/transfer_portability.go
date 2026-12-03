@@ -17,6 +17,7 @@ var transferPortableKeys = map[string]string{
 	"workflow.prefer_subagent":                   "workflow",
 	"workflow.prefer_diagram":                    "workflow",
 	"workflow.whiteboard_enabled":                "workflow",
+	"workflow.whiteboard_log_emoji":              "workflow",
 	"workflow.tracker_enabled":                   "workflow",
 	"hosted.plugin_package":                      "workflow",
 	"bootstrap_alarm":                            "workflow",
