@@ -215,8 +215,10 @@ func (p *pageData) renderPanel(e EntryView) template.HTML {
 				oldText.WriteString(text)
 			}
 			if edit.Kind == MarkMod && edit.Block < len(units) {
-				_, current := p.panelSnapshot(units[edit.Block].node, src, "panel-current/"+e.ID)
-				change.Words = diffWords(oldText.String(), current)
+				if _, view := units[edit.Block].node.(*wsViewBlock); !view {
+					_, current := p.panelSnapshot(units[edit.Block].node, src, "panel-current/"+e.ID)
+					change.Words = diffWords(oldText.String(), current)
+				}
 			}
 			mark := &changeNode{kind: strconv.Itoa(len(data.Changes)), panel: true}
 			data.Changes = append(data.Changes, change)

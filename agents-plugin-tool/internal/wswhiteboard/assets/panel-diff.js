@@ -156,6 +156,36 @@
     if (pinned && change.k !== 'new') pin(active);
     place(active);
   }
+  function isWsViewScript(el) {
+    return el && el.tagName === 'SCRIPT' && el.type === 'text/ws-view';
+  }
+  function refreshEnd(body) {
+    Array.from(body.children).forEach(function (el) { el.classList.remove('pdg-end'); });
+    var end = body.lastElementChild;
+    while (end && (end.classList.contains('pdg-gone') || isWsViewScript(end))) end = end.previousElementSibling;
+    if (end) end.classList.add('pdg-end');
+  }
+  function rebind(sourceEl, mountEl) {
+    var body = sourceEl && sourceEl.closest ? sourceEl.closest('.doc-body') : null;
+    var state = body && body.wbPanelDiff;
+    if (!state) return;
+    state.items.forEach(function (item) {
+      if (item.source !== sourceEl) return;
+      item.block = mountEl; item.pendingMount = false;
+      if (item.change.k !== 'del') {
+        sourceEl.classList.remove('pdg-b', 'pdg-new', 'pdg-mod');
+        mountEl.classList.add('pdg-b', item.change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
+      }
+      item.hit.hidden = false;
+    });
+    if (state.observer) state.observer.observe(mountEl);
+    refreshEnd(state.body); layout(state);
+  }
+  function relayout(root) {
+    var body = root && root.closest ? root.closest('.doc-body') : null;
+    if (body && body.wbPanelDiff) layout(body.wbPanelDiff);
+    else states.forEach(function (state) { if (state.body.isConnected) layout(state); });
+  }
   function layout(state) {
     var body = state.body, box = body.getBoundingClientRect(), origin = state.layer.getBoundingClientRect();
     if (!box.width) return;
@@ -171,14 +201,15 @@
         if (delblock) { top = gone[0].top; h = gone[gone.length - 1].bottom - top; }
         else { top = (item.change.after ? box.bottom : r.top) - 7; h = 14; }
       } else {
-        var nested = item.block.querySelector(':scope > ul, :scope > ol');
+        var nested = item.block.tagName === 'LI' && item.block.querySelector(':scope > ul, :scope > ol');
         if (nested) h = nested.getBoundingClientRect().top - r.top;
       }
-      return { item: item, delblock: delblock, top: top, h: h };
+      return { item: item, hidden: item.pendingMount || (isWsViewScript(item.block) && !r.width && !r.height), delblock: delblock, top: top, h: h };
     });
     var leftPx = (gx - origin.left - 7) + 'px';
     measured.forEach(function (m) {
       var item = m.item;
+      item.hit.hidden = !!m.hidden;
       item.hit.classList.toggle('delblock', !!m.delblock);
       item.hit.classList.toggle('del', item.change.k === 'del' && !m.delblock);
       item.hit.style.left = leftPx;
@@ -211,9 +242,15 @@
       }
       hit.appendChild(el('span', 'pdg-bar'));
       var item = { state: state, change: change, block: block, hit: hit };
+      if (isWsViewScript(block)) {
+        item.source = block;
+        if (block.nextElementSibling && block.nextElementSibling.classList.contains('wsv-mount')) {
+          block = item.block = block.nextElementSibling;
+        } else item.pendingMount = true;
+      }
       if (change.k !== 'del') {
-        block.classList.add('pdg-b', change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
-        if (change.k === 'mod') words(block, change.words || [], false);
+        if (!item.pendingMount) block.classList.add('pdg-b', change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
+        if (change.k === 'mod' && !item.source && !block.classList.contains('wsv-mount')) words(block, change.words || [], false);
       } else {
         var gone = d.createElement('template'); gone.innerHTML = change.old || '';
         var elements = Array.from(gone.content.children);
@@ -246,13 +283,12 @@
     });
     // The current body's last block once the hidden deletions are in
     // (pdg-end, page-panel-diff.css).
-    var end = body.lastElementChild;
-    while (end && end.classList.contains('pdg-gone')) end = end.previousElementSibling;
-    if (end) end.classList.add('pdg-end');
+    refreshEnd(body);
     body.classList.toggle('pdg-diffview', d.documentElement.getAttribute('data-pdg-compare') === 'true');
     if (window.ResizeObserver) {
       state.observer = new ResizeObserver(function () { if (body.isConnected) layout(state); });
       state.observer.observe(body);
+      state.items.forEach(function (item) { if (item.source && !item.pendingMount) state.observer.observe(item.block); });
     }
     states.add(state);
     layout(state);
@@ -290,7 +326,7 @@
     });
     if (active && !active.hit.isConnected) close(false);
   }
-  window.wbPanelDiff = { init: init };
+  window.wbPanelDiff = { init: init, rebind: rebind, relayout: relayout };
   bind(window.wbPanelDiff);
   d.addEventListener('wbhistoryload', function (e) { init(e.detail.root); });
   d.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(true); });

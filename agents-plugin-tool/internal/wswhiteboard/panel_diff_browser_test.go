@@ -43,10 +43,13 @@ func TestPanelDiffBrowser(t *testing.T) {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
 	pages := map[string]string{}
-	for _, name := range []string{"/", "/live", "/framed", "/edge"} {
+	for _, name := range []string{"/", "/live", "/framed", "/edge", "/ws-view"} {
 		v := panelDiffFixture(t, name == "/live")
 		if name == "/edge" {
 			v = panelDiffEdgeFixture()
+		}
+		if name == "/ws-view" {
+			v = panelDiffViewFixture()
 		}
 		regions, err := RenderRegions(v)
 		if err != nil {
@@ -58,7 +61,19 @@ func TestPanelDiffBrowser(t *testing.T) {
 		}
 		pages[name] = `<!DOCTYPE html><html><head><style>` + string(shared.CSS) + `</style></head><body>` + string(shared.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside><script>` + string(wsi18n.Script(v.Lang)) + `</script><script>` + string(shared.AnswersScript) + `</script><script>(function(){` + string(shared.FormScript) + `})();</script></body></html>`
 	}
+	mermaidName, mermaid := MermaidAsset()
+	katexName, katex := KaTeXAsset()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if r.URL.Path == "/"+mermaidName || r.URL.Path == "/"+katexName {
+			w.Header().Set("Content-Type", "application/javascript")
+			if r.URL.Path == "/"+mermaidName {
+				_, _ = w.Write(mermaid)
+			} else {
+				_, _ = w.Write(katex)
+			}
+			return
+		}
 		if page, ok := pages[r.URL.Path]; ok {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(page))

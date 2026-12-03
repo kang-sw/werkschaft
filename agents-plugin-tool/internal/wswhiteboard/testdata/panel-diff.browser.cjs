@@ -140,6 +140,57 @@ async function loadTarget(page, id) {
     assert.equal(await frame(page, '#e12').locator('.pdg-ins').innerText(), 'new');
     assert.deepEqual(frameErrors, []);
 
+
+    for (const theme of ['light', 'dark']) {
+      await page.goto(url + '/ws-view');
+      await mountFrames(page);
+      await page.evaluate(theme => {
+        document.documentElement.dataset.theme = theme;
+        document.querySelectorAll('iframe').forEach(f => f.contentWindow.postMessage({ wbDoc: 'theme', theme }, '*'));
+      }, theme);
+      for (const [id, kind] of [['e2', 'mod'], ['e4', 'new'], ['e8', 'del']]) {
+        await page.evaluate(id => window.wbHistory.loadTarget(document, id), id);
+        const f = frame(page, '#' + id);
+        await f.locator('.wsv-mount.pdg-end').waitFor();
+        await f.locator('button.pdg-hit.' + kind).waitFor();
+        const hit = f.locator('button.pdg-hit.' + kind);
+        await hit.evaluate((el, kind) => new Promise(resolve => {
+          function check() {
+            const mount = document.querySelector('.wsv-mount'), m = mount.getBoundingClientRect(), h = el.getBoundingClientRect();
+            if (m.height > 12 && (kind === 'del' ? Math.abs(h.top + h.height / 2 - m.top) <= 4 : Math.abs(h.top-m.top)<=4 && Math.abs(h.height-m.height)<=4)) resolve();
+            else requestAnimationFrame(check);
+          }
+          check();
+        }), kind);
+        assert.equal(await f.locator('script.pdg-b, script.pdg-mod, script.pdg-new, script.pdg-end').count(), 0);
+        if (kind !== 'del') assert.equal(await f.locator('.wsv-mount.pdg-b.pdg-' + kind).count(), 1);
+        assert.equal(await page.locator('#' + id + ' iframe').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+        await compare(page, '#' + id + ' .entry-panel', true);
+        await f.locator('.pdg-diffview').waitFor();
+        if (kind === 'del') await f.locator('.pdg-gone').waitFor();
+        await page.locator('#' + id + ' .pdg-off').click();
+        await f.locator('.pdg-diffview').waitFor({state:'detached'});
+      }
+      await page.evaluate(() => window.wbHistory.loadTarget(document, 'e6'));
+      await compare(page, '#e6 .entry-panel', true);
+      const removed = frame(page, '#e6');
+      await removed.locator('.pdg-gone pre, pre.pdg-gone').waitFor();
+      assert.match(await removed.locator('.pdg-gone').innerText(), /<ws:view>/);
+      assert.equal(await removed.locator('.pdg-gone .wsv-mount, .pdg-gone script').count(), 0);
+      // Reinitialize after mounting: init must discover the existing mount itself.
+      await page.evaluate(() => window.wbHistory.loadTarget(document, 'e2'));
+      await frame(page, '#e2').locator('.wsv-mount').evaluate(mount => {
+        const body = mount.closest('.doc-body'), state = body.wbPanelDiff;
+        state.observer.disconnect(); state.layer.remove();
+        delete body.wbPanelDiff;
+        mount.classList.remove('pdg-b','pdg-mod','pdg-end');
+        window.wbPanelDiff.init(document);
+      });
+      await frame(page, '#e2').locator('.wsv-mount.pdg-b.pdg-mod.pdg-end').waitFor();
+      assert.equal(await page.locator('.pdg-pop, .pdg-tip').count(), 0);
+      for (const id of ['e2','e4','e6','e8']) assert.equal(await frame(page, '#' + id).locator('.pdg-pop, .pdg-tip').count(), 0);
+      assert.deepEqual(frameErrors, []);
+    }
     // The dedicated framed route remains sandboxed and uses the same host
     // chip to enter comparison mode in its opaque-origin document.
     await page.goto(url + '/framed');

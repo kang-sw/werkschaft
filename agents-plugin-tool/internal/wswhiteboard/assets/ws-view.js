@@ -3188,6 +3188,7 @@
 
     function sync() {
       watchers.forEach(function (fn) { fn(); });
+      if (global.wbPanelDiff && global.wbPanelDiff.relayout) global.wbPanelDiff.relayout(mountTarget);
     }
 
     compileChildren(srcRoot, viewEl);
@@ -3300,6 +3301,7 @@
     source.parentNode.insertBefore(target, source.nextSibling);
     var escape = source.getAttribute("data-wsv-escape");
     createView(source.textContent.split(escape).join("<"), target);
+    if (global.wbPanelDiff && global.wbPanelDiff.rebind) global.wbPanelDiff.rebind(source, target);
   });
 
   global.WsView = {
