@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2de7c41479f40bc4
 sage-review-completeness-reviewed: 2de7c41479f40bc4
+completed: 2026-12-03
 ---
 
 # Session Rail Manual Sleep While Subagents Run & Restore 15-Minute Lead Auto-Parking Timeout
@@ -104,3 +105,26 @@ Source audit (`2026-12-03`) confirmed:
    - Go unit tests (`-race`) for `internal/wsagent`, `internal/wsconfig`, `internal/wsdashboard` (`TestRailSafeStop*`, config settings catalog tests), `internal/mcp`, and `GOOS=windows go vet ./...` under `agents-plugin-tool/`.
    - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `python3 -m unittest discover agents-plugin-wsflow/tests`.
    - Frontend build & verification (`cd agents-plugin-tool/frontend && node build.mjs --check && npm run verify`) if any frontend rail JS/i18n changes.
+
+### Result (e037b65e7) - 2026-12-03
+
+- **Landed commits (`9d406b05f..e037b65e7` on `impl/track/v0.55.1/hanky-step-wool`):**
+  - `cc68655ed` — Separated manual `safe_only: true` rail sleep from auto-idle (`idleNow()` / `SleepIdle`): aligned `safeStopSelfLocked()`, `admitsSafeStop`, `SessionMeta.SafeStop`, and `State.SafeStop` on a self-only safety predicate (allowing daemon-hosted child subagents and hosted `ws/exec_*` jobs to continue running and wake the lead on completion while still blocking on own turn, approval/permission waits, compaction, `bgTasks > 0`, non-holder processes, and native harness agents); removed unused `descendantsAllowSafeStop` / `blocksParentSafeStopLocked`; updated `pageview_rail_row.go` to gate the SafeStop override on `runningNativeAgents` (`wslive.NativeAgentID`) instead of aggregate `runningAgents` / `OwnExecJobs` while preserving `Busy` / child indicators; updated `rail.stop.safe` tooltips across all 11 locale tables; updated `safe_stop_test.go` and `rail_safe_stop_test.go`.
+  - `f2c55ef69`, `b63678012`, `663be332e` — Added `wsconfig.ItemHostedLeadIdleTimeoutSeconds` (`hosted.lead_idle_timeout_seconds`, default `"900"`, `"0"` disables, default scope `global` overridable per `project`/`repo`/`session`, T0 transparent in `Config.Overrides`); restored `DefaultLeadIdleTimeout = 900s` (`15m`) in `wsagent/profile.go` and wired conversation-scoped timeout resolution in `runner_lead_start.go` (preserving explicit profile `IdleTimeoutSeconds` overrides including `0` and the `600s` worker default, while keeping child-aware `idleNow()` / `keepsAwakeLocked()` active); registered the setting in `config_registry.go`, `server_config.go`, `wsconfigservice/transfer_portability.go`, `config_transfer_audit_test.go`, `dashboard-settings-catalog.json`, and all 11 locale tables under `internal/wsi18n/tables/` (adapter manifests `config-manifest.json`, `agy-config-manifest.json`, and `dashboard-config-manifest.json` remain namespace-scoped to `claude.*`, `agy.*`, and `dashboard.*` per the core-vs-adapter ownership split).
+  - `e037b65e7` — Added concise, downstream-neutral hosted-lead `ws/cron` persistent-wake guidance in `wsagent/runner_instructions.go` (covering composed hosted leads and Pi RPC lead bridge without leaking into workers) and added `cron_guidance_test.go` (plus moved a pre-existing approval test to `lead_approval_test.go` to keep edited non-exempt files below 40,960 bytes). Hard native `schedule` removal/blocking was intentionally left out of scope per `(2079)=a`.
+- **Verification:**
+  - `go -C agents-plugin-tool test -race ./internal/wsagent` — PASS (`426.066s` at `e037b65e7`)
+  - `go -C agents-plugin-tool test -race ./internal/wsagent -run 'TestSafeStop|TestSafeOnlyStop|TestLeadIdle|TestIdle|TestSleepIdle|TestProfile|TestComposeLead|TestCronGuidance|TestPiLead'` — PASS (`13.146s`)
+  - `go -C agents-plugin-tool test -race ./internal/wsconfig` — PASS
+  - `go -C agents-plugin-tool test -race ./internal/wstestutil -run TestTestwaitRatchet` — PASS (`7.916s`)
+  - `go -C agents-plugin-tool test -race ./internal/wsdashboard -run 'TestRailSafeStop|TestConfig|TestSettings|TestCompanionConfig'` — PASS (`10.587s`)
+  - `go -C agents-plugin-tool test -race ./internal/mcp -run 'TestDashboardSettingsUICatalog|TestTransferPortabilityInventoryAudit|TestConfig|TestAgentConfig|TestHostedLeadIdleTimeout|TestCron'` — PASS (`21.213s`)
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go -C agents-plugin-tool vet ./...` — PASS
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — PASS
+  - `python3 -m unittest discover agents-plugin-wsflow/tests` — 205/206 PASS (only pre-existing unrelated failure in `agents-plugin-tool/internal/wschat/schema.go:165,174`; all changed shipped strings passed)
+  - `go -C agents-plugin-tool test -race ./internal/wsi18n` — all new/updated locale keys passed across all 11 locales (only pre-existing unrelated baseline failures on `gear.theme.auto*`, `chip.bulk.*`, `chip.open`)
+  - Frontend build/verify skipped: no files under `agents-plugin-tool/frontend/` changed (and `esbuild` is not installed in this worktree).
+  - Independent `code-review-lite` (`9d406b05f..e037b65e7`) — clean, zero actionable correctness/test-integrity findings (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@45c37606/review-paths/af4c9989-01-findings.md`).
+- **Decisions / deviations:**
+  - `hosted.lead_idle_timeout_seconds` is registered as a core `config_registry.go` setting (like `hosted.plugin_package` and `agent.child_waiting_days`) rather than inside the namespace-scoped adapter manifests (`claude.`, `agy.`, `dashboard.`), matching `TestDashboardSettingsUICatalog` and `TestTransferPortabilityInventoryAudit`.
+  - Pre-existing >40 KiB files (`config_registry.go`, `server_config.go`) received only minimal additive key entries without unrelated refactoring; `lead_runner_test.go` was kept under 40,960 bytes by extracting `TestLeadApprovalIsAnsweredOnce` into `lead_approval_test.go`.

@@ -17,6 +17,7 @@ import (
 
 func builtinConfigDefaults() map[string]string {
 	defaults := map[string]string{
+		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,
 		wsconfig.HostedPluginPackageKey:                   "wsflow",
 		wsconfig.ItemWorkflowPreferSubagent:               "off",
 		wsconfig.ItemWorkflowWhiteboardEnabled:            "off",
@@ -446,6 +447,15 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		SelectorFields: trackerEntry.SelectorFields,
 		ValueFields:    trackerEntry.ValueFields,
 		Current:        currentHarnessBucketedValue(resolver, sessionKey, trackerEntry.Key, harness),
+	})
+
+	idleEntry := leadIdleTimeoutKey.entry()
+	appendKnob(idleEntry, tuningKnob{
+		ID: idleEntry.Key, Kind: "hosted", Description: leadIdleTimeoutKey.Description,
+		Writer:         tuningWriter{Tool: idleEntry.WriterTool, FixedArguments: map[string]string{"key": idleEntry.Key}},
+		Reset:          &tuningWriter{Tool: idleEntry.ResetTool, FixedArguments: map[string]string{"key": idleEntry.Key, "reset": "true"}},
+		SelectorFields: idleEntry.SelectorFields, ValueFields: idleEntry.ValueFields,
+		Current: currentWorkflowPreference(resolver, sessionKey, idleEntry.Key),
 	})
 
 	hostedPackageEntry := registryEntryByKey(wsconfig.HostedPluginPackageKey)

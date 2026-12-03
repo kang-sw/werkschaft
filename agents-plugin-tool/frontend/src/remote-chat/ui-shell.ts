@@ -4,7 +4,7 @@ import { button, el, setText } from "./ui-dom.ts";
 import { createModals } from "./ui-modals.ts";
 import { createServe } from "./ui-serve.ts";
 import { injectRemoteChatStyles } from "./ui-styles.ts";
-import { translator } from "./ui-strings.ts";
+import { formatRemoteError, translator } from "./ui-strings.ts";
 import type { ChatMessage, DragPayload, MountedRemoteChat, MountOptions } from "./types.ts";
 
 export function parseDragPayload(raw: string): DragPayload | null {
@@ -35,7 +35,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const messages = new Map<string, ChatMessage>();
   const notice = el(doc, "div", "rc-toast"); notice.hidden = true; notice.setAttribute("role", "status");
   const noticeText = el(doc, "span"); notice.append(noticeText, button(doc, "×", () => { notice.hidden = true; }));
-  function report(cause: unknown) { if (!destroyed) { setText(noticeText, cause instanceof Error ? cause.message : String(cause)); notice.hidden = false; } }
+  function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
   function select(id: string) {
     selected = id; shell.dataset.pane = "chat";

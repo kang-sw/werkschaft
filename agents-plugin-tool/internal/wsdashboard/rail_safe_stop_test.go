@@ -148,3 +148,45 @@ func TestHoldConfirmClient(t *testing.T) {
 	}
 	t.Log(string(out))
 }
+
+func TestRailSafeStopActivityGuards(t *testing.T) {
+	for _, name := range []string{"daemon", "exec", "native", "working", "permission", "background", "no process"} {
+		t.Run(name, func(t *testing.T) {
+			now := testNow
+			snap := &wslive.Snapshot{SchemaVersion: 1, Adapter: "claude", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}}
+			meta := AgentSessionMeta{HasProcess: true, SafeStop: true}
+			ownExec := 0
+			switch name {
+			case "daemon":
+				snap.Agents = []wslive.Agent{{ID: "daemon-child", Status: wslive.StatusRunning}}
+			case "exec":
+				ownExec = 1
+			case "native":
+				snap.Agents = []wslive.Agent{{ID: wslive.NativeAgyPrefix + "call", Status: wslive.StatusRunning}}
+			case "working":
+				snap.Lead.Phase = wslive.PhaseThinking
+			case "permission":
+				snap.Lead.Phase = wslive.PhasePermission
+			case "background":
+				snap.Host = &wslive.Host{BackgroundTasks: 1}
+			case "no process":
+				meta.HasProcess = false
+			}
+			row := railRow(railInput{Session: Session{Registration: Registration{ReplyID: "lead", Project: "/repo", Harness: "claude", Hosted: true, HeartbeatAt: stampFor(now)}}, Snapshot: snap, AgentMeta: railHistoryMeta{"lead": meta}, OwnExecJobs: ownExec}, true, now)
+			railSetBusy(&row)
+			want := name == "daemon" || name == "exec"
+			if row.SafeStop != want {
+				t.Fatalf("safe_stop=%v want %v: %+v", row.SafeStop, want, row)
+			}
+			if want && (!row.Busy || !row.Active) {
+				t.Fatalf("sleepable row lost activity: %+v", row)
+			}
+			if name == "daemon" && row.Subagents == 0 {
+				t.Fatal("daemon child badge lost")
+			}
+			if name == "exec" && row.OwnExecJobs != 1 {
+				t.Fatal("exec badge lost")
+			}
+		})
+	}
+}

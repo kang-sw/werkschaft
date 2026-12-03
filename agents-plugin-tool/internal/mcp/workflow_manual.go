@@ -186,8 +186,10 @@ func renderHostedRestoreBundle(key, cause string, rec sessionRecord, children []
 }
 
 const (
-	restoreRecentMailMax        = 5
-	restoreRecentMailByteBudget = 10 * 1024
+	restoreRecentMailMax               = 5
+	restoreRecentMailByteBudget        = 10 << 10
+	restoreRecentMailEntryMaxBytes     = 1024
+	restoreRecentMailProjectionReserve = 80
 )
 
 func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard bool, recentRecv []mailboxHistoryRecord, totalRecv int) string {
@@ -263,7 +265,8 @@ func renderRecentMailRestoreSection(recent []mailboxHistoryRecord, totalRecv int
 		footer = fmt.Sprintf("Older received mail (%d total) available via `mailbox.history` and `mailbox.read(id)`.\n", totalRecv)
 	}
 	const closeTag = "</recent-mail>\n"
-	remaining := restoreRecentMailByteBudget - b.Len() - len(closeTag) - len(footer) - 80
+	truncatedFooter := "Call `mailbox.read(id)` to retrieve truncated message bodies verbatim.\n"
+	remaining := restoreRecentMailByteBudget - b.Len() - len(closeTag) - max(len(footer), len(truncatedFooter)) - len(recent)*restoreRecentMailProjectionReserve
 	anyTruncated := false
 	for i, r := range recent {
 		id := mailboxHistoryID(r.Name)
@@ -271,26 +274,24 @@ func renderRecentMailRestoreSection(recent []mailboxHistoryRecord, totalRecv int
 			wscompact.EscapeFramingCloseTags(id),
 			wscompact.EscapeFramingCloseTags(r.Counterparty),
 			wscompact.EscapeFramingCloseTags(r.Time),
-			wscompact.MailBodyIdentity(strings.TrimRight(r.Body, "\n")),
+			wscompact.MailBodyIdentity(strings.TrimRight(r.Body, "\r\n")),
 		)
-		leftCount := len(recent) - i
-		reserveAfter := max(0, (leftCount-1)*200)
-		entryBudget := min(4096, max(160, remaining-reserveAfter))
-		hint := fmt.Sprintf("\n  [truncated; call mailbox.read(id: %q) for full body]", id)
-		escapedBody := wscompact.EscapeFramingCloseTags(strings.TrimRight(r.Body, "\n"))
-		bodyBudget := entryBudget - len(header) - 82
-		renderedBody := ""
-		if bodyBudget > 0 {
-			if len(escapedBody) <= bodyBudget {
-				renderedBody = escapedBody
-			} else {
-				anyTruncated = true
-				maxExcerpt := max(24, bodyBudget-len(hint))
-				renderedBody = wscompact.EscapeFramingCloseTags(wscompact.BoundedText(escapedBody, maxExcerpt)) + hint
-			}
-		} else {
+		entryCap := min(restoreRecentMailEntryMaxBytes-restoreRecentMailProjectionReserve, remaining/(len(recent)-i))
+		maxIndented := max(0, entryCap-len(header))
+		hint := wscompact.EscapeFramingCloseTags(fmt.Sprintf("[truncated; call mailbox.read(id: %q) for full body]", id))
+		escapedBody := wscompact.EscapeFramingCloseTags(strings.TrimRight(r.Body, "\r\n"))
+		renderedBody := escapedBody
+		if recentMailIndentedBytes(escapedBody) > maxIndented {
 			anyTruncated = true
-			renderedBody = strings.TrimPrefix(hint, "\n  ")
+			if maxIndented < recentMailIndentedBytes(hint) {
+				renderedBody = recentMailExcerpt(hint, maxIndented)
+			} else {
+				ex := recentMailExcerpt(escapedBody, maxIndented-recentMailIndentedBytes(hint))
+				renderedBody = hint
+				if ex != "" {
+					renderedBody = ex + "\n" + hint
+				}
+			}
 		}
 		var entry strings.Builder
 		entry.WriteString(header)
@@ -306,11 +307,36 @@ func renderRecentMailRestoreSection(recent []mailboxHistoryRecord, totalRecv int
 		remaining -= len(s)
 	}
 	if footer == "" && anyTruncated {
-		footer = "Call `mailbox.read(id)` to retrieve truncated message bodies verbatim.\n"
+		footer = truncatedFooter
 	}
 	b.WriteString(footer)
 	b.WriteString(closeTag)
 	return b.String()
+}
+
+// recentMailIndentedBytes includes the two-space prefix on every rendered line.
+func recentMailIndentedBytes(body string) int {
+	if body == "" {
+		return 0
+	}
+	return len(body) + 2*(strings.Count(body, "\n")+1) + 1
+}
+
+func recentMailExcerpt(body string, budget int) string {
+	// BoundedText needs room for its UTF-8 ellipsis even for tiny budgets.
+	lo, hi := 3, min(len(body), budget)
+	best := ""
+	for lo <= hi {
+		cutoff := lo + (hi-lo)/2
+		ex := wscompact.EscapeFramingCloseTags(wscompact.BoundedText(body, cutoff))
+		if recentMailIndentedBytes(ex) <= budget {
+			best = ex
+			lo = cutoff + 1
+		} else {
+			hi = cutoff - 1
+		}
+	}
+	return best
 }
 
 func renderHostedWorkTarget(raw json.RawMessage) string {

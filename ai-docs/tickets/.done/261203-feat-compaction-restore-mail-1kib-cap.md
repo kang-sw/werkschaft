@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b62b95c681a975a1
 sage-review-design-reviewed: b62b95c681a975a1
+completed: 2026-12-03
 ---
 
 # Cap restored mail at 1 KiB and pair mailbox.read pointers
@@ -258,3 +259,40 @@ Acceptance and verification:
   for queue/reload races. Run targeted changed-package tests on w5090 during
   iteration, then the project's required build/tests and a broader race gate
   once; record commands and actual output in the implementation Result.
+
+### Result (7b01fe55) - 2026-12-03
+
+Implemented Phase 1 across four commits (`aed7ac2e`, `a3644862`, `7c8cc55c`, `7b01fe55`):
+
+- **Shared `wscompact` 1 KiB cap, pre-budget unique pairing, and `MailProjection` (`aed7ac2e`, `7b01fe55`):**
+  - `agents-plugin-tool/internal/wscompact/ring.go`, `dialog.go`: propagated `RingMail`/`RingWake` `Truncated` and `BodyBytes` onto unexported `DialogItem` fields; implemented global one-to-one `pairMailWakes` (modeled on `linkMailWakes`) right after `FoldToolRuns` and before rendering/budget selection, covering multi-message batch headers, `[senders: ...]` legends, relation lines, 64 KiB-truncated wakes (`wake.BodyBytes - headerBytes`), peer-lead/Companion Brain title parity, anonymous `"unknown"` -> `"system"` normalization, and rejecting ambiguous/scrub-shifted/legacy `BodyBytes==0` pairs without stealing or fabricating IDs.
+  - Capped historical `<wake cause="mail">` and keyed `<mail>` blocks to 1024 bytes (including framing, mandatory truncation notice, and surviving-envelope projection overhead), emitting paired `mail-id="<full-id>"` + `[truncated; call mailbox.read(id: "<full-id>") for full body]` (preserving `TestRecoveryMailProjectionAfterBudget`'s `!Contains("history-key")` invariant) or `(58)=a` pointer-free `[mail body truncated at 1 KiB; full body not retained in mailbox history]` for unmatched/legacy oversized wakes; left non-mail wakes and unkeyed outgoing `<mail>` blocks governed by the 40 KiB dialog budget per `(59)`.
+  - `agents-plugin-tool/internal/wscompact/projection.go`: added `mail-id`/ring-clock extraction, `"unknown"` -> `"system"` peer normalization, trailing `<ws-ambient>` boundary handling, 3-pass grouping with bounded 10-second causal cross-source drift (`T_send <= T_recv <= T_ring`) and strict 1-to-1 ambiguity guards, reference-provenance reattachment for repeated-projection idempotency, and canonical precedence (`untruncated > truncated`, `triggering-mail > historical`, `mailbox.read hint > generic notice`) so live unread triggering mail outside `<ws-restore>` is never truncated or replaced by a reference to a truncated historical preview.
+  - `agents-plugin-tool/internal/wscompact/wscompact_test.go`, `mail_restore_cap_test.go`: extended existing projection tests and added full boundary, UTF-8, escaping, pairing, batched 15-envelope wake, causal drift, negative-separation, idempotency, and zero-file-I/O regressions.
+- **`mcp` recent-mail 1 KiB cap and mailbox history reopen/retention tests (`a3644862`):**
+  - `agents-plugin-tool/internal/mcp/workflow_manual.go`: aligned `renderRecentMailRestoreSection` to 1024 bytes per entry with 80-byte projection reserve, exact multi-line 2-space indentation accounting, CRLF-trimmed `body-sha`, upfront max-footer reservation, and fixed the hint double-indent bug while retaining the 5-entry and 10 KiB section caps.
+  - `agents-plugin-tool/internal/mcp/workflow_manual_state_test.go`, `mailbox_history_test.go`, `agents-plugin-tool/internal/wsmailbox/memstore_test.go`: verified five large Unicode/closing-tag/multiline recent-mail entries within 1024 B each and 10 KiB total, `mailbox.read` verbatim full-body retrieval before and after persistent store reopen/kill, and 101-entry combined history evicting only the single oldest entry.
+- **`wsagent` compaction queue/reload and native missing-history recovery tests (`7c8cc55c`):**
+  - `agents-plugin-tool/internal/wsagent/restore_bundle_test.go`, `native_session_recovery_test.go`: verified event-driven queued compaction + >4 KiB unread report delivery before reload (including equal/newer-timestamp duplicates of capped historical previews, unchanged queue/drain state, and idle non-redelivery) and missing-native-session fallback carrying capped paired ~60 KiB mail (including budget-evicted stubs), legacy unmatched generic truncation, preserved dialog tail within 40 KiB, and full-body retrieval before/after mailbox store reopen.
+- **Lite code review (`code-review-lite`, one pass, `c84b5f4f-01-findings.md`):**
+  - Found 1 Important issue: batched mail wakes with 13+ envelopes reserved projection allowance against all unbounded envelopes, exhausting the 1024 B budget and dropping preview/notice. Fixed in `7b01fe55` via `formatRestoredMailWake` reserving framing and notice first and charging projection overhead only for surviving envelopes, with 15-envelope `BuildDialog`/`BuildRingDialog` and repeated-projection regressions.
+- **T0 compatibility reconfirmed:** diff touches only derived in-memory restore text formatting, unexported `DialogItem` fields, and tests; zero exported symbol, `/mcp` hello, tool schema, wire, persisted ring/store shape, or retention changes; zero file I/O added to pairing/projection.
+
+Verification (run locally on darwin/arm64 `go1.26.2` from `agents-plugin-tool/`, `env -u WS_MCP_NAMESPACE`; `w5090` remote unavailable on macOS worktree):
+- `git diff --check`: exit 0 (no output)
+- `env -u WS_MCP_NAMESPACE go vet ./...`: exit 0 (no output)
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: exit 0 (no output)
+- `env -u WS_MCP_NAMESPACE go build -o /dev/null ./cmd/ws-mcp`: exit 0 (no output)
+- `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil`: `ok  github.com/kang-sw/devenv/internal/wstestutil 3.766s` (includes `TestTestwaitRatchet`)
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wscompact ./internal/wsmailbox ./internal/werk`:
+  - `ok  github.com/kang-sw/devenv/internal/wscompact 8.489s`
+  - `ok  github.com/kang-sw/devenv/internal/wsmailbox 8.224s`
+  - `ok  github.com/kang-sw/devenv/internal/werk 8.219s`
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/mcp -run 'TestRecovery|TestRenderHostedRestoreBundle|TestHostedRestoreBundle|TestMailboxHistory|TestMailboxRead|TestLeadMail'`: `ok  github.com/kang-sw/devenv/internal/mcp 22.485s`
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsagent -run 'TestRecovery|TestMissingNativeSession|TestRestoreBundle|TestCompaction'`: `ok  github.com/kang-sw/devenv/internal/wsagent 25.412s`
+- Pre-fix broader `-race` gate also ran the full `internal/wsagent` package (`ok  github.com/kang-sw/devenv/internal/wsagent 448.003s`).
+
+
+## Resolution (2026-12-03)
+
+Completed Phase 1 (commits aed7ac2e, a3644862, 7c8cc55c, 7b01fe55) on impl/track/v0.55.1/oink-kitty-truce; lite code review finding fixed, T0 compatibility reconfirmed, and build/vet/race tests verified.

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -145,6 +146,7 @@ var remoteEndpoints = []struct{ method, path string }{
 	{"GET", "serve/cf-deploy/status"}, {"POST", "serve/cf-deploy/cancel"},
 	{"POST", "pair/create"}, {"GET", "devices"}, {"DELETE", "devices/dev-test"},
 	{"GET", "local/ws"},
+	{"POST", "serve/disconnect"}, {"POST", "serve/cf-deploy/verify"}, {"POST", "serve/cf-deploy/teardown"},
 }
 
 func TestRemoteChatSecurityEveryEndpoint(t *testing.T) {
@@ -263,7 +265,7 @@ func TestRemoteChatSchemasAndValidation(t *testing.T) {
 	remoteError(t, remoteRequest(t, d, "POST", "sessions", "{}"), 405, "method_not_allowed")
 	remoteError(t, remoteRequest(t, d, "GET", "unknown", ""), 404, "not_found")
 	// Every JSON body endpoint rejects malformed, trailing, truncated and oversized input.
-	for _, path := range []string{"sessions/session/binding", "serve/config", "serve/health", "serve/cf-deploy/start", "serve/cf-deploy/cancel", "pair/create"} {
+	for _, path := range []string{"sessions/session/binding", "serve/config", "serve/health", "serve/cf-deploy/start", "serve/cf-deploy/cancel", "serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown", "pair/create"} {
 		method := "POST"
 		if path == "serve/config" || strings.HasPrefix(path, "sessions/") {
 			method = "PUT"
@@ -579,6 +581,10 @@ func TestRemoteChatCFDeployRoutesAndProgress(t *testing.T) {
 		t.Fatalf("start=%v", started)
 	}
 	wstestutil.WaitSignal(t, "OAuth process entered", commands.entered)
+	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
+		remoteError(t, remoteRequest(t, f.d, "POST", path, "{}"), 409, "deploy_running")
+	}
+	remoteError(t, remoteRequest(t, f.d, "PUT", "serve/config", `{"transport_kind":"direct_relay_ws","relay_url":"https://direct.example","host_token":"direct-token"}`), 409, "deploy_running")
 	frame := drawer.receive(t, "cf_deploy_progress")
 	if frame["job_id"] == "" || frame["state"] != "running" {
 		t.Fatal(frame)
@@ -1031,4 +1037,174 @@ func TestRemoteSessionDirectoryEligibility(t *testing.T) {
 			remoteError(t, remoteRequest(t, d, "PUT", "sessions/"+tc.id+"/binding", `{"binding_mode":"local_only"}`), 404, "unknown_session")
 		}
 	}
+}
+
+func TestRemoteLifecycleMethodAndClosedBridge(t *testing.T) {
+	f := remoteFixture(t, nil, nil)
+	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
+		w := remoteRequest(t, f.d, "GET", path, "")
+		remoteError(t, w, 405, "method_not_allowed")
+		if w.Header().Get("Allow") != "POST" {
+			t.Fatal(w.Header())
+		}
+	}
+	remoteError(t, remoteRequest(t, f.d, "POST", "serve/cf-deploy/verify", "{}"), 409, "no_pending_deploy")
+	if err := f.bridge.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
+		remoteError(t, remoteRequest(t, f.d, "POST", path, "{}"), 503, "bridge_unavailable")
+	}
+}
+
+type remoteDeleteCommands struct {
+	output string
+	err    error
+	specs  []wsremote.CommandSpec
+}
+
+func (c *remoteDeleteCommands) LookPath(s string) (string, error) { return s, nil }
+func (c *remoteDeleteCommands) Run(_ context.Context, spec wsremote.CommandSpec, output func(string)) error {
+	c.specs = append(c.specs, spec)
+	output(c.output)
+	return c.err
+}
+
+func TestRemoteTeardownHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, code string
+		status             int
+	}{
+		{"success", "", "", 200},
+		{"accounts", "multiple accounts\nFirst (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\nSecond (bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)", "multiple_accounts_select", 409},
+		{"auth", "not authenticated private-secret", "auth_required", 401},
+		{"failure", "private-secret HOST_TOKEN", "teardown_failed", 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commands := &remoteDeleteCommands{output: tc.output}
+			if tc.status != 200 {
+				commands.err = errors.New("private-secret")
+			}
+			f := remoteFixture(t, nil, func(o *wsremote.BridgeOptions) { o.CFDeploy.Commands = commands })
+			if err := f.store.SetPendingHostToken("private-secret"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SetCFDeployMetadata(wsremote.CFDeployMetadata{WorkerName: "test-worker", PendingRelayURL: "https://test.example"}); err != nil {
+				t.Fatal(err)
+			}
+			before, meta := f.store.ServeConfig(), f.store.CFDeployMetadata()
+			w := remoteRequest(t, f.d, "POST", "serve/cf-deploy/teardown", `{"account_id":"explicit-account"}`)
+			if tc.status == 200 {
+				remoteObject(t, w, 200, "transport_kind")
+			} else {
+				remoteError(t, w, tc.status, tc.code)
+				if !reflect.DeepEqual(before, f.store.ServeConfig()) || !reflect.DeepEqual(meta, f.store.CFDeployMetadata()) {
+					t.Fatal("failed teardown mutated local state")
+				}
+			}
+			if strings.Contains(w.Body.String(), "private-secret") || strings.Contains(w.Body.String(), "HOST_TOKEN") {
+				t.Fatal(w.Body)
+			}
+			if tc.code == "multiple_accounts_select" {
+				var body struct {
+					Error wsremote.APIError `json:"error"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				raw, _ := json.Marshal(body.Error.Detail)
+				if !strings.Contains(string(raw), `"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"First"`) {
+					t.Fatal(string(raw))
+				}
+			}
+			if len(commands.specs) != 1 || !strings.Contains(strings.Join(commands.specs[0].Env, " "), "CLOUDFLARE_ACCOUNT_ID=explicit-account") {
+				t.Fatal(commands.specs)
+			}
+		})
+	}
+}
+
+func TestRemoteVerifyAndDisconnectHTTP(t *testing.T) {
+	relay, _ := remoteRelay(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	var probes atomic.Int32
+	f := remoteFixture(t, nil, func(o *wsremote.BridgeOptions) {
+		o.CFDeploy.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if probes.Add(1) == 1 {
+				return nil, errors.New("private-probe-secret")
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		o.CFDeploy.Sleep = func(ctx context.Context, _ time.Duration) error {
+			close(entered)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	server := httptest.NewServer(f.d.Handler())
+	defer server.Close()
+	drawer := remoteOpenDrawer(t, f.d, server.URL, server.URL)
+	drawer.receive(t, "directory_snapshot")
+	if err := f.store.SetPendingHostToken("relay-host-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetCFDeployMetadata(wsremote.CFDeployMetadata{WorkerName: "test-worker", PendingRelayURL: relay.URL}); err != nil {
+		t.Fatal(err)
+	}
+	w := remoteRequest(t, f.d, "GET", "serve/status", "")
+	remoteObject(t, w, 200, "worker_name", "has_staged_cf_worker", "can_verify_only")
+	if strings.Contains(w.Body.String(), "relay-host-token") || strings.Contains(w.Body.String(), "pending_host_token") {
+		t.Fatal(w.Body)
+	}
+	started := remoteObject(t, remoteRequest(t, f.d, "POST", "serve/cf-deploy/verify", "{}"), 200, "job_id", "state")
+	if string(started["state"]) != `"running"` {
+		t.Fatal(started)
+	}
+	wstestutil.WaitSignal(t, "failed verification probe", entered)
+	for _, path := range []string{"serve/cf-deploy/verify", "serve/disconnect", "serve/cf-deploy/teardown"} {
+		remoteError(t, remoteRequest(t, f.d, "POST", path, "{}"), 409, "deploy_running")
+	}
+	remoteError(t, remoteRequest(t, f.d, "PUT", "serve/config", `{"transport_kind":"direct_relay_ws","relay_url":"https://direct.example","host_token":"direct-token"}`), 409, "deploy_running")
+	status := remoteObject(t, remoteRequest(t, f.d, "GET", "serve/cf-deploy/status", ""), 200, "worker_url", "can_verify_only", "last_probe_detail")
+	if strings.Contains(string(status["last_probe_detail"]), "private-probe-secret") {
+		t.Fatal(status)
+	}
+	for {
+		frame := drawer.receive(t, "cf_deploy_progress")
+		if frame["last_probe_detail"] != nil {
+			if frame["worker_url"] != relay.URL || frame["can_verify_only"] != true {
+				t.Fatal(frame)
+			}
+			break
+		}
+	}
+	once.Do(func() { close(release) })
+	wstestutil.Wait(t, "verification completes", func() (bool, string) {
+		s := f.bridge.CFDeployStatus()
+		return s.State == wsremote.DeploySucceeded, fmt.Sprintf("%+v", s)
+	})
+	if f.store.ServeConfig().TransportKind != wsremote.TransportCFOAuth {
+		t.Fatal("pending deployment not promoted")
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.UpsertDevice(wsremote.PairedDevice{DeviceID: "preserved", SlotID: "preserved", PublicKey: key.PublicKey().Bytes()}); err != nil {
+		t.Fatal(err)
+	}
+	view := remoteObject(t, remoteRequest(t, f.d, "POST", "serve/disconnect", "{}"), 200, "transport_kind", "can_verify_only")
+	if string(view["transport_kind"]) != `"local_only"` || string(view["can_verify_only"]) != "true" {
+		t.Fatal(view)
+	}
+	if _, ok := f.store.Device("preserved"); !ok {
+		t.Fatal("disconnect removed device")
+	}
+	remoteError(t, remoteRequest(t, f.d, "POST", "pair/create", "{}"), 409, "relay_not_configured")
 }

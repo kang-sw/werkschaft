@@ -2,13 +2,18 @@ package wsremote
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -52,6 +57,131 @@ type TransportHealth struct {
 	AuthOK   bool      `json:"auth_ok"`
 	Protocol string    `json:"protocol"`
 	Error    *APIError `json:"error,omitempty"`
+}
+
+var relayProbeMessages = map[string]string{
+	"dns_lookup_failed":         "relay DNS lookup failed",
+	"tls_handshake_failed":      "relay TLS handshake failed",
+	"connection_refused":        "relay connection refused",
+	"timeout":                   "relay health check timed out",
+	"decode_error":              "relay health response was invalid",
+	"unconfigured":              "relay is not configured",
+	"unauthorized":              "relay authentication failed",
+	"forbidden":                 "relay access was denied",
+	"not_found":                 "relay endpoint was not found",
+	"rate_limited":              "relay rate limit exceeded",
+	"invalid_relay_protocol":    "relay health response had an unsupported protocol",
+	"invalid_request":           "relay health request was invalid",
+	"network_or_protocol_error": "relay health check failed",
+}
+
+func relayProbeAPIError(status int, code string) *APIError {
+	if status == http.StatusUnauthorized {
+		code = "unauthorized"
+	} else if status == http.StatusForbidden {
+		code = "forbidden"
+	} else if status == http.StatusNotFound {
+		code = "not_found"
+	} else if status == http.StatusConflict {
+		code = "unconfigured"
+	} else if status == http.StatusTooManyRequests {
+		code = "rate_limited"
+	}
+	if _, ok := relayProbeMessages[code]; !ok {
+		code = "network_or_protocol_error"
+	}
+	return &APIError{StatusCode: status, Code: code, Message: relayProbeMessages[code]}
+}
+
+// relayProbeError turns transport and relay responses into a closed,
+// credential-safe diagnostic vocabulary. It intentionally does not preserve
+// either the wrapped error text or an untrusted relay message.
+func relayProbeError(err error) *APIError {
+	if err == nil {
+		return nil
+	}
+	var api *APIError
+	if errors.As(err, &api) && api != nil {
+		return relayProbeAPIError(api.StatusCode, api.Code)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return relayProbeAPIError(0, "timeout")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return relayProbeAPIError(0, "timeout")
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return relayProbeAPIError(0, "dns_lookup_failed")
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return relayProbeAPIError(0, "connection_refused")
+	}
+	var recordValue tls.RecordHeaderError
+	if errors.As(err, &recordValue) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var recordErr *tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var verifyErr *tls.CertificateVerificationError
+	if errors.As(err, &verifyErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var alertValue tls.AlertError
+	if errors.As(err, &alertValue) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var alertErr *tls.AlertError
+	if errors.As(err, &alertErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var systemRoots x509.SystemRootsError
+	if errors.As(err, &systemRoots) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var systemRootsErr *x509.SystemRootsError
+	if errors.As(err, &systemRootsErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var unknownAuthority x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthority) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var unknownAuthorityErr *x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthorityErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var hostnameErr x509.HostnameError
+	if errors.As(err, &hostnameErr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var hostnamePtr *x509.HostnameError
+	if errors.As(err, &hostnamePtr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var invalidCert x509.CertificateInvalidError
+	if errors.As(err, &invalidCert) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var invalidCertPtr *x509.CertificateInvalidError
+	if errors.As(err, &invalidCertPtr) {
+		return relayProbeAPIError(0, "tls_handshake_failed")
+	}
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return relayProbeAPIError(0, "decode_error")
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return relayProbeAPIError(0, "decode_error")
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return relayProbeAPIError(0, "decode_error")
+	}
+	return relayProbeAPIError(0, "network_or_protocol_error")
 }
 
 type TransportSendKind string
@@ -293,12 +423,9 @@ func (c *RelayHTTPClient) Health(ctx context.Context) (TransportHealth, error) {
 func CheckRelayHealth(ctx context.Context, client *http.Client, relayURL, hostID, hostToken string) (TransportHealth, error) {
 	h := TransportHealth{}
 	fail := func(err error) (TransportHealth, error) {
-		api, ok := err.(*APIError)
-		if !ok {
-			api = &APIError{Code: "relay_health_error", Message: err.Error()}
-		}
+		api := relayProbeError(err)
 		h.Error = api
-		return h, err
+		return h, api
 	}
 	base, err := RelayHTTPBaseURL(relayURL)
 	if err != nil {
@@ -312,11 +439,11 @@ func CheckRelayHealth(ctx context.Context, client *http.Client, relayURL, hostID
 	if err = c.request(ctx, http.MethodGet, "/v1/health", nil, http.StatusOK, &out); err != nil {
 		return fail(err)
 	}
-	h.Protocol = out.Protocol
 	if out.Status != "ok" || out.Protocol != "ws-remote-relay/v1" {
-		return fail(&APIError{Code: "invalid_relay_protocol", Message: "unexpected relay health response"})
+		return fail(&APIError{Code: "decode_error", Message: "unexpected relay health response"})
 	}
 	h.HealthOK = true
+	h.Protocol = "ws-remote-relay/v1"
 	if hostID != "" && hostToken != "" {
 		c.hostID, c.hostToken = hostID, hostToken
 		if err = c.request(ctx, http.MethodGet, c.hostPath("slots"), nil, http.StatusOK, nil); err != nil {
