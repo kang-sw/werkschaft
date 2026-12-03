@@ -115,7 +115,18 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 		text = intro + text
 		if rec.CompanionRole != companionRoleWork {
 			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-			text += "\nIn hosted chat replies, <ws:view> renders directly (even without a board) for structured explanations, readable articles (<v:article>, <v:em>, <v:term>, <v:deep>, <v:compare>, <v:steps>), and interactive diagrams (<v:mermaid>); read ws/convention.read(name: \"ws-view\") before authoring one."
+			if rec.WhiteboardOnly && rec.CompanionRole == "" {
+				convention, err := wsdoc.ReadConvention("ws-view")
+				if err != nil {
+					return "", fmt.Errorf("read ws-view convention: %w", err)
+				}
+				text += "\n\n" + strings.TrimSpace(convention)
+			} else if !rec.WhiteboardOnly {
+				text += "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
+Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
+Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, and <v:mermaid> for diagrams; Markdown is enabled inside <v:article>.
+Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.`
+			}
 		}
 	}
 	path := filepath.Join(dir, "instructions.md")

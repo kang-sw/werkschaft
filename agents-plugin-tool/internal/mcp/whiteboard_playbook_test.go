@@ -19,7 +19,7 @@ func TestWhiteboardPlaybookStreamGuidanceProductModes(t *testing.T) {
 			if strings.TrimSpace(body) == "" {
 				t.Fatal("whiteboard playbook is empty")
 			}
-			for _, want := range []string{namespace + "/whiteboard.query", namespace + ":lead-ticket", "<v:article>", "<v:em>", "<v:term>", "<v:deep>", "<v:compare>", "<v:steps>", namespace + `/convention.read(name: "ws-view")`} {
+			for _, want := range []string{"by default for structured explanations", "when it is absent", "<wb:raw>", namespace + "/whiteboard.query", namespace + ":lead-ticket", "<v:article>", "<v:em>", "<v:term>", "<v:deep>", "<v:compare>", "<v:steps>", namespace + `/convention.read(name: "ws-view")`} {
 				if !strings.Contains(body, want) {
 					t.Fatalf("%s render missing namespace token %q", namespace, want)
 				}
