@@ -1,0 +1,183 @@
+---
+title: 고정 갤러리 파일 탐색기 인라인 스플릿 미리보기
+---
+
+# Inline Split File Preview for Pinned Gallery File Explorer
+
+## Background
+
+When a user clicks a file inside an `explorer` card docked in the Pinned/Paged Docking Gallery (`#bgal`), `files-views.js` calls `preview(path, line, keep, explicit)` (`agents-plugin-tool/internal/wsdashboard/assets/files-views.js#L303-L352`). Because `WsCards.register("explorer", ...)` (`files-dom.js#L448-L468`) does not supply a `hooks.preview` override, `preview()` falls back to `window.WsPreview.open(path, o)`:
+
+1. `WsPreview.open` (`preview.js#L598-L636`) creates or reuses a board `preview` card (`cards.open("preview", data)`) and calls `card.show()`.
+2. `Card.prototype.show()` (`cards-unit.js#L406-L420`) calls `opt.reveal()` (`dashboard-board-mount.js#L251-L256`) and `activate(el)` (`cards-gallery.js#L506-L515`).
+3. In 3-column (`narrow`) mode, `#bcol` (`board.contains(node)`) resolves to Page 0 (`want = -1`), so `activate(el)` flips `#bgal` away from the docked gallery page back to Page 0 Home (`show(-1, 0)`), interrupting file browsing.
+4. Even in 4-column (`Band 4`) mode where both `#bgal` and `#bcol` are visible side-by-side, jumping visual focus to a separate `#bcol` card breaks the self-contained docked workspace workflow.
+
+Meanwhile, `WsPreview.createPane` (`preview.js#L518-L583`) already exists for the left sidebar (`#files` tab in `dashboard-board-mount.js#L207`) and reuses all preview renderers (text, source with line jump, markdown, diff, sandboxed HTML/SVG, PDF, image/audio/video zoom, error states). Extending `WsPreview.createPane` and mounting an inline split pane inside `#bgal`-docked `explorer` cards keeps single-click file inspection inside the docked card across both 3-column and 4-column layouts while leaving `#bcol` explorer cards and `#files` sidebar behavior intact.
+
+## Decisions
+
+### Confirmed Policy & Design Choices
+
+- **(64) [policy -> confirmed (a)] Inline split inside the docked `explorer` card rather than sibling docking into `WsGallery` 2D split tree:**
+  When a user single-clicks a previewable file (or search hit) inside an `explorer` card docked in `#bgal`, mount the preview inline inside that `explorer` card's `.bc-body` by reusing `WsPreview.createPane`, instead of calling `WsPreview.open` on `#bcol`.
+  - *Rejected:* Option B — docking a real `preview` card as a sibling in `WsGallery`'s 2D split tree. It pollutes the persisted `ws.dashboard.cards.*` gallery layout tree, crowds already-split gallery pages (such as `explorer | terminal`) into 3 panes, and fights automatic responsive `row<->col` orientation switching.
+
+- **(65) [policy -> confirmed (a)] Skip `/lead-mockup` and proceed directly to `ready/` ticket:**
+  Reuse existing `WsPreview.createPane` markup/styles and `.gal-div` splitter interaction/tokens without introducing new visual design language.
+  - *Rejected:* Option B — running an interactive `/lead-mockup` round before ticketing.
+
+- **[compatibility -> T0 transparent] Client-only dashboard asset changes with additive per-card UI state:**
+  Strictly **T0 (transparent)** per `ai-docs/manuals/release-compatibility.md`:
+  - All production edits live in served browser assets (`agents-plugin-tool/internal/wsdashboard/assets/preview.js`, `files-views.js`, `files-dom.js`, `dashboard-layout.css`) and i18n message tables (`agents-plugin-tool/internal/wsi18n/tables/*.json`).
+  - Zero changes to `/mcp` hello, MCP tool names/arguments, HTTP routes (`/s/{id}/fs/*`), Go runtime structs, SQLite/ring formats, or the `ws.dashboard.cards.*` gallery layout schema (`cards-gallery.js`).
+  - Per-card explorer persistence already stores an opaque JSON blob at `ws.dashboard.explorer.<rid>.<cardId>` (`files-dom.js#L451-L460`, `hooks.load`/`hooks.save`), reading only specific keys inside `files.js`. Any optional UI-only split preference stored alongside that per-card blob (`splitRatio`) or held in card memory is ignored by older binaries, and older blobs missing the field default cleanly to auto orientation and default split ratios. No T1-T4 compatibility impact.
+
+### Technical Contracts (Literal Sketches)
+
+1. **Scope & Routing Boundary (`files-dom.js`, `files-views.js`):**
+   - Inline split activates **only** when the `explorer` card is docked in `#bgal` (`cards.isDocked && cards.isDocked(c.el)` or `!!c.pinned`), covering **both** 3-column (`narrow`) and 4-column (`Band 4`) layouts, as well as when a docked `explorer` card is transiently floated via `.bc-float` (`[data-float]`/`[data-max]` keeps `c.el` inside `.gal-pane`).
+   - Undocked `explorer` cards on `#bcol` (`!cards.isDocked(c.el)`) preserve existing routing: single-click opens a `#bcol` slot preview card and double-click/Enter opens a durable (`keep: true`) `#bcol` preview card via `WsPreview.open`.
+   - Left sidebar `#files` tab (`dashboard-board-mount.js#L202-L212`, `previewLeftFile`) stays unchanged.
+   - Dock/undock transitions via `WsCards.register("explorer", { ..., pinned(c) })` (`cards-gallery.js#L468` invokes `c.k.pinned(c)` whenever `!!c.pinned` changes):
+     - Undocking (`#bgal -> #bcol`): immediately close any open inline preview (`closeInline(true)`), restore full `.fpane`, clear inline file-state marks, and tear down any split-drag/preview state so subsequent `#bcol` clicks use standalone `WsPreview.open`.
+     - Docking (`#bcol -> #bgal`): no explorer teardown/recreation (`c.explorer` keeps tabs/dir/selection); the dynamic dock check routes subsequent file clicks into inline split preview.
+
+2. **Extending `WsPreview.createPane` (`preview.js`) without Breaking Existing Callers:**
+   Existing 2-argument callers (`dashboard-board-mount.js#L207`) must keep working unchanged. Add an optional 3rd `opts` argument:
+   ```js
+   // Existing: WsPreview.createPane(el, closed)
+   // Extended: WsPreview.createPane(el, closed, opts)
+   // opts?: {
+   //   renderActions?: boolean,        // wire view.actions(...) using existing actions(card) (openExternal, openWeb, reload)
+   //   leadingControls?: HTMLElement[], // inserted into .file-preview-head right after .file-preview-path, before .d-exp-acts / Keep / Close
+   //   onOpen?: function (current) {},  // invoked after load(view) starts for each pane.open(path, o)
+   //   onClose?: function (previous, hadFocus, silent) {} // invoked on pane.close(silent)
+   // }
+   ```
+   - Preserve the verbatim `webcard_entry_test.go#L75` contract inside `actions(card)` (`if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });`) unchanged; reuse `actions(card)` from `createPane` when `opts.renderActions` is truthy to render `.ibtn` buttons inside a `.d-exp-acts` container in `.file-preview-head`.
+   - When `pane.close()` runs inside `createPane`: invalidate stale async responses via `view.turn`, preserve `view._previewZoom` across `Keep` promotion, clear frame/body, hide `el`, invoke `closed(hadFocus)` (for `opts == null` or with `previous` via `opts.onClose`), so `Keep` still calls `window.WsPreview.open(previous.path, Object.assign({}, previous.options, z && z !== 1 ? { keep: true, zoom: z } : { keep: true }))`.
+
+3. **Split DOM Layout, Responsive Orientation (`ResizeObserver`), Manual Toggle, & Draggable Divider:**
+   Inside `explorer` `open(c)` (`files-dom.js`), mount the split container inside `c.body` while keeping `<section class="fpane fcard">` intact for explorer CSS/container queries:
+   ```html
+   <div class="d-exp-split" data-split="off" data-orient="row">
+     <section class="fpane fcard">...</section>
+     <div class="d-exp-div" role="separator" tabindex="0" hidden
+          aria-orientation="vertical" aria-valuemin="15" aria-valuemax="85" aria-valuenow="40"></div>
+     <section class="file-preview-pane d-exp-preview" hidden>...</section>
+   </div>
+   ```
+   - **Auto orientation heuristic:** Observe the `.d-exp-split` host with `ResizeObserver` (coalesced via `requestAnimationFrame` on size change; no work when preview is closed or card is not docked, guarded against unmounted/detached `destroyed` state):
+     ```js
+     // Compute auto orientation from container box (w, h):
+     var autoOrient = (h > 0 && (w / h) >= 1.15 && w >= 760) ? "row" : "col";
+     ```
+     Apply `manualOrient || autoOrient` when inline preview is open (`data-split="open"`, `data-orient="row" | "col"`). Reset `manualOrient = null` when inline preview closes (`×`, `Escape`, `Keep`/dblclick detach, or undock) so the next file opens using live responsive geometry.
+   - **Manual toggle button:** Pass an `.ibtn` button via `opts.leadingControls` placed in `.file-preview-head` before `Keep` and `×`. Clicking toggles `"row" <-> "col"` override against the effective orientation (`aria-pressed` or directional tooltip updating between `js.preview.split.col` and `js.preview.split.row`, showing Lucide split/column/row icon via `WsCards.icon(...)`).
+   - **Default split ratios & clamping:**
+     - Defaults: `row` -> `0.40` (40% explorer / 60% preview); `col` -> `0.42` (42% explorer / 58% preview).
+     - Minimum pane sizes: `MIN_ROW_PX = 180` in `row` mode, `MIN_COL_PX = 140` in `col` mode (if total axis extent `size < 2 * minPx`, clamp safely to `[minFraction = 0.2, maxFraction = 0.8]` / `0.5` without `NaN` or negative sizes).
+     - Apply ratio on `.d-exp-split` via `--d-exp-ratio` (`flex: 0 0 calc(...)` / clamped `px` basis on `.d-exp-split[data-split="open"] > .fpane`, with `.d-exp-preview { flex: 1 1 0; min-width: 0; min-height: 0; }`) and update separator `aria-orientation` (`"vertical"` for `row`, `"horizontal"` for `col`) + `aria-valuenow`.
+   - **Draggable divider (`.d-exp-div`):** Match `.gal-div` UX and borderless Material tonal tokens (`dashboard-gallery.css#L128-L134`): `8px` hit track, `2px` pill `::after` highlighting with `var(--wb-primary)` on `:hover`, `:focus-visible`, and `.drag`:
+     - `pointerdown`: primary button only, `setPointerCapture` when supported, disable iframe pointer events (`previewEl.classList.add("dragging")` or CSS `.d-exp-split.d-exp-dragging .d-exp-preview iframe { pointer-events: none; }`) so sandboxed HTML/PDF iframes cannot swallow `pointermove`.
+     - `pointermove`: compute clamped fraction from pointer coordinate along the active axis (`clientX` for `row`, `clientY` for `col`), apply without leaking layout reads.
+     - `pointerup` / `pointercancel`: end drag cleanly, release capture, persist card-local ratio per active orientation (optional `record.splitRow` / `record.splitCol` in `hooks.save`).
+     - `dblclick`: reset active orientation's split ratio back to its default (`0.40` for `row`, `0.42` for `col`).
+     - `keydown`: `ArrowLeft`/`ArrowRight` (`row`) or `ArrowUp`/`ArrowDown` (`col`) steps ratio by `0.05` (clamped).
+
+4. **Click, Double-Click, Close (`×` / `Escape`), Detach (`Keep`), & File State Sync:**
+   - **Single-click** (`keep === false`) on previewable file row or search hit (`files-views.js#L348`, `files-search.js#L304`) in docked explorer: opens/replaces `.d-exp-preview` in place via `pane.open(path, o)`. Clicking unpreviewable/binary files keeps existing `files-views.js#L338-L346` selection-only behavior without opening an empty inline pane.
+   - **Double-click / Enter** (`keep === true`) on previewable file row or search hit in docked explorer: closes any open inline preview silently (carrying `_previewZoom` if closing the same file) and calls `window.WsPreview.open(path, Object.assign({}, o, { keep: true }))` to open/promote a standalone durable card on `#bcol`. (Native `act(path, "open")` on local binary/unpreviewable double-click remains unchanged at `files-views.js#L340-L343`.)
+   - **`Keep` button** inside `.file-preview-head`: runs `createPane`'s Keep handler (`pane.close()` + `window.WsPreview.open(..., { keep: true, zoom })`), which closes the inline preview, collapses the splitter, restores full `.fpane`, and detaches into `#bcol`.
+   - **Close (`×` button & `Escape`):**
+     - `preview.js`'s existing `el.addEventListener("keydown", ...)` closes on `Escape` with `stopPropagation()` when focus is inside `.d-exp-preview`.
+     - Add a scoped `keydown` handler on `c.body` (in bubble phase, running before `doc`-level `files-dom.js#L331` `clearSelection()` and `cards-sheet.js#L310` `maximize(null)`): when inline preview is open, `!e.defaultPrevented`, modifier-free `e.key === "Escape"`, `!editable(e.target)`, and explorer has no open `.fmenu` / `.fpop` / active `.fpath` / non-empty `.fq` swallowing Escape (inner menus/popovers/path-input already call `e.stopPropagation()` before bubbling), `e.preventDefault(); e.stopPropagation(); closeInline(false);`.
+     - On `closed(hadFocus)` when focus was inside the closing `.d-exp-preview`: return focus to the active/selected row in `.fpane` if connected, else `.fq` or explorer pane, instead of dropping focus to `document.body`.
+   - **File state indicator (`paintFileState` in `files-views.js#L196-L206`):**
+     Add an optional `hooks.previewState(path, rootAbs)` check in `paintFileState`:
+     `var state = !directoriesOnly && ((window.WsPreview && window.WsPreview.state(path, { root: rootAbs })) || (h.previewState ? h.previewState(path, rootAbs) : ""));`
+     Expose `syncStates: paintFileStates` on the explorer API returned by `files-dom.js#L368` and invoke `c.explorer.syncStates()` from `onOpen` / `onClose` so the inline-previewed file row immediately displays the `Preview` badge (`wsT("js.preview.state.preview")`) in its owning docked explorer and clears it on close.
+
+5. **Lifecycle, Warm Session Swap, CSS Collision, & i18n:**
+   - **Disposal (`dispose(c)` and `close(c)` in `files-dom.js#L466-L467`):** Disconnect `ResizeObserver`, cancel any pending RAF, end any active divider drag, invoke `c.inlinePreview.destroy()` (`pane.close(true)` + remove `c.body` / window / pointer listeners via `AbortController` or tracked cleanup list), while `WsPreview.unmount()` also closes all active `panes` on warm session swap (`dashboard-board-mount.js`).
+   - **CSS module collision rule (`css_collision_test.go`):** Prefix every new CSS class with `d-` (`d-exp-split`, `d-exp-div`, `d-exp-preview`, `d-exp-acts`, `d-exp-dragging`) inside `agents-plugin-tool/internal/wsdashboard/assets/dashboard-layout.css` so `TestCSSClassesDoNotCollideAcrossModules` passes without adding cross-module allowlist exceptions. Style borders/buttons using borderless Material tonal tokens (`var(--wb-line)`, `var(--wb-primary)`, `var(--l2-side)`, `.ibtn`).
+   - **i18n (`agents-plugin-tool/internal/wsi18n/tables/*.json`):** Add translations across all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`) for the orientation toggle button (`js.preview.split.row`: `"Split side by side"`, `js.preview.split.col`: `"Split top and bottom"`), keeping `TestEveryUsedKeyIsInTheEnglishTable`, `TestEveryEnglishKeyIsUsed`, and `TestOtherTablesHoldEveryEnglishKey` green.
+
+## Constraints
+
+| Source | Constraint applied here |
+|---|---|
+| `AGENTS.md` Implementation Conventions, `agents-plugin-tool/internal/` -> `ai-docs/manuals/release-compatibility.md` | **T0**: client-only dashboard JS/CSS + UI tooltip i18n keys; zero wire/MCP/store/gallery-tree schema changes; unknown optional keys in per-card explorer `localStorage` ignored cleanly by older builds. |
+| `AGENTS.md` Implementation Conventions, `agents-plugin-tool/internal/wsdashboard/assets/` -> `ai-docs/manuals/dashboard-style.md` | Reuse existing borderless Material tonal surface tokens (`--wb-card`, `--wb-line`, `--wb-primary`, `.ibtn`, `.gal-div` styling); no `1px solid` row/button outlines; minimum `180px`/`140px` pane clamps. |
+| `AGENTS.md` Implementation Conventions, `agents-plugin-tool/` -> `ai-docs/manuals/performance.md` | Coalesce `ResizeObserver` callbacks through a single `requestAnimationFrame` slot; avoid forced sync layout loops; disconnect observers and listeners on card close/dispose and session swap. |
+| `AGENTS.md` Implementation Conventions, `agents-plugin-tool/` -> `ai-docs/manuals/shipped-surface-boundary.md` | Shipped dashboard assets and i18n strings remain project-neutral and host-neutral. |
+| `AGENTS.md` Implementation Conventions, `agents-plugin-tool/` -> `ai-docs/manuals/testing.md` | Event-driven synchronization in Go/Browser tests (`TestTestwaitRatchet` compliant; no raw `time.Sleep` waits); preserve `TestCSSClassesDoNotCollideAcrossModules` and `webcard_entry_test.go#L75` assertions. |
+
+## Prior Art
+
+- `agents-plugin-tool/internal/wsdashboard/assets/preview.js#L518-L583`: `WsPreview.createPane(el, closed)` memory-only preview host with full renderer reuse (`diff`, `markdown`, `html`/`svg` sandbox, `pdf`, `image`/`audio`/`video`, zoom, source line jump).
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-gallery.css#L125-L134` & `cards-gallery.js`: `.gal-split` / `.gal-div` responsive splitter visuals, pointer drag, `dblclick` reset, and arrow-key stepping.
+- `agents-plugin-tool/internal/wsdashboard/assets/files-dom.js#L448-L468`: `WsCards.register("explorer", ...)` card wrapper, per-card persistence (`ws.dashboard.explorer.<rid>.<id>`), and `dispose`/`close` lifecycle.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-mount.js#L202-L212`: existing left-sidebar `#files` `WsPreview.createPane` caller.
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/internal/wsdashboard/assets/preview.js`, `files-dom.js`, `files-views.js`, `dashboard-layout.css`, `agents-plugin-tool/internal/wsi18n/tables/*.json`, plus Go/Node/Chromium tests |
+| scope.surface | single-module | Client-side dashboard UI + localization strings only; no MCP, backend HTTP route, or store schema change |
+| scope.new_public_symbol | no | Backward-compatible optional 3rd parameter on `WsPreview.createPane` and `syncStates` / `hooks.previewState` internal wiring; no new Go/MCP public symbol |
+| scope.new_type_contract | no | No Go/JSON/protocol type changes; UI-only optional keys in per-card explorer `localStorage` |
+| scope.test_surface | existing | `agents-plugin-tool/internal/wsdashboard/files_test.go`, `gallery_browser_test.go`, `css_collision_test.go`, `webcard_entry_test.go`, `testdata/files-explorer.fixture.cjs`, `testdata/gallery.browser.cjs`, `agents-plugin-tool/internal/wsi18n/keys_test.go` |
+| complexity.reuse_points | confirmed | Read `WsPreview.createPane` (`preview.js#L518-L583`), `WsCards.register("explorer", ...)` (`files-dom.js#L448-L468`), `paintFileState` (`files-views.js#L196-L206`), `.gal-div` (`dashboard-gallery.css#L125-L134`), `c.k.pinned(c)` (`cards-gallery.js#L468`) |
+| complexity.side_effect_risk | moderate | Must preserve `#bcol` explorer card behavior, `#files` sidebar `createPane` caller, `webcard_entry_test.go` substring assertion, `Escape` key precedence, CSS class uniqueness, and warm session-swap cleanup |
+| risk.correctness | moderate | Lifecycle across dock/undock (`c.k.pinned`), float (`[data-float]`), zoom transfer on `Keep`/dblclick, and `Escape` layering with popovers/menus |
+| risk.fit | low | Follows established `WsPreview.createPane` and `.gal-div` patterns already used across the dashboard |
+| risk.test | moderate | Requires both fast Node fixture unit coverage and headless Chromium viewport/drag/resize/Page-0-lock verification |
+| risk.security_or_contract | low | Sandboxed HTML/SVG/PDF capability minting still goes through `WsPreview` `load(view)` and revalidates on `Keep` surface transfer (`preview.js#L554-L557`) |
+
+## Phases
+
+### Phase 1: Docked Explorer Inline Split Preview, Responsive Splitter, & Verification
+
+**Goal:** Implement inline split file preview inside `#bgal`-docked `explorer` cards with responsive `row<->col` layout, draggable divider, manual orientation toggle, full preview action parity (`openExternal`, `openWeb`, `reload`, `Keep`, `×`, `Escape`), dock/undock lifecycle handling, warm session-swap cleanup, and automated Go/Node/Chromium tests.
+
+**Changes:**
+1. **`agents-plugin-tool/internal/wsdashboard/assets/preview.js`:**
+   - Extend `WsPreview.createPane(el, closed, opts)` while keeping `WsPreview.createPane(previewPane, closed)` 100% backward-compatible:
+     - Support `opts.leadingControls` (inserted cleanly into `.file-preview-head` before `Keep` and `×`).
+     - Support `opts.renderActions`: wire `view.actions` to render `.ibtn` buttons inside a `.d-exp-acts` wrapper in `.file-preview-head` using the existing `actions(card)` list (`openExternal`, `openWeb`, `reload`), keeping line `if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });` verbatim for `webcard_entry_test.go#L75`.
+     - Invoke `opts.onOpen(current)` after opening and `opts.onClose(previous, hadFocus, silent)` when closing (passing `previous` with zoom metadata before clearing).
+2. **`agents-plugin-tool/internal/wsdashboard/assets/files-views.js` & `files-dom.js`:**
+   - In `files-views.js#L196-L206`, extend `paintFileState(row)` so if `WsPreview.state(...)` is empty, it consults `h.previewState ? h.previewState(path, rootAbs) : ""` (allowing docked inline preview to mark the active row with `.fstate[data-state="preview"]`).
+   - Expose `syncStates: paintFileStates` on `WsFiles.create(...)`'s returned API (`files-dom.js#L368`).
+   - In `WsCards.register("explorer", ...)` (`files-dom.js#L448-L468`):
+     - Wrap `<section class="fpane fcard">`, `.d-exp-div`, and `<section class="file-preview-pane d-exp-preview">` inside `.d-exp-split` inside `c.body`.
+     - Track `isCardDocked()` via `(cards.isDocked ? cards.isDocked(c.el) : !!c.pinned)` dynamically.
+     - Supply `preview` and `previewState` hooks to `create(pane, ...)`:
+       - When `!isCardDocked()` or `o.keep`: if inline preview is active on `c`, close it silently (preserving `_previewZoom` only if `Keep`/dblclick promotes that same file path/root) and delegate to `window.WsPreview.open(path, o.keep ? Object.assign({}, o, { keep: true }) : o)` (no Page 0 protection needed because undocked `#bcol` or explicit detach intentionally activates the standalone preview card).
+       - When `isCardDocked()` and `!o.keep`: open/update `inlinePane.open(path, o)` without invoking `WsPreview.open` or flipping `#bgal` to Page 0.
+     - Build the orientation toggle `.ibtn` (`opts.leadingControls`) and wire `ResizeObserver` on `.d-exp-split` (coalesced with `requestAnimationFrame`), computing `autoOrient = (h > 0 && (w / h) >= 1.15 && w >= 760) ? "row" : "col"`, applying `manualOrient || autoOrient`, clamped ratios (`0.40` / `0.42` defaults, `180px` `row` / `140px` `col` mins), and persisting per-orientation user-dragged ratios optionally in the card's `record` (`splitRow` / `splitCol`).
+     - Wire `.d-exp-div` pointer drag (`setPointerCapture`, `.d-exp-dragging` iframe pointer shield, clamp), `dblclick` reset to mode default ratio, and separator keyboard arrows (`ArrowLeft`/`ArrowRight` in `row`, `ArrowUp`/`ArrowDown` in `col`, step `0.05`).
+     - Wire scoped `Escape` listener on `c.body` (bubble phase, after `.d-exp-preview` / menus / popovers / `.fpath` / editable inputs, before `doc`-level `clearSelection` and `cards-sheet.js` `maximize(null)`), and restore explorer focus on `closed(hadFocus)` when focus was inside the closing preview pane.
+     - Register `pinned: function (c)` in `"explorer"` kind: when `!isCardDocked()` while inline preview is open, close inline preview cleanly and collapse split layout.
+     - Clean up `ResizeObserver`, pending RAF, active drag state/capture, listeners (`AbortController`/explicit removal), and `inlinePane.close(true)` in both `dispose(c)` and `close(c)`.
+3. **`agents-plugin-tool/internal/wsdashboard/assets/dashboard-layout.css`:**
+   - Add scoped `.d-exp-split`, `.d-exp-div`, `.d-exp-preview`, `.d-exp-acts`, and `.d-exp-dragging` rules using borderless Material tokens (`--wb-line`, `--wb-primary`, `.ibtn`), flex/clamp sizing (`min-width: 0; min-height: 0`), compact `.d-exp-preview` header spacing (`.d-exp-acts` icon buttons aligned cleanly alongside `Keep` and `×`), and `.d-exp-div` `8px` hit target with `2px` `::after` highlight bar matching `.gal-div`. Keep `.fpane.fcard` `container-type: inline-size` intact so `.fworkspace` responds automatically to the resized explorer half (`< 640px` drops `.ftree`, etc.).
+4. **`agents-plugin-tool/internal/wsi18n/tables/*.json`:**
+   - Add `js.preview.split.row` and `js.preview.split.col` across all 11 locale tables (`de.json`, `en.json`, `es.json`, `fr.json`, `it.json`, `ja.json`, `ko.json`, `pt-BR.json`, `ru.json`, `zh-Hans.json`, `zh-Hant.json`).
+5. **Tests & Verification:**
+   - **Go unit & contract suites (`go test ./internal/wsdashboard/... ./internal/wsi18n/...`):**
+     - Pass existing `TestCSSClassesDoNotCollideAcrossModules`, `TestWebCardOpenMenuContract`, `TestFilesTabOnTheSessionPage`, `TestFilesExplorerDblclickOpen`, `TestFilesExplorerInstances`, `TestEveryUsedKeyIsInTheEnglishTable`, `TestEveryEnglishKeyIsUsed`, `TestOtherTablesHoldEveryEnglishKey`, and `TestTestwaitRatchet`.
+   - **Node fixture tests (`agents-plugin-tool/internal/wsdashboard/files_test.go` + `testdata/files-explorer.fixture.cjs` or dedicated fixture):**
+     - Assert `WsPreview.createPane` 2-arg caller backward compatibility vs 3-arg `renderActions` + `leadingControls` + `onOpen`/`onClose`.
+     - Assert single-click on docked explorer routes inline without calling `WsPreview.open`, sets inline `Preview` state badge via `paintFileState`, and double-click / `Keep` calls `WsPreview.open(..., { keep: true })` and closes inline preview.
+     - Assert undocked `#bcol` explorer still routes single-click and double-click through `WsPreview.open`.
+     - Assert `ResizeObserver` `row<->col` heuristic (`w/h >= 1.15 && w >= 760`), manual toggle override + reset on close, `pinned(c)` undock teardown, and `dispose`/`unmount` observer + listener cleanup.
+   - **Browser acceptance tests (`agents-plugin-tool/internal/wsdashboard/gallery_browser_test.go` + `testdata/gallery.browser.cjs`):**
+     - **3-column (`narrow`) viewport:** pin `explorer` into `#bgal`, click file -> assert `.d-exp-preview` opens inside the docked explorer card with rendered preview content AND `#bgal` remains on the docked page (no Page 0 Home jump: `data-pos` unchanged, no `#bcol` preview card opened).
+     - **4-column (`Band 4`) viewport:** pin `explorer` into `#bgal`, click file -> assert inline split renders inside `#bgal` without creating a `#bcol` preview card.
+     - **Responsive orientation, manual toggle, & divider drag:** verify wide docked pane starts in `row`, narrower/taller container flips to `col`, toggle button flips orientation, dragging `.d-exp-div` updates split ratio within clamped minimums, and double-clicking `.d-exp-div` restores default ratio.
+     - **Close & detach:** verify `Escape` (from both file row and preview pane) and `×` close `.d-exp-preview` cleanly without collapsing floated/max sheet; verify `Keep` and double-click open a standalone `#bcol` `preview` card and close the inline pane.
+     - **Non-regression & session swap:** verify undocked `#bcol` explorer card still opens standalone `preview` card, `#files` sidebar still opens `filePreview` overlay, and switching sessions swaps cleanly with no orphaned observers or inline panes.
