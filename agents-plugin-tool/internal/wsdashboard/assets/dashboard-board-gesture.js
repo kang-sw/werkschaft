@@ -325,10 +325,25 @@ function flush() {
   txReading = null;
   if (keeper) keeper.applied = false;
 
+  // Flow cards have live document offsets, not prefix-sum positions. Resolve
+  // even a selection queued before the first bounds measurement in this read pass.
+  var flowJump = !bounded && !isFree && jump?.key ? jump : null, flowTop = null;
+  if (flowJump) {
+    var flowNodeTop = vpTop(nodeByKey.get(flowJump.key));
+    if (flowNodeTop != null) {
+      var flowHold = isNum(flowJump.jumpOffset) ? flowJump.jumpOffset : padTop + anchorRailInset();
+      flowTop = Math.max(0, top + flowNodeTop - originOf() - flowHold);
+    }
+  }
+
   // 2. COMPUTE
   var frame = vpComputeFrame(m, {
-    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump, ended, fix, fresh,
+    flags, reading, top: sampledTop, viewH, inset, padTop, pending, gen, heightCache, jump: flowJump ? null : jump, ended, fix, fresh,
     gesturing: mode === GESTURING, deferred: needFresh, nextFree, isFree, mountStart, mountEnd, nodes: list, mounted
+  });
+  if (flowJump) Object.assign(frame, {
+    top: flowTop ?? sampledTop, write: flowTop != null && Math.abs(flowTop - sampledTop) >= EPS,
+    behavior: flowJump.smooth ? "smooth" : "instant", force: true, why: flowJump.why || "jump", clearJump: true, armJump: false
   });
   // A landed key jump reads at its card, not the card above it, until a user scroll.
   if (frame.clearJump && keyIndex(jump?.key) >= 0) { landedKey = jump.key; lastInner = null; } else if ((flags & SCROLLED) && !jump) landedKey = null;
@@ -411,10 +426,9 @@ function select(target, opts = {}) {
   reading = { key, cardOffset: reading?.key === key ? reading.cardOffset : 0, saved: null, origin: 0 };
   lastInner = landedKey = null;
   var board = region("board");
-  // Before the first measured frame, queue navigation with the board work.
-  // Probing clientHeight/style here would flush reset/bind writes separately.
-  const boundedNow = () => phase !== READY || anchorSized.bounded;
-  if (col && (!board || (!isFree && !boundedNow()))) {
+  // Boards resolve bounded versus flow navigation in the measured frame.
+  // MOUNTING also describes measured flow boards, whose viewH remains zero.
+  if (col && !board) {
     // Unbounded flow: the node's live offset is the only geometry there is.
     var nodeTop = vpTop(node);
     if (nodeTop == null) return false;

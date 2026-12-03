@@ -325,3 +325,25 @@ test('binding the reset column avoids a redundant scroll write after fragment ch
   c.BoardViewport.bind(other);
   assert.equal(other.scrollTop, 0, 'a replacement column still starts at zero');
 });
+
+for (const measured of [false, true]) {
+  test('flow selection uses live geometry instead of model offsets, measured=' + measured, () => {
+    const w = world(10), { ctx: c, nodes, bcol, board } = w;
+    bcol.overflowY = 'visible';
+    vm.runInContext(asset('wsdashboard', 'dashboard-layout-phase.js'), c);
+    for (let cycle = 0; cycle < 2; cycle++) {
+      c.BoardViewport.reset();
+      nodes.forEach(n => board.appendChild(n));
+      c.BoardViewport.bind(bcol);
+      if (measured) c.BoardViewport.flush();
+      nodes[4].getBoundingClientRect = () => ({ top: 1234 });
+      c.swapBoot = !measured;
+      assert.equal(c.BoardViewport.select(nodes[4]), true);
+      c.swapBoot = false; c.wsLayoutFlush();
+      assert.equal(c.BoardViewport.ready(), false, 'flow stays mounting after measurement');
+      assert.equal(c.BoardViewport.free(), false);
+      assert.equal(bcol.scrollTop, 1234, 'live offset wins over the estimated prefix sum, cycle=' + cycle);
+      assert.notEqual(c.BoardViewport.model().cardY(4), 1234, 'fixture has differing live and model coordinates');
+    }
+  });
+}
