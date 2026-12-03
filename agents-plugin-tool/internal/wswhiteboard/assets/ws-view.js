@@ -2304,6 +2304,14 @@
 
       // ---- Gentle Drag-Panning ONLY when diagram overflows at 100% (ZERO wheel interception!) ----
       var drag = null;
+      // Keep native selection and drag separate from canvas navigation.
+      viewport.addEventListener("selectstart", function (ev) { ev.preventDefault(); });
+      viewport.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
+      viewport.addEventListener("mousedown", function (ev) {
+        if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
+        focusShell();
+        ev.preventDefault();
+      });
       viewport.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0 || ev.target.closest(".wsv-tile, .wsv-native-target, button, .wbref")) return;
         focusShell();
@@ -2382,6 +2390,7 @@
       minimapEl.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0) return;
         ev.stopPropagation();
+        ev.preventDefault();
         mmDrag = true;
         minimapEl.setPointerCapture(ev.pointerId);
         panFromMinimapEvent(ev, true);

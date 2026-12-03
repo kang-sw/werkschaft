@@ -57,6 +57,11 @@
   function selectionMentions(range, ta, tf, text) {
     var entries = boardQ("[data-entry]").filter(function (el) { return range.intersectsNode(el); });
     if (!entries.length) {
+      if (boardQ(".wsv-cam-viewport").some(function (el) { return range.intersectsNode(el); })) {
+        var fragment = range.cloneContents();
+        fragment.querySelectorAll(".wsv-cam-viewport").forEach(function (el) { el.remove(); });
+        text = fragment.textContent;
+      }
       var plain = ta === tf && mentionOf(ta.getAttribute("data-topic"), itemIdAt(range.startContainer), itemIdAt(range.endContainer), text);
       return plain ? [plain] : [];
     }
@@ -65,7 +70,7 @@
     var walk = doc.createTreeWalker(base, 4), node;
     while ((node = walk.nextNode())) {
       var el = selEl(node), topic = el && el.closest("section.topic[data-topic]");
-      if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden]")) continue;
+      if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden], .wsv-cam-viewport")) continue;
       if (el.getClientRects && !el.getClientRects().length) continue;
       var start = node === range.startContainer ? range.startOffset : 0;
       var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
@@ -94,6 +99,7 @@
     if (!region("board") || !sel || sel.isCollapsed || !sel.rangeCount) return null;
     var a = selEl(sel.anchorNode), f = selEl(sel.focusNode), act = doc.activeElement;
     if (!a || !f || !inBoard(a) || !inBoard(f)) return null;
+    if (a.closest(".wsv-cam-viewport") && f.closest(".wsv-cam-viewport")) return null;
     if (act && (/^(TEXTAREA|INPUT)$/.test(act.tagName) || act.isContentEditable) && inBoard(act)) return null;
     var ta = a.closest("section.topic[data-topic]"), tf = f.closest("section.topic[data-topic]");
     if (!ta || !tf) return null;

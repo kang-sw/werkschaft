@@ -19,6 +19,36 @@ const [base] = process.argv.slice(2);
     const frame = await frameHandle.contentFrame();
     await frame.locator('.doc-body').waitFor();
     const pop = page.locator('[data-wbmention-pop]');
+    await page.evaluate(() => {
+      window.diagramSelections = [];
+      window.addEventListener('message', e => {
+        if (e.data && e.data.wbDoc === 'sel') window.diagramSelections.push(e.data.text);
+      });
+    });
+    await frame.evaluate(() => {
+      const fixture = document.createElement('div');
+      fixture.id = 'diagram-selection-fixture';
+      fixture.innerHTML = '<p>Prose excerpt</p><div class="wsv-cam-viewport"><svg><foreignObject><span>SVG LABEL</span></foreignObject></svg></div>';
+      document.querySelector('.doc-body').appendChild(fixture);
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(fixture.querySelector('span').firstChild, 9);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForFunction(() => window.diagramSelections.includes('Prose excerpt'));
+    await frame.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('#diagram-selection-fixture span'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForFunction(() => window.diagramSelections.at(-1) === '');
+    await pop.waitFor({ state: 'hidden' });
+    await frame.evaluate(() => {
+      getSelection().removeAllRanges();
+      document.querySelector('#diagram-selection-fixture').remove();
+    });
     const cases = [
       ['mid paragraph plain', 'Second paragraph: alpha beta', 'p:nth-of-type(2)'],
       ['across inline markup', 'bold words** and', 'p:nth-of-type(1)'],

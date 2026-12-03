@@ -232,6 +232,13 @@ var controlText = new Text(t1.add(new El("button")), "Load older");
 sel = nativeSelection(summaryText, 0, controlText, controlText.nodeValue.length);
 check("collapsed entries and script text between visible nodes never leak", hostMention().m, { topic: "ship-gate", text: "system events 1\nLoad older" });
 
+var diagram = boundedEntry.add(new El("div", "wsv-cam-viewport"));
+var label = new Text(diagram.add(new El("span")), "SVG LABEL MUST NOT LEAK");
+sel = nativeSelection(label, 0, label, label.nodeValue.length);
+check("diagram-only selection makes no mention", hostMention(), null);
+sel = nativeSelection(boundedText, 7, label, label.nodeValue.length);
+check("prose into diagram excludes labels", hostMention().m, {topic:"ship-gate", text:"Complete sentence ending. STRAY next element", entry:"e40"});
+
 var pending = null; mpend = null;
 function placeMention(p) { pending = p; mpend = p; }
 function hideMention() { pending = null; mpend = null; }

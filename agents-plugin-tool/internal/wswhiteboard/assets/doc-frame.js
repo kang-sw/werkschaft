@@ -353,6 +353,16 @@
       selQueued = false;
       var s = window.getSelection(), inside = s && body.contains(s.anchorNode) && body.contains(s.focusNode);
       var text = inside && !s.isCollapsed && s.rangeCount ? s.toString() : "";
+      if (text) {
+        var range = s.getRangeAt(0), base = range.commonAncestorContainer;
+        if (base.nodeType === 3) base = base.parentNode;
+        if (base.closest && base.closest(".wsv-cam-viewport")) text = "";
+        else if (base.querySelectorAll && Array.prototype.some.call(base.querySelectorAll(".wsv-cam-viewport"), function (el) { return range.intersectsNode(el); })) {
+          var fragment = range.cloneContents();
+          fragment.querySelectorAll("script, style, template, [hidden], .wsv-cam-viewport").forEach(function (el) { el.remove(); });
+          text = fragment.textContent;
+        }
+      }
       if (!text && !selLast) return;
       selLast = text;
       var r = null;
