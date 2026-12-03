@@ -46,6 +46,9 @@ func (c *conv) mailChanged() {
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mailbox: %v\n", rec.ReplyID, err)
 	}
+	if len(mail) > 0 {
+		c.stopIdleCompactionNudgeTimer()
+	}
 	// A conversation whose checkout was released steers nothing into a
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
@@ -285,6 +288,9 @@ func (c *conv) inboxChanged() {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
+	if held > 0 {
+		c.stopIdleCompactionNudgeTimer()
+	}
 	if c.modelWaitBackoffC != nil && held > 0 {
 		c.cancelModelWaitBackoff()
 	}
@@ -797,6 +803,7 @@ func (c *conv) kickInput() {
 	if len(rest) > 0 {
 		mark = rest[0].After
 	}
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	// Read before the send: a request boundary is never later than the
 	// prompt's delivery.

@@ -6,6 +6,7 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
 	c.stopQuotaTimer()
+	c.stopIdleCompactionNudgeTimer()
 	c.syncHost(false)
 	c.stopProcess("")
 	if len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
