@@ -21,10 +21,11 @@ type idleCompactionNudgeState struct {
 
 	softAdvised      bool
 	latched          bool
-	nudgeTurn        bool
-	continuationTurn bool
-	lastTurnInternal bool
-	eligibleForIdle  bool
+	nudgeTurn             bool
+	continuationTurn      bool
+	lastTurnInternal      bool
+	lastTurnNonReportable bool
+	eligibleForIdle       bool
 
 	timerC    <-chan time.Time
 	timerStop func()
@@ -86,7 +87,7 @@ func (c *conv) resetIdleCompactionNudge() {
 	c.idleNudge.snapshotValid = false
 	c.idleNudge.snapshotTokens, c.idleNudge.snapshotWindow = 0, 0
 	c.idleNudge.softAdvised, c.idleNudge.latched = false, false
-	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnInternal, c.idleNudge.eligibleForIdle = false, false, false, false
+	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn, c.idleNudge.lastTurnInternal, c.idleNudge.lastTurnNonReportable, c.idleNudge.eligibleForIdle = false, false, false, false, false
 }
 
 func (c *conv) onIdleCompactionStart() {
@@ -109,12 +110,17 @@ func (c *conv) noteRegularSoftAdvisoryDelivered() {
 
 func (c *conv) markIdleCompactionContinuationTurn() {
 	c.idleNudge.continuationTurn = true
+	if !c.compactInternalTurn && !c.idleNudge.nudgeTurn {
+		c.idleNudge.lastTurnNonReportable = false
+	}
 }
 
 func (c *conv) onIdleCompactionTurnBegin() {
 	c.stopIdleCompactionNudgeTimer()
 	if !c.compactInternalTurn && !c.idleNudge.nudgeTurn && !c.idleNudge.continuationTurn && !c.compactCommand && !c.compacting {
-		c.idleNudge.softAdvised, c.idleNudge.eligibleForIdle, c.idleNudge.lastTurnInternal = false, false, false
+		c.idleNudge.softAdvised, c.idleNudge.eligibleForIdle, c.idleNudge.lastTurnInternal, c.idleNudge.lastTurnNonReportable = false, false, false, false
+	} else if !c.compactInternalTurn && !c.idleNudge.nudgeTurn {
+		c.idleNudge.lastTurnNonReportable = false
 	}
 }
 
@@ -131,9 +137,11 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 			fmt.Fprintf(c.r.opts.Log, "agent %s: retire idle compaction advisory: %v\n", c.rec.ReplyID, err)
 		}
 	}
-	internal := wasInternal || c.idleNudge.nudgeTurn || c.idleNudge.continuationTurn || compactCommand || wasCompacting
+	nonReportable := wasInternal || c.idleNudge.nudgeTurn
+	internal := nonReportable || c.idleNudge.continuationTurn || compactCommand || wasCompacting
 	if ran || internal {
 		c.idleNudge.lastTurnInternal = internal
+		c.idleNudge.lastTurnNonReportable = nonReportable
 	}
 	c.idleNudge.nudgeTurn, c.idleNudge.continuationTurn = false, false
 	if internal || !ran {
