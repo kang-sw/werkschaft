@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestHelperExtProcesses acts as both an exec-runtime test adapter and a
@@ -33,17 +34,16 @@ func TestHelperExtProcesses(t *testing.T) {
 		runTestExecAdapter()
 		os.Exit(0)
 	case "host":
-		runTestKillHostHelper()
+		runTestKillHostHelper(t)
 		os.Exit(0)
 	case "orphan_probe":
-		// Deliberately ignore stdin EOF and sleep; only kill-on-close (Windows
+		// Deliberately ignore stdin EOF and block; only kill-on-close (Windows
 		// Job Object / Linux Pdeathsig) can terminate this process on host kill.
 		pidFile := os.Getenv("WS_EXT_ORPHAN_PID_FILE")
 		if pidFile != "" {
 			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
 		}
-		time.Sleep(60 * time.Second)
-		os.Exit(0)
+		select {} // Remain alive until the parent/OS kills this fixture.
 	case "eof_probe":
 		// Conforming adapter: blocks reading stdin and exits immediately on EOF
 		// (works on all platforms including macOS when the host dies).
@@ -60,7 +60,7 @@ func TestHelperExtProcesses(t *testing.T) {
 	}
 }
 
-func runTestKillHostHelper() {
+func runTestKillHostHelper(t *testing.T) {
 	pidFile := os.Getenv("WS_EXT_ORPHAN_PID_FILE")
 	childMode := os.Getenv("WS_EXT_HOST_CHILD_MODE")
 	if childMode == "" {
@@ -85,17 +85,13 @@ func runTestKillHostHelper() {
 		fmt.Fprintf(os.Stderr, "startManagedProcess failed: %v\n", err)
 		os.Exit(3)
 	}
-	// Wait briefly until child writes its PID file.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(b)) != "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "helper child PID published", func() (bool, string) {
+		b, err := os.ReadFile(pidFile)
+		return err == nil && strings.TrimSpace(string(b)) != "", fmt.Sprintf("PID file: %q, %v", b, err)
+	})
 	fmt.Printf("READY %d\n", mp.PID())
 	_ = os.Stdout.Sync()
-	time.Sleep(60 * time.Second)
+	select {} // Remain alive until the parent/OS kills this fixture.
 }
 
 func runTestExecAdapter() {
@@ -105,6 +101,7 @@ func runTestExecAdapter() {
 		os.Exit(1)
 	}
 	reader := bufio.NewReader(os.Stdin)
+	eof := make(chan struct{})
 	var writeMu sync.Mutex
 	send := func(v any) {
 		raw, _ := json.Marshal(v)
@@ -137,8 +134,9 @@ func runTestExecAdapter() {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err != nil && len(line) == 0 {
+			close(eof)
 			if behavior == "ignore_eof" {
-				time.Sleep(30 * time.Second)
+				select {} // Host must forcibly kill an adapter that refuses EOF.
 			}
 			return
 		}
@@ -180,7 +178,7 @@ func runTestExecAdapter() {
 						_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
 					}
 					// Hang inside ext/initialize until killed or stdin EOF.
-					time.Sleep(30 * time.Second)
+					<-eof
 					return
 				}
 				fmt.Fprintln(os.Stderr, "exec adapter initialized on stderr")
@@ -209,12 +207,12 @@ func runTestExecAdapter() {
 						AuthState: AuthStateAuthenticated,
 					},
 				})
-				if behavior == "crash_after_init" {
-					time.Sleep(25 * time.Millisecond)
-					os.Exit(2)
-				}
 
 			case MethodExtPing:
+				// Ping proves the host accepted initialize before the fixture crashes.
+				if behavior == "crash_after_init" {
+					os.Exit(2)
+				}
 				pingCount++
 				if behavior == "drop_pings" {
 					// Never answer pings so host hits PingMissLimit and restarts.
@@ -741,6 +739,7 @@ func TestSupervisorPingMissRestartAndForcedDrainKill(t *testing.T) {
 
 func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 	timing := TimingConfig{
+		PingInterval:        50 * time.Millisecond,
 		InitializeTimeout:   3 * time.Second,
 		ShutdownDrainWindow: 100 * time.Millisecond,
 		CrashBackoffInitial: 15 * time.Millisecond,
@@ -1011,12 +1010,8 @@ func TestKillHostProcessLeavesNoOrphanAdapter(t *testing.T) {
 
 func waitCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
+	wstestutil.WaitFor(t, timeout, desc, func() (bool, string) {
+		ready := cond()
+		return ready, fmt.Sprintf("condition satisfied: %t", ready)
+	})
 }
