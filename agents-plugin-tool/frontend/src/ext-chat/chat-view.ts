@@ -2,7 +2,7 @@ import { ApiError, blobURL, button, el, field, holdButton, icon, query, report, 
 import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload } from './api.ts';
 import { byteCompare, preflight, roomVisible } from './capabilities.ts';
 import { Generation, KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
-import { renderBody } from './wsext-render.ts';
+import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import type { Proposal } from './api.ts';
@@ -50,7 +50,7 @@ export class Composer {
     actions.append(tools,counter,this.sendButton);this.host.append(this.context,this.text,this.filesRow,actions,this.error);this.host.hidden=!caps.has('send');count();
   }
   updateFiles():void { this.filesRow.replaceChildren(...this.files.map((file,i)=>button(file.name+' ×',()=>{this.files.splice(i,1);this.updateFiles();this.text.dispatchEvent(new Event('input'));},'ec-attachment'))); }
-  quote(m:Message):void {this.reply=m.ext_msg_id;this.context.replaceChildren(el('span','',m.plain_fallback || m.text_md),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;this.text.focus();}
+  quote(m:Message):void {this.reply=m.ext_msg_id;this.context.replaceChildren(el('span','',unescapeText(m.plain_fallback || m.text_md)),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;this.text.focus();}
   mailReply(m:Message):void {this.metaInputs.get('subject')!.value=m.mail_meta?.subject || '';this.metaInputs.get('to')!.value=m.sender_ext_id;this.metaInputs.get('in_reply_to')!.value=m.ext_msg_id;this.text.focus();}
 }
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
@@ -177,7 +177,7 @@ export class RoomPane {
     try{await api.call(api.room(plugin,room.conversation_ext_id)+'/messages/'+encodeURIComponent(m.ext_msg_id)+suffix+(method==='DELETE'?query({workspace_id:workspace}):''),method,method==='DELETE'?undefined:{workspace_id:workspace,...body});await this.load();}catch(e){report(e,this.error);throw e;}
   }
   edit(m:Message):void {
-    const dlg=el('dialog','ec-dialog'),input=el('textarea');input.value=m.text_md;input.setAttribute('aria-label',tr("js.extchat.edit"));
+    const dlg=el('dialog','ec-dialog'),input=el('textarea');input.value=unescapeText(m.text_md);input.setAttribute('aria-label',tr("js.extchat.edit"));
     dlg.append(input,button(tr("js.extchat.save"),()=>{void this.mutate(m,'','PATCH',{text_md:input.value}).then(()=>dlg.close()).catch(e=>report(e,this.error));}),button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
   }
   async members():Promise<void>{

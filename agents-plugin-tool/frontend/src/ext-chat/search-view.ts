@@ -1,3 +1,4 @@
+import { unescapeText } from './wsext-render.ts';
 import { button, el, field, query, report, tr } from './api.ts';
 import type { ChatAPI, Message } from './api.ts';
 import { KeyedList } from './state.ts';
@@ -14,7 +15,7 @@ export class SearchView {
       try { const page = await api.call<{hits: (Message & {snippet?:string})[]; next_cursor?: string}>('/search' + query({q:input.value,plugin_id:plugin,workspace_id:workspace,remote:remote.checked,cursor:append ? cursor : undefined}));
         if (gen !== generation || !this.host.isConnected) return;
         rows = append ? [...rows,...(page.hits || [])] : page.hits || []; cursor = page.next_cursor || '';
-        keyed.update(rows,m=>[m.plugin_id,m.workspace_ext_id,m.conversation_ext_id,m.ext_msg_id].join('\0'),m=>button((m.mail_meta?.subject || m.sender_ext_id) + ' · ' + (m.snippet || m.plain_fallback),()=>jump(m),'ec-search-hit'));
+        keyed.update(rows,m=>[m.plugin_id,m.workspace_ext_id,m.conversation_ext_id,m.ext_msg_id].join('\0'),m=>button((m.mail_meta?.subject || m.sender_ext_id) + ' · ' + unescapeText(m.snippet || m.plain_fallback),()=>jump(m),'ec-search-hit'));
         error.textContent = rows.length ? '' : tr("js.extchat.no_results"); more.hidden=!cursor;
       } catch(e) { if (gen === generation) report(e,error); } finally { more.disabled=false; }
     };
