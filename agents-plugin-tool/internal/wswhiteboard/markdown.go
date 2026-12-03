@@ -461,8 +461,8 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		// returns; escaped text is the safe fallback all the same.
 		return template.HTML(template.HTMLEscapeString(s))
 	}
-	fragment := acts.restoreHTML(strings.TrimRight(buf.String(), "\n"), p.renderAction)
-	return template.HTML(refs.restoreHTML(fragment, func(ref Reference, inLink bool) string {
+	fragment := acts.restoreHTMLWith(strings.TrimRight(buf.String(), "\n"), p.enclosingControls, p.renderAction)
+	return template.HTML(refs.restoreHTMLWith(fragment, p.enclosingControls, func(ref Reference, inLink bool) string {
 		return referenceHTML(ref, inLink, p.trusted, p.refTrustPrefix)
 	}))
 }

@@ -358,6 +358,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 						articleCtx.child.allowActions = p.allowActions
 						articleCtx.child.actionViewToken = actToken
 					}
+					articleCtx.controls = &controls
 					next := articleCtx.processRange(source, i+rawLen, len(source), true, &b)
 					i = next
 					last = i
@@ -388,10 +389,11 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 }
 
 type viewArticleCtx struct {
-	child   *pageData
-	mermaid bool
-	math    bool
-	runSeq  int
+	child    *pageData
+	controls *inlineRestoreContext
+	mermaid  bool
+	math     bool
+	runSeq   int
 }
 
 func newViewArticleCtx(p *pageData) *viewArticleCtx {
@@ -634,6 +636,12 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 		prefix += "X"
 	}
 
+	var scanControls inlineRestoreContext
+	if c.controls != nil {
+		scanControls = c.controls.clone()
+	}
+	runStart := scanControls.clone()
+
 	var masked strings.Builder
 	var masks []viewMaskEntry
 	last := 0
@@ -701,8 +709,8 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 			i++
 			continue
 		}
-		name, hasAttr := z.TagName()
-		tag := string(name)
+		tok := z.Token()
+		tag := tok.Data
 
 		if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && isLiteralHTMLTag(tag) {
 			comment := tag != "code"
@@ -720,12 +728,20 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 			continue
 		}
 		if isInlineViewTag(tag) {
-			if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && tag == "v:term" && tokenizerHasNonEmptyAttr(z, hasAttr, "formula") {
-				c.math = true
+			if (tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken) && tag == "v:term" {
+				for _, attr := range tok.Attr {
+					if attr.Key == "formula" && strings.TrimSpace(attr.Val) != "" {
+						c.math = true
+						break
+					}
+				}
 			}
 			if tt == xhtml.StartTagToken {
 				if innerStart, innerEnd, closeEnd, ok := scanInlineViewElement(dedented, i, len(dedented), tag, rawLen); ok {
+					savedControls := c.controls
+					c.controls = &scanControls
 					inner := c.processFragment(dedented[innerStart:innerEnd])
+					c.controls = savedControls
 					reassembled := dedented[i:innerStart] + inner + dedented[innerEnd:closeEnd]
 					addMask(i, closeEnd, reassembled, false)
 					i = closeEnd
@@ -737,6 +753,7 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 			i += rawLen
 			continue
 		}
+		scanControls.observe(tok)
 		i += rawLen
 	}
 	masked.WriteString(dedented[last:])
@@ -748,7 +765,13 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 	if keepSingleP {
 		md = c.child.viewArticleMarkdown()
 	}
+	prevEnclosing := c.child.enclosingControls
+	c.child.enclosingControls = &runStart
 	rendered := string(c.child.convertWith(md, mdInput, salt, nil))
+	c.child.enclosingControls = prevEnclosing
+	if c.controls != nil {
+		*c.controls = scanControls
+	}
 	restored := restoreViewMasks(rendered, prefix, masks)
 
 	if leadNL {

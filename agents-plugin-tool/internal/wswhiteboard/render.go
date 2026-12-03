@@ -495,9 +495,10 @@ func PageScriptFragments() (form, viewer []ScriptFragment, err error) {
 // pageData is what the fragment templates execute on.
 type pageData struct {
 	// Only finished conversation replies may emit interactive actions.
-	allowActions    bool
-	actionViewToken string
-	actionViewUsed  bool
+	allowActions      bool
+	actionViewToken   string
+	actionViewUsed    bool
+	enclosingControls *inlineRestoreContext
 	View
 	// docs holds each topic body's sandboxed frame, keyed by topic name.
 	docs    map[string]template.HTML

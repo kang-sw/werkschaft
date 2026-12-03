@@ -200,7 +200,10 @@ function docFrameHarness() {
   const source = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'), 'utf8');
   const start = source.indexOf('  function activateWsAct(ev) {');
   assert.notEqual(start,-1);
-  const handler = source.slice(start,source.indexOf('\n  d.addEventListener("click", function (e) {',start));
+  const endMarker = '\n  d.addEventListener("keydown", activateWsAct);';
+  const end = source.indexOf(endMarker, start);
+  assert.notEqual(end,-1);
+  const handler = source.slice(start, end + endMarker.length);
   const post = source.match(/  function post\(m\) \{[^\n]+\}/)[0];
   assert.match(source, /closest\("\.wsv-canvas-shell, \.wsv-zoom-overlay, \.wbref, \.wsact"\)/);
   const sent = [], listeners = {};

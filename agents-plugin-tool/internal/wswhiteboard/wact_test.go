@@ -383,3 +383,69 @@ func TestActionRoleButtonScopeRestoration(t *testing.T) {
 		}
 	}
 }
+
+func TestActionViewArticleEnclosingControlBoundaries(t *testing.T) {
+	lookup := NewReferenceLookup(wrefState())
+	cases := []struct {
+		name      string
+		source    string
+		wantTrust int
+		wantToken bool
+		wantAct   string
+	}{
+		{
+			name:      "anchor wrapping v:article suppresses inside and restores after",
+			source:    `<ws:view><a href="https://example.com"><v:article><ws:act name="demo.inside">Inside</ws:act></v:article></a><ws:act name="demo.after">After</ws:act></ws:view>`,
+			wantTrust: 1,
+			wantToken: true,
+			wantAct:   `data-ws-act="demo.after"`,
+		},
+		{
+			name:      "anchor wrapping v:article alone emits no action token",
+			source:    `<ws:view><a href="https://example.com"><v:article><ws:act name="demo.inside">Inside</ws:act></v:article></a></ws:view>`,
+			wantTrust: 0,
+			wantToken: false,
+		},
+		{
+			name:      "role=button wrapping v:article suppresses inside and restores after",
+			source:    `<ws:view><span role="button"><v:article><ws:act name="demo.inside">Inside</ws:act></v:article></span><ws:act name="demo.after">After</ws:act></ws:view>`,
+			wantTrust: 1,
+			wantToken: true,
+			wantAct:   `data-ws-act="demo.after"`,
+		},
+		{
+			name:      "anchor spanning block v:box inside v:article suppresses inside and restores in closing run",
+			source:    "<ws:view><v:article><a href=\"https://example.com\">\n<v:box><ws:act name=\"demo.inside\">Inside</ws:act></v:box>\n</a> <ws:act name=\"demo.after\">After</ws:act></v:article></ws:view>",
+			wantTrust: 1,
+			wantToken: true,
+			wantAct:   `data-ws-act="demo.after"`,
+		},
+		{
+			name:      "anchor wrapping inline v:emph inside v:article suppresses nested action",
+			source:    `<ws:view><v:article><a href="https://example.com"><v:emph><ws:act name="demo.inside">Inside</ws:act></v:emph></a> <ws:act name="demo.after">After</ws:act></v:article></ws:view>`,
+			wantTrust: 1,
+			wantToken: true,
+			wantAct:   `data-ws-act="demo.after"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view, _, _, token := preprocessViewActions(tc.source, &pageData{allowActions: true, View: View{References: lookup}})
+			if (token != "") != tc.wantToken {
+				t.Fatalf("token = %q, wantToken=%t; view=%s", token, tc.wantToken, view)
+			}
+			if got := strings.Count(view, `data-ws-act-trust=`); got != tc.wantTrust {
+				t.Errorf("data-ws-act-trust count = %d, want %d; view=%s", got, tc.wantTrust, view)
+			}
+			if strings.Contains(view, `data-ws-act="demo.inside"`) {
+				t.Errorf("suppressed inner action remained interactive: %s", view)
+			}
+			if !strings.Contains(view, "Inside") {
+				t.Errorf("suppressed inner action lost label text: %s", view)
+			}
+			if tc.wantAct != "" && !strings.Contains(view, tc.wantAct) {
+				t.Errorf("expected outer action %s after closing boundary: %s", tc.wantAct, view)
+			}
+		})
+	}
+}

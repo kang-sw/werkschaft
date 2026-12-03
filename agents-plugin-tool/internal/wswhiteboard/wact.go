@@ -379,12 +379,19 @@ func (r ActionText) replaceMarkersIndexed(source string, render func(int, Action
 }
 
 func (r ActionText) restoreHTML(fragment string, render func(ActionToken, bool) string) string {
+	return r.restoreHTMLWith(fragment, nil, render)
+}
+
+func (r ActionText) restoreHTMLWith(fragment string, init *inlineRestoreContext, render func(ActionToken, bool) string) string {
 	if len(r.acts) == 0 {
 		return fragment
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
 	var context inlineRestoreContext
+	if init != nil {
+		context = init.clone()
+	}
 	for {
 		tt := z.Next()
 		raw := string(z.Raw())

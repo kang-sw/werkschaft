@@ -527,12 +527,19 @@ func (r ReferenceText) HTML(fragment string) template.HTML {
 }
 
 func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool) string) string {
+	return r.restoreHTMLWith(fragment, nil, render)
+}
+
+func (r ReferenceText) restoreHTMLWith(fragment string, init *inlineRestoreContext, render func(Reference, bool) string) string {
 	if len(r.refs) == 0 {
 		return fragment
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(fragment))
 	var b bytes.Buffer
 	var context inlineRestoreContext
+	if init != nil {
+		context = init.clone()
+	}
 	for {
 		tt := z.Next()
 		raw := string(z.Raw())
@@ -560,6 +567,16 @@ func (r ReferenceText) restoreHTML(fragment string, render func(Reference, bool)
 type inlineRestoreContext struct {
 	stack   []inlineRestoreElement
 	blocked int
+}
+
+func (c *inlineRestoreContext) clone() inlineRestoreContext {
+	if c == nil {
+		return inlineRestoreContext{}
+	}
+	return inlineRestoreContext{
+		stack:   append([]inlineRestoreElement(nil), c.stack...),
+		blocked: c.blocked,
+	}
 }
 
 type inlineRestoreElement struct {
