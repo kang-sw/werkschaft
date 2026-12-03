@@ -26,6 +26,7 @@ const [base, updates] = process.argv.slice(2);
     const row = page.locator('#r-rail .rs[data-rid="livesession"]');
     await row.locator('.hbr').waitFor();
     await page.waitForTimeout(300);
+    await update(); // establish the child/ask fixture before recording row identity
     await row.locator('.rl').focus();
     await page.locator('.shp').waitFor({ state: 'visible' });
     await page.evaluate(() => {
@@ -142,6 +143,16 @@ const [base, updates] = process.argv.slice(2);
       if (R.mergeRows(root, reordered, next) !== null) throw Error('missing live row did not fall back');
       if (R.rowInputHTML(input) !== raw) throw Error('canonical full HTML not preserved');
     });
+    await row.locator('.rl').hover();
+    await update('?asks=2');
+    await page.waitForFunction(() => document.querySelector('.shp .rhc-metric.asks b')?.textContent === '2');
+    assert.equal(await page.locator('.shp .rhc-metric.sub + .rhc-metric.asks').count(), 1);
+    assert.ok(await page.locator('.shp .rhc-metric.asks').evaluate(n => {
+      const a = n.getBoundingClientRect(), b = n.previousElementSibling.getBoundingClientRect();
+      const css = getComputedStyle(n);
+      return a.left >= b.right && Math.abs(a.top - b.top) < 2 && css.backgroundColor === 'rgb(91, 58, 28)' && css.borderTopWidth === '0px';
+    }), 'amber capsule follows children on the same line');
+
     assert.deepEqual(errors, []);
     console.log('PASS: keyed deltas preserve unchanged rows, order and hidden accumulation; hover-only updates keep row/spinner identity and fresh cards; real changes still swap');
   } finally {

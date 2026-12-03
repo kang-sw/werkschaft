@@ -297,6 +297,7 @@
   "hover.lastobserved": "最終観測",
   "hover.lastturn": "前のターン",
   "hover.metric.children": "サブエージェント",
+  "hover.metric.open_asks": "未完了",
   "hover.metric.exec": "実行",
   "hover.model.tag.configured": "設定",
   "hover.model.tag.reported": "報告",

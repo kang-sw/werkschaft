@@ -95,6 +95,8 @@
 .rhc-metric b { font: 700 11.5px/1.3 var(--wb-mono); color: var(--wb-fg); }
 .rhc-metric.speed b { color: var(--wb-primary); }
 .rhc-metric.sub b { color: var(--wb-ok); }
+.rhc-metric.asks { background: var(--wb-policy); color: var(--wb-on-policy); }
+.rhc-metric.asks b { color: inherit; }
 .rhc-metric .i { width: 11px; height: 11px; opacity: .85; }
 .rhc-block { display: grid; gap: 5px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--rhc-well); }
 .rhc-act.perm { background: color-mix(in srgb, var(--wb-warn) 11%, var(--rhc-well)); box-shadow: inset 3px 0 0 0 var(--wb-warn); }

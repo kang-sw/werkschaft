@@ -297,6 +297,7 @@
   "hover.lastobserved": "Zuletzt beobachtet",
   "hover.lastturn": "Letzter Durchgang",
   "hover.metric.children": "Subagenten",
+  "hover.metric.open_asks": "offen",
   "hover.metric.exec": "Exec-Jobs",
   "hover.model.tag.configured": "konfiguriert",
   "hover.model.tag.reported": "gemeldet",
