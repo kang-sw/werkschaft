@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>플랜 사용량 팝오버 · 여백 및 밀도 개선 목업 (실제 프로덕션 CSS/JS)</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./usage.css">
+  <link rel="stylesheet" href="./usage-werk.css">
+  <link rel="stylesheet" href="./usage-token-views.css">
+  <link rel="stylesheet" href="./polish.css">
+</head>
+<body>
+  <div class="m-app">
+    <header class="m-bar" role="toolbar" aria-label="목업 비교 컨트롤">
+      <span class="m-badge">LIVE CODE MOCKUP</span>
+
+      <div class="m-group">
+        <span class="m-lbl">비교</span>
+        <div class="m-seg" id="m-polish-mode" role="group" aria-label="Before / After 전환">
+          <button type="button" class="m-opt" data-mode="before" aria-pressed="false">Before (현행 105768de5)</button>
+          <button type="button" class="m-opt is-on" data-mode="after" aria-pressed="true">After (여백·밀도 개선)</button>
+        </div>
+      </div>
+
+      <div class="m-group">
+        <span class="m-lbl">뷰포트</span>
+        <div class="m-seg" id="m-vp-size" role="group" aria-label="팝오버 크기 선택">
+          <button type="button" class="m-opt is-on" data-w="1080" data-h="720" aria-pressed="true">1080×720 기본</button>
+          <button type="button" class="m-opt" data-w="920" data-h="680" aria-pressed="false">920×680</button>
+          <button type="button" class="m-opt" data-w="720" data-h="720" aria-pressed="false">720×720</button>
+        </div>
+      </div>
+
+      <div class="m-meta">
+        <span>프레임 <span class="m-dim" id="m-dim">1080 × 720</span></span>
+        <button type="button" class="m-opt" id="m-reopen" hidden>팝오버 다시 열기</button>
+      </div>
+    </header>
+
+    <main class="m-stage">
+      <div class="m-vp" id="vp-frame"></div>
+
+      <div class="m-footer">
+        <div class="shell-bottom" id="usage-host">
+          <button type="button" class="usage-toggle" aria-expanded="true" aria-label="플랜 사용량"></button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="./i18n-ko.js"></script>
+  <script src="./mock-api.js"></script>
+  <script src="./usage-bundle.js"></script>
+  <script src="./mock-boot.js"></script>
+</body>
+</html>

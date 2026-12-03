@@ -1,0 +1,115 @@
+/* Candidate production patch: scoped under .up-polish-after for live Before <-> After toggle */
+
+/* 1. Unify .up-pinned and .up-scroll horizontal padding to 14px + consistent top/bottom breathing room across all 5 tabs */
+.up-polish-after .up-pinned {
+  padding: 12px 14px 10px;
+}
+
+.up-polish-after .up-scroll {
+  padding: 12px 14px 14px;
+}
+
+@container usage-pop (max-width: 559px) {
+  .up-polish-after .up-pinned {
+    padding: 8px 10px 6px;
+  }
+}
+
+@container usage-pop (max-width: 420px) {
+  .up-polish-after .up-pinned {
+    padding: 6px 8px 5px;
+  }
+}
+
+/* 2. Balance .up-bottom-split: equal-height stretched columns, .up-sess nested neatly at bottom of Column 1 */
+.up-polish-after .up-bottom-split {
+  align-items: stretch;
+}
+
+.up-polish-after .up-col1,
+.up-polish-after .up-col2 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.up-polish-after .up-col1 > .up-grp1 {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.up-polish-after .up-col1 > .up-grp1 > .up-rows {
+  flex: 1 1 auto;
+}
+
+.up-polish-after .up-col1 > .up-sess {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+.up-polish-after .up-col2 > .up-grp2 {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.up-polish-after .up-col2 > .up-grp2 > .up-w-root {
+  flex: 1 1 auto;
+}
+
+.up-polish-after .up-col2 > .up-grp2 > .up-w-root > .up-w-bgrid {
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+
+/* 3. Eliminate nested double-scroll on table-driven token tabs (matrix, telemetry) */
+.up-polish-after .up-scroll:has(.up-tv-table-wrap),
+.up-polish-after .up-scroll:has(.up-tv-d-table-wrap) {
+  overflow-y: hidden;
+}
+
+/* 4. Compact .up-pinned on telemetry so the telemetry table gets more vertical room */
+.up-polish-after .up-pinned:has(.up-tv-d-ribbon) {
+  gap: 6px;
+  padding: 10px 14px 8px;
+}
+
+.up-polish-after .up-pinned .up-tv-d-ribbon {
+  padding: 6px 10px;
+}
+
+.up-polish-after .up-pinned .d-price-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 0 2px;
+  line-height: 1.35;
+}
+
+.up-polish-after .up-pinned .d-price-source {
+  margin-inline-start: 0;
+}
+
+/* 5. Fix Korean empty-state orphan wrap ("사용량이 없습니\n다") + calm centered framing */
+.up-polish-after .up-w-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 20px 14px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  line-height: 1.5;
+}
+
+.up-polish-after .up-w-cpanel:has(> .up-w-bdon > .up-w-empty) > .up-w-bdon {
+  flex: 1 1 auto;
+  justify-content: center;
+}

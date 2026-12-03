@@ -274,15 +274,7 @@ const tierRoutingDynamicHelp = "Enable opt-in dynamic tier selection on agent.sp
 // configRegistry holds the static per-key entries. The dynamic prompt.*
 // family is not represented here — it is generated per discovered override
 // point by promptKnobEntry at catalog-build time (see buildTuningCatalog).
-var configRegistry = []configKeyEntry{
-	compactionLeadModeEntry(),
-	compactionSummaryModeEntry(),
-	compactionWorkerModeEntry(),
-	compactionKeyEntry("compaction.lead_advisory"),
-	compactionKeyEntry("compaction.lead_hard"),
-	compactionKeyEntry("compaction.worker_advisory"),
-	compactionKeyEntry("compaction.worker_hard"),
-	compactionNativeFallbackPercentEntry(),
+var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 	{
 		Key:        wsconfig.HostedPluginPackageKey,
 		WriterTool: "config.tune",
@@ -844,7 +836,7 @@ var configRegistry = []configKeyEntry{
 		RequiresLeadAuthority: false,
 		ResolverBacked:        false,
 	},
-}
+}...)
 
 // promptKnobEntry returns the configKeyEntry template applied per discovered
 // prompt override-point (see buildPromptOverrideListing/scanOverridePoints in

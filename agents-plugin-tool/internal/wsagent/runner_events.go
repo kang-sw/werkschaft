@@ -367,6 +367,7 @@ func (c *conv) handle(ev Event) {
 			c.changed(quiet)
 			if !quiet {
 				if n > 0 {
+					c.stopIdleCompactionNudgeTimer()
 					c.stopBgGrace()
 				} else if n == 0 && !c.turn {
 					if prev > 0 && c.heldRes != nil {
@@ -376,6 +377,7 @@ func (c *conv) handle(ev Event) {
 						c.armIdle()
 						c.restartIfDue()
 						c.kickCompactionNudge()
+						c.maybeArmIdleCompactionNudge()
 					}
 				}
 				c.refreshShellHold()
@@ -458,6 +460,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	c.acpRecoveryRetried = false
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
 	c.setStatus(func() {
@@ -635,6 +638,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	wasInternal := c.compactInternalTurn
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
 	// Observers must see the terminal diagnostic in the same emission as
@@ -685,6 +689,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
+	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
 	c.kick()
@@ -695,6 +700,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.flushRecord()
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
+		c.maybeArmIdleCompactionNudge()
 	}
 }
 
