@@ -549,7 +549,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T12:04:42Z"
+        "touched_at": "2026-12-03T12:06:56Z",
+        "impl": {
+          "branch": "impl/develop/grub-dawn-fling"
+        }
       }
     },
     "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
