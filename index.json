@@ -513,7 +513,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-03T05:59:24Z"
+        "touched_at": "2026-12-03T06:01:15Z",
+        "impl": {
+          "branch": "impl/develop/grief-lily-level"
+        }
       }
     },
     "261203-feat-harness-native-session-discard-and-slot-cleanup": {
