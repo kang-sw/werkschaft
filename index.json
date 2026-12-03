@@ -480,19 +480,6 @@
     "261203-feat-harness-native-session-discard-and-slot-cleanup": {
       "registered_at": "2026-12-03T05:01:55Z"
     },
-    "261203-feat-home-tutorial-hub-and-compaction-ux": {
-      "registered_at": "2026-12-03T04:35:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-03T06:59:05Z",
-        "impl": {
-          "branch": "impl/develop/bully-hurt-karma"
-        }
-      }
-    },
     "261203-feat-idle-compaction-nudge": {
       "registered_at": "2026-12-02T22:48:22Z"
     },
@@ -503,7 +490,14 @@
       "registered_at": "2026-12-03T06:59:27Z"
     },
     "261203-feat-multilingual-release-notes-and-055-onboarding-docs": {
-      "registered_at": "2026-12-03T04:35:19Z"
+      "registered_at": "2026-12-03T04:35:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-03T12:16:39Z"
+      }
     },
     "261203-feat-rail-child-sleep-and-lead-parking-timeout-15m": {
       "registered_at": "2026-12-02T22:42:50Z"
