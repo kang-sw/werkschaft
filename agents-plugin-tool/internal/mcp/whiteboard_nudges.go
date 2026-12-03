@@ -82,7 +82,7 @@ func NewWhiteboardNudges(dir string, agents WhiteboardNudgeAgents, log io.Writer
 	if len(stores) > 0 && stores[0] != nil {
 		n.stores = stores[0]
 	} else {
-		n.stores, n.ownStores = NewWhiteboardStores(log), true
+		n.stores, n.ownStores = NewWhiteboardStores(dir, log), true
 	}
 	return n
 }

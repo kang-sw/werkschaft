@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestWhiteboardRetirementClosedSet(t *testing.T) {
@@ -194,9 +195,9 @@ func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) 
 // board opened while a removal runs waits for it instead of racing it.
 func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 	root := t.TempDir()
-	stores := NewWhiteboardStores(nil)
+	stores := NewWhiteboardStores(filepath.Join(t.TempDir(), "dashboard"), nil)
 	defer stores.Close()
-	dir := whiteboardBoardDir(root, "somekey")
+	dir := stores.boardDirForKey("somekey")
 
 	entered, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
@@ -379,5 +380,39 @@ func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Connections can use a different session cache; only the board owner's cache
+// establishes liveness for either the cache sweep or legacy retirement.
+func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	legacyDir := filepath.Dir(legacyWhiteboardBoardDir(f.root, f.replyID()))
+	mustWrite(t, legacyDir, "index.html", "retired")
+	type scan struct {
+		dir   string
+		live  map[string]bool
+		known bool
+	}
+	scanned := make(chan scan, 4)
+	r := &whiteboardRetirement{sweep: func(dir string, live func() (map[string]bool, bool)) {
+		ids, known := live()
+		scanned <- scan{dir, ids, known}
+	}}
+	connection := &sessionStore{boards: f.s.sessions.boards, cacheHome: t.TempDir(), boardRetirement: r}
+	connection.retireWhiteboardPages(f.root)
+	connection.retireWhiteboardPages(f.root)
+	connection.retireWhiteboardPages(t.TempDir()) // no legacy directory
+	wstestutil.Wait(t, "both sweeps complete", func() (bool, string) { return len(scanned) == 2, "waiting for cache and legacy sweeps" })
+	seen := map[string]bool{}
+	for i := 0; i < 2; i++ {
+		got := <-scanned
+		if !got.known || !got.live[f.replyID()] {
+			t.Fatalf("sweep used connection liveness: %+v", got)
+		}
+		seen[got.dir] = true
+	}
+	if !seen[f.dir()] || !seen[legacyDir] {
+		t.Fatalf("swept wrong roots: %v", seen)
 	}
 }

@@ -49,7 +49,7 @@ func TestWhiteboardRegistryRevisionMirrorsHeldBoardWithoutOpeningOne(t *testing.
 	if got := stores.Revision(f.root, f.key); got != 0 {
 		t.Fatalf("revision of a board that is not held = %d", got)
 	}
-	if _, err := os.Stat(whiteboardBoardDir(f.root, f.key)); !os.IsNotExist(err) {
+	if _, err := os.Stat(f.s.sessions.boards.boardDirForKey(f.key)); !os.IsNotExist(err) {
 		t.Fatalf("reading the revision touched the board directory: %v", err)
 	}
 	f.update(t, `<wb:topic name="first"><wb:log>one</wb:log></wb:topic>`)
@@ -81,7 +81,7 @@ func TestWhiteboardRegistryIndexReadDoesNotRenewIdleBoard(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="indexed"><wb:log>retained</wb:log></wb:topic>`)
 	stores := f.s.sessions.boards
-	dir := whiteboardBoardDir(f.root, f.key)
+	dir := f.s.sessions.boards.boardDirForKey(f.key)
 	deadline := func() time.Time {
 		stores.mu.Lock()
 		defer stores.mu.Unlock()
@@ -108,7 +108,7 @@ func TestWhiteboardRegistryDrainHandsOffHeldBoard(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="handoff"><wb:log>previous owner</wb:log></wb:topic>`)
 	prior := f.s.sessions.boards
-	next := NewWhiteboardStores(nil)
+	next := NewWhiteboardStores("", nil)
 	defer next.Close()
 
 	open := func(stores *WhiteboardStores) error {

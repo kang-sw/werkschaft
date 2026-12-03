@@ -92,7 +92,7 @@ func dashboardCommand(args []string) {
 			_ = tracker.Close()
 		}
 	}
-	boards := mcp.NewWhiteboardStores(logw)
+	boards := mcp.NewWhiteboardStores(dir, logw)
 	sessions := mcp.NewDashboardSessionSource(boards)
 	// The daemon serves the mailbox from memory: every store call opens (or
 	// reuses) the cache root's persistent instance, holding its restore
