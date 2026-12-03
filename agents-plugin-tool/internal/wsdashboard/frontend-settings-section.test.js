@@ -237,3 +237,9 @@ test("supervisor shortcut opens Tier Routing with search and filters cleared", (
   assert.match(source, /key === "agent.worker_supervisor"/);
   assert.match(source, /accountLink\("js.settings.supervisor.tier_routing", showTierRouting\)/);
 });
+
+test("legacy profiles URL opens execution and carries the canonical section into layer links", () => {
+  const m = mount("?scope=global&section=profiles&frame=1");
+  assert.equal(m.win.testSelection.section, "execution");
+  assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "execution");
+});

@@ -19,6 +19,7 @@ var wsSettingsChoiceLabels = {
   query.delete("frame");
   query.delete("modal");
   var requestedSection = query.get("section");
+  if (requestedSection === "profiles") requestedSection = "execution";
   var requestedProvider = query.get("provider");
   query.delete("section");
   query.delete("provider");
@@ -30,7 +31,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters", "extensions"];
+  var sections = ["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
@@ -44,14 +45,14 @@ var wsSettingsChoiceLabels = {
     workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
     adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
-    companion_soul: "js.settings.section.companion_soul", profiles: "js.settings.section.profiles", prompts: "js.settings.section.prompts",
+    companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
     workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
     adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
-    companion_soul: "js.settings.section_note.companion_soul", profiles: "js.settings.section_note.profiles", prompts: "js.settings.section_note.prompts"
+    companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
   var selection = {
@@ -173,8 +174,6 @@ var wsSettingsChoiceLabels = {
 
   var dcSettingsGen = 0;
   var dcSettingsRefs = new Map();
-  // Same-origin ref resolver for the shell's interactive guide overlay
-  // (dashboard-daemon-guide.js); an Element cannot cross postMessage.
   window.wsDaemonGuideRef = function (gen, ref) {
     var g = Number(gen) || 0;
     if (!dcSettingsGen || (g && g !== dcSettingsGen)) return { error: "stale_ref" };
@@ -344,8 +343,6 @@ var wsSettingsChoiceLabels = {
   });
   if (modal) document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-    // Consume before target handlers or native search clearing can erase the
-    // inner state; one key press must never also dismiss the outer modal.
     var combo = window.WsSettingsCombobox;
     if (combo && combo.closeActive && combo.closeActive()) {
       event.preventDefault();
@@ -552,6 +549,7 @@ var wsSettingsChoiceLabels = {
   }
 
   function selectSection(name, provider) {
+    if (name === "profiles") name = "execution";
     if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
     if ((name === "account" && !account) || (name === "voice" && !voice)) return;
     var wasAccount = activeSection === "account", wasVoice = activeSection === "voice";
@@ -622,7 +620,6 @@ var wsSettingsChoiceLabels = {
     return true;
   }
 
-  // Rows with a non-panel surface (deprecated aliases) stay cataloged, unrendered.
   function sectionEntries(name) {
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
@@ -645,8 +642,6 @@ var wsSettingsChoiceLabels = {
     }
   }
 
-  // companionLevel reads dashboard.companion_level from the snapshot; an
-  // older daemon without it falls back to the legacy enabled flag (on = avatar).
   function companionLevel() {
     var find = function (key) { return snapshot && snapshot.entries.find(function (e) { return e.key === key; }); };
     var level = find("dashboard.companion_level");
@@ -786,7 +781,7 @@ var wsSettingsChoiceLabels = {
           content.querySelector(".subtab[aria-pressed=true]").focus();
         });
         tab.setAttribute("aria-pressed", String(adapter === name));
-        var size = catalog.filter(function (spec) { return spec.section === name; }).length;
+        var size = catalog.filter(function (spec) { return spec.section === name && !spec.surface; }).length;
         return append(tab, el("span", "scnt", size));
       }));
       content.append(tabs);
@@ -981,7 +976,6 @@ var wsSettingsChoiceLabels = {
     content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
   }
 
-  // The dialog owns transient transfer state; existing editors keep their drafts.
   var transferModule;
   var transferLoading = false;
   var transferDraftSelector = "input, textarea, select, .tg, .settings-choice";

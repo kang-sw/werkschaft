@@ -199,6 +199,7 @@ test("settings panel includes all active companion keys and skips deprecated row
   // Legacy keys stay declared for compatibility and count toward no Settings tab.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
+    "workflow.profile",
     "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
     "dashboard.companion_enabled", "dashboard.companion_mode",
     "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
@@ -1652,7 +1653,7 @@ test("tier routing is its own settings page with the graph editor above the expo
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "prompts", "agents", "tier_routing", "profiles", "account",/);
+  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
