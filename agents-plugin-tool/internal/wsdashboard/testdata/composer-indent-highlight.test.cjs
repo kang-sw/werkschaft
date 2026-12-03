@@ -381,3 +381,65 @@ test('dashboard CSS replaces ::highlight(ws-md-*) with structured .wsmd-* token-
     assert.match(dashboardCSS, new RegExp(`\\.${cls}\\b`), `missing structured markdown rule .${cls}`);
   }
 });
+
+function orderedHarness() {
+  const h = createKeyboardHarness({ inputMode: 'mod' });
+  return { field: h.ctext, set: (v, a = v.length, b = a) => h.setState(v, a, b),
+    enter: () => h.pressEnter(), tab: out => h.pressTab({ shiftKey: out }) };
+}
+
+test('ordered numbering follows indent siblings through the owner typing sequence', () => {
+  const h = orderedHarness();
+  h.set('1. a');
+  const step = (out, text, expected) => {
+    h.enter(); h.tab(out);
+    assert.equal(h.field.value.split('\n').at(-1), expected);
+    h.set(h.field.value + text);
+  };
+  step(false, 'b', '  1. ');
+  step(true, 'c', '2. ');
+  step(false, 'd', '  1. ');
+  step(false, 'e', '    1. ');
+  step(true, '', '  2. ');
+  h.tab(true);
+  assert.equal(h.field.value.split('\n').at(-1), '3. ');
+  h.set(h.field.value + 'f');
+  step(false, 'g', '  1. ');
+  assert.equal(h.field.value, '1. a\n  1. b\n2. c\n  1. d\n    1. e\n3. f\n  1. g');
+});
+
+test('ordered edits preserve digit-width offsets, selection, delimiters and untouched following lines', () => {
+  const h = orderedHarness();
+  h.set('10. foo', 5); h.tab(false);
+  assert.equal(h.field.value, '  1. foo');
+  assert.equal(h.field.selectionStart, 6);
+  h.set('9. sibling\n  9. foo', 17); h.tab(true);
+  assert.equal(h.field.value, '9. sibling\n10. foo');
+  assert.equal(h.field.selectionStart, 16);
+  h.set('1. parent\n9) a\n10) b\n11) c\n99. untouched', 10, 26);
+  h.tab(false);
+  assert.equal(h.field.value, '1. parent\n  1) a\n  2) b\n  3) c\n99. untouched');
+  assert.equal(h.field.selectionStart, 10);
+  assert.equal(h.field.selectionEnd, 30);
+  h.tab(true);
+  assert.equal(h.field.value, '1. parent\n2) a\n3) b\n4) c\n99. untouched');
+  assert.equal(h.field.selectionEnd, 24);
+  for (const prefix of ['1. a\n  8. child\n2) b', '9) nine']) {
+    h.set(prefix); h.enter();
+    assert.equal(h.field.value, prefix + (prefix.startsWith('9') ? '\n10) ' : '\n3) '));
+  }
+});
+
+test('blank, parent, fence and prose boundaries restart ordered indent numbering', () => {
+  const h = orderedHarness();
+  for (const boundary of ['', 'parent', '```', '~~~', '  prose']) {
+    h.set('  8. prior\n' + boundary + '\n9. next'); h.tab(false);
+    assert.equal(h.field.value.split('\n').at(-1), '  1. next');
+  }
+  for (const marker of ['- ', '* ', '- [ ] ', '> ']) {
+    h.set(marker + 'item'); h.enter();
+    assert.equal(h.field.value, marker + 'item\n' + marker);
+    h.enter();
+    assert.equal(h.field.value, marker + 'item\n');
+  }
+});

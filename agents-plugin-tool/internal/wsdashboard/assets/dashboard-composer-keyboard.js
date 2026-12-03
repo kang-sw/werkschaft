@@ -12,32 +12,55 @@
         var sle = v.indexOf("\n", a);
         if (sle < 0) sle = v.length;
         var sline = v.slice(sls, sle);
-        if (/^[ \t]*(?:[-*+] |\d+\. |> )/.test(sline) || /^[ \t]*$/.test(v.slice(sls, a))) {
+        if (!/^[ \t]*\d+[.)] /.test(sline) && (/^[ \t]*(?:[-*+] |> )/.test(sline) || /^[ \t]*$/.test(v.slice(sls, a)))) {
           editText(sls, sls, "  ");
           ctext.setSelectionRange(a + 2, a + 2);
           return;
         }
       }
-      editText(a, b, "  ");
-      return;
+      if (a !== b || !/^[ \t]*\d+[.)] /.test(sline)) {
+        editText(a, b, "  ");
+        return;
+      }
     }
     var last = b > a && v.charAt(b - 1) === "\n" ? b - 1 : b;
     var ls = a > 0 ? v.lastIndexOf("\n", a - 1) + 1 : 0, le = v.indexOf("\n", last);
     if (le < 0) le = v.length;
     var first = 0, total = 0;
+    var prior = ls ? v.slice(0, ls - 1).split("\n") : [];
     var lines = v.slice(ls, le).split("\n").map(function (line, i) {
       var d = 0;
       if (out) { d = -/^ {0,2}/.exec(line)[0].length; line = line.slice(-d); }
       else if (line) { d = 2; line = "  " + line; }
+      var ordered = /^([ \t]*)(\d+)([.)] )/.exec(line);
+      if (d && ordered) {
+        var number = String(orderedListNumber(prior, ordered[1].length));
+        line = ordered[1] + number + line.slice(ordered[1].length + ordered[2].length);
+        d += number.length - ordered[2].length;
+      }
+      prior.push(line);
       if (i === 0) first = d;
       total += d;
       return line;
     });
-    if (!total) return;
+    if (lines.join("\n") === v.slice(ls, le)) return;
     editText(ls, le, lines.join("\n"));
     // A selection that starts at its line's start keeps starting there.
     var na = a === ls ? ls : Math.max(ls, a + first);
     ctext.setSelectionRange(na, a === b ? na : Math.max(na, b + total));
+  }
+  // Blank lines end the typing run; nested lines do not interrupt siblings.
+  function orderedListNumber(lines, targetIndent) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i];
+      if (!line.trim() || /^[ \t]*(?:`{3,}|~{3,})/.test(line)) break;
+      var indent = /^[ \t]*/.exec(line)[0].length;
+      if (indent > targetIndent) continue;
+      if (indent < targetIndent) break;
+      var m = /^[ \t]*(\d+)[.)][ \t]+/.exec(line);
+      return m ? parseInt(m[1], 10) + 1 : 1;
+    }
+    return 1;
   }
   // Session chords. Mod+Shift+Enter sends and steers from anywhere in this
   // session's own surfaces, and Mod+Enter sends from a whiteboard field, so
@@ -148,7 +171,7 @@
       var nmarker = "", nnext = "", nm;
       if ((nm = /^([-*+]) \[[ xX]\] /.exec(nrest))) { nmarker = nm[0]; nnext = nm[1] + " [ ] "; }
       else if ((nm = /^([-*+]) /.exec(nrest))) { nmarker = nm[0]; nnext = nm[0]; }
-      else if ((nm = /^(\d+)\. /.exec(nrest))) { nmarker = nm[0]; nnext = (parseInt(nm[1], 10) + 1) + ". "; }
+      else if ((nm = /^(\d+)([.)]) /.exec(nrest))) { nmarker = nm[0]; nnext = orderedListNumber(nv.slice(0, na).split("\n"), nindent.length) + nm[2] + " "; }
       else if ((nm = /^(?:>[ \t]?)+/.exec(nrest))) { nmarker = nm[0]; nnext = nm[0]; }
       if (na === nb && nmarker && /^[ \t]*$/.test(nline.slice(nindent.length + nmarker.length))) {
         editText(nls, nle, "");

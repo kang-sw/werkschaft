@@ -20,7 +20,8 @@
       field.setRangeText(text, a, b, "end");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    if (!out && s === e) {
+    var start = s > 0 ? v.lastIndexOf("\n", s - 1) + 1 : 0;
+    if (!out && s === e && !/^[ \t]*\d+[.)] /.test(v.slice(start))) {
       apply(s, e, "  ");
       return true;
     }
@@ -28,24 +29,41 @@
     var le = e > s && v.charAt(e - 1) === "\n" ? e - 1 : v.indexOf("\n", e);
     if (le < 0) le = v.length;
     var lines = v.slice(ls, le).split("\n"), firstDelta = 0, totalDelta = 0;
+    var prior = ls ? v.slice(0, ls - 1).split("\n") : [];
     var next = lines.map(function (line, i) {
-      if (!out) {
-        if (i === 0) firstDelta = 2;
-        totalDelta += 2;
-        return "  " + line;
+      var original = line;
+      if (!out) line = "  " + line;
+      else line = line.replace(/^(?: {1,2}|\t)/, "");
+      var ordered = /^([ \t]*)(\d+)([.)] )/.exec(line);
+      if (line !== original && ordered) {
+        line = ordered[1] + orderedListNumber(prior, ordered[1].length) + line.slice(ordered[1].length + ordered[2].length);
       }
-      var m = /^(?: {1,2}|\t)/.exec(line);
-      var drop = m ? m[0].length : 0;
-      if (i === 0) firstDelta = -drop;
-      totalDelta -= drop;
-      return line.slice(drop);
+      prior.push(line);
+      var delta = line.length - original.length;
+      if (i === 0) firstDelta = delta;
+      totalDelta += delta;
+      return line;
     }).join("\n");
     if (next === v.slice(ls, le)) return true;
     apply(ls, le, next);
-    var ns = Math.max(ls, s + firstDelta);
+    var ns = s === ls ? ls : Math.max(ls, s + firstDelta);
     var ne = s === e ? ns : Math.max(ns, e + totalDelta);
     field.setSelectionRange(ns, ne);
     return true;
+  }
+
+  // Blank lines end the typing run; nested lines do not interrupt siblings.
+  function orderedListNumber(lines, targetIndent) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i];
+      if (!line.trim() || /^[ 	]*(?:`{3,}|~{3,})/.test(line)) break;
+      var indent = /^[ 	]*/.exec(line)[0].length;
+      if (indent > targetIndent) continue;
+      if (indent < targetIndent) break;
+      var m = /^[ 	]*(\d+)[.)][ 	]+/.exec(line);
+      return m ? parseInt(m[1], 10) + 1 : 1;
+    }
+    return 1;
   }
 
   // listContinuation inspects the current line at caret and returns an edit
@@ -78,7 +96,7 @@
     m = /^([ \t]*)(\d+)([.)])([ \t]+)(.*)$/.exec(before);
     if (m) {
       if (!m[5].trim() && !after.trim()) return { start: ls, end: le, insert: "", caret: ls };
-      var nIns = "\n" + m[1] + (parseInt(m[2], 10) + 1) + m[3] + m[4];
+      var nIns = "\n" + m[1] + orderedListNumber(value.slice(0, caret).split("\n"), m[1].length) + m[3] + m[4];
       return { start: caret, end: caret, insert: nIns, caret: caret + nIns.length };
     }
     // Blockquote: > ...
