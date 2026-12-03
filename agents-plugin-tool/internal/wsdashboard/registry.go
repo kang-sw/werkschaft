@@ -393,7 +393,7 @@ func readRegistrations(dir string, failed func(string, error)) ([]Registration, 
 	return readRegistrationsDetailed(dir, failed, nil)
 }
 
-func readRegistrationsDetailed(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool)) ([]Registration, error) {
+func readRegistrationsDetailed(dir string, failed func(string, error), listed func(Registration, wsstate.DirStamp, bool, bool)) ([]Registration, error) {
 	entries, err := wsstate.ReadDir(filepath.Join(dir, sessionsDirName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -406,9 +406,9 @@ func readRegistrationsDetailed(dir string, failed func(string, error), listed fu
 		if !entry.IsDir() || !ValidReplyID(entry.Name()) {
 			continue
 		}
-		if reg, stamp, changed, err := readRegistrationListedDetail(dir, entry); err == nil {
+		if reg, stamp, changed, revalidated, err := readRegistrationListedDetail(dir, entry); err == nil {
 			if listed != nil {
-				listed(reg, stamp, changed)
+				listed(reg, stamp, changed, revalidated)
 			}
 			out = append(out, reg)
 		} else if failed != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {

@@ -325,9 +325,10 @@ func (x *Index) Refresh() {
 	sweep := &RefreshSweep{}
 	seen := map[string]bool{}
 	type listedRow struct {
-		reg     Registration
-		stamp   wsstate.DirStamp
-		changed bool
+		reg         Registration
+		stamp       wsstate.DirStamp
+		changed     bool
+		revalidated bool
 	}
 	var rows []listedRow
 	_, err := readRegistrationsDetailed(x.opts.Dir, func(id string, err error) {
@@ -336,8 +337,8 @@ func (x *Index) Refresh() {
 		seen[id] = true
 		x.retry(id)
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", id, err)
-	}, func(reg Registration, stamp wsstate.DirStamp, changed bool) {
-		rows = append(rows, listedRow{reg, stamp, changed})
+	}, func(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool) {
+		rows = append(rows, listedRow{reg, stamp, changed, revalidated})
 	})
 	if err != nil {
 		fmt.Fprintf(x.opts.Log, "dashboard: read session registry: %v\n", err)
@@ -345,7 +346,7 @@ func (x *Index) Refresh() {
 	}
 	for _, row := range rows {
 		seen[row.reg.ReplyID] = true
-		x.refreshListed(row.reg, row.stamp, row.changed, sweep)
+		x.refreshListed(row.reg, row.stamp, row.changed, row.revalidated, sweep)
 	}
 	x.mu.Lock()
 	var gone []string

@@ -32,11 +32,11 @@ var registrationListedNow = time.Now
 // before the file is stat-ed, so a write in between leaves the row newer than
 // its stamp and the next sweep re-checks it.
 func readRegistrationListed(dir string, entry os.DirEntry) (Registration, error) {
-	reg, _, _, err := readRegistrationListedDetail(dir, entry)
+	reg, _, _, _, err := readRegistrationListedDetail(dir, entry)
 	return reg, err
 }
 
-func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, wsstate.DirStamp, bool, error) {
+func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, wsstate.DirStamp, bool, bool, error) {
 	id := entry.Name()
 	path := filepath.Join(SessionDir(dir, id), registrationFileName)
 	registrationCache.mu.Lock()
@@ -57,13 +57,14 @@ func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, 
 	}
 	knownStamp := cached.dirStamp.Identity != "" || cached.dirInfo != nil
 	matches := stamp.Identity != "" && (wsstate.MatchDirStamp(cached.dirStamp, listed) || wsstate.SameDirMetadata(cached.dirInfo, listed))
-	changed := ok && knownStamp && (!matches || now.Sub(cached.dirAt) >= revalidate)
-	if ok && matches && now.Sub(cached.dirAt) < revalidate {
-		return cached.reg.clone(), stamp, false, nil
+	revalidated := ok && knownStamp && now.Sub(cached.dirAt) >= revalidate
+	changed := ok && knownStamp && (!matches || revalidated)
+	if ok && matches && !revalidated {
+		return cached.reg.clone(), stamp, false, false, nil
 	}
 	reg, err := ReadRegistration(dir, id)
 	if err != nil || stamp.Identity == "" {
-		return reg, stamp, changed, err
+		return reg, stamp, changed, revalidated, err
 	}
 	registrationCache.mu.Lock()
 	if e, ok := registrationCache.entries[path]; ok {
@@ -71,5 +72,5 @@ func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, 
 		registrationCache.entries[path] = e
 	}
 	registrationCache.mu.Unlock()
-	return reg, stamp, changed, nil
+	return reg, stamp, changed, revalidated, nil
 }

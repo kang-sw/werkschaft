@@ -188,7 +188,10 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp) {
 
 // refreshListed serializes both the freeze decision and its aged-stamp update
 // with point reads, so a newer lane update cannot be persisted with an old stamp.
-func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed bool, sweep *RefreshSweep) {
+// revalidated indicates periodic deadline expiry (registrationListedRevalidate /
+// registrationListedEndedRevalidate), which must always force a disk reread
+// even when a listing stamp lags behind os.Stat.
+func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed, revalidated bool, sweep *RefreshSweep) {
 	x.lanesMu.Lock()
 	l := x.hold(reg.ReplyID)
 	x.lanesMu.Unlock()
@@ -215,8 +218,9 @@ func (x *Index) refreshListed(reg Registration, stamp wsstate.DirStamp, changed 
 	// ($STANDARD_INFORMATION) after SetFileTime/child updates, zeroing stamp
 	// inside the racy window or returning an older stamp than observedStamp.
 	// When an aged os.Stat stamp is already persisted and matches os.Stat, skip
-	// re-reading the session's stores from disk.
-	if x.opts.SessionIndex != nil && !retry && dirStampPersisted && !persistPending &&
+	// re-reading the session's stores from disk unless periodic revalidation
+	// expired.
+	if !revalidated && x.opts.SessionIndex != nil && !retry && dirStampPersisted && !persistPending &&
 		observed.Identity != "" && observed == persisted && stamp != observed &&
 		(x.endedApplied(reg) || x.coldApplied(reg)) {
 		statStamp := x.readIndexStamp(reg.ReplyID)
