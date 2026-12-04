@@ -1889,6 +1889,8 @@
   "js.onboarding.vrm.official_title": "Official Werkschaft avatar",
   "js.onboarding.vrm.open_messenger": "Open the Messenger →",
   "js.onboarding.vrm.packs": "Installed avatars",
+  "js.onboarding.vrm.agents_default_hint": "Auto uses the harness default model. Define tier overrides in Agents settings.",
+  "js.onboarding.vrm.persona_note": "Customize the Soul’s persona independently of your 3D VRM pack’s default persona.",
   "js.onboarding.vrm.pick_persona": "Pick a persona →",
   "js.onboarding.vrm.ready": "Done — {0} is your 3D companion now.",
   "js.onboarding.vrm.save_failed": "The companion setting could not be saved.",

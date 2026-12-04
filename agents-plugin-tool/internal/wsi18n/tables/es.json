@@ -1889,6 +1889,8 @@
   "js.onboarding.vrm.official_title": "Avatar oficial de Werkschaft",
   "js.onboarding.vrm.open_messenger": "Abrir el mensajero →",
   "js.onboarding.vrm.packs": "Avatares instalados",
+  "js.onboarding.vrm.agents_default_hint": "Auto usa el modelo predeterminado del harness. Define ajustes de nivel en la configuración de Agentes.",
+  "js.onboarding.vrm.persona_note": "Personaliza la personalidad de Soul independientemente de la predeterminada de tu paquete VRM 3D.",
   "js.onboarding.vrm.pick_persona": "Elegir una persona →",
   "js.onboarding.vrm.ready": "Listo — {0} ya es tu compañero 3D.",
   "js.onboarding.vrm.save_failed": "No se pudo guardar el ajuste del compañero.",

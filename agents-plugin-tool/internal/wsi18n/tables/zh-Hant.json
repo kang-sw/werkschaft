@@ -1889,6 +1889,8 @@
   "js.onboarding.vrm.official_title": "Werkschaft 官方頭像",
   "js.onboarding.vrm.open_messenger": "打開聊天 →",
   "js.onboarding.vrm.packs": "已安裝的頭像",
+  "js.onboarding.vrm.agents_default_hint": "自動模式使用執行器的預設模型。可在代理設定中設定層級覆寫。",
+  "js.onboarding.vrm.persona_note": "您可以獨立自訂 Soul 的人格，不受 3D VRM 套件預設人格的限制。",
   "js.onboarding.vrm.pick_persona": "選擇說話風格（人設）→",
   "js.onboarding.vrm.ready": "完成 — {0} 現在是你的 3D 夥伴。",
   "js.onboarding.vrm.save_failed": "無法儲存陪伴角色設定。",

@@ -2,7 +2,7 @@
 // A small DOM for the Home onboarding unit tests (onboarding*.test.cjs): an
 // element tree with attributes, text, events, a selector subset (tag, #id,
 // .class, [attr], [attr="v"], descendant, comma lists), controllable timers,
-// a recording fetch, localStorage, requestIdleCallback, MutationObserver,
+// select/option values, a recording fetch, localStorage, requestIdleCallback, MutationObserver,
 // BroadcastChannel, cloneNode, and a settable document.visibilityState.
 // page() builds a window (at opts.pathname, "/" by default) as a vm context
 // and loads assets.
@@ -76,7 +76,9 @@ class El extends Events {
     this.hidden = false;
     this.disabled = false;
     this.checked = false;
-    this.value = "";
+    this._value = "";
+    this._selected = false;
+    this._selectionAssigned = false;
     this.rect = null;
     const self = this;
     this.classList = {
@@ -118,6 +120,30 @@ class El extends Events {
       }
     });
   }
+
+  get options() { return this.tagName === "SELECT" ? this.children.filter((c) => c.tagName === "OPTION") : undefined; }
+  add(option, before) { this.insertBefore(option, typeof before === "number" ? this.options[before] : before); }
+  get value() {
+    if (this.tagName === "OPTION") return this.getAttribute("value") ?? this.textContent;
+    if (this.tagName === "SELECT") return (this.options.find((o) => o.selected) || {}).value || "";
+    return this._value;
+  }
+  set value(v) {
+    if (this.tagName === "OPTION") { this.setAttribute("value", String(v)); return; }
+    if (this.tagName === "SELECT") {
+      this._selectionAssigned = true;
+      let matched = false;
+      this.options.forEach((o) => { o._selected = !matched && o.value === String(v); if (o._selected) matched = true; });
+      return;
+    }
+    this._value = v;
+  }
+  get selected() { return this._selected; }
+  set selected(on) {
+    this._selected = !!on;
+    if (on && this.parentNode && this.parentNode.tagName === "SELECT")
+      this.parentNode.options.forEach((o) => { if (o !== this) o._selected = false; });
+  }
   get isConnected() { return this.attached(); }
   select() {}
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null; }
@@ -134,6 +160,7 @@ class El extends Events {
     this.children.forEach((c) => { c.parentNode = null; });
     this.children = [];
     this._text = v == null ? "" : String(v);
+    this._selectionAssigned = false;
     this.ownerDocument._mut(this);
   }
   get firstChild() { return this.children[0] || null; }
@@ -149,6 +176,10 @@ class El extends Events {
     c.parentNode = this;
     const i = ref ? this.children.indexOf(ref) : -1;
     if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    if (this.tagName === "SELECT" && c.tagName === "OPTION") {
+      if (c.selected) this.options.forEach((o) => { if (o !== c) o._selected = false; });
+      else if (!this._selectionAssigned && !this.options.some((o) => o.selected)) this.options[0]._selected = true;
+    }
     this.ownerDocument._mut(this);
     return c;
   }
@@ -290,10 +321,12 @@ function fetcher(routes, log) {
     let r = routes[method + " " + pathOnly];
     if (r === undefined) r = routes[pathOnly];
     if (typeof r === "function") r = r(String(url), opts);
-    if (r === undefined) r = { status: 404, body: { error: "not found" } };
-    if (!(r && typeof r === "object" && "status" in r)) r = { status: 200, body: r };
-    const res = { ok: r.status >= 200 && r.status < 300, status: r.status, text: () => Promise.resolve(r.body == null ? "" : JSON.stringify(r.body)) };
-    return Promise.resolve(res);
+    return Promise.resolve(r).then((result) => {
+      if (result === undefined) result = { status: 404, body: { error: "not found" } };
+      if (!(result && typeof result === "object" && "status" in result)) result = { status: 200, body: result };
+      return { ok: result.status >= 200 && result.status < 300, status: result.status,
+        text: () => Promise.resolve(result.body == null ? "" : JSON.stringify(result.body)) };
+    });
   };
 }
 function safeJson(s) { try { return JSON.parse(s); } catch (_) { return s; } }

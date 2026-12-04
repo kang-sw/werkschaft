@@ -16,6 +16,9 @@ import (
 )
 
 var companionShellSettingsKeepPrefixes = []string{
+	"js.settings.companion.agents.",
+	"js.settings.key.dashboard.companion_work_tier.label",
+	"js.settings.key.dashboard.companion_body_tier.label",
 	"js.settings.key.dashboard.companion_stage_scene.",
 	"js.settings.key.dashboard.companion_stage_scene_view.",
 	"js.settings.key.dashboard.companion_window_mode.",

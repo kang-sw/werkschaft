@@ -1889,6 +1889,8 @@
   "js.onboarding.vrm.official_title": "Официальный аватар Werkschaft",
   "js.onboarding.vrm.open_messenger": "Открыть мессенджер →",
   "js.onboarding.vrm.packs": "Установленные аватары",
+  "js.onboarding.vrm.agents_default_hint": "Авто использует модель harness по умолчанию. Переопределения уровней задаются в настройках агентов.",
+  "js.onboarding.vrm.persona_note": "Настройте личность Soul независимо от личности по умолчанию в вашем 3D-пакете VRM.",
   "js.onboarding.vrm.pick_persona": "Выбрать персону →",
   "js.onboarding.vrm.ready": "Готово — теперь {0} ваш 3D-компаньон.",
   "js.onboarding.vrm.save_failed": "Не удалось сохранить настройку компаньона.",
