@@ -343,6 +343,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	if d.meta != nil {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)
 		d.loadMemosFromMeta(d.metaSnap)
+		d.loadGlobalPanelsFromMeta(d.metaSnap)
 		d.loadLabelsFromMeta(d.metaSnap)
 		if d.metaSnap != nil {
 			d.bootstrap.load(d.metaSnap.BootstrapDismissals, d.metaSnap.BootstrapStaleDismissals)
@@ -352,6 +353,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	} else {
 		d.layout = openRailLayoutStore(opts.Dir)
 		d.loadGlobalMemosFallback()
+		d.loadGlobalPanelsFallback()
 	}
 	d.rail.admission = newRailAdmissionTracker(d.layout)
 	d.pathHost = daemonPathHost()

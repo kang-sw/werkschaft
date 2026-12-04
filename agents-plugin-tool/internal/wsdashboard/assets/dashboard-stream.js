@@ -902,7 +902,7 @@
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alarms": onUserAlarms, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alarms": onUserAlarms, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -991,6 +991,10 @@
     function onMemos(ev) {
       if (!current() || !ev) return;
       doc.dispatchEvent(new CustomEvent("ws-memos", { detail: ev }));
+    }
+    function onGlobalPanels(ev) {
+      if (!current() || !ev) return;
+      window.dispatchEvent(new CustomEvent("ws-global-panels", { detail: ev }));
     }
     function onConvReveal(ev) {
       if (!current() || !ev || typeof ev.replyId !== "string" || !ev.replyId) return;

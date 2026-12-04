@@ -354,3 +354,78 @@ func TestWebCardWrapperRecreatesAnIdleListener(t *testing.T) {
 		t.Errorf("recreated listener = %d: %s", code, body)
 	}
 }
+
+// TestWebCardHostAnchorAllowsURLOnlyLocally pins Decision (2277): /s/host0/web
+// admits local-only {url} targets (registration, wrapper frame, heartbeat),
+// refuses {path} registration with 400, refuses static-directory ids on host0
+// frame/beat with 404, and preserves TrustedWrite / localViewer / Sec-Fetch guards.
+func TestWebCardHostAnchorAllowsURLOnlyLocally(t *testing.T) {
+	u := startWebUpstream(t)
+	f := startPageFixture(t, lanMode)
+	webWrite(t, f.project, "site/index.html", "<html><body>static</body></html>")
+
+	// 1. Local {url} registration on host0 succeeds and returns kind "dev".
+	code, _, raw := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web", f.base, `{"url":"`+u.URL+`/app"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST /s/host0/web {url} = %d: %s", code, raw)
+	}
+	var reg webRegistration
+	if err := json.Unmarshal([]byte(raw), &reg); err != nil {
+		t.Fatal(err)
+	}
+	if reg.Kind != "dev" || reg.ID == "" || reg.Path != "/app" {
+		t.Fatalf("host0 registration = %+v", reg)
+	}
+
+	// 2. Wrapper frame and heartbeat work on host0 for the URL-backed target.
+	code, _, page := webGet(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+reg.ID+"?p=/app", webFrameHeaders)
+	if code != http.StatusOK || !strings.Contains(page, `data-beat="/s/`+LocalBrowseAnchor+`/web/`+reg.ID+`/beat"`) {
+		t.Fatalf("GET /s/host0/web/%s = %d: %s", reg.ID, code, page)
+	}
+	if code, _, msg := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+reg.ID+"/beat", f.base, ""); code != http.StatusNoContent {
+		t.Fatalf("POST /s/host0/web/%s/beat = %d: %s", reg.ID, code, msg)
+	}
+
+	// 3. {path} registration on host0 is refused with 400.
+	if code, _, msg := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web", f.base, `{"path":"site/index.html"}`); code != http.StatusBadRequest {
+		t.Errorf("POST /s/host0/web {path} = %d, want 400: %s", code, msg)
+	}
+
+	// 4. Static-directory registration from a session is refused on host0 frame and beat (404).
+	staticReg := registerWebTarget(t, f, `{"path":"site/index.html"}`)
+	if staticReg.Kind != "static" {
+		t.Fatalf("expected static reg, got %+v", staticReg)
+	}
+	if code, _, msg := webGet(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+staticReg.ID+"?p=/index.html", webFrameHeaders); code != http.StatusNotFound {
+		t.Errorf("GET /s/host0/web/<static> = %d, want 404: %s", code, msg)
+	}
+	if code, _, msg := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+staticReg.ID+"/beat", f.base, ""); code != http.StatusNotFound {
+		t.Errorf("POST /s/host0/web/<static>/beat = %d, want 404: %s", code, msg)
+	}
+
+	// 5. Cross-origin / missing Origin / bad Sec-Fetch headers refused with 403.
+	for _, origin := range []string{"http://evil.example", "null", ""} {
+		if code, _, _ := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web", origin, `{"url":"`+u.URL+`/"}`); code != http.StatusForbidden {
+			t.Errorf("host0 register origin %q = %d, want 403", origin, code)
+		}
+		if code, _, _ := postJSON(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+reg.ID+"/beat", origin, ""); code != http.StatusForbidden {
+			t.Errorf("host0 beat origin %q = %d, want 403", origin, code)
+		}
+	}
+	if code, _, _ := webGet(t, f.base+"/s/"+LocalBrowseAnchor+"/web/"+reg.ID+"?p=/", map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "iframe"}); code != http.StatusForbidden {
+		t.Errorf("host0 frame cross-site = %d, want 403", code)
+	}
+
+	// 6. Non-local / LAN viewers get 404 on registration, frame, and beat.
+	for _, peer := range []string{"192.168.7.30:50000", "127.0.0.1:50000"} {
+		for _, c := range []struct{ method, path, body string }{
+			{http.MethodPost, "/s/" + LocalBrowseAnchor + "/web", `{"url":"` + u.URL + `/"}`},
+			{http.MethodGet, "/s/" + LocalBrowseAnchor + "/web/" + reg.ID + "?p=/", ""},
+			{http.MethodPost, "/s/" + LocalBrowseAnchor + "/web/" + reg.ID + "/beat", ""},
+		} {
+			if rec := webFromLAN(t, f, peer, c.method, c.path, c.body); rec.Code != http.StatusNotFound {
+				t.Errorf("%s %s from LAN %s = %d, want 404", c.method, c.path, peer, rec.Code)
+			}
+		}
+	}
+}

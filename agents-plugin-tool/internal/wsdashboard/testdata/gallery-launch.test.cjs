@@ -10,9 +10,11 @@ const path = require('node:path');
 class El {
   constructor(tag) {
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
-    this.className = ''; this.hidden = false; this.disabled = false; this.value = ''; this.textContent = '';
+    this.className = ''; this.hidden = false; this.disabled = false; this.value = ''; this._tc = '';
     this.innerHTML = '';
   }
+  get textContent() { return this._tc; }
+  set textContent(v) { this._tc = String(v == null ? '' : v); this.children = []; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
   hasAttribute(k) { return k in this.attrs; }
@@ -322,4 +324,207 @@ test('launch stylesheet is borderless, tokenised, and uses no :has()', () => {
   assert.match(css, /\.gal-plus\.drop\[data-launch\] \.gl-drop \{ display: block; \}/, 'the drop line returns during a drag');
   assert.match(css, /var\(--wb-card\)/);
   assert.match(css, /focus-visible/);
+});
+
+test('WsGalLaunch.register / unregister / tools re-render active launchers immediately', () => {
+  const L = load();
+  const host = new El('div');
+  const launched = [];
+  const ui = L.attach({
+    host, t: T, icon: n => '<svg ' + n + '>',
+    globalEnabled: true, globalWritable: true,
+    onLaunch: payload => { launched.push(payload); return { ok: true }; }
+  });
+  assert.ok(ui.cards.some(c => c.attrs['data-launch'] === 'scratchpad'), 'default attach includes scratchpad');
+  assert.ok(L.tools().some(x => x.id === 'scratchpad'));
+
+  L.register({
+    id: 'repo-wb', kind: 'whiteboard', label: 'Repo Whiteboard', desc: 'Shared repo board',
+    icon: 'file-text', global: true,
+    launch: ctx => ctx.launch({ kind: 'whiteboard', data: { scope: 'repo' } })
+  });
+  const wb = ui.cards.find(c => c.attrs['data-launch'] === 'repo-wb');
+  assert.ok(wb, 'late-registered tool appears immediately in active launcher');
+  assert.equal(wb.hidden, false);
+  wb.fire('click');
+  assert.deepEqual(launched, [{ kind: 'whiteboard', data: { scope: 'repo' }, target: 'session' }]);
+
+  ui.setTarget('global');
+  assert.equal(ui.cards.find(c => c.attrs['data-launch'] === 'repo-wb').hidden, false, 'global: true tool visible in global mode');
+  ui.cards.find(c => c.attrs['data-launch'] === 'repo-wb').fire('click');
+  assert.deepEqual(launched[1], { kind: 'whiteboard', data: { scope: 'repo' }, target: 'global' });
+
+  assert.equal(L.unregister('repo-wb'), true);
+  assert.equal(ui.cards.find(c => c.attrs['data-launch'] === 'repo-wb'), undefined);
+  assert.equal(L.unregister('repo-wb'), false);
+  ui.destroy();
+});
+
+test('target switch hides session-only tools in Global mode and respects globalWritable', () => {
+  const L = load();
+  const host = new El('div');
+  const launched = [];
+  global.document.mounted = ['.board-action.tnew'];
+  global.window.WsTerm = { create() {} };
+  global.window.WsFiles = { open() {}, ready: () => true, defaultLocation: () => ({ root: '/wt', dir: '' }) };
+  global.window.WsWeb = { open() {}, target: v => ({ url: v }), ready: () => true };
+
+  const ui = L.attach({
+    host, t: T, icon: n => '<svg ' + n + '>',
+    globalEnabled: true, globalWritable: true, defaultRoot: '/Users/dev/repo',
+    onGlobalLaunch: payload => { launched.push(payload); return { ok: true }; },
+    onScratchpad: payload => { launched.push(payload); return { id: 'sp1' }; }
+  });
+  assert.equal(ui.getTarget(), 'session');
+  const card = id => ui.cards.find(c => c.attrs['data-launch'] === id);
+  assert.equal(card('term').hidden, false);
+  assert.equal(card('scratchpad').hidden, false);
+
+  // Scratchpad launches into session target.
+  card('scratchpad').fire('click');
+  assert.deepEqual(launched[0], { kind: 'scratchpad', data: { title: '', text: '' }, target: 'session' });
+
+  // Switch to Global via target radio button.
+  const globalBtn = host.find(e => e.attrs['data-target'] === 'global')[0];
+  globalBtn.fire('click');
+  assert.equal(ui.getTarget(), 'global');
+  assert.equal(card('term').hidden, true, 'terminal hidden in Global target');
+  assert.equal(card('files').hidden, false);
+  assert.equal(card('web').hidden, false);
+  assert.equal(card('scratchpad').hidden, false);
+
+  // Scratchpad launches into global target.
+  card('scratchpad').fire('click');
+  assert.deepEqual(launched[1], { kind: 'scratchpad', data: { title: '', text: '' }, target: 'global' });
+
+  // Global web form enforces http(s) / loopback URL-only and shows inline error for paths.
+  card('web').fire('click');
+  assert.equal(ui.form.hidden, false);
+  ui.input.value = '/tmp/local.html';
+  ui.input.fire('keydown', { key: 'Enter' });
+  const errEl = host.find(e => e.className === 'gl-err')[0];
+  assert.equal(errEl.hidden, false);
+  assert.equal(errEl.textContent, T('js.pins.launch.web.url_only'));
+  assert.equal(launched.length, 2);
+
+  ui.input.value = 'localhost:5173/docs';
+  ui.input.fire('keydown', { key: 'Enter' });
+  assert.deepEqual(launched[2], { kind: 'web', data: { url: 'http://localhost:5173/docs' }, target: 'global' });
+  assert.equal(ui.form.hidden, true);
+
+  // Global files opens inline absolute-root form pre-filled with defaultRoot.
+  card('files').fire('click');
+  assert.equal(ui.filesForm.hidden, false);
+  assert.equal(ui.filesInput.value, '/Users/dev/repo');
+  ui.filesInput.value = 'relative/dir';
+  ui.filesInput.fire('keydown', { key: 'Enter' });
+  assert.equal(errEl.hidden, false);
+  assert.equal(errEl.textContent, T('js.pins.launch.path_abs'));
+  ui.filesInput.value = '/opt/workspace';
+  ui.filesInput.fire('keydown', { key: 'Enter' });
+  assert.deepEqual(launched[3], { kind: 'explorer', data: { root: '/opt/workspace', dir: '' }, target: 'global' });
+  assert.equal(ui.filesForm.hidden, true);
+
+  // browseReady: false hides web/files in global mode but keeps scratchpad.
+  ui.setGlobalState({ browseReady: false });
+  assert.equal(card('web').hidden, true);
+  assert.equal(card('files').hidden, true);
+  assert.equal(card('scratchpad').hidden, false);
+
+  // writable: false disables Global radio and forces target back to session.
+  ui.setGlobalState({ writable: false });
+  assert.equal(ui.getTarget(), 'session');
+  assert.equal(globalBtn.disabled, true);
+  assert.equal(ui.setTarget('global'), 'session');
+  ui.destroy();
+});
+
+test('saved url/file/folder presets launch into active target and support inline save/remove', async () => {
+  const L = load();
+  const host = new El('div');
+  const presetLaunches = [], saved = [], removed = [];
+  let failSave = true;
+  const presets = [
+    { id: 'p1', kind: 'url', label: 'Docs', data: { url: 'https://example.com/docs' } },
+    { id: 'p2', kind: 'file', label: 'README', data: { root: '/repo', path: 'README.md' } },
+    { id: 'p3', kind: 'folder', label: 'Repo', data: { root: '/repo', dir: 'src' } }
+  ];
+  const ui = L.attach({
+    host, t: T, icon: n => '<svg ' + n + '>',
+    globalEnabled: true, globalWritable: true, presets,
+    onPresetLaunch: (preset, target, mapped) => { presetLaunches.push({ id: preset.id, target, mapped }); },
+    onSavePreset: payload => failSave ? Promise.reject(new Error('cap reached')) : (saved.push(payload), Promise.resolve({ ok: true })),
+    onRemovePreset: id => { removed.push(id); return Promise.resolve({ ok: true }); }
+  });
+
+  // Launch each preset in session target, then switch to global target and launch file preset.
+  const rows = () => host.find(e => e.className === 'gl-preset-row');
+  assert.equal(rows().length, 3);
+  rows()[0].find(e => e.className === 'gl-preset-btn')[0].fire('click');
+  rows()[1].find(e => e.className === 'gl-preset-btn')[0].fire('click');
+  rows()[2].find(e => e.className === 'gl-preset-btn')[0].fire('click');
+  ui.setTarget('global');
+  rows()[1].find(e => e.className === 'gl-preset-btn')[0].fire('click');
+  assert.deepEqual(presetLaunches, [
+    { id: 'p1', target: 'session', mapped: { kind: 'web', data: { url: 'https://example.com/docs' } } },
+    { id: 'p2', target: 'session', mapped: { kind: 'preview', data: { root: '/repo', path: 'README.md' } } },
+    { id: 'p3', target: 'session', mapped: { kind: 'explorer', data: { root: '/repo', dir: 'src' } } },
+    { id: 'p2', target: 'global', mapped: { kind: 'preview', data: { root: '/repo', path: 'README.md' } } }
+  ]);
+
+  // Remove preset button triggers onRemovePreset.
+  rows()[0].find(e => e.className === 'gl-preset-rm')[0].fire('click');
+  assert.deepEqual(removed, ['p1']);
+
+  // Open Save Preset form, test client validation + async rejection error + success reset.
+  host.find(e => e.hasAttribute('data-preset-add'))[0].fire('click');
+  const pForm = host.find(e => e.className === 'gl-preset-form')[0];
+  const pErr = host.find(e => e.className === 'gl-err gl-preset-err')[0];
+  const pVal = host.find(e => e.className === 'gl-in gl-preset-val')[0];
+  const pLab = host.find(e => e.className === 'gl-in gl-preset-label')[0];
+  const pSave = host.find(e => e.hasAttribute('data-preset-save'))[0];
+  assert.equal(pForm.hidden, false);
+
+  // Invalid URL rejected client-side.
+  pVal.value = 'not-a-url';
+  pSave.fire('click');
+  assert.equal(pErr.hidden, false);
+  assert.equal(pErr.textContent, T('js.pins.launch.web.url_only'));
+
+  // File kind rejects trailing-slash / relative path, accepts abs file path, surfaces async error.
+  host.find(e => e.attrs['data-preset-kind'] === 'file')[0].fire('click');
+  pVal.value = '/repo/';
+  pSave.fire('click');
+  assert.equal(pErr.textContent, T('js.pins.launch.preset.file_abs'));
+
+  pVal.value = '/repo/notes.md';
+  pLab.value = '';
+  pSave.fire('click');
+  await new Promise(r => setImmediate(r));
+  assert.equal(pErr.hidden, false);
+  assert.equal(pErr.textContent, 'cap reached');
+  assert.equal(pForm.hidden, false);
+
+  // Retry succeeds with auto-derived basename label and closes form.
+  failSave = false;
+  pSave.fire('click');
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(saved, [{ kind: 'file', label: 'notes.md', data: { abs_path: '/repo/notes.md' } }]);
+  assert.equal(pForm.hidden, true);
+  assert.equal(pVal.value, '');
+
+  // Folder kind saves abs_path.
+  host.find(e => e.hasAttribute('data-preset-add'))[0].fire('click');
+  host.find(e => e.attrs['data-preset-kind'] === 'folder')[0].fire('click');
+  pLab.value = 'Main Repo';
+  pVal.value = '/Users/dev/main';
+  pSave.fire('click');
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(saved[1], { kind: 'folder', label: 'Main Repo', data: { abs_path: '/Users/dev/main' } });
+
+  // Read-only state hides add/remove buttons.
+  ui.setGlobalState({ writable: false });
+  assert.equal(host.find(e => e.hasAttribute('data-preset-add'))[0].hidden, true);
+  assert.equal(host.find(e => e.className === 'gl-preset-rm').length, 0);
+  ui.destroy();
 });

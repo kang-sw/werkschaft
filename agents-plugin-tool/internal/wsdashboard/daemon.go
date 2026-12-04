@@ -385,7 +385,10 @@ type Daemon struct {
 	// convReveals broadcasts conv.reveal highlight/jump events to rail streams.
 	convReveals convRevealHub
 	// memosHub broadcasts global memo mutations as "memos" events to streams.
-	memosHub       memoEventHub
+	memosHub memoEventHub
+	// globalPanelsHub broadcasts global pinned panel/preset mutations as
+	// "global-panels" events to all live streams (including framed iframes).
+	globalPanelsHub globalPanelEventHub
 	userAlertsOnce sync.Once
 	userAlerts     *UserAlertRouter
 	localAlertSink *LocalDashboardSink
@@ -564,8 +567,10 @@ type Daemon struct {
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
 	auth        localhostAuth
 	clipboard   clipboardWriter
-	memoMu      sync.Mutex         // serializes machine-global memo read/modify/write
-	globalMemos *cachedGlobalMemos // memoMu; in-memory machine-global memo cache (0 disk reads)
+	memoMu         sync.Mutex          // serializes machine-global memo read/modify/write
+	globalMemos    *cachedGlobalMemos  // memoMu; in-memory machine-global memo cache (0 disk reads)
+	globalPanelsMu sync.Mutex          // serializes machine-global pinned panels and launch presets
+	globalPanels   *cachedGlobalPanels // globalPanelsMu; in-memory cache (0 disk reads on GET)
 	// labelMu and hiringMu are leaf locks ordered strictly after hireMu so
 	// approveHireLocked -> CreateHireLead -> OnHired -> RecordHired never
 	// reacquires hireMu.

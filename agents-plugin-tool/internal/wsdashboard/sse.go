@@ -618,6 +618,9 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if src.key.kind == regionRail || !framedRequest(r) {
 			memoSeq, _, memoWake = d.memosHub.current()
 		}
+		// Subscribe all streams (including framed ?frame=1 session iframes) so
+		// #bgal receives live global pinned panel and preset updates everywhere.
+		globalPanelsSeq, _, globalPanelsWake := d.globalPanelsHub.current()
 		// The assets identity goes first, before any region of a new
 		// daemon's markup reaches a page that may run an old script.
 		if a, err := loadDashboardAssets(); err == nil {
@@ -726,6 +729,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 			}
 			memoSeq = seq
 			return sink.event(memoEvent, payload) == nil && sink.flush() == nil
+		}
+		sendGlobalPanels := func() bool {
+			seq, payload, wake := d.globalPanelsHub.current()
+			globalPanelsWake = wake
+			if seq == globalPanelsSeq || payload == nil {
+				return true
+			}
+			globalPanelsSeq = seq
+			return sink.event(globalPanelsEvent, payload) == nil && sink.flush() == nil
 		}
 		var brainStateWake <-chan struct{}
 		var brainStateSeq int64
@@ -963,6 +975,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-memoWake:
 				if !sendMemos() {
+					return
+				}
+				continue
+			case <-globalPanelsWake:
+				if !sendGlobalPanels() {
 					return
 				}
 				continue

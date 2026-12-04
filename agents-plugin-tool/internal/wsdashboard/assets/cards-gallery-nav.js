@@ -6,7 +6,7 @@
   // the page shown never springs.
   var hover = new G.Hover(), springT = 0;
   function spring(hit) {
-    var el = hit && hit.el.classList.contains("gal-dot") && !hit.el.classList.contains("sys") && hit.pos !== curPos() ? hit.el : null;
+    var el = hit && hit.el.classList.contains("gal-dot") && !hit.el.classList.contains("sys") && !hit.el.classList.contains("global") && hit.pos !== curPos() ? hit.el : null;
     if (el === hover.target) return;
     unspring();
     if (!el) return;
@@ -130,7 +130,7 @@
       can = canScroll(target, bound, dy, fall);
     }
     var w = gateIn;
-    nb = G.neighbors(gal, pos, narrow); nbOf = gal; nbNarrow = narrow;
+    nb = G.neighbors(gal, pos, narrow, globalCount()); nbOf = gal; nbNarrow = narrow;
     w.dy = dy;
     w.now = clock();
     w.canUp = dy < 0 && can;
