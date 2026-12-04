@@ -474,19 +474,6 @@
     "261203-feat-companion-weather-season-backdrop": {
       "registered_at": "2026-12-03T03:04:19Z"
     },
-    "261203-feat-settings-appearance-fonts-and-messenger-themes": {
-      "registered_at": "2026-12-03T14:12:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T02:18:49Z",
-        "impl": {
-          "branch": "impl/develop/grain-ounce-dares"
-        }
-      }
-    },
     "261203-research-gotto-hando-computer-use": {
       "registered_at": "2026-12-03T07:42:48Z"
     },
