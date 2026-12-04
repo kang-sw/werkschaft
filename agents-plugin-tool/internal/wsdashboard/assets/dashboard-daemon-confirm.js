@@ -198,9 +198,9 @@
       dcBanner.removeAttribute("data-dc-narrow");
     } else if (kind === "messenger") {
       var stripWrap = m.querySelector(".dc-grant-strip-wrap");
-      var comp = m.querySelector(".ws-cm-composer");
-      var ref = (stripWrap && stripWrap.parentNode === m) ? stripWrap : (comp && comp.parentNode === m ? comp : null);
-      if (dcBanner.parentNode !== m || (ref && dcBanner.nextSibling !== ref)) {
+      var brain = m.querySelector(".ws-cm-brain-wrap");
+      var ref = (stripWrap && stripWrap.parentNode === m) ? stripWrap : (brain && brain.parentNode === m ? brain.nextSibling : null);
+      if (dcBanner.parentNode !== m || (ref !== dcBanner && dcBanner.nextSibling !== ref)) {
         dcLeaveHome();
         m.insertBefore(dcBanner, ref);
       }
@@ -938,11 +938,12 @@
     var m = dcMessengerOpen();
     var paneTarget = dcFindPaneCbadges();
 
-    // 1. Companion Messenger slim strip directly above .ws-cm-composer
+    // 1. Companion Messenger slim strip after the Brain wrap and banner
     if (m) {
       var mWrap = dcGrantContainers.messenger;
-      var comp = m.querySelector(".ws-cm-composer");
-      var mRef = comp && comp.parentNode === m ? comp : null;
+      var brain = m.querySelector(".ws-cm-brain-wrap");
+      var anchor = dcBanner.parentNode === m ? dcBanner : brain;
+      var mRef = anchor && anchor.parentNode === m ? anchor.nextSibling : null;
       var mCreated = false;
       if (!mWrap) {
         mWrap = doc.createElement("div");
@@ -951,7 +952,7 @@
         dcGrantContainers.messenger = mWrap;
         mCreated = true;
       }
-      if (mWrap.parentNode !== m || (mRef && mWrap.nextSibling !== mRef)) {
+      if (mWrap.parentNode !== m || (mRef !== mWrap && mWrap.nextSibling !== mRef)) {
         m.insertBefore(mWrap, mRef);
       }
       if (mCreated || forceRender) dcRenderGrantContainer("messenger", mWrap, doc);

@@ -552,7 +552,7 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
   color: var(--wb-fail);
 }
 
-/* Companion Messenger 360px slim strip directly above .ws-cm-composer */
+/* Companion Messenger 360px slim strip directly above .ws-cm-brain-wrap */
 .dc-grant-strip-wrap {
   flex: none;
   position: relative;
