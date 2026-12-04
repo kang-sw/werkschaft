@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
@@ -129,6 +130,9 @@ type Config struct {
 	// SummarizeCompaction optionally supplies seven prose fields off the primary
 	// model. Unhandled, errored or invalid results fall back to self-summary.
 	SummarizeCompaction func(context.Context, CompactionSummaryRequest) ([]string, bool, error)
+	// PriorSummary optionally supplies a prior structured summary (for example
+	// from wsauditstore) when no prior checkpoint exists in the werk segment.
+	PriorSummary func(context.Context) *wscompact.LeadSummary
 	// TransformInput projects each outgoing request outside the agent lock.
 	// Its result never replaces the transcript or changes the recovery log.
 	TransformInput func(context.Context, RequestProjection) ([]json.RawMessage, error)
@@ -535,7 +539,7 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				result <- err
 			}()
 			if cmd.Type == CmdCompact {
-				a.reportCompaction(tctx, cmd.LeadSummary)
+				a.reportCompaction(tctx, cmd.LeadDraft)
 				return
 			}
 			if cmd.TurnID != "" {

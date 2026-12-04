@@ -138,8 +138,8 @@ func (r *compactSchemaRunner) Compact(string, string, *bool) wsagent.CompactResu
 	r.calledNoArg = true
 	return wsagent.CompactResult{Status: "queued", Reason: "native"}
 }
-func (r *compactSchemaRunner) CompactWithSummary(_ string, _ string, _ *bool, lead *wscompact.LeadSummary) wsagent.CompactResult {
-	r.calledWith = lead
+func (r *compactSchemaRunner) CompactWithSummary(_ string, _ string, _ *bool, lead *wscompact.LeadDraft) wsagent.CompactResult {
+	r.calledWith = lead.Summary()
 	return wsagent.CompactResult{Status: "queued", Reason: "ws"}
 }
 

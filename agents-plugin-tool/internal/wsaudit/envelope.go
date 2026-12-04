@@ -34,6 +34,9 @@ const (
 	// MetaEstimated marks an inferred compaction event used as the model-seen
 	// cut when a harness does not emit an explicit compaction boundary.
 	MetaEstimated = "estimated"
+	// MetaCompactionSummary stores one bounded, structured compaction summary
+	// snapshot (prose fields and reread paths) on a KindCompaction envelope.
+	MetaCompactionSummary = "compaction_summary"
 )
 
 // Kind identifies the harness-neutral audit event category.

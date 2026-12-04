@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6e1bf182643127db
 sage-review-completeness-reviewed: 6e1bf182643127db
+completed: 2026-12-05
 ---
 
 # Continuous Compaction Summary Carryover, Rolling Ring-Log Dialog, and Incremental Delta Merge
@@ -208,6 +209,20 @@ External hosted rotation (`wsagent/compaction.go:1514-1800`, `wsagent/pooled_com
 - Legacy `KindCompaction` audit records (without `Meta["compaction_summary"]`) and oversized caller summaries (> `wscompact.MaxSummaryBytes`, where `Meta["compaction_summary"]` is omitted to stay within `wsauditstore.MetadataBound`) fall back cleanly from `Envelope.Out` (recovering both `<lead-summary>` / `<worker-summary>` prose and `<rereads>` paths) without truncating caller prose or sibling `Meta` keys, and T0 `wsaudit.Envelope` round-trip preserves unknown `Meta` keys with `SchemaVersion == 1` (`wsaudit`, `wsauditstore`).
 - Run `go test -race` on `./internal/wscompact ./internal/wsaudit ./internal/wsauditstore ./internal/wsagent ./internal/werk ./cmd/ws-mcp ./internal/mcp` and `GOOS=windows go vet ./...`.
 
+### Result (e1184fae) - 2026-12-05
+
+- **Landed:**
+  - Dual ring-view in `internal/wscompact/ring.go` (`BuildRingDialog` rolling across prior `RingCompact` cuts up to `DialogBytes`, `BuildPostCutRingDialog`, `HasPostCutDelta`, post-cut preferred `Ticket`/`Playbook` with pre-cut fallback, post-cut `BuildWorkerFallbackSummary`) and matching dual-view `compactArchive` in `internal/werk/{store.go,compaction.go}`.
+  - T0 structured summary persistence (`wsaudit.MetaCompactionSummary = "compaction_summary"`, `wscompact.SummarySnapshot`, `EncodeCompactionSummaryMeta`/`DecodeCompactionSummaryMeta` with secret scrubbing and `<= MaxSummaryBytes` omit-and-fallback guard, `ParseCheckpointSummary` recovering both `<lead-summary>`/`<worker-summary>` and `<rereads>` paths, `DraftFromSummary`/`ProseOnlyDraft`, tightened `LeadSummarySchema()` under AGY 1450 B tool cap) across `wsaudit`, `wscompact`, `wsagent/compaction.go`, `werk/{protocol.go,store.go,compaction.go}`, and `wsagent/audit_werk.go`.
+  - Shared prior-summary loader (`AuditViewReader` via `wsauditstore.Store.View` with nil-store, cold-disk reload, `View.Cut` eviction, and legacy/oversized `Envelope.Out` fallback) in `wsagent/compaction_carryover.go`.
+  - D4 skip-rotation vs. reuse-summary guards in `wsagent/{compaction.go,compaction_idle_nudge.go,harness_switch.go,account_slot_failover.go,account_slots.go,runner_companion.go}` (manual `/compact`, failover, harness switch, persona refresh, forced/hard-cap rotations skip LLM/native-first on `!hasDelta` and carry prior summary + `reread` verbatim; redundant consecutive auto non-crossing rotations and zero-delta idle nudges suppress without waking the process while keeping `canArmIdleCompactionNudge()` memory-only).
+  - D5 `*wscompact.LeadDraft` partial overlay plumbing (`mcp/compaction.go`, `wsagent`, `werk`) and unified `CompanionHandoffCarry` preserving prior structured summary, rolling `<dialog>`, and `SeedCompanionRing` history.
+- **Verification:**
+  - `go test -race -count=1 ./internal/wscompact ./internal/wsaudit ./internal/werk ./internal/wstestutil` (including `TestTestwaitRatchet`): PASS.
+  - `go test -race -count=1 -v -run 'TestCompactionCarryover|TestCompactionZeroDelta|TestCompactionPartialLeadDraft|TestCompanionHandoffCarryPreserves|TestCompactionLegacyAndOversized' ./internal/wsagent`: 8/8 PASS.
+  - `go test -race -count=1 -run 'Compact|Companion|HarnessSwitch|AccountSlot|Pooled|Werk|Audit' ./internal/wsagent`: PASS.
+  - `go test -count=1 ./internal/wsauditstore`: PASS; `GOOS=windows go vet ./...`: PASS; `git diff --check`: PASS.
+
 ### Phase 2: Incremental Delta-Merge Summarization Quality Across Pooled, Werk, and Packaged Resource
 
 **Prerequisite:** Phase 1 landed with `### Result` (providing structured prior-summary persistence/loading and the strictly post-cut delta window).
@@ -240,3 +255,24 @@ External hosted rotation (`wsagent/compaction.go:1514-1800`, `wsagent/pooled_com
 - Full Go verification:
   - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wscompact ./internal/wsaudit ./internal/wsauditstore ./internal/wsagent ./internal/werk ./cmd/ws-mcp ./internal/mcp`
   - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`
+
+### Result (104545e3) - 2026-12-05
+
+- **Landed:**
+  - Updated `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md` (downstream-neutral) and `internal/werk/compaction.go:proseInstructions` for incremental delta merge (`prior_summary` + strictly post-cut delta + fresh `<session-state>`), per-field retention lifetimes (sticky `user_preferences`/`working_practices`/`unrecorded_decisions`; refreshable `current_work`/`next_step`/`residual_details`/`mood_rapport` with fast `mood_rapport` expiry), verbatim concrete anchor preservation within `ProseFieldBytes` (2,048 B) / `MaxSummaryBytes` (32,768 B), and removed `"required"` from the response schema to match `wscompact.LeadSummarySchema()`.
+  - Updated `wsagent/pooled_compaction.go` (`summaryPrompt`, `parsePooledSummary`, `classifyPooledSummary`), `wsagent/werk_compaction_summary.go`, and `werk/compaction.go` (`compactWithSummary`, `readCompactProse`) to parse via `wscompact.ParseLeadSummaryDraft`, separate JSON/schema acceptance from emptiness, and overlay onto `wscompact.ProseOnlyDraft(prior)` so `{}` and explicit clear-all (`""`) replies succeed cleanly without firing self-fallback or secondary `compactModelProse` retries while keeping `reread` paths single-shot on delta merges.
+  - Updated `internal/mcp/compaction_summary_test.go`, added Phase 2 unit/integration tests across `internal/wsagent/{pooled_compaction_test.go,werk_compaction_summary_test.go}` and `internal/werk/{compaction_test.go,memory_hooks_test.go}`, and regenerated `agents-plugin-wsflow/rsrc/manifest.json` + embedded package assets.
+  - Independent `code-review-lite` (`agy.medium`, artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/26f62e70-01-findings.md`) returned `clean with 2 minor remaining`; both minor items were fixed in `93cf2e08` (added `prior == nil` guard before `a.cfg.PriorSummary(ctx)` in `werk/compaction.go` and removed unreachable `!in.hasDelta` reread branches in `wsagent/pooled_compaction.go`).
+- **Verification:**
+  - `WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest`: PASS.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `--inventory`: PASS.
+  - `python3 -m unittest discover agents-plugin-wsflow/tests`: 206 tests OK (skipped=3).
+  - `go test -race -count=1 ./internal/wscompact ./internal/wsaudit ./internal/werk ./internal/wsrsrc`: PASS; `go test -count=1 -run TestTestwaitRatchet ./internal/wstestutil`: PASS.
+  - `go test -race -count=1 -run 'Compact' ./internal/mcp`: PASS; `go test -race -count=1 -run 'Compact|Companion|HarnessSwitch|AccountSlot|Pooled|Werk|Audit' ./internal/wsagent`: PASS; `go test -count=1 ./internal/wsauditstore`: PASS.
+  - `GOOS=windows go vet ./...`: PASS; `git diff --check develop...HEAD`: PASS.
+  - Note on full package runs in hosted worktree env: `cmd/ws-mcp` had 2 pre-existing/unrelated failures (`TestCompanionWorkApprovalBannerAndPauseEchoEndToEnd` with unset `PATH` in child `config.tune` check, and `TestDashboardReplacementLifetimeWiring/daemon-start_older` successor-path preflight); full `-race` on `wsauditstore` retention stress tests exceeds 600s due to `-race` overhead on multi-MB redaction fills (`go test -count=1 ./internal/wsauditstore` passed in 54s).
+
+
+## Resolution (2026-12-05)
+
+Implemented Phase 1 (e1184fae) and Phase 2 (104545e3, plus code-review-lite minor cleanup 93cf2e08) end-to-end on impl/develop/jump-ashy-king: T0 structured compaction summary persistence & shared audit-store carryover loader, rolling ring-log/Werk dialog across cuts with strictly post-cut delta views, zero-delta skip-rotation vs. reuse-summary guards, unified *wscompact.LeadDraft partial overlay and CompanionHandoffCarry, incremental delta-merge prompts/schema/parsers with sticky vs. refreshable retention lifetimes, and regenerated wsflow manifest/assets. Independent code-review-lite (agy.medium) passed clean with both minor notes resolved.

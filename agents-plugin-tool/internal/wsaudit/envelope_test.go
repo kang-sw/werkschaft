@@ -115,6 +115,42 @@ func TestEnvelopeJSONRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEnvelopeT0CompactionSummaryAndUnknownMetaRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 5, 7, 0, 0, 0, time.UTC)
+	ev, err := NewEnvelope("reply-lead-1", "codex", at, KindCompaction)
+	if err != nil {
+		t.Fatalf("NewEnvelope: %v", err)
+	}
+	ev.Out = "<compaction-checkpoint role=\"lead\">...</compaction-checkpoint>\n"
+	ev.Meta = map[string]any{
+		MetaCompactionSummary: map[string]any{
+			"user_preferences": "concise",
+			"reread":           []string{"a.go"},
+		},
+		"future_unknown_key": map[string]any{"flag": true},
+	}
+	data, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var decoded Envelope
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if decoded.V != SchemaVersion || SchemaVersion != 1 {
+		t.Fatalf("SchemaVersion = %d, decoded.V = %d, want 1", SchemaVersion, decoded.V)
+	}
+	if _, ok := decoded.Meta[MetaCompactionSummary].(map[string]any); !ok {
+		t.Fatalf("missing %s in decoded Meta: %#v", MetaCompactionSummary, decoded.Meta)
+	}
+	if _, ok := decoded.Meta["future_unknown_key"].(map[string]any); !ok {
+		t.Fatalf("unknown Meta key was dropped: %#v", decoded.Meta)
+	}
+}
+
 func TestEnvelopeMarshalDefaultsSchemaVersionAndEmitsFalseModelSeen(t *testing.T) {
 	at := time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC)
 	ev := Envelope{

@@ -46,7 +46,16 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 	dialog := wscompact.BuildRingDialog(records, "ring")
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
-	prose[len(prose)-1] = wscompact.BoundedText(wscompact.Scrub(residual), wscompact.ProseFieldBytes)
+	if prior := r.loadPriorCompactionSummary(context.Background(), id); prior != nil {
+		for i := range prose {
+			if i < len(prior.Prose) {
+				prose[i] = wscompact.Scrub(prior.Prose[i])
+			}
+		}
+	}
+	if strings.TrimSpace(residual) != "" {
+		prose[len(prose)-1] = wscompact.BoundedText(wscompact.Scrub(residual), wscompact.ProseFieldBytes)
+	}
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:         true,
 		OmitChildren: true,
@@ -165,7 +174,7 @@ func (r *Runner) IsConversationOpen(id string) bool {
 // fresh session.
 func (r *Runner) RotateCompanion(wsKey string) CompactResult {
 	resume := false
-	return r.CompactWithSummary(wsKey, "", &resume, emptyWorkerSummary())
+	return r.compactSession(wsKey, "", &resume, nil, true)
 }
 
 // SwitchCompanionHarness switches the hosted session identified by wsKey onto

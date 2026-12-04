@@ -16,37 +16,99 @@ type RingDialogResult struct {
 	LastCompactAt time.Time
 }
 
-// BuildRingDialog projects wslive ring records (oldest first) into the
-// bounded ## Dialog section for a ws-managed compaction checkpoint, starting
-// strictly after the newest successful RingCompact record.
-func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...string) RingDialogResult {
-	var out RingDialogResult
-	start := 0
+// newestCompactCut returns the index of the newest successful RingCompact cut
+// (CompactFailed == false), or -1 when no successful compaction exists.
+func newestCompactCut(records []wslive.RingRecord) int {
 	for i := len(records) - 1; i >= 0; i-- {
 		if records[i].Kind == wslive.RingCompact && !records[i].CompactFailed {
-			start = i + 1
-			out.LastCompactAt = records[i].At
-			break
+			return i
 		}
 	}
+	return -1
+}
+
+// HasPostCutDelta reports whether records contain any meaningful activity
+// strictly after the newest successful RingCompact cut (CompactFailed == false).
+// UI and lifecycle records (RingCompact, RingTurn, RingCard, RingUI,
+// RingWhiteboardEffects, notices, empty turns) do not count as meaningful delta.
+func HasPostCutDelta(records []wslive.RingRecord) bool {
+	start := newestCompactCut(records) + 1
+	noop := func(string, bool) {}
+	for _, rec := range records[start:] {
+		e := rec.RingEntry
+		switch e.Kind {
+		case wslive.RingUser, wslive.RingReply:
+			if strings.TrimSpace(e.Text) != "" {
+				return true
+			}
+		case wslive.RingTools:
+			if len(ringToolItems(e.Tools, noop)) > 0 {
+				return true
+			}
+		case wslive.RingMail, wslive.RingWake:
+			return true
+		case wslive.RingCommand:
+			if strings.TrimSpace(e.Command) != "" || strings.TrimSpace(e.Text) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// BuildRingDialog projects wslive ring records (oldest first) into a rolling
+// bounded ## Dialog section for a ws-managed compaction checkpoint across prior
+// RingCompact cuts up to DialogBytes, while anchoring LastCompactAt to the
+// newest successful RingCompact record and preferring post-cut Ticket/Playbook
+// observations with pre-cut fallback.
+func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...string) RingDialogResult {
+	return buildRingDialog(records, 0, newestCompactCut(records), ringRef, secrets...)
+}
+
+// BuildPostCutRingDialog projects only the wslive ring records strictly after
+// the newest successful RingCompact record (the summarizer delta window).
+func BuildPostCutRingDialog(records []wslive.RingRecord, ringRef string, secrets ...string) RingDialogResult {
+	cutIdx := newestCompactCut(records)
+	return buildRingDialog(records, cutIdx+1, cutIdx, ringRef, secrets...)
+}
+
+func buildRingDialog(records []wslive.RingRecord, start, cutIdx int, ringRef string, secrets ...string) RingDialogResult {
+	var out RingDialogResult
+	if cutIdx >= 0 && cutIdx < len(records) {
+		out.LastCompactAt = records[cutIdx].At
+	}
+	var preTicket, prePlaybook, postTicket, postPlaybook string
+	inPostCut := false
 	observeText := func(text string, checkSkill bool) {
 		if checkSkill {
 			if skill := SkillRE.FindStringSubmatch(text); len(skill) > 0 {
 				if pb := NormalizePlaybook(skill[1]); pb != "" {
-					out.Playbook = pb
+					if inPostCut {
+						postPlaybook = pb
+					} else {
+						prePlaybook = pb
+					}
 				}
 			}
 		}
 		if ticket := TicketRefRE.FindString(text); ticket != "" {
-			out.Ticket = ticket
+			if inPostCut {
+				postTicket = ticket
+			} else {
+				preTicket = ticket
+			}
 		}
 	}
 
-	items := make([]DialogItem, 0, len(records)-start)
+	items := make([]DialogItem, 0, max(0, len(records)-start))
 	lastReply := -1
-	for _, rec := range records[start:] {
+	for i := start; i < len(records); i++ {
+		inPostCut = i > cutIdx
+		rec := records[i]
 		e := rec.RingEntry
 		switch e.Kind {
+		case wslive.RingCompact:
+			lastReply = -1
 		case wslive.RingUser:
 			observeText(e.Text, true)
 			if strings.TrimSpace(e.Text) != "" {
@@ -75,8 +137,8 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 			lastReply = -1
 		case wslive.RingTools:
 			toolItems := ringToolItems(e.Tools, observeText)
-			for i := range toolItems {
-				toolItems[i].Timestamp = rec.At
+			for j := range toolItems {
+				toolItems[j].Timestamp = rec.At
 			}
 			items = append(items, toolItems...)
 		case wslive.RingMail:
@@ -121,6 +183,14 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 			// Skip UI / lifecycle-only rows: RingCompact, RingCard, RingUI,
 			// RingWhiteboardEffects, notice, and unknown kinds.
 		}
+	}
+	out.Ticket = postTicket
+	if out.Ticket == "" {
+		out.Ticket = preTicket
+	}
+	out.Playbook = postPlaybook
+	if out.Playbook == "" {
+		out.Playbook = prePlaybook
 	}
 	compactConsumedExecWakes(items)
 	pointer := ""

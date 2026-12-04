@@ -852,7 +852,7 @@ func TestSwitchHarnessConsumesQueuedCompactPending(t *testing.T) {
 	queued := &compactRequest{
 		resume:      false,
 		triggerPath: "manual",
-		lead:        &wscompact.LeadSummary{Prose: prose},
+		lead:        wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: prose}),
 	}
 	c.do(func() { c.compactPending = queued })
 

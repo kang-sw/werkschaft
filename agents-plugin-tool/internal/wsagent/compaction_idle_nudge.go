@@ -243,6 +243,15 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 	if !c.canArmIdleCompactionNudge() || !c.idleNow() || !c.idleCompactionNudgeConsent() {
 		return
 	}
+	// D4 item 2: gate live idle compaction nudges at timer expiry (keeping
+	// canArmIdleCompactionNudge 100% memory-only) on HasPostCutDelta when below
+	// hard cap so zero-delta sessions latch without waking the process.
+	if !c.aboveCompactHard() {
+		if _, _, hasDelta := c.ringPostCutState(false); !hasDelta {
+			c.idleNudge.latched, c.idleNudge.eligibleForIdle = true, false
+			return
+		}
+	}
 	woke := false
 	if c.proc == nil {
 		if c.rec.HolderID != "" && !c.r.scanDone() {

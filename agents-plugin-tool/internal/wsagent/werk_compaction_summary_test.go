@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -38,7 +39,7 @@ func installWerkSummary(t *testing.T, r *Runner, p SupervisorPool) {
 }
 
 func TestWerkPooledSummaryWiring(t *testing.T) {
-	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "slow"} {
+	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "rejected", "slow"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
 			var request EphemeralRequest
@@ -58,6 +59,8 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					return "{}", ErrSchemaViolation
 				case "empty":
 					return "{}", nil
+				case "rejected":
+					return "null", nil
 				case "slow":
 					<-ctx.Done()
 					return "", ctx.Err()
@@ -112,7 +115,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
 			}
 			wantRequests := 2
-			if mode == "pooled" {
+			if mode == "pooled" || mode == "empty" {
 				wantRequests = 1
 			}
 			if model.requestCount() != wantRequests {
@@ -128,7 +131,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					t.Fatal("wrong werk budgets")
 				}
 			}
-			if mode != "pooled" && mode != "self" && mode != "unwired" {
+			if mode != "pooled" && mode != "empty" && mode != "self" && mode != "unwired" {
 				if !strings.Contains(h.log.String(), "werk compaction summary:") {
 					t.Fatal("missing failure classification")
 				}
@@ -264,4 +267,66 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 		t.Fatalf("callback added file operations: before=%+v after=%+v", before, after)
 	}
 	t.Log("10 werk pooled summary callbacks: zero incremental counted file operations")
+}
+
+func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
+	r := NewRunner(Options{})
+	var seenPrompt string
+	var reply string
+	pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+		seenPrompt = req.Prompt
+		return reply, nil
+	}}
+	r.SetCompactionSummary(CompactionSummaryWiring{
+		Pool:  pool,
+		Stage: SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
+		State: func(string) string { return `{"agenda":{"phase":"2"}}` },
+	})
+	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", ReplyID: "fixture", WSKey: "ws-secret"}}
+	c.summarySnapshot.Store(&compactionSummaryCache{
+		wired:   true,
+		mode:    map[string]bool{BackendWerk: true},
+		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "summary", Mode: PureOneShot}},
+	})
+	summarize := c.werkCompactionSummarizer()
+	prior := &wscompact.LeadSummary{
+		Prose: []string{"Sticky pref", "Sticky practice", "Decision 9a1b2c", "Old work", "Old next", "Transient mood", "Anchor file.go"},
+		Paths: []string{"stale.txt"},
+	}
+
+	// 1. Partial delta update preserves sticky fields & concrete anchors, clears mood_rapport, omits stale reread_paths.
+	reply = `{"current_work":"New phase 2 work","mood_rapport":"","next_step":null}`
+	prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{
+		Dialog:       "post-cut dialog only",
+		PriorSummary: prior,
+	})
+	if err != nil || !handled || len(prose) != len(wscompact.ProseFields()) {
+		t.Fatalf("partial merge = (%v, %v, %v)", prose, handled, err)
+	}
+	if prose[0] != "Sticky pref" || prose[1] != "Sticky practice" || prose[2] != "Decision 9a1b2c" || prose[3] != "New phase 2 work" || prose[4] != "Old next" || prose[5] != "" || prose[6] != "Anchor file.go" {
+		t.Fatalf("unexpected merged prose: %+v", prose)
+	}
+	if !strings.Contains(seenPrompt, `"prior_summary"`) || !strings.Contains(seenPrompt, `"reread_paths":[]`) || strings.Contains(seenPrompt, "stale.txt") {
+		t.Fatalf("prompt did not carry structured prose-only prior_summary with empty reread_paths:\n%s", seenPrompt)
+	}
+
+	// 2. Empty {} preserves all prior prose without error.
+	reply = `{}`
+	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Dialog: "minor note", PriorSummary: prior})
+	if err != nil || !handled || prose[0] != "Sticky pref" || prose[5] != "Transient mood" {
+		t.Fatalf("noop {} = (%v, %v, %v)", prose, handled, err)
+	}
+
+	// 3. Clearing the last remaining field succeeds (handled=true, err=nil, all-empty prose).
+	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient mood", ""}}
+	reply = `{"mood_rapport":""}`
+	prose, handled, err = summarize(context.Background(), werk.CompactionSummaryRequest{Dialog: "mood expired", PriorSummary: onlyMood})
+	if err != nil || !handled {
+		t.Fatalf("clear-all = (%v, %v, %v)", prose, handled, err)
+	}
+	for i, text := range prose {
+		if text != "" {
+			t.Fatalf("expected prose[%d] empty after clear-all, got %q", i, text)
+		}
+	}
 }

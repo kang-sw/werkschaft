@@ -386,9 +386,9 @@ func (r *compactAgendaTestRunner) Compact(string, string, *bool) wsagent.Compact
 	r.calledNoArg = true
 	return r.result
 }
-func (r *compactAgendaTestRunner) CompactWithSummary(_ string, _ string, _ *bool, lead *wscompact.LeadSummary) wsagent.CompactResult {
+func (r *compactAgendaTestRunner) CompactWithSummary(_ string, _ string, _ *bool, lead *wscompact.LeadDraft) wsagent.CompactResult {
 	r.calls++
-	r.calledWith = lead
+	r.calledWith = lead.Summary()
 	return r.result
 }
 

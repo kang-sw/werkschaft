@@ -306,8 +306,8 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 	dstHome := c.r.resolveAccountSlotHome(rec.Backend, pending)
 	req := &compactRequest{
 		resume:          false,
+		rotate:          true,
 		triggerPath:     "account_slot_restart_2b",
-		lead:            emptyWorkerSummary(),
 		targetSlotID:    pending,
 		slotOverrideRev: admitCur.rev,
 	}
@@ -470,8 +470,8 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	curHome := c.r.resolveAccountSlotHome(rec.Backend, curSlot)
 	req := &compactRequest{
 		resume:          false,
+		rotate:          true,
 		triggerPath:     "account_slot_2b_fallback",
-		lead:            emptyWorkerSummary(),
 		targetSlotID:    wscred.NormalizeAccountSlotID(rec.AccountSlotID),
 		slotOverrideRev: rec.validAccountSlotRev(),
 	}
@@ -612,8 +612,8 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	})
 	req := &compactRequest{
 		resume:          false,
+		rotate:          true,
 		triggerPath:     "account_slot_2b",
-		lead:            emptyWorkerSummary(),
 		slotOverrideRev: admitCur.rev,
 		targetSlotID:    target,
 	}

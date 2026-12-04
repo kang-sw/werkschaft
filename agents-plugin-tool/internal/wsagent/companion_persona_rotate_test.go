@@ -332,7 +332,7 @@ func (p *fakeDurableBrainProc) SetModel(string) error { return nil }
 func (p *fakeDurableBrainProc) SetEffort(string) error {
 	return nil
 }
-func (p *fakeDurableBrainProc) compactWithSummary(*wscompact.LeadSummary) error {
+func (p *fakeDurableBrainProc) compactWithSummary(*wscompact.LeadDraft) error {
 	p.mu.Lock()
 	p.compactCalls++
 	p.mu.Unlock()

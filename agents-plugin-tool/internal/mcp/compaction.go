@@ -317,12 +317,12 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	}
 	selfCompact := target == "" || target == key
 	summarizer, canSummarize := s.agents.(interface {
-		CompactWithSummary(string, string, *bool, *wscompact.LeadSummary) wsagent.CompactResult
+		CompactWithSummary(string, string, *bool, *wscompact.LeadDraft) wsagent.CompactResult
 	})
 	canSummarize = canSummarize && !s.workerForwards()
 	var (
 		hasLeadSummary bool
-		prose          *wscompact.LeadSummary
+		draft          *wscompact.LeadDraft
 		supplied       *wscompact.LeadDraft
 		warnings       []string
 		leadErr        error
@@ -378,12 +378,12 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	}
 	if supplied != nil || cached != nil {
 		hasLeadSummary = true
-		prose = supplied.Overlay(cached).Summary()
+		draft = supplied.Overlay(cached)
 	}
 	out := wsagent.CompactResult{Status: "unsupported", Reason: "native compaction requires a hosted session"}
 	if hasLeadSummary {
 		if canSummarize {
-			out = summarizer.CompactWithSummary(key, target, resume, prose)
+			out = summarizer.CompactWithSummary(key, target, resume, draft)
 		} else {
 			out = wsagent.CompactResult{Status: "unsupported", Reason: "summary requires a hosted lead or ws-mode worker session"}
 		}

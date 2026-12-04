@@ -244,7 +244,7 @@ func TestCompactionSlotPinnedWorkerWithoutResumeStillRotates(t *testing.T) {
 	}
 }
 
-func (p *compactionSlotSummaryProc) compactWithSummary(*wscompact.LeadSummary) error {
+func (p *compactionSlotSummaryProc) compactWithSummary(*wscompact.LeadDraft) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.summaryCalls++

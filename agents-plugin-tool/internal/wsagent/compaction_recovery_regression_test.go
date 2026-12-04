@@ -127,9 +127,13 @@ func TestCompactionNativeNoShrinkPreservesDialogAndMetadata(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(h.root, "retained.go"), []byte("package retained\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(h.root, "obsolete.go"), []byte("package obsolete\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			c.doT(t, func(failf func(string, ...any)) {
 				if err := wslive.AppendRing(filepath.Join(c.dir, "ring"), []wslive.RingEntry{
-					{Kind: wslive.RingUser, Text: "obsolete instruction before useful cut"},
+					{Kind: wslive.RingUser, Text: "pre-cut context before useful cut 260101-feat-obsolete"},
+					{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{Calls: 1, Batches: []wslive.ToolBatch{{Calls: 1, CallArgs: []wslive.ToolCallArgs{{Name: "edit_file", ArgsPreview: "obsolete.go"}}}}}},
 					{Kind: wslive.RingCompact},
 					{Kind: wslive.RingUser, Text: `<skill name="ws:lead-run"> Implement 261130-fix-native-recovery. Preserve the signed protocol.`},
 					{Kind: wslive.RingReply, Text: "Decision: retain every approved instruction."},
@@ -169,11 +173,18 @@ func TestCompactionNativeNoShrinkPreservesDialogAndMetadata(t *testing.T) {
 					t.Errorf("rotated %s checkpoint missing %q:\n%s", role, want, checkpoint)
 				}
 			}
-			if role == "worker" && (!strings.Contains(checkpoint, "Edited files: retained.go") || !strings.Contains(checkpoint, "package retained")) {
-				t.Errorf("worker fallback lost pre-native file activity:\n%s", checkpoint)
+			if role == "worker" {
+				if !strings.Contains(checkpoint, "Edited files: retained.go") || !strings.Contains(checkpoint, "package retained") {
+					t.Errorf("worker fallback lost pre-native file activity:\n%s", checkpoint)
+				}
+				if strings.Contains(checkpoint, "Edited files: obsolete.go") || strings.Contains(checkpoint, "package obsolete") {
+					t.Errorf("recovery must preserve the older useful cut for post-cut worker fallback:\n%s", checkpoint)
+				}
 			}
-			if strings.Contains(checkpoint, "obsolete instruction before useful cut") {
-				t.Error("recovery must preserve the older useful cut")
+			// Rolling <dialog> still carries pre-cut dialog across the useful cut
+			// while post-cut metadata prefers 261130-fix-native-recovery over 260101-feat-obsolete.
+			if !strings.Contains(checkpoint, "pre-cut context before useful cut") {
+				t.Errorf("rolling dialog should retain pre-cut context within budget:\n%s", checkpoint)
 			}
 		})
 	}
@@ -187,7 +198,7 @@ func TestCompactionNativeDuplicateSummaryPreservesRecovery(t *testing.T) {
 	c.do(func() { fallback = c.compactNativeFallback })
 	prose := make([]string, len(wscompact.ProseFields()))
 	prose[3] = "Rejected duplicate summary must have no side effects."
-	res := h.runner.CompactWithSummary(h.record(id).WSKey, "", nil, &wscompact.LeadSummary{Prose: prose})
+	res := h.runner.CompactWithSummary(h.record(id).WSKey, "", nil, wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: prose}))
 	if res.Status != "queued" || !strings.Contains(res.Reason, "already pending") {
 		t.Fatalf("expected duplicate refusal, got %+v", res)
 	}

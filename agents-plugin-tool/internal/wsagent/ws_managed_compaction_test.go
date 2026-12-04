@@ -226,11 +226,11 @@ func waitWSCompact(t *testing.T, desc string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
-func testLeadSummary(paths ...string) *wscompact.LeadSummary {
-	return &wscompact.LeadSummary{
+func testLeadSummary(paths ...string) *wscompact.LeadDraft {
+	return wscompact.DraftFromSummary(&wscompact.LeadSummary{
 		Prose: []string{"concise", "tdd", "T0 only", "implementing phase 1", "run tests", "calm", "none"},
 		Paths: paths,
-	}
+	})
 }
 
 // A lead's own multi-KB Korean prose must reach the replacement session whole:
@@ -1987,7 +1987,7 @@ func TestPooledSummaryExplicitAndUnsupported(t *testing.T) {
 				NotifyCompactionConfigChanged()
 				c.do(func() { c.refreshCompaction() })
 			}
-			req := &compactRequest{lead: emptyWorkerSummary()}
+			req := &compactRequest{rotate: true}
 			if kind == "explicit" {
 				req.lead = testLeadSummary()
 			}

@@ -73,12 +73,12 @@ func (c *conv) stageLeadAutoHardCompaction(resume, internal, deferredFallback bo
 		if !c.compactHardForce {
 			triggerPath = "native_fallback_deferred"
 		}
-		return &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath, lead: emptyWorkerSummary()}
+		return &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath, rotate: true}
 	}
 	if c.compactHardForce {
 		if c.aboveNativeFallback() {
 			c.compactNativeFallbackDeferred = false
-			return &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath, lead: emptyWorkerSummary()}
+			return &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, triggerPath: triggerPath, rotate: true}
 		}
 		// One forced summary opportunity per crossing, even if later tool
 		// boundaries still exceed the historical 120% interrupt ceiling.
