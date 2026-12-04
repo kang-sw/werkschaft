@@ -102,7 +102,12 @@ async function openSession(browser, theme, compact) {
     uploads,
     async wait(n) { await until(() => uploads.length >= n, `upload #${n}`); return uploads[n - 1]; },
     ok: (route, text) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text }) }),
-    fail: (route) => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ code: 'upstream_error' }) })
+    fail: (route) => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ code: 'upstream_error' }) }),
+    failAfterDelta: (route, delta) => route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `event: transcript.text.delta\ndata: ${JSON.stringify({ delta })}\n\nevent: error\ndata: ${JSON.stringify({ code: 'upstream_error' })}\n\n`
+    })
   };
   return { context, host, page, voice };
 }
@@ -144,18 +149,19 @@ async function showChat(page) {
   }
 }
 
-async function checkBubbles(page, theme) {
+async function checkBubbles(page, theme, compact) {
   await showChat(page);
+  const tag = `${theme}${compact ? ' compact' : ''}`;
   const held = '.msg.user.held .bub > .vox-badge';
   const delivered = '.msg.user:not(.held) .bub > .vox-badge';
   await page.locator(held).first().waitFor({ state: 'visible' });
   await page.locator(delivered).first().scrollIntoViewIfNeeded();
   for (const [label, sel] of [['held', held], ['delivered', delivered]]) {
     const m = await badgeMetrics(page, sel);
-    assertBadge(m, theme, `${theme} ${label} bubble`);
-    assert.equal(m.first, true, `${theme} ${label}: badge is the first child of .bub`);
+    assertBadge(m, theme, `${tag} ${label} bubble`);
+    assert.equal(m.first, true, `${tag} ${label}: badge is the first child of .bub`);
   }
-  await assertNoRawEnvelope(page, theme + ' bubbles');
+  await assertNoRawEnvelope(page, tag + ' bubbles');
 }
 
 async function checkChip(page, theme, compact) {
@@ -191,14 +197,15 @@ async function partialFailure(page, voice, theme) {
   voice.ok(await voice.wait(1), 'Hello world.');
   await page.waitForFunction(() => document.querySelector('[data-voice-span]')?.textContent === 'Hello world.');
   await page.evaluate(() => window.__vox.utterance());
-  voice.fail(await voice.wait(2));
+  voice.failAfterDelta(await voice.wait(2), 'uncommitted...');
+  await page.waitForFunction(() => document.querySelector('[data-voice-span]')?.textContent === 'Hello world. uncommitted...');
   await page.locator('#cvox').click();
   await page.locator('#cvox-cap[data-state="error"]').waitFor({ state: 'visible' });
   assert.deepEqual(await capActions(page), ['resend', 'keep-settled', 'dismiss']);
   assert.equal(await page.locator('#cvox-cap [data-voice-action="keep-settled"]').textContent(), 'Keep settled');
   const span = page.locator('[data-voice-span="error"]');
   await span.waitFor({ state: 'visible' });
-  assert.equal(await span.textContent(), 'Hello world.');
+  assert.equal(await span.textContent(), 'Hello world.', 'showError rolls uncommitted chunk 1 partial back to settled text');
   const tint = await span.evaluate((n) => {
     const probe = document.createElement('span');
     probe.style.background = 'color-mix(in srgb, var(--wb-fail) 10%, transparent)';
@@ -258,25 +265,40 @@ async function saturation(page, voice) {
 // Optimistic outbox: the client-rendered bubble shown on the POST's ack, before
 // any server render, carries the badge. The ack is synthetic so the daemon
 // never holds this message and no server bubble can satisfy the check.
-async function optimisticOutbox(host, page, theme) {
+async function optimisticOutbox(host, page, theme, compact, marker = 'w15.') {
+  const tag = `${theme}${compact ? ' compact' : ''}`;
   const held = [];
   await host.route('**/s/livesession/message', (r) => { held.push(r); });
   await page.locator('#csend').click();
   await until(() => held.length === 1, 'send request');
   const body = JSON.parse(held[0].request().postData());
-  assert.equal(body.voiceInput, true, 'send carries voiceInput');
-  assert.equal(await page.locator('.msg.user .bub', { hasText: 'w15.' }).count(), 0, 'no bubble before the ack');
+  assert.equal(body.voiceInput, true, tag + ': send carries voiceInput');
+  assert.equal(await page.locator('.msg.user .bub', { hasText: marker }).count(), 0, tag + ': no bubble before the ack');
   await held[0].fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: '20261204T000000.000000000Z-0123abcd' }) });
   await host.unroute('**/s/livesession/message');
   const first = await page.waitForFunction((t) => {
     const bub = [...document.querySelectorAll('.msg.user.held .bub')].find((b) => b.textContent.includes(t));
     return bub ? bub.firstElementChild?.className || 'none' : false;
-  }, 'w15.');
-  assert.equal(await first.jsonValue(), 'vox-badge', 'outbox bubble opens with the badge');
-  await assertNoRawEnvelope(page, theme + ' optimistic outbox');
+  }, marker);
+  assert.equal(await first.jsonValue(), 'vox-badge', tag + ': outbox bubble opens with the badge');
+  const outboxMetrics = await page.evaluate((t) => {
+    const bub = [...document.querySelectorAll('.msg.user.held .bub')].find((b) => b.textContent.includes(t));
+    const b = bub && bub.querySelector(':scope > .vox-badge');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    const cs = getComputedStyle(b);
+    const probe = document.createElement('span');
+    probe.style.background = 'var(--wb-fail)';
+    document.body.appendChild(probe);
+    const fail = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { w: Math.round(r.width), h: Math.round(r.height), bg: cs.backgroundColor, fail, color: cs.color, first: b.parentElement.firstElementChild === b, radius: cs.borderRadius };
+  }, marker);
+  assertBadge(outboxMetrics, theme, tag + ' optimistic outbox');
+  await assertNoRawEnvelope(page, tag + ' optimistic outbox');
   await page.waitForFunction(() => !window.WsComposer.getVoiceInput());
-  assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0, 'send clears the composer marker');
-  await assertNoRawEnvelope(page, theme + ' after send');
+  assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0, tag + ': send clears the composer marker');
+  await assertNoRawEnvelope(page, tag + ' after send');
 }
 
 // settings drives Settings → Voice on a daemon with the real config backend
@@ -332,13 +354,22 @@ async function settings(browser) {
         console.log(`START ${theme}${compact ? ' compact' : ''}`);
         const { context, host, page, voice } = await openSession(browser, theme, compact);
         await checkChip(page, theme, compact);
-        if (!compact) await checkBubbles(page, theme);
+        await checkBubbles(page, theme, compact);
         if (theme === 'dark' && !compact) {
           await page.locator('#cvox').waitFor({ state: 'visible' });
           await partialFailure(page, voice, theme);
           const text = await saturation(page, voice);
           assert.ok(text.endsWith('w15.'));
-          await optimisticOutbox(host, page, theme);
+          await optimisticOutbox(host, page, theme, false, 'w15.');
+        } else if (theme === 'dark' && compact) {
+          await page.evaluate(() => {
+            const ta = document.getElementById('ctext');
+            ta.value = 'compact voice outbox';
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            window.WsComposer.setVoiceInput(true);
+          });
+          await page.locator('#cchips > .vox-input-chip').waitFor({ state: 'visible' });
+          await optimisticOutbox(host, page, theme, true, 'compact voice outbox');
         }
         await context.close();
       }

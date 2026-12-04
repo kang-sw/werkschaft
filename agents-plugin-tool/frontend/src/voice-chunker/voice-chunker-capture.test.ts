@@ -129,7 +129,7 @@ class FakeWorkletNode extends FakeNode {
   }
 }
 
-type WorkletMode = "ok" | "throws" | "missing" | "node-throws" | Deferred<void>;
+type WorkletMode = "ok" | "throws" | "missing" | "node-throws" | "connect-throws" | Deferred<void>;
 
 function audioEnv(mode: WorkletMode, opts: { scriptProcessor?: boolean } = {}) {
   const contexts: FakeContext[] = [];
@@ -195,6 +195,10 @@ function audioEnv(mode: WorkletMode, opts: { scriptProcessor?: boolean } = {}) {
       if (mode === "node-throws") throw new Error("AudioWorkletNode failed");
       this.name = name;
       worklets.push(this);
+    }
+    override connect(destination: unknown): unknown {
+      if (mode === "connect-throws") throw new Error("worklet connect failed");
+      return super.connect(destination);
     }
   }
 
@@ -311,6 +315,31 @@ test("startPcmCapture uses ScriptProcessor when the worklet API is missing", asy
     handle.stop();
   }
   assert.equal(typeof (globalThis as Record<string, unknown>).AudioWorkletNode, "undefined", "node has no global fallback");
+});
+
+test("startPcmCapture cleans up a partially connected WorkletNode before ScriptProcessor fallback", async () => {
+  const env = audioEnv("connect-throws");
+  const frames: Float32Array[] = [];
+  const handle = await startPcmCapture(env.stream, {
+    workletSource: "x",
+    onFrame: (s) => frames.push(s),
+    AudioContext: env.Ctx,
+    AudioWorkletNode: env.WorkletNode,
+    URL: env.URL,
+  });
+  assert.equal(handle.mode, "script-processor");
+  assert.equal(env.worklets.length, 1);
+  const failed = env.worklets[0]!;
+  assert.equal(failed.port.onmessage, null, "failed worklet message handler cleared");
+  assert.deepEqual(failed.posted, [{ type: "stop" }], "failed worklet receives stop");
+  assert.equal(failed.disconnects, 1, "failed worklet disconnected");
+  const ctx = env.ctx();
+  assert.equal(ctx.source.disconnects, 1, "source disconnected from failed worklet before fallback");
+  const script = ctx.scripts[0]!;
+  assert.ok(script, "fell back to ScriptProcessor");
+  script.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array([0.4]) } });
+  assert.equal(frames.length, 1);
+  handle.stop();
 });
 
 test("cancellation during addModule tears the pipeline down", async () => {

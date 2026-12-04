@@ -74,6 +74,15 @@ func TestMessageRouteVoiceInputPersistsAndRestores(t *testing.T) {
 		t.Fatalf("interrupt[1] = %+v", intr.Held[1])
 	}
 
+	// Empty text with voiceInput:true must be rejected with 400 Bad Request and leave no held entry.
+	code, _, raw = postJSON(t, f.base+"/s/livesession/message", f.base, `{"text":"","voiceInput":true}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("empty voice message = %d: %s, want 400", code, raw)
+	}
+	if left := f.held(t); len(left) != 0 {
+		t.Fatalf("empty voice message left held entries: %+v", left)
+	}
+
 	// Direct heldAnswer check for command entries: never sets voiceInput.
 	cmdAns := heldAnswer(t.TempDir(), wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}})
 	if _, exists := cmdAns["voiceInput"]; exists {
@@ -174,6 +183,35 @@ func TestParseUserContentAndCopyStripLeadingVoiceInput(t *testing.T) {
 	}
 	if texts := userBlockTexts(wsinbox.VoiceInputTag + "\nlegacy plain"); len(texts) != 1 || texts[0] != "legacy plain" {
 		t.Fatalf("userBlockTexts(legacy leading) = %#v", texts)
+	}
+
+	// Malformed envelopes (!ok) and non-enveloped segments in a mixed batch (b.At == "")
+	// skip ParseVoiceInput in both splitUserEntries and userBlockTexts.
+	malformed := wsinbox.VoiceInputTag + "\n<ws:user at=\"bad\">\nhi\n</ws:user>"
+	malformedEntries := []ConvEntry{{
+		Key:       "e3",
+		RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: malformed},
+	}}
+	splitUserEntries(malformedEntries, "", "self")
+	if malformedEntries[0].VoiceInput || malformedEntries[0].Text != malformed {
+		t.Fatalf("splitUserEntries(malformed) = %+v, want untouched plain text", malformedEntries[0])
+	}
+	if texts := userBlockTexts(malformed); len(texts) != 1 || texts[0] != malformed {
+		t.Fatalf("userBlockTexts(malformed) = %#v, want [%q]", texts, malformed)
+	}
+
+	rawOutside := wsinbox.VoiceInputTag + "\noutside segment"
+	mixed := rawOutside + "\n\n" + voiceSimple.Text()
+	mixedEntries := []ConvEntry{{
+		Key:       "e4",
+		RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: mixed},
+	}}
+	splitUserEntries(mixedEntries, "", "self")
+	if len(mixedEntries[0].UserBlocks) != 2 || mixedEntries[0].UserBlocks[0].VoiceInput || mixedEntries[0].UserBlocks[0].Text != rawOutside || !mixedEntries[0].UserBlocks[1].VoiceInput || mixedEntries[0].UserBlocks[1].Text != "spoken body" {
+		t.Fatalf("splitUserEntries(mixed) = %+v", mixedEntries[0].UserBlocks)
+	}
+	if texts := userBlockTexts(mixed); len(texts) != 2 || texts[0] != rawOutside || texts[1] != "spoken body" {
+		t.Fatalf("userBlockTexts(mixed) = %#v, want [%q, \"spoken body\"]", texts, rawOutside)
 	}
 }
 

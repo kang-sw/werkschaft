@@ -184,8 +184,9 @@ export async function startPcmCapture(stream: MediaStream, opts: PcmCaptureOptio
       }
       if (cancelled()) throw captureCancelledError();
       if (loaded) {
+        let node: WorkletNodeLike | null = null;
         try {
-          const node = new WorkletNode(ctx, PCM_PROCESSOR_NAME, {
+          node = new WorkletNode(ctx, PCM_PROCESSOR_NAME, {
             numberOfInputs: 1,
             numberOfOutputs: 1,
             channelCount: 1,
@@ -199,6 +200,13 @@ export async function startPcmCapture(stream: MediaStream, opts: PcmCaptureOptio
           node.connect(sink);
           worklet = node;
         } catch {
+          if (node) {
+            const failed = node;
+            failed.port.onmessage = null;
+            quietly(() => failed.port.postMessage({ type: "stop" }));
+            quietly(() => failed.disconnect());
+            quietly(() => source?.disconnect());
+          }
           worklet = null;
         }
       }

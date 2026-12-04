@@ -144,7 +144,8 @@
     var lastAudio = null; // Memory-only; never written to storage or disk.
     // Silence-chunked utterance: activeSession while capturing or uploading;
     // lastSession survives a failure so retry/keepSettled can reach it.
-    var activeSession = null, lastSession = null;
+    var activeSession = null, lastSession = null, lastOwner = null;
+    function ownedBy(o) { return !o || o === lastOwner; }
     function pickModel(ctx) {
       return (ctx && ctx.model) || (descriptor.models && descriptor.models.length ? descriptor.models[0].id : "");
     }
@@ -214,18 +215,19 @@
       available: function () { return !!descriptor.available; },
       onPartial: function (cb) { partialCb = cb; },
       onSaturated: function (cb) { saturatedCb = cb; },
-      hasLastAudio: function () { return !!(lastAudio || (lastSession && lastSession.hasPending())); },
-      hasSettledText: function () { return !!(lastSession && lastSession.hasSettled()); },
-      getSettledText: function () { return (lastSession && lastSession.getSettledText()) || ""; },
-      keepSettled: function () { var s = lastSession; lastSession = activeSession = null; return s ? s.keepSettled() : { text: "" }; },
-      discardLast: function () { lastAudio = null; dropSession(); },
+      hasLastAudio: function (o) { return ownedBy(o) && !!(lastAudio || (lastSession && lastSession.hasPending())); },
+      hasSettledText: function (o) { return ownedBy(o) && !!(lastSession && lastSession.hasSettled()); },
+      getSettledText: function (o) { return (ownedBy(o) && lastSession && lastSession.getSettledText()) || ""; },
+      keepSettled: function (o) {
+        if (!ownedBy(o)) return { text: "" };
+        var s = lastSession; lastSession = activeSession = lastOwner = null;
+        return s ? s.keepSettled() : { text: "" };
+      },
+      discardLast: function (o) { if (ownedBy(o)) { lastAudio = lastOwner = null; dropSession(); } },
       start: function (ctx) {
         var gen = ++captureGeneration;
-        lastAudio = null;
-        cancelled = false;
-        recordedChunks = [];
-        dropSession();
-        activeCtx = ctx || {};
+        lastAudio = null; cancelled = false; recordedChunks = []; dropSession();
+        lastOwner = (ctx && ctx.owner) || null; activeCtx = ctx || {};
         var chunker = deps.voiceChunker !== undefined ? deps.voiceChunker : chunkerApi();
         var chunked = activeCtx.silenceChunking !== false && !!chunker &&
           typeof chunker.createChunkedExternalSession === "function" && !!getAudioContext();
@@ -311,7 +313,8 @@
       },
       // A failed chunked utterance resumes from its earliest failed chunk;
       // settled chunks are never uploaded again.
-      retry: function () {
+      retry: function (o) {
+        if (!ownedBy(o)) return Promise.reject(voiceError("no_recording"));
         cancelled = false;
         if (lastSession && lastSession.hasPending()) return (activeSession = lastSession).retry();
         return lastAudio ? uploadBlob(lastAudio, ++captureGeneration) : Promise.reject(voiceError("no_recording"));
@@ -427,10 +430,7 @@
     function refreshCapabilities() {
       return discoverCapabilities(opts).then(function (caps) { setCapabilities(caps); return caps; });
     }
-    function discardLast() {
-      if (lastBackend && typeof lastBackend.discardLast === "function") lastBackend.discardLast();
-      lastBackend = null;
-    }
+    function discardLast() { if (lastBackend && lastBackend.discardLast) lastBackend.discardLast(owner); lastBackend = null; }
     function release() { releaseRecorderLock(owner); activeBackend = null; }
     function finishResult(gen, backend, result) {
       if (gen !== generation) return null;
@@ -540,7 +540,7 @@
         // In the try so a throwing onStateChange cannot leave the lock held in "recording".
         if (fresh) setState("recording", { backend: backend.id });
         p = Promise.resolve(backend.start(Object.assign({ model: modelForBackend(backend), language: configuredLanguage,
-          silenceChunking: silenceChunking, silenceThresholdMs: silenceThresholdMs }, ctx || {})));
+          silenceChunking: silenceChunking, silenceThresholdMs: silenceThresholdMs }, ctx || {}, { owner: owner })));
       } catch (err) {
         var next = fallback(backend, gen, err);
         if (next) return next;
@@ -557,17 +557,13 @@
       setState("transcribing", { backend: backend.id });
       return settle(generation, backend, function () { return backend.stop(); });
     }
-    function canRetry() {
-      return !!(lastBackend && typeof lastBackend.retry === "function" &&
-        (typeof lastBackend.hasLastAudio !== "function" || lastBackend.hasLastAudio()));
-    }
+    function canRetry() { return !!(lastBackend && lastBackend.retry && (!lastBackend.hasLastAudio || lastBackend.hasLastAudio(owner))); }
     function retry() {
       if (busy() || !canRetry() || lockBusy()) return Promise.resolve(null);
       var backend = lastBackend, gen = ++generation;
-      activeBackend = backend;
-      wireBackendCallbacks(backend, gen);
+      activeBackend = backend; wireBackendCallbacks(backend, gen);
       setState("transcribing", { backend: backend.id, retry: true });
-      return settle(gen, backend, function () { return backend.retry(); });
+      return settle(gen, backend, function () { return backend.retry(owner); });
     }
     function cancel(options) {
       generation++;
@@ -577,15 +573,13 @@
       if (options && options.discardLast) discardLast();
       if (state !== "idle") setState("idle", { cancelled: true });
     }
-    function canKeepSettled() {
-      return !!(lastBackend && lastBackend.hasSettledText && lastBackend.keepSettled && lastBackend.hasSettledText());
-    }
-    function getSettledText() { return (lastBackend && lastBackend.getSettledText && lastBackend.getSettledText()) || ""; }
-    // Commits the transcribed chunks, drops the failed tail; a late drain is stale.
+    function canKeepSettled() { return !!(lastBackend && lastBackend.hasSettledText && lastBackend.keepSettled && lastBackend.hasSettledText(owner)); }
+    function getSettledText() { return (lastBackend && lastBackend.getSettledText && lastBackend.getSettledText(owner)) || ""; }
     function keepSettled() {
-      if (busy() || !canKeepSettled()) return Promise.resolve(null);
-      var gen = ++generation;
-      return Promise.resolve(finishResult(gen, lastBackend, lastBackend.keepSettled()));
+      if (busy() || !canKeepSettled() || lockBusy()) return Promise.resolve(null);
+      var backend = lastBackend, gen = ++generation;
+      try { return Promise.resolve(finishResult(gen, backend, backend.keepSettled(owner))); }
+      catch (err) { return Promise.resolve(fail(gen, err)); }
     }
     return {
       getState: function () { return state; },

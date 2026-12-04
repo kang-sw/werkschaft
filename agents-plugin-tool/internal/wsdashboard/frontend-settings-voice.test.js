@@ -885,6 +885,8 @@ test("computeEffectiveVoiceConfig defaults silence chunking on at 500ms and clam
   assert.equal(fresh.silenceThresholdMs, 500);
   assert.equal(compute([CHUNK_ENTRY(false)]).silenceChunking, false);
   assert.equal(compute([CHUNK_ENTRY("false")]).silenceChunking, false);
+  assert.equal(compute([CHUNK_ENTRY("FALSE")]).silenceChunking, false);
+  assert.equal(compute([CHUNK_ENTRY(" False ")]).silenceChunking, false);
   assert.equal(compute([CHUNK_ENTRY(true)]).silenceChunking, true);
   assert.equal(compute([CHUNK_ENTRY("")]).silenceChunking, true, "an unset value keeps the default");
   assert.equal(compute([THRESHOLD_ENTRY(750)]).silenceThresholdMs, 750);
