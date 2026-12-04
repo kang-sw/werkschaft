@@ -514,10 +514,14 @@
       }
     },
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
-      "registered_at": "2026-12-02T22:52:12Z"
-    },
-    "261203-refactor-ws-view-js-modular-ts-bundle": {
-      "registered_at": "2026-12-02T22:52:51Z"
+      "registered_at": "2026-12-02T22:52:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T04:13:51Z"
+      }
     },
     "261203-research-gotto-hando-computer-use": {
       "registered_at": "2026-12-03T07:42:48Z"
