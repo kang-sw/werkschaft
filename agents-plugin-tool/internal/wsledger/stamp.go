@@ -116,6 +116,9 @@ func fileStamp(path string, now time.Time) string {
 // does a prefix outside stampedRefDirs, which the stamp does not cover.
 // The returned map is shared and read-only.
 func (l *Ledger) listRefsAt(ctx context.Context, at, prefix string) (map[string]string, error) {
+	if ctx.Value(refSnapshotKey{}) != nil {
+		return l.git.listRefs(ctx, prefix)
+	}
 	if at == "" || !stamped(prefix) {
 		return l.git.listRefs(ctx, prefix)
 	}

@@ -327,16 +327,16 @@ func (l *Ledger) absorbFetched(ctx context.Context, f fetched) error {
 // fetchRemote fetches, then applies the snapshot in one step that goes on
 // with then (nil: nothing more), so what follows the fetch reads the store
 // exactly as the fetch left it.
-func (l *Ledger) fetchRemote(ctx context.Context, step stepFn, then func() error) error {
+func (l *Ledger) fetchRemote(ctx context.Context, step stepFn, then func(context.Context) error) error {
 	f, err := l.fetchNetwork(ctx)
 	if err != nil {
 		return err
 	}
-	return step(func() error {
+	return step(func(ctx context.Context) error {
 		if err := l.absorbFetched(ctx, f); err != nil || then == nil {
 			return err
 		}
-		return then()
+		return then(ctx)
 	})
 }
 
@@ -494,10 +494,10 @@ func (l *Ledger) ledgerRefs(ctx context.Context) (local, known map[string]string
 // pushed as the commits the deciding step read.
 func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 	lost := func() error {
-		return l.fetchRemote(ctx, step, func() error { return l.refresh(ctx) })
+		return l.fetchRemote(ctx, step, func(ctx context.Context) error { return l.refresh(ctx) })
 	}
 	genesis := ""
-	if err := step(func() error {
+	if err := step(func(ctx context.Context) error {
 		local, known, err := l.ledgerRefs(ctx)
 		if err == nil && known[genesisRef] == "" {
 			genesis = local[genesisRef]
@@ -514,7 +514,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 		if out == pushRejected {
 			err = lost()
 		} else {
-			err = step(func() error { return l.setKnown(ctx, genesisRef, genesis) })
+			err = step(func(ctx context.Context) error { return l.setKnown(ctx, genesisRef, genesis) })
 		}
 		if err != nil {
 			return false, err
@@ -524,7 +524,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 	// step, since most syncs have no claim left to push.
 	var claim, own, attach, tip, atip string
 	var specs []pushSpec
-	plan := func() error {
+	plan := func(ctx context.Context) error {
 		claim, specs = "", nil
 		local, known, err := l.ledgerRefs(ctx)
 		if err != nil {
@@ -589,7 +589,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 		}
 		return false, nil
 	}
-	return true, step(func() error {
+	return true, step(func(ctx context.Context) error {
 		for _, spec := range specs {
 			if err := l.setKnown(ctx, spec.Ref, spec.Src); err != nil {
 				return err
@@ -748,7 +748,7 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 		if err := l.initClone(); err != nil {
 			return err
 		}
-		if err := l.fetchRemote(ctx, held, nil); err != nil {
+		if err := l.fetchRemote(ctx, heldAt(ctx), nil); err != nil {
 			return err
 		}
 		refs, err := l.git.listRefs(ctx, genesisRef)
@@ -773,7 +773,7 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 			}
 			return fmt.Errorf("ledger: prepare registration: %w", err)
 		}
-		landed, err := l.pushAll(ctx, held)
+		landed, err := l.pushAll(ctx, heldAt(ctx))
 		if !landed && err != nil {
 			var uncertain *uncertainPushError
 			if errors.As(err, &uncertain) {
@@ -793,10 +793,10 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 		// A store that had no remote until now publishes its wikis too; a
 		// wiki the remote refuses is reported (noteUnpublished), and the next
 		// sync retries it.
-		if _, err := l.pushLocalWikis(ctx, held); err != nil {
+		if _, err := l.pushLocalWikis(ctx, heldAt(ctx)); err != nil {
 			return err
 		}
-		if err := l.fetchRemote(ctx, held, nil); err != nil {
+		if err := l.fetchRemote(ctx, heldAt(ctx), nil); err != nil {
 			return err
 		}
 		if err := l.refresh(ctx); err != nil {
@@ -934,7 +934,7 @@ func (l *Ledger) Restore(ctx context.Context, ref string) error {
 				return err
 			}
 		}
-		if err := l.fetchRemote(ctx, held, nil); err != nil {
+		if err := l.fetchRemote(ctx, heldAt(ctx), nil); err != nil {
 			return err
 		}
 		return l.refresh(ctx)

@@ -26,7 +26,7 @@ func (l *Ledger) WikiSave(ctx context.Context, e WikiEdit) (WikiSaveResult, erro
 			// first, so the save below pushes onto a ref the remote holds.
 			// Another wiki the remote refuses is only reported; this one
 			// refuses the save.
-			failed, err := l.pushLocalWikis(ctx, held)
+			failed, err := l.pushLocalWikis(ctx, heldAt(ctx))
 			if err != nil {
 				return err
 			}
