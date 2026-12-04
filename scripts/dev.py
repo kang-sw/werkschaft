@@ -27,6 +27,8 @@ The daemon is started with WS_RSRC_ROOT/WS_SKILLS_ROOT pointing at this
 checkout's agents-plugin-wsflow package, as its launcher would set them.
 """
 import argparse
+import base64
+import ctypes
 from contextlib import ExitStack
 import importlib.util
 import json
@@ -39,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -298,6 +301,170 @@ def current_health(launcher, daemon_dir: Path, timeout: float = 3.0) -> tuple[di
         raise RuntimeError(f"the running daemon is wedged: {exc}") from exc
 
 
+def _needs_windows_out_of_job_launch() -> bool:
+    """Detect a killing Job whose children cannot break away; API failures opt out."""
+    if sys.platform != "win32":
+        return False
+    override = os.environ.get("WS_DEV_DAEMON_OUT_OF_JOB")
+    if override in ("0", "1"):
+        return override == "1"
+    try:
+        from ctypes import wintypes
+
+        class BasicLimits(ctypes.Structure):
+            _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+                        ("flags", wintypes.DWORD), ("min_ws", ctypes.c_size_t),
+                        ("max_ws", ctypes.c_size_t), ("active", wintypes.DWORD),
+                        ("affinity", ctypes.c_size_t), ("priority", wintypes.DWORD),
+                        ("scheduling", wintypes.DWORD)]
+
+        class ExtendedLimits(ctypes.Structure):
+            _fields_ = [("basic", BasicLimits), ("io", ctypes.c_uint64 * 6),
+                        ("memory", ctypes.c_size_t * 4)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        kernel.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                     ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        inside = wintypes.BOOL()
+        if not kernel.IsProcessInJob(kernel.GetCurrentProcess(), None, ctypes.byref(inside)) or not inside.value:
+            return False
+        limits = ExtendedLimits()
+        if not kernel.QueryInformationJobObject(None, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
+            return False
+        flags = limits.basic.flags
+        return bool(flags & 0x2000 and not flags & (0x0800 | 0x1000))
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
+class _WindowsLaunchJob:
+    """Own the delegated starter until it exits, while allowing daemon breakaway."""
+
+    def __init__(self, root):
+        self.permit = Path(root) / "permit"
+        self.permit.touch()
+        from ctypes import wintypes
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        self.kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        self.kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        self.kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self.kernel.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.name = r"Local\ws-dev-reload-" + uuid.uuid4().hex
+        self.handle = self.kernel.CreateJobObjectW(None, self.name)
+        if not self.handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION: LimitFlags follows two LARGE_INTEGERs.
+        # The remaining fields are zero; its size is 144 on Win64 and 112 on Win32.
+        limits = ctypes.create_string_buffer(144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112)
+        ctypes.c_uint32.from_buffer(limits, 16).value = 0x2000 | 0x0800
+        if not self.kernel.SetInformationJobObject(self.handle, 9, limits, len(limits)):
+            error = ctypes.WinError(ctypes.get_last_error())
+            self.kernel.CloseHandle(self.handle)
+            raise error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.permit.unlink(missing_ok=True)
+            # Also close the admission gate: a delayed WMI runner cannot open a
+            # deleted named Job and therefore cannot start a late replacement.
+            if not self.kernel.TerminateJobObject(self.handle, 1):
+                raise ctypes.WinError(ctypes.get_last_error())
+            accounting = ctypes.create_string_buffer(48)
+            while True:
+                if not self.kernel.QueryInformationJobObject(self.handle, 1, accounting, len(accounting), None):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                if ctypes.c_uint32.from_buffer(accounting, 40).value == 0:
+                    break
+                time.sleep(0.01)
+        finally:
+            self.kernel.CloseHandle(self.handle)
+
+
+def _run_windows_out_of_job(argv: list[str], env: dict, timeout: float):
+    """WMI owns the runner, so a harness Job closing cannot kill its children."""
+    deadline = time.monotonic() + timeout
+    temp_parent = "D:/Temp" if Path("D:/Temp").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="ws-dev-reload-", dir=temp_parent) as directory, _WindowsLaunchJob(directory) as job:
+        root = Path(directory)
+        # WMI does not inherit the caller's overlay. Carry ws configuration and
+        # changed keys only, never the entire shell environment or its secrets.
+        overlay = {k: v for k, v in env.items()
+                   if k.startswith("WS_") or os.environ.get(k) != v}
+        payload = {"argv": argv, "env": overlay, "cwd": os.getcwd(), "timeout": timeout, "job": job.name,
+                   "deadline": time.time() + max(0, deadline - time.monotonic())}
+        (root / "input.json").write_text(json.dumps(payload), encoding="utf-8")
+        runner = root / "runner.py"
+        runner.write_text("""import json, os, subprocess, pathlib, ctypes, time
+from ctypes import wintypes
+root = pathlib.Path(__file__).parent
+p = json.loads((root / 'input.json').read_text(encoding='utf-8'))
+# Assignment is mandatory before executing the starter. If the caller has
+# already closed the named Job, this runner exits without launching anything.
+k = ctypes.WinDLL('kernel32', use_last_error=True)
+k.OpenJobObjectW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+k.OpenJobObjectW.restype = wintypes.HANDLE
+k.GetCurrentProcess.restype = wintypes.HANDLE
+k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+k.CloseHandle.argtypes = [wintypes.HANDLE]
+h = k.OpenJobObjectW(0x0001, False, p['job'])
+if not h:
+    raise SystemExit(1)
+if not k.AssignProcessToJobObject(h, k.GetCurrentProcess()):
+    k.CloseHandle(h)
+    raise SystemExit(1)
+k.CloseHandle(h)
+remaining = p['deadline'] - time.time()
+if remaining <= 0 or not (root / 'permit').is_file():
+    raise SystemExit(1)
+env = dict(os.environ)
+env.update(p['env'])
+try:
+    result = subprocess.run(p['argv'], env=env, cwd=p['cwd'], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=remaining)
+    stdout, stderr, code = result.stdout, result.stderr, result.returncode
+except subprocess.TimeoutExpired as exc:
+    (root / 'timeout').touch()
+    stdout, stderr, code = exc.stdout or b'', exc.stderr or b'', 1
+except Exception as exc:
+    stdout, stderr, code = b'', str(exc).encode('utf-8'), 1
+try:
+    (root / 'stdout').write_bytes(stdout)
+    (root / 'stderr').write_bytes(stderr)
+    (root / 'exit.tmp').write_text(str(code), encoding='ascii')
+    (root / 'exit.tmp').replace(root / 'exit')
+except OSError:
+    pass  # The waiting caller may have timed out and removed the directory.
+""", encoding="utf-8")
+        command = subprocess.list2cmdline([sys.executable, str(runner)])
+        quote = lambda value: "'" + value.replace("'", "''") + "'"
+        script = ("$ErrorActionPreference='Stop'; $r=Invoke-CimMethod -ClassName Win32_Process "
+                  "-MethodName Create -Arguments @{CommandLine=" + quote(command) + "}; "
+                  "if ($r.ReturnValue -ne 0) { throw ('Win32_Process.Create: ' + $r.ReturnValue) }")
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        created = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 timeout=max(0.001, deadline - time.monotonic()), check=False)
+        if created.returncode:
+            raise RuntimeError(f"WMI daemon-start delegation failed: {created.stderr}")
+        while not (root / "exit").is_file():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            time.sleep(min(0.05, remaining))
+        if (root / "timeout").exists():
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return subprocess.CompletedProcess(argv, int((root / "exit").read_text(encoding="ascii")),
+                                           (root / "stdout").read_bytes().decode("utf-8", errors="replace"),
+                                           (root / "stderr").read_bytes().decode("utf-8", errors="replace"))
+
+
 def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path = DAEMON_PACKAGE,
                      *, timeout: float = START_TIMEOUT_SECONDS) -> dict:
     env = dict(os.environ)
@@ -312,17 +479,20 @@ def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path =
         env["WS_MCP_HOLDER_PYTHON"] = sys.executable
     argv = [str(staged), "daemon-start", "--replace", "--build-time", str(build_time)]
     print("running: " + " ".join(argv))
-    proc = subprocess.run(
-        argv,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
+    if _needs_windows_out_of_job_launch():
+        proc = _run_windows_out_of_job(argv, env, timeout)
+    else:
+        proc = subprocess.run(
+            argv,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     for line in proc.stderr.splitlines():
         print(f"daemon-start: {line}")
     diagnostic = f"daemon-start exited {proc.returncode}: {proc.stdout.strip()}"
