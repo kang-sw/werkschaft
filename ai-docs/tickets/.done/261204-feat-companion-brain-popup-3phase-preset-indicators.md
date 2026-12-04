@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 21dcbb631530cc4c
 sage-review-completeness-reviewed: 21dcbb631530cc4c
+completed: 2026-12-04
 ---
 
 # Companion Brain Popup: Preset-Native 3-Phase Delivery Indicators
@@ -157,3 +158,32 @@ Owner-approved v2 mockup (commit `1cbc77bba`): `ai-docs/assets/mockups/261204/se
   locations were retained; every new file is below 40 KiB. The lead was notified.
 - omitted: remaining verification, review, visual comparison, and closure
   because the worker protocol requires a retry handoff after repeated failure.
+
+### Result (a8ff546d7) - 2026-12-04
+
+- **Scope & Compatibility (T0 transparent):** Implemented preset-native 3-phase delivery indicators for the Brain compact iframe (`/s/<rid>?frame=1&compact=1`) via `agents-plugin-tool/internal/wsdashboard/assets/dashboard-compact-delivery.css`, compact boot localization in `dashboard-shell-bridge.js`, all 11 locale tables (`js.cm.delivery.unread` / `js.cm.delivery.read`), and static stylesheet registration in `pages.go` (after `dashboard-compact-themes.css`). No server route, SSE region, store, config key, or Go template changed.
+- **Pseudo-element inventory & slot allocation (2138):**
+  - Both `.msg.user::after` and `.msg.user .bub::after` are free across all six presets; `channel` retains `.msg.user::before` (`"U"` avatar) and `.msg.user .mh::before` (`"You"`).
+  - Final allocation: `mint` uses `.msg.user::after` (outside left bottom-aligned label); `forest` uses `.msg.user .bub::after` (in-bubble bottom-right muted single check when queued, `--cm-check-fg` double check when received, with `:root[data-compact="1"][data-cm-theme="forest"] .msg.user:not(.held) > .d-acts { right: 28px; }` to keep hover/touch toolbars clear of the check); `default`, `butter`, `skyline`, and `channel` use `.msg.user.held .bub::after` (in-bubble clock) with reduced-emphasis held bubble fill (`channel` adds a 6% `--wb-fg` Material tonal wash over the flat canvas) and clean received bubbles. Non-default presets recolor `.d-outbox-row .spin` with their accent token.
+  - Because prerequisite `dashboard-compact-themes.css` does not declare `--cm-check-fg`, `dashboard-compact-delivery.css` declares `--cm-check-fg` (`#53bdeb` dark / `#34b7f1` light) on `forest` `.msg.user`.
+- **`data-cm-theme` & Rig Studio inventory (2138), (2139):** Confirmed `data-cm-theme` is always emitted on compact frames: `"default"` when `dashboard.companion_messenger_theme` is unset at first paint, `"default"` after a live `postMessage` switch from `mint` back to `default`, and `"default"` on `?frame=1&compact=1&studio=1` (so Rig Studio frames carry the same per-phase marks). Strict scoping (`:root[data-compact="1"][data-cm-theme="<id>"]`) holds with no exceptions.
+- **Locale switching (2133):** Confirmed `setLang` (`dashboard.js:759-769`) reloads shell/frames, so writing `--ws-cm-dl-unread` and `--ws-cm-dl-read` once at compact boot suffices. Verified `ko` renders `"안 읽음"` / `"읽음"`.
+- **Inherited mockup deviation (2136):** `forest` in-bubble check stands alone without an in-bubble user timestamp because compact `.msg.user .mh` is hidden by prerequisite `dashboard-compact.css`.
+- **Browser test hang root cause & fix:** The prior 240s stall in `TestCompactDeliveryBrowser` was three test-fixture gaps rather than a production send bug: (1) git-ignored `assets/generated/textfile-classic.mjs` was unbuilt in the fresh worktree (`node frontend/build.mjs --install`), causing `/s/` 404 and an uncaught `TypeError` before `#csend` binding while `send()` had an unbounded `await entered`; (2) the Go test adapter called `Index().Nudge` without `invalidateInboxNames`, `Index().Refresh()`, and `broker.wake(inboxDep, ringDep)`; (3) `appearance()` omitted `fontMessenger: ''` required by `WsShell.message`. Added `generatedAsset("textfile-classic.mjs")` preflight, `pageerror` checks, `#grid:not([inert])` readiness wait, and a 10s bounded `send()` wait with DOM/request diagnostics.
+- **Visual comparison:** Visually inspected all 20 Playwright captures in `/private/tmp/compact-delivery-captures` — `received-{mint,forest}-{dark,light}` side-by-side against v2 mockup `1cbc77bba` references (`reference-{mint,forest}-{dark,light}`) plus `queued-{default,butter,skyline,channel,mint,forest}-{dark,light}` — confirming mockup parity, `channel` held tonal separation, and non-overlapping `forest` hover `.d-acts` clearance.
+- **Brand-name grep (2112):** `git diff a050cabdb4b96b24224d212858d9e7e0f1ffe3b7..HEAD -- agents-plugin-tool/ | rg -in '^\+.*\b(kakao|kakaotalk|telegram|slack|whatsapp|wechat|imessage|discord)\b'` returned empty (`\bline\b` matched only CSS `line-height: 1;`).
+- **Verification (at `a8ff546d7d8cad7c148b1ea81d77cdb0f2a9eb93`):**
+  - `node --test agents-plugin-tool/internal/wsdashboard/frontend-compact-delivery.test.js agents-plugin-tool/internal/wsdashboard/frontend-compact-composer.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-messenger*.test.js`: 97/97 PASS (46/46 compact-delivery + compact-composer; strict CSS selector scoping, `data:image/svg+xml`-only URL check, and 40 KiB byte-cap assertions green).
+  - `npm run --prefix agents-plugin-tool/frontend verify`: 772/772 PASS.
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsi18n ./internal/wspackage ./internal/wstestutil`: PASS.
+  - `WS_PLAYWRIGHT_MODULE=... env -u WS_MCP_NAMESPACE go test -count=1 -v -run '^(TestDashboardAssetSourceAssembly|TestSessionCompactFrameRoute|TestCompactMessengerThemeFirstPaint|TestCompactDeliveryBrowser|TestAppearanceMessengerThemesBrowser)$' ./internal/wsdashboard`: ALL PASS (`TestCompactDeliveryBrowser` 10.45s covering 6x2 sending/queued/received, server-held, `studio=1`, first-paint glyph fallback, unset/default/live-switch, desktop-hover + `hover: none` touch geometry for `mint` and `forest`, `ko` locale, received baselines, full-page `.msg.user`/`.msg.held` isolation, and `<ws:view>` isolation; `TestAppearanceMessengerThemesBrowser` 3.91s).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: PASS.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+  - `git diff --check a050cabdb4b96b24224d212858d9e7e0f1ffe3b7..HEAD`: clean.
+- **Independent review (`code-review-lite`):** Initial pass (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/7f2ada27-01-findings.md`) flagged 1 Important finding (`forest` received double-check overlapped `.msg.user > .d-acts` on hover/focus and `hover: none`), fixed in `a8ff546d7d8cad7c148b1ea81d77cdb0f2a9eb93` with `right: 28px` clearance and desktop-hover + touch bounding-box assertions. Re-review (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/a5458ee2-01-findings.md`) returned clean (0 Critical / 0 Important / 0 Minor).
+
+
+
+## Resolution (2026-12-04)
+
+Implemented preset-native 3-phase delivery indicators for the compact Brain iframe across all 6 presets and dark/light themes, verified with Go/Node/Playwright acceptance tests and visual side-by-side comparison against the v2 mockup, and cleared independent code-review-lite after resolving the forest .d-acts overlap finding.
