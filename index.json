@@ -506,17 +506,7 @@
       }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
-      "registered_at": "2026-12-03T22:24:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T15:03:59Z",
-        "impl": {
-          "branch": "impl/develop/chain-plow-geek"
-        }
-      }
+      "registered_at": "2026-12-03T22:24:12Z"
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
