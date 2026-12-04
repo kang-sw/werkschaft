@@ -15,16 +15,42 @@ const ms = n => n.toFixed(1);
   const browser = await chromium.launch({headless:true});
   try {
     const context = await browser.newContext({viewport:{width:1600,height:1000}});
-    const page = await context.newPage(), errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    const streamReady = new Promise(resolve => page.on('websocket', socket => socket.once('framereceived', resolve)));
-    await page.goto(base + '/s/boardsession?frame=1');
-    await page.waitForFunction(() => window.WsJank && document.querySelector('#r-board section.topic'));
+    const tab = await context.newPage(), errors = [];
+    tab.on('pageerror', e => errors.push(e.message));
+    const streamReady = new Promise(resolve => tab.on('websocket', socket => socket.once('framereceived', resolve)));
+    await tab.route('**/__profile_host', route => route.fulfill({
+      contentType:'text/html', body:'<!doctype html><title>board profile</title><body></body>'
+    }));
+    await tab.goto(base + '/__profile_host');
+    await tab.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.id = 'profile-frame';
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+      frame.src = '/s/boardsession?frame=1';
+      document.body.append(frame);
+    });
+    const page = await (await tab.locator('#profile-frame').elementHandle()).contentFrame();
+    async function ready(label, predicate, arg) {
+      try { await page.waitForFunction(predicate, arg); }
+      catch (error) {
+        console.error(label, await page.evaluate(() => ({
+          url:location.href, recorder:!!window.WsJank, board:!!document.getElementById('r-board'),
+          topics:document.querySelectorAll('#r-board section.topic').length,
+          mode:document.documentElement.getAttribute('data-mode')
+        })), errors);
+        throw error;
+      }
+    }
+    await ready('recorder initialization', () => !!window.WsJank);
+    await ready('board region', () => !!document.getElementById('r-board'));
+    await ready('board topics', () => !!document.querySelector('#r-board section.topic'));
+    await tab.evaluate(() => document.getElementById('profile-frame').contentWindow.postMessage(
+      {wsShell:'shown',shown:true}, location.origin));
     // A real response proves the websocket is connected before the first nudge.
     await streamReady;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const samples = [], loafs = [];
-    await page.evaluate(() => {
+    await tab.evaluate(() => {
       window.profileLoafs = [];
       window.profileObserver = new PerformanceObserver(list => {
         for (const entry of list.getEntries()) window.profileLoafs.push({
@@ -40,16 +66,16 @@ const ms = n => n.toFixed(1);
     for (let round = 0; round < 8; round++) {
       const before = await page.evaluate(() => {
         WsJank.clear();
-        window.profileLoafs.length = 0;
         return document.getElementById('r-board').getAttribute('data-h');
       });
+      await tab.evaluate(() => { window.profileLoafs.length = 0; });
       const response = await fetch(process.env.WS_BOARD_PROFILE_CONTROL, {method:'POST'});
       assert.equal(response.status, 204);
       await page.waitForFunction(old => document.getElementById('r-board').getAttribute('data-h') !== old, before);
       // A frame boundary publishes the swap's LoAF to observers before collecting.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0)))));
       const sample = await page.evaluate(() => ({
-        crumbs:WsJank.getCrumbs(), loafs:window.profileLoafs.slice(),
+        crumbs:WsJank.getCrumbs(),
         topics:document.querySelectorAll('#r-board section.topic').length
       }));
       const stages = sample.crumbs.filter(c => c.kind === 'board' && c.op === 'apply' && c.region === 'board');
@@ -58,9 +84,9 @@ const ms = n => n.toFixed(1);
       assert.equal(swaps.length, 1, 'one applied board swap');
       assert.equal(sample.topics, 80, 'all topics retained');
       samples.push({stages,swap:swaps[0]});
-      loafs.push(...sample.loafs);
+      loafs.push(...await tab.evaluate(() => window.profileLoafs.slice()));
     }
-    console.log('Board swap stage profile: 80 topics, 4 changed/round, '+samples.length+' swaps');
+    console.log('Board swap stage profile: 80 topics, 8 changed/round, '+samples.length+' swaps');
     console.log('phase          median ms    max ms');
     for (const phase of phases) {
       const values = samples.map(s => s.stages.find(c => c.phase === phase).durMs);
