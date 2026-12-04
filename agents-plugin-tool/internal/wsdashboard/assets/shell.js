@@ -355,6 +355,67 @@
     return href;
   }
 
+  function railDoc(doc) {
+    if (doc && typeof doc.querySelector === "function") return doc;
+    try { return window.parent && window.parent.document; } catch (e) { return null; }
+  }
+
+  function railProjectForWorktree(doc, worktree) {
+    var root = railDoc(doc);
+    if (!root || !worktree) return "";
+    var gears = root.querySelectorAll(".rail [data-settings-worktree], .rail [data-scope-entry='repo'][data-settings-target]");
+    for (var i = 0; i < gears.length; i++) {
+      var g = gears[i];
+      var wt = g.dataset && (g.dataset.settingsWorktree || g.dataset.settingsTarget) || "";
+      if (wt !== worktree) continue;
+      var ws = g.closest && g.closest(".rws");
+      var proj = ws && ws.querySelector(".wsbar [data-scope-entry='project']");
+      if (proj && proj.dataset && proj.dataset.settingsTarget) return proj.dataset.settingsTarget;
+    }
+    return "";
+  }
+
+  function railWorkspaceFromSection(ws, worktree) {
+    if (!ws) return {target: "", name: "", worktree: worktree || ""};
+    var proj = ws.querySelector(".wsbar [data-scope-entry='project']");
+    var target = proj && proj.dataset && proj.dataset.settingsTarget || "";
+    var nm = ws.querySelector(".wsbar .nm");
+    var name = nm && nm.textContent ? nm.textContent.trim() : "";
+    var wt = worktree || "";
+    if (!wt) {
+      var repo = ws.querySelector(".rwt [data-scope-entry='repo'][data-settings-target]");
+      if (repo && repo.dataset && repo.dataset.settingsTarget) wt = repo.dataset.settingsTarget;
+    }
+    if (!wt) {
+      var bound = ws.querySelector("[data-settings-worktree]");
+      if (bound && bound.dataset && bound.dataset.settingsWorktree) wt = bound.dataset.settingsWorktree;
+    }
+    return {target: target, name: name, worktree: wt};
+  }
+
+  function railWorkspaceInfo(doc, target, worktree) {
+    var root = railDoc(doc);
+    if (!root) return {target: target || "", name: "", worktree: worktree || ""};
+    var projTarget = target || (worktree ? railProjectForWorktree(root, worktree) : "");
+    if (!projTarget) return {target: "", name: "", worktree: worktree || ""};
+    var sections = root.querySelectorAll(".rail .rws");
+    for (var i = 0; i < sections.length; i++) {
+      var proj = sections[i].querySelector(".wsbar [data-scope-entry='project']");
+      if (proj && proj.dataset && proj.dataset.settingsTarget === projTarget) {
+        return railWorkspaceFromSection(sections[i], worktree);
+      }
+    }
+    return {target: projTarget, name: "", worktree: worktree || ""};
+  }
+
+  function railActiveWorkspace(doc) {
+    var root = railDoc(doc);
+    if (!root) return {target: "", name: "", worktree: ""};
+    var activeRow = root.querySelector(".rail .rws .rs[data-active='1']");
+    var ws = activeRow && activeRow.closest ? activeRow.closest(".rws") : root.querySelector(".rail .rws");
+    return railWorkspaceFromSection(ws, "");
+  }
+
   // alpha reads a computed CSS colour's alpha: 1 when opaque, the fourth /
   // slash-separated alpha component when present (including CSS Color 4
   // color(srgb ... / 0.88) from color-mix()), and 0 for anything else
@@ -422,5 +483,5 @@
     return m;
   }
 
-  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, srcAnchor: srcAnchor, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsSame: settingsSame, settingsSelect: settingsSelect, settingsView: settingsView, settingsContext: settingsContext, settingsMerge: settingsMerge, settingsScopeHref: settingsScopeHref, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
+  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, srcAnchor: srcAnchor, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsSame: settingsSame, settingsSelect: settingsSelect, settingsView: settingsView, settingsContext: settingsContext, settingsMerge: settingsMerge, settingsScopeHref: settingsScopeHref, railProjectForWorktree: railProjectForWorktree, railWorkspaceInfo: railWorkspaceInfo, railActiveWorkspace: railActiveWorkspace, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
 })();
