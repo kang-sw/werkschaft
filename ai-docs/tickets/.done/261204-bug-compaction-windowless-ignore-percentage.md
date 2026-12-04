@@ -1,5 +1,6 @@
 ---
 title: "압축 임계치: window=0일 때 percentage 무시 및 절대 토큰 상한 유지"
+completed: 2026-12-04
 ---
 
 # Compaction Thresholds: Ignore Percentage and Preserve Absolute Token Floor When window=0
@@ -43,3 +44,10 @@ Update threshold evaluation, compaction observation, and nudge/hard-compaction f
    - Soft nudge still fires in `stageCompactionNudge` when `hard` is percent-only and `Window == 0`.
 
 Verification: run targeted Go unit tests for `internal/wsconfig` and `internal/wsagent` on `w5090` via `sys_lock.sh`.
+
+
+## Resolution (2026-12-04)
+
+Implemented in 9e1073d7dda7677eda5e9f8b2d76a7287722aefe (T0). Unknown windows now preserve absolute token caps while percentage-only thresholds remain disabled. Observation, milestones, usage metadata, usage-drop detection, and percentage-free guidance are covered by regression tests. Updated the existing native fallback threshold expectation to match the resolved absolute cap.
+
+Verification on w5090: targeted wsconfig/wsagent race tests PASS (wsagent 37.667s), full wsconfig race suite PASS (23.950s), Windows amd64 vet PASS; remote command exited 0. git diff --check clean. Independent code-review-lite review of develop...HEAD: CLEAN (b229f948-01-findings.md). No merge, push, or release performed.
