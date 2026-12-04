@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d9f7730a8522c08d
 sage-review-completeness-reviewed: d9f7730a8522c08d
+completed: 2026-12-04
 ---
 
 # Session Rail Middle Live-Activity Slot (.ract)
@@ -170,6 +171,13 @@ Add 5 keys across all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`
     2. Left-anchored placement (`6px` visual offset after `.rl`) with Style A ink colors (`reply` and `compacting` accents distinct from default muted ink).
     3. `:hover` and `:focus-within` hide `.ract` (`.drtail > *`) cleanly with zero row height shift (`28px`).
     4. Inline rename hides `.ract` and Escape restores it.
+
+### Result (f2f90e2fb) - 2026-12-04
+
+- **Landed** (`93bcd8934..f2f90e2fb`): `RailRow.ActStage` + `railActStage` (compacting > tool/toolprep/PhaseTool > subagent > reply > working; `""` when `!Working || Approval != nil`) and `RailAct*` constants in `pageview_rail_row.go`; `<span class="ract"[ data-act]>` as first child of `.drtail` with literal `{{t "rail.act.*"}}` calls in `dashboard.tmpl`; five `rail.act.*` keys in all 11 `wsi18n` tables (`93bcd8934`). `mergeRows` (`rail.js`) normalizes text-only `.ract` on both comparison clones and patches `data-act`/`textContent` in place with zero class mutations, falling back to full `.rs` replacement for a missing live `.ract`, element children, any attribute other than `class`/`data-act` on the live or incoming `.ract`, `data-ms` changes, and working↔idle; `railRename()` hides `.ract`; Style A tokens and Priority 1 > 2 > 3 rules in `dashboard-rail-leads.css` only (`9799f9726`, `6486c9eab`). Go stage/markup tests in `rail_test.go`; Playwright coverage in `rail-hover.browser.cjs` (in-place stage chain, hover-only, fallbacks incl. stray live attribute), `rail-row-meta.browser.cjs` and `rail-horizontal-scroll.browser.cjs` (dark/light 200–280px collapse, unclipped `.when`/`.chip`/`.hb`/`.sbn`, 6px anchor, ink, hover/focus hide at 28px, rename hide/restore) (`addff9fe3`, `6486c9eab`, `f2f90e2fb`).
+- **Decisions:** `.rail .drslot` gains `display: inline-flex; align-items: center` (leads css) so timestamp rows keep the single-line height instead of a 19.5px inline strut. Approval-row width assertion in `rail-horizontal-scroll.browser.cjs` now checks `.chip` unclipped plus positive title space rather than the generic 80/40px floors, because `.drtail { min-width: min-content }` (2117)=b protects Priority 1 chips over Priority 2 titles. The `plainlong` fixture became a working `PhaseTool` row to exercise `.ract` collapse; the pre-existing hover loop then raced the viewer-triggered worktree-admission region swap (`railworktrees.go` `l.viewers > 0`), fixed by waiting for admission attributes and atomic `page.evaluate` reads (`f2f90e2fb`). Lite review: one Important (stray live `.ract` attribute kept in place) fixed in `6486c9eab`.
+- **Verification (w5090 unless noted):** `go test -count=1 ./internal/wsi18n/...` ok; `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wsi18n/...` clean; `go test -count=1 ./internal/wsdashboard` (full, at `93bcd8934`) ok; `go test -v -count=1 ./internal/wsdashboard -run 'Test(Rail|CSSClassesDoNotCollide)'` at `6486c9eab`: all pass except `TestRailSessionRowBrowser` (line 76, documented in `79bb8062b`), `TestRailNavigationBrowser`, `TestRailWorktreeAdmissionBrowser`, `TestRailWsbarGearLayoutBrowser` — all four also fail on base `b3d974bf1` in the same environment (unbuilt `textfile-classic.mjs` / pre-existing) — and the then-flaky `TestRailHorizontalScrollBrowser`, fixed in `f2f90e2fb` (8/8 consecutive pass, plus `TestRailHoverUpdatesBrowser` and `TestRailRowMetaBrowser` pass). Local: `node --test rail-horizontal-scroll.test.cjs css-layers.test.cjs` 9/9 pass; `dashboard-rail.css` untouched; zero added `:has(`.
+- **Visual:** resting and hovered captions (dark/light, 200px and 260px) compared side by side against `ai-docs/assets/mockups/261204/session-rail-middle-activity-slot/index.html` Style A + Left-anchored: match (captures kept out of the repo).
 
 ## Verification
 
