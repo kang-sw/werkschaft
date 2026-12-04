@@ -621,6 +621,7 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.closedTurnID = c.rec.DurableClosedTurnID
 		spec.recoverExec = c.r.recoverModelExec(c.rec.ReplyID, c.rec.OpenGen)
 		spec.compactState = c.r.compactionState(c.rec.ReplyID)
+		spec.summarizeCompaction = c.werkCompactionSummarizer()
 		spec.sessionSecret = c.rec.WSKey
 		spec.sessionConfig = c.sessionConfigProvider()
 	}

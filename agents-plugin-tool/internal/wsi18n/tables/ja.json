@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · スイムレーン",
   "js.tmap.view.c": "C · 星座",
   "js.tmap.view.group": "表示",
+  "js.toast.daemon_reloaded": "デーモンがリロードされました",
+  "js.toast.daemon_reloaded_version": "デーモンがリロードされました ({0})",
   "js.toast.copied": "{0} をコピーしました",
   "js.toast.copydone": "コピーしました",
   "js.toast.copyfail": "コピーできませんでした: {0}",

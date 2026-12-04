@@ -444,6 +444,20 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 	return visible
 }
 
+// codeModeDiscoveryTools aligns ws/doc with the ChildSafeWSTools gate used
+// by ws/do. callDiscoveryTools also serves ws/call and keeps its own contract.
+func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bool) []map[string]any {
+	aliases := s.connectionDescriptor().aliases
+	var visible []map[string]any
+	for _, tool := range s.callDiscoveryTools(key, entry, found) {
+		name := aliases.canonical(tool["name"].(string))
+		if s.readOnlyChildSafeRefusal(name) == "" {
+			visible = append(visible, tool)
+		}
+	}
+	return visible
+}
+
 // sessionToolAccess is the shared keyed capability gate for execution and
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.

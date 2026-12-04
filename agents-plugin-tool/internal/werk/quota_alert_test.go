@@ -155,7 +155,7 @@ func TestAgentTurnEndEmitsUsageLimitFields(t *testing.T) {
 				t.Fatalf("New: %v", err)
 			}
 			defer a.Close()
-			a.runTurn(context.Background(), "hello")
+			a.runTurn(context.Background(), nil, "hello")
 			var end *Line
 			for i := range lines {
 				if lines[i].T == LineTurnEnd {
