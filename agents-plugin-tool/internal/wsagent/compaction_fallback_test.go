@@ -20,6 +20,9 @@ func newNativeFallbackLead(t *testing.T) (*Runner, *wsCompactBackend, *conv, *ws
 	if err := resolver.Set("compaction.lead_hard."+BackendClaude, "250k", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
+	if err := resolver.Set(wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
 	NotifyCompactionConfigChanged()
 	if _, err := r.Send(id, "work"); err != nil {
 		t.Fatal(err)
@@ -550,6 +553,8 @@ func TestNativeFallbackScopeAndSendErrorExceptions(t *testing.T) {
 		}
 		c.rec.CompanionRole = ""
 		c.summaryCache.mode[c.rec.Backend] = true
+		c.summaryCache.wired = true
+		c.summaryCache.selfSupported[c.rec.Backend] = true
 		if c.gatesAutoNativeFallback() {
 			t.Error("pooled lead behind fallback gate")
 		}

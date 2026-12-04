@@ -396,8 +396,8 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 }
 
 func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pool-failure=%v", fail), func(t *testing.T) {
+	for _, mode := range []string{"success", "failure", "self_success", "interrupt", "threshold_interrupt"} {
+		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
 			// The shared helper writes Codex credentials for non-Claude harnesses.
 			slot, _ := reg.ResolveSlot(BackendAgy, "slot-next")
@@ -406,11 +406,20 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			var mu sync.Mutex
 			var reports []TurnReport
 			runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, func(o *Options) {
+				if mode == "threshold_interrupt" {
+					// Natural-end rotation without native command support reaches the pool directly.
+					reg := o.Backends[BackendAgy]
+					reg.NativeCompaction = &CompactionProtocol{}
+					o.Backends[BackendAgy] = reg
+				}
 				o.Report = func(rep TurnReport) { mu.Lock(); defer mu.Unlock(); reports = append(reports, rep) }
 			})
 			pool := newControlledSummaryPool()
-			if fail {
+			if mode == "failure" {
 				pool.err = context.DeadlineExceeded
+			}
+			if mode == "self_success" {
+				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"worker self checkpoint"}`}}
 			}
 			installPooledSummary(t, runner, pool)
 			lead, err := runner.CreateLead(BackendAgy, runner.opts.Config.RepoRoot, LeadOptions{})
@@ -431,11 +440,17 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			})
 			c := runner.conv(worker.ID)
 			c.do(func() {
-				c.quotaFailoverSlot = "slot-next"
-				c.endTurn("429 exhausted", false)
+				if mode == "threshold_interrupt" {
+					// A ws worker rotates at its natural turn-end threshold without reopening the logical turn.
+					c.handle(hardUsage(550_000, 1_000_000))
+					c.endTurn("", false)
+				} else {
+					c.quotaFailoverSlot = "slot-next"
+					c.endTurn("429 exhausted", false)
+				}
 			})
 			req := awaitSummaryRequest(t, pool)
-			if req.Acquire.AccountSlotID != "slot-next" {
+			if mode != "threshold_interrupt" && req.Acquire.AccountSlotID != "slot-next" {
 				t.Fatalf("summary used wrong quota target: %+v", req.Acquire)
 			}
 			c.do(func() {
@@ -446,12 +461,39 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			mu.Lock()
 			n := len(reports)
 			mu.Unlock()
-			if n != 0 {
+			if n != 0 && mode != "threshold_interrupt" {
 				t.Fatalf("premature reports=%d", n)
 			}
 			starts, _, _ := b.snapshot()
 			if len(starts) != 1 {
 				t.Fatalf("retired before summary: %d", len(starts))
+			}
+			if strings.Contains(mode, "interrupt") {
+				var pending *pendingRotation
+				c.do(func() { pending = c.summaryPending })
+				if _, _, err := runner.Interrupt(worker.ID); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-pending.done:
+				default:
+					t.Fatal("Interrupt returned without finishing rotation")
+				}
+				waitWSCompact(t, "interrupted worker report delivered", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+				c.do(func() {
+					if c.rec.TurnOpen || c.rec.PendingCompaction != nil || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" {
+						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand)
+					}
+				})
+				st, err := runner.Get(worker.ID)
+				if err != nil || st.Compacting {
+					t.Fatalf("dashboard remains compacting: %+v err=%v", st, err)
+				}
+				starts, _, _ := b.snapshot()
+				if len(starts) != 1 {
+					t.Fatalf("interrupted worker replaced holder: %d", len(starts))
+				}
+				return
 			}
 			close(pool.release)
 			waitWSCompact(t, "quota continuation", func() bool {
@@ -462,6 +504,23 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				s, _ := b.latest().sent()
 				return len(s) == 1
 			})
+			_, audit := b.latest().audits()
+			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
+				t.Fatalf("worker checkpoint missing: %+v", audit)
+			}
+			if mode == "self_success" && !strings.Contains(audit[0].Out, "worker self checkpoint") {
+				t.Fatal(audit[0].Out)
+			}
+			pool.mu.Lock()
+			calls := append([]EphemeralRequest(nil), pool.requests...)
+			pool.mu.Unlock()
+			wantCalls := 1
+			if mode == "failure" || mode == "self_success" {
+				wantCalls = 2
+			}
+			if len(calls) != wantCalls || (wantCalls == 2 && calls[1].Attribution.Role != "compaction-self-fallback") {
+				t.Fatalf("worker attempts=%+v", calls)
+			}
 			mu.Lock()
 			n = len(reports)
 			mu.Unlock()
