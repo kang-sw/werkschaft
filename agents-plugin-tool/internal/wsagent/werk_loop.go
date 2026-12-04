@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // werkLoop runs a session in the daemon and delivers typed events to the
@@ -87,6 +88,14 @@ func (b WerkBackend) startLoop(ctx context.Context, spec StartSpec) (Process, er
 		return nil, err
 	}
 	spec.modelContextWindow = func(model string) int64 { return b.providerContextWindow(spec.Provider, model) }
+	// Keep inference capabilities pinned to the endpoint this client actually uses,
+	// even if the endpoint registry changes during an active session.
+	effortKey := func(model string) wsmeta.WerkEffortKey {
+		return wsmeta.WerkEffortKey{Provider: string(endpoint.Provider), Endpoint: endpoint.BaseURL, Model: model}
+	}
+	spec.normalizeWerkEffort = func(model, effort string) (string, bool) { return b.efforts.normalize(effortKey(model), effort) }
+	spec.Effort, spec.omitWerkReasoning = spec.normalizeWerkEffort(spec.Model, spec.Effort)
+	spec.onWerkEffortUnsupported = func(model, requested string, supported []string) { b.efforts.learn(effortKey(model), supported) }
 	if wsconfig.IsLocalWerkProvider(spec.Provider) {
 		b.providerContextWindow(spec.Provider, spec.Model)
 	}
@@ -263,6 +272,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.Lead = spec.Lead != nil
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
+		cfg.SummarizeCompaction = spec.summarizeCompaction
 		if !rigStudio {
 			cfg.Skills = discoverWerkSkills(spec)
 		}
@@ -279,6 +289,9 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		}
 	}
 	cfg.ContextWindow = spec.modelContextWindow
+	cfg.NormalizeEffort = spec.normalizeWerkEffort
+	cfg.OmitReasoning = spec.omitWerkReasoning
+	cfg.OnEffortUnsupported = spec.onWerkEffortUnsupported
 	if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) {
 		cfg.WebSearch = resolveWerkWebSearchPolicy(spec.sessionConfig)
 	} else {

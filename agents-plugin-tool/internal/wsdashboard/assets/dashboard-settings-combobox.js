@@ -147,12 +147,20 @@ var WsSettingsCombobox = (function () {
     return out;
   }
 
-  function effortOptions(harnessName) {
+  function effortOptions(harnessName, model, provider, current) {
     var h = harnessEntry(harnessName);
-    if (!h || !Array.isArray(h.efforts)) return [];
-    return h.efforts
-      .filter(function (e) { return Boolean(e); })
-      .map(function (e) { return { id: String(e) }; });
+    var werk = String(harnessName || "").trim().toLowerCase() === "werk";
+    var picked = werk ? modelSelection(String(model || ""), provider) : { model: model || "", provider: provider || "" };
+    var entry = h && Array.isArray(h.models) && h.models.find(function (m) {
+      return m && m.id === picked.model && (m.provider || (werk ? "openrouter" : "")) === (picked.provider || (werk ? "openrouter" : ""));
+    });
+    var efforts = entry && Array.isArray(entry.efforts) && entry.efforts.length ? entry.efforts : h && h.efforts;
+    var ids = [""];
+    (Array.isArray(efforts) ? efforts : []).forEach(function (e) {
+      if (e && ids.indexOf(String(e)) < 0) ids.push(String(e));
+    });
+    if (current && ids.indexOf(current) < 0) ids.push(current);
+    return ids.map(function (id) { return { id: id, tag: id ? "" : "—" }; });
   }
 
   function fuzzyScore(id, qq) {

@@ -165,6 +165,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	migrateCredentials(credentials, logw)
 	stats := &streamStats{}
 	d := &Daemon{
+		bootID:             newDaemonBootID(),
 		initialRefreshDone: make(chan struct{}),
 
 		dir:                        opts.Dir,

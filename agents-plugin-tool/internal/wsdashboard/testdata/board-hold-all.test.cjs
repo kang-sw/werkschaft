@@ -1,0 +1,449 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
+
+const enTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'en.json'), 'utf8'));
+const gallerySource = readAssetSource('wsdashboard', 'gallery.js');
+const cardsSource = readAssetSource('wsdashboard', 'cards.js');
+const confirmSource = readAssetSource('wsdashboard', 'confirm.js');
+const overviewSource = readAssetSource('wsdashboard', 'overview.js');
+const mountSource = readAssetSource('wsdashboard', 'dashboard-board-mount.js');
+const pillSource = readAssetSource('wswhiteboard', 'pill.js');
+
+function extractHoldAllAction() {
+  const from = mountSource.indexOf('holdAll: worktree ? null :');
+  const to = mountSource.indexOf('\n        },', from);
+  assert(from >= 0 && to > from, 'holdAll handler present in dashboard-board-mount.js');
+  return '({' + mountSource.slice(from, to) + '}).holdAll';
+}
+
+function makeHarness(opts = {}) {
+  let layoutReads = 0;
+  function matchSingle(el, sel) {
+    sel = sel.trim();
+    if (!sel) return false;
+    if (sel.startsWith(':scope > ')) sel = sel.slice(9).trim();
+    const m = sel.match(/^([a-z0-9]*)((?:[.#][\w-]+|\[[\w-]+(?:\^?="[^"]*")?\]|:not\(\[[\w-]+\]\))*)$/i);
+    if (!m) return false;
+    if (m[1] && el.tagName !== m[1].toUpperCase()) return false;
+    const tokens = m[2].match(/[.#][\w-]+|\[[\w-]+(?:\^?="[^"]*")?\]|:not\(\[[\w-]+\]\)/g) || [];
+    return tokens.every((tok) => {
+      if (tok[0] === '.') return el.classList.contains(tok.slice(1));
+      if (tok[0] === '#') return el.getAttribute('id') === tok.slice(1);
+      if (tok.startsWith(':not([')) return !el.hasAttribute(tok.slice(6, -2));
+      const pfx = tok.indexOf('^=');
+      if (pfx >= 0) return String(el.getAttribute(tok.slice(1, pfx)) || '').startsWith(tok.slice(pfx + 3, -2));
+      const eq = tok.indexOf('=');
+      if (eq < 0) return el.hasAttribute(tok.slice(1, -1));
+      return el.getAttribute(tok.slice(1, eq)) === tok.slice(eq + 2, -2);
+    });
+  }
+  class El {
+    constructor(tag, attrs = {}, children = []) {
+      this.nodeType = 1;
+      this.tagName = String(tag).toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = {};
+      this.captureListeners = {};
+      this.hidden = !!attrs._hidden;
+      this.disabled = false;
+      this.inert = false;
+      this.open = !!attrs._open;
+      this.checked = !!attrs._checked;
+      this.value = attrs._value || '';
+      this._text = attrs._text || '';
+      this._html = '';
+      this.style = {
+        props: {},
+        setProperty(k, v) { this.props[k] = v; },
+        getPropertyValue(k) { return this.props[k] || ''; },
+        removeProperty(k) { delete this.props[k]; }
+      };
+      for (const [k, v] of Object.entries(attrs)) {
+        if (!k.startsWith('_')) this.attrs[k] = String(v);
+      }
+      const me = this;
+      this.classList = {
+        contains: (c) => (me.attrs.class || '').split(/\s+/).filter(Boolean).includes(c),
+        add: (...cs) => {
+          const s = new Set((me.attrs.class || '').split(/\s+/).filter(Boolean));
+          cs.forEach((c) => { if (c) s.add(c); });
+          me.attrs.class = Array.from(s).join(' ');
+        },
+        remove: (...cs) => {
+          const drop = new Set(cs);
+          me.attrs.class = (me.attrs.class || '').split(/\s+/).filter((x) => x && !drop.has(x)).join(' ');
+        },
+        toggle: (c, on) => {
+          const want = on === undefined ? !me.classList.contains(c) : !!on;
+          if (want) me.classList.add(c); else me.classList.remove(c);
+          return want;
+        }
+      };
+      for (const ch of children) this.appendChild(ch);
+    }
+    get parentElement() { return this.parentNode; }
+    get firstChild() { return this.children[0] || null; }
+    get firstElementChild() { return this.children.find((c) => c.nodeType === 1) || null; }
+    get lastChild() { return this.children[this.children.length - 1] || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.children.indexOf(this);
+      return i >= 0 ? this.parentNode.children[i + 1] || null : null;
+    }
+    get nextElementSibling() { return this.nextSibling; }
+    get childNodes() { return this.children; }
+    get attributes() {
+      return Object.entries(this.attrs).map(([name, value]) => ({ name, value }));
+    }
+    get className() { return this.attrs.class || ''; }
+    set className(v) { this.attrs.class = String(v); }
+    get id() { return this.attrs.id || ''; }
+    set id(v) { this.attrs.id = String(v); }
+    get title() { return this.attrs.title || ''; }
+    set title(v) { this.attrs.title = String(v); }
+    get innerHTML() { return this._html; }
+    set innerHTML(v) { this._html = String(v); }
+    get textContent() {
+      if (!this.children.length) return this._text;
+      return this._text + this.children.map((c) => c.textContent).join('');
+    }
+    set textContent(v) {
+      this._text = String(v);
+      this.children.forEach((c) => { c.parentNode = null; });
+      this.children = [];
+    }
+    get isConnected() {
+      for (let p = this; p; p = p.parentNode) if (p === html) return true;
+      return false;
+    }
+    get offsetParent() { layoutReads++; return this; }
+    get offsetWidth() { layoutReads++; return 200; }
+    get offsetHeight() { layoutReads++; return 40; }
+    get scrollWidth() { layoutReads++; return 200; }
+    get clientWidth() { layoutReads++; return 200; }
+    getBoundingClientRect() { layoutReads++; return { top: 0, bottom: 200, left: 0, right: 400, width: 400, height: 200 }; }
+    hasAttribute(k) { return k in this.attrs; }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    matches(sel) { return sel.split(',').some((p) => matchSingle(this, p)); }
+    appendChild(n) {
+      if (!n) return n;
+      if (n.parentNode) n.parentNode.removeChild(n);
+      n.parentNode = this;
+      this.children.push(n);
+      return n;
+    }
+    insertBefore(n, ref) {
+      if (n.parentNode) n.parentNode.removeChild(n);
+      n.parentNode = this;
+      const i = ref ? this.children.indexOf(ref) : -1;
+      if (i < 0) this.children.push(n); else this.children.splice(i, 0, n);
+      return n;
+    }
+    removeChild(n) {
+      const i = this.children.indexOf(n);
+      if (i >= 0) this.children.splice(i, 1);
+      n.parentNode = null;
+      return n;
+    }
+    remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+    contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false; }
+    focus() { doc.activeElement = this; }
+    blur() { if (doc.activeElement === this) doc.activeElement = body; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.dispatchEvent({ type: 'close' }); }
+    click() {
+      const ev = { type: 'click', target: this, detail: 1, clientX: 50, clientY: 50, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
+      this.dispatchEvent(ev);
+    }
+    closest(sel) {
+      const parts = sel.split(',').map((s) => s.trim());
+      for (let p = this; p; p = p.parentNode) {
+        if (parts.some((part) => matchSingle(p, part))) return p;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const parts = sel.split(',').map((s) => s.trim()).filter(Boolean);
+      const out = [];
+      for (const s of parts) {
+        if (s.includes(' > ')) {
+          const fromScope = s.startsWith(':scope > ');
+          const chain = (fromScope ? s.slice(9) : s).split(' > ').map((x) => x.trim());
+          let cur = fromScope ? [this] : this.querySelectorAll(chain.shift());
+          for (const seg of chain) {
+            const next = [];
+            for (const node of cur) for (const ch of node.children) if (matchSingle(ch, seg)) next.push(ch);
+            cur = next;
+          }
+          for (const hit of cur) if (!out.includes(hit)) out.push(hit);
+        } else {
+          const walk = (node) => {
+            for (const ch of node.children) {
+              if (matchSingle(ch, s) && !out.includes(ch)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(this);
+        }
+      }
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    addEventListener(type, fn, cap) {
+      const map = cap === true || (cap && cap.capture) ? this.captureListeners : this.listeners;
+      (map[type] ||= []).push(fn);
+    }
+    removeEventListener(type, fn, cap) {
+      const map = cap === true || (cap && cap.capture) ? this.captureListeners : this.listeners;
+      if (map[type]) map[type] = map[type].filter((f) => f !== fn);
+    }
+    dispatchEvent(evt, bubbles = evt && evt.bubbles !== false) {
+      const e = Object.assign({ target: this, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this._stopped = true; }, stopImmediatePropagation() { this._imm = true; } }, evt);
+      const pathNodes = [];
+      for (let p = this; p; p = p.parentNode) pathNodes.push(p);
+      for (let i = pathNodes.length - 1; i >= 0; i--) {
+        for (const fn of (pathNodes[i].captureListeners[e.type] || []).slice()) {
+          fn(e);
+          if (e._imm) return e;
+        }
+      }
+      if (!bubbles) {
+        for (const fn of (this.listeners[e.type] || []).slice()) {
+          fn(e);
+          if (e._imm) break;
+        }
+        return e;
+      }
+      for (const p of pathNodes) {
+        for (const fn of (p.listeners[e.type] || []).slice()) {
+          fn(e);
+          if (e._imm) return e;
+        }
+        if (e._stopped) break;
+      }
+      return e;
+    }
+  }
+
+  const html = new El('html', { 'data-rid': 'sess-ui' });
+  const body = new El('body');
+  const grid = new El('main', { class: 'dgrid live' });
+  const bcol = new El('div', { id: 'bcol' });
+  const board = new El('div', { id: 'r-board', class: 'r-board' });
+  bcol.appendChild(board);
+  grid.appendChild(bcol);
+  body.appendChild(grid);
+  html.appendChild(body);
+  const doc = {
+    documentElement: html,
+    body,
+    activeElement: body,
+    createElement: (tag) => new El(tag),
+    createElementNS: (_ns, tag) => new El(tag),
+    getElementById: (id) => html.querySelector('#' + id),
+    querySelector: (sel) => html.querySelector(sel),
+    querySelectorAll: (sel) => html.querySelectorAll(sel),
+    addEventListener: (t, fn, c) => html.addEventListener(t, fn, c),
+    removeEventListener: (t, fn, c) => html.removeEventListener(t, fn, c),
+    dispatchEvent: (e) => html.dispatchEvent(e),
+    fonts: null
+  };
+
+  function makeAsk(id, kind = 'policy') {
+    const holdBtn = new El('button', { class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': 'false' });
+    if (kind === 'check') {
+      const inp = new El('input', { type: 'checkbox' });
+      return new El('div', { class: 'ckrow', id: 'item-' + id, 'data-id': String(id) }, [new El('label', { class: 'ck' }, [inp]), holdBtn]);
+    }
+    const note = new El('textarea', { class: 'note' });
+    return new El('div', { class: 'card policy', id: 'item-' + id, 'data-id': String(id) }, [note, holdBtn]);
+  }
+  function makeTopic(name, children, state = 'awaiting-confirmation') {
+    const tname = new El('span', { class: 'tname', _text: name });
+    const pinBtn = new El('button', { class: 'btn mini tpin', 'aria-pressed': 'false' });
+    const foldBtn = new El('button', { class: 'btn mini t-fold', 'aria-expanded': 'true' });
+    const maxBtn = new El('button', { class: 'btn mini d-max' });
+    const tbar = new El('div', { class: 'tbar' }, [tname, pinBtn, foldBtn, maxBtn]);
+    const sec = new El('section', {
+      class: 'topic', id: 'topic-' + name, 'data-topic': name, 'data-state': state, 'data-open-asks': 'true', 'data-size': 'base'
+    }, [new El('div', { class: 'tophead' }, [tbar]), new El('div', { class: 'tbody wb-asks' }, children)]);
+    return sec;
+  }
+
+  const fetches = [], toasts = [], store = new Map();
+  const win = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener: (t, fn, c) => html.addEventListener(t, fn, c),
+    removeEventListener: (t, fn, c) => html.removeEventListener(t, fn, c),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
+    WsToast: { show(msg, toastOpts) { toasts.push({ msg, opts: toastOpts }); return { close() {} }; } },
+    fetch(url, init) {
+      return new Promise((resolve) => { fetches.push({ url, body: JSON.parse(init.body), resolve }); });
+    }
+  };
+  const wsT = (k, ...args) => String(enTable[k] || k).replace(/\{(\d+)\}/g, (_, i) => args[i]);
+  const wsTn = (k, n) => wsT(n === 1 ? k + '.one' : k + '.other', String(n));
+
+  const ctx = vm.createContext({
+    window: win, document: doc, Map, Set, Array, Promise, Math, String, Number, Boolean, Error, Object, JSON,
+    parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver,
+    CustomEvent: function (t, o) { return Object.assign({ type: t }, o || {}); },
+    Event: function (t, o) { return Object.assign({ type: t }, o || {}); },
+    setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+    getComputedStyle: () => ({ overflowY: 'visible', scrollPaddingTop: '0', getPropertyValue: () => '' }),
+    wsT, wsTn, toast(msg, toastOpts) { win.WsToast.show(msg, toastOpts); }, worktree: !!opts.worktree
+  });
+  vm.runInContext(gallerySource, ctx);
+  vm.runInContext(cardsSource, ctx);
+  vm.runInContext(confirmSource, ctx);
+  vm.runInContext(overviewSource, ctx);
+  const holdAllFn = vm.runInContext(extractHoldAllAction(), ctx);
+
+  return {
+    El, doc, html, body, board, win, fetches, toasts, makeAsk, makeTopic, wsT, wsTn,
+    resetReads() { layoutReads = 0; },
+    reads() { return layoutReads; },
+    mount() {
+      win.WsCards.mount(board, {
+        key: 'k1',
+        load: (k) => store.get(k) || null,
+        save: (k, v) => { if (v === null) store.delete(k); else store.set(k, v); },
+        host: bcol,
+        mode: () => ({ width: 1200, tabs: false }),
+        layout: () => {},
+        toolbar: {
+          overview: () => { if (win.WsOverview) win.WsOverview.toggle(); },
+          filter: (run) => run(),
+          download: opts.worktree ? null : () => {},
+          files: null,
+          stageFill: () => {},
+          holdAll: holdAllFn
+        }
+      });
+    },
+    bootPill() { vm.runInContext(pillSource, ctx); return win.wbPill; }
+  };
+}
+
+test('worktree mode omits .board-hold-all and live mode renders it beside #board-audit-slot with #i-pause', () => {
+  const wt = makeHarness({ worktree: true });
+  wt.mount();
+  assert.equal(wt.board.querySelector('.board-hold-all'), null);
+
+  const live = makeHarness({ worktree: false });
+  live.board.appendChild(live.makeTopic('t1', [live.makeAsk(1)]));
+  live.mount();
+  live.bootPill();
+  const btn = live.board.querySelector('.board-hold-all');
+  const vdiv = live.board.querySelector('.board-acts-vdiv');
+  const auditSlot = live.board.querySelector('#board-audit-slot');
+  assert.ok(btn, 'live board renders .board-hold-all');
+  assert.match(btn.innerHTML, /<use href="#i-pause"\/>/);
+  assert.equal(vdiv.nextElementSibling, auditSlot, 'preserves .board-acts-vdiv + #board-audit-slot');
+  assert.equal(auditSlot.nextElementSibling, btn, 'places .board-hold-all immediately beside #board-audit-slot');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.title, live.wsTn('js.board.toolbar.hold_all.title', 1));
+});
+
+test('toolbar button syncs with zero layout reads across fold, details toggle, max, and pill state', () => {
+  const h = makeHarness();
+  const det = new h.El('details', { _open: false }, [h.makeAsk(2)]);
+  const t1 = h.makeTopic('t1', [h.makeAsk(1), det]);
+  h.board.appendChild(t1);
+  h.mount();
+  h.bootPill();
+  const btn = h.board.querySelector('.board-hold-all');
+
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.title, 'Hold 1 visible open ask for later');
+
+  // Opening closed <details> fires non-bubbling toggle captured by #r-board with zero layout reads.
+  h.resetReads();
+  det.open = true;
+  det.dispatchEvent({ type: 'toggle', bubbles: false }, false);
+  assert.equal(h.reads(), 0);
+  assert.equal(btn.title, 'Hold 2 visible open asks for later');
+
+  // Folding topic via .t-fold button disables hold-all immediately.
+  t1.querySelector('.t-fold').click();
+  assert.equal(t1.getAttribute('data-size'), 'fold');
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.title, 'No visible open asks to hold');
+
+  // Direct syncHoldAll performs zero layout reads and honors [data-max] / [data-overview-live] on folded topics.
+  h.resetReads();
+  t1.setAttribute('data-max', '');
+  h.win.WsCards.syncHoldAll();
+  assert.equal(h.reads(), 0);
+  assert.equal(btn.disabled, false);
+  t1.removeAttribute('data-max');
+  h.win.WsCards.syncHoldAll();
+  assert.equal(h.reads(), 0);
+  assert.equal(btn.disabled, true);
+
+  // Unfolding re-enables with 2 open asks; drafting + per-item hold disables synchronously with 0 layout reads.
+  t1.querySelector('.t-fold').click();
+  assert.equal(btn.disabled, false);
+  h.resetReads();
+  t1.querySelector('textarea.note').value = 'reply';
+  t1.querySelector('textarea.note').dispatchEvent({ type: 'input', bubbles: true });
+  h.doc.getElementById('item-2').querySelector('.wb-hold-toggle').click();
+  assert.equal(h.reads(), 0);
+  assert.equal(btn.disabled, true);
+});
+
+test('holdAll modal confirmation intersects open asks mid-modal and toasts + rolls back on failure', async () => {
+  const h = makeHarness();
+  const a1 = h.makeAsk(1);
+  const a2 = h.makeAsk(2);
+  const a3 = h.makeAsk(3);
+  const t1 = h.makeTopic('t1', [a1, a2, a3]);
+  h.board.appendChild(t1);
+  h.mount();
+  h.bootPill();
+  const btn = h.board.querySelector('.board-hold-all');
+  assert.equal(btn.title, 'Hold 3 visible open asks for later');
+
+  // Clicking opens wsConfirm with primary tone (.pbtn.go).
+  btn.click();
+  const dlg = h.body.querySelector('dialog.ws-confirm');
+  assert.ok(dlg);
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 3 visible open asks for later?');
+  const yes = dlg.querySelector('.pbtn.go');
+  assert.ok(yes, 'confirm action uses primary .pbtn.go');
+
+  // Mid-modal mutation: user types draft in #2 while modal is open.
+  a2.querySelector('textarea.note').value = 'typing...';
+  a2.querySelector('textarea.note').dispatchEvent({ type: 'input', bubbles: true });
+
+  // Confirming intersects [1, 2, 3] with fresh visibleOpenAsks -> only ['1', '3'].
+  yes.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.fetches.length, 1);
+  assert.deepEqual(Array.from(h.fetches[0].body.ids), ['1', '3']);
+  assert.equal(h.fetches[0].body.held, true);
+  assert.equal(a1.classList.contains('wb-held'), true);
+  assert.equal(a2.classList.contains('wb-held'), false);
+  assert.equal(a3.classList.contains('wb-held'), true);
+
+  // Failing server response rolls back holds and emits warning toast.
+  h.fetches[0].resolve({ ok: false, status: 500 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(a1.classList.contains('wb-held'), false);
+  assert.equal(a3.classList.contains('wb-held'), false);
+  assert.equal(h.toasts.length, 1);
+  assert.equal(h.toasts[0].msg, 'Could not save holds. Your asks are still open.');
+  assert.equal(h.toasts[0].opts.kind, 'warn');
+});

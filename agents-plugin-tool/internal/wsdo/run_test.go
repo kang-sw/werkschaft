@@ -501,3 +501,34 @@ func TestRunRejectedUnreadableValuesDoNotPanic(t *testing.T) {
 		t.Fatalf("expected watchdog error for looping toString, got %v", r.Err)
 	}
 }
+
+func TestRunStaticDiagnosticsAppearOnce(t *testing.T) {
+	for _, code := range []string{"ws.unknown();", "ws.unknown();\nws.missing();"} {
+		t.Run(code, func(t *testing.T) {
+			r := executeTest(code, func(context.Context, CallRequest) CallResult {
+				t.Fatal("static refusal invoked a tool")
+				return CallResult{}
+			}, Limits{})
+			wantCount := strings.Count(code, "\n") + 1
+			if !r.StaticRefused || len(r.StaticDiagnostics) != wantCount || r.Err == nil || r.PrimaryErr != r.Err {
+				t.Fatalf("static error contract: %+v", r)
+			}
+			wantHeader := fmt.Sprintf("error: static validation failed (%d issue(s))\n", wantCount)
+			if !strings.HasPrefix(r.Formatted, wantHeader) {
+				t.Fatal(r.Formatted)
+			}
+			for _, d := range r.StaticDiagnostics {
+				line := fmt.Sprintf("L%d %s", d.Line, d.Message)
+				if strings.Count(r.Formatted, line) != 1 || strings.Contains(r.Formatted, fmt.Sprintf("L%d:", d.Line)) {
+					t.Fatalf("duplicated diagnostic %q: %s", line, r.Formatted)
+				}
+				if !strings.Contains(r.Err.Error(), fmt.Sprintf("L%d:", d.Line)) {
+					t.Fatalf("original error lost diagnostics: %v", r.Err)
+				}
+			}
+			if len(r.Trace) != 0 {
+				t.Fatal(r.Trace)
+			}
+		})
+	}
+}

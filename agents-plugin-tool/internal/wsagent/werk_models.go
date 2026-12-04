@@ -18,9 +18,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
-// werkEfforts are the reasoning effort levels OpenRouter's unified reasoning
-// parameter takes, lowest first.
-var werkEfforts = []string{"minimal", "low", "medium", "high", "xhigh"}
+// werkEfforts is the unlearned picker catalog; provider/model capabilities narrow it.
+var werkEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 
 // maxModelList bounds the model list read.
 const maxModelList = 32 << 20
@@ -38,7 +37,8 @@ const werkModelsTimeout = 15 * time.Second
 // a worker. Thinking is true for a model that lists reasoning, and false for
 // one that declares its parameters without it; a listing that declares none
 // says nothing.
-func (b WerkBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
+func (b WerkBackend) Choices(ctx context.Context) (models []ModelChoice, efforts []string, err error) {
+	defer func() { models = b.refreshModelEfforts(models) }()
 	providers := b.localProviders()
 	if len(providers) == 0 {
 		return b.hostedChoices(ctx)
@@ -58,7 +58,7 @@ func (b WerkBackend) Choices(ctx context.Context) ([]ModelChoice, []string, erro
 			local[i].models, local[i].err = b.localChoices(ctx, provider)
 		}()
 	}
-	models, efforts, err := b.hostedChoices(ctx)
+	models, efforts, err = b.hostedChoices(ctx)
 	requests.Wait()
 	for _, result := range local {
 		models = append(models, result.models...)
@@ -122,6 +122,12 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 	for _, entry := range list.Data {
 		if modelPattern.MatchString(entry.ID) && !seen[entry.ID] {
 			seen[entry.ID] = true
+			if efforts, known := entry.reasoningEfforts(); known {
+				key := providerEffortKey(provider, entry.ID)
+				if _, cached := b.efforts.lookup(key); !cached {
+					b.efforts.learn(key, efforts)
+				}
+			}
 			models = append(models, ModelChoice{ID: entry.ID, Provider: string(provider.ID)})
 			if window := entry.window(); window > 0 {
 				value := authoritativeLocalWindow(provider.Dialect, "models", window)

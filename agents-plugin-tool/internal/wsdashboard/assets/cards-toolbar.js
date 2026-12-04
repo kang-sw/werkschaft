@@ -1,4 +1,23 @@
   var auditSlot = null, auditUI = null, auditLoad = null, auditEpoch = 0, auditSnapshot = null;
+  var holdAllBtn = null, holdAllSubPill = null;
+  function ensureHoldAllSub() {
+    var pill = window.wbPill;
+    if (!holdAllBtn || !pill || !pill.onBulkHoldState || holdAllSubPill === pill) return;
+    holdAllSubPill = pill;
+    pill.onBulkHoldState(syncHoldAll);
+  }
+  function syncHoldAll() {
+    if (!holdAllBtn || !opt || !opt.toolbar || !opt.toolbar.holdAll) return;
+    ensureHoldAllSub();
+    var pill = window.wbPill;
+    var list = pill && pill.visibleOpenAsks ? pill.visibleOpenAsks() : [];
+    var n = Array.isArray(list) ? list.length : 0;
+    var empty = n === 0;
+    if (holdAllBtn.disabled !== empty) holdAllBtn.disabled = empty;
+    var tip = empty ? wsT("js.board.toolbar.hold_all.empty") : wsTn("js.board.toolbar.hold_all.title", n);
+    if (holdAllBtn.title !== tip) holdAllBtn.title = tip;
+    if (holdAllBtn.getAttribute("aria-label") !== tip) holdAllBtn.setAttribute("aria-label", tip);
+  }
   // Capture connection hydration while the lazy module is loading.
   doc.addEventListener("ws-board-audit", function (e) {
     var state = e.detail;
@@ -87,6 +106,17 @@
     auditSlot.id = "board-audit-slot";
     auditSlot.hidden = true;
     acts.appendChild(auditSlot);
+    if (actions.holdAll) {
+      holdAllBtn = mk("button", "board-action board-hold-all");
+      holdAllBtn.type = "button";
+      holdAllBtn.innerHTML = '<svg class="li" aria-hidden="true"><use href="#i-pause"/></svg>';
+      holdAllBtn.appendChild(mk("span", "board-label", wsT("js.board.toolbar.hold_all")));
+      holdAllBtn.addEventListener("click", function (e) {
+        if (opt && !holdAllBtn.disabled) actions.holdAll(e, holdAllBtn);
+      });
+      acts.appendChild(holdAllBtn);
+      syncHoldAll();
+    }
     stack.appendChild(acts);
     stack.appendChild(buildStateFilter());
     row.appendChild(stack);
@@ -560,6 +590,7 @@
     if (!toolbarChanged && toolbarFit.width > 0 && toolbarFit.contentSig === sig) placeStatePop();
     else fitToolbar(false);
     if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+    syncHoldAll();
     } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("filter", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   function topicName(n) {

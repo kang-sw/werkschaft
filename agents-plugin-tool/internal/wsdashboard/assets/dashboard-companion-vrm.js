@@ -47,6 +47,12 @@
 
   let activeVrmRig = null;
 
+  function slowPhase(op, start) {
+    const end = performance.now();
+    if (end - start > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", op, start, end - start);
+    return end;
+  }
+
   function makeVrmRig(pack, options = {}) {
     const loadCancel = new AbortController();
     const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
@@ -360,6 +366,7 @@
       if (S.disposed || S.paused || S.docHidden || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
       if (lightingFrame) cancelAnimationFrame(lightingFrame);
       lightingFrame = 0;
+      let phaseAt = performance.now();
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
       const velocity = extra?.railVelocity || 0;
       const acceleration = extra?.railAcceleration || 0;
@@ -369,6 +376,7 @@
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
       setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
+      phaseAt = slowPhase("render.pose", phaseAt);
       if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
         exprCtrl.setClipReflexes(null);
         const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
@@ -394,12 +402,17 @@
         exprCtrl.applyEyeSmile();
         if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
+      phaseAt = slowPhase("render.vrm", phaseAt);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
+      phaseAt = slowPhase("render.scissor", phaseAt);
       vp.renderFrame(R, bounds);
+      phaseAt = slowPhase("render.draw", phaseAt);
       if (!S.container?.ownerDocument?.documentElement?.hasAttribute?.("data-companion-resizing")) avatar.maybeCalibrateHeadroom(R, bounds);
       vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
+      phaseAt = slowPhase("render.bounds", phaseAt);
       vp.renderDizzyFxOverlay(coState);
+      slowPhase("render.fx", phaseAt);
       framesRendered++;
     }
 
@@ -658,7 +671,7 @@
         S.studio?.setSceneLightingOverride?.(S.sceneLighting);
         // A single redraw also covers paused and idle overlays without advancing
         // the clip mixer or spring state. Coalesce scene emissions within a frame.
-        if (!lightingFrame && S.renderer && !S.contextLost) lightingFrame = requestAnimationFrame(() => {
+        if (!lightingFrame && S.renderer && !S.contextLost) lightingFrame = requestAnimationFrame(function redrawSceneLighting() {
           lightingFrame = 0;
           if (S.disposed || S.contextLost || !S.renderer || !S.vrm || S.container?.ownerDocument?.hidden) return;
           const { rect, bounds } = vp.computeActiveScissorRect();

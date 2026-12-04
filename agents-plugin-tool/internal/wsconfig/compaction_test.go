@@ -2,6 +2,7 @@ package wsconfig
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strconv"
 	"testing"
@@ -350,6 +351,20 @@ func TestIdleNudgeSeconds(t *testing.T) {
 		got, _, err := r.Compaction("", key, tc.harness, "")
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestThresholdWindowless(t *testing.T) {
+	for _, window := range []float64{0, -1} {
+		for raw, want := range map[string]float64{"70%|200k": 200000, "80%|500k": 500000, "70%": math.Inf(1), "200k": 200000} {
+			th, err := ParseThreshold(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := th.Point(window); got != want {
+				t.Errorf("%s at %v = %v, want %v", raw, window, got, want)
+			}
 		}
 	}
 }

@@ -432,7 +432,7 @@ export function formatEnvelope(m: DrainedMail): string {
 }
 
 /** The longest label the legend shows, in code points (the daemon's own cut). */
-const LEGEND_LABEL_MAX = 32
+const LEGEND_LABEL_MAX = 120
 
 /** A label as the legend line carries it: one line, no `;` or `]`, at most LEGEND_LABEL_MAX code points. */
 function legendLabel(label: string): string {
@@ -441,7 +441,7 @@ function legendLabel(label: string): string {
 }
 
 /**
- * The batch's sender legend, `[senders: <handle> = <label>; ...]`: one entry
+ * The batch's sender legend, `[senders: <label> : <handle>; ...]`: one entry
  * per distinct addressed sender (`from` or `reply_to`) that carries a `label`,
  * in first-appearance order, under the handle `formatEnvelope` heads its
  * message with. A senderless envelope's `label` is its handle, not a legend
@@ -456,7 +456,7 @@ export function mailLegend(mail: readonly DrainedMail[]): string {
     if (!handle || seen.has(handle)) continue
     seen.add(handle)
     const label = legendLabel(field(m.label))
-    if (label) parts.push(`${handle.replace(/[\s\u0000-\u001f\u007f]+/g, ' ')} = ${label}`)
+    if (label) parts.push(`${label} : ${handle.replace(/[\s\u0000-\u001f\u007f]+/g, ' ')}`)
   }
   return parts.length > 0 ? `[senders: ${parts.join('; ')}]` : ''
 }

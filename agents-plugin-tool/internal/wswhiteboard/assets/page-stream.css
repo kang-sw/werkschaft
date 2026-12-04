@@ -380,3 +380,9 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
 .wb-panel-stuck .ppin, .wb-panel-stuck .d-max, .wb-panel-stuck .pfmention,
 .wb-panel-stuck .pflink, .wb-panel-stuck > .pchev { flex-shrink: 0; }
 .pmark[role="button"]:focus-visible, .pchev[role="button"]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+
+/* Keep total panel height invariant without extending the sticky margin box.
+   Optional version/diff notes (including hidden notes) can precede the body. */
+.wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck ~ .entry-body {
+  margin-top: var(--wb-stuck-comp, 0px);
+}

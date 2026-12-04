@@ -706,7 +706,7 @@
     doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
       persistCancelRestores(true); saveDraft();
-      return draftUnsaved;
+      return !draftDetached && draftUnsaved;
     }));
   }
   async function persistForWindowClose() {

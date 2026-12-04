@@ -281,7 +281,7 @@ const CHOICES = {
     // Effort combobox reflects Pi efforts
     await mediumRow.locator('.scb-btn').nth(2).click();
     await popup.waitFor({ state: 'visible' });
-    assert.deepEqual(await popup.locator('.scb-opt .scb-opt-id').allTextContents(), CHOICES.harnesses[2].efforts);
+    assert.deepEqual(await popup.locator('.scb-opt .scb-opt-id').allTextContents(), ['', ...CHOICES.harnesses[2].efforts]);
     await effortInp.press('Escape');
     assert.equal(await popup.count(), 0);
     assert.equal(choicesRequests, 1, 'zero repeated /support/choices requests across interactions');
@@ -382,6 +382,10 @@ const CHOICES = {
     assert.equal(stored.model, 'claude-sonnet-4-6');
     assert.equal(stored.harness, 'claude');
     assert.equal(stored.slots, undefined);
+    // Save is outside the floating inspector and dismisses it on pointerdown.
+    // Wait for the saved graph, then reopen the bundle for the next interaction.
+    await frame().locator('[data-tier-routing] .dock .dirty:not(.on)').waitFor();
+    await frame().locator('[data-tier-routing] .bm-name[data-bundle="deep-design"]').click();
     await bundleModelInp.waitFor();
 
     // A new bundle starts with four caller defaults. Assign Large and select a model from Codex.

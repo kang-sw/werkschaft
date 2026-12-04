@@ -760,6 +760,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     scrollingElement: html,
     activeElement: null,
     createElement: tag => new NodeEl(tag),
+    createElementNS: (_ns, tag) => new NodeEl(tag),
     getElementById: id => html.querySelector('#' + id),
     querySelector: sel => html.querySelector(sel),
     querySelectorAll: sel => html.querySelectorAll(sel),
@@ -992,4 +993,385 @@ test('dashboard pill boot captures its scroll root in the shared read phase and 
   while (writes.length) writes.shift()();
   h.flush();
   assert.deepEqual(h.shown(h.pill(0)), [['open', 'js.pill.open', '1']]);
+});
+
+function makeBulkHarness(opts = {}) {
+  let layoutReads = 0;
+  function matchSingle(el, sel) {
+    sel = sel.trim();
+    if (!sel) return false;
+    const m = sel.match(/^([a-z0-9]*)((?:[.#][\w-]+|\[[\w-]+(?:\^?="[^"]*")?\]|:not\(\[[\w-]+\]\))*)$/i);
+    if (!m) return false;
+    if (m[1] && el.tagName !== m[1].toUpperCase()) return false;
+    const tokens = m[2].match(/[.#][\w-]+|\[[\w-]+(?:\^?="[^"]*")?\]|:not\(\[[\w-]+\]\)/g) || [];
+    return tokens.every(tok => {
+      if (tok[0] === '.') return el.classList.contains(tok.slice(1));
+      if (tok[0] === '#') return el.getAttribute('id') === tok.slice(1);
+      if (tok.startsWith(':not([')) return !el.hasAttribute(tok.slice(6, -2));
+      const pfx = tok.indexOf('^=');
+      if (pfx >= 0) return String(el.getAttribute(tok.slice(1, pfx)) || '').startsWith(tok.slice(pfx + 3, -2));
+      const eq = tok.indexOf('=');
+      if (eq < 0) return el.hasAttribute(tok.slice(1, -1));
+      return el.getAttribute(tok.slice(1, eq)) === tok.slice(eq + 2, -2);
+    });
+  }
+  class NodeEl {
+    constructor(tag, attrs = {}, children = []) {
+      this.nodeType = 1;
+      this.tagName = tag.toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.parentNode = null;
+      this.style = {};
+      this.hidden = !!attrs._hidden;
+      this.open = attrs._open === undefined ? false : !!attrs._open;
+      this.checked = !!attrs._checked;
+      this.value = attrs._value || '';
+      this._text = attrs._text || '';
+      this.listeners = {};
+      for (const [k, v] of Object.entries(attrs)) {
+        if (!k.startsWith('_')) this.attrs[k] = String(v);
+      }
+      const me = this;
+      this.classList = {
+        contains: c => (me.attrs.class || '').split(/\s+/).filter(Boolean).includes(c),
+        add: c => {
+          const p = (me.attrs.class || '').split(/\s+/).filter(Boolean);
+          if (!p.includes(c)) p.push(c);
+          me.attrs.class = p.join(' ');
+        },
+        remove: c => {
+          me.attrs.class = (me.attrs.class || '').split(/\s+/).filter(x => x && x !== c).join(' ');
+        },
+        toggle: (c, on) => {
+          const want = on === undefined ? !me.classList.contains(c) : !!on;
+          if (want) me.classList.add(c); else me.classList.remove(c);
+          return want;
+        }
+      };
+      for (const ch of children) this.appendChild(ch);
+    }
+    get parentElement() { return this.parentNode; }
+    get firstChild() { return this.children[0] || null; }
+    get className() { return this.attrs.class || ''; }
+    set className(v) { this.attrs.class = String(v); }
+    get id() { return this.attrs.id || ''; }
+    set id(v) { this.attrs.id = String(v); }
+    get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
+    set textContent(v) { this._text = String(v); this.children = []; }
+    get offsetParent() { layoutReads++; return this; }
+    get offsetWidth() { layoutReads++; return 120; }
+    get offsetHeight() { layoutReads++; return 40; }
+    getBoundingClientRect() { layoutReads++; return { top: 0, bottom: 40, left: 0, right: 120, width: 120, height: 40 }; }
+    hasAttribute(k) { return k in this.attrs; }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(n) { if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = this; this.children.push(n); return n; }
+    insertBefore(n, ref) {
+      if (n.parentNode) n.parentNode.removeChild(n);
+      n.parentNode = this;
+      const i = ref ? this.children.indexOf(ref) : -1;
+      if (i < 0) this.children.push(n); else this.children.splice(i, 0, n);
+      return n;
+    }
+    removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) this.children.splice(i, 1); n.parentNode = null; return n; }
+    contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false; }
+    closest(sel) {
+      const parts = sel.split(',').map(s => s.trim());
+      for (let p = this; p; p = p.parentNode) {
+        if (parts.some(part => matchSingle(p, part))) return p;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const parts = sel.split(',').map(s => s.trim()).filter(Boolean);
+      const out = [];
+      for (const s of parts) {
+        if (s.includes(' > ')) {
+          const fromScope = s.startsWith(':scope > ');
+          const chain = (fromScope ? s.slice(9) : s).split(' > ').map(x => x.trim());
+          let cur = fromScope ? [this] : this.querySelectorAll(chain.shift());
+          for (const seg of chain) {
+            const next = [];
+            for (const node of cur) for (const ch of node.children) if (matchSingle(ch, seg)) next.push(ch);
+            cur = next;
+          }
+          for (const hit of cur) if (!out.includes(hit)) out.push(hit);
+        } else {
+          const walk = node => {
+            for (const ch of node.children) {
+              if (matchSingle(ch, s) && !out.includes(ch)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(this);
+        }
+      }
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    removeEventListener(type, fn) {
+      if (!this.listeners[type]) return;
+      this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    }
+    dispatch(type, evt = {}) {
+      const e = Object.assign({ type, target: this, preventDefault() {} }, evt);
+      for (let p = this; p; p = p.parentNode) {
+        for (const fn of (p.listeners[type] || [])) fn(e);
+      }
+    }
+  }
+  const makePolicy = (id, held = false, noteVal = '') => {
+    const opt = new NodeEl('button', { class: 'opt', 'data-opt': 'a', 'aria-pressed': 'false' });
+    const note = new NodeEl('textarea', { class: 'note', _value: noteVal });
+    const holdBtn = new NodeEl('button', { class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': held ? 'true' : 'false' });
+    return new NodeEl('div', { class: 'card policy' + (held ? ' wb-held' : ''), id: 'item-' + id, 'data-id': String(id) }, [opt, note, holdBtn]);
+  };
+  const makeCheck = (id, opts = {}) => {
+    const input = new NodeEl('input', { type: 'checkbox', _checked: !!opts.checked });
+    const holdBtn = new NodeEl('button', { class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': opts.held ? 'true' : 'false' });
+    return new NodeEl('div', {
+      class: 'ckrow' + (opts.held ? ' wb-held' : ''), id: 'item-' + id, 'data-id': String(id),
+      ...(opts.assumed ? { 'data-assumed': '' } : {})
+    }, [new NodeEl('label', { class: 'ck' }, [input]), holdBtn]);
+  };
+  const makeAck = (id, held = false) => {
+    const input = new NodeEl('input', { type: 'checkbox' });
+    const holdBtn = new NodeEl('button', { class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': held ? 'true' : 'false' });
+    return new NodeEl('div', { class: 'arow' + (held ? ' wb-held' : ''), id: 'item-' + id, 'data-id': String(id) }, [
+      new NodeEl('label', { class: 'ack' }, [input]), holdBtn
+    ]);
+  };
+  const makeTopic = (name, children, extra = {}) => {
+    const chip = (cls, kind, label, n) => new NodeEl('button', {
+      class: 'chip ' + cls, 'data-tbar-ask': kind, 'data-status-label': label, 'data-status-count': String(n), _hidden: n === 0
+    });
+    const tbar = new NodeEl('div', { class: 'tbar' }, [
+      chip('policy', 'open', 'Open', extra.open || 0),
+      chip('wb-chip-ans', 'ans', 'Answered', 0),
+      chip('wb-chip-held', 'held', 'Held', extra.held || 0),
+      chip('ok', 'ack', 'Ack', extra.ack || 0)
+    ]);
+    return new NodeEl('section', Object.assign({ class: 'topic', 'data-topic': name, 'data-size': 'base' }, extra.attrs || {}), [
+      new NodeEl('div', { class: 'tophead' }, [tbar]),
+      new NodeEl('div', { class: 'tbody wb-asks' }, children)
+    ]);
+  };
+  const doc = new NodeEl('html', { 'data-rid': 'sess-bulk' });
+  doc.documentElement = doc;
+  const body = new NodeEl('body');
+  const bcol = new NodeEl('div', { id: 'bcol' });
+  const board = new NodeEl('div', { id: 'r-board', class: 'r-board' });
+  const bgal = new NodeEl('div', { id: 'bgal', class: 'bgal' });
+  bcol.appendChild(board);
+  body.appendChild(bcol);
+  body.appendChild(bgal);
+  doc.appendChild(body);
+  doc.body = body;
+  doc.createElement = tag => new NodeEl(tag);
+  doc.getElementById = id => doc.querySelector('#' + id);
+
+  const fetches = [];
+  const win = {
+    innerHeight: 600,
+    scrollY: 0,
+    scrollTo() {},
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    getComputedStyle() { return { overflowY: 'visible', scrollPaddingTop: '0', getPropertyValue: () => '' }; },
+    IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
+    fetch(url, init) {
+      return new Promise((resolve, reject) => {
+        fetches.push({ url, body: JSON.parse(init.body), resolve, reject });
+      });
+    }
+  };
+  const ctx = vm.createContext({
+    window: win, document: doc, Map, Set, Array, Promise, Math, String, Number, Boolean, Error, Object, JSON,
+    parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver,
+    getComputedStyle: win.getComputedStyle,
+    wsT: k => k, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame
+  });
+  return {
+    NodeEl, doc, board, bgal, win, fetches, makePolicy, makeCheck, makeAck, makeTopic,
+    resetReads() { layoutReads = 0; },
+    reads() { return layoutReads; },
+    boot() { vm.runInContext(pillSource, ctx); return win.wbPill; }
+  };
+}
+
+test('visibleOpenAsks scans #r-board and #bgal with zero layout reads and applies visibility exclusions', () => {
+  const h = makeBulkHarness();
+  const closedDet = new h.NodeEl('details', { _open: false }, [h.makePolicy(10)]);
+  const openDet = new h.NodeEl('details', { _open: true, open: '' }, [h.makeCheck(11)]);
+  const picked = h.makePolicy(12);
+  picked.querySelector('.opt').setAttribute('aria-pressed', 'true');
+
+  // Open topic with open ask, draft note, picked ask, held ask, sent ask, assumed check, folded/open details.
+  const tOpen = h.makeTopic('open', [
+    h.makePolicy(1),
+    h.makePolicy(2, false, 'draft'),
+    picked,
+    h.makePolicy(3, true),
+    h.makeAck(4),
+    h.makeCheck(5, { assumed: true }),
+    closedDet,
+    openDet
+  ], { open: 3, held: 1, ack: 1 });
+  const tSent = h.makeTopic('sent', [Object.assign(h.makePolicy(13), { attrs: Object.assign(h.makePolicy(13).attrs, { class: 'card policy sent-sent' }) })]);
+  // Hidden & filtered topics excluded.
+  const tHidden = h.makeTopic('hid', [h.makePolicy(20)], { attrs: { hidden: '', _hidden: true } });
+  const tFiltered = h.makeTopic('flt', [h.makePolicy(21)], { attrs: { 'data-state-filtered': '' } });
+  // Folded topic excluded unless revealed via [data-max] or [data-overview-live].
+  const tFolded = h.makeTopic('fld', [h.makePolicy(30)], { attrs: { 'data-size': 'fold' } });
+  const tMaxFold = h.makeTopic('mfld', [h.makePolicy(31)], { attrs: { 'data-size': 'fold', 'data-max': '' } });
+  const tOvFold = h.makeTopic('ovfld', [h.makePolicy(32)], { attrs: { 'data-size': 'fold', 'data-overview-live': '' } });
+  // Off-window virtualized topic stays included.
+  const tOffwin = h.makeTopic('off', [h.makeAck(40)], { attrs: { 'data-wb-offwindow': '', 'data-wb-virtual': '' } });
+  // #bgal has a duplicate open item 1 and a docked item 50.
+  const tGal = h.makeTopic('gal', [h.makePolicy(1), h.makeCheck(50)]);
+
+  [tOpen, tSent, tHidden, tFiltered, tFolded, tMaxFold, tOvFold, tOffwin].forEach(t => h.board.appendChild(t));
+  h.bgal.appendChild(tGal);
+
+  const pill = h.boot();
+  let subCalls = 0;
+  const unsub = pill.onBulkHoldState(() => { subCalls++; });
+
+  h.resetReads();
+  const got = pill.visibleOpenAsks();
+  assert.equal(h.reads(), 0, 'visibleOpenAsks must perform zero layout reads');
+  assert.deepEqual(Array.from(got, x => x.id), ['1', '4', '11', '31', '32', '40', '50']);
+
+  // Draft input notifies bulk-hold listeners immediately with zero layout reads.
+  tOpen.querySelector('#item-2').querySelector('textarea.note').value = '';
+  tOpen.dispatch('input');
+  assert.ok(subCalls > 0);
+  assert.equal(h.reads(), 0);
+  assert.equal(pill.visibleOpenAsks().some(x => x.id === '2'), true);
+
+  unsub();
+  const prevCalls = subCalls;
+  tOpen.dispatch('change');
+  assert.equal(subCalls, prevCalls);
+});
+
+test('holdVisibleOpenAsks batches one POST /board/holds, preserves newer per-item toggles, and rolls back errors', async () => {
+  const h = makeBulkHarness();
+  const a1 = h.makePolicy(1);
+  const a2 = h.makePolicy(2);
+  const a3 = h.makePolicy(3);
+  const t = h.makeTopic('alpha', [a1, a2, a3], { open: 3, held: 0 });
+  const tGalDup = h.makeTopic('alpha-gal', [h.makePolicy(1)], { open: 1, held: 0 });
+  h.board.appendChild(t);
+  h.bgal.appendChild(tGalDup);
+
+  let pill = h.boot();
+  let notifyCount = 0;
+  pill.onBulkHoldState(() => { notifyCount++; });
+
+  // Empty batch does not POST.
+  const emptyRes = await pill.holdVisibleOpenAsks([]);
+  assert.deepEqual(Object.assign({}, emptyRes, { changed: [...emptyRes.changed], held: [...emptyRes.held] }), { ok: true, changed: [], held: [] });
+  assert.equal(h.fetches.length, 0);
+
+  // Batch holds [1, 2, 3]; user unholds #2 while batch is in flight.
+  h.resetReads();
+  const batchPromise = pill.holdVisibleOpenAsks(['1', '2', '3']);
+  assert.equal(h.reads(), 0);
+  assert.equal(h.fetches.length, 1);
+  assert.equal(h.fetches[0].url, '/s/sess-bulk/board/holds');
+  assert.deepEqual({ ids: Array.from(h.fetches[0].body.ids), held: h.fetches[0].body.held }, { ids: ['1', '2', '3'], held: true });
+  assert.equal(a1.classList.contains('wb-held'), true);
+  assert.equal(tGalDup.querySelector('#item-1').classList.contains('wb-held'), true);
+  assert.equal(t.querySelector('.chip.policy').getAttribute('data-status-count'), '0');
+  assert.equal(t.querySelector('.chip.wb-chip-held').getAttribute('data-status-count'), '3');
+  assert.ok(notifyCount > 0);
+
+  // Concurrent per-item toggle unholds #2 before batch settles.
+  pill.toggleHold(a2);
+  assert.equal(h.fetches.length, 2);
+  assert.equal(a2.classList.contains('wb-held'), false);
+
+  // Batch 200 OK must NOT overwrite newer pending unhold on #2.
+  h.fetches[0].resolve({ ok: true, status: 200, async json() { return { held: ['1', '2', '3'], changed: ['1', '2', '3'] }; } });
+  const okRes = await batchPromise;
+  assert.equal(okRes.ok, true);
+  assert.equal(a1.classList.contains('wb-held'), true);
+  assert.equal(a2.classList.contains('wb-held'), false, 'newer per-item pending toggle survives batch settle');
+  assert.equal(a3.classList.contains('wb-held'), true);
+
+  // Resolve pending single toggle #2 cleanly.
+  h.fetches[1].resolve({ ok: true, status: 200, async json() { return { held: ['1', '3'], changed: true }; } });
+  await Promise.resolve();
+
+  // Re-running pill.js retains onBulkHoldState subscriber and tests batch failure rollback.
+  pill = h.boot();
+  let errCalled = null;
+  const callsBeforeErr = notifyCount;
+  const failPromise = pill.holdVisibleOpenAsks(['2'], { onError: e => { errCalled = e; } });
+  assert.equal(a2.classList.contains('wb-held'), true);
+  assert.equal(h.fetches.length, 3);
+  h.fetches[2].resolve({ ok: false, status: 500 });
+  const failRes = await failPromise;
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.error.status, 500);
+  assert.ok(errCalled && errCalled.status === 500);
+  assert.equal(a2.classList.contains('wb-held'), false, 'failed batch rolls back optimistic hold');
+  assert.ok(notifyCount > callsBeforeErr);
+});
+
+test('older batch hold response does not overwrite newer completed per-item toggle or newer unrelated snapshot', async () => {
+  const h = makeBulkHarness();
+  const a1 = h.makePolicy(1);
+  const a2 = h.makePolicy(2);
+  const a3 = h.makePolicy(3);
+  const t = h.makeTopic('alpha', [a1, a2, a3], { open: 3, held: 0 });
+  h.board.appendChild(t);
+
+  const pill = h.boot();
+
+  // Case 1: batch hold [1, 2] starts; newer single-item unhold on #1 completes FIRST;
+  // older batch response arrives afterwards with stale held: ['1', '2'].
+  const batch1 = pill.holdVisibleOpenAsks(['1', '2']);
+  assert.equal(h.fetches.length, 1);
+  assert.equal(a1.classList.contains('wb-held'), true);
+  assert.equal(a2.classList.contains('wb-held'), true);
+
+  pill.toggleHold(a1);
+  assert.equal(h.fetches.length, 2);
+  assert.equal(a1.classList.contains('wb-held'), false);
+
+  h.fetches[1].resolve({ ok: true, status: 200, async json() { return { held: ['2'] }; } });
+  await drainMicrotasks();
+  assert.equal(a1.classList.contains('wb-held'), false, 'after newer unhold completes: item 1 is unheld');
+
+  h.fetches[0].resolve({ ok: true, status: 200, async json() { return { held: ['1', '2'], changed: ['1', '2'] }; } });
+  const res1 = await batch1;
+  assert.equal(res1.ok, true);
+  assert.equal(a1.classList.contains('wb-held'), false, 'stale batch response must not re-hold item 1');
+  assert.equal(a2.classList.contains('wb-held'), true, 'item 2 remains held');
+  assert.equal(pill.visibleOpenAsks().some(x => x.id === '1'), true, 'item 1 stays eligible for bulk hold');
+
+  // Case 2: batch hold [1] starts; newer single-item hold on unrelated #3 completes FIRST
+  // with held: ['1', '2', '3']; older batch response arrives without #3 and with server-skipped #1.
+  const batch2 = pill.holdVisibleOpenAsks(['1']);
+  assert.equal(h.fetches.length, 3);
+  pill.toggleHold(a3);
+  assert.equal(h.fetches.length, 4);
+
+  h.fetches[3].resolve({ ok: true, status: 200, async json() { return { held: ['1', '2', '3'] }; } });
+  await drainMicrotasks();
+  assert.equal(a3.classList.contains('wb-held'), true, 'item 3 held by newer completed single toggle');
+
+  h.fetches[2].resolve({ ok: true, status: 200, async json() { return { held: ['2'], changed: [] }; } });
+  const res2 = await batch2;
+  assert.equal(res2.ok, true);
+  assert.equal(a3.classList.contains('wb-held'), true, 'older batch snapshot must not unhold newer unrelated item 3');
+  assert.equal(a1.classList.contains('wb-held'), false, 'scoped batch item 1 still reconciles against server skip');
+  assert.equal(a2.classList.contains('wb-held'), true, 'item 2 remains held');
 });

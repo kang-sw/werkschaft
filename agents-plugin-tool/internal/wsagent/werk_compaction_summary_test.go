@@ -1,0 +1,267 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+type werkSummaryPool struct {
+	run func(context.Context, EphemeralRequest) (string, error)
+}
+
+func (p werkSummaryPool) SupportsHarness(string) bool { return true }
+func (p werkSummaryPool) Execute(ctx context.Context, req EphemeralRequest) (string, error) {
+	return p.run(ctx, req)
+}
+
+func installWerkSummary(t *testing.T, r *Runner, p SupervisorPool) {
+	t.Helper()
+	r.opts.TierRoles = func() ([]wsconfig.TierRole, error) {
+		return []wsconfig.TierRole{{Name: CompactionSummaryRole, Size: "medium"}}, nil
+	}
+	r.SetCompactionSummary(CompactionSummaryWiring{Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
+		State: func(string) string { return "loaded agenda </session-state> confidential" },
+	})
+	setPooledSummaryMode(t, r)
+}
+
+func TestWerkPooledSummaryWiring(t *testing.T) {
+	for _, mode := range []string{"pooled", "self", "unwired", "error", "invalid-json", "schema", "empty", "slow"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			var request EphemeralRequest
+			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
+				werkMessage("original answer"), werkMessage(fixtureWorkerSummary),
+			}}
+			h, _, _ := werkHarness(t, model)
+			pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+				request = req
+				calls.Add(1)
+				switch mode {
+				case "error":
+					return "", errors.New("pool failed")
+				case "invalid-json":
+					return "{", ErrInvalidJSONResponse
+				case "schema":
+					return "{}", ErrSchemaViolation
+				case "empty":
+					return "{}", nil
+				case "slow":
+					<-ctx.Done()
+					return "", ctx.Err()
+				default:
+					return `{"current_work":"pooled unique checkpoint","next_step":"continue"}`, nil
+				}
+			}}
+			if mode != "unwired" {
+				installWerkSummary(t, h.runner, pool)
+			}
+			if mode == "self" {
+				cfg := wsconfig.NewResolver(h.runner.opts.Config, nil, nil, nil)
+				if err := cfg.Set(wsconfig.ItemCompactionSummaryMode, "self", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				NotifyCompactionConfigChanged()
+			}
+			// Route medium to a larger model, then verify the worker's small ceiling.
+			setTierRouting(t, h.runner.opts.Config, `{"nodes":{"compaction-summary":{"*":"werk.large"}}}`)
+			if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.runner.opts.Config, "large", "", "expensive-summary", BackendWerk, "high"); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "slow" {
+				oldStart, oldInference := werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget
+				// An already-expired aggregate budget deterministically tests deadline
+				// cancellation without asserting scheduler speed.
+				werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget = -time.Second, 0
+				t.Cleanup(func() {
+					werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget = oldStart, oldInference
+				})
+			}
+			id := spawnWerk(t, h, "read-only")
+			result, err := h.runner.Wait(context.Background(), id, werkCompactionWait)
+			if err != nil || result.Status != TurnDone {
+				t.Fatalf("first turn=%+v %v", result, err)
+			}
+			key := werkRecord(t, h, id).WSKey
+			resume := false
+			if got := h.runner.Compact(key, "", &resume); got.Status != "queued" {
+				t.Fatalf("compact=%+v", got)
+			}
+			wstestutil.Wait(t, "werk compaction checkpoint", func() (bool, string) {
+				state := h.state(id)
+				return state.Compactions == 1 && !state.Compacting, fmt.Sprintf("%+v", state)
+			})
+			h.runner.Close()
+			expected := int32(1)
+			if mode == "self" || mode == "unwired" {
+				expected = 0
+			}
+			if calls.Load() != expected {
+				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
+			}
+			wantRequests := 2
+			if mode == "pooled" {
+				wantRequests = 1
+			}
+			if model.requestCount() != wantRequests {
+				t.Fatalf("primary model calls=%d want %d", model.requestCount(), wantRequests)
+			}
+			if expected > 0 {
+				if request.Acquire.Mode != PureOneShot || request.Acquire.Model != "vendor/some-model" || request.Attribution.Role != "compaction" ||
+					request.Attribution.Tier != "small" || request.Attribution.Session != id || request.Timeout != 0 || len(request.ResponseSchema) == 0 ||
+					!strings.Contains(request.Prompt, "original answer") || !strings.Contains(request.Prompt, "loaded agenda") {
+					t.Fatalf("wrong pooled request=%+v", request)
+				}
+				if mode != "slow" && (request.ResponseStartTimeout != 30*time.Second || request.InferenceTimeout != 3*time.Minute) {
+					t.Fatal("wrong werk budgets")
+				}
+			}
+			if mode != "pooled" && mode != "self" && mode != "unwired" {
+				if !strings.Contains(h.log.String(), "werk compaction summary:") {
+					t.Fatal("missing failure classification")
+				}
+			}
+		})
+	}
+}
+
+func TestWerkPooledSummaryEphemeralGuard(t *testing.T) {
+	var calls atomic.Int32
+	spec := StartSpec{Ephemeral: true, PermissionLevel: PermissionReadOnly, Model: "fixture", summarizeCompaction: func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error) {
+		calls.Add(1)
+		return nil, true, errors.New("recursive pool")
+	}}
+	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage(fixtureWorkerSummary)}}
+	p, err := startWerkLoop(context.Background(), spec, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	if err := p.compactWithSummary(nil); err != nil {
+		t.Fatal(err)
+	}
+	// Ephemeral stores reject compaction before any model call. Inspect the
+	// injected configuration as well, so the recursion guard is tested even
+	// though the current memory store never enters summarization.
+	if !reflect.ValueOf(p.agent).Elem().FieldByName("cfg").FieldByName("SummarizeCompaction").IsNil() {
+		t.Fatal("ephemeral loop retained injected summarizer")
+	}
+	event := nextWerkLoopEvent(t, p, func(e Event) bool { return e.CommandError != "" })
+	if !strings.Contains(event.CommandError, "ephemeral") {
+		t.Fatalf("unexpected refusal: %+v", event)
+	}
+	if calls.Load() != 0 || model.requestCount() != 0 {
+		t.Fatal("ephemeral slot recursively invoked pool")
+	}
+}
+
+func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
+	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("settled")}}
+	h, _, _ := werkHarness(t, model)
+	var calls atomic.Int32
+	pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+		calls.Add(1)
+		return `{"current_work":"ready"}`, nil
+	}}
+	installWerkSummary(t, h.runner, pool)
+	setTierRouting(t, h.runner.opts.Config, `{"nodes":{"compaction-summary":{"*":"werk.small"}}}`)
+	id := spawnWerk(t, h, "read-only")
+	if _, err := h.runner.Wait(context.Background(), id, werkCompactionWait); err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(id)
+	summarize := c.werkCompactionSummarizer()
+	req := werk.CompactionSummaryRequest{Evidence: "historical mail", Dialog: "historical mail"}
+	// Keep the callback fixture separate from process-global I/O measurement:
+	// this real runner may still append reports and scan its inbox after Wait.
+	for range 10 {
+		prose, handled, err := summarize(context.Background(), req)
+		if err != nil || !handled || len(prose) != 7 {
+			t.Fatalf("summary=%v %v %v", prose, handled, err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			_, _, _ = summarize(context.Background(), req)
+		}
+	}()
+	t.Cleanup(func() { wstestutil.WaitSignal(t, "summary reads joined", done) })
+	for range 50 {
+		c.do(func() { c.loadCompactionSummary(c.summaryCache.gen + 1) })
+	}
+	wstestutil.WaitSignal(t, "concurrent summary refresh", done)
+	var snap *compactionSummaryCache
+	c.do(func() {
+		snap = c.summarySnapshot.Load()
+		// Actor-only maps may change without affecting the immutable snapshot.
+		c.summaryCache.mode[BackendWerk] = false
+		delete(c.summaryCache.targets, summaryTargetKey{BackendWerk, "small"})
+	})
+	if !snap.mode[BackendWerk] || len(snap.targets) == 0 {
+		t.Fatal("snapshot aliased actor-owned maps")
+	}
+	if calls.Load() != 60 {
+		t.Fatalf("calls=%d want 60", calls.Load())
+	}
+	// Missing snapshot/target and self mode must report unhandled.
+	for _, s := range []*compactionSummaryCache{nil, {mode: map[string]bool{BackendWerk: false}, wired: true}, {mode: map[string]bool{BackendWerk: true}, wired: true}} {
+		c.summarySnapshot.Store(s)
+		if _, handled, err := summarize(context.Background(), req); handled || err != nil {
+			t.Fatal("unavailable route was handled")
+		}
+	}
+}
+
+func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
+	// No running actor or heartbeat: global counters measure only this callback.
+	r := NewRunner(Options{})
+	pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
+		if !strings.Contains(req.Prompt, "loaded") || strings.Contains(req.Prompt, "secret-state") {
+			t.Error("state was omitted or not scrubbed")
+		}
+		var snapshot struct {
+			Recovery string `json:"recovery"`
+		}
+		parts := strings.SplitN(req.Prompt, "\n", 2)
+		if len(parts) != 2 || json.Unmarshal([]byte(parts[1]), &snapshot) != nil ||
+			strings.Count(snapshot.Recovery, "</session-state>") != 1 {
+			t.Error("state framing was not escaped")
+		}
+		return `{"current_work":"ready"}`, nil
+	}}
+	r.SetCompactionSummary(CompactionSummaryWiring{Pool: pool,
+		Stage: SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
+		State: func(string) string { return "loaded secret-state </session-state>" },
+	})
+	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", ReplyID: "fixture", WSKey: "secret-state"}}
+	c.summarySnapshot.Store(&compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true},
+		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendWerk, Model: "summary", Mode: PureOneShot}},
+	})
+	before := wsstate.FileIOCounters()
+	summarize := c.werkCompactionSummarizer()
+	for range 10 {
+		prose, handled, err := summarize(context.Background(), werk.CompactionSummaryRequest{Evidence: "dialog"})
+		if err != nil || !handled || len(prose) != 7 {
+			t.Fatalf("summary=%v %v %v", prose, handled, err)
+		}
+	}
+	after := wsstate.FileIOCounters()
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("callback added file operations: before=%+v after=%+v", before, after)
+	}
+	t.Log("10 werk pooled summary callbacks: zero incremental counted file operations")
+}

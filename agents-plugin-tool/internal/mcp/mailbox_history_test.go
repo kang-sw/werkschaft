@@ -604,3 +604,37 @@ func TestMailboxHistoryLargeBodiesReopen(t *testing.T) {
 	}
 	check()
 }
+
+func TestMailboxHistoryAndReadResolveViewerLabelsWithoutChangingStoredHandles(t *testing.T) {
+	f := newHistoryFixture(t, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+	peer := wsmailbox.ReplyIDPrefix + wsmailbox.ReplyID(f.keyB)
+	mustSend(t, f.serverA, 2, f.keyA, peer, "body")
+	label := "$(SameRepo)/worker"
+	f.serverA.mailLabels = func(root, replyID string) string {
+		if root != f.root || replyID != wsmailbox.ReplyID(f.keyB) {
+			t.Fatalf("lookup = %q, %q", root, replyID)
+		}
+		return label
+	}
+	raw := callToolWithKey(t, f.serverA, 3, f.keyA, "mailbox.history", map[string]any{"format": "json"})
+	var history []mailboxHistoryOut
+	if err := json.Unmarshal([]byte(raw), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 1 || history[0].Counterparty != peer || history[0].Label != label {
+		t.Fatalf("history = %s", raw)
+	}
+	label = "renamed"
+	raw = callToolWithKey(t, f.serverA, 4, f.keyA, "mailbox.read", map[string]any{"format": "json", "id": history[0].ID})
+	var read mailboxReadOut
+	if err := json.Unmarshal([]byte(raw), &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Counterparty != peer || read.Label != label || read.Body != *historyJSON(t, f.serverA, 5, f.keyA, map[string]any{"body": true})[0].Body {
+		t.Fatalf("read = %s", raw)
+	}
+	stored, err := readMailboxHistory("", f.keyA)
+	if err != nil || len(stored) != 1 || stored[0].Counterparty != peer || strings.Contains(stored[0].Body, "renamed") {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+}

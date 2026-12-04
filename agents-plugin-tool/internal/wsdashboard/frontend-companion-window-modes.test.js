@@ -266,6 +266,23 @@ test("scene bay height defaults, clamps to its range and the panel, and persists
   }
 });
 
+test("bay layout consumes an early scrollbar snapshot without reading after stage writes", () => {
+  const f = bayFixture("menu-slot");
+  let reads = 0, allowRead = true;
+  const list = {
+    get offsetWidth() { assert.ok(allowRead, "late offsetWidth read"); reads++; return 280; },
+    get clientWidth() { assert.ok(allowRead, "late clientWidth read"); reads++; return 272; }
+  };
+  f.rail.querySelector = selector => selector === "#rlist" ? list : null;
+  const snapshot = f.bay.measure();
+  assert.equal(snapshot, "8px");
+  assert.equal(reads, 2);
+  allowRead = false;
+  f.bay.layout({ height: 900 }, snapshot);
+  assert.equal(reads, 2);
+  assert.equal(f.rail.style.values.get("--companion-list-scrollbar"), "8px");
+});
+
 test("the card rail's classic scrollbar width feeds the right gutter in the menu modes only", () => {
   const f = bayFixture("menu-slot");
   const list = { offsetWidth: 280, clientWidth: 272 };

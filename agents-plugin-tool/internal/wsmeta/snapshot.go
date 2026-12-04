@@ -26,6 +26,8 @@ type Snapshot struct {
 	UsageHistory             map[string]UsageHistory
 	Memos                    map[string]MemoDoc
 	TrackerHooks             map[TrackerHookKey]TrackerHookState
+	// WerkEfforts holds learned support: absent is unknown; nil or empty is unsupported.
+	WerkEfforts              map[WerkEffortKey][]string
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
 	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
 	HarnessTokenUsageBuckets map[HarnessTokenUsageKey]HarnessTokenUsageBucket
@@ -186,6 +188,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		AckChecks: map[string]json.RawMessage{}, Hiring: map[string]Hiring{}, Support: Support{Stores: map[string]string{}},
 		PiProbes: map[PiProbeKey]PiProbe{}, LatestUsage: map[string]LatestUsage{}, UsageHistory: map[string]UsageHistory{},
 		Memos: map[string]MemoDoc{}, TrackerHooks: map[TrackerHookKey]TrackerHookState{},
+		WerkEfforts:              map[WerkEffortKey][]string{},
 		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
 		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
 		HarnessTokenUsageBuckets: map[HarnessTokenUsageKey]HarnessTokenUsageBucket{},
@@ -224,6 +227,9 @@ func each(ctx context.Context, q querier, query string, scan func(row interface{
 type scanner = interface{ Scan(...any) error }
 
 func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+	if err := loadWerkEfforts(ctx, q, snap); err != nil {
+		return err
+	}
 	if err := loadSessionIndex(ctx, q, snap); err != nil {
 		return err
 	}

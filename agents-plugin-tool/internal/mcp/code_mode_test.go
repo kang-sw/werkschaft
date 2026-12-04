@@ -8,11 +8,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 func TestCodeModeDefaultAndLatch(t *testing.T) {
@@ -374,5 +376,120 @@ func TestCodeModeReadErrorsFailClosedAndDoNotInvalidateLatch(t *testing.T) {
 	defer fresh.Close()
 	if fresh.codeModeEnabled() {
 		t.Fatal("new connection must fail closed")
+	}
+}
+
+func TestCodeModeWorkerConnectionSessionAndRepoScopes(t *testing.T) {
+	for _, harness := range []string{"agy", "claude", "codex", "werk"} {
+		for _, scope := range []wsconfig.Scope{wsconfig.ScopeSession, wsconfig.ScopeRepo} {
+			for _, mint := range []string{"child", "playbook"} {
+				t.Run(fmt.Sprintf("%s/%s/%s", harness, scope, mint), func(t *testing.T) {
+					base, parent := doTestServer(t)
+					t.Setenv(envHostedSession, "")
+					t.Setenv(envHostedSessionKey, "")
+					t.Setenv(wsagent.EnvPiToken, "")
+					t.Setenv(wsagent.EnvPiEndpoint, "")
+					t.Setenv(wsagent.EnvPermissionLevel, "full")
+					// Agent-free catalogs have identical prompt and live surfaces.
+					t.Setenv(envAllowedTools, "do,doc,git.status,git.diff,agenda.set,playbook.render,todo.list")
+					r := base.sessionResolver(parent, builtinConfigDefaults())
+					item := wsconfig.ItemMCPCodeMode + "." + harness
+					if err := r.Set(item, "on", wsconfig.SetOptions{ExplicitScope: scope, SessionKey: parent}); err != nil {
+						t.Fatal(err)
+					}
+					keys := NewAgentKeyStore()
+					var key string
+					var err error
+					if mint == "child" {
+						key, err = keys.MintChild(base.root, parent)
+					} else {
+						key, _, err = keys.MintPlaybookChild(base.root, parent, "implementer")
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv(wsagent.EnvAgentSessionKey, key)
+					reg := wsagent.BackendRegistration{ManualHarness: harness}
+					if harness == "agy" {
+						reg.ToolNameScheme = wsagent.ToolNameSchemeSanitize
+						reg.ToolsAlwaysLoad = true
+					}
+					records := newTestRecordReader(wsagent.Record{
+						ReplyID: wsmailbox.ReplyID(key), WSKey: key, Root: base.root,
+						CreatedAt: time.Now().UTC().Format(time.RFC3339), Backend: harness,
+						Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: wsmailbox.ReplyID(parent)},
+					})
+					live := NewServerWithOptions(ServerOptions{
+						Root: base.root, Env: os.Environ(), RecordReader: records,
+						AgentBackends: wsagent.NewRunner(wsagent.Options{Backends: map[string]wsagent.BackendRegistration{harness: reg}}),
+					})
+					defer live.Close()
+					if !live.codeModeEnabled() || live.hostedSessionKey() != "" {
+						t.Fatal("worker must resolve code mode without hosted lead identity")
+					}
+					if _, ok := live.hostedSessionEntry(); ok {
+						t.Fatal("worker gained hosted lead authority")
+					}
+					d := live.connectionDescriptor()
+					if d.playbookCommands || d.callFallback {
+						t.Fatal("worker gained hosted lead discovery")
+					}
+					var wire struct {
+						Result struct{ Tools []map[string]any }
+					}
+					if err := json.Unmarshal([]byte(callToolsList(t, live)), &wire); err != nil {
+						t.Fatal(err)
+					}
+					seen := map[string]bool{}
+					for _, tool := range wire.Result.Tools {
+						name := d.aliases.canonical(tool["name"].(string))
+						seen[name] = true
+						if !live.isCodeModeTier0Tool(name) {
+							t.Fatalf("leaked non-Tier-0 tool: %s", name)
+						}
+						meta, _ := tool["_meta"].(map[string]any)
+						if (meta["antigravity/alwaysLoad"] == true) != (harness == "agy") {
+							t.Fatalf("wrong alwaysLoad metadata: %v", tool)
+						}
+					}
+					if !seen["do"] || !seen["doc"] || len(seen) != 2 {
+						t.Fatal(seen)
+					}
+					render := HostedRender{Harness: harness, ToolNameScheme: reg.ToolNameScheme}
+					block, err := RenderWorkerToolCatalog(os.Environ(), base.root, render, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					entry, found := live.lookupSession(key)
+					live.prepareCodeModeAuthority(key, entry)
+					got, hash, surface := live.codeModeCatalog(key, entry, found)
+					if got != block || len(hash) != 12 || len(surface) != 12 {
+						t.Fatalf("prompt/live catalog mismatch:\n%s\n%s", block, got)
+					}
+					rendered, release, err := hostedRenderServer(os.Environ(), base.root, render, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release()
+					rendered.prepareCodeModeAuthority(key, entry)
+					_, _, renderedSurface := rendered.codeModeCatalog(key, entry, found)
+					if renderedSurface != surface {
+						t.Fatalf("prompt/live surface mismatch: %s != %s", renderedSurface, surface)
+					}
+					live.setLastSurfaceHash(key, "stale")
+					resp := live.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "git.status", "", entry, found, false)
+					if !strings.Contains(catalogResponseText(t, resp), "tool surface stale -> "+surface) || live.lastSurfaceHash[key] != surface || live.lastSurfaceHash[""] != "" {
+						t.Fatal("surface refresh did not use worker connection key")
+					}
+					// Rendering our own key shares the connection's start-time latch.
+					if err := r.Set(item, "off", wsconfig.SetOptions{ExplicitScope: scope, SessionKey: parent}); err != nil {
+						t.Fatal(err)
+					}
+					if !live.codeModeEnabledForKey(key) {
+						t.Fatal("worker own-key render reread configuration")
+					}
+				})
+			}
+		}
 	}
 }

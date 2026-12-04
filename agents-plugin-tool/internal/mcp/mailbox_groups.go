@@ -30,7 +30,7 @@ const (
 	mailGroupMaxCount = 1024
 	mailGroupMaxBytes = 4 << 20
 	// mailLabelMaxRunes cuts a sender or recipient display label.
-	mailLabelMaxRunes = 32
+	mailLabelMaxRunes = 120
 	// mailGroupNotFound is the one refusal mailbox.recipients gives for an
 	// unknown id, an evicted one, and a caller outside the group alike, so
 	// the tool cannot probe whether a group exists.
@@ -53,15 +53,14 @@ type mailGroupRoute struct {
 
 func (r mailGroupRoute) size() int { return len(r.ring) + len(r.path) + len(r.queue) }
 
-// mailGroupMember is one public member: its display address and the label
-// it had when the mail was sent, with the route that identifies it.
+// mailGroupMember is one public member: its bare display address and route.
+// Viewer-relative labels are resolved when the audience is read.
 type mailGroupMember struct {
 	address string
-	label   string
 	route   mailGroupRoute
 }
 
-func (m mailGroupMember) size() int { return len(m.address) + len(m.label) + m.route.size() }
+func (m mailGroupMember) size() int { return len(m.address) + m.route.size() }
 
 // mailGroup is one fan-out send. bcc holds routes only, for the access
 // check: no listing ever names a BCC recipient.
@@ -168,19 +167,19 @@ func mailboxGroupMarker(namespace, gid string, public int) string {
 }
 
 // MailLabelFunc returns the display label of the session whose mailbox
-// reply-id is replyID: a spawned child's agent.spawn label, else a lead
+// reply-id is replyID, relative to viewerRoot: a spawned child's label, else a lead
 // session's dashboard title; "" for none. The dashboard daemon supplies it
 // from its in-memory agent and session views; a server without one shows
 // addresses only.
-type MailLabelFunc func(replyID string) string
+type MailLabelFunc func(viewerRoot, replyID string) string
 
 // mailLabel is replyID's display label, cleaned (cleanMailLabel); "" for
 // none.
-func (s *Server) mailLabel(replyID string) string {
+func (s *Server) mailLabel(viewerRoot, replyID string) string {
 	if s.mailLabels == nil || replyID == "" {
 		return ""
 	}
-	return cleanMailLabel(s.mailLabels(replyID))
+	return cleanMailLabel(s.mailLabels(viewerRoot, replyID))
 }
 
 // cleanMailLabel makes a label safe on the generated lines that carry it: a
@@ -203,55 +202,24 @@ func cleanMailLabel(label string) string {
 	return label
 }
 
-// routeLabel is the display label of the session behind a fan-out
-// recipient whose route the send already resolved: it reuses route.path
-// instead of resolving the scope again; a server with no label view skips
-// the lookup.
-func (s *Server) routeLabel(addr wsmailbox.Address, route mailGroupRoute) string {
-	if s.mailLabels == nil {
-		return ""
-	}
-	if addr.Kind == wsmailbox.AddressReplyID {
-		return s.mailLabel(addr.ReplyID)
-	}
-	if route.path == "" {
-		return ""
-	}
-	return s.mailLabel(s.namedOwnerReplyID(route.path, addr.Name))
-}
-
-// mailboxLabelPaths memoizes the named-store path of a (homes, GIT_* env,
-// scope, root) for display-label lookups only: the sender legend and the
-// labels mailbox.recv fills in. Resolving it through
-// wsmailbox.Paths.ForScope runs wsstate.Manager.Ensure (directory creation
-// and metadata checks) on every call, and a delivered sender's label must add
-// no per-message file work (performance manual, rules 1 and 5). The key
-// cannot see a root's Git identity without a file touch, so a linked
-// worktree path reused by another clone can keep a stale entry until the
-// daemon restarts; that only mislabels or drops a label. Group routes,
-// mailbox.recipients membership, and owner decisions (addressReplyID) never
-// read this memo: they resolve fresh, as the send's own enqueue does.
+// mailboxLabelPaths holds paths learned by ordinary routing. Display lookups
+// only read it: a cold display miss omits a label rather than doing Git or
+// filesystem work. A reused root can retain a stale display path until restart;
+// routing and authorization always resolve fresh.
 var mailboxLabelPaths sync.Map
 
-// mailboxLabelPathsMax bounds the memo; past it the memo is dropped whole
-// and refills from the next lookups.
 const mailboxLabelPathsMax = 1024
 
 var mailboxLabelPathsCount atomic.Int64
 
-// mailboxLabelPath is s.mailboxPaths().ForScope(scope, root), memoized in
-// mailboxLabelPaths after its first success. The key carries every
-// environment input ForScope reads: the caller's and the process's
-// WS_CONFIG_HOME and WS_CACHE_HOME (wsconfig.GlobalPath, wsstate.CacheRoot
-// fall back to the process environment), the process home directory, and
-// the caller's GIT_* variables (wsstate's Git identity).
-func (s *Server) mailboxLabelPath(scope wsmailbox.Scope, root string) (string, error) {
+// mailboxLabelPathKey includes the environment inputs of ForScope, without
+// resolving any filesystem identity.
+func (s *Server) mailboxLabelPathKey(scope wsmailbox.Scope, root string) string {
 	home, _ := os.UserHomeDir()
 	var key strings.Builder
 	for _, part := range []string{
 		s.getenv(wsconfig.EnvConfigHome), os.Getenv(wsconfig.EnvConfigHome),
-		s.getenv(wsstate.EnvCacheHome), os.Getenv(wsstate.EnvCacheHome),
-		home,
+		s.getenv(wsstate.EnvCacheHome), os.Getenv(wsstate.EnvCacheHome), home,
 	} {
 		key.WriteString(part)
 		key.WriteByte(0)
@@ -265,20 +233,32 @@ func (s *Server) mailboxLabelPath(scope wsmailbox.Scope, root string) (string, e
 			key.WriteString(kv)
 		}
 	}
-	k := key.String()
-	if cached, ok := mailboxLabelPaths.Load(k); ok {
-		return cached.(string), nil
-	}
+	return key.String()
+}
+
+// resolveMailboxScope is ordinary routing, with its already resolved path
+// retained for later display lookups. It adds no filesystem operations.
+func (s *Server) resolveMailboxScope(scope wsmailbox.Scope, root string) (string, error) {
 	path, err := s.mailboxPaths().ForScope(scope, root)
 	if err != nil {
 		return "", err
 	}
-	if mailboxLabelPathsCount.Add(1) > mailboxLabelPathsMax {
+	key := s.mailboxLabelPathKey(scope, root)
+	if _, loaded := mailboxLabelPaths.LoadOrStore(key, path); loaded {
+		mailboxLabelPaths.Store(key, path)
+	} else if mailboxLabelPathsCount.Add(1) > mailboxLabelPathsMax {
 		mailboxLabelPaths.Clear()
 		mailboxLabelPathsCount.Store(1)
+		mailboxLabelPaths.Store(key, path)
 	}
-	mailboxLabelPaths.Store(k, path)
 	return path, nil
+}
+
+func (s *Server) mailboxLabelPath(scope wsmailbox.Scope, root string) (string, error) {
+	if cached, ok := mailboxLabelPaths.Load(s.mailboxLabelPathKey(scope, root)); ok {
+		return cached.(string), nil
+	}
+	return "", fmt.Errorf("mailbox display path not cached")
 }
 
 // addressReplyID is the reply-id behind a mailbox address, "" for none: an
@@ -292,7 +272,7 @@ func (s *Server) addressReplyID(addr wsmailbox.Address, root string) string {
 	if addr.Kind == wsmailbox.RemotePeer {
 		return ""
 	}
-	path, err := s.mailboxPaths().ForScope(addr.Scope, root)
+	path, err := s.resolveMailboxScope(addr.Scope, root)
 	if err != nil {
 		return ""
 	}
@@ -358,7 +338,7 @@ func mailGroupRouteFor(r mailboxRecipient, ring string) mailGroupRoute {
 
 // recordMailGroup keeps f's audience under a new group id and returns it.
 // The sender is identified by the reply identity the send runs under; To
-// and CC keep the label each had now; BCC keeps routes only.
+// and CC keep their routes; BCC keeps routes only.
 func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, f *mailboxFanOut, sentAt string) string {
 	ring := s.mailboxPaths().Store().RingIdentity()
 	replyID := s.mailboxReplyID(sessionKey)
@@ -371,9 +351,9 @@ func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender m
 		route := mailGroupRouteFor(r, ring)
 		switch r.role {
 		case mailboxRoleTo:
-			g.to = append(g.to, mailGroupMember{address: r.address, label: s.routeLabel(r.addr, route), route: route})
+			g.to = append(g.to, mailGroupMember{address: r.address, route: route})
 		case mailboxRoleCc:
-			g.cc = append(g.cc, mailGroupMember{address: r.address, label: s.routeLabel(r.addr, route), route: route})
+			g.cc = append(g.cc, mailGroupMember{address: r.address, route: route})
 		default:
 			g.bcc = append(g.bcc, route)
 		}
@@ -393,7 +373,7 @@ func (s *Server) inMailGroup(g mailGroup, sessionKey string, entry sessionEntry)
 	reply := mailGroupRoute{ring: ring, queue: s.mailboxReplyID(sessionKey)}
 	var named mailGroupRoute
 	if isOwner, identity, err := s.mailboxOwnerCheck(sessionKey, entry.root); err == nil && isOwner {
-		if path, perr := s.mailboxPaths().ForScope(identity.Scope, entry.root); perr == nil {
+		if path, perr := s.resolveMailboxScope(identity.Scope, entry.root); perr == nil {
 			named = mailGroupRoute{named: true, ring: ring, path: filepath.Clean(path), queue: identity.Name}
 		}
 	}
@@ -421,10 +401,16 @@ type mailGroupMemberOut struct {
 	Label   string `json:"label,omitempty"`
 }
 
-func mailGroupMembersOut(members []mailGroupMember) []mailGroupMemberOut {
+func (s *Server) mailGroupMembersOut(viewerRoot string, members []mailGroupMember) []mailGroupMemberOut {
 	out := make([]mailGroupMemberOut, 0, len(members))
 	for _, m := range members {
-		out = append(out, mailGroupMemberOut{Address: m.address, Label: m.label})
+		replyID := m.route.queue
+		if m.route.remote {
+			replyID = ""
+		} else if m.route.named {
+			replyID = s.namedOwnerReplyID(m.route.path, m.route.queue)
+		}
+		out = append(out, mailGroupMemberOut{Address: m.address, Label: s.mailLabel(viewerRoot, replyID)})
 	}
 	return out
 }
@@ -454,10 +440,9 @@ func (s *Server) handleMailboxRecipients(id json.RawMessage, args map[string]any
 	if !ok || !s.inMailGroup(g, sessionKey, entry) {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %s", tool, mailGroupNotFound))
 	}
-	// The sender's label is read now; the recipients' are the ones they had
-	// when the mail was sent.
-	sender := mailGroupMemberOut{Address: g.sender.address, Label: s.mailLabel(g.sender.route.queue)}
-	to, cc := mailGroupMembersOut(g.to), mailGroupMembersOut(g.cc)
+	// Labels reflect the current viewer and hierarchy at read time.
+	sender := mailGroupMemberOut{Address: g.sender.address, Label: s.mailLabel(entry.root, g.sender.route.queue)}
+	to, cc := s.mailGroupMembersOut(entry.root, g.to), s.mailGroupMembersOut(entry.root, g.cc)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, map[string]any{"id": g.id, "sender": sender, "sent_at": g.sentAt, "to": to, "cc": cc}, nil)
 	}

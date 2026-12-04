@@ -51,7 +51,7 @@ test("recorded-size swap parses board once and seeds an immutable incoming snaps
     swapStep:(_op,f)=>f(), frag(html) {parses++; return {childNodes:[topic("one")], cloneNode(){return {childNodes:this.childNodes.map(n=>n.cloneNode())};}};},
     q:()=>[], $:()=>null, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
     bootSession(){board.children[0].changed=true;}, sessionRun(){}, sessionBootHooks:[],
-    wsLayoutFlush(){}, connect(){}, swapBoot:false, window:{}, syncSpinnerPhases(){},
+    wsWritePhase(){}, connect(){}, swapBoot:false, window:{}, syncSpinnerPhases(){},
     boardSeen:{}, boardLatest:null, boardRendered:null};
   vm.createContext(c);
   for (const n of ["topicKey","topicSeen","boardInputFull","boardSeed"]) vm.runInContext(fn("dashboard-board.js",n),c);
@@ -363,7 +363,9 @@ test("shell resync joins the final boot read pass with the incoming title before
     log.push('resync:'+c.doc.title);
     c.wsReadPhase(()=>log.push('header read'));
   });
-  assert.deepEqual(log,['boot','hooks','resync:incoming','header read','write','connect']);
+  assert.deepEqual(log,['boot','hooks','resync:incoming','connect']);
+  frames.shift()();
+  assert.deepEqual(log,['boot','hooks','resync:incoming','connect','header read','write']);
 });
 
 test("hosted rail measurements and stopped callbacks cannot publish during later geometry reads",()=>{

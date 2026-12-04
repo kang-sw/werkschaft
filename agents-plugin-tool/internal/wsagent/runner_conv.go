@@ -625,6 +625,7 @@ type conv struct {
 
 	// Summary route/state caches and an in-flight rotation are loop-owned.
 	summaryCache       compactionSummaryCache
+	summarySnapshot    atomic.Pointer[compactionSummaryCache]
 	summaryStatePrimed bool
 	summaryPending     *pendingRotation
 	summaryTurnEpoch   uint64

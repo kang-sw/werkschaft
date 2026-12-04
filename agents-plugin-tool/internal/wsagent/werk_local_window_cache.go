@@ -138,13 +138,17 @@ func (b WerkBackend) localContextWindow(id, model string) int64 {
 }
 
 type localModelWindow struct {
-	ID                  string          `json:"id"`
-	MaxModelLen         json.RawMessage `json:"max_model_len"`
-	ContextLength       json.RawMessage `json:"context_length"`
-	ContextWindow       json.RawMessage `json:"context_window"`
-	MaxContextLength    json.RawMessage `json:"max_context_length"`
-	LoadedContextLength json.RawMessage `json:"loaded_context_length"`
-	Meta                json.RawMessage `json:"meta"`
+	ID                        string          `json:"id"`
+	MaxModelLen               json.RawMessage `json:"max_model_len"`
+	ContextLength             json.RawMessage `json:"context_length"`
+	ContextWindow             json.RawMessage `json:"context_window"`
+	MaxContextLength          json.RawMessage `json:"max_context_length"`
+	LoadedContextLength       json.RawMessage `json:"loaded_context_length"`
+	Meta                      json.RawMessage `json:"meta"`
+	ReasoningEfforts          json.RawMessage `json:"reasoning_efforts"`
+	SupportedReasoningEfforts json.RawMessage `json:"supported_reasoning_efforts"`
+	Reasoning                 json.RawMessage `json:"reasoning"`
+	Capabilities              json.RawMessage `json:"capabilities"`
 }
 
 type localModelList struct {

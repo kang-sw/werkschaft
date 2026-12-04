@@ -171,8 +171,8 @@
       }
     });
     if (usageGutter && usageGutter.sync() && rp.P && rp.kind === "usage") rp.placeClean = false;
-    admissionSync();
-    railPopSync();
+    admissionSync(true);
+    railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
   }
   // conv-reveal highlight state: survives rail swaps for ~12s (or until click),
@@ -274,25 +274,49 @@
   // focus went elsewhere meanwhile. A keyboard move (Alt and an arrow)
   // lands its swap on the row it moved, so the next key still finds it.
   var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".rc-rail-more", ".drren", ".drcopy", ".drstop", ".drarch", ".rrev"];
+  var railRefocusPending = null;
   function railFocus() {
+    // Carry focus through consecutive swaps that land before the read phase.
+    if (railRefocusPending && (!doc.activeElement || doc.activeElement === doc.body)) return railRefocusPending.focus;
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
     if (!row) return null;
     for (var i = 0; i < RAIL_FOCUS.length; i++) if (a.matches(RAIL_FOCUS[i])) return { rid: row.getAttribute("data-rid") || "", sel: RAIL_FOCUS[i] };
     return null;
   }
+  function railRefocusClear() {
+    if (railRefocusPending && railRefocusPending.row) railRefocusPending.row.classList.remove("d-rfocus");
+    railRefocusPending = null;
+  }
   function railRefocus(f) {
+    railRefocusClear();
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
     var row = WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid }), n = row && row.querySelector(f.sel);
     if (!n) return;
     var rfocus = n.closest && n.closest(".d-rhover") ? row : null;
     if (rfocus) rfocus.classList.add("d-rfocus");
-    try {
-      if (n.getClientRects().length) n.focus({ preventScroll: true });
-    } finally {
-      if (rfocus) rfocus.classList.remove("d-rfocus");
+    var pending = railRefocusPending = { focus: f, row: rfocus };
+    function current() {
+      return railRefocusPending === pending && n.isConnected !== false && r === region("rail") && (!doc.activeElement || doc.activeElement === doc.body);
     }
+    function apply(shown) {
+      if (railRefocusPending !== pending) return;
+      try { if (shown && current()) n.focus({ preventScroll: true }); }
+      finally { railRefocusClear(); }
+    }
+    function measure() {
+      if (railRefocusPending !== pending) return;
+      var shown = current() && n.getClientRects().length > 0;
+      if (typeof wsWritePhase === "function") wsWritePhase(function () { apply(shown); });
+      else apply(shown);
+    }
+    // Expose hover controls with the row writes, measure in the shared read
+    // pass, then focus with preventScroll in its final write pass.
+    if (typeof wsReadPhase === "function") wsReadPhase(measure);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(measure);
+    else measure();
   }
+  if (typeof onSessionReset === "function") onSessionReset(railRefocusClear);
   // railSay says text in the rail's live line (rlive, made once outside
   // the rail region): what a keyboard or menu move did.
   var rliveEl = null;
@@ -385,7 +409,7 @@
     admissionDraft = admissionDraft.filter(function (d) { return admissionKey(d) !== admissionKey(s); });
     admissionSave();
   }
-  function admissionSync() {
+  function admissionSync(phased) {
     var r = region("rail");
     if (!r) return;
     var seen = {}, correction = r.querySelector(".admission-corrections");
@@ -423,7 +447,7 @@
       correction.appendChild(line);
     }
     admissionDraft.forEach(function (d) { if (!seen[admissionKey(d)]) correctionRow(d, wsT("js.admission.fix.missing", d.path), null); });
-    var wsCounts = typeof wsAdmissionDraft === "undefined" ? { approve: 0, reject: 0 } : wsAdmissionSync();
+    var wsCounts = typeof wsAdmissionDraft === "undefined" ? { approve: 0, reject: 0 } : wsAdmissionSync(phased);
     var cap = r.querySelector(".rcap"), ap = admissionDraft.filter(function (d) { return d.action === "approve"; }).length + wsCounts.approve;
     var reject = admissionDraft.filter(function (d) { return d.action === "reject"; }).length + wsCounts.reject;
     cap.hidden = !(admissionDraft.length + wsCounts.approve + wsCounts.reject); railEl.classList.toggle("capon", !cap.hidden);

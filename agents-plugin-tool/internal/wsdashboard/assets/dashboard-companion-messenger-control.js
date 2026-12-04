@@ -11,9 +11,30 @@
 
   function install(c) {
     const {
-      S, t, statusForSnapshot, docRef, fetchImpl, render, reposition, syncInputSize,
+      S, t, statusForSnapshot, docRef, fetchImpl, render, reposition, repositionPhased, syncInputSize,
       resetComposer, buildDom, attachWsInput, isBrainActive, dispose
     } = c;
+
+    let resizePreparing = false, resizePending = null;
+    function placePopup() { if (!resizePreparing) reposition(); }
+    // Refit and Settings docking may each request positioning. Resize prepares
+    // them once, then measures the anchor in the following shared read pass.
+    function messengerResizeInvalidated() {
+      const cancel = S.cancel;
+      if (resizePending === cancel) return;
+      resizePending = cancel;
+      function messengerResizePrepare() {
+        if (resizePending === cancel) resizePending = null;
+        if (!S.mounted || S.cancel !== cancel || cancel?.signal.aborted) return;
+        resizePreparing = true;
+        try { S.resizer?.refit?.(); syncSettings(); }
+        finally { resizePreparing = false; }
+        repositionPhased();
+      }
+      if (typeof global.wsWritePhase === "function") global.wsWritePhase(messengerResizePrepare);
+      else if (global.requestAnimationFrame) global.requestAnimationFrame(messengerResizePrepare);
+      else messengerResizePrepare();
+    }
 
     // One transient Settings session; no persisted state or polling.
     let settingsSession = null;
@@ -38,7 +59,7 @@
       }
       settingsSession.dialog.removeAttribute("data-settings-chat");
       settingsSession.slot.hidden = true;
-      if (wasDocked) reposition();
+      if (wasDocked) placePopup();
       if (focusSettings && hadFocus) settingsSession.dialog.querySelector("iframe")?.focus?.();
     }
     function syncSettings() {
@@ -57,7 +78,7 @@
       settingsSession.dialog.setAttribute("data-settings-chat", "");
       S.popup.setAttribute("data-settings-docked", "");
       settingsSession.slot.moveBefore(S.popup, null);
-      reposition();
+      placePopup();
       if (!S.openState) open({ focus: false });
     }
     function beginSettings(dialog, slot) {
@@ -410,7 +431,7 @@
       S.focusRequested = options?.focus !== false;
       if (!S.mounted || !S.popup) return false;
       S.openState = true;
-      reposition();
+      placePopup();
       S.popup.classList.remove("is-closed");
       S.popup.setAttribute("aria-hidden", "false");
       S.opts?.onOpenChange?.(true);
@@ -544,9 +565,9 @@
       // resizable panel: grips update an in-memory size (rAF-coalesced), the
       // size persists once per drag
       S.resizer = global.WsCompanionMessengerResize?.attach(S.popup, {
-        doc, getSide: () => S.caret?.dataset.side, onResize: reposition
+        doc, getSide: () => S.caret?.dataset.side, onResize: placePopup
       }) || null;
-      global.addEventListener?.("resize", () => { S.resizer?.refit?.(); syncSettings(); reposition(); }, sig);
+      global.addEventListener?.("resize", messengerResizeInvalidated, sig);
       global.addEventListener?.("message", event => {
         if (!event || !S.brainFrame || !S.brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -563,7 +584,13 @@
         if (data.wsShell === "key" && data.key === "companion" && S.openState) {
           if (!settingsShortcut()) keyboardToggle();
         }
-        if (data.wsShell === "key" && data.key === "esc" && isSettingsDocked()) close();
+        // Focused Brain frames relay Escape here rather than through the
+        // shell's entry map. Match the parent document's unpinned close rule.
+        if (data.wsShell === "key" && data.key === "esc" && S.openState && (!S.pinned || isSettingsDocked())) {
+          const docked = isSettingsDocked();
+          close();
+          if (!docked) S.opts?.getChatButton?.()?.focus?.();
+        }
         if (data.wsCompanionCompact === "user-send") {
           settingsUserSend();
           // A host without a body (the messenger level) opts out of the reflex.
@@ -578,7 +605,7 @@
         render();
       }
       applyBrainView();
-      reposition();
+      placePopup();
       syncSettings();
     }
 

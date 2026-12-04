@@ -15,7 +15,7 @@ function strip(page) {
       return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height };
     };
     const top = document.querySelector('.dwrap > .top'), cs = getComputedStyle(top);
-    const left = top.querySelector(':scope > .top-left') || top;
+    const left = top.querySelector('.top-left') || top;
     const pill = top.querySelector('.tph-parent'), name = pill && pill.querySelector('.tph-pn');
     const items = [...left.querySelectorAll(':scope > :not(.r-head), :scope > .r-head > *')].map(e => ({ cls: e.className, box: box(e) })).filter(i => i.box);
     const headKids = [...left.querySelectorAll(':scope > .r-head > *')];
@@ -92,16 +92,93 @@ async function open(page, rid) {
         assert.ok(g.id.w > 40, `${label}: the identity keeps room (${g.id.w}px)`);
         if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `kid-${theme}-${width}.png`), clip: { x: 0, y: 0, width, height: 60 } }); }
 
-        // The click switches in place: no reload, the URL and frame follow,
-        // and the root parent shows no pill.
-        await page.evaluate(() => { window.__noReload = 1; });
+        // A child whose parent is also a child has the same frame capabilities.
+        // Crossing to a root parent intentionally keeps its kind fallback.
+        await open(page, 'deepsession');
+        await page.waitForFunction(() => {
+          const f = document.querySelector('.sframe.on');
+          const on = window.WsShellState?.().on;
+          return on?.ready && on.shownSent && f?.contentWindow.wsCanSwapSession?.();
+        }).catch(async err => {
+          console.error('navigation readiness', JSON.stringify(await page.evaluate(() => {
+            const w = document.querySelector('.sframe.on')?.contentWindow;
+            return { path: w?.location.href, capability: typeof w?.wsCanSwapSession, draft: w?.wsHoldsDraft?.(),
+              state: w?.WsSessionState?.(), root: w?.document.documentElement.outerHTML.slice(0, 1200) };
+          })), errors);
+          throw err;
+        });
+        await page.evaluate(() => {
+          const f = document.querySelector('.sframe.on');
+          window.__noReload = 1;
+          const fw = f.contentWindow, recorder = fw.WsJank;
+          fw.__navigationIdentity = 'child-document';
+          fw.__swapGeometry = [];
+          let applying = false;
+          const begin = recorder.begin, end = recorder.end;
+          recorder.begin = function (kind, op, only) {
+            const token = begin(kind, op, only);
+            if (kind === 'session-swap' && op === 'applySwapContent') {
+              applying = true; token.navigationApply = true;
+            }
+            return token;
+          };
+          recorder.end = function (token, extra) {
+            if (token?.navigationApply) applying = false;
+            return end(token, extra);
+          };
+          const note = name => { if (applying) fw.__swapGeometry.push({ name, stack: new Error().stack }); };
+          for (const name of ['getBoundingClientRect', 'getClientRects']) {
+            const original = fw.Element.prototype[name];
+            fw.Element.prototype[name] = function (...args) { note(name); return original.apply(this, args); };
+          }
+          for (const [proto, names] of [[fw.Element.prototype, ['clientWidth', 'clientHeight', 'scrollTop', 'scrollHeight']],
+            [fw.HTMLElement.prototype, ['offsetWidth', 'offsetHeight']]]) {
+            for (const name of names) {
+              const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+              if (descriptor?.get) Object.defineProperty(proto, name, { ...descriptor,
+                get() { note(name); return descriptor.get.call(this); }
+              });
+            }
+          }
+          const computed = fw.getComputedStyle;
+          fw.getComputedStyle = function (...args) { note('getComputedStyle'); return computed.apply(this, args); };
+          // Inspect production crumbs from this click onward; no elapsed-time
+          // assertion depends on host speed.
+          window.__navCrumbStart = performance.now();
+          window.__frameCrumbStart = f.contentWindow.performance.now();
+        });
         await page.locator('.dwrap > .top .tph-parent').click();
         await page.waitForFunction(() => {
           const f = document.querySelector('.sframe.on');
-          return location.pathname === '/s/parentsession' && f && f.contentWindow.location.pathname === '/s/parentsession' && !document.querySelector('.top .tph-parent');
+          return location.pathname === '/s/kidsession' && f && f.contentWindow.location.pathname === '/s/kidsession' && document.querySelector('.top .tph-parent')?.getAttribute('href') === '/s/parentsession';
         });
         assert.equal(await page.evaluate(() => window.__noReload), 1, label + ': the shell switched in place, not by a reload');
-        await page.waitForTimeout(250);
+        await page.waitForFunction(() => {
+          const f = document.querySelector('.sframe.on');
+          return f?.contentWindow.WsJank?.getCrumbs().some(c => c.kind === 'session-swap' && c.op === 'postSwap' && c.ts >= window.__frameCrumbStart);
+        });
+        const navigation = await page.evaluate(() => {
+          const f = document.querySelector('.sframe.on');
+          return {
+            identity: f.contentWindow.__navigationIdentity,
+            geometry: f.contentWindow.__swapGeometry,
+            shell: window.WsJank.getCrumbs().filter(c => c.kind === 'session-swap' && c.ts >= window.__navCrumbStart).map(c => c.op),
+            frame: f.contentWindow.WsJank.getCrumbs().filter(c => c.kind === 'session-swap' && c.ts >= window.__frameCrumbStart).map(c => c.op)
+          };
+        });
+        assert.equal(navigation.identity, 'child-document', label + ': parent reuses the child document');
+        assert.deepEqual(navigation.geometry, [], label + ': JSON apply callback performs no geometry reads');
+        assert.ok(navigation.shell.includes('click') && navigation.shell.includes('dispatch'), JSON.stringify(navigation));
+        for (const op of ['start', 'fetch', 'applySwapContent', 'postSwap']) assert.ok(navigation.frame.includes(op), op + ': ' + JSON.stringify(navigation));
+        await page.goBack();
+        await page.waitForFunction(() => location.pathname === '/s/deepsession' && document.querySelector('.top .tph-parent')?.getAttribute('href') === '/s/kidsession');
+        assert.equal(await page.evaluate(() => document.querySelector('.sframe.on').contentWindow.__navigationIdentity), 'child-document', label + ': child return also reuses the document');
+
+        // Root/child pages have different immutable capability layouts
+        // (frameKind includes IsChild). Preserve that safe same-frame fallback.
+        await open(page, 'kidsession');
+        await page.locator('.dwrap > .top .tph-parent').click();
+        await page.waitForFunction(() => location.pathname === '/s/parentsession' && !document.querySelector('.top .tph-parent'));
         g = await strip(page);
         checkStrip(label + ' parent', g);
         assert.equal(g.pill, null, label + ': the root parent shows no pill');

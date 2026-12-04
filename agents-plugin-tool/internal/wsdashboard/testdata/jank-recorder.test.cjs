@@ -809,3 +809,34 @@ test('descendant resource-only changes use their own full map identity', () => {
  assert.equal(script.localLine, 2);
  assert.equal(script.sameWindow, false);
 });
+
+test('content-addressed companion runtime identity survives capture and export without exposing session slugs', () => {
+  const env = loadJankEnv({ sourceMap: exactMap() });
+  const urls = ['companion-vrm-', 'companion-rig-studio-', 'companion-stage-window-', 'companion-clip-v2-']
+    .map(stem => '/s/' + stem + '1234567890abcdef12345678.mjs');
+  urls.push('/s/private-session/fragment', '/s/companion-vrm-private.mjs');
+  env.emitObserver([loaf(urls.map(sourceURL => ({ windowAttribution: 'self', sourceURL, sourceCharPosition: 327217, duration: 200 })))]);
+  const scripts = env.WsJank.getStalls()[0].scripts;
+  for (const url of urls.slice(0, 4)) {
+    const script = scripts.find(s => s.sourceURL === url);
+    assert.ok(script, url);
+    assert.equal(script.rawCharOffset, 327217);
+    assert.equal(script.mappedFile, '', 'runtime never borrows dashboard source ranges');
+  }
+  const output = env.WsJank.formatJSON();
+  assert.ok(output.includes(urls[0]));
+  assert.ok(!output.includes('private-session'));
+  assert.ok(!output.includes('companion-vrm-private'));
+});
+
+test('modal hidden layout guards and relative-time contract', () => {
+  const css = fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-jank.css'), 'utf8');
+  assert.match(css, /\.d-jank-empty\[hidden\], \.d-jank-body\[hidden\] \{ display: none; \}/);
+  const env = loadJankEnv();
+  env.WsJank.ingest({id:'relative',wallTs:Date.now(),durMs:500,source:'loaf',scripts:[]});
+  env.WsJank.openModal();
+  const age = env.body.querySelector('.d-jank-relative');
+  assert.ok(age.textContent);
+  assert.equal(age.getAttribute('data-f'), 'relago');
+  assert.ok(Number(age.getAttribute('data-ms')) > 0);
+});
