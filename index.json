@@ -483,9 +483,6 @@
     "261203-research-ws-code-review-graph-go-port-and-roi": {
       "registered_at": "2026-12-02T21:20:01Z"
     },
-    "261204-bug-companion-rig-studio-qwen4-caught-followups": {
-      "registered_at": "2026-12-04T10:18:00Z"
-    },
     "261204-bug-go-test-orphan-holders-and-tmpdir-leak": {
       "registered_at": "2026-12-04T12:26:46Z"
     },
