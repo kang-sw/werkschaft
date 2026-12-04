@@ -864,6 +864,7 @@
       onFinal: function (finalText) {
         setComposerLock(false);
         if (spanCtrl) spanCtrl.commitFinal(finalText);
+        if (String(finalText || "").trim()) { if (typeof opts.onVoiceCommitted === "function") opts.onVoiceCommitted(finalText); else if (win.WsComposer && win.WsComposer.setVoiceInput) win.WsComposer.setVoiceInput(true); }
       },
       onError: function (err) {
         setComposerLock(false);

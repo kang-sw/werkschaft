@@ -51,6 +51,20 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 .cvox-btn.cvox-muted { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .cvox-btn.cvox-muted:hover { color: var(--wb-fg); }
 
+/* Voice-input provenance: red circular mic badge, removable first chip in #cchips and a real first child of user bubbles (never .mh, never a pseudo-element) */
+.vox-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; background: var(--wb-fail); color: #fff; line-height: 0; vertical-align: -3px; }
+:root[data-theme="dark"] .vox-badge { color: #1b0b0c; }
+:root:not([data-theme="light"]) .vox-badge { color: #1b0b0c; }
+.vox-badge .i { width: 10px; height: 10px; }
+.vox-input-chip { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 3px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-muted)); }
+.vox-input-remove { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--wb-muted-fg); cursor: pointer; font: 600 13px/1 var(--wb-sans); }
+.vox-input-remove:hover { background: color-mix(in srgb, var(--wb-fail) 20%, var(--wb-muted)); color: var(--wb-fg); }
+.vox-input-remove:focus-visible { outline: 1.5px solid var(--wb-fail); outline-offset: 1px; }
+:root[data-compact="1"] .vox-input-chip { padding: 1px 1px 1px 2px; }
+:root[data-compact="1"] .vox-input-remove { width: 16px; height: 16px; font-size: 12px; }
+.msg.user .bub > .vox-badge { margin-right: 6px; }
+.msg.user.held .bub > .vox-badge + .hpart { display: inline; }
+
 @keyframes cvox-pulse {
   0%, 100% { opacity: .35; transform: scale(.88); }
   50% { opacity: .9; transform: scale(1.08); }

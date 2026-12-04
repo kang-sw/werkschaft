@@ -5683,6 +5683,8 @@
   "js.voice.err.timeout": "Tempo scaduto per la trascrizione",
   "js.voice.err.too_large": "La registrazione supera il limite di dimensione",
   "js.voice.err.unavailable": "Riconoscimento vocale non disponibile",
+  "js.voice.input.badge": "Input vocale",
+  "js.voice.input.remove": "Rimuovi indicatore di input vocale",
   "js.voice.listening": "Input vocale",
   "js.voice.recording": "In ascolto…",
   "js.voice.refining": "Perfezionamento…",

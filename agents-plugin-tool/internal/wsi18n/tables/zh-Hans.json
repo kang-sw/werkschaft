@@ -5683,6 +5683,8 @@
   "js.voice.err.timeout": "语音转写超时",
   "js.voice.err.too_large": "录音超出大小限制",
   "js.voice.err.unavailable": "语音识别不可用",
+  "js.voice.input.badge": "语音输入",
+  "js.voice.input.remove": "移除语音输入标记",
   "js.voice.listening": "语音输入中",
   "js.voice.recording": "正在聆听…",
   "js.voice.refining": "整理文本中…",

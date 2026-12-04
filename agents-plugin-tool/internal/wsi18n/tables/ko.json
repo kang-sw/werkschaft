@@ -5683,6 +5683,8 @@
   "js.voice.err.timeout": "음성 인식 시간이 초과되었습니다",
   "js.voice.err.too_large": "녹음 크기가 한도를 초과했습니다",
   "js.voice.err.unavailable": "음성 인식을 사용할 수 없습니다",
+  "js.voice.input.badge": "음성 입력됨",
+  "js.voice.input.remove": "음성 입력 표시 제거",
   "js.voice.listening": "음성 입력 중",
   "js.voice.recording": "듣는 중…",
   "js.voice.refining": "텍스트 다듬기 중…",

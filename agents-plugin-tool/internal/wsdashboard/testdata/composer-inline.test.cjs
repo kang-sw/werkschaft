@@ -19,7 +19,7 @@ const topic = { value: 'review topic', dispatchEvent() {} };
 const context = vm.createContext({
   cexecSend: () => false,
   window: { WsCapsules: { command: () => null } }, ctext: field, cchips: {},
-  bselections: [], bmentions: [], wpicks: [], wconsoles: [], closeRequests: [], imgs: [], mpend: null,
+  bselections: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false, closeRequests: [], imgs: [], mpend: null,
   restoring: false, draftStore: null, cmdSel: null, boardOwn: {}, boardIncarnation: '', rid: 'r1',
   inlineEditor: () => edit, inlineRows: kind => rows.filter(r => r.kind === kind),
   topicNotes: () => [{ topic: 'topic-a', value: topic.value, el: topic }],

@@ -5683,6 +5683,8 @@
   "js.voice.err.timeout": "Transcription timed out",
   "js.voice.err.too_large": "Recording exceeds size limit",
   "js.voice.err.unavailable": "Voice recognition unavailable",
+  "js.voice.input.badge": "Voice input",
+  "js.voice.input.remove": "Remove voice input marker",
   "js.voice.listening": "Voice input",
   "js.voice.recording": "Listening…",
   "js.voice.refining": "Refining…",

@@ -35,7 +35,7 @@ const item = {
   querySelector(s) { return s === 'textarea.note' ? note : s.startsWith('.opt') && answer ? { getAttribute() { return answer; } } : null; }
 };
 const doc = { createElement: tag => new El(tag), createTextNode: text, activeElement: null };
-const context = vm.createContext({ doc, TextEncoder, wsT: k => k, cimgs: null,
+const context = vm.createContext({ doc, TextEncoder, wsT: k => k, cimgs: null, window: {},
   $: id => id === 'cchips' ? strip : null,
   q: (s, el) => el.querySelectorAll(s), region: () => true,
   boardQ: s => s === '.tnote[data-topic]' ? [topic] : [item],
