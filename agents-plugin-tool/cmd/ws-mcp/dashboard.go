@@ -373,9 +373,9 @@ func dashboardCommand(args []string) {
 		// The servers this daemon hosts for launcher sessions run their exec
 		// jobs in this process, so its own job set is what the rail counts.
 		ExecJobs: execjob.ActiveRoots,
-		// A hosted session's jobs run under the hosted exec jobs, which
-		// know their owning conversation; nil until they bind.
-		HostedExecJobs: func() map[string]int { return host.exec.Load().RunningOwners() },
+		// The runner merges hosted exec and isolated research jobs by owner,
+		// including research started before hosted exec jobs bind.
+		HostedExecJobs: agents.ExecLiveCounts,
 		// A session that left the index may have ended for good: its
 		// scheduled prompts go once the runner no longer knows it.
 		SessionForgotten: func(id string) {
@@ -521,6 +521,7 @@ func dashboardCommand(args []string) {
 		}
 		agents.ExecJobsChanged()
 	}
+	agents.SetWebResearchChanged(execJobsChanged)
 	execjob.SetActiveObserver(execJobsChanged)
 	defer execjob.SetActiveObserver(nil)
 	// Under the lock and with the runner started: a completion notice for

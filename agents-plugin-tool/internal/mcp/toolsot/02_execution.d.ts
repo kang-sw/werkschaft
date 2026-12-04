@@ -365,6 +365,18 @@ declare namespace ws {
        */
       url: string;
     }): string;
+
+    /**
+     * Delegate external web research to an isolated web-only helper with no access to local files or shell. Send one self-contained research brief with exact versions, constraints, and desired citations; avoid rapid-fire keyword fragments. Returns the cited synthesis inline if completed within the sync window (default 90s), otherwise promotes to background and returns { status: "running", id: "<id>" }. On promotion, do not poll or sleep: end your turn so completion arrives automatically.
+     * @tier 0
+     * @brief Delegate external web research to an isolated web-only helper (no local files or shell). Send one self-contained brief with exact versions, constraints, and desired citations, not rapid-fire keywords. Returns cited synthesis inline within the sync window (default 90s), or { status: "running", id: "<id>" }; on promotion do not poll or sleep, end your turn for automatic completion.
+     */
+    function research(args: {
+      /**
+       * Self-contained research brief with exact versions, constraints, and desired citations.
+       */
+      prompt: string;
+    }): string;
   }
 }
 

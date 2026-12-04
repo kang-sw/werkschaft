@@ -60,7 +60,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 	b.efforts = newWerkEffortCache()
 	lead := leadBuiltinProfile(LeadProfileWerk, BackendWerk, "")
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
-	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch")
+	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch", "web.research")
 	return BackendWerk, BackendRegistration{
 		WebResearch:      WebResearchPolicy{Priority: 4, ProviderSearch: true},
 		Backend:          b,
@@ -85,6 +85,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 			ExecReadTools:            true,
 			FileWriteTools:           true,
 			WebFetchTool:             true,
+			WebResearchTool:          true,
 			ReadOnlyNoExec:           true,
 			LeadCompactionWSOnly:     true,
 			WorkerCompactionWSOnly:   true,

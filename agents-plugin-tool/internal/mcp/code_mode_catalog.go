@@ -29,11 +29,11 @@ type codeCatalogKey struct {
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
 }
 type codeSurfaceKey struct {
-	AuthorityKey                                                         string
-	CatalogHash                                                          string
-	WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
-	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive      bool
-	ExtChatLiveKey, TrackerSupportKey                                    string
+	AuthorityKey                                                                      string
+	CatalogHash                                                                       string
+	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
+	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
+	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
 type codeCatalogValue struct{ block, hash string }
 type codeModeCatalogCache struct {
@@ -65,6 +65,7 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 // recovers immutable marker/profile authority once; hashes read only memory.
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
+	s.webResearchToolsForRole(entry)
 	if entry.scope == roleLead && entry.parent != "" {
 		_, marked := s.subleadBoardFor(key, entry)
 		s.codeCatalog.mu.Lock()
@@ -135,6 +136,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey: stableCodeModeKey(ck),
+		WebResearch:  s.webResearchListed.Load(),
 		WebFetch:     s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
 		CompanionWorkConv: s.companionWorkConvCaller(), ConvPeekAvailable: s.convPeekAvailable(),
@@ -167,7 +169,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
+		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
 		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
 			continue
 		}

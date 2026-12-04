@@ -177,7 +177,7 @@ var parallelMCP = map[string]bool{
 	"note_query": true, "rationale_query": true, "git_status": true, "git_diff": true, "git_log": true,
 	"git_merge_base": true, "git_merge_plan": true, "api_list": true, "project_tree": true, "runtime_read": true,
 	"todo_list": true, "todo_read": true, "mailbox_recipients": true,
-	"fs_read": true, "fs_grep": true, "fs_list": true, "web_fetch": true,
+	"fs_read": true, "fs_grep": true, "fs_list": true, "web_fetch": true, "web_research": true,
 	"exec_list": true, "exec_tail": true, "exec_status": true, "exec_result": true,
 	"exec_raw_tail": true, "exec_raw_read": true, "exec_raw_grep": true,
 }
@@ -808,17 +808,16 @@ func (a *Agent) newTurnSearchBudget(priorUsed int) *turnSearchBudget {
 
 // loop runs model requests and tool calls until the model asks for no more.
 func (a *Agent) loop(ctx, host context.Context, turn int, turnID string, budget *turnSearchBudget) (durableEnd, error) {
-	var listed Authority
+	// Discovery is fresh for each turn, including live policy changes at the same authority.
+	a.mu.Lock()
+	a.toolsDone = false
+	a.mu.Unlock()
 	for {
 		if ctx.Err() != nil {
 			return durableEnd{Reason: ReasonAborted}, nil
 		}
-		authority := a.Authority()
-		if authority != listed {
-			listed = authority
-			if err := a.loadTools(ctx); err != nil {
-				a.out.line(Line{T: LineNotice, Text: "the ws tools are not available: " + err.Error()})
-			}
+		if err := a.loadTools(ctx); err != nil {
+			a.out.line(Line{T: LineNotice, Text: "the ws tools are not available: " + err.Error()})
 		}
 		if err := a.takeSteers(turnID); err != nil {
 			return durableEnd{}, err
@@ -1136,7 +1135,8 @@ func (a *Agent) instructions() string {
 }
 
 // loadTools lists the daemon's ws tools. A failed listing is tried again
-// on the next turn.
+// on the next iteration. Successful listings are cached until turn entry or an
+// authority change.
 func (a *Agent) loadTools(ctx context.Context) error {
 	a.mu.Lock()
 	authority := a.Authority()

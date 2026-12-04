@@ -165,6 +165,9 @@ type LifecyclePolicy struct {
 	// WebFetchTool admits the daemon's bounded ws/web.fetch tool for hosted
 	// sessions whose harness has no native web fetch tool (werk).
 	WebFetchTool bool
+	// WebResearchTool admits isolated external research for hosted sessions
+	// when their provider search and activation policy allow it.
+	WebResearchTool bool
 	// ReadOnlyNoExec denies exec launch and stdin writes to a bound read-only
 	// lead with live authority, including calls made outside the cutover.
 	// Immutable read-only workers use the daemon's read-only exec allowlist.

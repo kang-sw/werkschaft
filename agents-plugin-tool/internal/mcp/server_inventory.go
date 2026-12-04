@@ -137,7 +137,7 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 	if isExtChatTool(name) || isDelegationReportTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isAgentTool(name) || strings.HasPrefix(name, "mailbox.") {
 		return true
 	}
-	if strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name) {
+	if strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name) || isWebResearchTool(name) {
 		return true
 	}
 	if strings.HasPrefix(name, "worktree.") || strings.HasPrefix(name, "todo.") || strings.HasPrefix(name, "agenda.") {
@@ -339,6 +339,7 @@ func (s *Server) filteredTools() []map[string]any {
 }
 
 func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []map[string]any {
+	s.webResearchToolsForRole(markerEntry)
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
 	base := tools()
@@ -649,7 +650,7 @@ func namespaceValue(value any, namespace string) any {
 // tools and the fs.* read tools, which only a cutover session's connection
 // lists (cutoverListed).
 func permanentlyHiddenTool(name string) bool {
-	return strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name)
+	return strings.HasPrefix(name, "exec.") || isFSReadTool(name) || isFSWriteTool(name) || isWebFetchTool(name) || isWebResearchTool(name)
 }
 
 func noAgentHiddenTool(name string) bool {

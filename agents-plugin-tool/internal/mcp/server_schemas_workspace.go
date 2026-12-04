@@ -1,7 +1,7 @@
 package mcp
 
 func execFSWebTools() []map[string]any {
-	return generatedToolDefsByNames("exec.spawn", "exec.shell", "exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write", "fs.read", "fs.grep", "fs.list", "fs.edit", "fs.write", "web.fetch", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep")
+	return generatedToolDefsByNames("exec.spawn", "exec.shell", "exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write", "fs.read", "fs.grep", "fs.list", "fs.edit", "fs.write", "web.fetch", "web.research", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep")
 }
 
 // The exec.shell argument families. The schema declares their union at the

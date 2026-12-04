@@ -33,6 +33,7 @@ type Server struct {
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool
 	codeCatalog              codeModeCatalogCache
+	webResearchListed        atomic.Bool
 	lastSurfaceMu            sync.Mutex
 	lastSurfaceHash          map[string]string
 	codeModeMu               sync.Mutex
@@ -127,6 +128,7 @@ type Server struct {
 	execCutover      string
 	fileWrites       *FileWriteSession
 	webFetchOpts     wsweb.Options
+	webResearch      WebResearchHost
 	recordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their

@@ -1011,6 +1011,22 @@
     "name": "web.fetch"
   },
   {
+    "description": "Delegate external web research to an isolated web-only helper with no access to local files or shell. Send one self-contained research brief with exact versions, constraints, and desired citations; avoid rapid-fire keyword fragments. Returns the cited synthesis inline if completed within the sync window (default 90s), otherwise promotes to background and returns { status: \"running\", id: \"\u003cid\u003e\" }. On promotion, do not poll or sleep: end your turn so completion arrives automatically.",
+    "inputSchema": {
+      "properties": {
+        "prompt": {
+          "description": "Self-contained research brief with exact versions, constraints, and desired citations.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "web.research"
+  },
+  {
     "description": "Return lifecycle status and stream sizes for a durable exec job.",
     "inputSchema": {
       "properties": {
