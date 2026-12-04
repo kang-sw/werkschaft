@@ -1202,6 +1202,13 @@
       }
       return n.outerHTML;
     }
+    function ractAttrsOk(el) {
+      for (var i = 0; i < el.attributes.length; i++) {
+        var name = el.attributes[i].name;
+        if (name !== "class" && name !== "data-act") return false;
+      }
+      return true;
+    }
     if (next.order.some(function (id) {
       var old = previous.rows[id], value = next.rows[id];
       if (!old || !live[id]) return true;
@@ -1210,7 +1217,7 @@
       if (!a || !b) return true;
       var source = b.querySelector(":scope > template.shp-source"), oldSource = live[id].querySelector(":scope > template.shp-source");
       var bRact = b.querySelector(".s1 > .drtail > .ract"), oldRact = live[id].querySelector(".s1 > .drtail > .ract");
-      var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0);
+      var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0 && ractAttrsOk(oldRact) && ractAttrsOk(bRact));
       if (source && oldSource && ractOk && withoutHover(a) === withoutHover(b)) {
         if (oldSource.outerHTML !== source.outerHTML) updates.push({ old: oldSource, node: source });
         if (bRact) updates.push({ ract: oldRact, act: bRact.getAttribute("data-act"), text: bRact.textContent });

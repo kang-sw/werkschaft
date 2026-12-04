@@ -255,6 +255,11 @@ const [base, updates] = process.argv.slice(2);
         assertFallback('lasttool-advance', { act: 'compacting', text: 'Compacting', lastTool: 2000, hover: 'h14' });
         assertFallback('working-to-idle', { act: null, text: '', working: false, lastTool: 2000, hover: 'h15' });
         assertFallback('idle-to-working', { act: 'working', text: 'Working', working: true, lastTool: 2000, hover: 'h16' });
+        assertFallback('stray-live-attr', { act: 'reply', text: 'Replying', working: true, lastTool: 2000, hover: 'h16' }, node => node.querySelector('.ract').setAttribute('title', 'unexpected'));
+        const replacedRact = root2.querySelector('[data-rid="a"] .ract');
+        if (!replacedRact || replacedRact.hasAttribute('title') || replacedRact.getAttribute('data-act') !== 'reply' || replacedRact.textContent !== 'Replying') {
+          throw Error('stray live .ract attribute was not cleared by full .rs replacement');
+        }
       } finally {
         root2.remove();
       }
