@@ -152,6 +152,53 @@ async function assertStickyPanel(page, label) {
   assert(m.mentionWidth > 0);
   assert(m.bodySame && m.bodyHTML, `${label}: compact header preserves body nodes/content`);
   assert(Math.abs(m.bodyHeight - m.originalHeight) <= 1, `${label}: body height unchanged`);
+  // Make scrolled content compete in the parent stacking context, including
+  // a real iframe. Without body isolation these layers cover the sticky head.
+  for (const kind of ['positioned', 'iframe']) {
+    await page.evaluate(kind => {
+      const child = document.createElement(kind === 'iframe' ? 'iframe' : 'div');
+      child.id = 'stacking-probe';
+      child.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:60;background:red';
+      if (kind === 'iframe') child.srcdoc = '<body style="background:red">view content</body>';
+      window.__panelBody.append(child);
+    }, kind);
+    const layers = await page.locator('#p1 > summary').evaluate(sum => {
+      const css = getComputedStyle(sum);
+      const alpha = css.backgroundColor.startsWith('color(')
+        ? Number((css.backgroundColor.match(/\/\s*([\d.]+)/) || [0, 1])[1])
+        : Number((css.backgroundColor.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)/) || [0, 1])[1]);
+      return { alpha, z: Number(css.zIndex), topic: Number(getComputedStyle(sum.closest('.topic').querySelector('.tophead')).zIndex),
+        hits: ['.entry-recap', '.pchev', '.pfmention', '.pflink', '.pmark'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => {
+          const el = sum.querySelector(sel), r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + (sel === '.entry-recap' ? 3 : r.width / 2), r.y + r.height / 2);
+          return [sel, sum.contains(hit), hit && hit.outerHTML.slice(0, 250)];
+        }) };
+    });
+    assert.equal(layers.alpha, 1, `${label}: opaque sticky background`);
+    assert(layers.z < layers.topic && layers.z < 4, `${label}: header below topic and jump bar`);
+    assert(layers.hits.every(([, hit]) => hit), `${label} ${kind}: header hit targets ${JSON.stringify(layers)}`);
+    await page.locator('#p1 > summary .pflink').click();
+    assert(await page.locator('.pfmenu').evaluate(menu => {
+      const r = menu.querySelector('.pfmi').getBoundingClientRect();
+      return Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(menu.parentElement).zIndex)
+        && menu.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), `${label}: menu paints above content without clipping`);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      window.__mentions = [];
+      window.WsComposer = { addPanelMention: mention => window.__mentions.push(mention) };
+    });
+    await page.locator('#p1 > summary .pfmention').click();
+    assert.equal(await page.evaluate(() => window.__mentions.length), 1, `${label}: scrolled mention reaches composer`);
+    await page.locator('#p1 > summary .pchev').click();
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: scrolled fold click works`);
+    await page.evaluate(() => {
+      document.querySelector('#stacking-probe').remove();
+      const p = document.querySelector('#p1'); p.open = true;
+      window.scrollTo({ top: window.scrollY + p.parentElement.getBoundingClientRect().top + 500, behavior: 'instant' });
+    });
+    await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+  }
   await page.locator('#p1 > summary .pflink').click();
   const menu = await page.locator('.pfmenu').boundingBox();
   assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
