@@ -505,7 +505,7 @@
     if (!slot || !composerPills) return;
     var pop = composerEnsurePortal(), harness = composerHarness(), cur = composerCurrent(slot);
     var provider = lead.st && lead.st.provider;
-    var list = slot === "model" ? leadModels(harness, provider) : leadEfforts(harness);
+    var list = slot === "model" ? leadModels(harness, provider) : leadEfforts(harness, composerCurrent("model"), provider);
     var labels = slot === "model" ? leadModelLabels(harness, provider, false) : {};
     var all = list.slice();
     if (cur && all.indexOf(cur) < 0) all.push(cur);

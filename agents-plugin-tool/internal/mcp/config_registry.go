@@ -878,7 +878,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 			},
 			{
 				Name:        "effort",
-				Description: "Optional reasoning effort label for this alias. Empty, omitted, or none leaves backend effort unset; provider support is checked at launch.",
+				Description: "Optional reasoning effort label for this alias. Empty, omitted, or none leaves backend effort unset; Werk uses learned provider/model support before requests and retries an unsupported effort once with a compatible fallback.",
 			},
 		},
 		HarnessApplicable:     true,

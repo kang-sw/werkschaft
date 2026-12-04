@@ -424,3 +424,25 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
     assert.equal(fixture(harness).terms.hidden, true, harness + ' shows no agy warning');
   }
 }
+
+// Provider-scoped efforts change immediately with the typed model; a saved
+// override remains visible until the user picks a replacement or default.
+{
+  const f = fixture('werk', [{harness: 'werk', lead: true, available: true,
+    model_providers: ['openrouter', 'openai'], efforts: ['low', 'high'], models: [
+      {id: 'same', provider: 'openrouter', efforts: ['minimal']},
+      {id: 'same', provider: 'openai', efforts: ['none', 'xhigh']}
+    ]}]);
+  const levels = () => f.effort.children[0].children.filter(n => n.cls.includes('kdot')).map(n => n.attrs['data-effort']);
+  f.pickModel('openai same');
+  assert.deepEqual(levels(), ['', 'none', 'xhigh']);
+  f.pickEffort('xhigh');
+  f.pickModel('same');
+  assert.deepEqual(levels(), ['', 'minimal', 'xhigh']);
+  assert.equal(f.p.effort, 'xhigh');
+  f.pickEffort('');
+  assert.equal(f.p.effort, '');
+  const rows = f.newRows('werk', {model: 'same', provider: 'openai', effort: 'max'});
+  assert.deepEqual(rows.effort.children.map(n => n.value), ['', 'none', 'xhigh', 'max']);
+  assert.equal(rows.effort.value, 'max');
+}

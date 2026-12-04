@@ -167,7 +167,7 @@
             var backendVal = (inputs[0] ? inputs[0].value : value.backend) || entry.selectors.harness;
             return field === "model"
               ? cb.modelOptions(backendVal)
-              : cb.effortOptions(backendVal);
+              : cb.effortOptions(backendVal, inputs[1] ? inputs[1].value.trim() : value.model, value.provider, input.value);
           }
         });
         combos[field] = combo;
@@ -179,6 +179,7 @@
         combos.model.refresh();
         combos.effort.refresh();
       });
+      inputs[1].addEventListener("input", function () { combos.effort.refresh(); });
       row.prepend(cell);
       if (account && entry.selectors.harness === "werk") {
         var remedy = el("div", "account-tier-remedy");
