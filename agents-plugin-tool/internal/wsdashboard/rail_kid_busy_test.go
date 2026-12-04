@@ -150,15 +150,21 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`--sbn-num:`,
 		`@keyframes sbn-breathe-soft`,
 		`.rail .sbn {`,
-		`gap: 1px;`,
-		`padding: 1px 2px 0 0;`,
-		`white-space: nowrap;`,
+		`position: relative;`,
+		`padding: 1px 6px 0 0;`,
+		`.rail .sbn[data-digits="2"] { padding-right: 10px; }`,
+		`.rail .sbn[data-digits="3"] { padding-right: 14px; }`,
 		`.rail .sbn .i {`,
 		`animation: sbn-breathe-soft 2.8s ease-in-out infinite;`,
 		`.rail .sbn .d-sbn-sub {`,
-		`position: static;`,
-		`flex: 0 0 auto;`,
-		`text-shadow: none;`,
+		`position: absolute;`,
+		`right: 0;`,
+		`bottom: 0;`,
+		`0 0 2px var(--rs-ground),`,
+		`1px 0 0 var(--rs-ground),`,
+		`-1px 0 0 var(--rs-ground),`,
+		`0 1px 0 var(--rs-ground),`,
+		`0 -1px 0 var(--rs-ground);`,
 		`@container rail-s1 (max-width: 186px)`,
 		`:root[data-animation-paused] .rail .sbn .i,`,
 		`.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }`,
@@ -180,8 +186,9 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if !strings.Contains(rail, `.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px;`) {
 		t.Error("dashboard-rail.css lost the .rl left-gutter padding")
 	}
-	for _, gone := range []string{`.rail .sbn[data-digits="2"]`, `.rail .sbn[data-digits="3"]`, `0 0 2px var(--rs-ground)`} {
-		if strings.Contains(leads, gone) {
+	subscript := strings.Split(strings.Split(leads, ".rail .sbn .d-sbn-sub {")[1], "}")[0]
+	for _, gone := range []string{`position: static;`, `flex: 0 0 auto;`, `text-shadow: none;`} {
+		if strings.Contains(subscript, gone) {
 			t.Errorf("dashboard-rail-leads.css still contains retired badge layout %q", gone)
 		}
 	}
