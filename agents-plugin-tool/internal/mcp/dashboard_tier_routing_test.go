@@ -91,6 +91,18 @@ func TestDashboardTierRoutingViewDefaultChainAndCallerFallthrough(t *testing.T) 
 		t.Fatalf("ticket-worker:medium = %+v", r)
 	}
 
+	triage := tierViewNode(t, view, "triage")
+	if triage.Kind != wsconfig.TierNodeGroup || triage.Depth != 1 || !slices.Contains(triage.Inbound, "ticket-selector *") {
+		t.Fatalf("triage: %+v", triage)
+	}
+	selector := tierViewNode(t, view, "ticket-selector")
+	if e := selector.Edges[0]; e.Kind != "node" || e.To != "triage" || selector.Defaults["*"] != "triage:*" {
+		t.Fatalf("ticket-selector parent: %+v", selector)
+	}
+	if r := tierViewRoute(t, selector, "small"); r.Trace != "ticket-selector:small -> triage:small -> small -> codex.small" || !r.CallerFallthrough {
+		t.Fatalf("ticket-selector:small = %+v", r)
+	}
+
 	// Unknown caller harness: the view picks claude and says so.
 	if view, _ := dashboardTierRoutingView(rsrc, opts, nil, "nosuch", nil); view.Harness != "claude" {
 		t.Fatalf("fallback caller = %q", view.Harness)

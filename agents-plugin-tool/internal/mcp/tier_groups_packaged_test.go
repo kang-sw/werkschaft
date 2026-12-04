@@ -12,7 +12,8 @@ import (
 // playbook role points to by default; the internal supervisor and compaction
 // stages point to none.
 var packagedTierGroupMapping = map[string][]string{
-	"explore":     {"playbook-explore", "reference-discovery", "ticket-selector", "ticket-batch-selector", "ticket-classifier"},
+	"explore":     {"playbook-explore", "reference-discovery"},
+	"triage":      {"ticket-selector", "ticket-batch-selector", "ticket-classifier"},
 	"implement":   {"implementer", "delegate-implementer", "ticket-worker"},
 	"orchestrate": {"ticket-worker-elevated", "ticket-handler", "ship-handler", "review-handler"},
 	"review":      {"reviewer", "code-review-correctness", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
@@ -20,9 +21,9 @@ var packagedTierGroupMapping = map[string][]string{
 	"design":      {"mockup-writer"},
 }
 
-// The embedded package's roles land on exactly the six built-in groups, and
+// The embedded package's roles land on exactly the seven built-in groups, and
 // each group's default chain is the bare size on the caller's harness.
-func TestPackagedTierRolesUseTheSixGroups(t *testing.T) {
+func TestPackagedTierRolesUseTheSevenGroups(t *testing.T) {
 	rsrc, _ := dashboardTierFixture(t)
 	roles, err := packagedTierRoles(rsrc)
 	if err != nil {
@@ -45,8 +46,8 @@ func TestPackagedTierRolesUseTheSixGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 23 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 6 and 23", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 7 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 23 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 7 and 23", len(packagedTierGroupMapping), routed)
 	}
 	for name, parent := range parents {
 		if parent == "" {
@@ -87,6 +88,8 @@ func TestPackagedTierGroupOverridesStayInTheirGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for moved, groups := range map[string][]string{
+		`{"nodes":{"explore":{"*":"codex.*"}}}`:                                                         {"explore"},
+		`{"nodes":{"triage":{"*":"codex.*"}}}`:                                                          {"triage"},
 		`{"nodes":{"implement":{"*":"codex.*"}}}`:                                                       {"implement"},
 		`{"nodes":{"review":{"*":"codex.*"}}}`:                                                          {"review"},
 		`{"nodes":{"orchestrate":{"*":"codex.*"},"critique":{"*":"codex.*"},"design":{"*":"codex.*"}}}`: {"orchestrate", "critique", "design"},

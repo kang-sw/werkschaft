@@ -5,7 +5,7 @@ delegates: false
 role: delegate
 tier: small
 tier-role: ticket-selector
-tier-parent: explore:*
+tier-parent: triage:*
 variables:
   - RoleModel
 ---

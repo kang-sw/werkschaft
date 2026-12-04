@@ -3634,7 +3634,7 @@
     "inputSchema": {
       "properties": {
         "name": {
-          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design, size small|medium|large|xlarge.",
           "type": "string"
         },
         "root_override": {
@@ -5492,7 +5492,7 @@
           "type": "string"
         },
         "playbook": {
-          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size.",
           "type": "string"
         },
         "prompt": {
