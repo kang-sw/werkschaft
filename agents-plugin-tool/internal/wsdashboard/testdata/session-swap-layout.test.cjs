@@ -60,7 +60,7 @@ function world(extra = {}) {
     tabDot: () => null, ctabDot: () => null, queueSyncConvoBottom() {}, boardRevealSchedule() {}, convMotionRelayout() {},
     nearTop() {}, splitFiles: () => true, parseFloat, Math, Object, Array, Number,
     getComputedStyle(el) { read(el.id + ':computedStyle'); return { paddingRight: '16px' }; },
-    WsJank: { begin(kind, op, only) { assert.equal(only, true); return { kind, op, start: performance.now() }; }, end(t) { crumbs.push({ op: t.op, duration: performance.now() - t.start }); } },
+    WsJank: { crumb(kind, op) { crumbs.push({ kind, op }); }, begin(kind, op, only) { assert.equal(only, true); return { kind, op, start: performance.now() }; }, end(t) { crumbs.push({ op: t.op, duration: performance.now() - t.start }); } },
     ConvoScroll: { pinPhased() { ctx.wsReadPhase(() => { read('pin'); ctx.wsWritePhase(() => write('pin')); }); } },
     ...extra,
   };
@@ -92,13 +92,18 @@ test('initial boot and swap complete all real pane/preview preparation before on
       frag() { return { cloneNode() { return {}; } }; }, boardInputFull: () => ({}),
       sessionAfterPaint() {},
       bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
-      connect() { assert.equal(w.flushes, 1); assert.ok(w.log.includes('w:board-apply')); },
+      connect() { assert.equal(w.flushes, 0, 'fetch callback does not force layout'); },
     });
     c.wbForm = () => write('wbForm'); c.wbHistory = { sweep: () => write('history-sweep') };
     for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
     vm.runInContext(fn('dashboard-lifecycle.js', 'bootSession'), c);
     if (initial) { c.bootSession(); write('remaining-initial-writes'); c.swapBoot = false; c.wsLayoutFlush(true); }
-    else c.applySwap({ boot: { root: {} }, regions: { board: { html: '<p>new</p>', h: 'h' } } });
+    else {
+      c.applySwap({ boot: { root: {} }, regions: { board: { html: '<p>new</p>', h: 'h' } } });
+      assert.equal(w.flushes, 0, 'JSON continuation only prepares writes');
+      w.scheduler.tick();
+      assert.ok(w.crumbs.some(c => c.op === 'postSwap'), 'first layout commit is recorded');
+    }
     assert.equal(w.flushes, 1, initial ? 'initial boot' : 'swap');
     const firstRead = w.log.findIndex(x => x.startsWith('r:'));
     const lastRead = w.log.findLastIndex(x => x.startsWith('r:'));
@@ -322,7 +327,7 @@ test('textarea fallback prepares text once and coalesces boot measurements befor
   assert.ok(applied > w.log.indexOf('r:composer-height'));
 });
 
-function swapWorld() {
+function swapWorld(realScope = false) {
   const w = world(), c = w.ctx, requests = [], messages = [], fallbacks = [], events = [];
   let epoch = 0;
   c.root.setAttribute('data-kind', 'live');
@@ -330,19 +335,93 @@ function swapWorld() {
     WsShell: { src: m => m.path }, history: { state: {}, replaceState() {} },
     location: { replace: src => fallbacks.push(src), reload: () => fallbacks.push('reload') },
     fetch(url) { return new Promise((resolve, reject) => requests.push({ url, resolve, reject })); },
+    sessionAfterPaint: fn => fn(), swapStep: (_op, fn) => fn(),
     saveDraft: () => null, resetSession() { epoch++; c.held = true; events.push('spinner', 'companion-reset'); },
     WsCards: { releaseSessionHold() { c.held = false; events.push('gallery-release'); } },
     sessionCurrent() { const current = epoch; return () => current === epoch; }, sessionAbort: () => null,
     agClearLoading() { events.push('unlock'); }, shPost: (type, msg) => messages.push({ type, ...msg }),
     applySwap(a) { c.WsCards.releaseSessionHold(); events.push('apply:' + a.boot.rid); }, swapShown() { events.push('shown'); },
   });
+  const idle = new Map(), listeners = new Map(); let idleID = 0;
+  if (realScope) {
+    c.doc.addEventListener = (name, fn) => listeners.set(name, fn);
+    c.pageHidden = () => !!c.hidden;
+    c.requestIdleCallback = fn => { idle.set(++idleID, fn); return idleID; };
+    c.cancelIdleCallback = id => idle.delete(id);
+    vm.runInContext(asset('dashboard-session-scope.js'), c);
+    const reset = c.resetSession;
+    c.resetSession = () => { c.sessionEpoch++; c.sessionDispose(); c.sessionRun(c.sessionResetHooks); reset(); };
+    c.applySwap = a => { c.currentContent = a.boot.rid; c.WsCards.releaseSessionHold(); events.push('apply:' + a.boot.rid); };
+    c.shUnstage = () => { c.shStaged = false; events.push('unstage:' + c.currentContent); };
+    c.showRegions = () => events.push('regions:' + c.currentContent);
+    c.pauseDocFrames = paused => events.push('pause:' + paused);
+    c.mountFramesPaced = () => events.push('mount:' + c.currentContent);
+    c.tickTimes = () => {};
+    vm.runInContext(fn('dashboard-session-swap.js', 'swapShown'), c);
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8'), c);
   for (const name of ['swapCapable', 'prepareCancelLeave', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const reply = (i, rid) => requests[i].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid } }) });
   const swap = rid => c.swapSession({ rid, path: '/s/' + rid, hash: '' });
-  return { c, requests, messages, fallbacks, events, settle, reply, swap };
+  const frame = () => w.scheduler.tick();
+  const flushIdle = () => { const due = [...idle.values()]; idle.clear(); due.forEach(fn => fn()); };
+  const wake = () => listeners.get('ws-page-visibility')();
+  return { c, requests, messages, fallbacks, events, settle, reply, swap, frame, flushIdle, wake };
 }
+
+test('real chained after-paint scheduler reveals current nonempty content after geometry settles', async () => {
+  const w = swapWorld(true);
+  w.swap('next'); await w.settle(); w.reply(0, 'next'); await w.settle();
+  assert.ok(w.c.shStaged);
+  assert.ok(!w.events.some(x => x.startsWith('mount:')));
+  w.frame(); w.flushIdle();
+  assert.ok(!w.events.some(x => x.startsWith('mount:')), 'first frame is not the reveal');
+  w.frame();
+  assert.ok(!w.events.some(x => x.startsWith('mount:')), 'idle slice follows both paints');
+  w.flushIdle();
+  assert.equal(w.c.shStaged, false);
+  assert.deepEqual(w.events.filter(x => /^(unstage|regions|mount):/.test(x)), ['unstage:next', 'regions:next', 'mount:next']);
+});
+
+test('real after-paint reveal survives hidden/wake and pauses between every chained phase', async () => {
+  for (const pauseAt of ['before', 'first-frame', 'second-frame', 'idle']) {
+    const w = swapWorld(true);
+    w.c.hidden = pauseAt === 'before';
+    w.swap('next'); await w.settle(); w.reply(0, 'next'); await w.settle();
+    if (pauseAt !== 'before') {
+      if (pauseAt !== 'first-frame') w.frame();
+      if (pauseAt === 'idle') w.frame();
+      w.c.hidden = true;
+    }
+    w.frame(); w.frame(); w.flushIdle();
+    assert.ok(w.c.shStaged, pauseAt);
+    assert.ok(!w.events.includes('mount:next'), pauseAt);
+    w.c.hidden = false; w.wake();
+    w.frame(); w.frame(); w.flushIdle();
+    assert.equal(w.c.shStaged, false, pauseAt);
+    assert.equal(w.events.filter(x => x === 'mount:next').length, 1, pauseAt);
+  }
+});
+
+test('reset and superseding swap suppress queued stale reveal at both frame and idle boundaries', async () => {
+  for (const queuedAt of ['frame', 'idle']) {
+    for (const action of ['reset', 'supersede']) {
+      const w = swapWorld(true);
+      w.swap('first'); await w.settle(); w.reply(0, 'first'); await w.settle();
+      if (queuedAt === 'idle') { w.frame(); w.frame(); }
+      if (action === 'reset') w.c.resetSession();
+      else { w.swap('second'); await w.settle(); }
+      w.frame(); w.frame(); w.flushIdle();
+      assert.ok(!w.events.includes('mount:first'), queuedAt + ':' + action);
+      if (action === 'supersede') {
+        w.reply(1, 'second'); await w.settle();
+        w.frame(); w.frame(); w.flushIdle();
+        assert.deepEqual(w.events.filter(x => x.startsWith('mount:')), ['mount:second']);
+      }
+    }
+  }
+});
 
 test('superseded responses never apply or unlock the current swap; loading and companion reset precede fetch', async () => {
   const w = swapWorld();

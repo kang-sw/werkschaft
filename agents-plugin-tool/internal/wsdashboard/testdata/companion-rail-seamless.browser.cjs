@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { probeRailPassThrough } = require('./companion-pass-through-probe.cjs');
 
 const [sparseBase, richBase, shots, vrm0ID, vrm1ID] = process.argv.slice(2);
 
@@ -90,6 +91,54 @@ async function applyPack(page, packId) {
     return st && st.renderer === 'vrm' && st.pack === id && st.vrm?.loaded && st.vrm.framesRendered >= 6;
   }, packId, { timeout: 30000 });
   await page.waitForTimeout(280);
+}
+
+async function choosePassThroughProbe(page) {
+  const attempts = [];
+  let last;
+  for (const fraction of [0.35, 0.3, 0.42, 0.5, 0.25]) {
+    await page.mouse.move(1200, 120);
+    await page.evaluate(async f => {
+      const list = document.getElementById('rlist');
+      list.scrollTop = Math.floor((list.scrollHeight - list.clientHeight) * f);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, fraction);
+    last = await page.evaluate(probeRailPassThrough);
+    // Hover each eligible row first. Its action buttons can replace the
+    // parked pointer's link pixels, so only the post-hover geometry is used
+    // for the eventual move/click proof. Every row gets a bounded attempt.
+    const seeds = last.candidates.filter((p, i, points) => points.findIndex(q => q.rid === p.rid) === i);
+    for (const seed of seeds) {
+      await page.mouse.move(seed.x, seed.y);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const hovered = await page.evaluate(probeRailPassThrough, { rid: seed.rid });
+      const b = hovered.bodyBounds;
+      const outside = !b || seed.x < b.left - 4 || seed.x > b.left + b.width + 4 ||
+        seed.y < b.top - 4 || seed.y > b.top + b.height + 4;
+      attempts.push({ fraction, seed, bodyBounds: b, bodyHit: hovered.bodyHit,
+        hoveredCandidates: hovered.candidates, links: hovered.links });
+      assert.ok(!(outside && hovered.bodyHit), 'body capture claimed a seed outside its current bounds: ' + JSON.stringify(attempts));
+      for (const candidate of hovered.candidates) {
+        await page.mouse.move(candidate.x, candidate.y);
+        const hover = await page.evaluate(async point => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const st = window.WsCompanion.debugStage(), b = st.projectedBounds;
+          const left = b?.viewportX ?? st.hitBox.x + (b?.x || 0), top = b?.viewportY ?? st.hitBox.y + (b?.y || 0);
+          const el = document.elementFromPoint(point.x, point.y), anchor = el?.closest('a[href]');
+          return { element: el?.outerHTML?.slice(0, 240), href: anchor?.getAttribute('href'),
+            rid: anchor?.closest('.rs')?.dataset.rid, bodyHit: st.bodyHit,
+            bounds: b, hitBox: st.hitBox, activeRid: st.activeRid,
+            outsideBody: !b || point.x < left - 4 || point.x > left + b.width + 4 || point.y < top - 4 || point.y > top + b.height + 4 };
+        }, candidate);
+        attempts.push({ fraction, candidate, hover });
+        assert.ok(!(hover.outsideBody && hover.bodyHit), 'body capture claimed a point outside its current bounds: ' + JSON.stringify(attempts));
+        if (hover.outsideBody && hover.rid === candidate.rid && hover.href === '/s/' + candidate.rid && !hover.bodyHit) {
+          return { ...hovered, targetRid: candidate.rid, probePt: { x: candidate.x, y: candidate.y }, hitOk: true, hitComp: false, hover, attempts };
+        }
+      }
+    }
+  }
+  return { ...last, hitOk: false, attempts };
 }
 
 async function railFullClip(page) {
@@ -189,43 +238,7 @@ async function railBottomWideClip(page, extraRight = 460) {
         await rich.page.mouse.move(1200, 120);
         await rich.page.waitForTimeout(180);
 
-        const overlapCheck = await rich.page.evaluate(() => {
-          const rlist = document.getElementById('rlist');
-          const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
-          const laptop = document.querySelector('.ws-companion-laptop-hit').getBoundingClientRect();
-          const rows = Array.from(rlist.querySelectorAll(':scope > section.rws .rs'));
-          // Find a row whose vertical band intersects the transparent upper companion region (above the laptop).
-          const upperLimit = Math.min(laptop.top - 8, slot.top + slot.height * 0.65);
-          const behindRows = rows.filter(el => {
-            const r = el.getBoundingClientRect();
-            return r.height > 0 && r.bottom > slot.top + 8 && r.top < upperLimit;
-          });
-          const targetRow = behindRows[0] || null;
-          let hitTag = '', hitOk = false, hitComp = false, probePt = null, targetRid = '';
-          if (targetRow) {
-            const tr = targetRow.getBoundingClientRect();
-            const px = Math.floor(tr.left + 32);
-            const py = Math.floor(Math.max(slot.top + 10, Math.min(upperLimit - 4, tr.top + tr.height * 0.5)));
-            probePt = { x: px, y: py };
-            const hitEl = document.elementFromPoint(px, py);
-            hitTag = hitEl?.tagName || '';
-            hitComp = !!(hitEl && hitEl.closest('.ws-companion'));
-            hitOk = !!(hitEl && targetRow.contains(hitEl));
-            targetRid = targetRow.dataset.rid || '';
-          }
-          return {
-            overflowPx: rlist.scrollHeight - rlist.clientHeight,
-            scrollTop: rlist.scrollTop,
-            behindCount: behindRows.length,
-            targetRid,
-            probePt,
-            hitTag,
-            hitOk,
-            hitComp,
-            slotCenterX: Math.floor(slot.left + slot.width * 0.5),
-            slotUpperY: Math.floor(slot.top + 42)
-          };
-        });
+        const overlapCheck = await choosePassThroughProbe(rich.page);
         assert.ok(overlapCheck.overflowPx > 260, `${label} ${theme}: rich rail must overflow substantially, got ${overlapCheck.overflowPx}px`);
         assert.ok(overlapCheck.behindCount >= 2, `${label} ${theme}: expected >=2 rows visibly behind Companion head/shoulders, got ${overlapCheck.behindCount}`);
         assert.equal(overlapCheck.hitComp, false, `${label} ${theme}: transparent area beside/above head must not be intercepted by Companion`);
@@ -240,9 +253,13 @@ async function railBottomWideClip(page, extraRight = 460) {
           });
         }
 
-        // Actually click the passed-through row beside/above Companion's head and confirm it works!
+        // Hover first so body capture has evaluated the same point used by the
+        // click. The parked elementFromPoint alone cannot prove pass-through.
+        // choosePassThroughProbe already moved the pointer and verified the
+        // final hovered link and body-hit state, with bounded fallback candidates.
         await rich.page.mouse.click(overlapCheck.probePt.x, overlapCheck.probePt.y);
-        await rich.page.waitForTimeout(180);
+        await rich.page.waitForFunction(rid => document.querySelector('#rlist .rs.cur')?.dataset.rid === rid,
+          overlapCheck.targetRid, { timeout: 15000 });
         const clickedActive = await rich.page.evaluate(rid => {
           const cur = document.querySelector('#rlist .rs.cur');
           return cur ? cur.dataset.rid : '';
@@ -399,7 +416,12 @@ async function railBottomWideClip(page, extraRight = 460) {
 
     // Verify vertical Companion resize handle updates .rlist padding-bottom in lockstep.
     await setTheme(rich.page, 'dark');
+    await rich.page.evaluate(() => {
+      window.companionResizeCanvas = document.querySelector('.ws-companion-vrm-canvas');
+    });
     const resizeBefore = await rich.page.evaluate(() => ({
+      backing: [window.companionResizeCanvas.width, window.companionResizeCanvas.height],
+      viewportResizes: window.WsCompanion.getVrmRenderMetrics().viewportResizeCount,
       slotH: Math.round(document.getElementById('rail-companion-slot').getBoundingClientRect().height),
       padB: Math.round(parseFloat(getComputedStyle(document.getElementById('rlist')).paddingBottom) || 0)
     }));
@@ -410,13 +432,24 @@ async function railBottomWideClip(page, extraRight = 460) {
     await rich.page.keyboard.press('ArrowUp');
     await rich.page.keyboard.press('ArrowUp');
     await rich.page.waitForTimeout(200);
+    await rich.page.waitForFunction(before => document.getElementById('rail-companion-slot').getBoundingClientRect().height > before, resizeBefore.slotH);
     const resizeAfter = await rich.page.evaluate(() => ({
+      sameCanvas: window.companionResizeCanvas === document.querySelector('.ws-companion-vrm-canvas'),
+      backing: [window.companionResizeCanvas.width, window.companionResizeCanvas.height],
+      viewportResizes: window.WsCompanion.getVrmRenderMetrics().viewportResizeCount,
+      anchorBottom: window.WsCompanion.getVrmRenderMetrics().anchorRect.bottom,
+      slotBottom: document.getElementById('rail-companion-slot').getBoundingClientRect().bottom,
       slotH: Math.round(document.getElementById('rail-companion-slot').getBoundingClientRect().height),
       padB: Math.round(parseFloat(getComputedStyle(document.getElementById('rlist')).paddingBottom) || 0)
     }));
     assert.ok(resizeAfter.slotH > resizeBefore.slotH, `resize handle must grow slot height: ${JSON.stringify(resizeBefore)} -> ${JSON.stringify(resizeAfter)}`);
     assert.equal(resizeAfter.padB - resizeBefore.padB, resizeAfter.slotH - resizeBefore.slotH,
       `.rlist padding-bottom must track Companion height in lockstep: ${JSON.stringify(resizeBefore)} -> ${JSON.stringify(resizeAfter)}`);
+    assert.equal(resizeAfter.sameCanvas, true, 'slot resize preserves the live VRM canvas');
+    assert.deepEqual(resizeAfter.backing, resizeBefore.backing, 'slot resize preserves full viewport backing dimensions');
+    assert.equal(resizeAfter.viewportResizes, resizeBefore.viewportResizes, 'slot resize performs zero viewport backing resets');
+    assert.ok(Math.abs(resizeAfter.anchorBottom - resizeAfter.slotBottom) <= 1, 'read-before-write resize preserves bottom docking');
+    await rich.page.evaluate(() => { delete window.companionResizeCanvas; });
     summary.resizeLockstep = { before: resizeBefore, after: resizeAfter };
 
     if (shots) {

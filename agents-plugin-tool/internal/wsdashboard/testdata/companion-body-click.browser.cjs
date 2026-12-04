@@ -62,6 +62,23 @@ async function openDashboard(browser, opts, errors) {
     ...opts
   });
   await context.addInitScript(() => {
+    const trace = window.__companionKeyTrace = [];
+    const push = item => { trace.push({ at: performance.now(), ...item }); if (trace.length > 40) trace.shift(); };
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      const item = { event: 'keydown', key: event.key, target: event.target?.id || event.target?.className || event.target?.tagName };
+      push(item);
+      queueMicrotask(() => push({ event: 'keydown-after', key: event.key, prevented: event.defaultPrevented }));
+    }, true);
+    for (const kind of ['focusin', 'focusout']) document.addEventListener(kind, event => push({ event: kind, target: event.target?.id || event.target?.className || event.target?.tagName }), true);
+    window.addEventListener('message', event => {
+      const data = event.data;
+      if (data?.wsShell === 'key' || data?.wsShell === 'companion-focus') push({
+        event: 'message', origin: event.origin, wsShell: data.wsShell, key: data.key,
+        source: event.source === parent ? 'parent' : event.source === top ? 'top' :
+          event.source === document.querySelector('.ws-cm-frame')?.contentWindow ? 'brain' : 'other'
+      });
+    });
     if (self !== top) return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
@@ -69,6 +86,11 @@ async function openDashboard(browser, opts, errors) {
   const page = await context.newPage();
   // startPageFixture runs without a tracker store.
   await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [], rev: 0 } }));
+  // This fixture seeds the unread view through the production event below;
+  // its synthetic Brain has no registered daemon session to mark read.
+  await page.route('**/api/companion/brain/read', route => route.fulfill({
+    json: { epoch: 'body-click-fixture', seq: 0, replyId: 'fixture-brain', unread: 0 }
+  }));
   page.on('pageerror', e => errors.page.push(e.message));
   page.on('console', msg => {
     if (msg.type() === 'error') errors.console.push(msg.text());
@@ -119,12 +141,31 @@ async function applyPack(page, packId, vrm = true) {
 // Park the pointer over the main page, clear of the rail and the companion.
 const park = page => page.mouse.move(1200, 120);
 
+const messengerDiagnostics = page => page.evaluate(() => {
+    const describe = el => el ? { tag: el.tagName, id: el.id, cls: typeof el.className === 'string' ? el.className : '', src: el.getAttribute?.('src') } : null;
+    const readFrame = frame => {
+      try {
+        const doc = frame.contentDocument;
+        return { frame: describe(frame), href: doc?.location.href, ready: doc?.readyState,
+          active: describe(doc?.activeElement), trace: frame.contentWindow?.__companionKeyTrace,
+          nested: Array.from(doc?.querySelectorAll('iframe') || []).filter(f => f === doc.activeElement).map(f => ({ frame: describe(f), active: describe(f.contentDocument?.activeElement) })) };
+      } catch (error) { return { frame: describe(frame), error: String(error) }; }
+    };
+    const messenger = window.WsCompanionMessenger, state = messenger?.getState?.();
+    return { active: describe(document.activeElement), open: messenger?.isOpen?.(), pinned: messenger?.isPinned?.(),
+      state: state && { open: state.open, pinned: state.pinned, brainMode: state.brainMode, brainInfo: state.brainInfo },
+      trace: window.__companionKeyTrace, frames: Array.from(document.querySelectorAll('iframe.ws-cm-frame, iframe.sframe.on')).map(readFrame) };
+  }).catch(error => ({ error: String(error) }));
+
 const messengerOpen = page => page.evaluate(() => !!window.WsCompanionMessenger?.isOpen?.());
 const waitMessenger = (page, open, label) => page.waitForFunction(want => {
   if (!!window.WsCompanionMessenger?.isOpen?.() !== want) return false;
   const panel = document.querySelector('.ws-cm-popup');
   return want ? !!panel && !panel.classList.contains('is-closed') : !panel || panel.classList.contains('is-closed');
-}, open, { timeout: 6000 }).catch(err => { throw new Error(`${label}: messenger never ${open ? 'opened' : 'closed'} (${err.message})`); });
+}, open, { timeout: 6000 }).catch(async err => {
+  const diagnostics = await messengerDiagnostics(page);
+  throw new Error(`${label}: messenger never ${open ? 'opened' : 'closed'} (${err.message}); diagnostics=${JSON.stringify(diagnostics)}`);
+});
 
 // The silhouette's upper torso, clear of the projected laptop hit-zone, in
 // viewport coordinates; the same box hitTestVrmPoint tests.
@@ -246,10 +287,9 @@ function assertPill(p, text, label, tol = 3) {
 
 async function setUnread(page, seq, n) {
   await page.evaluate(({ seq, n }) => {
-    window.WsCompanion.phoneState({
-      seq, state: 'laptop_ambient', posture: 'laptop',
-      unreadClient: n, unreadAgent: 0, messages: [], tier1Summary: []
-    });
+    document.dispatchEvent(new CustomEvent('ws-companion-brain-unread', {
+      detail: { epoch: 'body-click-fixture', seq, replyId: 'fixture-brain', unread: n }
+    }));
   }, { seq, n });
 }
 
@@ -296,10 +336,20 @@ async function checkNarrowEntry(ctx, label, panels) {
   await waitMessenger(page, false, `${label} entry second click`);
   await page.click('#companion-narrow-entry');
   await waitMessenger(page, true, `${label} entry reopen`);
+  await page.waitForFunction(() => {
+    const state = window.WsCompanionMessenger?.getState?.();
+    if (!state?.brainMode) return true;
+    const frame = document.querySelector('iframe.ws-cm-frame');
+    const doc = frame?.contentDocument;
+    return doc?.readyState === 'complete';
+  }, null, { timeout: 6000 }).catch(async error => {
+    console.log('Escape focus readiness', await messengerDiagnostics(page));
+    throw error;
+  });
   await page.keyboard.press('Escape');
   await waitMessenger(page, false, `${label} Escape`);
   const focus = await page.evaluate(() => document.activeElement?.id || '');
-  assert.equal(focus, 'companion-narrow-entry', `${label}: Escape must refocus the narrow entry`);
+  assert.equal(focus, 'companion-narrow-entry', `${label}: Escape must refocus the narrow entry; ${JSON.stringify(await messengerDiagnostics(page))}`);
   const f = (await flips(page)).filter(s => s.startsWith('companion-narrow-entry='));
   assert.deepEqual(f, ['companion-narrow-entry=true', 'companion-narrow-entry=false', 'companion-narrow-entry=true', 'companion-narrow-entry=false'],
     `${label}: each entry activation flips exactly once`);
@@ -340,7 +390,7 @@ async function checkNarrowEntry(ctx, label, panels) {
         };
       });
       assert.equal(rest.chatBtn, false, `${label}: #companion-chat-btn must be deleted`);
-      assert.deepEqual(rest.dockKids, ['ws-companion-gear', 'ws-companion-unread'], `${label}: dock holds only the corner gear and the badge beside it`);
+      assert.deepEqual(rest.dockKids, ['ws-companion-gear'], `${label}: dock holds only the corner gear; unread lives beside the laptop`);
       const restPill = await pillState(page);
       assert.equal(restPill.tip, 'Open messenger', `${label}: the closed body offers to open the messenger`);
       assert.equal(restPill.opacity, 0, `${label}: no pill while the pointer is off the silhouette`);
@@ -441,8 +491,8 @@ async function checkNarrowEntry(ctx, label, panels) {
     }
     assert.ok(ctx.knockStatuses.length > 0 && ctx.knockStatuses.every(s => s === 200), `knock POSTs answer 200: ${ctx.knockStatuses}`);
 
-    // --- The gear holds the dock's bottom-left corner; the unread badge sits
-    // beside it (and rides the narrow entry). ---
+    // --- The gear holds the dock's bottom-left corner; the unread pop rides
+    // beside/above the laptop and also mirrors onto the narrow entry. ---
     const gearCorner = () => page.evaluate(() => {
       const g = document.querySelector('.ws-companion-dock .ws-companion-gear').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
@@ -458,7 +508,7 @@ async function checkNarrowEntry(ctx, label, panels) {
     await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-dock .ws-companion-gear')).opacity) >= 0.9,
       null, { timeout: 4000 }).catch(() => {});
     const badge = await page.evaluate(() => {
-      const el = document.querySelector('.ws-companion-dock .ws-companion-unread');
+      const el = document.querySelector('.ws-companion-unread-pop');
       const gearEl = document.querySelector('.ws-companion-dock .ws-companion-gear');
       const gear = gearEl.getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
@@ -468,7 +518,8 @@ async function checkNarrowEntry(ctx, label, panels) {
       return {
         under: top ? (top.id || top.className?.baseVal || top.className || top.tagName) : null,
         gearHover: gearEl.matches(':hover'),
-        hidden: el.hidden, text: el.textContent,
+        hidden: el.hidden, text: el.querySelector('.ws-companion-unread-pop-num').textContent, side: el.dataset.side,
+        laptop: (() => { const b = document.querySelector('.ws-companion-laptop-hit').getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; })(),
         rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width },
         gear: { left: gear.left, right: gear.right, bottom: gear.bottom, opacity: Number(getComputedStyle(gearEl).opacity) },
         slot: { left: slot.left, right: slot.right, bottom: slot.bottom, top: slot.top },
@@ -480,12 +531,16 @@ async function checkNarrowEntry(ctx, label, panels) {
     assert.ok(badge.gear.left - badge.slot.left <= 5 && badge.slot.bottom - badge.gear.bottom <= 5,
       `the gear sits flush in the slot's bottom-left corner: ${JSON.stringify(badge)}`);
     assert.deepEqual(await gearCorner(), gearAtRest, 'an unread count never shifts the gear');
-    assert.equal(badge.hidden, false, 'dock badge shows');
-    assert.equal(badge.text, '3', 'dock badge count');
-    assert.ok(badge.rect.width >= 16, `dock badge laid out: ${JSON.stringify(badge)}`);
-    assert.ok(badge.rect.left >= badge.gear.right - 1, `dock badge sits right of the corner gear: ${JSON.stringify(badge)}`);
-    assert.ok(badge.rect.left - badge.slot.left <= 40, `dock badge hugs the slot's left edge: ${JSON.stringify(badge)}`);
-    assert.ok(badge.slot.bottom - badge.rect.bottom <= 40 && badge.rect.bottom <= badge.slot.bottom + 1, `dock badge hugs the slot's bottom: ${JSON.stringify(badge)}`);
+    assert.equal(badge.hidden, false, 'laptop unread pop shows');
+    assert.equal(badge.text, '3', 'unread pop count');
+    assert.ok(badge.rect.width >= 26, `unread pop laid out: ${JSON.stringify(badge)}`);
+    assert.ok(badge.rect.left >= badge.slot.left && badge.rect.right <= badge.slot.right,
+      `unread pop stays inside the slot: ${JSON.stringify(badge)}`);
+    assert.ok(badge.rect.bottom <= badge.slot.bottom - 29, `unread pop clears the gear band: ${JSON.stringify(badge)}`);
+    assert.ok(badge.side === 'right'
+      ? badge.rect.left >= badge.laptop.right + 8
+      : badge.side === 'top' && badge.rect.bottom <= badge.laptop.top - 5,
+      `unread pop sits beside/above the laptop without overlap: ${JSON.stringify(badge)}`);
     assert.equal(badge.bodyUnread, '1', 'body carries data-unread');
     assert.equal(badge.narrowText, '3', 'narrow entry badge mirrors the count');
     assert.equal(badge.narrowHidden, false, 'narrow entry badge is not hidden');

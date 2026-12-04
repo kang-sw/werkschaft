@@ -31,7 +31,7 @@ const promptKey = 'ws.dashboard.worktree-admission.prompt';
   const row = name => page.locator('.rwt[data-path='+JSON.stringify(paths[name])+']');
   const toggle = (name, action) => row(name).locator('[data-admission-action="'+action+'"]');
   async function open() {
-   if (!(await page.locator('html').getAttribute('class') || '').includes('rail-open')) await page.locator('#railbtn').click();
+   await page.evaluate(() => document.documentElement.classList.add('rail-open'));
    await page.locator('#rail').waitFor({state:'visible'});
   }
   async function reload() { await page.reload(); await open(); }
@@ -176,7 +176,9 @@ const promptKey = 'ws.dashboard.worktree-admission.prompt';
   await page.locator('.rrej > summary').click();
   assert.equal((await row('agent-a82f81f3').locator('.admission-undo').innerText()).trim(),'되돌리기');
   assert.equal(await row('agent-a82f81f3').locator('.wtpath').getAttribute('title'),paths['agent-a82f81f3']);
-  assert.match(await row('agent-a82f81f3').locator('.wtpath .d-pt').innerText(),/^\/[^/]+\/[^/]+\/…\/agent-a82f81f3$/,'path is middle-truncated');
+  const pathLabel = await row('agent-a82f81f3').locator('.wtpath .d-pt').innerText();
+  if (paths['agent-a82f81f3'].split('/').length <= 5) assert.equal(pathLabel, paths['agent-a82f81f3'], 'short temporary paths stay complete');
+  else assert.match(pathLabel,/^\/[^/]+\/[^/]+\/…\/agent-a82f81f3$/,'long paths are middle-truncated');
   await clearToasts();
   const undoResponse = page.waitForResponse(r=>r.url()===base+'/rail/worktrees/admission');
   await row('agent-a82f81f3').locator('.admission-undo').click();

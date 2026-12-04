@@ -8,6 +8,7 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   const rafs = new Map(); let rafId = 0;
   let nowPerf = 1000;
   let slotW = 280;
+  let currentList = null;
   const docListeners = {};
   const winListeners = {};
   const storage = new Map();
@@ -45,7 +46,7 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
     return { left: 0, top: 934 - h, right: slotW, bottom: 934, width: slotW, height: h };
   };
   railEl.append(slotEl);
-  railEl.querySelector = sel => sel === "#rail-companion-slot" ? slotEl : null;
+  railEl.querySelector = sel => sel === "#rail-companion-slot" ? slotEl : sel === "#rlist" ? currentList : null;
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
 
   let laptopBounds = { x: 86, y: 150, width: 108, height: 68, viewportX: 86, viewportY: 844 };
@@ -134,6 +135,11 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   });
   C.makeVrmRig = (_pack, opts) => { laptopCb = opts?.onLaptopBoundsChange || null; return fakeRig; };
 
+  const windowCalls = { sync: 0, refresh: 0 };
+  C.stageWindow = () => ({
+    sync() { windowCalls.sync++; }, refresh() { windowCalls.refresh++; },
+    wake() {}, dispose() {}
+  });
   const stage = C.mount({ pack: "vrm-seamless-test", enabled: true }, { rail: railEl });
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
   const step = dtMs => {
@@ -217,9 +223,27 @@ test("seamless overlay: projected 3D laptop Box3 hit-zone, fallback region, dyna
   assert.equal(rootNode.dataset.hover, "1", "pointer over slot rect sets data-hover=1 even when event.target is a passed-through .rlist row");
   assert.ok(lastGaze.x > 0, `expected positive rightward gaze from document pointermove, got ${lastGaze.x}`);
 
+  // Rail hooks defer scene geometry and scroll rebinding until restoration is done.
+  currentList = makeFakeElement("div", doc);
+  currentList.removeEventListener = () => {};
+  let restoredTop = 0, scrollReads = [];
+  Object.defineProperty(currentList, "scrollTop", { get() { scrollReads.push(restoredTop); return restoredTop; } });
+  const beforeSync = windowCalls.sync, beforeRefresh = windowCalls.refresh;
+  stage.railSwapped(); stage.railSwapped();
+  stage.railRowsChanged(); stage.railRowsChanged();
+  assert.equal(windowCalls.sync, beforeSync);
+  assert.equal(windowCalls.refresh, beforeRefresh);
+  assert.equal(scrollReads.length, 0, "swap hook does not read pre-restore scroll geometry");
+  restoredTop = 213;
+  step(40);
+  assert.deepEqual(scrollReads, [213], "rebind samples the restored scroll position once");
+  assert.equal(windowCalls.sync, beforeSync + 1);
+  assert.equal(windowCalls.refresh, beforeRefresh + 1);
+
   // Narrow viewport (< 1600px) hides companion and clears --companion-slot + data-companion-dock.
   win.innerWidth = 1280;
   for (const fn of winListeners.resize || []) fn();
+  step(40);
   assert.equal(railEl.style.getPropertyValue("--companion-slot"), "", "hidden companion must clear --companion-slot so .rlist has zero wasted space");
   assert.equal(railEl.hasAttribute("data-companion-dock"), false);
   assert.equal(laptopBtn.hidden, true);
@@ -379,7 +403,7 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
     dispose() { rtEvents.geoDisposed++; }
   }
   class ShaderMaterial {
-    constructor(opts) { Object.assign(this, opts); }
+    constructor(opts) { Object.assign(this, opts); rtEvents.quadMaterial = this; }
     dispose() { rtEvents.matDisposed++; }
   }
   class Mesh {
@@ -528,10 +552,17 @@ test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fall
   assert.match(C.vrmViewport.SS_BLIT_FRAG, /straightSrgb \* a/);
 
   // 3. Steady frames reuse RT with zero allocations, and calibrateHeadroom reads default framebuffer (null).
+  const target = rtEvents.renderCalls[0].target, material = rtEvents.quadMaterial;
   const view = rig.view("stand", null, "idle", []);
+  const resizeCount = rig.getRenderMetrics().viewportResizeCount;
+  rig.setViewport(1680, 960, 1);
+  rig.resize(280, 240, 1);
   for (let i = 1; i <= 7; i++) view.render(i * 0.05, { x: 0, y: 0 }, null, {});
   assert.equal(rtEvents.created.length, 1);
   assert.equal(rtEvents.resized.length, 0);
+  assert.equal(rig.getRenderMetrics().viewportResizeCount, resizeCount);
+  assert.equal(rtEvents.renderCalls.at(-2).target, target);
+  assert.equal(rtEvents.quadMaterial, material, "unchanged resize reuses the blit material");
   assert.ok(rtEvents.readPixelsTargets.length >= 1, "calibrateHeadroom ran gl.readPixels");
   assert.equal(rtEvents.readPixelsTargets[0], null, "calibrateHeadroom must read from resolved default framebuffer");
 

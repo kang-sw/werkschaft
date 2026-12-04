@@ -12,7 +12,7 @@ var WsJank = (function () {
   var RE_BEARER = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
   var RE_WIN_HOME = /(?:[A-Za-z]:)?[\\/](?:Users|users)[\\/][^\\/\s"'`?#]+/g;
   var RE_NIX_HOME = /\/(?:home|Users)\/[^/\s"'`?#]+/g;
-  var RE_BUNDLE_ASSET = /^dashboard-(?:inline-)?[0-9a-f]{8,28}\.(?:js|css)$/;
+  var RE_BUNDLE_ASSET = /^(?:dashboard-(?:inline-)?[0-9a-f]{8,28}\.(?:js|css)|companion-(?:vrm|rig-studio|stage-window|clip-v2)-[0-9a-f]{24}\.mjs)$/;
 
   var frameInstanceId = Math.random().toString(36).slice(2, 8);
   var stallSeq = 0;
@@ -117,7 +117,8 @@ var WsJank = (function () {
     if (typeof rawUrl !== "string" || !rawUrl) return "";
     var noQuery = rawUrl.replace(/[?#].*$/, "");
     var pathOnly = noQuery.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*/, "");
-    // Redact live session/worktree slugs while keeping hashed dashboard-<24hex>.js|css names.
+    // Keep only known content-addressed static filenames; runtime modules need
+    // their own identity to distinguish image/shader promises from page code.
     pathOnly = pathOnly.replace(/^\/s\/([^/]+)(?=\/|$)/, function (_, seg) {
       return RE_BUNDLE_ASSET.test(seg) ? "/s/" + seg : "/s/<session>";
     });

@@ -50,7 +50,7 @@
     }
     if (input && input.value !== wsUnregFilter) input.value = wsUnregFilter;
   }
-  function wsAdmissionSync() {
+  function wsAdmissionSync(phased) {
     var r = region("rail"), counts = { approve: 0, reject: 0 };
     if (!r) return counts;
     q(".unreg-row[data-unreg-path]", r).forEach(function (row) {
@@ -79,18 +79,37 @@
       badge.textContent = wsT("js.ws.admission.drafts", counts.approve + counts.reject);
     }
     wsAdmissionFilter(r);
-    var list = r.querySelector(".unreg-list");
-    if (list && details && details.open && list.scrollTop !== wsUnregScroll) list.scrollTop = wsUnregScroll;
-    if (wsUnregFocus) {
-      var input = r.querySelector("#unreg-filter");
-      if (input) {
-        input.focus({ preventScroll: true });
-        input.setSelectionRange(wsUnregFocus[0], wsUnregFocus[1]);
-      }
-      wsUnregFocus = null;
-    }
+    wsAdmissionRestore(r, phased);
     return counts;
   }
+  var wsUnregRestore = null;
+  function wsAdmissionRestore(r, phased) {
+    var list = r.querySelector(".unreg-list"), details = r.querySelector(".rws-unreg");
+    var pending = { top: wsUnregScroll, focus: wsUnregFocus || (wsUnregRestore && wsUnregRestore.focus) };
+    wsUnregFocus = null;
+    wsUnregRestore = pending;
+    function current() { return wsUnregRestore === pending && r === region("rail"); }
+    function measure() {
+      if (!current()) return;
+      var restore = list && details && details.open && list.scrollTop !== pending.top;
+      function apply() {
+        if (!current()) return;
+        wsUnregRestore = null;
+        // Scroll input received while this pass waited owns the new offset.
+        if (restore && wsUnregScroll === pending.top) list.scrollTop = pending.top;
+        if (pending.focus) {
+          var input = r.querySelector("#unreg-filter"), a = doc.activeElement;
+          if (input && (!phased || !a || a === doc.body || a === input)) {
+            input.focus({ preventScroll: true });
+            input.setSelectionRange(pending.focus[0], pending.focus[1]);
+          }
+        }
+      }
+      if (phased) wsWritePhase(apply); else apply();
+    }
+    if (phased) wsReadPhase(measure); else measure();
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () { wsUnregRestore = null; });
   function wsAdmissionToast(message, ok) {
     if (!railEl) return;
     var r = region("rail"), anchor = (r && (r.querySelector(".rcap:not([hidden])") || r.querySelector(".rfoot") || r.querySelector("#rail-companion-slot:not([hidden])"))) || (railEl && railEl.querySelector(".rfoot"));

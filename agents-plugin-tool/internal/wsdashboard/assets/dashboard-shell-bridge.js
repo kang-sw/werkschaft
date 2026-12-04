@@ -342,6 +342,17 @@
       if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }
     });
   }
+  // Compact Brain frames omit shell chrome observers, but an unhandled
+  // Escape still belongs to their messenger host.
+  function shFrameEscape(e) {
+    if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 &&
+        !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
+  }
+  // A queued shown/focus message from open may arrive after the host's
+  // synchronous close. The same-origin host owns the current open state.
+  function shCompactHostClosed() {
+    return typeof compact !== "undefined" && compact && window.parent.WsCompanionMessenger?.isOpen?.() === false;
+  }
   // shFrameInit wires a framed page to its shell: the header, the layout,
   // the scroll, and hash routes go up as they change, and the shell's
   // messages come down.
@@ -481,8 +492,7 @@
       // rail's own handler is the shell's).
       doc.addEventListener("keydown", function (e) {
         if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) { e.preventDefault(); railKey(); }
-        else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
-          && !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
+        else shFrameEscape(e);
       });
       // A press in the page reaches the shell, whose rail popovers and row
       // menu close on one (capture: the page's own handlers may stop it).
@@ -498,6 +508,7 @@
       };
       ["keydown", "wheel", "touchstart"].forEach(function (k) { doc.addEventListener(k, shActivity, { capture: true, passive: true }); });
     }
+    if (typeof compact !== "undefined" && compact) doc.addEventListener("keydown", shFrameEscape);
     // Same-origin synchronous hide hook invoked by the shell before sending
     // shown:true to an incoming frame so outgoing WS closes first.
     function hideFrameNow() {
@@ -516,7 +527,7 @@
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (m.wsShell === "shown") {
-        if (!m.shown) {
+        if (!m.shown || shCompactHostClosed()) {
           hideFrameNow();
           if (typeof m.token === "number") shPost("hidden-ack", { token: m.token });
           return;
@@ -544,7 +555,7 @@
         if (m.float) root.setAttribute("data-companion-entry-float", "");
         else root.removeAttribute("data-companion-entry-float");
       } else if (m.wsShell === "companion-focus") {
-        if (!shHidden && typeof compact !== "undefined" && compact && typeof ctext !== "undefined") ctext?.focus?.();
+        if (!shHidden && !shCompactHostClosed() && typeof compact !== "undefined" && compact && typeof ctext !== "undefined") ctext?.focus?.();
       } else if (m.wsShell === "search") {
         // Open, do not toggle a hidden header button via a synthetic click.
         tkSearch();

@@ -423,28 +423,62 @@
   // A row menu stands at the place in its row it opened at (the pointer),
   // following the row, else under the whole row. The new-session modal centers
   // in the viewport with a backdrop scrim.
-  function railPopPlace() {
+  // Apply size constraints before reading the actual box. During a rail
+  // update those writes and reads use separate shared phases; unchanged
+  // constraints need no extra frame. The opener's synchronous path keeps
+  // its existing focus timing, with one measurement after the constraints.
+  function railPopBox(el, constraints, phased, place) {
+    var state = rp, placement = (state.placement || 0) + 1;
+    state.placement = placement;
+    var keys = Object.keys(constraints), changed = keys.some(function (k) { return el.style[k] !== constraints[k]; });
+    function current() { return rp === state && state.placement === placement; }
+    function measure() {
+      if (!current()) return;
+      var w = el.offsetWidth, h = el.offsetHeight;
+      function apply() { if (current()) place(w, h); }
+      if (phased) wsWritePhase(apply); else apply();
+    }
+    function constrain() {
+      if (!current()) return;
+      keys.forEach(function (k) { if (el.style[k] !== constraints[k]) el.style[k] = constraints[k]; });
+      if (phased) wsReadPhase(measure); else measure();
+    }
+    if (changed) { if (phased) wsWritePhase(constrain); else constrain(); }
+    else measure();
+  }
+  function railPopPlace(phased) {
+    phased = phased === true;
     var b = railPopBtn();
     if (!b) return;
-    var el = rp.P.el, popW = el.offsetWidth, popHeight = el.offsetHeight;
+    var state = rp, el = rp.P.el;
+    var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
     if (rp.kind === "lead") {
-      var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
-      el.style.left = Math.max(8, Math.round((vw - popW) / 2)) + "px";
-      el.style.top = Math.max(8, Math.round((vh - popHeight) / 2)) + "px";
+      railPopBox(el, {}, phased, function (w, h) {
+        el.style.left = Math.max(8, Math.round((vw - w) / 2)) + "px";
+        el.style.top = Math.max(8, Math.round((vh - h) / 2)) + "px";
+      });
       return;
     }
     var a = rp.anchor || b.getBoundingClientRect();
     rp.anchor = null;
-    var vw = root.clientWidth || window.innerWidth, vh = root.clientHeight || window.innerHeight;
     if (botBarEl && botBarEl.contains(b)) {
-      if (rp.kind === "ephemeral") { epPlace(el, a, vw, vh); return; }
-      if (rp.kind === "holders") { hdPlace(el, a, vw, vh); return; }
+      // These specialized controllers retain their own layout transaction;
+      // keep it out of the shared read pass used by the rail swap.
+      if (rp.kind === "ephemeral" || rp.kind === "holders") {
+        var specialized = function () {
+          if (rp !== state) return;
+          if (state.kind === "ephemeral") epPlace(el, a, vw, vh);
+          else hdPlace(el, a, vw, vh);
+        };
+        if (phased) wsWritePhase(specialized); else specialized();
+        return;
+      }
       var m = 8, gap = 6, maxH = Math.max(120, Math.floor(a.top - gap - m));
-      el.style.maxHeight = maxH + "px";
-      var w = el.offsetWidth, h = Math.min(el.offsetHeight, maxH);
-      var left = Math.max(m, Math.min(rp.kind === "settings" ? a.left : a.right - w, vw - w - m));
-      el.style.top = Math.round(Math.max(m, a.top - gap - h)) + "px";
-      el.style.left = Math.round(left) + "px";
+      railPopBox(el, { maxHeight: maxH + "px" }, phased, function (w, h) {
+        var left = Math.max(m, Math.min(state.kind === "settings" ? a.left : a.right - w, vw - w - m));
+        el.style.top = Math.round(Math.max(m, a.top - gap - Math.min(h, maxH))) + "px";
+        el.style.left = Math.round(left) + "px";
+      });
       return;
     }
     var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
@@ -480,36 +514,59 @@
       });
       return;
     }
-    el.style.maxHeight = "";
-    if (rp.kind === "row" || header) {
-      var o = rp.at;
-      a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + popW } : rp.more ? a : rr;
-    } else if (rp.kind === "usage") {
-      // plan usage hangs centered under the header's center handle and clamps height to viewport space
+    var constraints = { maxHeight: "" };
+    if (rp.kind === "usage") {
       var uGap = 4, uMargin = 8;
       var availBelow = vh - a.bottom - uGap - uMargin;
       var availAbove = a.top - uGap - uMargin;
       var maxUH = Math.max(120, Math.min(vh - 2 * uMargin, Math.floor(Math.max(availBelow, availAbove))));
-      el.style.maxHeight = maxUH + "px";
-      var c = (a.left + a.right) / 2;
-      a = { top: a.top, bottom: a.bottom, left: c - popW / 2, right: c + popW / 2 };
+      constraints.maxHeight = maxUH + "px";
     }
-    var popH = rp.kind === "usage" ? Math.min(popHeight, parseInt(el.style.maxHeight, 10) || popHeight) : popHeight;
-    var at = WsRail.popPlace(a, popW, popH, vw, vh);
-    el.style.top = at.top + "px";
-    el.style.left = at.left + "px";
+    railPopBox(el, constraints, phased, function (w, h) {
+      var anchor = a;
+      if (state.kind === "row" || header) {
+        var o = state.at;
+        anchor = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + w } : state.more ? a : rr;
+      } else if (state.kind === "usage") {
+        var c = (a.left + a.right) / 2;
+        anchor = { top: a.top, bottom: a.bottom, left: c - w / 2, right: c + w / 2 };
+      }
+      var at = WsRail.popPlace(anchor, w, h, vw, vh);
+      el.style.top = at.top + "px";
+      el.style.left = at.left + "px";
+    });
   }
   // railPopSync runs after a rail swap: the new + shows its popover open, and
   // a popover whose + is gone (its workspace left the rail) closes, as does
   // a row menu whose row is gone or hidden.
-  function railPopSync() {
+  function railPopSync(phased) {
     if (!rp.P) return;
-    var prevBtn = rp.btn;
+    if (phased === true) {
+      var state = rp;
+      if (state.syncQueued) return;
+      state.syncQueued = true;
+      // Redraw first, then check visibility and place from one shared read
+      // pass. A burst of row/admission marks redraws an open popup once.
+      wsWritePhase(function () {
+        if (rp !== state) return;
+        state.syncQueued = false;
+        railPopSyncApply(true);
+      });
+      return;
+    }
+    railPopSyncApply(false);
+  }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    rp.syncQueued = false;
+    rp.placement = (rp.placement || 0) + 1;
+    rp.placeClean = false;
+  });
+  function railPopSyncApply(phased) {
+    if (!rp.P) return;
+    var state = rp, prevBtn = rp.btn;
     var b = railPopBtn();
-    if (!b || ((rp.kind === "row" || rp.kind === "confirm" || rp.kind === "fold" || rp.kind === "repoHeader" || rp.kind === "wtHeader") && !b.getClientRects().length)) { railPopClose(false); return; }
+    if (!b) { railPopClose(false); return; }
     var dirty = !rp.placeClean || b !== prevBtn;
-    // A popup that lists rows (fold) redraws them from the new render and
-    // may move to the button it now belongs to, or close (null).
     if (rp.P.sync) {
       b = rp.P.sync(b);
       if (!b) { railPopClose(false); return; }
@@ -518,9 +575,18 @@
     if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader")) && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
-    if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
-    railPopPlace();
-    rp.placeClean = true;
+    function measure() {
+      if (rp !== state || b.isConnected === false) return;
+      if ((rp.kind === "row" || rp.kind === "confirm" || rp.kind === "fold" || rp.kind === "repoHeader" || rp.kind === "wtHeader") && !b.getClientRects().length) {
+        if (phased) wsWritePhase(function () { if (rp === state) railPopClose(false); });
+        else railPopClose(false);
+        return;
+      }
+      if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
+      railPopPlace(phased);
+      rp.placeClean = true;
+    }
+    if (phased) wsReadPhase(measure); else measure();
   }
   function railPopClose(refocus) {
     if (!rp.P) return;

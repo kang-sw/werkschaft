@@ -42,7 +42,7 @@ E.prototype.closest = function (s) { for (var e = this; e; e = e.parent) if (one
 E.prototype.addEventListener = function () {};
 E.prototype.removeEventListener = function () {};
 E.prototype.getBoundingClientRect = function () { var t = this.y - (this.scroller ? 0 : board.scrollTop); return { top: t, bottom: t + this.h, left: 0, width: 600, height: this.h }; };
-function one(e, p) { var m = /^([a-z]*)((?:[.#][\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/.exec(p); if (!m) throw new Error("selector " + p);
+function one(e, p) { var neg = /:not\(([^()]*)\)/.exec(p); if (neg) return !one(e, neg[1]) && one(e, p.replace(neg[0], "")); var m = /^([a-z]*)((?:[.#][\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/.exec(p); if (!m) throw new Error("selector " + p);
   if (m[1] && e.tag !== m[1]) return false; var ok = true;
   m[2].replace(/\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g, function (_, c, a, v) { if (c && !e.cls[c]) ok = false; if (a && (!(a in e.attrs) || (v !== undefined && e.attrs[a] !== v))) ok = false; return ""; });
   return ok; }

@@ -65,6 +65,7 @@ function harness() {
   vm.createContext(ctx);
   const run = code => vm.runInContext(code, ctx);
   run(source('dashboard-session-scope'));
+  run(['swapStepBegin', 'swapStep'].map(name => extractFn(source('dashboard-session-swap'), name)).join(String.fromCharCode(10)));
   const reset = () => run('sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks);');
   const boot = rid => { ctx.rid = rid; rootEl.setAttribute('data-rid', rid); run('sessionRun(sessionBootHooks);'); };
   const flush = map => { const jobs = [...map.values()]; map.clear(); jobs.forEach(fn => fn()); };

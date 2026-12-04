@@ -507,15 +507,15 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       };
     });
     assert.equal(scissorCheck.bleedMetrics.mode, 'bleed');
-    assert.equal(scissorCheck.bleedMask, 'none', 'bleed mode must disable docked bottom-rim mask');
+    assert.equal(scissorCheck.bleedMask, 'none', 'bleed wrapper remains unmasked');
     assert.ok(scissorCheck.bleedMetrics.scissorRect.top + scissorCheck.bleedMetrics.scissorRect.height <= scissorCheck.maxAllowedBottom,
       `bleed scissor must clamp above .shell-bottom (${scissorCheck.maxAllowedBottom}): ${JSON.stringify(scissorCheck.bleedMetrics.scissorRect)}`);
     assert.equal(scissorCheck.roamMetrics.mode, 'roam');
-    assert.equal(scissorCheck.roamMask, 'none', 'roam mode must disable docked bottom-rim mask');
+    assert.equal(scissorCheck.roamMask, 'none', 'roam wrapper remains unmasked');
     assert.ok(scissorCheck.roamMetrics.scissorRect.top + scissorCheck.roamMetrics.scissorRect.height <= scissorCheck.maxAllowedBottom,
       `roam scissor must clamp above .shell-bottom (${scissorCheck.maxAllowedBottom}): ${JSON.stringify(scissorCheck.roamMetrics.scissorRect)}`);
     assert.equal(scissorCheck.dockedMetrics.mode, 'docked');
-    assert.match(scissorCheck.dockedMask, /linear-gradient/, 'docked mode must restore subtle bottom-rim mask');
+    assert.equal(scissorCheck.dockedMask, 'none', 'docked wrapper remains unmasked; the rail window clips its rim');
     assert.ok(scissorCheck.dockedMetrics.shrinkClearCount > scissorCheck.shrinkInitial,
       'docked -> bleed -> roam -> docked cycle must trigger shrink-clear invariant');
     assert.ok(scissorCheck.afterBleedDocked.shrinkClearCount > scissorCheck.bleedShrinkBefore,

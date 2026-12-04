@@ -93,7 +93,12 @@
       html = boardStageInput(boardLatest.html || html);
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
-    var scroll = scrollState(), ctok = name === "entries" || name === "convlive" ? ConvoScroll.captureAnchor() : null;
+    // #rlist owns rail scrolling. Other panes' contents do not move during
+    // a rail swap; only the standalone page's sticky rail can move the
+    // document offset, which still needs preserving.
+    var pageScroller = name === "rail" && doc.scrollingElement;
+    var scroll = name === "rail" ? (pageScroller && !pageScroller.wbScrollOwner ? [[pageScroller, pageScroller.scrollTop]] : []) : scrollState();
+    var ctok = name === "entries" || name === "convlive" ? ConvoScroll.captureAnchor() : null;
     var treeFocus = name === "tree" ? doc.activeElement : null;
     var panelReader = name === "panels" ? panelReaderState(el) : null;
     if (stageJank) stageMark("capture");

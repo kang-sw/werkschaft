@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // The head's parent jump on real pages, in Chromium: on a child's page the
@@ -52,6 +54,9 @@ func TestParentSessionBrowser(t *testing.T) {
 			}
 		}
 		f.src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, id)})
+		// Parent navigation must exercise live in-place swaps; a board-only
+		// fixture intentionally does not advertise wsCanSwapSession.
+		writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
 	}
 	add("parentsession", "", "Parent Label")
 	add("kidsession", "parentsession", "Kid Label")

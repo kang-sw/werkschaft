@@ -15,6 +15,13 @@
   } = C.stageInternals;
   let mountedRailObserver, mountedStage = null;
 
+  // Numeric samples only on normal ticks; WsJank allocates a crumb for slow phases.
+  function slowPhase(op, start) {
+    const end = performance.now();
+    if (end - start > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", op, start, end - start);
+    return end;
+  }
+
   function gearIcon(doc) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(ns, "svg");
@@ -410,6 +417,23 @@
       schedule();
     }
 
+    let railSyncFrame = 0, railBindDirty = false, railWindowDirty = false;
+    function flushRailSync() {
+      railSyncFrame = 0;
+      if (cancel.signal.aborted) return;
+      const started = performance.now();
+      if (railBindDirty) {
+        railBindDirty = false;
+        if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
+        stageWindow?.sync();
+      }
+      if (railWindowDirty) { railWindowDirty = false; stageWindow?.refresh(); }
+      slowPhase("rail.sync", started);
+    }
+    function scheduleRailSync() {
+      if (!railSyncFrame && !cancel.signal.aborted) railSyncFrame = requestAnimationFrame(flushRailSync);
+    }
+
     function bindScrollMotion(next) {
       if (scrollList === next) return;
       scrollList?.removeEventListener("scroll", onRailScroll);
@@ -664,7 +688,9 @@
         return;
       }
       if (!isVrm()) return;
+      let phaseAt = performance.now();
       if (S.dirty) layoutCtrl.layout();
+      phaseAt = slowPhase("animate.layout", phaseAt);
       if (S.characterHidden || !S.vrmRailVisible) {
         signals.clearDialogue();
         return;
@@ -698,6 +724,7 @@
       const minInterval = 1000 / targetFps;
       const jitterSlack = targetFps >= 60 ? 2 : (targetFps >= 30 ? 5.5 : 4);
       if (S.lastVrmRenderAt > -Infinity && stamp - S.lastVrmRenderAt < minInterval - jitterSlack) {
+        slowPhase("animate.state", phaseAt);
         schedule(stamp);
         return;
       }
@@ -753,10 +780,13 @@
         urgent,
         speaking: speaking && !S.quipUntil
       };
+      phaseAt = slowPhase("animate.state", phaseAt);
       layoutCtrl.placeCharacter(age, vrmExtra);
+      phaseAt = slowPhase("animate.character", phaseAt);
       const fxOverride = playing?.partial && playing.beat.fx !== undefined;
       const fxProgress = fxOverride ? clamp((S.now - playing.start) / (playing.until - playing.start), 0, 1) : progress;
       signals.effects(fxOverride ? playing : basePlaying, fxProgress, age);
+      slowPhase("animate.effects", phaseAt);
       schedule(stamp);
     }
 
@@ -771,7 +801,7 @@
           return;
         }
         const delay = Math.max(16, Math.round(remaining - 10));
-        S.idleTimer = setTimeout(() => {
+        S.idleTimer = setTimeout(function wakeIdleCompanion() {
           S.idleTimer = 0;
           if (!S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
         }, delay);
@@ -803,10 +833,10 @@
       apply,
       showCharacter() { setCharacterHidden(false); },
       railSwapped() {
-        if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
-        stageWindow?.sync();
+        railBindDirty = true;
+        scheduleRailSync();
       },
-      railRowsChanged() { stageWindow?.refresh(); },
+      railRowsChanged() { railWindowDirty = true; scheduleRailSync(); },
       railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
       reset: signals.reset,
       context: signals.context,
@@ -886,6 +916,7 @@
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
         stopAway?.();
+        if (railSyncFrame) { cancelAnimationFrame(railSyncFrame); railSyncFrame = 0; }
         bindScrollMotion(null);
         stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
