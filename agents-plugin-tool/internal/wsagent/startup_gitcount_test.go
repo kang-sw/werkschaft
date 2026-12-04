@@ -8,7 +8,7 @@ import (
 )
 
 // Exercise the real lazy recovery path, not MCP intake's separate repo reader.
-// Every PATH-routed git attempt is recorded and refused, so an accidental new
+// After seeding, every PATH-routed git attempt is recorded and refused, so a new
 // discovery/status call cannot be silently credited as a recovery saving.
 func TestColdRecoveryTwelveConversationsRunsNoGit(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -19,13 +19,13 @@ func TestColdRecoveryTwelveConversationsRunsNoGit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(trap), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("PHASE3_GIT_LOG", log)
 	h := newHarness(t, map[string]string{"chat": chatProfile})
 	for range 12 {
 		h.create("chat")
 	}
 	h.runner.Close()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PHASE3_GIT_LOG", log)
 	h.start()
 	if states := h.runner.List(); len(states) != 12 {
 		t.Fatalf("recovered %d conversations", len(states))

@@ -98,10 +98,10 @@ func registeredAgentProfileFamily(registries ...map[string]wsagent.BackendRegist
 
 // structuredFamilyForKey picks the family a structured key belongs to by its
 // prefix, binding agent profiles to this server's backend registry.
-func (s *Server) structuredFamilyForKey(key string) (structuredFamily, bool) {
+func (s *Server) structuredFamilyForKey(key, sessionKey string) (structuredFamily, bool) {
 	switch {
 	case key == wsconfig.ItemAgentTierRouting:
-		return s.tierRoutingFamily(), true
+		return s.tierRoutingFamily(sessionKey), true
 	case strings.HasPrefix(key, worktreeProfilePrefix):
 		return worktreeProfileFamily, true
 	case strings.HasPrefix(key, wsagent.ProfilePrefix):
@@ -116,7 +116,7 @@ func (s *Server) structuredFamilyForKey(key string) (structuredFamily, bool) {
 // validated before any write, session scope is refused, and a reset removes
 // the whole value from the selected scope.
 func (s *Server) tuneStructured(entry configKeyEntry, rawValue any, sessionKey string, explicitScope wsconfig.Scope, reset bool) (string, error) {
-	family, ok := s.structuredFamilyForKey(entry.Key)
+	family, ok := s.structuredFamilyForKey(entry.Key, sessionKey)
 	if !ok {
 		return "", fmt.Errorf("config.tune: %s is not a structured config key", entry.Key)
 	}

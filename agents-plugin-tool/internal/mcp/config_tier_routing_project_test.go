@@ -13,7 +13,7 @@ import (
 // projectRouting is the raw structured_overrides member of the project file.
 func projectRouting(t *testing.T, f *piRecordFixture) string {
 	t.Helper()
-	path, err := wsconfig.Path(f.s.configOptions())
+	path, err := wsconfig.Path(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestConfigTuneTierRoutingProjectScope(t *testing.T) {
 	if got := storedRouting(t, f); !strings.Contains(got, `"review:*"`) {
 		t.Fatalf("a project write changed the global value: %s", got)
 	}
-	routing, scope, shadowed, err := wsconfig.LoadTierRoutingScoped(f.s.configOptions())
+	routing, scope, shadowed, err := wsconfig.LoadTierRoutingScoped(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil || scope != wsconfig.ScopeProject || !shadowed {
 		t.Fatalf("scoped load = %+v, %s, shadowed=%v, %v", routing, scope, shadowed, err)
 	}
@@ -125,7 +125,7 @@ func TestConfigTuneTierRoutingProjectScope(t *testing.T) {
 	if got := projectRouting(t, f); got != "" {
 		t.Fatalf("reset left %s", got)
 	}
-	_, scope, shadowed, err = wsconfig.LoadTierRoutingScoped(f.s.configOptions())
+	_, scope, shadowed, err = wsconfig.LoadTierRoutingScoped(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil || scope != wsconfig.ScopeGlobal || shadowed {
 		t.Fatalf("after reset: scope %s shadowed %v err %v", scope, shadowed, err)
 	}
@@ -143,8 +143,8 @@ func TestConfigTuneTierRoutingProjectScope(t *testing.T) {
 // silent fall back to the global graph.
 func TestConfigListTierRoutingProjectParseError(t *testing.T) {
 	f := roleRenderFixture(t)
-	seedProjectTierRouting(t, f.s.configOptions(), `{"nodes":{"Bad Name":{}}}`)
-	if _, _, _, err := wsconfig.LoadTierRoutingScoped(f.s.configOptions()); err == nil || !strings.Contains(err.Error(), "lowercase slug") {
+	seedProjectTierRouting(t, f.s.sessionConfigOptions(f.leadKey), `{"nodes":{"Bad Name":{}}}`)
+	if _, _, _, err := wsconfig.LoadTierRoutingScoped(f.s.sessionConfigOptions(f.leadKey)); err == nil || !strings.Contains(err.Error(), "lowercase slug") {
 		t.Fatalf("project parse error = %v", err)
 	}
 	resp := callRaw(t, f, 1, "config.list", map[string]any{"format": "json"})
@@ -175,7 +175,7 @@ func TestConfigTuneAgentTierRefusesCrossBackend(t *testing.T) {
 	if text, isErr := tune(2, "werk", map[string]any{"tier": "small", "model": "anthropic/claude-haiku-4.5"}); isErr {
 		t.Fatalf("werk write refused: %s", text)
 	}
-	cfg, err := wsconfig.LoadAgentTierConfig(f.s.configOptions())
+	cfg, err := wsconfig.LoadAgentTierConfig(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +184,14 @@ func TestConfigTuneAgentTierRefusesCrossBackend(t *testing.T) {
 		t.Fatalf("werk.small = %+v", mapping)
 	}
 	// The resolver reports werk, not the claude the model's prefix suggests.
-	backend, model, _, from, err := wsconfig.ResolveAgentTierForHarness(f.s.configOptions(), "small", "werk")
+	backend, model, _, from, err := wsconfig.ResolveAgentTierForHarness(f.s.sessionConfigOptions(f.leadKey), "small", "werk")
 	if err != nil || backend != "werk" || model != "anthropic/claude-haiku-4.5" || from != "werk" {
 		t.Fatalf("resolve werk.small = %s %s from %s, %v", backend, model, from, err)
 	}
 	if text, isErr := tune(3, "default", map[string]any{"tier": "large", "model": "claude-opus-4"}); isErr {
 		t.Fatalf("default bucket refused: %s", text)
 	}
-	cfg, err = wsconfig.LoadAgentTierConfig(f.s.configOptions())
+	cfg, err = wsconfig.LoadAgentTierConfig(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func seedProjectTierRouting(t *testing.T, opts wsconfig.Options, raw string) {
 
 func TestConfigTuneProjectTierRoutingBundleGuard(t *testing.T) {
 	f := roleRenderFixture(t)
-	opts := f.s.configOptions()
+	opts := f.s.sessionConfigOptions(f.leadKey)
 	old := `{"bundles":{"legacy":{"harness":"claude","model":"old"}}}`
 	seedProjectTierRouting(t, opts, old)
 	project := map[string]any{"scope": "project"}

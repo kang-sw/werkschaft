@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // overrideLookupFn is an injectable function for resolving override values for a
@@ -187,8 +189,8 @@ func scanOverridePointsAndSeeds(rsrcRoot fs.FS) ([]overridePointDecl, map[string
 // layered-config resolver (session, project, committed repo, global, builtin).
 // When sessionKey is empty, only code-owned builtin prompt defaults
 // participate; user/project/repo/global prompt overrides still require a
-// session-keyed render. It is the single construction site shared by the
-// playbook.read, playbook.render, and workflow_manual paths.
+// session-keyed render. FRESH renders supply their explicit root through
+// buildOverrideLookupForOptions.
 //
 // Override values are stored under dynamic keys `prompt.<pointId>.<harness>`; the
 // resolver returns empty (not an error) for unset keys, so an absent override
@@ -196,6 +198,12 @@ func scanOverridePointsAndSeeds(rsrcRoot fs.FS) ([]overridePointDecl, map[string
 // closure cannot carry an error, so a config file that fails to load (a
 // malformed committed repo file) is reported here, before any render.
 func buildOverrideLookup(s *Server, sessionKey string) (overrideLookupFn, error) {
+	return buildOverrideLookupForOptions(s, sessionKey, s.sessionConfigOptions(sessionKey))
+}
+
+func buildOverrideLookupForOptions(s *Server, sessionKey string, opts wsconfig.Options) (overrideLookupFn, error) {
+	adapter := sessionConfigAdapter{s: s.sessions}
+	knobResolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
 	capturedKey := strings.TrimSpace(sessionKey)
 	// The final bucket alone supplies knob fallbacks: an earlier answer would
 	// hide a stored prompt override in a later bucket. Resolve lazily so a
@@ -206,7 +214,7 @@ func buildOverrideLookup(s *Server, sessionKey string) (overrideLookupFn, error)
 		}
 		switch pointId {
 		case "TicketHandlerPersistConfirmation", "TicketHandlerReviewAutoAck":
-			enabled, err := s.ticketReviewAutoAckEnabled(capturedKey)
+			enabled, err := ticketReviewAutoAckEnabledFor(&knobResolver, capturedKey)
 			if err != nil || enabled {
 				return "", false
 			}
@@ -217,8 +225,7 @@ func buildOverrideLookup(s *Server, sessionKey string) (overrideLookupFn, error)
 				"  including one from a populator `decision_gaps:` item or a reviewer issue,\n" +
 				"  gets a lead round.", true
 		case "TicketQueueWhiteboard":
-			resolver := s.sessionResolver(capturedKey, builtinConfigDefaults())
-			enabled, err := s.whiteboardEnabled(&resolver, capturedKey)
+			enabled, err := s.whiteboardEnabled(&knobResolver, capturedKey)
 			if err == nil && enabled {
 				return s.namespaced(lineTicketQueueBoard), true
 			}
@@ -234,7 +241,7 @@ func buildOverrideLookup(s *Server, sessionKey string) (overrideLookupFn, error)
 			return knobFallback(pointId, harness)
 		}, nil
 	}
-	resolver := s.sessionResolver(capturedKey, builtinPromptOverrideDefaults())
+	resolver := wsconfig.NewResolver(opts, builtinPromptOverrideDefaults(), adapter, adapter)
 	if err := resolver.Check(); err != nil {
 		return nil, err
 	}

@@ -18,7 +18,7 @@ func TestServeStdioTicketsCreateUsesResolvedSageReviewConfig(t *testing.T) {
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
 
-	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemSageReviewDesign, "ask", wsconfig.SetOptions{}); err != nil {
 		t.Fatalf("set sage_review_design: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestServeStdioTicketsMoveExplicitOverrideWinsOverBuiltinDefault(t *testing.
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	t.Setenv("WS_CACHE_HOME", cacheHome)
 
-	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemSageReviewDesign, "ask", wsconfig.SetOptions{}); err != nil {
 		t.Fatalf("set sage_review_design: %v", err)
 	}

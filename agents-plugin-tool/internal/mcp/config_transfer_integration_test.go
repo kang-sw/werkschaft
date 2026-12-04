@@ -22,7 +22,7 @@ func transferCatalogFixture(t *testing.T) (*wsconfigservice.Catalog, wsconfig.Op
 	if err != nil {
 		t.Fatal(err)
 	}
-	return catalog, wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	return catalog, wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
 }
 
 func transferCatalogRecord(scope wsconfig.Scope, key, value string, selectors map[string]string) wsconfigservice.TransferRecord {

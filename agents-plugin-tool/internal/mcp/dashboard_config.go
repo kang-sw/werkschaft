@@ -121,8 +121,7 @@ type DashboardSettings struct {
 }
 
 // DashboardSettings resolves the dashboard keys without a session: startup
-// has none, so only the project, global, and built-in values apply (the LAN
-// key reads the global and built-in values only). A stored
+// has no caller root, so only global and built-in values apply. A stored
 // value that fails its declared type resolves to the manifest default, as
 // config.get does.
 func (s *Server) DashboardSettings() DashboardSettings {

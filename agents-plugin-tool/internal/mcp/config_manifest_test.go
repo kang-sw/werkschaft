@@ -596,8 +596,8 @@ func TestConfigTuneValidatesClaudeAdvisory(t *testing.T) {
 	if resp := keyedCall(t, server, 930720, key, "config.tune", map[string]any{"key": name, "value": "40%|300k"}); !strings.Contains(toolText(t, resp), name+": 40%|300k [scope:project]") {
 		t.Fatalf("config.tune echo: %s", resp)
 	}
-	if got := configGetJSON(t, server, 930721, map[string]any{"key": name}); got.Value != "40%|300k" || got.Scope != "project" {
-		t.Fatalf("tuned %s without a session key = %+v", name, got)
+	if got := configGetJSON(t, server, 930721, map[string]any{"key": name, "session_key": key}); got.Value != "40%|300k" || got.Scope != "project" {
+		t.Fatalf("tuned %s with its session key = %+v", name, got)
 	}
 }
 
@@ -650,8 +650,8 @@ func TestConfigGetReadsClaudeCaptionKeys(t *testing.T) {
 	if resp := keyedCall(t, server, 930811, key, "config.tune", map[string]any{"key": "claude.display_summary_enabled", "value": "true"}); toolIsError(t, resp) {
 		t.Fatalf("config.tune(enabled=true) = %s", resp)
 	}
-	if got := configGetJSON(t, server, 930812, map[string]any{"key": "claude.display_summary_enabled"}); got.Value != true || got.Scope != "project" {
-		t.Fatalf("tuned claude.display_summary_enabled without a session key = %+v", got)
+	if got := configGetJSON(t, server, 930812, map[string]any{"key": "claude.display_summary_enabled", "session_key": key}); got.Value != true || got.Scope != "project" {
+		t.Fatalf("tuned claude.display_summary_enabled with its session key = %+v", got)
 	}
 	// The status band reads its switch with the held key, so a session-scope
 	// tune turns it on for that session alone.

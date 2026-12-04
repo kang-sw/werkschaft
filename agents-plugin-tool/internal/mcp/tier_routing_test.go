@@ -536,7 +536,7 @@ func TestLegacyWerkTierResolutionRequiresItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	setRouting(t, f.s, `{"nodes":{"legacy-role":{"*":"pi.*"}}}`)
-	if res, err := f.s.resolveAgentTier("pi.small", "claude"); err == nil || !strings.Contains(err.Error(), `harness "pi" is not registered in this daemon`) || res.Model != "" {
+	if res, err := f.s.resolveAgentTier("pi.small", "claude", ""); err == nil || !strings.Contains(err.Error(), `harness "pi" is not registered in this daemon`) || res.Model != "" {
 		t.Errorf("direct pi.small should be refused: %+v, %v", res, err)
 	}
 	if model, _, ok := f.s.renderTierBinding("claude", "claude", "pi.small", opts); ok || model != "" {
@@ -549,7 +549,7 @@ func TestLegacyWerkTierResolutionRequiresItsProvider(t *testing.T) {
 		{"small", "pi"},
 		{"small", "werk"},
 	} {
-		if res, err := f.s.resolveAgentTier(tc.tier, tc.harness); err == nil || !strings.Contains(err.Error(), reason) || res.Model != "" {
+		if res, err := f.s.resolveAgentTier(tc.tier, tc.harness, ""); err == nil || !strings.Contains(err.Error(), reason) || res.Model != "" {
 			t.Errorf("resolve %s from %s = %+v, %v", tc.tier, tc.harness, res, err)
 		}
 		if model, _, ok := f.s.renderTierBinding(tc.harness, tc.harness, tc.tier, opts); ok || model != "" {

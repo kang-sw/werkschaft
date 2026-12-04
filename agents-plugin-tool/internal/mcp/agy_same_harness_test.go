@@ -112,7 +112,7 @@ func TestRoutedBindingAdmitsCrossHarnessAgyWorkers(t *testing.T) {
 	if model, _, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); !ok || model == "" {
 		t.Fatalf("render binding for cross-harness ACP = %q %v", model, ok)
 	}
-	if got, err := claude.resolveAgentTier(tier, wsagent.BackendAgy); err != nil {
+	if got, err := claude.resolveAgentTier(tier, wsagent.BackendAgy, ""); err != nil {
 		t.Fatalf("config.resolve_agent for cross-harness ACP = %+v, %v", got, err)
 	}
 	// The claude fallthrough is unaffected for the same connection.
@@ -124,7 +124,7 @@ func TestRoutedBindingAdmitsCrossHarnessAgyWorkers(t *testing.T) {
 	if model, _, ok := agy.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, agy.configOptions()); !ok || model == "" {
 		t.Fatalf("an agy lead's render binding = %q %v", model, ok)
 	}
-	if got, err := agy.resolveAgentTier(tier, wsagent.BackendAgy); err != nil || got.Backend != wsagent.BackendAgy {
+	if got, err := agy.resolveAgentTier(tier, wsagent.BackendAgy, ""); err != nil || got.Backend != wsagent.BackendAgy {
 		t.Fatalf("an agy lead's config.resolve_agent = %+v, %v", got, err)
 	}
 }
@@ -159,19 +159,19 @@ func TestForwardingServerRoutedBindingChecksItsAuthenticatedCaller(t *testing.T)
 		t.Fatalf("precondition: a forwarding Claude worker (runner %v, caller %q)", claude.agents, claude.agentAdmissionBackend())
 	}
 	opts := claude.configOptions()
-	if _, err := claude.resolveAgentTier("agy.small", wsagent.BackendClaude); err != nil {
+	if _, err := claude.resolveAgentTier("agy.small", wsagent.BackendClaude, ""); err != nil {
 		t.Fatalf("a Claude worker's agy.small = %v", err)
 	}
 	if model, _, ok := claude.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, opts); !ok || model == "" {
 		t.Fatalf("a Claude worker's agy fallthrough render binding = %q %v", model, ok)
 	}
-	if got, err := claude.resolveAgentTier("claude.small", wsagent.BackendClaude); err != nil || got.Backend != wsagent.BackendClaude {
+	if got, err := claude.resolveAgentTier("claude.small", wsagent.BackendClaude, ""); err != nil || got.Backend != wsagent.BackendClaude {
 		t.Fatalf("a Claude worker's claude.small = %+v, %v", got, err)
 	}
 
 	agy := NewServer(f.root, "test")
 	agy.callerBinding, agy.conversation = binding, "agyworker"
-	if got, err := agy.resolveAgentTier("agy.small", wsagent.BackendAgy); err != nil || got.Backend != wsagent.BackendAgy {
+	if got, err := agy.resolveAgentTier("agy.small", wsagent.BackendAgy, ""); err != nil || got.Backend != wsagent.BackendAgy {
 		t.Fatalf("an agy worker's agy.small = %+v, %v", got, err)
 	}
 	if model, _, ok := agy.renderTierBinding(wsagent.BackendAgy, wsagent.BackendAgy, tier, agy.configOptions()); !ok || model == "" {

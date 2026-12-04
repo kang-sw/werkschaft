@@ -173,7 +173,13 @@ func TestResolveProfileThroughWorkingRoot(t *testing.T) {
 		t.Fatalf("a root without its own layer should fall back to global: %+v", got)
 	}
 
-	writeStructured(t, filepath.Join(opts.CacheHome, "config.json"), map[string]string{
+	projectOpts := opts
+	projectOpts.RepoRoot = withRepo
+	projectPath, err := wsconfig.Path(projectOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeStructured(t, projectPath, map[string]string{
 		ProfilePrefix + "chat": `{"backend":"claude","model":"project-model"}`,
 	})
 	got, err = ResolveProfile(opts, withRepo, "chat")

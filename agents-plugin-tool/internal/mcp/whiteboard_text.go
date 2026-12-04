@@ -66,11 +66,12 @@ func replaceOrAppend(body, old, replacement string) string {
 // section once (commandSyntaxEnabled), then the whiteboard section, then the
 // tracker section; another playbook gets its whiteboard variants. Off knobs
 // return body unchanged.
-func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string) (string, error) {
+func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string, opts wsconfig.Options) (string, error) {
 	preferDiagram := false
 	logEmoji := false
 	if name == whiteboardPlaybookName || (name == workflowManualPlaybookName && whiteboardOn) {
-		resolver := s.sessionResolver(key, builtinConfigDefaults())
+		adapter := sessionConfigAdapter{s: s.sessions}
+		resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
 		rv, err := resolver.Get(key, wsconfig.ItemWorkflowPreferDiagram)
 		if err != nil {
 			return "", err
@@ -97,12 +98,12 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
 	}
-	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji)
+	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji, opts)
 	if err != nil {
 		return "", err
 	}
 	if name == workflowManualPlaybookName && trackerOn {
-		section, err := trackerManualSection(s, rsrcRoot)
+		section, err := trackerManualSection(s, rsrcRoot, opts)
 		if err != nil {
 			return "", err
 		}
@@ -115,14 +116,14 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 // playbook when enabled (see Server.whiteboardEnabled); a disabled knob or
 // another playbook returns body unchanged. The shared command syntax section
 // ahead of it is applyKnobVariants'.
-func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool, logEmoji bool) (string, error) {
+func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool, logEmoji bool, opts wsconfig.Options) (string, error) {
 	if !enabled {
 		return body, nil
 	}
 	switch name {
 	case workflowManualPlaybookName:
 		body = replaceOrAppend(body, lineDiscussionNoCounter, s.namespaced(lineDiscussionStoreCounter))
-		section, err := whiteboardManualSection(s, rsrcRoot, preferDiagram, logEmoji)
+		section, err := whiteboardManualSection(s, rsrcRoot, preferDiagram, logEmoji, opts)
 		if err != nil {
 			return "", err
 		}
@@ -134,8 +135,8 @@ func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabl
 // whiteboardManualSection is the manual's knob-on section: the mandate, then
 // the whiteboard playbook's own content (its title dropped, its headings
 // demoted under the section), so the lead needs no extra read.
-func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool, logEmoji bool) (string, error) {
-	playbook, _, err := renderPlaybookBody(s, rsrcRoot, whiteboardPlaybookName, nil, s.configOptions(), "", "", "", nil, "")
+func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool, logEmoji bool, opts wsconfig.Options) (string, error) {
+	playbook, _, err := renderPlaybookBody(s, rsrcRoot, whiteboardPlaybookName, nil, opts, "", "", "", nil, "")
 	if err != nil {
 		return "", fmt.Errorf("render %s playbook: %w", whiteboardPlaybookName, err)
 	}

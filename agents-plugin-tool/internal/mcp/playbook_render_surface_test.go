@@ -661,7 +661,7 @@ func TestWithRecommendedRenderBinding(t *testing.T) {
 			harness: "codex",
 			setup: func(t *testing.T, cacheHome string) {
 				t.Helper()
-				if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome}, "medium", "codex", "local-model", "codex", "xhigh"); err != nil {
+				if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "medium", "codex", "local-model", "codex", "xhigh"); err != nil {
 					t.Fatalf("set codex override: %v", err)
 				}
 			},
@@ -678,7 +678,14 @@ func TestWithRecommendedRenderBinding(t *testing.T) {
 			harness: "codex",
 			setup: func(t *testing.T, cacheHome string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(cacheHome, "config.json"), []byte("{not valid json"), 0o644); err != nil {
+				configPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(configPath, []byte("{not valid json"), 0o644); err != nil {
 					t.Fatalf("write malformed config: %v", err)
 				}
 			},
@@ -692,7 +699,7 @@ func TestWithRecommendedRenderBinding(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(t, cacheHome)
 			}
-			got := withRecommendedRenderBinding("path", tc.harness, "medium", wsconfig.Options{CacheHome: cacheHome})
+			got := withRecommendedRenderBinding("path", tc.harness, "medium", wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome})
 			if got != tc.want {
 				t.Fatalf("render metadata = %q, want %q", got, tc.want)
 			}

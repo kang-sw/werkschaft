@@ -135,6 +135,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 // stem. A non-empty group replaces the playbook's tier role in the recommended
 // tier; the size still comes from tierOverride or the playbook's own tier.
 func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	configOpts = callerPlaybookConfigOptions(s, callerKey, configOpts)
 	descriptor, err := s.connectionDescriptorWithError()
 	if err != nil {
 		return "", "", err
@@ -359,4 +360,12 @@ func substitutePlaybookVars(body string, declared []string, vars map[string]stri
 	}
 
 	return result, nil
+}
+
+// callerPlaybookConfigOptions preserves explicit roots for fresh bootstrap renders.
+func callerPlaybookConfigOptions(s *Server, key string, opts wsconfig.Options) wsconfig.Options {
+	if root := s.sessionConfigOptions(key).RepoRoot; root != "" {
+		opts.RepoRoot = root
+	}
+	return opts
 }

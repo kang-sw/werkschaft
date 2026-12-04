@@ -110,6 +110,10 @@ func (s *Server) applyLegacyLeadTicketAutoAck(sessionKey, name, body string) (st
 // reaches the render; a keyless call drops the session and repo layers.
 func (s *Server) ticketReviewAutoAckEnabled(sessionKey string) (bool, error) {
 	resolver := s.sessionResolver(sessionKey, builtinConfigDefaults())
+	return ticketReviewAutoAckEnabledFor(&resolver, sessionKey)
+}
+
+func ticketReviewAutoAckEnabledFor(resolver *wsconfig.Resolver, sessionKey string) (bool, error) {
 	rv, err := resolver.Get(sessionKey, wsconfig.ItemTicketReviewAutoAck)
 	if err != nil {
 		return false, err

@@ -186,6 +186,7 @@ func TestCompanionTierProjectLayerIsIgnored(t *testing.T) {
 			t.Fatalf("a project-scope write of %s was accepted, want a global-only refusal", key)
 		}
 	}
+	cfg.ProjectRoot = t.TempDir()
 	projectFile, err := wsconfig.Path(cfg)
 	if err != nil {
 		t.Fatal(err)
