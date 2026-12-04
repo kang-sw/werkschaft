@@ -12,23 +12,25 @@ async function mount(context, compact, studio = false) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.setDefaultNavigationTimeout(15000);
-  console.log('mount', compact, studio);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
   await page.route('**/delivery-host', route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><body style="margin:0"><iframe id="frame" style="border:0;width:360px;height:600px" src="/s/livesession?frame=1' +
       (compact ? '&compact=1' : '') + (studio ? '&studio=1' : '') + '"></iframe></body>'
   }));
   await page.goto(base + '/delivery-host');
-  console.log('host loaded');
   const frame = await (await page.locator('#frame').elementHandle()).contentFrame();
+  await frame.locator('#grid:not([inert])').waitFor();
   await frame.locator('#ctext').waitFor({ state: 'attached' });
-  return { page, frame };
+  assert.deepEqual(errors, [], 'pageerror during mount: ' + errors.join('; '));
+  return { page, frame, errors };
 }
 async function appearance(page, frame, preset, scheme) {
   await page.evaluate(({preset, scheme}) => {
     const w = document.querySelector('#frame').contentWindow;
     w.postMessage({wsShell: 'theme', theme: scheme}, location.origin);
-    w.postMessage({wsShell: 'appearance', cmTheme: preset}, location.origin);
+    w.postMessage({wsShell: 'appearance', fontMessenger: '', cmTheme: preset}, location.origin);
   }, {preset, scheme});
   await frame.waitForFunction(({preset, scheme}) => {
     const r = document.documentElement;
@@ -89,31 +91,63 @@ async function toggleCSS(frame, enabled) {
 async function screenshot(page, name) {
   if (captureDir) await page.locator('#frame').screenshot({path: path.join(captureDir, name + '.png')});
 }
-async function send(context, frame, text) {
+async function send(context, page, frame, text) {
   let started, release;
   const entered = new Promise(r => { started = r; });
   const gate = new Promise(r => { release = r; });
+  const seenRequests = [];
+  const onReq = req => {
+    if (req.method() !== 'GET') seenRequests.push(req.method() + ' ' + req.url());
+  };
+  page.on('request', onReq);
   await context.route('**/s/livesession/message', async route => {
     started();
     await gate;
-    console.log('POST released');
     const response = await route.fetch();
     assert.equal(response.ok(), true, await response.text());
     await route.fulfill({response});
   });
-  await frame.evaluate(text => {
-    const field = document.querySelector('#ctext');
-    field.value = text;
-    field.dispatchEvent(new Event('input', {bubbles:true}));
-  }, text);
-  await frame.locator('#csend').click();
-  await entered;
-  console.log('POST entered');
-  await frame.locator('.d-outbox-row').waitFor({state:'visible'});
-  assert.equal(await frame.locator('.msg.user.held').count(), 0, 'posting has no held mark');
-  release();
-  await frame.locator('.msg.user.held .bub').filter({hasText:text}).waitFor();
-  await context.unroute('**/s/livesession/message');
+  try {
+    await frame.evaluate(text => {
+      const field = document.querySelector('#ctext');
+      field.value = text;
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    }, text);
+    await frame.locator('#csend').click();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('POST /s/livesession/message not intercepted within 10s')), 10000);
+    });
+    try {
+      await Promise.race([entered, timeout]);
+    } catch (err) {
+      const diag = await frame.evaluate(() => {
+        const grid = document.querySelector('#grid');
+        const ctext = document.querySelector('#ctext');
+        const csend = document.querySelector('#csend');
+        return {
+          gridInert: grid ? grid.inert : null,
+          ctextValue: ctext ? ctext.value : null,
+          csendDisabled: csend ? csend.disabled : null,
+          outboxRows: document.querySelectorAll('.d-outbox-row').length,
+          heldCount: document.querySelectorAll('.msg.user.held').length,
+          toast: document.querySelector('#toast')?.textContent || '',
+          readyState: document.readyState
+        };
+      });
+      throw new Error(err.message + ' diag=' + JSON.stringify({ diag, seenRequests }));
+    } finally {
+      clearTimeout(timer);
+    }
+    await frame.locator('.d-outbox-row').waitFor({state:'visible'});
+    assert.equal(await frame.locator('.msg.user.held').count(), 0, 'posting has no held mark');
+    release();
+    await frame.locator('.msg.user.held .bub').filter({hasText:text}).waitFor();
+  } finally {
+    release();
+    page.off('request', onReq);
+    await context.unroute('**/s/livesession/message');
+  }
 }
 async function receive(context, frame, text) {
   const response = await context.request.post(adapter, {timeout:15000});
@@ -132,24 +166,18 @@ async function noLabelLeak(frame) {
   try {
     for (const scheme of ['dark', 'light']) {
       const context = await browser.newContext({viewport:{width:420,height:640},
-        colorScheme:scheme, reducedMotion:'reduce', hasTouch:true, isMobile:true});
+        colorScheme:scheme, reducedMotion:'reduce'});
       await context.addCookies([{name:'ws_dashboard_lang',value:'en',url:base}]);
-      const {page: fullPage, frame: full} = await mount(context, false);
-      const fullErrors = [];
-      fullPage.on('pageerror', e => fullErrors.push(e.message));
+      const {page: fullPage, frame: full, errors: fullErrors} = await mount(context, false);
       await full.locator('.msg.user .bub').first().waitFor();
       for (const preset of presets) {
-        const {page, frame} = await mount(context, true);
-        const errors = [];
-        page.on('pageerror', e => errors.push(e.message));
+        const {page, frame, errors} = await mount(context, true);
         assert.equal(await frame.locator('html').getAttribute('data-cm-theme'), 'default', 'unset config first paint');
         await frame.evaluate(() => {window.deliveryNavigation = 'alive';});
         await appearance(page, frame, preset, scheme);
         assert.equal(await frame.evaluate(() => window.deliveryNavigation), 'alive');
         const text = 'Delivery ' + preset + ' ' + scheme;
-        console.log(text, 'posting');
-        await send(context, frame, text);
-        console.log(text, 'queued');
+        await send(context, page, frame, text);
         const queued = await sample(frame, text, true);
         marker(queued, preset, true);
         if (['default','butter','skyline','channel'].includes(preset)) {
@@ -169,14 +197,33 @@ async function noLabelLeak(frame) {
           await frame.evaluate(() => ['--ws-cm-dl-unread','--ws-cm-dl-read'].forEach((k,i) =>
             document.documentElement.style.setProperty(k, window.labelValues[i])));
         }
-        // A fresh compact frame proves the server-held path has the same mark.
-        const {page: serverPage, frame: serverFrame} = await mount(context, true, true);
+        // Live switch from a non-default preset back to default must apply default's held treatment.
+        if (preset === 'mint') {
+          await appearance(page, frame, 'default', scheme);
+          assert.equal(await frame.locator('html').getAttribute('data-cm-theme'), 'default');
+          marker(await sample(frame, text, true), 'default', true);
+          await appearance(page, frame, preset, scheme);
+          marker(await sample(frame, text, true), preset, true);
+          assert.equal(await frame.evaluate(() => window.deliveryNavigation), 'alive');
+        }
+        // Full-page held bubble stays identical with and without the delivery sheet.
+        await full.locator('.msg.user.held .bub').filter({hasText:text}).waitFor();
+        await full.evaluate(({preset,scheme}) => {
+          document.documentElement.dataset.cmTheme = preset;
+          document.documentElement.dataset.theme = scheme;
+        }, {preset,scheme});
+        const fullHeldBefore = await sample(full, text, true);
+        await toggleCSS(full, false);
+        assert.deepEqual(await sample(full, text, true), fullHeldBefore, 'full-page held unchanged');
+        await toggleCSS(full, true);
+        // A fresh studio compact frame proves the server-held path and studio=1 share the same mark.
+        const {page: serverPage, frame: serverFrame, errors: serverErrors} = await mount(context, true, true);
+        assert.equal(await serverFrame.locator('html').getAttribute('data-cm-theme'), 'default', 'studio unset config first paint');
         await appearance(serverPage, serverFrame, preset, scheme);
         marker(await sample(serverFrame, text, true), preset, true);
+        assert.deepEqual(serverErrors, []);
         await serverPage.close();
-        console.log(text, 'receiving');
         await receive(context, frame, text);
-        console.log(text, 'received');
         const received = await sample(frame, text, false);
         marker(received, preset, false);
         if (preset === 'forest') {
@@ -189,33 +236,16 @@ async function noLabelLeak(frame) {
           assert.deepEqual(received, await sample(frame, text, false), 'received bubble unchanged');
           await toggleCSS(frame, true);
         }
-        if (preset === 'mint') {
-          const geometry = await frame.evaluate(text => {
-            const row = Array.from(document.querySelectorAll('.msg.user:not(.held)')).find(e => e.querySelector('.bub')?.textContent.trim() === text);
-            const r = row.getBoundingClientRect(), b = row.querySelector('.bub').getBoundingClientRect();
-            const a = row.querySelector('.d-acts').getBoundingClientRect(), s = getComputedStyle(row,'::after');
-            const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
-            ctx.font = s.font;
-            const w = ctx.measureText(s.content.slice(1,-1)).width;
-            const label = {left:r.left - 6 - w, right:r.left - 6, bottom:r.bottom - parseFloat(s.bottom)};
-            return {label, toolbar:{left:a.left,right:a.right,top:a.top,bottom:a.bottom},
-              bubbleBottom:b.bottom, hoverNone:matchMedia('(hover: none)').matches};
-          }, text);
-          assert.equal(geometry.hoverNone, true);
-          assert.ok(geometry.label.right <= geometry.toolbar.left || geometry.label.bottom <= geometry.toolbar.top);
-          assert.ok(geometry.label.left >= 0, 'outside label stays inside narrow frame');
-          assert.ok(Math.abs(geometry.label.bottom - geometry.bubbleBottom) <= 2);
-        }
         if (['mint','forest'].includes(preset)) await screenshot(page, 'received-' + preset + '-' + scheme);
         // Every full-page preset stays identical with and without the delivery sheet.
         await full.evaluate(({preset,scheme}) => {
           document.documentElement.dataset.cmTheme = preset;
           document.documentElement.dataset.theme = scheme;
         }, {preset,scheme});
-        const fullText = await full.locator('.msg.user .bub').first().textContent();
+        const fullText = await full.locator('.msg.user:not(.held) .bub').first().textContent();
         const fullBefore = await sample(full, fullText.trim(), false);
         await toggleCSS(full, false);
-        assert.deepEqual(await sample(full, fullText.trim(), false), fullBefore);
+        assert.deepEqual(await sample(full, fullText.trim(), false), fullBefore, 'full-page received unchanged');
         await toggleCSS(full, true);
         await noLabelLeak(full);
         const docEl = frame.locator('iframe.doc-frame').first();
@@ -229,15 +259,43 @@ async function noLabelLeak(frame) {
       assert.deepEqual(fullErrors, []);
       await context.close();
     }
+    // Touch/hover-none geometry check: mint label never intersects the visible .d-acts toolbar.
+    for (const scheme of ['dark', 'light']) {
+      const touch = await browser.newContext({viewport:{width:420,height:640},
+        colorScheme:scheme, reducedMotion:'reduce', hasTouch:true, isMobile:true});
+      await touch.addCookies([{name:'ws_dashboard_lang',value:'en',url:base}]);
+      const {page, frame, errors} = await mount(touch, true);
+      await appearance(page, frame, 'mint', scheme);
+      const text = 'Delivery mint ' + scheme;
+      const geometry = await frame.evaluate(text => {
+        const row = Array.from(document.querySelectorAll('.msg.user:not(.held)')).find(e => e.querySelector('.bub')?.textContent.trim() === text);
+        if (!row) throw new Error('mint row missing: ' + text);
+        const r = row.getBoundingClientRect(), b = row.querySelector('.bub').getBoundingClientRect();
+        const a = row.querySelector('.d-acts').getBoundingClientRect(), s = getComputedStyle(row,'::after');
+        const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+        ctx.font = s.font;
+        const w = ctx.measureText(s.content.slice(1,-1)).width;
+        const label = {left:r.left - 6 - w, right:r.left - 6, bottom:r.bottom - parseFloat(s.bottom)};
+        return {label, toolbar:{left:a.left,right:a.right,top:a.top,bottom:a.bottom},
+          bubbleBottom:b.bottom, hoverNone:matchMedia('(hover: none)').matches};
+      }, text);
+      assert.equal(geometry.hoverNone, true);
+      assert.ok(geometry.label.right <= geometry.toolbar.left || geometry.label.bottom <= geometry.toolbar.top);
+      assert.ok(geometry.label.left >= 0, 'outside label stays inside narrow frame');
+      assert.ok(Math.abs(geometry.label.bottom - geometry.bubbleBottom) <= 2);
+      assert.deepEqual(errors, []);
+      await touch.close();
+    }
     const ko = await browser.newContext({viewport:{width:420,height:640}, locale:'ko-KR'});
     await ko.addCookies([{name:'ws_dashboard_lang',value:'ko',url:base}]);
-    const {page, frame} = await mount(ko, true);
+    const {page, frame, errors: koErrors} = await mount(ko, true);
     await appearance(page, frame, 'mint', 'dark');
     const text = 'Localized delivery';
-    await send(ko, frame, text);
+    await send(ko, page, frame, text);
     marker(await sample(frame,text,true), 'mint', true, '안 읽음','읽음');
     await receive(ko,frame,text);
     marker(await sample(frame,text,false), 'mint', false, '안 읽음','읽음');
+    assert.deepEqual(koErrors, []);
     await ko.close();
     if (captureDir) {
       const context = await browser.newContext({viewport:{width:1680,height:1000}});

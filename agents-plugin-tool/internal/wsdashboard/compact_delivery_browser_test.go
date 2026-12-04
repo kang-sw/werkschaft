@@ -18,6 +18,12 @@ func TestCompactDeliveryBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for compact delivery acceptance")
 	}
+	if _, err := generatedAsset("textfile-classic.mjs"); err != nil {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatalf("missing generated frontend assets (%v); run `node frontend/build.mjs --install` first", err)
+		}
+		t.Skipf("missing generated frontend assets (%v); run `node frontend/build.mjs --install` first", err)
+	}
 	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
@@ -48,7 +54,10 @@ func TestCompactDeliveryBrowser(t *testing.T) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		f.d.Index().Nudge("livesession", f.project)
+		f.d.invalidateInboxNames("livesession")
+		f.d.Index().Refresh()
+		f.d.broker.wake(inboxDep("livesession"))
+		f.d.broker.wake(ringDep("livesession"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer adapter.Close()

@@ -12,7 +12,7 @@ test("delivery rules stay compact, preset scoped, and use only inline masks", ()
   for (const rule of rules) {
     for (const selector of rule.split("{")[0].split(",")) {
       assert.match(selector.trim(), /^:root\[data-compact="1"\]\[data-cm-theme="(?:default|butter|skyline|channel|mint|forest)"\]/);
-      assert.match(selector, / \.msg\.user(?:[.: ]|$)/);
+      assert.match(selector, / (?:\.msg\.user(?:[.: ]|$)|\.d-outbox-row(?:[.: ]|$))/);
     }
   }
   for (const url of css.matchAll(/url\(([^)]+)\)/g)) assert.match(url[1], /^"data:image\/svg\+xml,/);

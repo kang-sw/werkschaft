@@ -1,9 +1,23 @@
 /* Delivery follows the held / committed DOM through client acknowledgement and region swaps. */
+:root[data-compact="1"][data-cm-theme="butter"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="skyline"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="channel"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="mint"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="forest"] .d-outbox-row .spin {
+  color: var(--cm-accent);
+}
+
 :root[data-compact="1"][data-cm-theme="default"] .msg.user.held .bub,
 :root[data-compact="1"][data-cm-theme="butter"] .msg.user.held .bub,
-:root[data-compact="1"][data-cm-theme="skyline"] .msg.user.held .bub,
-:root[data-compact="1"][data-cm-theme="channel"] .msg.user.held .bub {
+:root[data-compact="1"][data-cm-theme="skyline"] .msg.user.held .bub {
   background: color-mix(in srgb, var(--ws-compact-user-bg) 58%, var(--ws-compact-bg));
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user.held .bub {
+  background: color-mix(in srgb, var(--wb-fg) 6%, var(--ws-compact-bg));
+  border-radius: 6px;
+  padding: 4px 8px 19px;
   box-shadow: none;
 }
 
