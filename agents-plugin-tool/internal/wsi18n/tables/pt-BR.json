@@ -1630,6 +1630,7 @@
   "js.lmenu.pill.applied": "Aplicado",
   "js.lmenu.readonly": "Agentes filhos não podem trocar de harness, definir um nível de permissão nem alternar o acesso MCP.",
   "js.lmenu.target_model": "Modelo de destino",
+  "js.loading": "Carregando…",
   "js.login.copied": "Link de login copiado. Use-o uma única vez em até 10 minutos.",
   "js.login.copyfail": "Não foi possível copiar um link de login.",
   "js.memo.toolong": "Nota longa demais: {0} bytes (limite {1})",
