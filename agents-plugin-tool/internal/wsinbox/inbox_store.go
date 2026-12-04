@@ -276,6 +276,7 @@ func SteerWithAdmission(dir, name string, admit func(Entry) error) (string, erro
 		return name, nil
 	}
 	entry.Steer = true
+	entry.SteeredFrom = Record{Name: name}.ID()
 	if entry.Command != nil {
 		entry.Parts = []string{entry.Command.Line()}
 		entry.Command = nil
@@ -366,6 +367,7 @@ func SteerAllRemappedWithAdmission(dir string, admit func(entries []Entry) error
 	for _, it := range items {
 		e := it.entry
 		e.Steer = true
+		e.SteeredFrom = Record{Name: it.name}.ID()
 		if e.Command != nil {
 			e.Parts = []string{e.Command.Line()}
 			e.Command = nil

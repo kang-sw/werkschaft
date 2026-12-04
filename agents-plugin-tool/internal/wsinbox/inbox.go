@@ -204,6 +204,11 @@ type Entry struct {
 	// injects it at the session's next tool boundary instead of at the turn
 	// end. Steered entries queue ahead of the rest (queueRecords).
 	Steer bool `json:"steer,omitempty"`
+	// SteeredFrom records the replaced un-steered entry ID when Steer or
+	// SteerAll promotes a held message, so live dashboard DOM patching can drop
+	// any optimistic held:<SteeredFrom> bubble in the same pass it inserts
+	// this steered replacement. T0: old readers ignore unknown JSON fields.
+	SteeredFrom string `json:"steeredFrom,omitempty"`
 	// WhiteboardFirst marks a message sent while the composer's whiteboard-only
 	// toggle was on: the runner appends a model-only <ws-ambient> directive to
 	// the turn or steer that delivers it. It never changes the stored or
