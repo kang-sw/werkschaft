@@ -13,7 +13,13 @@ localStorage.setItem('ws.dashboard.convow','4000');
 window.mount = key => WsCards.mount(document.getElementById('board'), {
 key, split:document.querySelector('.dgrid'),host:document.querySelector('.dbody'),
 load:k=>localStorage.getItem(k), save:(k,v)=>v===null?localStorage.removeItem(k):localStorage.setItem(k,v),
-mode:()=>({width:innerWidth,tabs:false}),layout:s=>{window.column=s.column}
+mode:()=>({width:innerWidth,tabs:false}),layout:s=>{
+window.column=s.column;
+const root=document.documentElement;
+root.toggleAttribute('data-pincol',!!s.column);
+const mode=s.narrow?'narrow':s.column?'col':'';
+if(mode)root.setAttribute('data-gal',mode);else root.removeAttribute('data-gal');
+}
 });
 mount('session-a');
 window.sample=()=>({w:parseFloat(getComputedStyle(document.querySelector('.dgrid')).gridTemplateColumns),
@@ -66,5 +72,31 @@ const server = http.createServer((req,res)=>res.end(html));
  await frames();s=await page.evaluate(()=>sample());
  assert(Math.abs(s.w-before)<1,JSON.stringify({before,s}));
  console.log('PASS session switch keeps global width over legacy session width');
+ await page.evaluate(()=>{
+ // Inline bounds take precedence over the production --stagew cap.
+ Object.assign(document.querySelector('.dgrid').style,{width:'1300px',minWidth:'0',maxWidth:'1300px'});
+ localStorage.setItem('ws.dashboard.convow','1200');
+ WsCards.unmount();mount('session-c');
+ });
+ await frames();
+ s=await page.evaluate(()=>sample());assert.equal(s.w,932);
+ const clickBox=await page.locator('.dcv-edge').boundingBox();
+ await page.mouse.click(clickBox.x+clickBox.width/2,clickBox.y+clickBox.height/2);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('ws.dashboard.convow')),'1200');
+ await page.evaluate(()=>{
+ Object.assign(document.querySelector('.dgrid').style,{width:'100%',maxWidth:'none'});
+ WsCards.unmount();mount('session-d');
+ });
+ await frames();
+ assert.equal(await page.evaluate(()=>sample().w),1200);
+ const dragBox=await page.locator('.dcv-edge').boundingBox();
+ const dragX=dragBox.x+dragBox.width/2,dragY=dragBox.y+dragBox.height/2;
+ await page.mouse.move(dragX,dragY);await page.mouse.down();
+ await page.mouse.move(dragX-40,dragY);await page.mouse.up();await frames();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('ws.dashboard.convow')),'1160');
+ await page.evaluate(()=>{WsCards.unmount();mount('session-e')});
+ await frames();
+ assert.equal(await page.evaluate(()=>sample().w),1160);
+ console.log('PASS click retains clamped preference; widening restores it and real drag updates it');
  }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});

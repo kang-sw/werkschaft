@@ -347,7 +347,7 @@
   // convow and --convow always describe the same applied width.
   var convoWanted = 0;
   function setConvo(w) {
-    convoWanted = w;
+    convoWanted = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
     applyConvo();
   }
   function applyConvo() {
@@ -373,13 +373,15 @@
     return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
   }
   function saveConvoWidth() {
-    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convow)); } catch (e) { /* storage unavailable */ }
+    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convoWanted)); } catch (e) { /* storage unavailable */ }
   }
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
       return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
     }, function (from, dx) {
+      if (!dx && !from.moved) return;
+      from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
     }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
   }
