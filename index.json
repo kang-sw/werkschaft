@@ -41,7 +41,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T04:04:10Z"
+        "touched_at": "2026-12-04T04:05:14Z",
+        "impl": {
+          "branch": "impl/develop/yen-crux-tiara"
+        }
       }
     },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
