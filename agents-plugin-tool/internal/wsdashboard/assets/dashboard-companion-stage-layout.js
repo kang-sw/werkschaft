@@ -95,11 +95,12 @@
     }
 
     function setOverlayVisible(visible) {
-      const hidden = !visible;
+      const hidden = !visible || S.characterHidden;
       S.stageOverlay.hidden = hidden;
       S.hit.hidden = hidden;
-      S.dock.hidden = hidden;
+      S.dock.hidden = !visible;
       S.grip.hidden = hidden;
+      if (S.characterHidden) { setBodyHit(false); S.crown.hidden = true; }
       bay?.show(visible);
     }
 
@@ -350,8 +351,10 @@
         deps.markVrmActivity();
         S.lastVrmRenderAt = -Infinity;
       }
-      if (!wasVisible) {
-        setOverlayVisible(true);
+      setOverlayVisible(true);
+      if (S.characterHidden) S.rig?.pause?.();
+      if (!S.characterHidden && (!wasVisible || S.characterRestorePending)) {
+        S.characterRestorePending = false;
         if (!S.doc.hidden) {
           S.rig?.resume?.();
           deps.markVrmActivity();
@@ -370,10 +373,12 @@
       }
       window.WsCompanionMessenger?.reposition?.();
       bay?.layout(railRect);
+      if (S.characterHidden) S.crown.hidden = true;
     }
 
     function invalidated() {
       S.dirty = true;
+      if (S.characterHidden) { layout(); return; }
       if (deps.isVrm() && !S.doc.hidden && !S.cancel.signal.aborted) {
         const wideNow = railDocked(window.innerWidth);
         if (wideNow !== S.vrmRailVisible) {
@@ -510,7 +515,7 @@
           S.alertCtrl?.hide?.();
           S.rig?.pause?.();
         } else {
-          if (deps.isVrm() && S.vrmRailVisible) {
+          if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible) {
             S.rig?.resume?.();
             deps.markVrmActivity();
           }

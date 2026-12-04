@@ -212,7 +212,8 @@
         } else if (m.wsShell === "companion-packs-changed") {
           if (shCompanion && shCompanion.packsChanged) shCompanion.packsChanged();
         } else if (m.wsShell === "companion-stage-action") {
-          if (m.action === "reset-size") { if (shCompanion && shCompanion.resetSize) shCompanion.resetSize(); }
+          if (m.action === "show-character") { shCompanion?.showCharacter?.(); }
+          else if (m.action === "reset-size") { if (shCompanion && shCompanion.resetSize) shCompanion.resetSize(); }
           else if (m.action === "return-home") { if (shCompanion && shCompanion.returnHome) shCompanion.returnHome(); }
         } else if (m.wsShell === "jank-stall" && typeof WsJank !== "undefined" && WsJank) {
           WsJank.ingest(m.stall);

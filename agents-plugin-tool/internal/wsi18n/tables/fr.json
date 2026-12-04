@@ -624,6 +624,7 @@
   "js.companion.character": "Compagnon",
   "js.companion.close": "Fermer",
   "js.companion.hide": "Masquer",
+  "js.companion.show": "Afficher l’avatar",
   "js.companion.knock.annoyed": "Hé !",
   "js.companion.knock.cue": "Toc toc",
   "js.companion.knock.wakeup": "Oups !",
