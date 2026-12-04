@@ -129,7 +129,7 @@ func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
 	if CompactionDefaults["compaction.worker_advisory"] != "70%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
 		t.Fatalf("worker defaults = (%q, %q), want (70%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
 	}
-	if CompactionDefaults["compaction.lead_advisory"] != "70%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|250k" {
+	if CompactionDefaults["compaction.lead_advisory"] != "70%|200k" || CompactionDefaults["compaction.lead_hard"] != "80%|300k" {
 		t.Fatalf("lead defaults drifted: (%q, %q)", CompactionDefaults["compaction.lead_advisory"], CompactionDefaults["compaction.lead_hard"])
 	}
 	adv, err := ParseThreshold(CompactionDefaults["compaction.worker_advisory"])

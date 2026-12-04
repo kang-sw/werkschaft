@@ -243,7 +243,7 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 	}
 	t.Run("regular soft advisory wins stretch", func(t *testing.T) {
 		f := newIdleNudgeRig(t)
-		f.end(190_000)
+		f.end(210_000)
 		if got := f.h.userInputs(f.holder); len(got) != 2 {
 			t.Fatalf("regular soft advisory missing: %q", got)
 		}
@@ -252,7 +252,7 @@ func TestIdleCompactionNudgeThresholdConfigAndSoftSuppression(t *testing.T) {
 				t.Error("regular advisory was not recorded")
 			}
 		})
-		f.end(190_000)
+		f.end(210_000)
 		f.assertArmed(false)
 		f.c.do(func() { f.c.idleCompactionNudgeTimedOut() })
 		if got := len(f.h.userInputs(f.holder)); got != 2 {

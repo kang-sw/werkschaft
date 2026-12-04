@@ -92,7 +92,7 @@ function layerVal(entry, scope) {
     assert.equal(claudeResetResp.status(), 200);
     const globalSnap2 = await (await page.request.get(origin + '/api/config/snapshot?scope=global')).json();
     assert.equal(layerVal(snapEntry(globalSnap2, 'compaction.lead_advisory', 'claude'), 'global'), undefined);
-    assert.equal(await softInput().inputValue(), '180');
+    assert.equal(await softInput().inputValue(), '200');
 
     // 4. Writable project scope: edit soft only, preserve untouched hard sibling, then reset.
     await page.goto(origin + '/settings?scope=project&target=' + encodeURIComponent(wsID) + '&worktree=' + encodeURIComponent(wtID) + '&session=' + encodeURIComponent(sessionID) + '&section=compaction');
@@ -113,7 +113,7 @@ function layerVal(entry, scope) {
     const projSnap1 = await (await page.request.get(origin + '/api/config/snapshot?scope=project&target=' + encodeURIComponent(wsID))).json();
     assert.equal(layerVal(snapEntry(projSnap1, 'compaction.lead_advisory', '*'), 'project'), '70%|165k');
     assert.equal(layerVal(snapEntry(projSnap1, 'compaction.lead_hard', '*'), 'project'), undefined, 'untouched hard sibling not written at project scope');
-    assert.equal(await widget().locator('[data-cmp-stored-chip]').textContent(), '70%|165k · 80%|250k');
+    assert.equal(await widget().locator('[data-cmp-stored-chip]').textContent(), '70%|165k · 80%|300k');
 
     const [projResetResp] = await Promise.all([
       page.waitForResponse(r => r.url().includes('/api/config/reset') && r.request().method() === 'POST'),
@@ -122,7 +122,7 @@ function layerVal(entry, scope) {
     assert.equal(projResetResp.status(), 200);
     const projSnap2 = await (await page.request.get(origin + '/api/config/snapshot?scope=project&target=' + encodeURIComponent(wsID))).json();
     assert.equal(layerVal(snapEntry(projSnap2, 'compaction.lead_advisory', '*'), 'project'), undefined);
-    assert.equal(await softInput().inputValue(), '180');
+    assert.equal(await softInput().inputValue(), '200');
 
     // 4b. Queued sibling edit drains to project scope (not global) after switching to Companion mid-flight.
     let firstSaveHeld;
@@ -160,14 +160,14 @@ function layerVal(entry, scope) {
     await page.unroute(url => url.origin === origin && url.pathname === '/api/config/set', holdFirstSet);
     assert.deepEqual(projSetBodies, [
       { scope: 'project', target: wsID, key: 'compaction.lead_advisory', value: '70%|100k' },
-      { scope: 'project', target: wsID, key: 'compaction.lead_hard', value: '80%|190k' }
+      { scope: 'project', target: wsID, key: 'compaction.lead_hard', value: '80%|210k' }
     ]);
     const globalSnapAfter = await (await page.request.get(origin + '/api/config/snapshot?scope=global')).json();
     assert.equal(layerVal(snapEntry(globalSnapAfter, 'compaction.lead_advisory', '*'), 'global'), undefined);
     assert.equal(layerVal(snapEntry(globalSnapAfter, 'compaction.lead_hard', '*'), 'global'), undefined);
     const projSnapAfter = await (await page.request.get(origin + '/api/config/snapshot?scope=project&target=' + encodeURIComponent(wsID))).json();
     assert.equal(layerVal(snapEntry(projSnapAfter, 'compaction.lead_advisory', '*'), 'project'), '70%|100k');
-    assert.equal(layerVal(snapEntry(projSnapAfter, 'compaction.lead_hard', '*'), 'project'), '80%|190k');
+    assert.equal(layerVal(snapEntry(projSnapAfter, 'compaction.lead_hard', '*'), 'project'), '80%|210k');
     await frame().locator('[data-settings-section="compaction"]').click();
     await widget().waitFor();
     for (const field of [softField(), hardField()]) {
@@ -203,7 +203,7 @@ function layerVal(entry, scope) {
     await softField().locator('.settings-draft-discard').click();
     await softField().locator('.settings-draft-discard').waitFor({ state: 'detached' });
     assert.equal(await softField().getAttribute('data-settings-draft'), null);
-    assert.equal(await softInput().inputValue(), '180');
+    assert.equal(await softInput().inputValue(), '200');
     const remaining = await page.evaluate(target => window.wsSettingsRepoDrafts.get(target)?.size || 0, wtID);
     assert.equal(remaining, 0);
 
