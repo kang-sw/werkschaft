@@ -17,6 +17,8 @@ var catalogBuildVersion = func() string {
 	return codeModeHash(string(raw))
 }()
 
+const codeModeStateGuidance = "Persistent JSON state: `ws.local.{get,set,del,keys,clear}` (session-scoped) and `ws.global.{get,getWithRev,set,del,update,keys}` (project-scoped, CAS via `expectedRev` or `update`)."
+
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; single-threaded, use host parallel tools like `ws.agent.spawn_batch` for concurrency."
 
 type codeCatalogKey struct {
@@ -29,11 +31,11 @@ type codeCatalogKey struct {
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion                              string
 }
 type codeSurfaceKey struct {
-	AuthorityKey                                                         string
-	CatalogHash                                                          string
-	WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
-	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive      bool
-	ExtChatLiveKey, TrackerSupportKey                                    string
+	AuthorityKey                                                                      string
+	CatalogHash                                                                       string
+	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
+	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
+	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
 type codeCatalogValue struct{ block, hash string }
 type codeModeCatalogCache struct {
@@ -67,6 +69,7 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 // catalog and surface hashes then read only memory.
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
+	s.webResearchToolsForRole(entry)
 	s.codeCatalog.whiteboardMu.Lock()
 	s.codeCatalog.mu.RLock()
 	whiteboardPrepared := s.codeCatalog.whiteboardPrepared[key]
@@ -146,6 +149,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey: stableCodeModeKey(ck),
+		WebResearch:  s.webResearchListed.Load(),
 		WebFetch:     s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
 		CompanionWorkConv: s.companionWorkConvCaller(), ConvPeekAvailable: s.convPeekAvailable(),
@@ -178,7 +182,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
+		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
 		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
 			continue
 		}
@@ -255,7 +259,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		catalog, hit = s.codeCatalog.catalogs[ck]
 		if !hit {
 			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
-			body := codeModeJSGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + s.renderBriefCatalogForTools(visible, ToolTierCore) + "```"
+			body := codeModeJSGuidance + "\n" + codeModeStateGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + s.renderBriefCatalogForTools(visible, ToolTierCore) + "```"
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {

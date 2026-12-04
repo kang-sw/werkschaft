@@ -750,7 +750,7 @@ store = {};
 var A, B;
 boot(store, function () { A = topic("a", 300); B = topic("b", 200); return [A, B, reply()]; }, { kinds: ["preview"] });
 check("narrow, nothing docked: always-open rail with home, +, separator, and 3 system pages", [page.W.gallery().hidden, dotTexts()], [false, [["-1", "⌂", true], ["0", "+", false], ["1", "sys:workpanel", false], ["2", "sys:ticketmap", false], ["3", "sys:git", false]]]);
-check("rail structure: home, +, .gal-sep, .gal-group-sys", page.W.gallery().querySelector(".gal-dots").children.map(function (n) { return n.className; }), ["gal-dot main active", "gal-dot empty", "gal-sep", "gal-group-sys"]);
+check("rail structure: home, +, .gal-sep, .gal-group-global, .gal-sep-sys, .gal-group-sys", page.W.gallery().querySelector(".gal-dots").children.map(function (n) { return n.className; }), ["gal-dot main active", "gal-dot empty", "gal-sep", "gal-group-global", "gal-sep gal-sep-sys", "gal-group-sys"]);
 now = 1100; var c = page.W.open("k", { name: "Ca" });
 c.pinBtn.fire("click");
 check("pin docks on a new page, shown", [pagesOf(), galOf().active === pageIds()[0], shown(), page.W.gallery().hidden], [[["Ca"]], true, [pageIds()[0]], false]);

@@ -22,6 +22,13 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
 // manuals summary index when present. It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
+	if rec.WebResearchOnly || webResearchPrompt(system) {
+		path := filepath.Join(dir, "instructions.md")
+		if err := writeFileAtomic(path, []byte(strings.TrimSpace(system)+"\n"), 0o600); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)

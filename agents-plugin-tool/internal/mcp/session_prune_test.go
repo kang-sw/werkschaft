@@ -1,10 +1,18 @@
 package mcp
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // --- Touch: mtime refresh on successful keyed resolution -------------------
@@ -302,4 +310,161 @@ func TestMaybePruneSkipsWithinCadence(t *testing.T) {
 	if _, err := os.Stat(stalePath); err != nil {
 		t.Fatalf("record pruned despite being inside scan cadence: %v", err)
 	}
+}
+
+func TestMaybePruneDoStates(t *testing.T) {
+	for _, openRegistry := range []bool{false, true} {
+		t.Run(fmt.Sprint(openRegistry), func(t *testing.T) {
+			cache := t.TempDir()
+			s := newSessionStore()
+			s.cacheHome = cache
+			now := time.Now()
+			s.now = func() time.Time { return now }
+			d, err := s.dirs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: cache})
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldKey, err := s.mint("/old", roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			activeKey, err := s.mint("/active", roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			backdateMtime(t, d.partPath(oldKey, partKey), keyRetentionAge+time.Hour)
+			// Cover legacy deletion as well as a legacy key that is still live.
+			if err := os.MkdirAll(d.legacy, 0755); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"legacy-expired", "legacy-active"} {
+				if err := os.WriteFile(d.legacyPath(key), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			backdateMtime(t, d.legacyPath("legacy-expired"), keyRetentionAge+time.Hour)
+			// A split claim directory without key.json is live until it ages out.
+			if err := os.MkdirAll(d.keyDir("split-claim"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			projectDir := filepath.Join(cacheRoot, "proj", "with-state")
+			emptyDir := filepath.Join(cacheRoot, "proj", "without-state")
+			if err := os.MkdirAll(emptyDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cacheRoot, "proj", "ignore-file"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			staleTime := now.Add(-keyRetentionAge - time.Hour)
+			registry := wsdostate.NewDoStateStores(wsdostate.Options{Now: func() time.Time { return staleTime }})
+			defer registry.Close()
+			store, err := registry.GetOrOpen(projectDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			locals := map[string]bool{
+				oldKey: false, activeKey: true,
+				"legacy-expired": false, "legacy-active": true,
+				"orphan-stale": false, "split-claim": true,
+				"permission-split": true, "permission-dir": true, "permission-legacy": true,
+				"../invalid": true,
+			}
+			for key := range locals {
+				if _, err := store.Set(context.Background(), "local", key, "k", "1", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Explicitly deleted keys are removed even if their rows are recent.
+			freshHandle, err := wsdostate.Open(projectDir, wsdostate.Options{Now: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{oldKey, "legacy-expired", "orphan-recent"} {
+				if _, err := freshHandle.Set(context.Background(), "local", key, "k", "2", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			locals["orphan-recent"] = true
+			if err := freshHandle.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Set(context.Background(), "global", "global", "k", "3", nil); err != nil {
+				t.Fatal(err)
+			}
+			if openRegistry {
+				s.doStates = func() *wsdostate.DoStateStores { return registry }
+			} else {
+				if err := registry.Close(); err != nil {
+					t.Fatal(err)
+				}
+				// A configured provider may return nil; pruning must not allocate it.
+				s.doStates = func() *wsdostate.DoStateStores { return nil }
+			}
+			stats, liveChecks := 0, 0
+			s.statFile = func(path string) (os.FileInfo, error) {
+				if !s.mu.TryLock() {
+					t.Fatal("SQLite pruning holds sessionStore.mu")
+				}
+				s.mu.Unlock()
+				stats++
+				if !strings.HasSuffix(path, wsdostate.DBName) {
+					liveChecks++
+				}
+				switch path {
+				case d.partPath("permission-split", partKey), d.keyDir("permission-dir"), d.legacyPath("permission-legacy"):
+					return nil, fs.ErrPermission
+				}
+				return os.Stat(path)
+			}
+			s.maybePrune()
+			if stats == 0 || liveChecks == 0 {
+				t.Fatalf("pruning not exercised: stats=%d live=%d", stats, liveChecks)
+			}
+			for _, path := range []string{d.keyDir(oldKey), d.legacyPath("legacy-expired")} {
+				if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("session not deleted: %s %v", path, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(emptyDir, wsdostate.DBName)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("missing DB created: %v", err)
+			}
+			if !openRegistry {
+				store, err = wsdostate.Open(projectDir, wsdostate.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+			} else if registry.Existing(projectDir) != store {
+				t.Fatal("open handle replaced or closed")
+			}
+			for key, want := range locals {
+				_, _, found, err := store.Get(context.Background(), "local", key, "k")
+				if err != nil || found != want {
+					t.Errorf("local %s: found=%t want=%t err=%v", key, found, want, err)
+				}
+			}
+			if value, _, found, err := store.Get(context.Background(), "global", "global", "k"); err != nil || !found || value != "3" {
+				t.Fatalf("global pruned: %s %t %v", value, found, err)
+			}
+			firstStats := stats
+			s.maybePrune()
+			if stats != firstStats {
+				t.Fatal("state pruning ignored cadence")
+			}
+		})
+	}
+}
+
+func TestMaybePruneDoesNotAllocateDoStateRegistry(t *testing.T) {
+	s, _ := doTestServer(t)
+	dir := doStateProjectDir(t, s, s.root)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s.sessions.maybePrune()
+	assertNoDoStateDB(t, s)
 }

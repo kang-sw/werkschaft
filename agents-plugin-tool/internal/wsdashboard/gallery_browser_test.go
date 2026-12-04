@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,14 +69,7 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 // its height, and a control server that closes "gamma" on /close-gamma.
 func startGalleryFixture(t *testing.T, extra ...func(*DaemonOptions)) (f *pageFixture, controlURL string) {
 	t.Helper()
-	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" && runtime.GOOS == "darwin" {
-		if origHome := os.Getenv("HOME"); origHome != "" {
-			cached := filepath.Join(origHome, "Library", "Caches", "ms-playwright")
-			if info, err := os.Stat(cached); err == nil && info.IsDir() {
-				t.Setenv("PLAYWRIGHT_BROWSERS_PATH", cached)
-			}
-		}
-	}
+	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())

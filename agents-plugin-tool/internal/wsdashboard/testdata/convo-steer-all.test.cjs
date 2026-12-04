@@ -193,7 +193,7 @@ function flushHarness() {
   const calls = [], warnings = [], resets = [];
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
-    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], imgs: [],
+    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
     textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
     held: 0, doc: { querySelectorAll() { return Array(ctx.held).fill({}); } },
     steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },

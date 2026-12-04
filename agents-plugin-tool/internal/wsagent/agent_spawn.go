@@ -37,6 +37,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	if playbook != nil {
 		tool = AgentSpawnPlaybookTool
 	}
+	webResearch := playbook != nil && isWebResearchPlaybook(playbook.ref)
 	if strings.TrimSpace(req.Prompt) == "" {
 		return AgentSpawnResult{}, badRequest("%s: prompt is required", tool)
 	}
@@ -50,7 +51,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	if req.SystemPrompt != "" && req.SystemPromptPath != "" {
 		return AgentSpawnResult{}, badRequest("%s: give system_prompt or system_prompt_path, not both", tool)
 	}
-	if strings.TrimSpace(req.Cwd) != "" && strings.TrimSpace(req.Worktree) != "" {
+	if !webResearch && strings.TrimSpace(req.Cwd) != "" && strings.TrimSpace(req.Worktree) != "" {
 		return AgentSpawnResult{}, badRequest("%s: give cwd or worktree, not both", tool)
 	}
 	depth := 0
@@ -66,9 +67,16 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	}
 	var harness, bare string
 	var mapping wsconfig.AgentTier
+	lastTier := ""
 	resolve := func(tier string) (string, error) {
+		lastTier = tier
 		var err error
-		harness, bare, mapping, err = r.resolveTier(caller, tier)
+		if playbook != nil && (webResearch || strings.HasPrefix(strings.ToLower(tier), WebResearchTierRole+":")) {
+			target, resolveErr := r.ResolveWebResearchTarget(caller, tier, playbook.ref)
+			harness, bare, mapping, err = target.Harness, target.Size, target.Binding, resolveErr
+		} else {
+			harness, bare, mapping, err = r.resolveTier(caller, tier)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -81,6 +89,43 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		if _, err := resolve(req.Tier); err != nil {
 			return AgentSpawnResult{}, err
 		}
+	}
+	var inline *AgentPlaybook
+	if playbook != nil {
+		rendered, err := playbook.render(caller, playbook.ref, resolve)
+		if err != nil {
+			var refusal *requestError
+			if errors.As(err, &refusal) {
+				return AgentSpawnResult{}, err
+			}
+			return AgentSpawnResult{}, badRequest("%s: %v", tool, err)
+		}
+		if harness == "" || rendered.Bind == nil {
+			return AgentSpawnResult{}, badRequest("%s: playbook renderer did not prepare a launch", tool)
+		}
+		if rendered.WebResearchOnly && !webResearch {
+			webResearch = true
+			if _, err := resolve(lastTier); err != nil {
+				return AgentSpawnResult{}, err
+			}
+			// Metadata aliases may change harness once the web-only identity is known.
+			// Render again through the guarded resolver so the chosen overlay agrees.
+			rendered, err = playbook.render(caller, playbook.ref, resolve)
+			if err != nil {
+				return AgentSpawnResult{}, badRequest("%s: %v", tool, err)
+			}
+		}
+		if rendered.Bind == nil {
+			return AgentSpawnResult{}, badRequest("%s: playbook renderer did not prepare a launch", tool)
+		}
+		rendered.WebResearchOnly = webResearch
+		inline = &rendered
+	}
+
+	if webResearch {
+		// Validate the requested authority above, then clamp before any ceiling check.
+		level = PermissionReadOnly
+		req.Cwd, req.Worktree = "", ""
 	}
 	ceiling, err := r.agentCeiling(caller.Parent, true)
 	if err != nil {
@@ -126,21 +171,6 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	} else if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(caller.base(), cwd)
 	}
-	var inline *AgentPlaybook
-	if playbook != nil {
-		rendered, err := playbook.render(caller, playbook.ref, resolve)
-		if err != nil {
-			var refusal *requestError
-			if errors.As(err, &refusal) {
-				return AgentSpawnResult{}, err
-			}
-			return AgentSpawnResult{}, badRequest("%s: %v", tool, err)
-		}
-		if harness == "" || rendered.Bind == nil {
-			return AgentSpawnResult{}, badRequest("%s: playbook renderer did not prepare a launch", tool)
-		}
-		inline = &rendered
-	}
 
 	label := req.Label
 	if strings.TrimSpace(label) == "" {
@@ -153,6 +183,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	}
 	defer releaseWidth()
 	st, err := r.Spawn(SpawnSpec{
+		WebResearchOnly:    webResearch,
 		Profile:            r.opts.Backends[harness].WorkerProfile,
 		Root:               root,
 		Cwd:                cwd,

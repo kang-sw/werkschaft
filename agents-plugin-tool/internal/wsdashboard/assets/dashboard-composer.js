@@ -42,6 +42,37 @@
     renderChips();
     queueDraft();
   }
+  // voiceInput marks the draft as voice-dictated. Only a committed composer
+  // transcription sets it (dashboard-voice.js attachComposer onFinal, through
+  // window.WsComposer since that script runs outside this closure); the
+  // badge's remove button, a send, or a command clears it, and typing never
+  // re-attaches it.
+  var voiceInput = false;
+  function setVoiceInput(on) {
+    if (!!on === voiceInput) return;
+    voiceInput = !!on;
+    renderChips();
+    queueDraft();
+  }
+  function getVoiceInput() { return !!voiceInput; }
+  window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput });
+  // voiceBadge is the red circular mic badge shared by the composer chip and
+  // the optimistic held bubble; dashboard.tmpl renders the same markup.
+  function voiceBadge() {
+    var badge = doc.createElement("span"), label = wsT("js.voice.input.badge"), ns = "http://www.w3.org/2000/svg";
+    var svg = doc.createElementNS ? doc.createElementNS(ns, "svg") : doc.createElement("svg");
+    var use = doc.createElementNS ? doc.createElementNS(ns, "use") : doc.createElement("use");
+    badge.className = "vox-badge";
+    badge.setAttribute("role", "img");
+    badge.setAttribute("aria-label", label);
+    badge.setAttribute("title", label);
+    svg.setAttribute("class", "i");
+    svg.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", "#i-mic");
+    svg.appendChild(use);
+    badge.appendChild(svg);
+    return badge;
+  }
   // wpicks and wconsoles are the web card's picked elements and console
   // blocks the composer holds, in the order added (web picks, below).
   var wpicks = [], wconsoles = [];
@@ -188,6 +219,9 @@
   // Typing changes note text, not the chip set. Keep the existing strip (and
   // focused controls) intact; replacing its children also dirties :has() ancestors.
   function updateNoteChips() {
+    // The voice badge renders even beside the inline editor, so a stale
+    // strip must re-render before the inline shortcut.
+    if (cchips && !!cchips.querySelector(".vox-input-chip") !== !!voiceInput) return false;
     if (inlineEditor()) return true;
     var list = chipList(), notes = topicNotes();
     var answers = q("[data-unchip]", cchips), topics = q("[data-tchip]", cchips);
@@ -214,6 +248,22 @@
     var selection = focused != null ? [activeField.selectionStart, activeField.selectionEnd] : null;
     if (win && win.WsInput && win.WsInput.sweep) win.WsInput.sweep(cchips);
     cchips.textContent = "";
+    // Like close requests, the voice badge shows with or without the inline
+    // editor, always first in the strip.
+    if (voiceInput) {
+      var vchip = doc.createElement("span"), vx = doc.createElement("button");
+      vchip.className = "vox-input-chip";
+      vchip.setAttribute("data-voice-input-chip", "1");
+      vchip.appendChild(voiceBadge());
+      vx.type = "button";
+      vx.className = "vox-input-remove";
+      vx.setAttribute("data-unvoice-input", "1");
+      vx.title = wsT("js.voice.input.remove");
+      vx.setAttribute("aria-label", vx.title);
+      vx.textContent = "×";
+      vchip.appendChild(vx);
+      cchips.appendChild(vchip);
+    }
     if (!inlineEditor()) chipList().forEach(function (c) {
       var el = doc.createElement("span"), b = doc.createElement("b"), x = doc.createElement("button");
       el.className = "achip";

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -181,9 +182,13 @@ const companionBrowserSource = "https://example.invalid/packs.git"
 
 func ensurePlaywrightBrowsersPath(t *testing.T) {
 	t.Helper()
-	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(home, "Library", "Caches", "ms-playwright"))
+	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") != "" || runtime.GOOS != "darwin" {
+		return
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cached := filepath.Join(home, "Library", "Caches", "ms-playwright")
+		if info, err := os.Stat(cached); err == nil && info.IsDir() {
+			t.Setenv("PLAYWRIGHT_BROWSERS_PATH", cached)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,12 +25,22 @@ const (
 	voicePrefix = "/api/voice/"
 
 	// Global settings keys declared in dashboard-config-manifest.json.
-	VoiceBackendKey             = "dashboard.voice_backend"
-	VoiceBackendOrderKey        = "dashboard.voice_backend_order"
-	VoiceOpenRouterSharedKeyKey = "dashboard.voice_openrouter_shared_key"
-	VoiceModelKey               = "dashboard.voice_model"
-	VoiceOpenRouterModelKey     = "dashboard.voice_openrouter_model"
-	VoiceLanguageKey            = "dashboard.voice_language"
+	VoiceBackendKey                  = "dashboard.voice_backend"
+	VoiceBackendOrderKey             = "dashboard.voice_backend_order"
+	VoiceOpenRouterSharedKeyKey      = "dashboard.voice_openrouter_shared_key"
+	VoiceModelKey                    = "dashboard.voice_model"
+	VoiceOpenRouterModelKey          = "dashboard.voice_openrouter_model"
+	VoiceLanguageKey                 = "dashboard.voice_language"
+	VoicePTTDuckVolumePercentKey     = "dashboard.voice_ptt_duck_volume_percent"
+	DefaultVoicePTTDuckVolumePercent = 15
+	VoiceSilenceChunkingKey          = "dashboard.voice_silence_chunking"
+	VoiceSilenceThresholdMsKey       = "dashboard.voice_silence_threshold_ms"
+
+	// Silence-chunking threshold default and clamp bounds, matching the
+	// manifest declaration of dashboard.voice_silence_threshold_ms.
+	voiceSilenceThresholdDefaultMs = 500
+	voiceSilenceThresholdMinMs     = 200
+	voiceSilenceThresholdMaxMs     = 3000
 
 	// VoiceBackendNative is the backend ID for OS-native desktop STT.
 	VoiceBackendNative = "native"
@@ -72,24 +83,65 @@ type VoiceSelection struct {
 }
 
 type voiceCapabilitiesResponse struct {
-	Backends            []VoiceBackendCapability `json:"backends"`
-	Order               []string                 `json:"order"`
-	Selected            *VoiceSelection          `json:"selected"`
-	OpenRouterSharedKey bool                     `json:"openrouter_shared_key"`
-	Language            string                   `json:"language,omitempty"`
-	LegacyBackend       string                   `json:"legacy_backend,omitempty"`
-	LegacyModel         string                   `json:"legacy_model,omitempty"`
-	Error               string                   `json:"error,omitempty"`
+	PTTDuckVolumePercent int                      `json:"ptt_duck_volume_percent"`
+	Backends             []VoiceBackendCapability `json:"backends"`
+	Order                []string                 `json:"order"`
+	Selected             *VoiceSelection          `json:"selected"`
+	OpenRouterSharedKey  bool                     `json:"openrouter_shared_key"`
+	Language             string                   `json:"language,omitempty"`
+	LegacyBackend        string                   `json:"legacy_backend,omitempty"`
+	LegacyModel          string                   `json:"legacy_model,omitempty"`
+	// Silence-chunked API STT settings; always the effective values so a
+	// client never mistakes an absent override for an explicit false.
+	SilenceChunking    bool   `json:"silence_chunking"`
+	SilenceThresholdMs int    `json:"silence_threshold_ms"`
+	Error              string `json:"error,omitempty"`
 }
 
 type voiceSettings struct {
-	Backend             string
-	BackendOrder        string
-	Model               string
-	OpenRouterModel     string
-	Language            string
-	OpenRouterSharedKey bool
-	OpenRouterSharedSet bool
+	PTTDuckVolumePercent    int
+	PTTDuckVolumePercentSet bool
+	Backend                 string
+	BackendOrder            string
+	Model                   string
+	OpenRouterModel         string
+	Language                string
+	OpenRouterSharedKey     bool
+	OpenRouterSharedSet     bool
+	SilenceChunking         bool
+	SilenceChunkingSet      bool
+	SilenceThresholdMs      int
+}
+
+func (s voiceSettings) effectivePTTDuckVolumePercent() int {
+	if !s.PTTDuckVolumePercentSet {
+		return DefaultVoicePTTDuckVolumePercent
+	}
+	return max(0, min(100, s.PTTDuckVolumePercent))
+}
+
+// effectiveSilenceChunking reports whether silence-chunked API STT is on: an
+// explicit global value wins, otherwise the manifest default (true) applies.
+func (s voiceSettings) effectiveSilenceChunking() bool {
+	if s.SilenceChunkingSet {
+		return s.SilenceChunking
+	}
+	return true
+}
+
+// effectiveSilenceThresholdMs returns the trailing-silence threshold, using the
+// default when unset and clamping a stored value into the declared bounds.
+func (s voiceSettings) effectiveSilenceThresholdMs() int {
+	switch ms := s.SilenceThresholdMs; {
+	case ms <= 0:
+		return voiceSilenceThresholdDefaultMs
+	case ms < voiceSilenceThresholdMinMs:
+		return voiceSilenceThresholdMinMs
+	case ms > voiceSilenceThresholdMaxMs:
+		return voiceSilenceThresholdMaxMs
+	default:
+		return ms
+	}
 }
 
 func (s voiceSettings) effectiveOrder() []string {
@@ -190,10 +242,13 @@ func voiceError(w http.ResponseWriter, status int, code string) {
 
 func voiceEmptyCapabilities(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, voiceCapabilitiesResponse{
-		Backends: []VoiceBackendCapability{},
-		Order:    []string{},
-		Selected: nil,
-		Error:    code,
+		PTTDuckVolumePercent: DefaultVoicePTTDuckVolumePercent,
+		Backends:             []VoiceBackendCapability{},
+		Order:                []string{},
+		Selected:             nil,
+		SilenceChunking:      true,
+		SilenceThresholdMs:   voiceSilenceThresholdDefaultMs,
+		Error:                code,
 	})
 }
 
@@ -264,15 +319,29 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 	}
 	global := layers[wsconfig.ScopeGlobal].Overrides
 	rawShared, sharedSet := global[VoiceOpenRouterSharedKeyKey]
-	return voiceSettings{
-		Backend:             strings.TrimSpace(global[VoiceBackendKey]),
-		BackendOrder:        strings.TrimSpace(global[VoiceBackendOrderKey]),
-		Model:               strings.TrimSpace(global[VoiceModelKey]),
-		OpenRouterModel:     strings.TrimSpace(global[VoiceOpenRouterModelKey]),
-		Language:            strings.TrimSpace(global[VoiceLanguageKey]),
-		OpenRouterSharedKey: strings.EqualFold(strings.TrimSpace(rawShared), "true"),
-		OpenRouterSharedSet: sharedSet,
+	duck, duckErr := strconv.Atoi(strings.TrimSpace(global[VoicePTTDuckVolumePercentKey]))
+	settings := voiceSettings{
+		PTTDuckVolumePercent:    max(0, min(100, duck)),
+		PTTDuckVolumePercentSet: duckErr == nil,
+		Backend:                 strings.TrimSpace(global[VoiceBackendKey]),
+		BackendOrder:            strings.TrimSpace(global[VoiceBackendOrderKey]),
+		Model:                   strings.TrimSpace(global[VoiceModelKey]),
+		OpenRouterModel:         strings.TrimSpace(global[VoiceOpenRouterModelKey]),
+		Language:                strings.TrimSpace(global[VoiceLanguageKey]),
+		OpenRouterSharedKey:     strings.EqualFold(strings.TrimSpace(rawShared), "true"),
+		OpenRouterSharedSet:     sharedSet,
 	}
+	// An unparsable stored value is ignored so the default applies.
+	switch raw := strings.TrimSpace(global[VoiceSilenceChunkingKey]); {
+	case strings.EqualFold(raw, "true"):
+		settings.SilenceChunking, settings.SilenceChunkingSet = true, true
+	case strings.EqualFold(raw, "false"):
+		settings.SilenceChunking, settings.SilenceChunkingSet = false, true
+	}
+	if ms, err := strconv.Atoi(strings.TrimSpace(global[VoiceSilenceThresholdMsKey])); err == nil && ms > 0 {
+		settings.SilenceThresholdMs = ms
+	}
+	return settings
 }
 
 func (d *Daemon) voiceLocalProviders() []wscred.Provider {
@@ -368,13 +437,16 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 		legacyModel = settings.OpenRouterModel
 	}
 	writeJSON(w, http.StatusOK, voiceCapabilitiesResponse{
-		Backends:            backends,
-		Order:               order,
-		Selected:            selected,
-		OpenRouterSharedKey: sharedEffective,
-		Language:            settings.Language,
-		LegacyBackend:       settings.Backend,
-		LegacyModel:         legacyModel,
+		Backends:             backends,
+		Order:                order,
+		Selected:             selected,
+		OpenRouterSharedKey:  sharedEffective,
+		PTTDuckVolumePercent: settings.effectivePTTDuckVolumePercent(),
+		Language:             settings.Language,
+		LegacyBackend:        settings.Backend,
+		LegacyModel:          legacyModel,
+		SilenceChunking:      settings.effectiveSilenceChunking(),
+		SilenceThresholdMs:   settings.effectiveSilenceThresholdMs(),
 	})
 }
 

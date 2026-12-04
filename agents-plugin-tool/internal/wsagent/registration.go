@@ -127,6 +127,9 @@ type BackendRegistration struct {
 	// for no special behavior.
 	Permission PermissionPolicy
 	Lifecycle  LifecyclePolicy
+	// WebResearch declares isolated native search capability and fallback order.
+	// Runtime-only: no profile, config, or record shape includes this policy.
+	WebResearch WebResearchPolicy
 	// Connection is how the backend's client connects and how the daemon's MCP
 	// server treats that connection (backend_policy.go); Dashboard is how the
 	// dashboard's surfaces treat the backend (wsdashboard.HarnessTraits).

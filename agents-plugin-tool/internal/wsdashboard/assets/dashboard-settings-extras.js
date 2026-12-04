@@ -98,6 +98,15 @@
     return selection.scope === "repo" && drafts.get(selection.target)?.get(identity(entry));
   }
 
+  function notifyDraftChanged() {
+    try {
+      const target = host && host.document;
+      if (!target || typeof target.dispatchEvent !== "function") return;
+      const EventCtor = host.Event || (typeof Event === "function" ? Event : null);
+      target.dispatchEvent(EventCtor ? new EventCtor("ws-draft-changed") : { type: "ws-draft-changed" });
+    } catch (x) {}
+  }
+
   function discardEntryDraft(entry, selection, rerender = true) {
     if (selection.scope !== "repo" || !selection.target) return;
     const draft = drafts.get(selection.target);
@@ -105,6 +114,7 @@
     for (const item of draftGroups.get(operation) || (operation ? [operation] : [])) {
       if (draft.get(identity(item)) === item) draft.delete(identity(item));
     }
+    notifyDraftChanged();
     if (rerender && doRerender) doRerender();
     if (refresh) refresh();
   }
@@ -115,6 +125,7 @@
       if (operations.length > 1) draftGroups.set(operation, operations);
       draft.set(identity(operation), operation);
     }
+    notifyDraftChanged();
     if (rerender && doRerender) doRerender();
     if (refresh) refresh();
   }
@@ -450,6 +461,7 @@
         clear.addEventListener("click", () => {
           draft.clear();
           message = status = manual = "";
+          notifyDraftChanged();
           rerender();
           render();
         });
@@ -502,6 +514,7 @@
           for (const [key, operation] of sent) {
             if (draft.get(key) === operation) draft.delete(key);
           }
+          notifyDraftChanged();
           message = tr("js.settings.proposal.sent");
           status = "delivered";
           noLead = false;

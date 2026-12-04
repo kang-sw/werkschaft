@@ -165,6 +165,22 @@ func (c *conv) startProcessOnce() error {
 
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	c.sessionConfirmed, c.resumeInputs = false, nil
+	// Restore the sandbox from the persisted prompt as well as the additive
+	// record field. Read once per daemon, including holder reattachment.
+	if rec.SystemPrompt && c.systemPrompt == "" {
+		raw, err := os.ReadFile(filepath.Join(c.dir, systemPromptFile))
+		if err != nil {
+			return fmt.Errorf("agent.spawn system prompt: %w", err)
+		}
+		c.systemPrompt = string(raw)
+	}
+	if webResearchPrompt(c.systemPrompt) && !rec.WebResearchOnly {
+		rec.WebResearchOnly = true
+		c.update(func(stored *Record) { stored.WebResearchOnly = true })
+	}
+	if rec.WebResearchOnly {
+		def.WSTools, def.MCPServers = nil, nil
+	}
 	durable := c.r.durableProcess(rec.Backend)
 	if durable && attach {
 		return errors.New("a durable process cannot attach to a holder")
@@ -187,7 +203,14 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.loadModelWait()
 	}
 	level, source := PermissionLevel(""), ""
-	if refused {
+	if rec.WebResearchOnly {
+		level, source = PermissionReadOnly, "web-research"
+		if !attach {
+			if err := c.r.admitWorkerLevel(rec.Parent, level, true); err != nil {
+				return err
+			}
+		}
+	} else if refused {
 		// Keeps the level startConv left (none for a refused record).
 		level, source = c.workerPermissionLevel, c.workerPermissionSource
 	} else if attach {
@@ -228,15 +251,6 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
-		if rec.SystemPrompt && c.systemPrompt == "" {
-			// Read once per daemon: the text stays in memory for every
-			// later start (a new segment re-injects it from there).
-			raw, err := os.ReadFile(filepath.Join(c.dir, systemPromptFile))
-			if err != nil {
-				return fmt.Errorf("agent.spawn system prompt: %w", err)
-			}
-			c.systemPrompt = string(raw)
-		}
 		def = playbookProfile(def, c.systemPrompt)
 		var err error
 		catalog := ""
@@ -247,12 +261,17 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: worker tool catalog degraded: %v\n", rec.ReplyID, catalogErr)
 			}
 		}
-		instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
+		if rec.WebResearchOnly {
+			instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, "", "")
+		} else {
+			instructions, err = composeInstructions(c.dir, rec, def, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), catalog)
+		}
 		if err != nil {
 			return err
 		}
 	}
 	spec := StartSpec{
+		WebResearchOnly:  rec.WebResearchOnly,
 		DaemonVersion:    c.r.opts.DaemonVersion,
 		Root:             rec.Root,
 		Dir:              c.dir,
@@ -274,6 +293,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		SessionState: c.r.lifecycle(rec.Backend).WorkerSessionState && isAgentWorkerProfile(rec.Profile),
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
+	}
+	if rec.WebResearchOnly {
+		spec.Root, spec.Cwd = rec.Cwd, rec.Cwd
 	}
 	if !durable {
 		spec.Env = environ()
@@ -340,7 +362,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			spec.MCPSession = c.r.attachMCP(rec.ReplyID, "", env, rec.workDir(), 0, rec.Backend)
 		}
 	}
-	if durable && spec.MCPSession == nil {
+	if durable && !spec.WebResearchOnly && spec.MCPSession == nil {
 		c.r.revokeToken(rec.ReplyID)
 		return errors.New("a durable process requires an authenticated MCP session")
 	}
@@ -355,12 +377,14 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			spec.Holder.attachReady = make(chan struct{})
 		}
 	}
-	if attach && c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+	if attach && !spec.WebResearchOnly && c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
 		// Let the backend reconstruct its filtered harness environment, but
 		// do not register a bearer before checkReattach validates ownership.
 		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) { c.workerMCPEnv = env }}
 	}
-	if attach {
+	if spec.WebResearchOnly {
+		spec.ExecCutover = false
+	} else if attach {
 		// The token is restored after ownership validation
 		// (restoreWorkerMCP), which marks it again.
 		spec.ExecCutover = c.rejoinExecCutover(rec)
@@ -414,7 +438,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() { c.proc = proc })
 	c.events = proc.Events()
-	if durable {
+	if durable && spec.MCPSession != nil {
 		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
 		// The daemon hosts the loop, so the daemon's own environment is the
 		// session's (PATH, HOME, ...). A nil env would give mcpHello only the

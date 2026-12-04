@@ -90,10 +90,10 @@ func TestTopicHoldHeaderStates(t *testing.T) {
 				button := out[start : start+strings.Index(out[start:], "</button>")]
 				wantNone(t, button, " hidden", ">Hold<", ">Resume<")
 				if tc.name == "held" {
-					wantAll(t, button, "is-held", `aria-pressed="true"`)
+					wantAll(t, button, "wb-hold-held", `aria-pressed="true"`)
 				}
 				if tc.name == "empty" {
-					wantAll(t, button, "is-empty", `data-hold-action="empty"`)
+					wantAll(t, button, "wb-hold-empty", `data-hold-action="empty"`)
 				}
 			}
 		})

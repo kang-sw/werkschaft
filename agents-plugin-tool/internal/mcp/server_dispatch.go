@@ -54,6 +54,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, "", err)
 	}
 	params.Name = descriptor.aliases.canonical(params.Name)
+	s.webResearchTools()
 	if opts.doInner {
 		if toolInputSchema(params.Name) == nil {
 			return errorResponse(req.ID, -32602, "unknown tool: "+params.Name)
@@ -172,6 +173,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	if isFSWriteTool(params.Name) && !s.fileWriteToolsForArgs(params.Arguments) {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session has no daemon file write authority", params.Name))
+	}
+	if isWebResearchTool(params.Name) && !s.webResearchTools() {
+		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session does not allow isolated web research", params.Name))
 	}
 	if isWebFetchTool(params.Name) && !s.webFetchTools() {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session does not allow daemon web fetch", params.Name))
@@ -328,7 +332,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	switch params.Name {
 	case "do":
-		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey)
+		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)
 	case "doc":
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":
@@ -423,10 +427,14 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
 		return s.callWebFetch(ctx, req.ID, params.Arguments)
+	case "web.research":
+		return s.callWebResearch(ctx, req.ID, params.Arguments)
 	case "config.list":
 		return s.handleConfigList(req.ID, params.Arguments)
 	case "config.tune":
-		return s.handleConfigTune(req.ID, params.Arguments)
+		resp := s.handleConfigTune(req.ID, params.Arguments)
+		s.webResearchTools()
+		return resp
 	case "config.get":
 		return s.handleConfigGet(req.ID, params.Arguments)
 	case "config.resolve_agent":

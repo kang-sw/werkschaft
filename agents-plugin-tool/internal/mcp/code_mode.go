@@ -59,6 +59,7 @@ func (s *Server) codeModeBypassConnection() bool {
 func (s *Server) initCodeModeConnection() {
 	s.codeModeConnectionOnce.Do(func() {
 		entry, ok := s.hostedSessionEntry()
+		s.webResearchToolsForRole(entry)
 		s.codeModeConnectionBypass = ok && s.codeModeBypassEntry(entry)
 		s.codeModeWorkerForwards = s.workerForwards()
 	})

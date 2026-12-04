@@ -34,6 +34,7 @@ type CodexBackend struct {
 
 func (b CodexBackend) registration() (string, BackendRegistration) {
 	return BackendCodex, BackendRegistration{
+		WebResearch:       WebResearchPolicy{Priority: 2},
 		Backend:           b,
 		LeadProfile:       LeadProfileCodex,
 		PermissionModes:   CodexPermissionModes,
@@ -140,11 +141,16 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		spec.MCPSession = nil
 		spec.audit = nil
 	}
+	if spec.WebResearchOnly {
+		spec.PermissionLevel = PermissionReadOnly
+		spec.MCPSession, spec.WSMCP = nil, nil
+		spec.Lead = nil
+	}
 	if spec.Lead != nil && spec.Holder == nil {
 		return nil, errors.New("codex backend: a hosted lead requires a session holder")
 	}
 	attach := spec.Holder != nil && spec.Holder.id != ""
-	if !attach && !spec.Ephemeral && spec.MCPSession == nil {
+	if !attach && !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession == nil {
 		return nil, errors.New("codex backend: the daemon's HTTP MCP route is required; no session was started without ws tools")
 	}
 	mode, policy, err := codexStartMode(spec)
@@ -158,7 +164,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	env := codexEnv(spec)
 	args := append(pre, "app-server")
 	var disableMCP []string
-	if spec.Ephemeral || (spec.Lead != nil && spec.Lead.RigStudio) {
+	if spec.Ephemeral || spec.WebResearchOnly || (spec.Lead != nil && spec.Lead.RigStudio) {
 		// Disable plugin MCP servers, codex_apps connectors, and every user
 		// MCP server declared in $CODEX_HOME/config.toml before app-server
 		// initialization so none connect or expose tools to ephemeral turns.
@@ -403,10 +409,9 @@ func codexThreadConfig(spec StartSpec) map[string]any {
 }
 
 func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[string]any {
-	if spec.Ephemeral {
-		// Ephemeral launches attach no ws-mcp and disable bundled plugin MCP
-		// servers, codex_apps connectors, plugins, subagents, shell_tool, web
-		// search, and any user-configured MCP servers read from CODEX_HOME/config.toml.
+	if spec.Ephemeral || spec.WebResearchOnly {
+		// Isolated helpers disable plugin/user MCP servers, apps, subagents,
+		// and shell tools. Only web-research helpers enable native web search.
 		mcpServers := map[string]any{
 			"ws":     map[string]any{"url": "http://127.0.0.1:0/disabled", "enabled": false},
 			"wsflow": map[string]any{"url": "http://127.0.0.1:0/disabled", "enabled": false},
@@ -416,9 +421,13 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 				mcpServers[name] = map[string]any{"enabled": false}
 			}
 		}
+		search := "disabled"
+		if spec.WebResearchOnly {
+			search = "live"
+		}
 		return map[string]any{
 			"agents":     map[string]any{"enabled": false},
-			"web_search": "disabled",
+			"web_search": search,
 			"features": map[string]any{
 				"shell_tool": false,
 				"apps":       false,

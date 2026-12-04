@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { runSafetyScenarios } = require('./gallery-global-panels-safety.browser.cjs');
 
 const [base, lanBase, webBase, projectDir] = process.argv.slice(2);
 const capturesDir = process.env.WS_GALLERY_GLOBAL_CAPTURES || '';
@@ -55,9 +56,13 @@ async function routeTerminal(ctx) {
 async function waitFrame(tab) {
   const loc = tab.locator('iframe.sframe.on');
   await loc.waitFor({ state: 'attached', timeout: 15000 });
-  const frame = await (await loc.elementHandle()).contentFrame();
-  await frame.waitForFunction(() => !!(window.WsCards && window.WsCards.gallery && window.WsCards.gallery() && document.querySelector('#bgal .gal-group-global')), { timeout: 15000 });
-  return frame;
+  return until(async () => {
+    const h = await loc.elementHandle();
+    const frame = h && await h.contentFrame();
+    if (!frame || frame.isDetached()) return false;
+    const ready = await frame.evaluate(() => !!(window.WsCards && window.WsCards.gallery && window.WsCards.gallery() && document.querySelector('#bgal .gal-group-global')));
+    return ready ? frame : false;
+  }, 'sframe.on mounted with global gallery', 15000);
 }
 
 async function openShell(ctx, origin, rid) {
@@ -525,6 +530,12 @@ async function capture(tab, name) {
       await ctx1.close();
       await ctx2.close();
     }
+
+    await runSafetyScenarios({
+      browser, base, projectDir, newCtx, openShell, reloadShell, swapToSession,
+      clearDaemonState, apiGet, apiPost, pinScratchpad, until, waitCount,
+      gDot, gPage, sDots, STORE_PREFIX, passed
+    });
 
     // 8 & 9. .gal-plus launcher extensions, presets, screenshots & < 1100px narrow
     {

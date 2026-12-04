@@ -44,7 +44,7 @@
         setLock(field, live(state));
         if (!span) return;
         if (state === "recording") span.beginListening();
-        else if (state === "transcribing" || state === "refining") span.setRefining();
+        else if (state === "transcribing" || state === "refining") span.setRefining(detail);
         else if (state === "error") span.showError(detail && detail.error);
         else span.reset();
       },
@@ -157,7 +157,11 @@
           hub.controller.retry();
         },
         onDismiss: function () { hub.cancelActive(); },
-        canRetry: function () { return hub.active === field && hub.controller.canRetry(); }
+        canRetry: function () { return hub.active === field && hub.controller.canRetry(); },
+        // Same ownership rule as Retry: only the failed field commits its settled text.
+        onKeepSettled: function () { if (hub.active === field) hub.controller.keepSettled(); },
+        canKeepSettled: function () { return hub.active === field && hub.controller.canKeepSettled(); },
+        getSettledText: function () { return hub.active === field ? hub.controller.getSettledText() : ""; }
       });
       return field.span;
     }

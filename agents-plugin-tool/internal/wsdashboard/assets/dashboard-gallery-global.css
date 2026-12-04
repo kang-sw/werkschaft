@@ -117,7 +117,7 @@
   gap: 8px;
   padding: 28px 24px;
   text-align: center;
-  background: var(--wb-surface-low, color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card)));
+  background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card));
   color: var(--wb-fg);
 }
 .gal-global-unavail-ic {

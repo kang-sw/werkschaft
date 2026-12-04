@@ -223,6 +223,9 @@ func (c *conv) flushRecord() {
 func (c *conv) setStatus(fn func()) {
 	c.mu.Lock()
 	fn()
+	if !c.turn {
+		c.turnGenPrepared = false
+	}
 	c.syncStateLocked()
 	c.mu.Unlock()
 }

@@ -200,6 +200,9 @@
     if (closing.length) body.closeRequests = closing.map(function (r) { return { topic: r.topic, reason: r.reason }; });
     if (wp.length) body.picks = wp;
     if (wc.length) body.consoles = wc;
+    // The voice marker rides only with real content; alone it never sends.
+    var hadVoiceInput = !!voiceInput;
+    if (hadVoiceInput) body.voiceInput = true;
     var refs = pics.filter(function (p) { return !!p.ref; });
     if (refs.length) {
       body.refs = refs.map(function (p) { return p.ref; });
@@ -235,7 +238,7 @@
       sentHints[c.id] = { openEl: itemEl, staged: null, skipVirtual: true };
     });
     if (sentIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(sentIds, sentHints);
-    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
+    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; voiceInput = false;
     notes.forEach(function (n) {
       if (n.el) { n.el.value = ""; n.el.dispatchEvent(new Event("input", { bubbles: true })); }
     });
@@ -247,7 +250,7 @@
     // the daemon's OK, is the confirmation.
     outboxAdd({
       body: body, pics: pics, tfiles: sendTextFiles, own: ownTopics, user: lastUserEntry(),
-      back: { text: t, chips: list, topics: body.topics, mentions: said, closeRequests: body.closeRequests, picks: wp, consoles: wc, inline: inlineBack, sentAt: Date.now() }
+      back: { text: t, chips: list, topics: body.topics, mentions: said, closeRequests: body.closeRequests, picks: wp, consoles: wc, inline: inlineBack, voiceInput: hadVoiceInput, sentAt: Date.now() }
     });
     if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
       try { window.parent.postMessage({ wsCompanionCompact: "user-send", rid: rid || "" }, location.origin); } catch (x) { /* parent gone */ }

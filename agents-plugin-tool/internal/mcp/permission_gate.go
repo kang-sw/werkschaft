@@ -45,6 +45,12 @@ func (s *Server) readOnlyAuthority() bool {
 // readOnlyChildSafeRefusal is shared by ws/do execution and its discovery
 // surfaces. Non-code-mode ws/call retains its existing permission contract.
 func (s *Server) readOnlyChildSafeRefusal(name string) string {
+	// Isolated research is registered separately; its visibility and dispatch
+	// still enforce provider and activation policy. Other backends retain the
+	// native child-safe allowlist.
+	if isWebResearchTool(name) && s.webResearchBackend() {
+		return ""
+	}
 	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) {
 		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
 	}

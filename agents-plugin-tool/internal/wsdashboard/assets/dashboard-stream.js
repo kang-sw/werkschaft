@@ -663,10 +663,15 @@
     draftDetached = true;
     location.reload();
   }
+  function hasRepoSettingsDrafts() {
+    var drafts = typeof window !== "undefined" && window && window.wsSettingsRepoDrafts;
+    if (!drafts || typeof drafts.values !== "function") return false;
+    return Array.from(drafts.values()).some(function (d) { return !!(d && d.size > 0); });
+  }
   function checkPendingAssetsReload() {
     var info = pendingAssetsReload;
     if (!info) return;
-    if (holdsDraft() || shDrafts()) return;
+    if (holdsDraft() || shDrafts() || hasRepoSettingsDrafts()) return;
     var tried = null;
     try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
     if (tried && info.key && tried === info.key) {
@@ -698,7 +703,8 @@
     var ownDoc = typeof doc !== "undefined" ? doc : (typeof document !== "undefined" ? document : null);
     bindTarget(ownDoc);
     if (typeof shell !== "undefined" && shell) {
-      var frames = typeof shFrames !== "undefined" && Array.isArray(shFrames) ? shFrames : (typeof shOn !== "undefined" && shOn ? [shOn] : []);
+      var frames = typeof shFrames !== "undefined" && Array.isArray(shFrames) ? shFrames.slice() : (typeof shOn !== "undefined" && shOn ? [shOn] : []);
+      if (typeof shSettingsEntry !== "undefined" && shSettingsEntry) frames.push(shSettingsEntry);
       frames.forEach(function (ent) {
         try {
           if (ent && ent.el && ent.el.contentDocument && ent.el.contentDocument !== ownDoc) bindTarget(ent.el.contentDocument);
@@ -758,7 +764,7 @@
       version: ev.version || (pendingAssetsReload && pendingAssetsReload.version) || ""
     };
     try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
-    var dirty = holdsDraft() || shDrafts();
+    var dirty = holdsDraft() || shDrafts() || hasRepoSettingsDrafts();
     var loopBlocked = !!(tried && attemptKey && tried === attemptKey);
     if (dirty || loopBlocked) {
       var reloadNow = function () { return manualAssetsReload(info); };

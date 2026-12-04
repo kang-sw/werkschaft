@@ -18,6 +18,39 @@ import (
 // the behavior of a backend that asks for nothing special, so a new backend
 // registers its differences without editing common code.
 
+// WebResearchPolicy declares a backend's isolated web-tool support. Priority
+// orders unconfigured fallback candidates; zero means no research support.
+// ProviderSearch requires a configured cloud provider and its search opt-ins.
+type WebResearchPolicy struct {
+	Priority       int
+	ProviderSearch bool
+}
+
+func (r *Runner) webResearchPolicy(harness string) WebResearchPolicy {
+	if policy := r.opts.Backends[harness].WebResearch; policy.Priority > 0 {
+		return policy
+	}
+	// Minimal registrations used by embedders retain the builtin capability.
+	return builtinRegistration(harness).WebResearch
+}
+
+func (r *Runner) webResearchHarnesses() []string {
+	var names []string
+	for name := range r.opts.Backends {
+		if r.webResearchPolicy(name).Priority > 0 {
+			names = append(names, name)
+		}
+	}
+	sort.Slice(names, func(i, j int) bool {
+		a, b := r.webResearchPolicy(names[i]).Priority, r.webResearchPolicy(names[j]).Priority
+		if a == b {
+			return names[i] < names[j]
+		}
+		return a < b
+	})
+	return names
+}
+
 // PermissionPolicy is how a backend's native permission modes relate to the
 // common permission levels. It is runtime-only registration data: nothing here
 // is written to a profile, record, or config.
@@ -132,6 +165,9 @@ type LifecyclePolicy struct {
 	// WebFetchTool admits the daemon's bounded ws/web.fetch tool for hosted
 	// sessions whose harness has no native web fetch tool (werk).
 	WebFetchTool bool
+	// WebResearchTool admits isolated external research for hosted sessions
+	// when their provider search and activation policy allow it.
+	WebResearchTool bool
 	// ReadOnlyNoExec denies exec launch and stdin writes to a bound read-only
 	// lead with live authority, including calls made outside the cutover.
 	// Immutable read-only workers use the daemon's read-only exec allowlist.

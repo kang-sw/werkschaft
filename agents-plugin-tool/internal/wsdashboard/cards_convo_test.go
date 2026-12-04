@@ -35,8 +35,9 @@ func TestCardsConversationCrossZone(t *testing.T) {
 const cardsConvoDropCases = `
 CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvX = {' +
   ' at: function (u, x, y, tab) { return cvDropAt(x, y, { unit: u, tab: tab || null }); },' +
-  ' over: function (u, x, y, tab) { dg = { unit: u, el: u.el, tab: tab || null }; over(x, y); var to = dg.to; dg = null; return to; },' +
-  ' drop: function (u, x, y, tab, head) { dg = { unit: u, el: u.el, head: head || u.el, tab: tab || null, id: 1, on: true, timer: 0 }; over(x, y); dragEnd({ type: "pointerup", pointerId: 1 }); }' +
+  ' over: function (u, x, y, tab, globalOk) { dg = { unit: u, el: u.el, tab: tab || null, globalOk: !!globalOk }; over(x, y); var to = dg.to; dg = null; return { to: to, lit: lit }; },' +
+  ' drop: function (u, x, y, tab, head) { dg = { unit: u, el: u.el, head: head || u.el, tab: tab || null, id: 1, on: true, timer: 0 }; over(x, y); dragEnd({ type: "pointerup", pointerId: 1 }); },' +
+  ' applyGlobal: function (snap) { applyGlobalSnapshot(snap, false); }' +
   ' };\n})();');
 function pick(o, keys) { if (!o) return o; var r = {}; keys.forEach(function (k) { if (k in o) r[k] = o[k]; }); return r; }
 function box(el, l, t, r, b) {
@@ -202,13 +203,24 @@ function layout() {
   check("card reveal activates its conv tab", [page.W.convo.active(), reveals, shows.indexOf("convo") >= 0, page.dbody.getAttribute("data-tab")], ["a", ["convo"], true, "convo"]);
   card("bg4").show();
   check("board card reveal keeps the board reveal", reveals, ["convo", undefined]);
+
+  // Narrow-screen mirrored Global Pinned Panel dot: eligible drop targets {gal:"global"} and lights the mirror dot; ineligible is ignored.
+  page.win.cvX.applyGlobal({ rev: 1, writable: true, panels: [{ id: "gp1", kind: "scratchpad", title: "Pad", data: { text: "hi" } }], presets: [] });
+  page.W.convo.mirror(); layout();
+  var gMirrors = mirrors().filter(function (b) { return b.getAttribute("data-cv-right") === "global"; });
+  check("mirror includes global panel dot", gMirrors.length, 1);
+  var gx = gMirrors[0].getBoundingClientRect().left + 4;
+  var okHit = page.win.cvX.over(r, gx, 10, null, true);
+  check("eligible drop on narrow global mirror targets global and lights mirror", [okHit.to, okHit.lit === gMirrors[0]], [{ gal: "global" }, true]);
+  var noHit = page.win.cvX.over(r, gx, 10, null, false);
+  check("ineligible drop on narrow global mirror ignored", [noHit.to, noHit.lit], [null, null]);
   if (bad.length) { console.error(bad.join("\n")); process.exitCode = 1; }
 })().catch(function (e) { console.error(e.stack); process.exitCode = 1; });
 function cvDot(id) { return page.cvDots.querySelector('[data-tab-id="' + id + '"]'); }
 `
 
 const cardsConvoCases = `
-CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvTest = { close: cvClose, gate: gateWheelInput, dragOver: function (u, x, y) { dg = { unit: u, el: u.el }; over(x, y); var to = dg.to; dg = null; return to; } };\n})();');
+CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvTest = { close: cvClose, gate: gateWheelInput, removePersisted: removePersistedSessionCard, dragOver: function (u, x, y) { dg = { unit: u, el: u.el }; over(x, y); var to = dg.to; dg = null; return to; } };\n})();');
 function convRecord(tabs, records, active) {
   return JSON.stringify({v:2, activeTabId: active || "main", tabs:[{id:"main",main:true}].concat(tabs), cards: records || [], rev:7});
 }
@@ -426,6 +438,22 @@ function setup(p) {
   store={"cards.convo":convRecord([{id:"t",root:{topic:"pending"}}])};
   boot(store,function(){return [more(1),reply()];},{convo:true,pending:true});
   check("pending closed fetch retains topic",page.W.convo.tabs().length,2);
+
+  // removePersistedSessionCard prunes .convo cards/tabs too (even when legacy board key is absent).
+  var swapStore = {
+    "swap.convo": convRecord(
+      [{ id: "s1", root: { axis: "row", ratio: 0.5, a: { card: "c1" }, b: { card: "c2" } } }, { id: "s2", root: { card: "c3" } }],
+      [{ id: "c1", kind: "k", data: {} }, { id: "c2", kind: "k", data: {} }, { id: "c3", kind: "k", data: {} }],
+      "s2"
+    )
+  };
+  var swapOwner = { load: function (k) { return swapStore[k] || null; }, save: function (k, v) { if (v === null) delete swapStore[k]; else swapStore[k] = v; }, convo: { key: "swap.convo" } };
+  page.win.cvTest.removePersisted(swapOwner, "swap", "c1");
+  var after1 = JSON.parse(swapStore["swap.convo"]);
+  check("removePersisted collapses split tab in .convo", [after1.cards.map(function (c) { return c.id; }), after1.tabs.find(function (t) { return t.id === "s1"; }).root], [["c2", "c3"], { card: "c2" }]);
+  page.win.cvTest.removePersisted(swapOwner, "swap", "c3");
+  var after2 = JSON.parse(swapStore["swap.convo"]);
+  check("removePersisted drops lone active tab in .convo and falls back", [after2.cards.map(function (c) { return c.id; }), after2.tabs.map(function (t) { return t.id; }), after2.activeTabId], [["c2"], ["main", "s1"], "s1"]);
   if (bad.length) { console.error(bad.join("\n")); process.exitCode=1; }
 })().catch(function(e){console.error(e.stack);process.exitCode=1;});
 `

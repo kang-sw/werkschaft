@@ -49,6 +49,9 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemGitMergeSizeExtensions:               gitMergeSizeExtensionsKey.Default,
 		wsconfig.ItemAgentChildWaitingDays:                strconv.Itoa(wsagent.DefaultChildWaitingDays),
 		wsconfig.ItemAgentKeepAwakeDuringTurns:            keepAwakeDuringTurnsKey.Default,
+		wsconfig.ItemWerkWebResearch:                      werkWebResearchKey.Default,
+		wsconfig.ItemWerkWebResearchMaxUses:               werkWebResearchMaxUsesKey.Default,
+		wsconfig.ItemWerkWebResearchSyncWindowSeconds:     werkWebResearchSyncWindowSecondsKey.Default,
 		wsconfig.ItemWerkWebSearch:                        werkWebSearchKey.Default,
 		wsconfig.ItemWerkWebSearchMaxUses:                 werkWebSearchMaxUsesKey.Default,
 		wsconfig.ItemWerkWebSearchMaxResults:              werkWebSearchMaxResultsKey.Default,
@@ -745,7 +748,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 			Current:        currentWorkflowPreference(resolver, sessionKey, entry.Key),
 		})
 	}
-	for _, k := range werkWebSearchKeys {
+	for _, k := range append(werkWebSearchKeys, werkWebResearchKeys...) {
 		entry := k.entry()
 		appendKnob(entry, tuningKnob{
 			ID:          entry.Key,

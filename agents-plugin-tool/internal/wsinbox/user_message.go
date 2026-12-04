@@ -8,8 +8,24 @@ import (
 
 const userTimeLayout = "2006-01-02T15:04-07:00"
 
+// VoiceInputTag is the self-describing leading child line emitted inside
+// <ws:user> when a message originated from voice transcription.
+const VoiceInputTag = `<ws:voice-input note="Voice-transcribed input; account for possible STT misrecognition, rambling phrasing, and disfluencies."/>`
+
 var userBodyDelimiter = regexp.MustCompile(`</ws:user|&(?:amp;)*lt;/ws:user`)
 var userOpen = regexp.MustCompile(`^<ws:user at="([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2})">`)
+var voiceInputLeading = regexp.MustCompile(`^<ws:voice-input(?:[ \t][^>\r\n]*)?/>(?:\r?\n|$)`)
+
+// ParseVoiceInput strips a single strictly leading single-line
+// <ws:voice-input .../> tag at byte 0. Mid-body, indented, multiline, or
+// subsequent occurrences are left untouched.
+func ParseVoiceInput(text string) (bool, string) {
+	loc := voiceInputLeading.FindStringIndex(text)
+	if loc == nil {
+		return false, text
+	}
+	return true, text[loc[1]:]
+}
 
 // Only delimiter-like entities gain a level: escaping every ampersand would
 // change unrelated delivered text. Decode each match once, never recursively.
@@ -55,7 +71,11 @@ func (e Entry) Text() string {
 	if e.UTCOffsetMinutes != nil {
 		at = at.In(time.FixedZone("", *e.UTCOffsetMinutes*60))
 	}
-	return `<ws:user at="` + at.Format(userTimeLayout) + `">` + "\n" + escapeUserBody(body) + "\n</ws:user>"
+	escaped := escapeUserBody(body)
+	if e.VoiceInput {
+		escaped = VoiceInputTag + "\n" + escaped
+	}
+	return `<ws:user at="` + at.Format(userTimeLayout) + `">` + "\n" + escaped + "\n</ws:user>"
 }
 
 // UserMessage is an envelope's decoded content and exact timestamp, or text

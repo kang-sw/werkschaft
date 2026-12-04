@@ -39,7 +39,7 @@ function load(win, ...sources) {
   return win;
 }
 
-const ALL = ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'speech.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'];
+const ALL = ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'speech.v1', 'audio-duck.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'];
 // The globals the 0.54.0 shell injects (shapes as the Tauri bridges).
 function legacyGlobals() {
   return {
@@ -47,6 +47,7 @@ function legacyGlobals() {
     wsDaemonNativeCapture: { capture() {} },
     wsDaemonNativeDrag: { start() {} },
     werkschaftNotify: { show() {} },
+    werkschaftAudioDuck: { duck() {}, heartbeat() {}, restore() {} },
     werkschaftSpeech: { status() {}, start() {}, stop() {}, cancel() {} },
     werkschaftThemeBridge: { set() {} },
     werkschaftDesktop: { update: { onStatus() {} }, runtimeUpdate: { state() {} }, login: {}, daemon: {} },
@@ -208,4 +209,129 @@ test('a declaration with speech.v1 uses the bridge', () => {
   assert.deepEqual(calls, [['status', 'en-US']]);
   assert.equal(a.getStatus().desktop, true);
   a.destroy();
+});
+
+test('audio duck capability is independent of speech, declared or legacy', () => {
+  for (const features of [null, ['audio-duck.v1'], ['speech.v1']]) {
+    const win = fakeWindow({ __wsVoiceNativeNoAuto: true, werkschaftAudioDuck: {} });
+    if (features) win.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, features };
+    load(win, CAPS);
+    assert.equal(win.WsDesktopCaps.has('audio-duck.v1'), !features || features.includes('audio-duck.v1'));
+    assert.equal(win.WsDesktopCaps.has('speech.v1'), !!features && features.includes('speech.v1'));
+  }
+});
+
+function relayEnv(top) {
+  const win = fakeWindow({ __wsVoiceNativeNoAuto: true });
+  win.top = top || win;
+  const root = {};
+  win.document = { documentElement: root };
+  load(win, CAPS, VOICE);
+  return { window: win, doc: win.document, root };
+}
+const plain = value => JSON.parse(JSON.stringify(value));
+const deferredDuck = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+function duckClock() {
+  let id = 0;
+  const jobs = new Map();
+  return {
+    jobs, setInterval(fn, ms) { jobs.set(++id, { fn, ms }); return id; },
+    clearInterval(id) { jobs.delete(id); }, tick() { [...jobs.values()].forEach(j => j.fn()); }
+  };
+}
+test('framed audio relay validates origin/source and restores detached or closed owners including pending ducks', async () => {
+  for (const mode of ['detach', 'closed', 'replace', 'pending', 'direct', 'restore']) {
+    const top = relayEnv(), child = relayEnv(top.window), clock = duckClock(), calls = [], observers = [];
+    const origin = 'http://127.0.0.1:1', d = deferredDuck();
+    top.window.location = child.window.location = { origin };
+    top.window.WsDesktopCaps = { present: () => true, has: feature => feature === 'audio-duck.v1' };
+    const iframe = { contentWindow: child.window, isConnected: true, parentNode: top.root };
+    top.doc.querySelectorAll = () => [iframe];
+    top.window.MutationObserver = class {
+      constructor(fn) { this.fn = fn; observers.push(this); }
+      observe(target, options) { assert.equal(target, top.root); assert.deepEqual(plain(options), { childList: true, subtree: true }); }
+      disconnect() { this.disconnected = true; }
+    };
+    top.window.werkschaftAudioDuck = {
+      duck(p) { calls.push(['duck', p]); return mode === 'pending' ? d.promise : { ok: true, token: calls.length }; },
+      heartbeat(t) { calls.push(['heartbeat', t]); return { ok: true }; },
+      restore(t) { calls.push(['restore', t]); return { ok: true, restored: true }; }
+    };
+    top.window.postMessage = data => top.window.dispatchEvent({ type: 'message', origin, source: child.window, data });
+    child.window.postMessage = data => child.window.dispatchEvent({ type: 'message', origin, source: top.window, data });
+    const a = top.window.WsVoiceAudioDuck.create({ window: top.window });
+    const b = child.window.WsVoiceAudioDuck.create({ window: child.window, setTimeout: clock.setInterval, clearTimeout: clock.clearInterval });
+    for (const ev of [{ origin: 'https://evil', source: child.window }, { origin, source: {} }]) {
+      top.window.dispatchEvent({ type: 'message', ...ev, data: { wsAudioDuckRelay: true, op: 'duck', percent: 1 } });
+    }
+    assert.equal(calls.length, 0);
+    const p = b.duck(0);
+    if (mode !== 'pending') {
+      assert.equal((await p).token, 1);
+      await b.heartbeat(1);
+    }
+    if (mode === 'restore') {
+      assert.equal((await b.restore(1)).restored, true);
+      assert.deepEqual(calls.at(-1), ['restore', 1]);
+      assert.equal(observers[0].disconnected, true);
+    } else if (mode === 'direct') {
+      await a.duck(20);
+      assert.equal(observers[0].disconnected, true);
+      iframe.isConnected = false; observers[0].fn();
+      assert.equal(calls.filter(c => c[0] === 'restore').length, 0);
+    } else {
+      if (mode === 'closed') child.window.closed = true;
+      else if (mode === 'replace') iframe.contentWindow = {};
+      else { iframe.isConnected = false; iframe.parentNode = null; }
+      observers[0].fn();
+      if (mode === 'pending') { d.resolve({ ok: true, token: 1 }); await p; }
+      assert.deepEqual(calls.at(-1), ['restore', 1], mode);
+      assert.equal(observers[0].disconnected, true);
+    }
+    b.destroy(); a.destroy();
+    assert.equal(clock.jobs.size, 0);
+  }
+});
+
+test('child relay ignores forged replies and settles pending promises on timeout and destroy', async () => {
+  const env = relayEnv({ postMessage() {} }), clock = duckClock();
+  const a = env.window.WsVoiceAudioDuck.create({ window: env.window,
+    setTimeout: clock.setInterval, clearTimeout: clock.clearInterval, timeoutMs: 30 });
+  const p = a.duck(15);
+  for (const ev of [{ source: env.window.top, origin: 'https://evil' }, { source: {}, origin: env.window.location.origin }]) {
+    env.window.dispatchEvent({ type: 'message', ...ev, data: { wsAudioDuckRelay: true, type: 'reply', reqId: 1, result: { ok: true, token: 99 } } });
+  }
+  assert.equal(clock.jobs.size, 1);
+  clock.tick();
+  assert.deepEqual(plain(await p), { ok: false, token: null });
+  const pending = a.heartbeat(1);
+  a.destroy();
+  assert.deepEqual(plain(await pending), { ok: false, token: null });
+  assert.equal(clock.jobs.size, 0);
+});
+
+test('guard accepts only valid tokens, cancels prior generations, and removes lifecycle listeners', async () => {
+  for (const result of [null, {}, 0, -1, 1.5, { ok: false, token: 2 }, { ok: true, token: null }]) {
+    const env = relayEnv(), clock = duckClock();
+    const g = env.window.WsVoiceAudioDuck.createGuard({ win: env.window, getPercent: () => 15, isRecording: () => true,
+      bridge: { duck: () => result }, setInterval: clock.setInterval, clearInterval: clock.clearInterval });
+    g.engage(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(clock.jobs.size, 0);
+    g.destroy();
+  }
+  const env = relayEnv(), clock = duckClock(), a = deferredDuck(), b = deferredDuck(), restored = [];
+  let recording = true, next = a;
+  const g = env.window.WsVoiceAudioDuck.createGuard({ win: env.window, getPercent: () => 0, isRecording: () => recording,
+    bridge: { duck: () => next.promise, restore: t => restored.push(t) },
+    setInterval: clock.setInterval, clearInterval: clock.clearInterval });
+  g.engage(); g.release(); next = b; g.engage();
+  b.resolve(2); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  a.resolve(1); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(restored, [1]);
+  assert.equal(clock.jobs.size, 1);
+  recording = false; g.release(); g.destroy();
+  assert.deepEqual(restored, [1, 2]);
+  assert.equal(clock.jobs.size, 0);
+  env.window.dispatchEvent({ type: 'pagehide' });
+  assert.deepEqual(restored, [1, 2]);
 });

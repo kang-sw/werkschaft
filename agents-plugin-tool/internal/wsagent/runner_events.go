@@ -461,6 +461,7 @@ func (c *conv) beginTurn(quiet bool) {
 	if c.turn {
 		return
 	}
+	c.prepareTurnGen()
 	c.acpRecoveryRetried = false
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
