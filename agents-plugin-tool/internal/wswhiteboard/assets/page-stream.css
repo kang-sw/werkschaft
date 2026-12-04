@@ -344,6 +344,14 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
   .owner-input .entry-at, .timeline-answer .entry-at { grid-column: 2; }
 }
 
+/* Contain positioned body content (views, diff gutters, code tools) below
+   the sticky summary. Keep overflow visible for body controls and popovers;
+   a stacking context bounds z-index without adding a scroll/clip container. */
+.wb-rail details.entry-panel:not([data-max]) > .entry-body {
+  position: relative;
+  z-index: 0;
+}
+
 /* Panel heads share the topic rail, below its opaque topic head. */
 .wb-rail details.entry-panel[open]:not([data-max]) > summary {
   position: sticky;
