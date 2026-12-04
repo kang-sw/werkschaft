@@ -246,7 +246,35 @@
             });
           },
           files: worktree ? null : filesSheet,
-          stageFill: toggleStageFill
+          stageFill: toggleStageFill,
+          holdAll: worktree ? null : async function (_e, opener) {
+            var pill = window.wbPill;
+            if (!pill || !pill.visibleOpenAsks || !pill.holdVisibleOpenAsks) return;
+            var captured = pill.visibleOpenAsks();
+            if (!captured.length) return;
+            var capturedIDs = {};
+            captured.forEach(function (entry) { if (entry && entry.id) capturedIDs[entry.id] = true; });
+            var confirmed = typeof window.wsConfirm === "function"
+              ? await window.wsConfirm(wsTn("js.board.hold_all.confirm", captured.length), {
+                  accept: wsT("js.board.hold_all.confirm.accept"),
+                  opener: opener,
+                  tone: "primary",
+                  backdropClose: true
+                })
+              : false;
+            if (!confirmed) return;
+            var targets = pill.visibleOpenAsks().filter(function (entry) {
+              return entry && entry.id && capturedIDs[entry.id];
+            });
+            if (!targets.length) return;
+            return pill.holdVisibleOpenAsks(targets, {
+              onError: function () {
+                var msg = wsT("js.board.hold_all.error");
+                if (typeof toast === "function") toast(msg, { kind: "warn" });
+                else if (window.WsToast && window.WsToast.show) window.WsToast.show(msg, { kind: "warn" });
+              }
+            });
+          }
         },
         reveal: function () {
           // Linked/durable cards must not remain behind either explorer surface.

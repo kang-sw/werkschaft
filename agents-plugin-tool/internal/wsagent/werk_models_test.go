@@ -50,7 +50,7 @@ func TestWerkChoicesListOpenRouterModels(t *testing.T) {
 	if models[0].Thinking == nil || *models[0].Thinking || models[1].Thinking == nil || !*models[1].Thinking || models[2].Thinking != nil {
 		t.Errorf("thinking flags = %v %v %v", models[0].Thinking, models[1].Thinking, models[2].Thinking)
 	}
-	if !slices.Equal(efforts, []string{"minimal", "low", "medium", "high", "xhigh"}) {
+	if !slices.Equal(efforts, []string{"off", "minimal", "low", "medium", "high", "xhigh"}) {
 		t.Errorf("efforts = %v", efforts)
 	}
 }

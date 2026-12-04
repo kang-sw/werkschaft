@@ -583,15 +583,15 @@
       var provider = hasT ? "" : String(st.provider || "");
       var models = typeof leadModels === "function" ? leadModels(harness, provider, false) : [];
       var labels = typeof leadModelLabels === "function" ? leadModelLabels(harness, provider, false) : {};
-      var efforts = typeof leadEfforts === "function" ? leadEfforts(harness) : [];
       var mval = hasT ? H.tModel : String(st.model || ""), evalue = hasT ? H.tEffort : String(st.effort || "");
+      var efforts = typeof leadEfforts === "function" ? leadEfforts(harness, mval, provider) : [];
       if (hasT) {
         H.mOff = off || !models.length;
-        H.eOff = off || !efforts.length;
+        H.eOff = off || (!efforts.length && !evalue);
       } else {
         var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
         H.mOff = busy || unavailable || !models.length;
-        H.eOff = busy || unavailable || !efforts.length;
+        H.eOff = busy || unavailable || (!efforts.length && !evalue);
       }
       var items = [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
       models.forEach(function (m) {
@@ -607,7 +607,7 @@
       eVal.classList.toggle("is-muted", !evalue || !levels.length);
       eRst.hidden = !evalue || H.eOff;
       eRst.disabled = H.eOff;
-      eff.set(efforts, evalue, H.eOff);
+      eff.set([""].concat(efforts), evalue, H.eOff);
       cue.hidden = hasT;
       foot.hidden = !hasT;
       if (hasT) {

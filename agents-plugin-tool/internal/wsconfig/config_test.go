@@ -569,6 +569,7 @@ func TestSetAgentsTierForHarnessRoundTripsArbitraryEfforts(t *testing.T) {
 		want  string
 	}{
 		{name: "max", input: "max", want: "max"},
+		{name: "explicit off", input: "off", want: "off"},
 		{name: "non-enumerated label", input: "provider-specific-reasoning", want: "provider-specific-reasoning"},
 		{name: "case normalization", input: "  MaX  ", want: "max"},
 		{name: "empty unset", input: "", want: ""},

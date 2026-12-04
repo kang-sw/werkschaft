@@ -32,6 +32,11 @@ func (r *Runner) Close() {
 		}
 	})
 	r.wg.Wait()
+	for _, reg := range r.opts.Backends {
+		if b, ok := reg.Backend.(WerkBackend); ok {
+			b.efforts.close()
+		}
+	}
 	r.mu.Lock()
 	r.clearAllPendingMCPRecoveryLocked()
 	r.mu.Unlock()

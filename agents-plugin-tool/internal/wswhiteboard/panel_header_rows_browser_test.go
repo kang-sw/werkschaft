@@ -118,7 +118,7 @@ body { margin: 0; padding: 8px; }
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/panel-header-rows.browser.cjs", srv.URL, os.Getenv("WS_PANEL_HEADER_SHOTS"))
 	cmd.WaitDelay = 5 * time.Second

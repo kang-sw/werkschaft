@@ -294,24 +294,24 @@
   // ---------------------------------------------------------------------------
   // Theme-adaptive studio lighting presets
   // ---------------------------------------------------------------------------
-  // Dark stays close to the Phase 1 flat-anime MToon rig (warm key + cool
-  // separation rim against #111216), trimming key/hemisphere slightly to make room
-  // for a soft cool fill. Light lowers the rim, warms the fill, and lifts the
-  // hemisphere ground so the avatar never reads muddy on #e7e7e2 nor clips white.
+  // C1 cel-shading studio rig: single warm Key + flat warm Hemisphere (sky≈ground)
+  // avoids lavender skin cast, vertical 3D sphere gradients on chin/neck, and
+  // hair highlight clipping under NoToneMapping. Fill and rim stay wired at
+  // intensity 0 so explicit sceneLighting overrides still work in place.
   const STUDIO_PRESETS = Object.freeze({
     dark: Object.freeze({
-      key: Object.freeze({ color: 0xfff6ec, intensity: 1.10, pos: Object.freeze([0.6, 1.4, 2.0]) }),
-      fill: Object.freeze({ color: 0xc8d6ff, intensity: 0.26, pos: Object.freeze([-1.3, 1.1, 1.4]) }),
-      rim: Object.freeze({ color: 0xa8c8ff, intensity: 0.74, pos: Object.freeze([-0.9, 1.75, -1.65]) }),
-      hemi: Object.freeze({ sky: 0xe4ecff, ground: 0x3b3e4c, intensity: 0.88 }),
+      key: Object.freeze({ color: 0xfff8f2, intensity: 1.22, pos: Object.freeze([0.55, 1.05, 2.2]) }),
+      fill: Object.freeze({ color: 0xfff8f2, intensity: 0, pos: Object.freeze([-1.3, 1.1, 1.4]) }),
+      rim: Object.freeze({ color: 0xfff8f2, intensity: 0, pos: Object.freeze([-0.9, 1.75, -1.65]) }),
+      hemi: Object.freeze({ sky: 0xfff6f0, ground: 0xe8dcd8, intensity: 0.30 }),
       envIntensity: 0.9,
       shadowOpacity: 0.36
     }),
     light: Object.freeze({
-      key: Object.freeze({ color: 0xfff1e2, intensity: 1.0, pos: Object.freeze([0.7, 1.5, 2.0]) }),
-      fill: Object.freeze({ color: 0xfff4ea, intensity: 0.30, pos: Object.freeze([-1.3, 1.0, 1.5]) }),
-      rim: Object.freeze({ color: 0xffe2c8, intensity: 0.38, pos: Object.freeze([-0.9, 1.75, -1.65]) }),
-      hemi: Object.freeze({ sky: 0xffffff, ground: 0x8c877c, intensity: 0.94 }),
+      key: Object.freeze({ color: 0xfff8f2, intensity: 1.26, pos: Object.freeze([0.55, 1.05, 2.2]) }),
+      fill: Object.freeze({ color: 0xfff8f2, intensity: 0, pos: Object.freeze([-1.3, 1.0, 1.5]) }),
+      rim: Object.freeze({ color: 0xfff8f2, intensity: 0, pos: Object.freeze([-0.9, 1.75, -1.65]) }),
+      hemi: Object.freeze({ sky: 0xfff6f0, ground: 0xe8dcd8, intensity: 0.34 }),
       envIntensity: 1.1,
       shadowOpacity: 0.22
     })
@@ -415,10 +415,10 @@
     }
 
     const mk = (Ctor, a, b, c) => (typeof Ctor === "function" ? new Ctor(a, b, c) : null);
-    const key = mk(THREE?.DirectionalLight, 0xffffff, 1);
-    const fill = mk(THREE?.DirectionalLight, 0xffffff, 0.3);
-    const rim = mk(THREE?.DirectionalLight, 0xffffff, 0.5);
-    const hemi = mk(THREE?.HemisphereLight, 0xffffff, 0x404040, 0.9);
+    const key = mk(THREE?.DirectionalLight, 0xfff8f2, 1.22);
+    const fill = mk(THREE?.DirectionalLight, 0xfff8f2, 0);
+    const rim = mk(THREE?.DirectionalLight, 0xfff8f2, 0);
+    const hemi = mk(THREE?.HemisphereLight, 0xfff6f0, 0xe8dcd8, 0.30);
     if (key) key.name = "ws-studio-key";
     if (fill) fill.name = "ws-studio-fill";
     if (rim) rim.name = "ws-studio-rim";
@@ -676,30 +676,26 @@
     "roughnessMap", "metalnessMap"
   ]);
 
-  // MToon screen extrusion is factor * viewportHeight / 2 at a silhouette.
-  // Size against the docked 280 CSS px height, retaining authored ratios until
-  // the 1.1..1.5 device-pixel safety clamp. Studio scales proportionally.
+  // Preserve authored MToon outline mode, width, lighting mix, and ink color
+  // (e.g. worldCoordinates 0.0008, outlineLightingMixFactor 0, dark ink RGB).
+  // Only restore visibility and guard invalid/runaway widths (NaN, negative, or
+  // > 0.02 m worldCoordinates / > 0.05 screenCoordinates) so calibrated cel
+  // outlines are never diluted or converted to chunky screen-space strokes.
+  const WORLD_OUTLINE_MAX = 0.02;
+  const WORLD_OUTLINE_FALLBACK = 0.0008;
+  const SCREEN_OUTLINE_MAX = 0.05;
+  const SCREEN_OUTLINE_FALLBACK = 0.005;
   const normalizedOutlines = new WeakSet();
-  function normalizeOutline(mat, renderer) {
+  function normalizeOutline(mat) {
     if (!mat.isOutline || mat.outlineWidthMode === "none" || normalizedOutlines.has(mat)) return false;
     normalizedOutlines.add(mat);
-    const rawDpr = renderer?.getPixelRatio?.();
-    const maxDpr = C.MAX_STAGE_DPR || 1.5;
-    const dpr = Number.isFinite(rawDpr) && rawDpr > 0
-      ? rawDpr
-      : Math.min(maxDpr, Math.max(1, window.devicePixelRatio || 1));
-    const ratio = Number.isFinite(mat.outlineWidthFactor) ? mat.outlineWidthFactor / 0.0008 : 1;
-    mat.outlineWidthFactor = clamp(1.5 * ratio, 1.1, 1.5) / (140 * dpr);
-    // The MToon setter itself increments material.version (needsUpdate).
-    if (mat.outlineWidthMode !== "screenCoordinates") mat.outlineWidthMode = "screenCoordinates";
-    mat.outlineLightingMixFactor = Math.max(0.8, mat.outlineLightingMixFactor || 0);
-    // Shader multiplies outlineColor by mix(white, lit surface, lightingMix):
-    // black remains black at every mix value. Lift only near-black channels.
-    const color = mat.outlineColorFactor;
-    if (color) {
-      color.r = Math.max(color.r, 0.04);
-      color.g = Math.max(color.g, 0.03);
-      color.b = Math.max(color.b, 0.025);
+    const isScreen = mat.outlineWidthMode === "screenCoordinates";
+    const maxW = isScreen ? SCREEN_OUTLINE_MAX : WORLD_OUTLINE_MAX;
+    const rawW = mat.outlineWidthFactor;
+    if (!Number.isFinite(rawW) || rawW < 0) {
+      mat.outlineWidthFactor = isScreen ? SCREEN_OUTLINE_FALLBACK : WORLD_OUTLINE_FALLBACK;
+    } else if (rawW > maxW) {
+      mat.outlineWidthFactor = maxW;
     }
     mat.visible = true;
     return true;
@@ -721,7 +717,7 @@
       if (!mat || seenMats.has(mat)) return;
       seenMats.add(mat);
       if (mat.isOutline) {
-        if (normalizeOutline(mat, renderer)) stats.outlinesNormalized++;
+        if (normalizeOutline(mat)) stats.outlinesNormalized++;
         return;
       }
       if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {

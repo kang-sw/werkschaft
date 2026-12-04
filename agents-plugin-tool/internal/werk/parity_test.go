@@ -26,7 +26,7 @@ func TestWerkLoadsOnlyRequestedSkill(t *testing.T) {
 			}}},
 		})
 		must(t, err)
-		a.runTurn(context.Background(), "Load the fixture")
+		a.runTurn(context.Background(), nil, "Load the fixture")
 		must(t, a.Close())
 		requests := endpoint.requests()
 		if len(requests) != 2 || loads != 1 {

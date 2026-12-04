@@ -362,7 +362,7 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
-	result, problems := wswhiteboard.Query(rec.Whiteboard, args["payload"])
+	result, problems := wswhiteboard.QueryWithHolds(rec.Whiteboard, rec.boardHeld, args["payload"])
 	if len(problems) > 0 {
 		return toolErrorTextResponse(id, s.whiteboardRefusal(tool, problems))
 	}

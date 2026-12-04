@@ -95,6 +95,8 @@ type Registration struct {
 	// root is not in a repository, and from an older ws-mcp; the rail then
 	// reads the root's .git itself (railRepoRoot).
 	GitCommonDir string `json:"git_common_dir,omitempty"`
+	// Branch is optional display evidence captured by an existing in-memory reader.
+	Branch       string `json:"branch,omitempty"`
 	RegisteredAt string `json:"registered_at,omitempty"`
 	// HeartbeatAt is refreshed every HeartbeatInterval while the serving
 	// ws-mcp runs and the session made a keyed call recently.

@@ -406,7 +406,7 @@ describe('direct mode', () => {
     await tick()
     expect(h.submitted.length).toBe(1)
     expect(h.submitted[0]!.split('[senders:').length).toBe(2)
-    expect(h.submitted[0]).toContain('\n[senders: id:a = Worker A]\n\nmail from id:a (t1):\nfirst\n\nmail from p@machine:\nsecond\n\nmail from id:a:\nthird')
+    expect(h.submitted[0]).toContain('\n[senders: Worker A : id:a]\n\nmail from id:a (t1):\nfirst\n\nmail from p@machine:\nsecond\n\nmail from id:a:\nthird')
   })
 
   test('an empty drain backs off instead of hot-looping', async () => {
@@ -1259,18 +1259,19 @@ describe('pure helpers', () => {
     const a2 = { reply_to: 'id:a', label: 'Worker A', content: 'three' }
     const plain = { from: 'q@machine', content: 'no label' }
     const system = { label: 'pi:childone', content: 'system mail' }
-    expect(mailLegend([a, b, a2, plain, system])).toBe('[senders: id:a = Worker A; p@machine = Peer]')
+    expect(mailLegend([a, b, a2, plain, system])).toBe('[senders: Worker A : id:a; Peer : p@machine]')
     // No labeled addressed sender: no legend. A senderless label is its handle, not an entry.
     expect(mailLegend([plain, system, { raw: 'x' }])).toBe('')
     expect(mailLegend([])).toBe('')
-    // A label is one line without ';' or ']' and at most 32 code points.
-    expect(mailLegend([{ from: 'x@y', label: 'a;b]\nc', content: 'm' }])).toBe('[senders: x@y = ab c]')
+    expect(mailLegend([{ from: 'id:a', label: '$(SameRepo) / topic (task) / Worker', content: 'm' }])).toBe('[senders: $(SameRepo) / topic (task) / Worker : id:a]')
+    // A label is one line without ';' or ']' and at most 120 code points.
+    expect(mailLegend([{ from: 'x@y', label: 'a;b]\nc', content: 'm' }])).toBe('[senders: ab c : x@y]')
     expect(mailLegend([{ from: 'x@y', label: ';]', content: 'm' }])).toBe('')
-    expect(mailLegend([{ from: 'x@y', label: '가'.repeat(40), content: 'm' }])).toBe(`[senders: x@y = ${'가'.repeat(32)}]`)
+    expect(mailLegend([{ from: 'x@y', label: '가'.repeat(140), content: 'm' }])).toBe(`[senders: ${'가'.repeat(120)} : x@y]`)
 
     const head = '[ws mailbox] 3 message(s) arrived for session_key k. They were already received through R; do not call it again for these.'
     const batch = formatBatch('ws mailbox', 'R', 'k', [a, plain, a2])
-    expect(batch).toBe(`${head}\n[senders: id:a = Worker A]\n\n${formatEnvelope(a)}\n\n${formatEnvelope(plain)}\n\n${formatEnvelope(a2)}`)
+    expect(batch).toBe(`${head}\n[senders: Worker A : id:a]\n\n${formatEnvelope(a)}\n\n${formatEnvelope(plain)}\n\n${formatEnvelope(a2)}`)
     // Heads and bodies are what they are without labels.
     expect(formatEnvelope(a)).toBe('mail from id:a (t1):\none')
     expect(formatBatch('ws mailbox', 'R', 'k', [plain])).toBe(`${head.replace('3 message', '1 message')}\n\n${formatEnvelope(plain)}`)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -92,6 +93,13 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 		}
 	}
 	c.summaryCache = cache
+	// Publish independent immutable maps: actor-owned state stays private.
+	snapshot := cache
+	snapshot.mode = maps.Clone(cache.mode)
+	snapshot.targets = maps.Clone(cache.targets)
+	snapshot.tiers = maps.Clone(cache.tiers)
+	snapshot.selfSupported = maps.Clone(cache.selfSupported)
+	c.summarySnapshot.Store(&snapshot)
 }
 
 func summaryTierCeiling(recorded string) string {

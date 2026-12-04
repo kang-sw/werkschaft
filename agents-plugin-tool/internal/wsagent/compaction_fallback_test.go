@@ -79,7 +79,7 @@ func TestNativeFallbackThresholdPoint(t *testing.T) {
 		{"minimum", wsconfig.Threshold{Tokens: 250_000}, 1_000_000, 100, 250_000},
 		{"percent_wins", wsconfig.Threshold{Percent: 20, Tokens: 250_000}, 1_000_000, 120, 240_000},
 		{"disabled", wsconfig.Threshold{}, 1_000_000, 120, math.Inf(1)},
-		{"missing_window", wsconfig.Threshold{Tokens: 250_000}, 0, 120, math.Inf(1)},
+		{"missing_window", wsconfig.Threshold{Tokens: 250_000}, 0, 120, 300_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &conv{compactHard: tc.hard, compactNativeFallbackPercent: tc.percent}

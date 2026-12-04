@@ -805,3 +805,35 @@ func (src *DashboardSessionSource) contactsFrom(reg wsdashboard.Registration, re
 	}
 	return out
 }
+
+// SetBoardHolds applies a user batch without advancing board generation.
+func (src *DashboardSessionSource) SetBoardHolds(reg wsdashboard.Registration, itemIDs []int, held bool) ([]int, []int, bool, error) {
+	if src.store.boards == nil {
+		return nil, nil, false, errWhiteboardOwner
+	}
+	dir := src.store.boards.boardDirForReplyID(reg.ReplyID)
+	run := func() ([]int, []int, bool, error) {
+		var changed, ids []int
+		var hasBoard bool
+		err := src.store.boards.useDirectory(dir, reg.Project, "", nil, true, func(slot *whiteboardSlot) error {
+			if slot.board == nil {
+				return nil
+			}
+			hasBoard = true
+			var err error
+			changed, ids, err = slot.board.SetHolds(itemIDs, held)
+			return err
+		})
+		return changed, ids, hasBoard, err
+	}
+	changed, ids, hasBoard, err := run()
+	if err != nil || hasBoard {
+		return changed, ids, hasBoard, err
+	}
+	// If the session's board still lives only in a legacy record, import it
+	// once before reporting no board.
+	if _, _, record, ok, lerr := src.lookupRecord(reg); !ok || lerr != nil || record.Whiteboard == nil {
+		return nil, nil, false, lerr
+	}
+	return run()
+}

@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 )
@@ -164,8 +162,10 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if !s.toolAllowed(params.Name) {
 		return errorResponse(req.ID, -32601, fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), params.Name))
 	}
-	if opts.doInner && s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, params.Name) {
-		return toolErrorTextResponse(req.ID, params.Name+": permission denied: read-only ws/do calls require ChildSafeWSTools")
+	if opts.doInner {
+		if refusal := s.readOnlyChildSafeRefusal(params.Name); refusal != "" {
+			return toolErrorTextResponse(req.ID, refusal)
+		}
 	}
 	if refusal := s.permissionRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)

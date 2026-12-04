@@ -236,6 +236,7 @@
     var node = preview.node, ph = preview.placeholder;
     var preScrollTop = opts && opts.discard ? 0 : node.scrollTop || 0;
     if (!(opts && opts.keepLiveAttr)) node.removeAttribute("data-overview-live");
+    if (!(opts && opts.keepLiveAttr) && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
     if (doc.activeElement && node.contains && node.contains(doc.activeElement) && doc.activeElement.blur) doc.activeElement.blur();
     if (ph && ph.parentNode) {
       if (ph.style && ph.style.top) node.style.top = ph.style.top;
@@ -286,6 +287,7 @@
     node.setAttribute("data-overview-live", "");
     preview.node = node; preview.placeholder = ph; preview.key = keyOf(node);
     syncPreviewMark();
+    if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
     if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle({ skipVirtual: true });
     setPreviewLoading(node.hasAttribute("data-wb-stub"));
     if (o.onPreview) o.onPreview(node);
@@ -573,7 +575,10 @@
     } catch (e) { /* show the hint if storage is denied */ }
     if (o.toast && window.wsT) o.toast(window.wsT("js.board.overview.hint"));
   }
-  function changed() { if (o.changed) o.changed(); }
+  function changed() {
+    if (o.changed) o.changed();
+    if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
+  }
   function notifyDone() {
     callbacks.splice(0).forEach(function (fn) { fn(); });
     if (!on && releaseCallbacks.length) releaseCallbacks.splice(0).forEach(function (fn) { fn(); });
@@ -634,6 +639,7 @@
         select(live);
       }
       if (liveKeep) liveKeep.removeAttribute("data-overview-live");
+      if (liveKeep && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
       flash(live);
       if (!(options && options.keep)) {
         if (live.getAttribute("tabindex") === null) live.setAttribute("tabindex", "-1");
@@ -641,6 +647,7 @@
       }
     } else {
       if (liveKeep) liveKeep.removeAttribute("data-overview-live");
+      if (liveKeep && window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
       if (!(options && options.keep)) {
         var btn = o && o.toolbar && o.toolbar.querySelector(".board-overview");
         if (btn) btn.focus({ preventScroll: true });

@@ -8,7 +8,7 @@ import (
 )
 
 // mailbox_legend.go renders the sender legend: one generated line per
-// delivered batch, "[senders: <handle> = <label>; ...]", naming the display
+// delivered batch, "[senders: <label> : <handle>; ...]", naming the display
 // label of each distinct sender that has one. Labels are resolved when the
 // batch is delivered, from the daemon's in-memory views (MailLabelFunc), and
 // never stored: no envelope, held text, or message head or body carries one,
@@ -28,7 +28,7 @@ type mailLegendSender struct {
 
 // mailLegendLine is the legend for senders, in first-appearance order with
 // one entry per distinct handle that has a label; "" when none has one.
-func (s *Server) mailLegendLine(senders []mailLegendSender) string {
+func (s *Server) mailLegendLine(root string, senders []mailLegendSender) string {
 	seen := map[string]bool{}
 	var parts []string
 	for _, sender := range senders {
@@ -36,8 +36,8 @@ func (s *Server) mailLegendLine(senders []mailLegendSender) string {
 			continue
 		}
 		seen[sender.handle] = true
-		if label := s.mailLabel(sender.replyID); label != "" {
-			parts = append(parts, sender.handle+" = "+label)
+		if label := s.mailLabel(root, sender.replyID); label != "" {
+			parts = append(parts, label+" : "+sender.handle)
 		}
 	}
 	if len(parts) == 0 {
@@ -70,7 +70,7 @@ func (s *Server) labelEnvelopes(envelopes []wsmailbox.Envelope, root string) []w
 		if m.From == "" && m.ReplyTo == "" {
 			continue
 		}
-		if label := s.mailLabel(s.labelSenderReplyID(m, root)); label != "" {
+		if label := s.mailLabel(root, s.labelSenderReplyID(m, root)); label != "" {
 			out[i].Label = label
 		}
 	}
@@ -112,7 +112,7 @@ func (m *LeadMailbox) Legend(root string, texts, senders []string) []string {
 		}
 		list = append(list, mailLegendSender{handle: handle, replyID: replyID})
 	}
-	legend := m.server.mailLegendLine(list)
+	legend := m.server.mailLegendLine(root, list)
 	if legend == "" {
 		return texts
 	}

@@ -28,7 +28,7 @@ declare namespace ws {
     /**
      * Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only "bare" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.
      * @tier 2
-     * @brief Inspect or change a supported setting at its permitted scope. Omitted value inspects; pass structured objects directly.
+     * @brief Write or reset a setting at its permitted scope; inspect with config.get/config.list; pass structured objects directly.
      */
     function tune(args: {
       /**

@@ -25,6 +25,7 @@ var (
 
 // QueryTopic is one topic of a query result.
 type QueryTopic struct {
+	HeldCount int `json:"held_count,omitempty"`
 	// Name is the topic's key; Stem repeats it for a stemmed topic and is
 	// "" for a stemless one. Label is the name the topic shows.
 	Name, Stem, Label string
@@ -60,6 +61,7 @@ type QueryTopic struct {
 // QueryResult holds topic/item or stream metadata, one direct entry when
 // requested, and counts explaining what the defaults left out.
 type QueryResult struct {
+	Held map[int]bool `json:"held,omitempty"`
 	// references is a render-only snapshot; direct payload retrieval stays raw.
 	references ReferenceLookup
 	// Mode is empty for explicit legacy item/content queries.
@@ -322,7 +324,11 @@ func FormatQuery(r QueryResult) string {
 			sb.WriteString("topic body:\n<<<\n" + t.Body + "\n>>>\n")
 		}
 		for _, item := range t.Items {
-			line := fmt.Sprintf("%s [%s] [%s] %s", FormatID(item.ID), item.Status, item.Class, plainReferences(item.Title, r.references))
+			held := ""
+			if item.Status == StatusOpen && r.Held[item.ID] {
+				held = " [held]"
+			}
+			line := fmt.Sprintf("%s [%s]%s [%s] %s", FormatID(item.ID), item.Status, held, item.Class, plainReferences(item.Title, r.references))
 			if fields := r.Matches[item.ID]; len(fields) > 0 {
 				line += " [match: " + strings.Join(fields, ", ") + "]"
 			}
@@ -366,7 +372,11 @@ func topicLine(t QueryTopic, refs ReferenceLookup) string {
 	if t.Closed {
 		state = "closed"
 	}
-	parts := []string{"items: " + statusCounts(t.Counts)}
+	counts := statusCounts(t.Counts)
+	if t.HeldCount > 0 {
+		counts = strings.Replace(counts, fmt.Sprintf("open %d", t.Counts[StatusOpen]), fmt.Sprintf("open %d (%d held)", t.Counts[StatusOpen], t.HeldCount), 1)
+	}
+	parts := []string{"items: " + counts}
 	if t.BodyLen > 0 {
 		parts = append(parts, fmt.Sprintf("body: %d chars", t.BodyLen))
 	}

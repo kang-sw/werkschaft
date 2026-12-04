@@ -163,6 +163,7 @@ type mailboxHistoryOut struct {
 	ID           string  `json:"id"`
 	Direction    string  `json:"direction"`
 	Counterparty string  `json:"counterparty"`
+	Label        string  `json:"label,omitempty"`
 	Time         string  `json:"time"`
 	Title        string  `json:"title"`
 	Body         *string `json:"body,omitempty"`
@@ -172,6 +173,7 @@ type mailboxReadOut struct {
 	ID           string `json:"id"`
 	Direction    string `json:"direction"`
 	Counterparty string `json:"counterparty"`
+	Label        string `json:"label,omitempty"`
 	Time         string `json:"time"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
@@ -183,7 +185,8 @@ func (s *Server) handleMailboxHistory(id json.RawMessage, args map[string]any) r
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	if _, found := s.lookupSession(sessionKey); !found {
+	entry, found := s.lookupSession(sessionKey)
+	if !found {
 		return toolTextResponse(id, "", mailboxUnknownSessionError(tool))
 	}
 	limit := intFromArgument(args["limit"], mailboxHistoryDefaultLimit)
@@ -236,6 +239,7 @@ func (s *Server) handleMailboxHistory(id json.RawMessage, args map[string]any) r
 			ID:           mailboxHistoryID(r.Name),
 			Direction:    r.Direction,
 			Counterparty: r.Counterparty,
+			Label:        s.mailLabel(entry.root, s.labelHandleReplyID(r.Counterparty, entry.root)),
 			Time:         r.Time,
 			Title:        r.Title,
 		}
@@ -261,7 +265,7 @@ func (s *Server) handleMailboxHistory(id json.RawMessage, args map[string]any) r
 		if item.Direction == mailboxHistorySent {
 			preposition = "to"
 		}
-		fmt.Fprintf(&b, "[%s] %s %s %s (%s): %s\n", item.Time, item.Direction, preposition, item.Counterparty, item.ID, item.Title)
+		fmt.Fprintf(&b, "[%s] %s %s %s (%s): %s\n", item.Time, item.Direction, preposition, (mailGroupMemberOut{Address: item.Counterparty, Label: item.Label}).text(), item.ID, item.Title)
 		if item.Body != nil {
 			b.WriteString(*item.Body)
 			if !strings.HasSuffix(*item.Body, "\n") {
@@ -279,7 +283,8 @@ func (s *Server) handleMailboxRead(id json.RawMessage, args map[string]any) resp
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	if _, found := s.lookupSession(sessionKey); !found {
+	entry, found := s.lookupSession(sessionKey)
+	if !found {
 		return toolTextResponse(id, "", mailboxUnknownSessionError(tool))
 	}
 	rawID, _ := args["id"].(string)
@@ -322,6 +327,7 @@ func (s *Server) handleMailboxRead(id json.RawMessage, args map[string]any) resp
 		ID:           mailboxHistoryID(matched.Name),
 		Direction:    matched.Direction,
 		Counterparty: matched.Counterparty,
+		Label:        s.mailLabel(entry.root, s.labelHandleReplyID(matched.Counterparty, entry.root)),
 		Time:         matched.Time,
 		Title:        matched.Title,
 		Body:         matched.Body,
@@ -330,7 +336,7 @@ func (s *Server) handleMailboxRead(id json.RawMessage, args map[string]any) resp
 		return toolJSONResponse(id, out, nil)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "id: %s\ndirection: %s\ncounterparty: %s\ntime: %s\n\n%s", out.ID, out.Direction, out.Counterparty, out.Time, out.Body)
+	fmt.Fprintf(&b, "id: %s\ndirection: %s\ncounterparty: %s\ntime: %s\n\n%s", out.ID, out.Direction, (mailGroupMemberOut{Address: out.Counterparty, Label: out.Label}).text(), out.Time, out.Body)
 	if !strings.HasSuffix(out.Body, "\n") {
 		b.WriteString("\n")
 	}
