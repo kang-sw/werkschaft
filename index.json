@@ -505,9 +505,6 @@
         }
       }
     },
-    "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
-      "registered_at": "2026-12-03T22:24:12Z"
-    },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
     },
@@ -516,6 +513,9 @@
     },
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
+    },
+    "261205-feat-board-unified-note-popup-and-voice-provenance": {
+      "registered_at": "2026-12-04T22:03:48Z"
     },
     "261205-feat-compaction-summary-carryover-and-rolling-dialog": {
       "registered_at": "2026-12-04T21:48:07Z"
