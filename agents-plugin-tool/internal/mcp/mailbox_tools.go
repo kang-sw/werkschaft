@@ -140,7 +140,7 @@ func (s *Server) deliverMailboxCopy(sessionKey string, entry sessionEntry, sende
 	var targetPath string
 	var targetErr error
 	if addr.Kind == wsmailbox.AddressSlug {
-		targetPath, targetErr = s.mailboxPaths().ForScope(addr.Scope, entry.root)
+		targetPath, targetErr = s.resolveMailboxScope(addr.Scope, entry.root)
 	}
 	return s.deliverMailboxCopyAt(sessionKey, entry, sender, addr, targetPath, targetErr, content, now)
 }
@@ -258,7 +258,7 @@ func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) resp
 	}
 	var b strings.Builder
 	// The sender legend, when a sender has a label, is the first line.
-	if legend := s.mailLegendLine(s.envelopeLegendSenders(drained, entry.root)); legend != "" {
+	if legend := s.mailLegendLine(entry.root, s.envelopeLegendSenders(drained, entry.root)); legend != "" {
 		b.WriteString(legend + "\n")
 	}
 	for _, m := range drained {
@@ -288,7 +288,7 @@ func (s *Server) claimMail(sessionKey string, entry sessionEntry, automatic bool
 	} else if isOwner {
 		identity = id
 		ownNamed = identity.address()
-		if path, perr := s.mailboxPaths().ForScope(identity.Scope, entry.root); perr != nil {
+		if path, perr := s.resolveMailboxScope(identity.Scope, entry.root); perr != nil {
 			readErrs = append(readErrs, fmt.Errorf("named-inbox path: %w", perr))
 		} else {
 			namedPath = path
@@ -429,7 +429,7 @@ func (s *Server) handleMailboxLookupPeers(id json.RawMessage, args map[string]an
 	}
 	scope := wsmailbox.Scope(scopeRaw)
 
-	path, perr := s.mailboxPaths().ForScope(scope, entry.root)
+	path, perr := s.resolveMailboxScope(scope, entry.root)
 	if perr != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, perr))
 	}
@@ -685,7 +685,7 @@ func (s *Server) mailboxPiggybackBadge(sessionKey string) string {
 	if identity.Active {
 		s.refreshMailboxPresenceHeartbeat(record.Root)
 		if isOwner, _, oerr := s.mailboxOwnerCheck(sessionKey, record.Root); oerr == nil && isOwner {
-			if path, perr := s.mailboxPaths().ForScope(identity.Scope, record.Root); perr == nil {
+			if path, perr := s.resolveMailboxScope(identity.Scope, record.Root); perr == nil {
 				if _, _, queue, lerr := s.mailboxPaths().Store().NamedQueue(path, identity.Name); lerr == nil {
 					if len(queue) > 0 {
 						unread += len(queue)

@@ -16,15 +16,15 @@ import (
 
 // TestCleanMailLabel pins label safety on the generated lines: newlines
 // become spaces, ';' and ']' are dropped, space runs collapse, and the
-// result is cut to 32 runes (not bytes).
+// result is cut to 120 runes (not bytes).
 func TestCleanMailLabel(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"EXEC 4", "EXEC 4"},
 		{"line one\nline two\r\nthree", "line one line two three"},
 		{"a; b] [c]", "a b [c"},
 		{"  spaced   out  ", "spaced out"},
-		{strings.Repeat("가", 40), strings.Repeat("가", 32)},
-		{strings.Repeat("x", 31) + " tail", strings.Repeat("x", 31)},
+		{strings.Repeat("가", 140), strings.Repeat("가", 120)},
+		{strings.Repeat("x", 119) + " tail", strings.Repeat("x", 119)},
 		{";]\n", ""},
 	} {
 		if got := cleanMailLabel(tc.in); got != tc.want {
@@ -58,22 +58,25 @@ func TestTrimMailLegendTakesOnlyTheGeneratedLine(t *testing.T) {
 // TestMailLegendLine pins the legend line: one entry per distinct handle
 // with a label, in first-appearance order; none without a labeled sender.
 func TestMailLegendLine(t *testing.T) {
-	s := NewServerWithOptions(ServerOptions{Env: []string{}, MailLabels: func(id string) string {
+	s := NewServerWithOptions(ServerOptions{Env: []string{}, MailLabels: func(root, id string) string {
+		if root != "viewer" {
+			t.Fatalf("viewer root = %q", root)
+		}
 		return map[string]string{"r1": "One", "r2": "Two\n;]"}[id]
 	}})
 	defer s.Close()
-	got := s.mailLegendLine([]mailLegendSender{
+	got := s.mailLegendLine("viewer", []mailLegendSender{
 		{"id:r2", "r2"}, {"id:none", "none"}, {"alice@machine", "r1"}, {"id:r2", "r2"}, {"system", ""},
 	})
-	if want := "[senders: id:r2 = Two; alice@machine = One]"; got != want {
+	if want := "[senders: Two : id:r2; One : alice@machine]"; got != want {
 		t.Fatalf("legend = %q, want %q", got, want)
 	}
-	if got := s.mailLegendLine([]mailLegendSender{{"id:none", "none"}, {"system", ""}}); got != "" {
+	if got := s.mailLegendLine("viewer", []mailLegendSender{{"id:none", "none"}, {"system", ""}}); got != "" {
 		t.Fatalf("a batch without a labeled sender has a legend: %q", got)
 	}
 	unlabeled := NewServerWithOptions(ServerOptions{Env: []string{}})
 	defer unlabeled.Close()
-	if got := unlabeled.mailLegendLine([]mailLegendSender{{"id:r1", "r1"}}); got != "" {
+	if got := unlabeled.mailLegendLine("viewer", []mailLegendSender{{"id:r1", "r1"}}); got != "" {
 		t.Fatalf("a server without a label view has a legend: %q", got)
 	}
 }
@@ -85,7 +88,12 @@ func TestMailLegendLine(t *testing.T) {
 func TestMailboxRecvShowsTheSenderLegend(t *testing.T) {
 	f := newFanOutFixture(t)
 	labels := map[string]string{wsmailbox.ReplyID(f.workerKey): "Worker\nOne"}
-	f.alice.mailLabels = func(id string) string { return labels[id] }
+	f.alice.mailLabels = func(root, id string) string {
+		if root != f.root {
+			t.Fatalf("recv viewer root = %q", root)
+		}
+		return labels[id]
+	}
 	workerAddr := wsmailbox.ReplyIDPrefix + wsmailbox.ReplyID(f.workerKey)
 
 	// A batch with no labeled sender has no legend.
@@ -102,7 +110,7 @@ func TestMailboxRecvShowsTheSenderLegend(t *testing.T) {
 	queued := peekAliceMail(t, f)
 	out := callToolWithKey(t, f.alice, 5, f.aliceKey, "mailbox.recv", nil)
 	legend, rest, _ := strings.Cut(out, "\n")
-	if legend != "[senders: "+workerAddr+" = Worker One]" {
+	if legend != "[senders: Worker One : "+workerAddr+"]" {
 		t.Fatalf("legend line = %q in %q", legend, out)
 	}
 	var want strings.Builder
@@ -221,7 +229,10 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 	}
 	var mu sync.Mutex
 	labels := map[string]string{"senderone": "One", wsmailbox.ReplyID(f.aliceKey): "Alice"}
-	mail := NewLeadMailbox(stateDir).WithLabels(func(id string) string {
+	mail := NewLeadMailbox(stateDir).WithLabels(func(root, id string) string {
+		if root != f.root {
+			t.Fatalf("lead viewer root = %q", root)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		return labels[id]
@@ -239,7 +250,7 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 
 	// A turn of held texts: the senders come from the heads.
 	got := mail.Legend(f.root, texts, nil)
-	legend := "[senders: id:senderone = One; alice@worktree = Alice]"
+	legend := "[senders: One : id:senderone; Alice : alice@worktree]"
 	if want := head + "\n" + legend + "\n\n" + firstEnvelope; got[0] != want {
 		t.Fatalf("legend on the batch head:\n got %q\nwant %q", got[0], want)
 	}
@@ -250,7 +261,7 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 	}
 	// Drain's senders, when given, name the label source; a submission of
 	// the first text alone names only its sender.
-	if byDrain := mail.Legend(f.root, texts[:1], []string{"senderone"}); byDrain[0] != head+"\n[senders: id:senderone = One]\n\n"+firstEnvelope {
+	if byDrain := mail.Legend(f.root, texts[:1], []string{"senderone"}); byDrain[0] != head+"\n[senders: One : id:senderone]\n\n"+firstEnvelope {
 		t.Fatalf("legend from Drain's sender = %q", byDrain[0])
 	}
 
@@ -258,7 +269,7 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 	// first line ahead of a headless text; an unlabeled one has none.
 	labels["sendertwo"] = "Two"
 	steer := mail.Legend(f.root, texts[1:2], []string{"sendertwo"})
-	if want := "[senders: id:sendertwo = Two]\n\n" + texts[1]; steer[0] != want {
+	if want := "[senders: Two : id:sendertwo]\n\n" + texts[1]; steer[0] != want {
 		t.Fatalf("legend on a headless text:\n got %q\nwant %q", steer[0], want)
 	}
 	if unlabeled := mail.Legend(f.root, texts[3:], nil); unlabeled[0] != texts[3] {
@@ -269,7 +280,7 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 	// report stays as it is.
 	report := "[subagent id:child \"a child\"] turn done\n\nnotes:\nall done"
 	turn := mail.Legend(f.root, []string{report, texts[1]}, nil)
-	if want := "[senders: id:sendertwo = Two]\n\n" + texts[1]; turn[0] != report || turn[1] != want {
+	if want := "[senders: Two : id:sendertwo]\n\n" + texts[1]; turn[0] != report || turn[1] != want {
 		t.Fatalf("legend in a turn led by a report:\n got %q\nwant %q after the report", turn, want)
 	}
 
@@ -277,7 +288,7 @@ func TestLeadMailboxLegendPlacement(t *testing.T) {
 	mu.Lock()
 	labels["senderone"] = "One renamed"
 	mu.Unlock()
-	if later := mail.Legend(f.root, texts[:1], nil); !strings.Contains(later[0], "[senders: id:senderone = One renamed]\n\n") {
+	if later := mail.Legend(f.root, texts[:1], nil); !strings.Contains(later[0], "[senders: One renamed : id:senderone]\n\n") {
 		t.Fatalf("a later submission kept the old label: %q", later[0])
 	}
 
@@ -307,7 +318,7 @@ func TestLeadMailboxDrainKeepsTextsWithoutALegend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mail := NewLeadMailbox(stateDir).WithLabels(func(string) string { return "Everyone" })
+	mail := NewLeadMailbox(stateDir).WithLabels(func(string, string) string { return "Everyone" })
 	defer mail.server.Close()
 	mustSend(t, f.sender, 1, f.workerKey, wsmailbox.ReplyIDPrefix+wsmailbox.ReplyID(f.daveKey), "held")
 	claimed, err := mail.Drain(f.root, f.daveKey, nil)
@@ -317,11 +328,52 @@ func TestLeadMailboxDrainKeepsTextsWithoutALegend(t *testing.T) {
 	if strings.Contains(claimed[0].Text, mailLegendPrefix) || claimed[0].Sender != wsmailbox.ReplyID(f.workerKey) {
 		t.Fatalf("a drained text carries a legend or lost its sender: %+v", claimed[0])
 	}
-	if got := mail.Legend(f.root, []string{claimed[0].Text}, []string{claimed[0].Sender}); !strings.Contains(got[0], "= Everyone]") {
+	if got := mail.Legend(f.root, []string{claimed[0].Text}, []string{claimed[0].Sender}); !strings.Contains(got[0], "Everyone : ") {
 		t.Fatalf("the submission lacks the legend: %q", got[0])
 	}
 	raw, _ := json.Marshal(claimed)
 	if strings.Contains(string(raw), "Everyone") {
 		t.Fatalf("a label reached the claimed mail: %s", raw)
+	}
+}
+
+func TestColdMailboxDisplayLookupDoesNoFileIO(t *testing.T) {
+	setupMailboxTestEnv(t)
+	s := NewServerWithOptions(ServerOptions{Env: []string{}})
+	defer s.Close()
+	root := t.TempDir()
+	// This root has never been routed. Even a missing Git identity must stay
+	// a display cache miss rather than resolving it on the interactive path.
+	before := wsstate.FileIOCounters()
+	if got := s.labelHandleReplyID("alice@worktree", root); got != "" {
+		t.Fatalf("cold label reply ID = %q", got)
+	}
+	if got := s.labelHandleReplyID("alice@clone", root); got != "" {
+		t.Fatalf("cold clone reply ID = %q", got)
+	}
+	if got := s.labelHandleReplyID("alice@machine", root); got != "" {
+		t.Fatalf("cold machine reply ID = %q", got)
+	}
+	after := wsstate.FileIOCounters()
+	for key, count := range after {
+		if count != before[key] {
+			t.Fatalf("cold label lookup added %s = %d", key, count-before[key])
+		}
+	}
+	// Ordinary routing may resolve a path; the later display lookup reuses it.
+	path, err := s.resolveMailboxScope(wsmailbox.ScopeWorktree, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = wsstate.FileIOCounters()
+	got, err := s.mailboxLabelPath(wsmailbox.ScopeWorktree, root)
+	if err != nil || got != path {
+		t.Fatalf("warm display path = %q, %v; want %q", got, err, path)
+	}
+	after = wsstate.FileIOCounters()
+	for key, count := range after {
+		if count != before[key] {
+			t.Fatalf("warm label lookup added %s = %d", key, count-before[key])
+		}
 	}
 }

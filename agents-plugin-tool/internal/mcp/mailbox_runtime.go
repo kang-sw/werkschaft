@@ -228,7 +228,7 @@ func (s *Server) ensureMailboxRegistered(root string) {
 		s.mailbox.registered = true
 		s.mailbox.registeredRoot = root
 		s.mailbox.registeredMu.Unlock()
-		path, err := s.mailboxPaths().ForScope(identity.Scope, root)
+		path, err := s.resolveMailboxScope(identity.Scope, root)
 		if err != nil {
 			s.debugEvent("mailbox.register_error", map[string]any{"error": err.Error()})
 			return
@@ -339,7 +339,7 @@ func (s *Server) writeMailboxPresenceLastSeen(identity mailboxIdentity, root str
 	if identity.Scope != wsmailbox.ScopeMachine && strings.TrimSpace(root) == "" {
 		return
 	}
-	path, err := s.mailboxPaths().ForScope(identity.Scope, root)
+	path, err := s.resolveMailboxScope(identity.Scope, root)
 	if err != nil {
 		return
 	}
@@ -597,7 +597,7 @@ func (s *Server) rebindMailboxOwnerAtFerrule(newSessionKey, parentKey string, sc
 		s.debugEvent("mailbox.rebind_skipped_conflict", map[string]any{"name": identity.Name, "scope": string(identity.Scope)})
 		return
 	}
-	path, err := s.mailboxPaths().ForScope(identity.Scope, root)
+	path, err := s.resolveMailboxScope(identity.Scope, root)
 	if err != nil {
 		return
 	}
@@ -656,7 +656,7 @@ func (s *Server) mailboxOwnerCheck(callerSessionKey string, root string) (isOwne
 	if identity.Scope != wsmailbox.ScopeMachine && strings.TrimSpace(root) == "" {
 		return false, identity, nil
 	}
-	path, perr := s.mailboxPaths().ForScope(identity.Scope, root)
+	path, perr := s.resolveMailboxScope(identity.Scope, root)
 	if perr != nil {
 		return false, identity, perr
 	}
