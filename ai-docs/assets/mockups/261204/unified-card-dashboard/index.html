@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unified Card Dashboard &amp; Gallery Scroll — Interactive Mockup (261204)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline Lucide-compatible SVG sprite (zero external requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <defs>
+      <symbol id="l-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+      <symbol id="l-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="l-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 9 11 12 7 15"/><line x1="13" y1="15" x2="17" y2="15"/></symbol>
+      <symbol id="l-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></symbol>
+      <symbol id="l-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
+      <symbol id="l-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+      <symbol id="l-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+      <symbol id="l-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+      <symbol id="l-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+      <symbol id="l-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
+      <symbol id="l-menu" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></symbol>
+      <symbol id="l-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><line x1="12" y1="4" x2="12" y2="8"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></symbol>
+      <symbol id="l-down" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></symbol>
+      <symbol id="l-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></symbol>
+      <symbol id="l-git" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+      <symbol id="l-map" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18.5" cy="18" r="2.2"/><path d="M10.9 6.9 6.6 16.1M13.1 6.9l4.3 9.2M7.7 18h8.6"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mk-root">
+    <!-- Distinct Top Mockup Preview Bar -->
+    <header class="mk-harness" aria-label="Mockup Preview Controls">
+      <span class="mk-brand">MOCKUP · 261204</span>
+
+      <div class="mk-seg" role="group" aria-label="Viewport Mode">
+        <button type="button" data-vp="wide" aria-pressed="true">Wide (≥ 1100px)</button>
+        <button type="button" data-vp="narrow" aria-pressed="false">Narrow (&lt; 1100px)</button>
+      </div>
+
+      <div class="mk-seg" role="group" aria-label="Theme">
+        <button type="button" data-theme-btn="dark" aria-pressed="true">Dark</button>
+        <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+      </div>
+
+      <div class="mk-actions">
+        <button type="button" class="mk-btn" id="mk-add-term">+ Term</button>
+        <button type="button" class="mk-btn" id="mk-add-files">+ Files</button>
+        <button type="button" class="mk-btn" id="mk-clear-tabs" title="Show minimal [대화 창] | [ + ] state">Clear User Tabs</button>
+        <button type="button" class="mk-btn" id="mk-inspect-mig">Inspect v:1</button>
+        <button type="button" class="mk-btn" id="mk-reset-v1">Reset v:1 Layout</button>
+        <button type="button" class="mk-btn" id="mk-sim-err" aria-pressed="false">Sim Error</button>
+      </div>
+
+      <div class="mk-telemetry" id="mk-telemetry" title="Scroll inside chat body (no SNAP flip) vs scroll wheel over top tab strip (steps left/right)">
+        <span class="mk-dot" aria-hidden="true"></span>
+        <span id="mk-telemetry-tx">Convo: Native Scroll · Strip: Wheel ↑← / ↓→</span>
+      </div>
+    </header>
+
+    <!-- Werkschaft App Shell Preview Frame -->
+    <div class="mk-viewport-wrap" id="mk-vp-wrap" data-viewport="wide">
+      <div class="app-shell" id="app-shell" data-rail-collapsed="false">
+        <!-- 36px Topbar -->
+        <div class="app-top">
+          <button type="button" class="tph tph-back" id="rail-toggle" title="Toggle session rail" aria-label="Toggle session rail">
+            <svg class="li"><use href="#l-menu"/></svg>
+          </button>
+          <span class="tph tph-id">
+            <span class="hb" data-h="agy">Ag</span>
+            <span class="tph-ws">devenv · develop</span>
+            <span class="tph-lbl">Unified Card Dashboard</span>
+            <span class="tph-seq">#42</span>
+          </span>
+          <span class="sse-pill" id="sse-pill">
+            <span class="sse-dot"></span>
+            <span>Live</span>
+          </span>
+          <span class="top-spacer"></span>
+          <span class="tph">
+            <span class="chip-pill" id="top-layout-badge">v:2 (migrated from v:1)</span>
+          </span>
+        </div>
+
+        <!-- Body: Session Rail + Inset Stage Well -->
+        <div class="app-body">
+          <aside class="session-rail" aria-label="Session Rail">
+            <div class="rail-hd">
+              <span>SESSIONS</span>
+              <span class="chip-pill">3 live</span>
+            </div>
+            <div class="rail-ws">
+              <span>devenv</span>
+              <span class="chip-pill">develop</span>
+            </div>
+            <div class="rail-row cur">
+              <span class="hb" data-h="agy">Ag</span>
+              <span>Unified Card Dashboard</span>
+              <span class="sub">#42</span>
+            </div>
+            <div class="rail-row">
+              <span class="hb" data-h="claude">Cl</span>
+              <span>Layout Explorer</span>
+              <span class="sub">tool</span>
+            </div>
+            <div class="rail-row">
+              <span class="hb" data-h="codex">Co</span>
+              <span>MockWriter</span>
+              <span class="sub">think</span>
+            </div>
+          </aside>
+
+          <main class="stage-well" id="stage-well">
+            <!-- LEFT PANE: Conversation Gallery (or Unified Column in Narrow mode) -->
+            <section class="pane-left" id="pane-left" aria-label="Conversation Gallery">
+              <div class="conv-gal" id="conv-gal">
+                <!-- (2091)=a & (2093)=a: Horizontal .gal-rail circular icon strip: [대화 창] | [user dots...] [ + ] -->
+                <header class="conv-strip" id="conv-strip" aria-label="Conversation Gallery Navigation">
+                  <div class="conv-sys-group" id="conv-sys-group" role="group" aria-label="System panel"></div>
+                  <span class="conv-strip-sep" role="separator" aria-orientation="vertical" aria-hidden="true"></span>
+                  <div class="conv-tabs-scroll" id="conv-tabs-scroll" role="tablist"></div>
+                  <button type="button" class="gal-dot empty conv-dot-add" id="conv-tab-add" title="새 탭 추가 (Files / Term / Web / Memo)" aria-label="Add tab" aria-expanded="false">+</button>
+                  <span class="conv-wheel-hint" id="conv-wheel-hint" title="이 가로 아이콘 바 위에서 마우스 휠을 위/아래로 굴리면 좌/우 페이지로 이동합니다">
+                    <span>휠 ↑← ↓→</span>
+                  </span>
+                  <div class="conv-tab-drop-line" id="conv-tab-drop-line"></div>
+                </header>
+
+                <!-- Add Tab Popover -->
+                <div class="conv-add-pop" id="conv-add-pop" hidden>
+                  <button type="button" data-new-kind="terminal"><svg class="li"><use href="#l-terminal"/></svg><span>새 터미널 (Terminal)</span></button>
+                  <button type="button" data-new-kind="files"><svg class="li"><use href="#l-folder"/></svg><span>파일 탐색기 (Files)</span></button>
+                  <button type="button" data-new-kind="web"><svg class="li"><use href="#l-globe"/></svg><span>웹 프리뷰 (Web)</span></button>
+                  <button type="button" data-new-kind="memo"><svg class="li"><use href="#l-file"/></svg><span>세션 메모 (Memo)</span></button>
+                </div>
+
+                <!-- Active Page Viewport -->
+                <div class="conv-viewport" id="conv-viewport"></div>
+              </div>
+            </section>
+
+            <!-- Column Resize Splitter -->
+            <div class="dcv-edge" id="dcv-edge" role="separator" aria-orientation="vertical" title="Drag to resize panes"></div>
+
+            <!-- RIGHT PANE: Whiteboard & Pinned Gallery -->
+            <section class="pane-right" id="pane-right" aria-label="Whiteboard and Pinned Gallery">
+              <div class="right-gal" id="right-gal">
+                <nav class="gal-rail" id="gal-rail" aria-label="Whiteboard &amp; Pinned Gallery Pages"></nav>
+                <div class="right-viewport" id="right-viewport"></div>
+              </div>
+            </section>
+          </main>
+        </div>
+
+        <!-- 26px Global Bottom Status Bar -->
+        <footer class="shell-bottom">
+          <div class="bot-group">
+            <span>Home</span>
+            <span>Memos (2)</span>
+            <span>Settings</span>
+          </div>
+          <div class="bot-group">
+            <span id="bot-drag-hint">Tip: 카드/탭 헤더를 드래그해 좌우 패널 간 도킹·분할 가능</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drag Ghost & Cross-Pane Drop-Zone Overlay -->
+  <div class="drag-ghost" id="drag-ghost" hidden></div>
+  <div class="drop-zone-overlay" id="drop-zone-overlay">
+    <span class="drop-zone-label" id="drop-zone-label"></span>
+  </div>
+
+  <!-- Floating .gal-pop tooltip/preview for circular icon dots -->
+  <div class="gal-pop" id="conv-dot-pop" role="tooltip" hidden></div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <!-- v:1 -> v:2 Migration Inspector Modal -->
+  <div class="mig-backdrop" id="mig-backdrop" hidden>
+    <div class="mig-modal" role="dialog" aria-label="v:1 Layout Migration Inspector">
+      <div class="mig-hd">
+        <span>ws.dashboard.cards.&lt;rid&gt; — v:1 → v:2 Non-Destructive Migration (T0)</span>
+        <button type="button" class="ibtn" id="mig-close" aria-label="Close">
+          <svg class="li"><use href="#l-x"/></svg>
+        </button>
+      </div>
+      <div class="mig-grid">
+        <div class="mig-pane">
+          <h4>Legacy v:1 Blob (Input)</h4>
+          <pre id="mig-v1-json"></pre>
+        </div>
+        <div class="mig-pane">
+          <h4>Live v:2 Unified Layout (Preserves #bgal pages &amp; splits)</h4>
+          <pre id="mig-v2-json"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
