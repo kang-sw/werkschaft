@@ -94,9 +94,10 @@ func TestBoardCardPlacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(data)
+	docked := regexp.MustCompile(`(?m)^  function docked\(u\) \{[^\n]+\}`).FindString(js)
 	order := regexp.MustCompile(`(?s)\n  function order\(base, list, at\) \{.*?\n  \}\n`).FindString(js)
 	settle := regexp.MustCompile(`(?s)\n  function settle\(el, want, fixed, skip\) \{.*?\n  \}\n`).FindString(js)
-	if order == "" || settle == "" {
+	if docked == "" || order == "" || settle == "" {
 		t.Fatal("cards.js holds no order / settle")
 	}
 	board, err := dashboardTestAsset("assets/dashboard.js")
@@ -111,7 +112,7 @@ func TestBoardCardPlacement(t *testing.T) {
 	runNode(t, "board card placement", `
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
-`+order+`function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
+`+docked+order+`function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
 `+settle+`
 // A node is a name; a topic "T<time>" is open and updated then, "X..." is
 // closed or a control. A card "C..." carries its record.
@@ -912,28 +913,13 @@ function bootOld(store, served) {
   page.board = dbody.appendChild(new El("div", page.doc));
   page.board.id = "r-board";
   served().forEach(function (n) { page.board.appendChild(n); });
-  if (o.convo) {
-    page.cvMain = mk("button.gal-dot.main", { "role": "tab", "data-tab-id": "main", "aria-selected": "true" });
-    page.cvDots = mk("div", { id: "conv-user-dots" });
-    page.cvRight = mk("div", { id: "conv-right-group" }, [mk("button", { "data-cv-right": "board" })]);
-    page.cvStrip = mk("header", { id: "conv-strip" }, [
-      mk("div", { id: "conv-sys-group" }, [page.cvMain]),
-      mk("div", { id: "conv-tabs-scroll" }, [page.cvDots, page.cvRight]),
-      mk("button", { id: "conv-tab-add" })
-    ]);
-    page.cvShell = mk("div", { id: "convo-shell" }, [mk("div", { id: "convo" }), mk("textarea", { id: "composer" })]);
-    page.cvPages = mk("div", { id: "conv-pages" });
-    page.cvRoot = dbody.appendChild(mk("section", { id: "conv-gal" }, [page.cvStrip,
-      mk("div", { id: "conv-viewport" }, [page.cvShell, page.cvPages])]));
-  }
   var win = { listeners: {}, getSelection: function () { return null; }, addEventListener: function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }, innerWidth: 1000, innerHeight: 800 };
   new Function("document", "window", "wsT", "getComputedStyle", "requestAnimationFrame", OLD_CARDS)(page.doc, win, wsT, function () { return { overflowY: "visible", gridTemplateColumns: "none" }; }, function () {});
   page.W = win.WsCards;
   check("the fixture is the previous build", [typeof page.W.pinList, typeof win.WsGallery], ["function", "undefined"]);
   page.W.register("k", { open: function (c) { c.title({ name: c.data.name }); c.el.card = c.data.name; } });
   page.W.mount(page.board, {
-    key: o.key || "cards", load: function (k) { return store[k] || null; }, save: function (k, v) { page.writes.push(k); if (v === null) delete store[k]; else store[k] = v; },
-    convo: o.convo ? { root: page.cvRoot, key: (o.key || "cards") + ".convo", ctermKey: "cterm", revealed: function () { page.revealed++; } } : undefined,
+    key: "cards", load: function (k) { return store[k] || null; }, save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
     column: null, shows: function () { return false; }, layout: function () {},
     closed: function (from, done) { done(null); }, adopted: function () {}
   });
@@ -967,6 +953,20 @@ check("the record it read was the gallery build's", JSON.parse(persisted).galler
 // The gallery build reading the previous build's save: one pin per page.
 boot(store, served);
 check("the flat pins migrate back one per page in order", pagesOf(), [["Cb"], ["b"], ["Ca"], ["a"]]);
+// The old writer owns only its legacy key. Its whole-record save cannot see
+// companion cards or an unfolded/unmoved live topic held only in v2 tabs.
+store["cards.convo"] = JSON.stringify({v:2,activeTabId:"cvtab",rev:1,
+  tabs:[{id:"main",main:true},{id:"cvtab",root:{axis:"row",ratio:0.5,a:{card:"cv-card"},b:{topic:"cv-topic"}}}],
+  cards:[{id:"cv-card",kind:"k",data:{name:"Companion"}}]});
+function servedConvo() { return served().concat([topic("cv-topic",500)]); }
+boot(store,servedConvo,{convo:true});
+var companionSnapshot = store["cards.convo"];
+check("legacy has no conv cards or unplaced topic", [JSON.parse(store.cards).cards.some(function(c){return c.id==="cv-card";}),JSON.parse(store.cards).topics.some(function(r){return r.n==="cv-topic";})], [false,false]);
+bootOld(store,servedConvo);
+check("old writer preserves companion byte for byte",store["cards.convo"],companionSnapshot);
+check("old board contains no companion card",page.W.list().some(function(c){return c.id==="cv-card";}),false);
+boot(store,servedConvo,{convo:true});
+check("new reopen recovers companion card/topic", [page.W.list().filter(function(c){return c.convo;}).map(function(c){return c.id;}),page.W.convo.holds(page.doc.querySelector && page.doc.querySelector('section.topic[data-topic="cv-topic"]') || page.cvPages.querySelector('section.topic[data-topic="cv-topic"]'))], [["cv-card"],true]);
 process.stdout.write(bad.join("\n"));
 `)
 }
