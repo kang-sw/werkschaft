@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e6e97816574a7bf0
 sage-review-completeness-reviewed: e6e97816574a7bf0
+completed: 2026-12-04
 ---
 
 # Settings Appearance Tab: 5-Area System Fonts & Companion Messenger Theme Presets
@@ -162,6 +163,30 @@ Owner-approved v2 mockup (commit `1cbc77bba`): `ai-docs/assets/mockups/261204/se
 - Playwright (w5090): Appearance page reachable from nav, `?section=appearance`, and settings search ("font"); each of the 5 areas updates its surface live (computed `font-family` on body, a sample of chrome selectors — rail item, composer, settings row, trace/tool row — conversation, host `code`, xterm `options.fontFamily` ending in `WsNerdSymbols`, messenger popup, a `.bub` and the composer input inside the compact iframe); a stubbed `queryLocalFonts` drives the fuzzy list and keyboard nav and is called once per page session; with the API deleted the picker shows presets + free text only; a reload restores values from `ws_dashboard_fonts`; with storage empty, computed fonts on the same selector sample equal the pre-change defaults; a `<ws:view>` frame's computed fonts are unchanged after setting every area; the gear-menu theme toggle and the Appearance theme control stay in sync.
 - Side-by-side capture of the Appearance page against the mockup.
 
+### Result (444806732) - 2026-12-04
+
+Landed on `impl/develop/grain-ounce-dares` (`a032a8916..444806732`; spine contract `ai-docs/.plans/2026-12/04-1121-appearance-spine.md`):
+- Pure logic `agents-plugin-tool/frontend/src/appearance-fonts.ts` (+ `appearance-fonts.test.ts`): store parse/serialize/sanitize (`;`, `{`, `}`, `<`, case-insensitive `url(`, 256-char cap), `applyFonts` via `setProperty`/`removeProperty`, fuzzy subsequence matcher, `uniqueFamilies`, once-per-session `loadLocalFamilies`, preset normalizer; served as a hashed generated module through a Go asset and `import()`ed from the classic settings fragment (6ea294cbb).
+- Electron: `main-policy.cjs` allows `local-fonts` (permission request and check) only for the pinned dashboard origin; the string is the one in electron 45.3.2's `electron.d.ts` permission unions; no `'unknown'` allow; `desktop/test/main.test.cjs` covers allow/refuse (6ea294cbb).
+- Navigation: `appearance` group/section between `workflow` and `agents-models`, daemon allowlist, MCP `daemon.ui` section enum edited at the toolgen source with `tools_generated.go` + `tools_golden.json` regenerated, 11-locale labels (dad943b35).
+- Font tokens `--ws-font-{ui,chat,code,term,messenger}` in dashboard-owned CSS; host `:root` rebinds `--wb-sans`/`--wb-mono`; compact `:root[data-compact="1"]` rebinds chat/sans to messenger; synchronous head bootstrap in shell, session (incl. Brain) and settings templates; `storage`-event live updates; xterm and PTY preview use `<term>, "WsNerdSymbols"` with a texture-atlas clear; settings-frame `{wsShell:"theme"}` drives shell `setTheme`; Brain receives `{wsShell:"appearance", fontMessenger}` (4206f2b10, d2fb2ced0).
+- Appearance page (`dashboard-settings-appearance.js`/`.css`): Dark/Light control synced with the gear toggle; five font cards with preset pills, lazy fuzzy combobox (keyboard nav, `queryLocalFonts` called once per page session, presets + free text when the API is absent), free text, reset and sample; static search entries (font, terminal, theme, 글꼴) (f962646fb, 3d68c2155).
+- Review/gate fixes: `.ws-cm-popup` rebinds `--wb-sans` to the messenger font so the host composer input/editor follows the messenger area under every preset (ba443c7e6); the `.conv-row` presentation contract pins the tokenized stack (0bf8e3f26); the worktree-page markup check skips the head font bootstrap (444806732).
+
+Verification:
+- `node --test agents-plugin-tool/desktop/test/main.test.cjs` (local): 26/26 pass, incl. "local fonts checks stay pinned to the dashboard origin".
+- w5090 final gate at ba443c7e6: `generate-package-assets.py` changed 0 files, `--check` rc 0; `frontend: node build.mjs --install && npm run verify` rc 0 (TS unit tests incl. `appearance-fonts.test.ts`); `GOOS=windows go vet ./...` rc 0; `go test ./internal/wsi18n ./internal/wspackage ./internal/wsconfigservice` ok; `./internal/mcp` fails only `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance`, which fails identically on an archived `8dab30e38` tree (base-proven).
+- `go test -race ./internal/wsdashboard -count=1 -timeout 50m` exceeded 50 minutes (timeout panic inside the ExecHUD browser tests). The appearance browser/unit tests run earlier in file order and are absent from its FAIL list.
+- Base-vs-branch full `go test -v ./internal/wsdashboard -count=1 -timeout 75m` (non-race, concurrently on w5090): base `8dab30e38` 61 FAIL / 2752 PASS; branch `0bf8e3f26` 65 FAIL / 2756 PASS. Every branch failure also fails at base except `TestWorktreePageGuardsAndTemplate` (its harness cut the page at the first inline `<script>`, which is now the head font bootstrap; harness fixed in 444806732, targeted rerun PASS) and `TestCompanionClipV2Browser` / `TestCompanionWindowModesBrowser` / `TestWrefHoverBrowser` / `TestPermissionUIBrowser`, which pass on targeted w5090 reruns. `TestRailDragLiveBrowser` failed only at base. `TestConversationPresentationStyleContract` (static) passes after 0bf8e3f26.
+- Playwright (w5090, leaf runs): `AppearanceFontsBrowser` (defaults equal page.css stacks, each of 5 areas live on body/rail/composer/settings row/tool row/conversation/code/xterm/messenger popup + host composer input/Brain bubble/Brain composer, reload restore, invalid values, `<ws:view>` isolation, theme bridge sync) and `AppearanceUIBrowser` (nav, `?section=appearance`, search "font", stubbed `queryLocalFonts` called once, keyboard nav, API-absent fallback).
+- compared `ai-docs/assets/mockups/261204/settings-appearance-fonts-themes/captures/phase1/live-dark.png` vs `.../phase1/mockup-dark.png`: match; `live-light.png` vs `mockup-light.png`: match.
+
+Decisions:
+- Over-cap font values are rejected (default), never truncated (spine §1).
+- `daemon.ui` @brief shortened ("local dashboard tab" → "local tab") to stay inside the 28,800-byte tool catalog budget; the golden is produced from `tools()` serialization.
+- Full literal copies of the `--wb-sans`/`--wb-mono` stacks in dashboard-owned CSS became `var()` refs so every host surface follows its area; unset preferences resolve to the same stacks.
+- Electron dogfood probe (`AppData\Local\Werkschaft-Dev`) was not run in this worker: it requires stopping every running `werkschaft-desktop` process, including the owner's installed app. Evidence is the pinned electron 45.3.2 type definitions plus `main.test.cjs`; the probe stays a dogfood step for the owner.
+
 ### Phase 2: Companion Messenger Theme Presets Across Both Renderers
 
 **Depends on Phase 1** (Appearance page and nav).
@@ -186,3 +211,25 @@ Owner-approved v2 mockup (commit `1cbc77bba`): `ai-docs/assets/mockups/261204/se
 - Brand-name check: a review-time grep over the changed files for third-party messenger/product brand names, with the command and its empty result recorded in the phase Result (no committed denylist, since that list would itself contain the names).
 - Size cap: `frontend-compact-composer.test.js` byte-cap assertions stay green.
 - Side-by-side captures of each preset (Dark and Light) against the mockup.
+
+### Result (444806732) - 2026-12-04
+
+Landed on `impl/develop/grain-ounce-dares`:
+- Config key `dashboard.companion_messenger_theme` (enum of the six ids, default `default`, global-only) in the dashboard manifest (package assets regenerated), global-only registration, catalog row `section: "appearance"`/`control: "choice"`, label/description and six literal choice labels in 11 locales, `transfer_portability.go` class `companion` (+ `config_transfer_audit_test.go` entry), named exceptions in both companion-section catalog checks + `config-settings-ui.md`, settings description digests (c2ed31f41).
+- Projection: `CompanionConfig.MessengerTheme` (JSON `messengerTheme`, camelCase like its siblings) + `EffectiveMessengerTheme()` (unknown → `default`, stored value never rewritten); shell initial config and config-change refresh carry it; compact framed pages render `<html data-compact="1" data-cm-theme="...">` for first paint (c2ed31f41, f7e793b43). Settings search skips catalog rows of section `appearance`; the dedicated renderer owns them (ba62f3a52).
+- Preset CSS: `dashboard-companion-messenger-themes.css` (`.ws-cm-popup[data-cm-theme=...]`) and `dashboard-compact-themes.css` (`:root[data-compact="1"][data-cm-theme=...]`), paired dark/light palettes, `default` = today's tokens, registered in the `pages.go` bundles and `asset_source_test.go`; the 40,960-byte cap test covers the new files. Host popup gains optional nodes (sender row with header time, user avatar, in-bubble/outside meta, channel mark, send label/icon, date divider, single "sent" check) hidden by default CSS; host `data-cm-theme` follows the projection live; Brain receives `cmTheme` in the `{wsShell:"appearance"}` message and validates it against the six ids (29d276d57, a7faa4cc4).
+- Appearance gallery (`dashboard-settings-appearance-messenger.js`): six preset cards with thumbnails, live interactive preview built from `.ws-cm-popup` + a static preview modifier, global-scope writes through the config set route, preset search entries; the settings bundle loads the messenger base and themes CSS (62ab10bf0, c727b46bd).
+
+Verification:
+- Go (w5090): `TestCompanionConfigMessengerThemeRefresh`, `TestCompactMessengerThemeFirstPaint` (set value and unknown → `default`), `TestTransferPortabilityInventoryAudit`, catalog/manifest/i18n tests; final gate results as in the Phase 1 Result.
+- Playwright (w5090): `AppearanceMessengerThemesBrowser` (every preset × Dark/Light on host popup and Brain with differing frame/bubble/header colors that match between renderers, live switch via `postMessage` without reload, compact first paint, isolation lock: `iframe.doc-frame`/`iframe.ws-cm-doc` carry no `data-cm-theme`, `--cm-*`, `--ws-cm-*` or `--ws-font-*` and keep computed fonts; host elements outside `.ws-cm-popup` keep computed styles) and `AppearanceMessengerGalleryBrowser` (cards, preview, write, search, settings-chrome isolation).
+- Size cap: `frontend-compact-composer.test.js` byte caps green within `npm run verify`/`TestFrontend*`; every messenger/compact CSS file stays under 40,960 bytes.
+- Brand-name check (empty result): `git diff 8dab30e38..HEAD -- . ':(exclude)ai-docs/tickets' | grep '^+' | grep -ciE 'kakao|telegram|slack|discord|whatsapp|imessage|wechat|viber|skype|facebook|instagram|snapchat|hangouts|mattermost|zulip|naver|jandi|dooray|microsoft teams|\bmsn\b'` → `0`; `... | grep -cE '\bLINE\b|\bTeams\b|\bSignal\b'` → `0`.
+- compared `captures/phase2/popup-<preset>-<theme>.png` and `captures/phase2/brain-<preset>-<theme>.png` vs `captures/phase2/mockup-<preset>-<theme>.png` for all six presets × dark/light (under `ai-docs/assets/mockups/261204/settings-appearance-fonts-themes/`): match; `gallery-live-{dark,light,channel-light,forest-dark}.png` vs `gallery-mockup-{dark,light,channel-light,forest-dark}.png`: match.
+
+Deviations and decisions:
+- Host-only elements (the shared conversation renderer gets no DOM): date divider, in-bubble meta + "sent" check, and the text Send label; the Brain keeps its icon send button. The `channel` Brain user avatar is drawn with pseudo-elements.
+- Per (2125): `mint` shows no read label and `forest` a single "sent" check.
+- The gallery preview has no separate Light toggle: palettes are anchored on `:root[data-theme]`, so the preview follows the page theme.
+- Gallery logic lives in its own `dashboard-settings-appearance-messenger.js` to keep each asset under the 40,960-byte ceiling.
+- Reused i18n keys `js.delivery.send`, `js.extchat.you`, `js.tk.today` for popup nodes; `.ws-cm-bubble-box` uses `display: contents` so `default` layout is unchanged; the date divider renders inside the first message of each day.

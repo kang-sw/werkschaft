@@ -840,9 +840,9 @@ test("every new string exists in all 11 locales with matching placeholders", () 
 test("every source file this feature touches stays under 40960 bytes", () => {
   ["dashboard-compact-composer.js", "dashboard-compact-composer.css", "dashboard-companion-messenger-resize.js",
     "dashboard-companion-messenger.js", "dashboard-companion-messenger-control.js", "dashboard-companion-messenger.css",
-    "dashboard-companion-messenger-cards.css", "dashboard-tracker.js",
+    "dashboard-companion-messenger-cards.css", "dashboard-companion-messenger-themes.css", "dashboard-tracker.js",
     "dashboard-tracker-palette.js", "dashboard-tracker-support.js", "dashboard-menus.css", "dashboard-compact.css",
-    "dashboard-voice-field.js", "dashboard-selection.js", "dashboard-lifecycle.js"].forEach(f => {
+    "dashboard-compact-themes.css", "dashboard-voice-field.js", "dashboard-selection.js", "dashboard-lifecycle.js"].forEach(f => {
     assert.ok(fs.statSync(path.join(ASSETS, f)).size < 40960, f);
   });
 });

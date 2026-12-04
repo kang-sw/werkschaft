@@ -308,6 +308,7 @@ function makeEnv(opts = {}) {
     emitBare(name) { for (const fn of this.listeners[name] || []) fn({}); }
   }
   const win = {
+    getComputedStyle: element => ({ getPropertyValue: name => element.style[name] || "" }),
     document: doc,
     EventSource: FakeES,
     setTimeout(fn, ms) { const id = nextTimerId++; timers.push({ id, fn, ms, cleared: false }); return id; },
@@ -334,7 +335,7 @@ function makeEnv(opts = {}) {
     return { ok: true, status: 200, json: async () => out };
   };
   const ctx = vm.createContext({
-    window: win, document: doc, fetch: fetchImpl, URL, Date, Uint8Array, atob: globalThis.atob,
+    window: win, document: doc, getComputedStyle: element => win.getComputedStyle(element), fetch: fetchImpl, URL, Date, Uint8Array, atob: globalThis.atob,
     location: { protocol: "http:", host: "127.0.0.1:4123" },
     setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
     Blob: globalThis.Blob,

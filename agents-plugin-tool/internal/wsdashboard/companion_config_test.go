@@ -164,6 +164,30 @@ func TestGlobalConfigNotificationReloadsTheAgentHost(t *testing.T) {
 	}
 }
 
+func TestCompanionConfigMessengerThemeRefresh(t *testing.T) {
+	d := authFixture(t)
+	value := "default"
+	d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) {
+		return CompanionConfig{MessengerTheme: value}, nil
+	}}
+	if err := d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	old := d.companion.current()
+	value = "mint"
+	if err := d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-old.wake:
+	default:
+		t.Fatal("theme change did not wake subscribers")
+	}
+	if got := d.companion.current().config.MessengerTheme; got != "mint" {
+		t.Fatal(got)
+	}
+}
+
 func TestHomeCompanionAgentStrings(t *testing.T) {
 	source, err := dashboardTestAsset("dashboard-onboarding-vrm.js")
 	if err != nil {

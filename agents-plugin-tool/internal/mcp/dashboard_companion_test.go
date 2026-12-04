@@ -20,6 +20,7 @@ import (
 )
 
 var companionKeys = []string{
+	wsdashboard.CompanionMessengerThemeKey,
 	wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionDirectorKey, wsdashboard.CompanionPackKey,
 	wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey, wsdashboard.CompanionStageSceneViewKey, wsdashboard.CompanionStageSceneTodKey, wsdashboard.CompanionStageSceneQualityKey, wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey,
 	wsdashboard.CompanionEyesKey, wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
@@ -37,7 +38,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			t.Errorf("%s is not a companion key registered global-only", key)
 		}
 	}
-	defaults := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	defaults := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	for _, tc := range []struct {
 		name, overrides string
 		want            wsdashboard.CompanionConfig
@@ -46,10 +47,10 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 		{"valid", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_director":"agent",` +
 			`"dashboard.companion_agent_cooldown_seconds":"45","dashboard.companion_agent_hourly_cap":"120",` +
 			`"dashboard.companion_sources":"https://example.invalid/a.git https://example.invalid/b.zip"}}`,
-			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
 				Sources: "https://example.invalid/a.git https://example.invalid/b.zip"}},
 		{"bounds", `{"overrides":{"dashboard.companion_agent_cooldown_seconds":"10","dashboard.companion_agent_hourly_cap":"1"}}`,
-			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
+			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
 		{"invalid stored values fall back to defaults", `{"overrides":{"dashboard.companion_enabled":"maybe",` +
 			`"dashboard.companion_director":"sidecar","dashboard.companion_agent_cooldown_seconds":"9",` +
 			`"dashboard.companion_agent_hourly_cap":"121"}}`, defaults},
@@ -57,7 +58,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			`"dashboard.companion_director":"lead-tool","dashboard.companion_agent_cooldown_seconds":"soon",` +
 			`"dashboard.companion_agent_hourly_cap":""}}`, defaults},
 		{"one invalid value leaves its neighbors", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_agent_hourly_cap":"0"}}`,
-			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
@@ -71,6 +72,34 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 				t.Fatalf("config = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCompanionConfigMessengerTheme(t *testing.T) {
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"mint", "future", ""} {
+		opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+		path, err := wsconfig.GlobalPath(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf(`{"overrides":{"dashboard.companion_messenger_theme":%q}}`, value)
+		mustWrite(t, filepath.Dir(path), filepath.Base(path), raw)
+		got, err := dashboardCompanionConfig(catalog, opts)
+		want := "default"
+		if value == "mint" {
+			want = value
+		}
+		if err != nil || got.MessengerTheme != want {
+			t.Fatalf("projection = %+v, %v", got, err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || string(after) != raw {
+			t.Fatalf("projection rewrote stored value: %s, %v", after, err)
+		}
 	}
 }
 
@@ -274,7 +303,7 @@ func TestCompanionStdioHandoff(t *testing.T) {
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn
 	}
-	want := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	want := wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	stream, disconnected := open(), open()
 	expectCompanion(t, stream, want)
 	expectCompanion(t, disconnected, want)

@@ -60,7 +60,10 @@
   background: var(--ws-cm-bg);
   color: var(--wb-fg);
   box-shadow: var(--ws-cm-elev);
+  /* Popup sans text (incl. the shared compact composer input/editor) follows the messenger font; code keeps --wb-mono. */
+  --wb-sans: var(--ws-font-messenger);
   font: 13px/1.48 var(--wb-sans, system-ui, sans-serif);
+  font-family: var(--ws-font-messenger);
   overflow: hidden;
   transform-origin: left bottom;
   transition: opacity .2s cubic-bezier(.22, 1, .36, 1), transform .22s cubic-bezier(.22, 1, .36, 1);
@@ -519,7 +522,7 @@
   padding: 0 4px;
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 11%, transparent);
-  font: .92em var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font: .92em var(--wb-mono);
   overflow-wrap: anywhere;
   word-break: normal;
 }
@@ -530,7 +533,7 @@
   border-radius: 8px;
   overflow-x: auto;
   background: color-mix(in srgb, currentColor 9%, transparent);
-  font: 12px/1.45 var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font: 12px/1.45 var(--wb-mono);
   white-space: pre;
 }
 
@@ -684,3 +687,31 @@
 /* Matte dark popup elevation. */
 :root[data-theme="dark"] .ws-cm-popup::after { display: none; }
 :root:not([data-theme="light"]) .ws-cm-popup::after { display: none; }
+
+/* Optional preset nodes: present in every popup row/chrome, hidden by default
+   so default and unset data-cm-theme render identically to baseline. */
+.ws-cm-channel-hash,
+.ws-cm-date-divider,
+.ws-cm-msg-av.user-av,
+.ws-cm-inline-time,
+.ws-cm-inbubble-meta,
+.ws-cm-sent-check,
+.ws-cm-send-lbl {
+  display: none;
+}
+
+.ws-cm-sender-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ws-cm-msg.user .ws-cm-sender-row,
+.ws-cm-msg.is-cont .ws-cm-sender-row {
+  display: none;
+}
+
+.ws-cm-bubble-box,
+.ws-cm-out-meta {
+  display: contents;
+}

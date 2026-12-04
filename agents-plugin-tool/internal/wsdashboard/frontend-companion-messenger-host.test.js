@@ -182,6 +182,8 @@ function loadHost({ width = 1280, height = 800, media = mediaFixture(), brain } 
   });
   context.globalThis = context;
   win.document = doc;
+  doc.documentElement.style = {setProperty() {}, removeProperty() {}};
+  require("./testdata/appearance-bootstrap.cjs")(win, doc);
   for (const name of ["builtins", "packs", "focus", "reflex", "messenger-md", "messenger-resize", "messenger-control", "messenger", "messenger-presence", "messenger-host"]) {
     vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
   }
@@ -256,8 +258,12 @@ function shellGate(C) {
   const log = [];
   const sends = [];
   const entrySends = [];
+  const themes = [];
   const live = { stage: null, host: null };
   const win = {
+    WsCompanionMessenger: {
+      syncMessengerTheme(t) { themes.push(t); }
+    },
     WsCompanion: {
       levelOf: C.levelOf,
       mount(config, mute, openSettings, onEntryPlace) {
@@ -304,7 +310,7 @@ window.__entrySend = shCompanionEntrySend;`, Object.assign(context, {
     __entry: (name, float) => entrySends.push([name, float]),
     __frame: frame, __cached: cached
   }));
-  return { configure: win.__configure, target: win.__target, show: win.__show, entrySend: win.__entrySend, log, sends, entrySends, live, frame, cached, settingsOpened };
+  return { configure: win.__configure, target: win.__target, show: win.__show, entrySend: win.__entrySend, log, sends, entrySends, themes, live, frame, cached, settingsOpened };
 }
 
 test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, avatar the stage; frames stay gated off below avatar", () => {
@@ -551,4 +557,17 @@ test("bundle: the Messenger host and its stylesheet ship in the companion bundle
   assert.ok(js.indexOf('"dashboard-companion-messenger-host.js"') < js.indexOf('"dashboard-companion-stage.js"'), "before the stage, which builds its fallback entry from it");
   const css = pages.slice(pages.indexOf("var companionStyleFiles"), pages.indexOf("var dashboardStyleFiles"));
   assert.ok(css.includes('"dashboard-companion-messenger-host.css"'));
+  assert.ok(css.includes('"dashboard-companion-messenger-themes.css"'));
+  const dashCss = pages.slice(pages.indexOf("var dashboardStyleFiles"), pages.indexOf("var trackerStyleFiles"));
+  assert.ok(dashCss.includes('"dashboard-compact-themes.css"'));
+});
+
+test("shCompanionConfigure propagates messengerTheme live on mount and config updates", () => {
+  const { C } = loadHost();
+  const g = shellGate(C);
+  g.configure({ level: "messenger", enabled: true, messengerTheme: "butter" });
+  g.configure({ level: "messenger", enabled: true, messengerTheme: "forest" });
+  g.configure({ level: "avatar", enabled: true, pack: "fox", messengerTheme: "channel" });
+  g.configure({ level: "avatar", enabled: true, pack: "fox", messengerTheme: "skyline" });
+  assert.deepEqual(g.themes, ["butter", "forest", "channel", "skyline"]);
 });

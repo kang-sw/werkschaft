@@ -74,3 +74,5 @@ type or selectors:
 python3 agents-plugin-tool/scripts/generate-package-assets.py --check
 go -C agents-plugin-tool test ./internal/mcp ./internal/wsi18n ./internal/wspackage -run 'Settings|Manifest'
 ```
+
+The named companion-section exception is `dashboard.companion_messenger_theme`: its choice row belongs to `appearance`, where the dedicated gallery renders it. Both companion-section catalog checks exempt this key; the companion panel row inventory excludes it.

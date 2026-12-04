@@ -15,7 +15,7 @@
 /* ---------- exec badges (new) ---------- */
 .xgroup { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .xslot { position: relative; display: inline-flex; flex: none; }
-.xchip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 0; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); font: 700 11.5px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-muted-fg) 38%, transparent), var(--wb-shadow-hi); }
+.xchip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 0; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); font: 700 11.5px/1 var(--wb-sans); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-muted-fg) 38%, transparent), var(--wb-shadow-hi); }
 .xchip.enter { animation: ibadge-rise .16s ease-out; }
 .xchip:hover, .xchip[aria-expanded="true"], .xchip.is-hovered { background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); }
 .xchip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--wb-fg), var(--wb-shadow-hi); }
@@ -40,10 +40,10 @@
 [data-st="failed"] .xring { border: 1.5px solid var(--ring-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 [data-st="stopped"] .xring { border: 1.5px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); }
 [data-st="lost"] .xring, [data-st="nostart"] .xring { border: 1.5px dashed var(--wb-warn-ink); }
-.xbadge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
+.xbadge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
 .xbadge.ok { background: var(--wb-ok); } .xbadge.fail { background: var(--ring-fail); } .xbadge.warn { background: var(--ring-perm); color: #18181b; } .xbadge.mute { background: var(--wb-muted-fg); }
 /* corner button, same slot as the HUD's .hud-close: stop on a running job, dismiss on an ended one */
-.xstop { position: absolute; top: -6px; right: -5px; z-index: 6; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%; background: var(--wb-card); color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 11px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; box-shadow: 0 0 0 1px var(--xh-line); opacity: 0; transition: opacity .12s ease; }
+.xstop { position: absolute; top: -6px; right: -5px; z-index: 6; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%; background: var(--wb-card); color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 11px/1 var(--wb-sans); box-shadow: 0 0 0 1px var(--xh-line); opacity: 0; transition: opacity .12s ease; }
 .xslot:hover .xstop, .xslot:focus-within .xstop { opacity: 1; }
 .xstop:hover, .xstop:focus-visible { color: var(--wb-fail); }
 .xstop i { display: block; width: 6px; height: 6px; border-radius: 1.5px; background: currentColor; }
@@ -60,7 +60,7 @@
 .xtip { position: absolute; z-index: 30; width: 330px; max-width: calc(100% - 16px); padding: 9px 11px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); border: 1px solid var(--xh-line); box-shadow: var(--wb-shadow-hi); pointer-events: none; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; }
 .xtt-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .xtt-title { font: 700 12px var(--wb-mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.xtt-own { font: 800 9.5px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; letter-spacing: .04em; text-transform: uppercase; padding: 3px 5px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); color: var(--wb-muted-fg); white-space: nowrap; }
+.xtt-own { font: 800 9.5px/1 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; padding: 3px 5px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); color: var(--wb-muted-fg); white-space: nowrap; }
 .xtt-pill { margin-left: auto; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; white-space: nowrap; background: color-mix(in srgb, var(--ring-tool) 20%, var(--wb-card)); color: var(--ring-tool); }
 .xtt-pill.ok { background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card)); color: var(--wb-ok); }
 .xtt-pill.fail { background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card)); color: var(--wb-fail); }
@@ -92,7 +92,7 @@
 .xp-dot[data-st="ok"] { background: var(--wb-ok); } .xp-dot[data-st="failed"] { background: var(--wb-fail); }
 .xp-dot[data-st="stopped"], .xp-dot[data-st="stopping"] { background: var(--wb-muted-fg); }
 .xp-dot[data-st="lost"], .xp-dot[data-st="nostart"] { background: var(--wb-warn-ink); }
-.xibtn { flex: none; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 13px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; }
+.xibtn { flex: none; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font: 700 13px/1 var(--wb-sans); }
 .xibtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .xibtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .xibtn[aria-pressed="true"] { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
@@ -103,7 +103,7 @@
 .xpill.fail { background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card)); color: var(--wb-fail); }
 .xpill.warn { background: color-mix(in srgb, var(--wb-warn-ink) 18%, var(--wb-card)); color: var(--wb-warn-ink); }
 .xpill.mute { background: var(--wb-muted); color: var(--wb-muted-fg); }
-.xown { font: 800 9.5px/1 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; letter-spacing: .04em; text-transform: uppercase; padding: 4px 6px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); color: var(--wb-muted-fg); white-space: nowrap; }
+.xown { font: 800 9.5px/1 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; padding: 4px 6px; border-radius: 5px; border: 1px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); color: var(--wb-muted-fg); white-space: nowrap; }
 .xp-meta .xel2 { font-size: 11.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .xbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 26px; padding: 0 11px; border: 0; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 700; background: var(--wb-muted); color: var(--wb-fg); white-space: nowrap; }
 .xbtn:hover { background: color-mix(in srgb, var(--wb-fg) 12%, var(--wb-muted)); }

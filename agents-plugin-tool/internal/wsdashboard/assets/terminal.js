@@ -140,7 +140,22 @@
     cards.list(KIND).forEach(function (c) { if (c.t && c.t.term) c.t.term.options.theme = t; });
     tabList.forEach(function (tab) { if (tab.t && tab.t.term) tab.t.term.options.theme = t; });
   }
-  new MutationObserver(retheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  function terminalFontFamily() {
+    return (getComputedStyle(root).getPropertyValue("--ws-font-term").trim() || "monospace") + ', "' + SYMBOLS + '"';
+  }
+  function refont() {
+    var family = terminalFontFamily();
+    cards.list(KIND).concat(tabList).forEach(function (c) {
+      if (!c.t || !c.t.term || c.t.term.options.fontFamily === family) return;
+      c.t.term.options.fontFamily = family;
+      fit(c);
+      c.t.term.clearTextureAtlas();
+    });
+  }
+  new MutationObserver(function (changes) {
+    if (changes.some(function (change) { return change.attributeName === "data-theme"; })) retheme();
+    refont();
+  }).observe(root, { attributes: true, attributeFilter: ["data-theme", "style"] });
 
   // --- sizes -----------------------------------------------------------------
   // PAD is what the body holds besides the rows: the emulator's padding
@@ -478,10 +493,10 @@
     };
   }
   function start(c) {
-    var s = c.t, cs = getComputedStyle(root);
+    var s = c.t;
     var term = s.term = new window.Terminal({
       scrollback: SCROLLBACK,
-      fontFamily: (cs.getPropertyValue("--wb-mono").trim() || "monospace") + ', "' + SYMBOLS + '"',
+      fontFamily: terminalFontFamily(),
       fontSize: 13,
       lineHeight: 1.15,
       cursorBlink: true,

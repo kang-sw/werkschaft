@@ -133,7 +133,7 @@ var (
 	}
 	allowedUISettingsSection = map[string]bool{
 		"": true, "workflow": true, "agents": true, "tier_routing": true, "account": true, "voice": true,
-		"compaction": true, "adapters": true, "companion": true, "companion_avatars": true, "companion_soul": true,
+		"appearance": true, "compaction": true, "adapters": true, "companion": true, "companion_avatars": true, "companion_soul": true,
 		"execution": true, "review": true, "hosted": true, "extensions": true, "profiles": true, "prompts": true,
 	}
 	allowedUIPanels = map[string]string{

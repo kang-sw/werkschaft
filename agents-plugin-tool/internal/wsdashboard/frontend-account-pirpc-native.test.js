@@ -372,8 +372,20 @@ test("Add Account opens the labelled picker directly; fallback buttons in the pi
     "pi/login/cancel": () => ({ state: "cancelled" })
   } });
   env.doc.documentElement.setAttribute("data-term", "xterm.js");
-  env.win.Terminal = class { constructor() { this.rows = 24; this.cols = 80; } loadAddon() {} open() {} write() {} onData() {} dispose() {} focus() {} };
-  env.win.FitAddon = { FitAddon: class { fit() {} } };
+  const terminals = [], observers = [];
+  let fits = 0;
+  env.doc.documentElement.style["--ws-font-term"] = "Menlo, monospace";
+  env.win.Terminal = class {
+    constructor(options) { this.options = options; this.rows = 24; this.cols = 80; this.atlasClears = 0; terminals.push(this); }
+    loadAddon() {} open() {} write() {} onData() {} dispose() {} focus() {}
+    clearTextureAtlas() { this.atlasClears++; }
+  };
+  env.win.FitAddon = { FitAddon: class { fit() { fits++; } } };
+  env.win.MutationObserver = class {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; }
+    disconnect() { this.disconnected = true; }
+  };
   const sockets = [];
   env.win.WebSocket = class { constructor(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); } send(m) { this.sent.push(m); } close() { this.readyState = 3; } };
   const { pirpc } = makePiGroup(env, piStatus());
@@ -402,9 +414,19 @@ test("Add Account opens the labelled picker directly; fallback buttons in the pi
   assert.ok(pty, "the picker footer opens the xterm.js PTY modal");
   assert.deepEqual({ ...env.calls.find(c => c.path === "pi/login/start").body }, { existing: false, rows: 24, cols: 80, label: "Fallback Pi" });
   assert.equal(sockets[0].url, "ws://127.0.0.1:4123/api/account/pi/login/ws?attempt=pty-1");
+  assert.equal(terminals[0].options.fontFamily, 'Menlo, monospace, "WsNerdSymbols"');
+  assert.deepEqual(Array.from(observers[0].options.attributeFilter), ["data-theme", "style"]);
+  const initialFits = fits;
+  env.doc.documentElement.style["--ws-font-term"] = "Consolas, monospace";
+  observers[0].callback();
+  assert.equal(terminals[0].options.fontFamily, 'Consolas, monospace, "WsNerdSymbols"');
+  assert.equal(terminals[0].atlasClears, 1);
+  assert.ok(fits > initialFits, "live font change refits the PTY terminal");
+  assert.deepEqual(JSON.parse(sockets[0].sent.at(-1)), {t: "size", rows: 24, cols: 80});
   pty.querySelector("[data-pi-modal-cancel]").click();
   await tick();
   assert.deepEqual(env.calls.find(c => c.path === "pi/login/cancel").body, { attempt: "pty-1" });
+  assert.equal(observers[0].disconnected, true);
 
   // A failed native login offers Retry and Terminal Login (Fallback) for the same slot.
   env.failStart = true;

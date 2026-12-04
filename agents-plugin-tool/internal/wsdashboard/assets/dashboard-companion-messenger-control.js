@@ -245,6 +245,36 @@
       } catch (_) { /* iframe unloading */ }
     }
 
+    const MESSENGER_THEMES = ["default", "butter", "skyline", "channel", "mint", "forest"];
+
+    function normalizeMessengerTheme(theme) {
+      return typeof theme === "string" && MESSENGER_THEMES.includes(theme) ? theme : "default";
+    }
+
+    function currentMessengerTheme() {
+      if (typeof S.cmTheme === "string") return S.cmTheme;
+      return normalizeMessengerTheme(global.wsCompanionConfig?.messengerTheme);
+    }
+
+    function applyMessengerTheme(theme) {
+      const next = normalizeMessengerTheme(theme === undefined ? global.wsCompanionConfig?.messengerTheme : theme);
+      S.cmTheme = next;
+      if (S.popup) S.popup.setAttribute("data-cm-theme", next);
+      return next;
+    }
+
+    function syncAppearance() {
+      const fonts = global.WsAppearanceFonts;
+      const fontMessenger = fonts ? fonts.sanitize(fonts.read().messenger) : "";
+      postToBrainFrame({ wsShell: "appearance", fontMessenger, cmTheme: currentMessengerTheme() });
+    }
+
+    function syncMessengerTheme(theme) {
+      const next = applyMessengerTheme(theme);
+      syncAppearance();
+      return next;
+    }
+
     function syncTheme(theme) {
       const next = typeof theme === "string" ? (theme === "light" ? "light" : "dark") : currentTheme();
       if (!S.brainFrame) return;
@@ -257,7 +287,7 @@
         try { S.brainFrame.contentWindow.wsHideFrame(); } catch (_) { /* best effort */ }
       }
       postToBrainFrame({ wsShell: "shown", shown: !!shown });
-      if (shown) syncTheme(currentTheme());
+      if (shown) { syncTheme(currentTheme()); syncAppearance(); }
     }
 
     function mountBrainFrame(replyId) {
@@ -270,6 +300,7 @@
         S.brainFrame.setAttribute("title", t("js.companion.messenger.title", "Companion"));
         S.brainFrame.addEventListener("load", () => {
           syncTheme(currentTheme());
+          syncAppearance();
           syncBrainVisibility(S.openState);
           if (S.openState) focusComposer();
         }, S.cancel ? { signal: S.cancel.signal } : undefined);
@@ -486,6 +517,7 @@
       S.cancel = new AbortController();
       const sig = { signal: S.cancel.signal };
       buildDom(doc);
+      applyMessengerTheme();
 
       S.popoutBtn.addEventListener("click", () => {
         if (!S.brainInfo || !S.brainInfo.replyId) return;
@@ -568,6 +600,9 @@
         doc, getSide: () => S.caret?.dataset.side, onResize: placePopup
       }) || null;
       global.addEventListener?.("resize", messengerResizeInvalidated, sig);
+      global.addEventListener?.("storage", event => {
+        if (event.key === "ws_dashboard_fonts" || event.key === null) syncAppearance();
+      }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !S.brainFrame || !S.brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -575,6 +610,7 @@
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
+        if (data.wsShell === "ready") syncAppearance();
         // The compact frame is outside the shell bridge's entry map: its press,
         // activity and key posts (and a send) count as presence for the away timer.
         if (data.wsShell === "press" || data.wsShell === "activity" || data.wsShell === "key" ||
@@ -610,7 +646,7 @@
     }
 
     return {
-      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, onBrainChanged, sendMessage,
+      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged, sendMessage,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }

@@ -202,7 +202,7 @@ test('permissions: audio capture, clipboard and fullscreen for the dashboard ori
   assert.equal(policy.permissionAllowed({ permission: 'media', mediaTypes: ['audio', 'video'], requestingUrl: url, pin: PIN }), false);
   assert.equal(policy.permissionAllowed({ permission: 'media', mediaTypes: [], requestingUrl: url, pin: PIN }), false);
   assert.equal(policy.permissionAllowed({ permission: 'media', requestingUrl: url, pin: PIN }), false);
-  for (const permission of ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']) {
+  for (const permission of ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'local-fonts']) {
     assert.equal(policy.permissionAllowed({ permission, requestingUrl: url, pin: PIN }), true, permission);
     assert.equal(policy.permissionAllowed({ permission, requestingUrl: 'https://example.com/', pin: PIN }), false, permission);
   }
@@ -536,4 +536,10 @@ test('titlebar capability is enabled on Windows and Linux and native menu bar is
   assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).autoHideMenuBar, false);
   assert.equal(policy.windowOptions({ main: true, platform: 'linux', ownTitleStrip: true }).autoHideMenuBar, false);
   assert.equal(policy.windowOptions({ main: true, platform: 'linux', ownTitleStrip: true }).frame, false);
+});
+
+test('local fonts checks stay pinned to the dashboard origin', () => {
+  assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: PIN, pin: PIN }), true);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: 'https://example.com', pin: PIN }), false);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'unknown', requestingOrigin: PIN, pin: PIN }), false);
 });

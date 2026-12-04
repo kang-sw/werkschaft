@@ -195,6 +195,7 @@
 
       var items = [];
       ctx.catalog.forEach(function (spec) {
+        if (spec.section === "appearance") return;
         if (spec.surface === "deprecated" || spec.surface === "unimplemented") return;
         var visibleSection = "";
         var adapterTab = "";
@@ -296,6 +297,27 @@
             keywords: tr(panelKeywords[secId])
           });
         });
+        if (typeof ctx.extraSearchEntries === "function") {
+          ctx.extraSearchEntries({groups: groups}).forEach(function (extra) {
+            if (!extra || !extra.section || !ctx.visible(extra.section)) return;
+            var secTitle = ctx.sectionName(extra.section);
+            items.push({
+              kind: extra.kind || "static",
+              key: extra.key || "",
+              target: extra.target || "",
+              section: extra.section,
+              adapterTab: "",
+              groupLabel: groups.get(extra.section) || "",
+              sectionTitle: secTitle,
+              sectionNote: "",
+              subgroupLabel: extra.subgroupLabel || "",
+              adapterLabel: "",
+              label: extra.label || "",
+              description: extra.description || "",
+              keywords: extra.keywords || ""
+            });
+          });
+        }
       }
 
       return items;
@@ -374,6 +396,12 @@
     }
 
     function findTarget(item, allowSwitch) {
+      if (item.target) {
+        var byTarget = Array.from(content.querySelectorAll("[data-settings-search-target]")).find(function (node) {
+          return node.dataset.settingsSearchTarget === item.target;
+        });
+        if (byTarget) return byTarget;
+      }
       if (allowSwitch && item.section === "prompts" && item.key) {
         var pointKey = item.key.startsWith("preference.") ? "preference.*" : item.key;
         var pointBtn = Array.from(content.querySelectorAll("[data-settings-prompt-point]")).find(function (node) {
@@ -484,6 +512,9 @@
       var target = findTarget(item, true);
       activeJumpItem = item;
       applyJumpHighlight(target);
+      if (target && item.target && typeof target.focus === "function") {
+        target.focus({preventScroll: true});
+      }
     }
 
     function openSection(sectionId, adapterTab) {
@@ -580,6 +611,7 @@
           row.setAttribute("role", "button");
           row.setAttribute("tabindex", "0");
           if (item.key) row.dataset.searchHitKey = item.key;
+          if (item.target) row.dataset.searchHitTarget = item.target;
           row.dataset.searchHitSection = item.section;
 
           var meta = el("div", "kmeta");

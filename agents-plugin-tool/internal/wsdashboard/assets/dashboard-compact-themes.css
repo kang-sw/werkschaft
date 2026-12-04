@@ -1,0 +1,554 @@
+/* ==========================================================================
+   Compact Brain Frame Theme Presets (:root[data-compact="1"][data-cm-theme="<id>"])
+   CSS-only theme presets over the existing compact conversation & composer DOM.
+   "default" intentionally has no rules here so it reproduces dashboard-compact.css
+   verbatim. Never adds DOM to the shared conversation renderer; never matches
+   normal session pages, board, or whiteboard hosts.
+   ========================================================================== */
+
+/* ---- 1. butter ---- */
+:root[data-compact="1"][data-cm-theme="butter"]:not([data-theme="light"]) {
+  --ws-compact-bg: #1e2025;
+  --ws-compact-ai-bg: #2e3036;
+  --ws-compact-ai-fg: #e7e7e4;
+  --ws-compact-user-bg: #e8ce3a;
+  --ws-compact-user-fg: #18191c;
+  --ws-compact-shadow: 0 1px 2px rgb(0 0 0 / .24);
+  --cm-header-border: rgb(255 255 255 / .06);
+  --cm-time-fg: #939aa6;
+  --cm-composer: #24262b;
+  --cm-well: #24262b;
+  --cm-input-fg: #e7e7e4;
+  --cm-send-bg: #e8ce3a;
+  --cm-send-fg: #18191c;
+  --cm-accent: #e8ce3a;
+  --cm-r-ai: 4px 12px 12px 12px;
+  --cm-r-user: 12px 4px 12px 12px;
+}
+
+:root[data-compact="1"][data-theme="light"][data-cm-theme="butter"] {
+  --ws-compact-bg: #b2c7d9;
+  --ws-compact-ai-bg: #ffffff;
+  --ws-compact-ai-fg: #191919;
+  --ws-compact-user-bg: #fee500;
+  --ws-compact-user-fg: #191919;
+  --ws-compact-shadow: 0 1px 2px rgb(16 32 52 / .10);
+  --cm-header-border: rgb(0 0 0 / .06);
+  --cm-time-fg: #3e5263;
+  --cm-composer: #ffffff;
+  --cm-well: #ffffff;
+  --cm-input-fg: #191919;
+  --cm-send-bg: #fee500;
+  --cm-send-fg: #191919;
+  --cm-accent: #9c7900;
+  --cm-r-ai: 4px 12px 12px 12px;
+  --cm-r-user: 12px 4px 12px 12px;
+}
+
+/* ---- 2. skyline ---- */
+:root[data-compact="1"][data-cm-theme="skyline"]:not([data-theme="light"]) {
+  --ws-compact-bg: #0e1621;
+  --ws-compact-ai-bg: #182533;
+  --ws-compact-ai-fg: #e6edf3;
+  --ws-compact-user-bg: #2b5278;
+  --ws-compact-user-fg: #f2f7fc;
+  --ws-compact-shadow: 0 1px 3px rgb(0 0 0 / .28);
+  --cm-header-border: rgb(255 255 255 / .05);
+  --cm-time-fg: #879eb5;
+  --cm-composer: #17212b;
+  --cm-well: #242f3d;
+  --cm-input-fg: #f0f4f8;
+  --cm-send-bg: #3390ec;
+  --cm-send-fg: #ffffff;
+  --cm-accent: #58a6ff;
+  --cm-r-ai: 15px 15px 15px 5px;
+  --cm-r-user: 15px 15px 5px 15px;
+}
+
+:root[data-compact="1"][data-theme="light"][data-cm-theme="skyline"] {
+  --ws-compact-bg: #e4eef8;
+  --ws-compact-ai-bg: #ffffff;
+  --ws-compact-ai-fg: #17202b;
+  --ws-compact-user-bg: #3390ec;
+  --ws-compact-user-fg: #ffffff;
+  --ws-compact-shadow: 0 1px 4px rgb(18 45 80 / .09);
+  --cm-header-border: rgb(18 45 80 / .07);
+  --cm-time-fg: #586a7d;
+  --cm-composer: #ffffff;
+  --cm-well: #f1f5f9;
+  --cm-input-fg: #17202b;
+  --cm-send-bg: #3390ec;
+  --cm-send-fg: #ffffff;
+  --cm-accent: #2478cc;
+  --cm-r-ai: 15px 15px 15px 5px;
+  --cm-r-user: 15px 15px 5px 15px;
+}
+
+/* ---- 3. channel ---- */
+:root[data-compact="1"][data-cm-theme="channel"]:not([data-theme="light"]) {
+  --ws-compact-bg: #1a1d21;
+  --ws-compact-ai-bg: transparent;
+  --ws-compact-ai-fg: #d1d2d3;
+  --ws-compact-user-bg: transparent;
+  --ws-compact-user-fg: #d1d2d3;
+  --ws-compact-shadow: none;
+  --cm-header-border: #303237;
+  --cm-time-fg: #9a9b9e;
+  --cm-composer: #222529;
+  --cm-composer-border: #383a3f;
+  --cm-well: #222529;
+  --cm-input-fg: #d1d2d3;
+  --cm-send-bg: #007a5a;
+  --cm-send-fg: #ffffff;
+  --cm-accent: #38a885;
+  --cm-r-ai: 0;
+  --cm-r-user: 0;
+}
+
+:root[data-compact="1"][data-theme="light"][data-cm-theme="channel"] {
+  --ws-compact-bg: #ffffff;
+  --ws-compact-ai-bg: transparent;
+  --ws-compact-ai-fg: #1d1c1d;
+  --ws-compact-user-bg: transparent;
+  --ws-compact-user-fg: #1d1c1d;
+  --ws-compact-shadow: none;
+  --cm-header-border: #e4e4e6;
+  --cm-time-fg: #616061;
+  --cm-composer: #ffffff;
+  --cm-composer-border: #d0d0d4;
+  --cm-well: #ffffff;
+  --cm-toolbar-bg: #f8f8f8;
+  --cm-input-fg: #1d1c1d;
+  --cm-send-bg: #007a5a;
+  --cm-send-fg: #ffffff;
+  --cm-accent: #007a5a;
+  --cm-r-ai: 0;
+  --cm-r-user: 0;
+}
+
+/* ---- 4. mint ---- */
+:root[data-compact="1"][data-cm-theme="mint"]:not([data-theme="light"]) {
+  --ws-compact-bg: #111317;
+  --ws-compact-ai-bg: #2a2d35;
+  --ws-compact-ai-fg: #eceef2;
+  --ws-compact-user-bg: #1e7a4c;
+  --ws-compact-user-fg: #f2fff7;
+  --ws-compact-shadow: 0 2px 6px rgb(0 0 0 / .24);
+  --cm-header-border: rgb(255 255 255 / .06);
+  --cm-time-fg: #8d95a3;
+  --cm-composer: #181a20;
+  --cm-well: #23262e;
+  --cm-input-fg: #eceef2;
+  --cm-send-bg: transparent;
+  --cm-send-fg: #5de09a;
+  --cm-accent: #5de09a;
+  --cm-r-ai: 6px 18px 18px 18px;
+  --cm-r-user: 18px 6px 18px 18px;
+}
+
+:root[data-compact="1"][data-theme="light"][data-cm-theme="mint"] {
+  --ws-compact-bg: #dae5f2;
+  --ws-compact-ai-bg: #ffffff;
+  --ws-compact-ai-fg: #161c24;
+  --ws-compact-user-bg: #8fe874;
+  --ws-compact-user-fg: #142616;
+  --ws-compact-shadow: 0 1px 3px rgb(15 35 60 / .08);
+  --cm-header-border: rgb(15 30 50 / .07);
+  --cm-time-fg: #4b5d70;
+  --cm-composer: #ffffff;
+  --cm-well: #f1f5f9;
+  --cm-input-fg: #161c24;
+  --cm-send-bg: transparent;
+  --cm-send-fg: #15803d;
+  --cm-accent: #15803d;
+  --cm-r-ai: 6px 18px 18px 18px;
+  --cm-r-user: 18px 6px 18px 18px;
+}
+
+/* ---- 5. forest ---- */
+:root[data-compact="1"][data-cm-theme="forest"]:not([data-theme="light"]) {
+  --ws-compact-bg: #0b141a;
+  --cm-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='%238696a0' stroke-opacity='0.075' stroke-width='1.1'%3E%3Ccircle cx='14' cy='14' r='4'/%3E%3Cpath d='M38 10l5 5-5 5-5-5z'/%3E%3Cpath d='M12 42c3-4 8-4 11 0'/%3E%3Ccircle cx='42' cy='42' r='2.5'/%3E%3Cpath d='M28 24v6M25 27h6'/%3E%3C/g%3E%3C/svg%3E");
+  --ws-compact-ai-bg: #202c33;
+  --ws-compact-ai-fg: #e9edef;
+  --ws-compact-user-bg: #005c4b;
+  --ws-compact-user-fg: #e9edef;
+  --ws-compact-shadow: 0 1px 2px rgb(0 0 0 / .28);
+  --cm-header-border: rgb(255 255 255 / .05);
+  --cm-time-fg: #8696a0;
+  --cm-composer: #202c33;
+  --cm-well: #2a3942;
+  --cm-input-fg: #e9edef;
+  --cm-send-bg: #00a884;
+  --cm-send-fg: #111b21;
+  --cm-accent: #00a884;
+  --cm-r-ai: 3px 10px 10px 10px;
+  --cm-r-user: 10px 3px 10px 10px;
+}
+
+:root[data-compact="1"][data-theme="light"][data-cm-theme="forest"] {
+  --ws-compact-bg: #efeae2;
+  --cm-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='%237c7263' stroke-opacity='0.12' stroke-width='1.1'%3E%3Ccircle cx='14' cy='14' r='4'/%3E%3Cpath d='M38 10l5 5-5 5-5-5z'/%3E%3Cpath d='M12 42c3-4 8-4 11 0'/%3E%3Ccircle cx='42' cy='42' r='2.5'/%3E%3Cpath d='M28 24v6M25 27h6'/%3E%3C/g%3E%3C/svg%3E");
+  --ws-compact-ai-bg: #ffffff;
+  --ws-compact-ai-fg: #111b21;
+  --ws-compact-user-bg: #d9fdd3;
+  --ws-compact-user-fg: #111b21;
+  --ws-compact-shadow: 0 1px 2px rgb(17 27 33 / .10);
+  --cm-header-border: rgb(0 0 0 / .08);
+  --cm-time-fg: #667781;
+  --cm-composer: #f0f2f5;
+  --cm-well: #ffffff;
+  --cm-input-fg: #111b21;
+  --cm-send-bg: #00a884;
+  --cm-send-fg: #ffffff;
+  --cm-accent: #00a884;
+  --cm-r-ai: 3px 10px 10px 10px;
+  --cm-r-user: 10px 3px 10px 10px;
+}
+
+/* ---- Shared canvas, bubble & composer token bindings for non-default presets ---- */
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) {
+  --composer-bg: var(--cm-composer);
+  --well-bg: var(--cm-well);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+),
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) :is(body, .dash, .dwrap) {
+  background-color: var(--ws-compact-bg);
+  background-image: var(--cm-pattern, none);
+  background-size: 56px 56px;
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .msg.fromlead .bub {
+  background: var(--ws-compact-ai-bg);
+  color: var(--ws-compact-ai-fg);
+  border-radius: var(--cm-r-ai);
+  box-shadow: var(--ws-compact-shadow);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .msg.user .bub {
+  background: var(--ws-compact-user-bg);
+  color: var(--ws-compact-user-fg);
+  border-radius: var(--cm-r-user);
+  box-shadow: var(--ws-compact-shadow);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .msg.fromlead .mh.conv-row {
+  color: var(--cm-time-fg);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer {
+  --cc-card: var(--cm-composer);
+  --cc-well: var(--cm-well);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) :is(.composer textarea, .composer textarea + .wsc-editor) {
+  color: var(--cm-input-fg);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer textarea::placeholder {
+  color: var(--cm-time-fg);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer .csend {
+  background: var(--cm-send-bg);
+  color: var(--cm-send-fg);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer .csend:disabled {
+  background: var(--cm-send-bg);
+  color: var(--cm-send-fg);
+  opacity: .48;
+}
+
+/* ---- Butter compact composer: full-width solid bottom dock ---- */
+:root[data-compact="1"][data-cm-theme="butter"] .dgrid.live > .composer {
+  margin: 0;
+  border-radius: 0;
+  padding: 8px 10px 7px;
+  background: var(--cm-composer);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 8%, transparent);
+}
+
+:root[data-compact="1"][data-cm-theme="butter"] .composer .cfield {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+:root[data-compact="1"][data-cm-theme="butter"] .composer .cfield:focus-within {
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="butter"] .composer .csend {
+  align-self: flex-end;
+  height: 32px;
+  border-radius: 6px;
+}
+
+/* ---- Skyline & Forest compact composer: full-width bar, pill well, circular FAB ---- */
+:is(
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .dgrid.live > .composer {
+  margin: 0;
+  border-radius: 0;
+  padding: 8px 10px 7px;
+  background: var(--cm-composer);
+  box-shadow: inset 0 1px 0 var(--cm-header-border);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer .cfield {
+  border-radius: 22px;
+  background: var(--cm-well);
+  box-shadow: none;
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer .cfield:focus-within {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cm-accent) 70%, transparent);
+}
+
+:is(
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer .csend {
+  align-self: flex-end;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+/* Forest hides per-message AI avatar & sender label in 1:1 thread */
+:root[data-compact="1"][data-cm-theme="forest"] .msg.fromlead .mh.conv-row .row-icon,
+:root[data-compact="1"][data-cm-theme="forest"] .msg.fromlead .mh.conv-row .row-content {
+  display: none;
+}
+
+:root[data-compact="1"][data-cm-theme="forest"] .msg.fromlead .mh.conv-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 2px 2px;
+  font-size: 9.5px;
+}
+
+/* ---- Mint compact composer: full-width bar, 18px rounded well, clean green arrow ---- */
+:root[data-compact="1"][data-cm-theme="mint"] .dgrid.live > .composer {
+  margin: 0;
+  border-radius: 0;
+  padding: 8px 10px 7px;
+  background: var(--cm-composer);
+  box-shadow: inset 0 1px 0 var(--cm-header-border);
+}
+
+:root[data-compact="1"][data-cm-theme="mint"] .composer .cfield {
+  border-radius: 18px;
+  background: var(--cm-well);
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="mint"] .composer .csend {
+  align-self: flex-end;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+/* ---- Channel: CSS-only left-aligned flat workspace feed & boxed composer ---- */
+:root[data-compact="1"][data-cm-theme="channel"] .conv {
+  gap: 2px;
+  padding: 8px 6px;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead,
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user {
+  position: relative;
+  align-self: stretch;
+  max-width: 100%;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  box-sizing: border-box;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead:hover,
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user:hover {
+  background: color-mix(in srgb, var(--wb-fg) 4%, transparent);
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead .mh.conv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 0 2px 37px;
+  position: relative;
+  font-size: 12px;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead .mh.conv-row .row-icon {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--cm-accent) 24%, var(--wb-muted)), var(--wb-muted));
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead .mh.conv-row .row-content {
+  color: var(--ws-compact-ai-fg);
+  font-weight: 800;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead .mh.conv-row .row-time {
+  font-size: 10px;
+  color: var(--cm-time-fg);
+}
+
+/* CSS-only user avatar & inline sender header via pseudo-elements (zero DOM added) */
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user::before {
+  content: "U";
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--cm-accent) 20%, var(--wb-muted));
+  color: var(--cm-accent);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user .mh {
+  display: flex;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 0 2px 37px;
+  font-size: 10px;
+  color: var(--cm-time-fg);
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user .mh::before {
+  content: "You";
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ws-compact-user-fg);
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.fromlead .bub,
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user .bub {
+  margin-left: 37px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  font-size: 12.2px;
+  line-height: 1.44;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .dgrid.live > .composer {
+  margin: 6px 10px 10px;
+  padding: 6px 9px 6px;
+  border-radius: 8px;
+  background: var(--cm-composer);
+  box-shadow: inset 0 0 0 1px var(--cm-composer-border);
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .composer .cfield {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .composer .cfield:focus-within {
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .composer .csend {
+  align-self: flex-end;
+  height: 32px;
+  border-radius: 5px;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .composer > .cfoot {
+  border-top: 1px solid var(--cm-header-border);
+  padding-top: 4px;
+  margin-top: 2px;
+}

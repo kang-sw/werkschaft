@@ -1,4 +1,12 @@
 var wsSettingsChoiceLabels = {
+  "dashboard.companion_messenger_theme": {
+    "default": "js.settings.key.dashboard.companion_messenger_theme.default",
+    "butter": "js.settings.key.dashboard.companion_messenger_theme.butter",
+    "skyline": "js.settings.key.dashboard.companion_messenger_theme.skyline",
+    "channel": "js.settings.key.dashboard.companion_messenger_theme.channel",
+    "mint": "js.settings.key.dashboard.companion_messenger_theme.mint",
+    "forest": "js.settings.key.dashboard.companion_messenger_theme.forest"
+  },
   "dashboard.companion_level": {
     off: "js.settings.key.dashboard.companion_level.off",
     messenger: "js.settings.key.dashboard.companion_level.messenger",
@@ -31,7 +39,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
+  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "agents", "tier_routing", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
@@ -42,14 +50,14 @@ var wsSettingsChoiceLabels = {
   var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
   var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
-    workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
+    workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
     adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
     companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
-    workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
+    workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
     adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
     companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
@@ -129,6 +137,7 @@ var wsSettingsChoiceLabels = {
     })
     : null;
   if (!extensionsPanel && activeSection === "extensions") activeSection = "workflow";
+  var appearancePanel = null;
   window.WsShell.settingsSelect(selection, activeSection, send);
 
   function el(tag, cls, text) {
@@ -294,6 +303,16 @@ var wsSettingsChoiceLabels = {
     reply(false, null, "invalid_request");
   }
 
+  // Appearance controls call set; the shell owns cookie persistence and fan-out.
+  window.WsAppearanceTheme = {
+    set: function (value) {
+      var theme = value === "light" ? "light" : "dark";
+      document.documentElement.dataset.theme = theme;
+      send("theme", {theme: theme});
+    },
+    get: function () { return document.documentElement.dataset.theme === "light" ? "light" : "dark"; }
+  };
+
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent || event.origin !== location.origin) return;
     var message = window.WsShell.message(event.data);
@@ -350,6 +369,11 @@ var wsSettingsChoiceLabels = {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
     var combo = window.WsSettingsCombobox;
     if (combo && combo.closeActive && combo.closeActive()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (appearancePanel && appearancePanel.closeDropdowns && appearancePanel.closeDropdowns()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -433,6 +457,7 @@ var wsSettingsChoiceLabels = {
     var display = view.querySelector("[data-settings-target-display]");
     var machineActive = isMachineSection(activeSection);
     view.classList.toggle("account-active", machineActive);
+    view.classList.toggle("appearance-active", activeSection === "appearance");
     display.className = "scope-target-pill" + (machineActive ? " scope-machine" : scopes.includes(scope) ? " scope-" + scope : "");
     var label = display.querySelector("span");
     var machine = display.querySelector(".i");
@@ -536,6 +561,11 @@ var wsSettingsChoiceLabels = {
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
     visible: sectionVisible, callerState: {},
+    extraSearchEntries: function () {
+      return window.WsSettingsAppearance && typeof window.WsSettingsAppearance.searchEntries === "function"
+        ? window.WsSettingsAppearance.searchEntries(tr)
+        : [];
+    },
     view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
     adapters, scopes, filterLabels, sectionNotes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
@@ -550,6 +580,18 @@ var wsSettingsChoiceLabels = {
   var tierMatrix = window.WsSettingsTierMatrix.create(moduleCtx);
   moduleCtx.tierMatrix = tierMatrix;
   var searchUI = window.WsSettingsSearch.create(moduleCtx);
+  appearancePanel = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.create === "function"
+    ? window.WsSettingsAppearance.create({
+      el, button, append, tr, view,
+      getSnapshot: function () { return snapshot; },
+      getScope: function () { return scope; },
+      getSelection: function () { return selection; },
+      getFailure: function () { return failure; },
+      getRows: function () { return rows; },
+      specFor: specFor,
+      editable: editable
+    })
+    : null;
 
   function accountLink(label, action) {
     return append(button("account-link", tr(label), action), svgIcon("l-chevron-right"));
@@ -566,8 +608,10 @@ var wsSettingsChoiceLabels = {
     var goingToAuth = goingToAccount || goingToVoice, goingToMachine = isMachineSection(name);
     if (wasAccount && !goingToAccount && account) account.closeEditors();
     if (wasVoice && !goingToVoice && voice) voice.closeEditors();
+    if (activeSection === "appearance" && name !== "appearance" && appearancePanel) appearancePanel.closeDropdowns();
     if (!wasAuth && goingToAuth && account) { account.refreshStatus(); account.ensureEndpoints(true); }
     activeSection = name;
+    view.classList.toggle("appearance-active", name === "appearance");
     window.WsShell.settingsSelect(selection, name, send);
     if (name !== "agents") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
@@ -621,6 +665,7 @@ var wsSettingsChoiceLabels = {
   function matches(entry, spec) { return searchUI.matches(entry, spec); }
 
   function sectionEntries(name) {
+    if (name === "appearance") return [];
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
       var spec = specFor(entry.key);
@@ -636,7 +681,13 @@ var wsSettingsChoiceLabels = {
     for (var node of view.querySelectorAll("[data-settings-section]")) {
       var sec = node.dataset.settingsSection;
       if (isMachineSection(sec)) continue;
-      var total = sectionEntries(sec).filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
+      var counted = sec === "appearance"
+        ? (snapshot ? snapshot.entries.filter(function (entry) {
+          var spec = specFor(entry.key);
+          return spec && !spec.surface && spec.section === "appearance";
+        }) : [])
+        : sectionEntries(sec);
+      var total = counted.filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
       node.querySelector(".cnt").textContent = total || "";
       node.querySelector(".dot").classList.toggle("none", !total);
     }
@@ -728,12 +779,25 @@ var wsSettingsChoiceLabels = {
     if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
       extensionsPanel.teardownPanels();
     }
+    if (activeSection !== "appearance" && appearancePanel && typeof appearancePanel.closeDropdowns === "function") {
+      appearancePanel.closeDropdowns();
+    }
     if (searchUI.query()) {
       preferenceEditor = null;
       searchUI.renderResults();
       return;
     }
     searchUI.syncNav();
+    if (activeSection === "appearance" && appearancePanel) {
+      if (!appearancePanel.element.isConnected) {
+        preferenceEditor = null;
+        content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("appearance")),
+          el("p", "", tr(sectionNotes.appearance))), appearancePanel.element);
+      }
+      appearancePanel.sync();
+      searchUI.reapplyJump();
+      return;
+    }
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
@@ -785,6 +849,7 @@ var wsSettingsChoiceLabels = {
       el("p", "", tr(sectionNotes[activeSection])));
     if (activeSection === "workflow" && scope === "global") content.append(window.WsSettingsNav.syncCard(moduleCtx));
     content.append(heading);
+    if (activeSection === "appearance") return;
     if (activeSection === "agents" && account) content.append(append(el("p", "info-note account-tier-note"),
       tr("js.settings.account.tiers_note"), " ", accountLink("js.settings.account.manage", function () { selectSection("account"); })));
     if (activeSection === "tier_routing") {
@@ -995,6 +1060,7 @@ var wsSettingsChoiceLabels = {
           snapshot = loaded;
           renderCounts();
           if (isCompanionSection(activeSection) && !hasUnsavedDrafts()) renderContent();
+          else if (activeSection === "appearance" && appearancePanel) appearancePanel.sync();
         }
       } while (companionPending);
     } catch (_) { /* Keep the last snapshot on a transient failure. */ }
@@ -1014,6 +1080,11 @@ var wsSettingsChoiceLabels = {
     if (extensionsPanel && typeof extensionsPanel.destroy === "function") {
       window.addEventListener("pagehide", function () {
         extensionsPanel.destroy();
+      });
+    }
+    if (appearancePanel && typeof appearancePanel.destroy === "function") {
+      window.addEventListener("pagehide", function () {
+        appearancePanel.destroy();
       });
     }
     if (account) {

@@ -103,7 +103,11 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 				if row.Key == "agent.werk_endpoints" && (row.Section != "account" || row.Control != "werk_endpoints") {
 					t.Errorf("%s: want the structured Account editor, got %s / %s", row.Key, row.Section, row.Control)
 				}
-				if strings.HasPrefix(row.Key, "dashboard.companion_") {
+				if row.Key == "dashboard.companion_messenger_theme" {
+					if row.Section != "appearance" {
+						t.Errorf("%s: expected appearance section", row.Key)
+					}
+				} else if strings.HasPrefix(row.Key, "dashboard.companion_") {
 					if row.Section != "companion" {
 						t.Errorf("%s: companion section = %s", row.Key, row.Section)
 					}
@@ -225,6 +229,10 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 			}
 		} else if row.Surface == "unimplemented" {
 			t.Errorf("%s: unexpected unimplemented surface", row.Key)
+		} else if row.Key == "dashboard.companion_messenger_theme" {
+			if row.Section != "appearance" || row.Surface != "" {
+				t.Errorf("%s: expected Appearance panel", row.Key)
+			}
 		} else if strings.HasPrefix(row.Key, "dashboard.companion_") {
 			if row.Surface != "" {
 				t.Errorf("%s: companion settings must render on the settings panel, surface %q", row.Key, row.Surface)

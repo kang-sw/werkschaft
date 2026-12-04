@@ -47,7 +47,12 @@ function createFakeDOM() {
       this.childNodes = [];
       this.attrs = new Map();
       this.listeners = new Map();
-      this.style = {};
+      this.style = {
+        _props: new Map(),
+        setProperty(k, v) { this._props.set(k, String(v)); },
+        removeProperty(k) { this._props.delete(k); },
+        getPropertyValue(k) { return this._props.get(k) || ""; }
+      };
       this.parentNode = null;
       this.hidden = false;
       this.disabled = false;
@@ -347,7 +352,13 @@ async function mountSettings(opts = {}) {
   const timers = [];
   const url = new URL("http://localhost:4123/settings?scope=global&frame=1" + (modal ? "&modal=1" : ""));
 
+  const store = new Map();
   const win = {
+    localStorage: {
+      getItem: k => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: k => { store.delete(k); }
+    },
     parent: {
       location: {hash: ""},
       document: {querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}},
@@ -511,6 +522,8 @@ async function mountSettings(opts = {}) {
   vm.createContext(ctx);
   if (withExtras) vm.runInContext(readAsset("dashboard-settings-extras.js"), ctx);
   for (const name of [
+    "dashboard-settings-appearance-messenger.js",
+    "dashboard-settings-appearance.js",
     "dashboard-settings-rows.js",
     "dashboard-settings-tier-matrix.js",
     "dashboard-settings-nav.js",
@@ -896,4 +909,69 @@ test("filtered search jump activates matching harness bucket for compaction, har
   assert.ok(filteredTierCard && filteredTierCard.classList.contains("krow-jump"), "filtered agents.tier jump highlights tier card");
   const codexTierTab = h.content.querySelector("[data-bucket-key='agents.tier'][data-settings-bucket='codex']");
   assert.equal(codexTierTab && codexTierTab.getAttribute("aria-selected"), "true", "tier matrix bucket switched to codex");
+});
+
+test("appearance cards are searchable by font, terminal, theme, and Korean 글꼴 and jumping opens, scrolls, focuses, and highlights the card", async () => {
+  const h = await mountSettings();
+
+  h.typeSearch("font");
+  const fontHits = h.content.querySelectorAll("[data-search-hit-section='appearance']");
+  assert.equal(fontHits.length, 5, "font query matches all five font area cards");
+  assert.deepEqual(
+    fontHits.map(n => n.dataset.searchHitTarget),
+    ["appearance-font-ui", "appearance-font-chat", "appearance-font-code", "appearance-font-term", "appearance-font-messenger"]
+  );
+
+  for (const query of ["companion_messenger_theme", "messenger theme"]) {
+    h.typeSearch(query);
+    assert.equal(h.content.querySelector("[data-search-hit-key='dashboard.companion_messenger_theme']"), null,
+      "Appearance catalog rows use dedicated renderer search entries");
+  }
+
+  h.typeSearch("terminal");
+  const termHit = h.content.querySelector("[data-search-hit-target='appearance-font-term']");
+  assert.ok(termHit, "terminal query finds Terminal font card");
+  termHit.click();
+  assert.equal(h.search.value, "", "clears search on jump");
+  const active = h.sectionsNav.querySelector("[aria-current='true']");
+  assert.equal(active && active.dataset.settingsSection, "appearance", "opened Appearance section");
+  const termCard = h.content.querySelector("[data-settings-search-target='appearance-font-term']");
+  assert.ok(termCard, "rendered Terminal font card");
+  assert.ok(termCard.classList.contains("krow-jump"), "highlighted Terminal font card");
+  assert.ok(termCard.scrolledIntoView > 0, "scrolled Terminal font card into view");
+  assert.ok(termCard.focused > 0, "focused Terminal font card");
+
+  h.typeSearch("theme");
+  const themeHit = h.content.querySelector("[data-search-hit-target='appearance-theme']");
+  assert.ok(themeHit, "theme query finds Dashboard theme card");
+  themeHit.click();
+  const themeCard = h.content.querySelector("[data-settings-search-target='appearance-theme']");
+  assert.ok(themeCard && themeCard.classList.contains("krow-jump") && themeCard.focused > 0, "jumped to and focused Dashboard theme card");
+
+  const hKo = await mountSettings({locale: readLocale("ko")});
+  hKo.typeSearch("글꼴");
+  const koHits = hKo.content.querySelectorAll("[data-search-hit-section='appearance']");
+  assert.equal(koHits.length, 5, "Korean 글꼴 query finds all five font area cards");
+
+  for (const query of ["messenger theme", "preset", "skin", "companion_messenger_theme"]) {
+    h.typeSearch(query);
+    assert.equal(h.content.querySelector("[data-search-hit-key='dashboard.companion_messenger_theme']"), null,
+      `no generic catalog hit for ${query}`);
+    const galleryHit = h.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+    assert.ok(galleryHit, `${query} finds messenger theme gallery static entry`);
+  }
+  const galleryHit = h.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+  galleryHit.click();
+  assert.equal(h.search.value, "", "clears search on gallery jump");
+  const galleryCard = h.content.querySelector("[data-settings-search-target='appearance-messenger-theme']");
+  assert.ok(galleryCard, "rendered messenger theme gallery card");
+  assert.ok(galleryCard.classList.contains("krow-jump"), "highlighted messenger theme gallery");
+  assert.ok(galleryCard.scrolledIntoView > 0, "scrolled messenger theme gallery into view");
+  assert.ok(galleryCard.focused > 0, "focused messenger theme gallery");
+
+  for (const koQuery of ["테마", "메신저"]) {
+    hKo.typeSearch(koQuery);
+    const koGalleryHit = hKo.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+    assert.ok(koGalleryHit, `Korean query ${koQuery} finds messenger theme gallery`);
+  }
 });

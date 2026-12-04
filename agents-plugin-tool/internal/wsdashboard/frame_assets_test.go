@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,8 +62,21 @@ func TestFramedSessionAssets(t *testing.T) {
 			if !strings.Contains(page, string(firstPaintStyle())) {
 				t.Fatal("framed document lacks the inline first-paint style")
 			}
+			// The synchronous font bootstrap is the sole executable head exception:
+			// it must apply persisted fonts before the external styles can paint.
+			var bootstrap bytes.Buffer
+			if err := a.templateFor(lang.Code).ExecuteTemplate(&bootstrap, "appearance-fonts", nil); err != nil {
+				t.Fatal(err)
+			}
+			if bootstrap.Len() == 0 || strings.Count(page, bootstrap.String()) != 1 {
+				t.Fatal("framed document must contain exactly one appearance bootstrap")
+			}
+			if strings.Index(page, bootstrap.String()) > strings.Index(page, `<link rel="stylesheet"`) {
+				t.Fatal("appearance bootstrap must precede stylesheets")
+			}
 			stripped := strings.ReplaceAll(page, string(firstPaintStyle()), "")
-			if strings.Contains(page, "<script>") || strings.Contains(stripped, "<style>") {
+			stripped = strings.ReplaceAll(stripped, bootstrap.String(), "")
+			if strings.Contains(stripped, "<script>") || strings.Contains(stripped, "<style>") {
 				t.Fatal("framed document still contains inline executable/style assets")
 			}
 			// Topic srcdocs use fixed public assets because their opaque

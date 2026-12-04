@@ -341,7 +341,7 @@
         const term = new TerminalCtor({
           cursorBlink: true,
           fontSize: 13,
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "' + SYMBOLS_FONT + '", monospace',
+          fontFamily: (getComputedStyle(document.documentElement).getPropertyValue("--ws-font-term").trim() || "monospace") + ', "' + SYMBOLS_FONT + '"',
           scrollback: 2000,
           theme: buildTermTheme()
         });
@@ -355,11 +355,18 @@
         cur.fitAddon = fitAddon;
 
         const applyTheme = () => {
-          if (cur.term && cur.term.options) cur.term.options.theme = buildTermTheme();
+          if (!cur.term) return;
+          cur.term.options.theme = buildTermTheme();
+          const family = (getComputedStyle(document.documentElement).getPropertyValue("--ws-font-term").trim() || "monospace") + ', "' + SYMBOLS_FONT + '"';
+          if (cur.term.options.fontFamily === family) return;
+          cur.term.options.fontFamily = family;
+          if (cur.fitAddon) cur.fitAddon.fit();
+          cur.term.clearTextureAtlas();
+          sendSize();
         };
         if (typeof window.MutationObserver === "function" && document.documentElement) {
           cur.themeObserver = new window.MutationObserver(applyTheme);
-          cur.themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+          cur.themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "style"]});
         }
 
         const wsSend = payload => {

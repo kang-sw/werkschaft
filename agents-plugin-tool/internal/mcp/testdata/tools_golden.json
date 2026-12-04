@@ -4494,6 +4494,7 @@
           "description": "For open_settings: optional settings section.",
           "enum": [
             "workflow",
+            "appearance",
             "prompts",
             "agents",
             "tier_routing",

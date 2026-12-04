@@ -116,6 +116,7 @@
     scroll: { y: "number" },
     hash: { hash: "string" },
     theme: { theme: "string" },
+    appearance: { fontMessenger: "string" },
     settings: { layout: "string", input: "string" },
     "rail-layout": { width: "number", collapsed: "boolean" },
     "companion-gate": { active: "boolean" },

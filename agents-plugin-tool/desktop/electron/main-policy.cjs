@@ -132,6 +132,7 @@ function permissionAllowed({ permission, mediaTypes, requestingUrl, pin }) {
     }
     case 'clipboard-read':
     case 'clipboard-sanitized-write':
+    case 'local-fonts':
     case 'fullscreen':
       return true;
     default:
