@@ -125,6 +125,7 @@ export interface WsViewApi {
 
 /** Local structural view: this does not merge declarations into the host's Window. */
 export interface WsViewGlobal {
+  devicePixelRatio?: number;
   wsT?: (key: string, ...args: unknown[]) => string;
   mermaid?: MermaidApi;
   __wbMermaid?: SharedMermaidState;

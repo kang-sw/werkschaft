@@ -162,7 +162,9 @@ const base = process.argv[2];
         Math.max(g.vw - 24 - g.w * g.k, Math.min(24, g.vw / 2 - point.wx * g.k));
       const expectedY = g.h * g.k <= g.vh - 110 ? 54 + (g.vh - 110 - g.h * g.k) / 2 :
         Math.max(g.vh - 56 - g.h * g.k, Math.min(54, g.vh / 2 - point.wy * g.k));
-      assert(Math.abs(g.tx - expectedX) < .2 && Math.abs(g.ty - expectedY) < .2,
+      const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
+      const snap = value => Math.round(value * dpr) / dpr;
+      assert(Math.abs(g.tx - snap(expectedX)) < .2 && Math.abs(g.ty - snap(expectedY)) < .2,
         'minimap centers scaled world coordinates: ' + JSON.stringify({ g, expectedX, expectedY }));
     }
     const miniClick = await minimapPoint(.7, .65);
@@ -191,7 +193,7 @@ const base = process.argv[2];
     await focused.waitForFunction(() => {
       const world = document.querySelector('.wsv-focused-diagram .wsv-cam-world');
       const m = new DOMMatrixReadOnly(getComputedStyle(world).transform);
-      return Math.abs(m.a - 1) < 0.001 && !String(world.style.transform || '').includes('scale(');
+      return Math.abs(m.a - 1) < 0.001 && !world.classList.contains('wsv-cam-anim');
     });
     await root.locator('[data-cam="fit"]').click();
     await focused.locator('.wsv-focused-diagram').focus();
