@@ -424,7 +424,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 
 /* Worktree gutter fold toggle & collapsed status roll-up (Options D + B; hosted here to keep dashboard-rail.css under 40,960 B). */
 .rail .wthd:not(.worktree-selected):not(:focus-visible):hover { background: var(--wb-wash); }
-.rail .wthd-tog { position: absolute; left: 7px; top: 0; bottom: 0; width: 18px; height: auto; padding: 0; border: 0; border-radius: 5px; display: inline-grid; place-items: center; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: 0; transition: opacity .14s ease, background .12s ease, color .12s ease; }
+.rail .wthd-tog { isolation: isolate; position: absolute; left: 7px; top: 0; bottom: 0; width: 18px; height: auto; padding: 0; border: 0; border-radius: 5px; display: inline-grid; place-items: center; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: 0; transition: opacity .14s ease, background .12s ease, color .12s ease; }
 /* The transparent target stops at x=25px, before the label at x=28px.
    Row-relative top/bottom keep it out of adjacent rows; ancestors have no left inset. */
 .rail .wthd-tog::before { content: ""; position: absolute; inset: 0 0 0 -7px; }
