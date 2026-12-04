@@ -437,6 +437,62 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 	}
 }
 
+func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	restrictedEnv := append(os.Environ(),
+		envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
+		wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly),
+		envNoDashboard+"=1",
+	)
+
+	for _, tc := range []struct {
+		name   string
+		scheme string
+	}{
+		{name: "dot", scheme: ""},
+		{name: "underscore", scheme: wsagent.ToolNameSchemeSanitize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			render := HostedRender{Harness: "agy", ToolNameScheme: tc.scheme}
+			for _, renderName := range []string{"manual", "restore"} {
+				var text string
+				var err error
+				if renderName == "manual" {
+					text, err = RenderLeadManual(restrictedEnv, s.root, render, key)
+				} else {
+					text, err = RenderHostedRestoreBundle(restrictedEnv, s.root, render, key, "restart", nil)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, tool := range []string{"whiteboard.query", "git.merge", "note.write", "agenda.list", "worktree.list"} {
+					parts := strings.Split(tool, ".")
+					if tc.scheme == wsagent.ToolNameSchemeSanitize {
+						if !strings.Contains(text, "function "+strings.ReplaceAll(tool, ".", "_")+"(") {
+							t.Fatalf("%s omitted %s: %s", renderName, strings.ReplaceAll(tool, ".", "_"), text)
+						}
+					} else if !strings.Contains(text, "namespace "+parts[0]+" {") || !strings.Contains(text, "function "+parts[1]+"(") {
+						t.Fatalf("%s omitted %s: %s", renderName, tool, text)
+					}
+				}
+			}
+		})
+	}
+
+	worker, err := RenderWorkerToolCatalog(restrictedEnv, s.root, HostedRender{Harness: "claude"}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{"whiteboard.query", "git.merge", "note.write"} {
+		parts := strings.Split(omitted, ".")
+		if strings.Contains(worker, "namespace "+parts[0]+" {") && strings.Contains(worker, "function "+parts[1]+"(") {
+			t.Fatalf("worker catalog advertised restricted tool %q: %s", omitted, worker)
+		}
+	}
+}
+
 func renderedWhiteboardQueryVisible(text string) bool {
 	return strings.Contains(text, "namespace whiteboard {") && strings.Contains(text, "function query(")
 }
