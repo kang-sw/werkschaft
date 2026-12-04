@@ -30,7 +30,7 @@ function buildTopicHtml(idx, opts = {}) {
   return `<section class="topic" id="${id}" data-topic="${id}" data-state="${state}" data-th="${rev}" data-size="open"${stubAttrs}>
     <div class="tophead">
       <div class="tbar">
-        <span class="tname">${title}</span>
+        <span class="tname">${title}</span><time class="tago" data-at="${10000 - idx * 100}"></time>
         <span class="chip policy" data-tbar-ask="open"><span class="n">${opts.openAsks != null ? opts.openAsks : 1}</span></span>
       </div>
       <div class="trecap"><div class="rtext">${recap}</div></div>
@@ -84,7 +84,11 @@ html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
 
 function buildBootstrapScript(topicCount = 24) {
   const galleryJs = readAssetSource('wsdashboard', 'gallery.js');
-  const cardsJs = readAssetSource('wsdashboard', 'cards.js');
+  const cardsJs = readAssetSource('wsdashboard', 'cards.js').replace('function drop(u, to) {', `
+    window.__dropTopic = function () { drop(unitOf(document.getElementById('topic-5')), {
+      after: document.getElementById('topic-8'), before: document.getElementById('topic-9')
+    }); };
+    function drop(u, to) {`);
   const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const controllerJs = ['virtual', 'stub', 'gesture', 'free-canvas', 'scroll', 'anchor']
     .map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join('\n');
@@ -127,8 +131,9 @@ function buildBootstrapScript(topicCount = 24) {
       function frag(html) { var t = doc.createElement("template"); t.innerHTML = html; return t.content; }
       function wsT(k) { return window.wsT(k); }
       function toast() {}
-      function load() { return null; }
-      function save() {}
+      window.__saved = {};
+      function load(k) { return window.__saved[k] || null; }
+      function save(k, v) { window.__saved[k] = v; }
       function post() { return Promise.resolve({}); }
       function browsePost() { return Promise.resolve({}); }
       function copyText() {}
@@ -299,6 +304,58 @@ async function openHarness(browser, viewport = { width: 2560, height: 960 }, opt
 test('Overview translucent overlay regressions (4 required invariants and opening alignment)', { skip: !PLAYWRIGHT_MODULE }, async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(async () => { await browser.close(); });
+
+  await t.test('Quick Look retains hand placement and fetched closed pages across live updates', async () => {
+    const { ctx, page, errors } = await openHarness(browser);
+    try {
+      await page.evaluate(() => window.__dropTopic());
+      const before = await page.evaluate(() => JSON.parse(window.__saved['ws.dashboard.cards.ov-overlay-test']).topics);
+      assert.ok(before.some(r => r.n === 'topic-5' && r.a));
+      await page.evaluate(() => {
+        window.WsOverview.toggle();
+        document.querySelector('.d-ov-card[data-ov-topic="topic-5"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      });
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-5');
+      await page.evaluate(() => {
+        window.__html = Array.from({ length: 24 }, (_, i) => window.__testApi.buildTopicHtml(i + 1, { stub: i === 22, rev: i === 9 ? 'other' : undefined })).join('');
+        window.__testApi.swapBoard('moved-update', window.__html);
+      });
+      await waitFrames(page);
+      const after = await page.evaluate(() => ({
+        topics: JSON.parse(window.__saved['ws.dashboard.cards.ov-overlay-test']).topics,
+        order: [...document.querySelector('#r-board').children].map(n => n.dataset.topic || n.dataset.overviewTargetTopic),
+      }));
+      assert.deepEqual(after.topics, before);
+      assert.ok(after.order.indexOf('topic-8') < after.order.indexOf('topic-5'));
+      assert.ok(after.order.indexOf('topic-5') < after.order.indexOf('topic-9'));
+      await page.evaluate(() => {
+        window.WsOverview.toggle();
+        window.__more = '<button class="closed-more" data-closed-next="24" data-closed-more="10"></button>';
+        window.__testApi.swapBoard('more', window.__html + window.__more);
+        const p = document.createElement('div'); p.className = 'closed-page';
+        p.innerHTML = window.__testApi.buildTopicHtml(25).replace('class="topic"', 'class="topic closed"') + window.__more;
+        document.querySelector('#r-board > .closed-more').replaceWith(p);
+        window.WsOverview.toggle();
+        document.querySelector('.d-ov-card[data-ov-topic="topic-25"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      });
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-25');
+      await page.evaluate(() => {
+        window.__ph = window.WsOverview.placeholderNode(); window.__preview = window.WsOverview.previewNode();
+        window.__testApi.swapBoard('older-update', window.__html.replace('other', 'other2') + window.__more);
+      });
+      await waitFrames(page);
+      assert.equal(await page.evaluate(() => window.__ph.isConnected && window.__ph.closest('.closed-page') !== null && window.WsOverview.previewNode() === window.__preview), true);
+      await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic="topic-6"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-6');
+      await page.evaluate(() => {
+        window.__ph = window.WsOverview.placeholderNode(); window.__preview = window.WsOverview.previewNode();
+        window.__testApi.swapBoard('removed', Array.from({ length: 24 }, (_, i) => i === 5 ? '' : window.__testApi.buildTopicHtml(i + 1, { stub: i === 22 })).join(''));
+      });
+      await waitFrames(page);
+      assert.equal(await page.evaluate(() => window.__ph.isConnected || window.__preview.isConnected), false);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
 
   await t.test('Opening centers the main viewport centerline topic independently, including edge clamping', async () => {
     for (const width of [1280, 2560]) {

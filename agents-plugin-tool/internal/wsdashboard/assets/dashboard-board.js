@@ -424,7 +424,9 @@
       if (ovTopic !== null && k === ovTopic) {
         ovSeen = true;
         seen[key] = boardSeen[key];
-        want.push(ovPh);
+        // Claim and order using the live identity and timestamp, then substitute
+        // the inert placeholder in the resolved plan below.
+        want.push(ovLive);
         return;
       }
       seen[key] = h;
@@ -536,6 +538,8 @@
     });
     window.WsCards.settle(el, plan);
     frameKept(reuse);
+    // Fetched older pages are absent from the capped server snapshot.
+    if (ovPh && el.contains(ovPh) && ovPh.closest(".closed-page")) ovSeen = true;
     if (ovTopic !== null && !ovSeen && window.WsOverview && window.WsOverview.onPreviewRemoved) window.WsOverview.onPreviewRemoved();
     if (typeof virtualPrune === "function") virtualPrune();
     return ins;
