@@ -10,7 +10,8 @@ import (
 )
 
 func TestTransferRevisionAtomicAndRaw(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	for _, scope := range []Scope{ScopeGlobal, ScopeProject} {
 		t.Run(string(scope), func(t *testing.T) {
 			path, _ := storedScopePath(opts, scope)
@@ -67,7 +68,8 @@ func TestTransferRevisionAtomicAndRaw(t *testing.T) {
 }
 
 func TestTransferScalarRace(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	resolver := NewResolver(opts, nil, nil, nil)
 	if err := resolver.Set("workflow.lang", "en", SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
 		t.Fatal(err)
@@ -142,7 +144,8 @@ func TestTransferPublicationFailureKeepsBytes(t *testing.T) {
 }
 
 func TestTransferEmptyStoredFile(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	for _, scope := range []Scope{ScopeGlobal, ScopeProject} {
 		t.Run(string(scope), func(t *testing.T) {
 			path, _ := storedScopePath(opts, scope)

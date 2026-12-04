@@ -144,7 +144,7 @@ func runMailboxWait(ctx context.Context, args []string, stdout, stderr io.Writer
 	// The stores follow the caller's environment: the daemon that runs this
 	// wait for a launcher has a config and cache home of its own.
 	paths := wsmailbox.Paths{
-		Config: wsconfig.Options{ConfigHome: getenv(wsconfig.EnvConfigHome), CacheHome: getenv(wsstate.EnvCacheHome)},
+		Config: wsconfig.Options{ConfigHome: getenv(wsconfig.EnvConfigHome), CacheHome: getenv(wsstate.EnvCacheHome), Env: environ},
 		State:  wsstate.Options{CacheHome: getenv(wsstate.EnvCacheHome), Env: environ},
 	}
 	target := wsmailbox.WaitTarget{SessionKey: *sessionKey, Root: waitRoot, Slug: strings.TrimSpace(*slug), Paths: paths, Automatic: true}

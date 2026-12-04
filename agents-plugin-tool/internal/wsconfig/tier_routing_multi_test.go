@@ -95,7 +95,8 @@ func TestTierRoutingMultiBundleResolvesPinsAndCallerSink(t *testing.T) {
 }
 
 func TestTierRoutingMultiBundleProjectIsolation(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	project, err := Path(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -176,9 +177,10 @@ func TestTierRoutingMultiBundleMaintainsHopLimit(t *testing.T) {
 }
 
 func TestTierRoutingBundleCrossScopeWritesSerialize(t *testing.T) {
+	projectRoot := t.TempDir()
 	for _, firstScope := range []Scope{ScopeProject, ScopeGlobal} {
 		t.Run(string(firstScope), func(t *testing.T) {
-			opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+			opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 			r := NewResolver(opts, nil, nil, nil)
 			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(multiRouting), ScopeGlobal); err != nil {
 				t.Fatal(err)

@@ -69,7 +69,7 @@ type structuredLayer struct {
 // path cannot be resolved (no repo root) contributes nothing.
 func (r *Resolver) structuredLayers() ([]structuredLayer, error) {
 	var layers []structuredLayer
-	projectPath, err := Path(r.opts)
+	projectPath, err := projectDisplayPath(r.opts)
 	if err != nil {
 		return nil, fmt.Errorf("resolver: resolve project config path: %w", err)
 	}
@@ -77,7 +77,9 @@ func (r *Resolver) structuredLayers() ([]structuredLayer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolver: load project config %s: %w", projectPath, err)
 	}
-	layers = append(layers, structuredLayer{ScopeProject, projectPath, projectCfg.StructuredOverrides})
+	if projectPath != "" {
+		layers = append(layers, structuredLayer{ScopeProject, projectPath, projectCfg.StructuredOverrides})
+	}
 
 	if repoPath, ok := RepoPath(r.opts); ok {
 		repoCfg, err := loadRepoConfig(r.opts)
@@ -104,7 +106,7 @@ func (r *Resolver) structuredLayers() ([]structuredLayer, error) {
 func (r *Resolver) StructuredScopePath(scope Scope) (string, error) {
 	switch scope {
 	case ScopeProject:
-		return Path(r.opts)
+		return projectConfigFile(r.opts)
 	case ScopeRepo:
 		return r.repoWritePath()
 	case ScopeGlobal:

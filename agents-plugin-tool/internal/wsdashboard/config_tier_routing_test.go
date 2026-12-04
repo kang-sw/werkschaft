@@ -44,6 +44,8 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	}}
 	d := authFixture(t)
 	d.config = backend
+	root := settingsTestWorkspace(t, d)
+	target := settingsID("workspace", root)
 	own := "http://127.0.0.1:43210"
 
 	got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?harness=codex&lead_harness=claude", "", "")
@@ -70,11 +72,11 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	if scopes[0] != wsconfig.ScopeGlobal || scopes[1] != wsconfig.ScopeGlobal {
 		t.Errorf("default scopes = %v", scopes)
 	}
-	got = settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?scope=project&harness=claude", "", "")
+	got = settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?scope=project&harness=claude&target="+target, "", "")
 	if got.Code != 200 || scopes[len(scopes)-1] != wsconfig.ScopeProject {
 		t.Fatalf("project GET = %d %s, scopes %v", got.Code, got.Body, scopes)
 	}
-	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", `{"scope":"project","harness":"claude","value":null}`, own)
+	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", `{"scope":"project","target":"`+target+`","harness":"claude","value":null}`, own)
 	if got.Code != 200 || calls[len(calls)-1].draft != "null" || scopes[len(scopes)-1] != wsconfig.ScopeProject {
 		t.Fatalf("project null preview = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
@@ -94,9 +96,9 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	if got.Code != 400 || !strings.Contains(got.Body.String(), "pointer cycle a -\\u003e b -\\u003e a") {
 		t.Fatalf("refused graph save = %d %s", got.Code, got.Body)
 	}
-	// The editor writes the global graph only: a project-scope save is refused
-	// before the graph is parsed (a project value is set with config.tune).
-	got = settingsRequest(t, d, http.MethodPost, "/api/config/set", `{"scope":"project","key":"agent.tier_routing","value":{"nodes":{}}}`, own)
+	// This fixture deliberately declares a global-only graph rule: a project
+	// save is refused before parsing, while the scoped fixture permits it.
+	got = settingsRequest(t, d, http.MethodPost, "/api/config/set", `{"scope":"project","target":"`+target+`","key":"agent.tier_routing","value":{"nodes":{}}}`, own)
 	if got.Code != 409 || !strings.Contains(got.Body.String(), "scope_unsupported") || strings.Contains(got.Body.String(), "pointer cycle") {
 		t.Fatalf("project-scope graph save = %d %s", got.Code, got.Body)
 	}

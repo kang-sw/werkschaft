@@ -24,6 +24,7 @@ func setProjectTierRouting(t *testing.T, cfg wsconfig.Options, raw string) {
 // not repeat do not, and removing it restores the global graph.
 func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 	h := routingHarness(t)
+	h.config.Config.RepoRoot = h.root
 	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"codex.*"}}}`)
 	lead := h.leadCaller()
 	if got := h.spawnBinding(lead, "ticket-reviewer-design:small"); got.Backend != BackendCodex {
@@ -85,6 +86,7 @@ func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 // caller-harness behaviour.
 func TestAgentSpawnAndTiersUseProjectBareRouting(t *testing.T) {
 	h := routingHarness(t)
+	h.config.Config.RepoRoot = h.root
 	pi := LeadCaller(leadParent.ReplyID, h.root, BackendWerk, h.config.Config)
 	if got := h.spawnBinding(pi, "large"); got.Backend != BackendWerk {
 		t.Fatalf("before routing, werk caller large = %+v", got)
@@ -139,6 +141,7 @@ func TestAgentSpawnAndTiersUseProjectBareRouting(t *testing.T) {
 // reports its own.
 func TestHarnessSlotNamesTheHarnessSpawnLaunches(t *testing.T) {
 	h := routingHarness(t)
+	h.config.Config.RepoRoot = h.root
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.config.Config, "small", "", "anthropic/claude-haiku-4.5", BackendWerk, "low"); err != nil {
 		t.Fatal(err)
 	}

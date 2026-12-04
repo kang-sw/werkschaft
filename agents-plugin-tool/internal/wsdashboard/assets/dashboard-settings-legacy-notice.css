@@ -1,0 +1,126 @@
+/* Project-scope legacy-copy notice banner (borderless Material tonal surface). */
+[data-settings-legacy-notice] {
+  flex: none;
+  padding: 12px 20px 0;
+}
+
+.settings-legacy-notice {
+  background: color-mix(in srgb, var(--wb-warn, #d97706) 11%, var(--wb-card));
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--wb-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-legacy-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.settings-legacy-notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.settings-legacy-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+
+.settings-legacy-notice-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--wb-muted-fg);
+}
+
+.settings-legacy-notice-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+}
+
+.settings-legacy-notice-src {
+  font-family: var(--wb-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  background: var(--wb-surface-high, var(--wb-muted));
+  color: var(--wb-fg);
+  padding: 2px 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.settings-legacy-notice-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.settings-legacy-notice-confirm {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--wb-fg);
+}
+
+.settings-legacy-notice-btn {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.settings-legacy-notice-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.settings-legacy-notice-btn.is-warn {
+  background: color-mix(in srgb, var(--wb-warn, #d97706) 22%, var(--wb-card));
+  color: var(--wb-fg);
+}
+
+.settings-legacy-notice-btn.is-warn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-warn, #d97706) 30%, var(--wb-card));
+}
+
+.settings-legacy-notice-btn.is-danger {
+  background: var(--wb-bad, #dc2626);
+  color: #fff;
+}
+
+.settings-legacy-notice-btn.is-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.settings-legacy-notice-btn.is-ghost {
+  background: var(--wb-surface-high, var(--wb-muted));
+  color: var(--wb-fg);
+}
+
+.settings-legacy-notice-btn.is-ghost:hover:not(:disabled) {
+  background: var(--wb-surface-highest, var(--wb-muted));
+}
+
+.settings-legacy-notice-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--wb-bad, #dc2626);
+}

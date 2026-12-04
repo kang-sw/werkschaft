@@ -15,8 +15,9 @@ const legacySlotConfig = `{"schema_version":1,"agents":{"model_aliases":{"large"
 }}}}`
 
 func writeLegacySlotConfig(t *testing.T) Options {
+	projectRoot := t.TempDir()
 	t.Helper()
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	path, err := GlobalPath(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -139,9 +140,10 @@ func TestEffortOnlyEditHealsALegacyOwnBucket(t *testing.T) {
 }
 
 func TestLegacyTiersSeedKeepsItsBackendOnFallbackBuckets(t *testing.T) {
+	projectRoot := t.TempDir()
 	// A bucket seeded from the legacy tiers map is not a stored own-bucket row:
 	// an explicit codex backend must still not borrow another harness's model.
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	path, err := GlobalPath(opts)
 	if err != nil {
 		t.Fatal(err)

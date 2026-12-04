@@ -63,12 +63,12 @@ func TestPlaybookPrintModelAliasFromConfig(t *testing.T) {
 	// Write a config with a unique, recognizable model name.
 	cacheHome := t.TempDir()
 	uniqueModel := "test-custom-model-xyz-9999"
-	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome}, "core", "custom-backend", uniqueModel, ""); err != nil {
+	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "core", "custom-backend", uniqueModel, ""); err != nil {
 		t.Fatalf("SetAgentsTierForHarness: %v", err)
 	}
 
 	// Render using the custom config.
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome}, "", nil)
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
@@ -88,21 +88,21 @@ func TestPlaybookPrintModelAliasVariesWithConfig(t *testing.T) {
 
 	cacheA := t.TempDir()
 	modelA := "model-variant-aaa"
-	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheA}, "core", "", modelA, ""); err != nil {
+	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheA, ProjectRoot: cacheA}, "core", "", modelA, ""); err != nil {
 		t.Fatalf("config A: %v", err)
 	}
 
 	cacheB := t.TempDir()
 	modelB := "model-variant-bbb"
-	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheB}, "core", "", modelB, ""); err != nil {
+	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheB, ProjectRoot: cacheB}, "core", "", modelB, ""); err != nil {
 		t.Fatalf("config B: %v", err)
 	}
 
-	bodyA, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheA}, "", nil)
+	bodyA, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheA, ProjectRoot: cacheA}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook A: %v", err)
 	}
-	bodyB, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheB}, "", nil)
+	bodyB, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheB, ProjectRoot: cacheB}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook B: %v", err)
 	}
@@ -131,11 +131,11 @@ func TestPlaybookPrintModelAliasPiHarnessWhenSet(t *testing.T) {
 
 	cacheHome := t.TempDir()
 	uniqueModel := "test-pi-model-xyz-7777"
-	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome}, "medium", "pi", uniqueModel, "pi"); err != nil {
+	if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "medium", "pi", uniqueModel, "pi"); err != nil {
 		t.Fatalf("SetAgentsTierForHarness: %v", err)
 	}
 
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome}, "", nil)
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestPlaybookPrintModelAliasPiHarnessFallsBackToDefault(t *testing.T) {
 
 	cacheHome := t.TempDir()
 
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome}, "", nil)
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "model-pb", nil, wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
@@ -187,12 +187,12 @@ func TestPlaybookPrintTierModelVarsFromConfig(t *testing.T) {
 		"xlarge": "test-xlarge-model-4444",
 	}
 	for tier, model := range tierModels {
-		if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome}, tier, "custom-backend", model, ""); err != nil {
+		if _, err := wsconfig.SetAgentsTierForHarness(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, tier, "custom-backend", model, ""); err != nil {
 			t.Fatalf("SetAgentsTierForHarness(%s): %v", tier, err)
 		}
 	}
 
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "tier-pb", nil, wsconfig.Options{CacheHome: cacheHome}, "", nil)
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "tier-pb", nil, wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
@@ -220,11 +220,18 @@ func TestPlaybookPrintTierModelVarsFallbackOnResolverError(t *testing.T) {
 	cacheHome := t.TempDir()
 	// A malformed config.json forces wsconfig.Load (and therefore
 	// ResolveAgentForHarnessConfig) into its error path.
-	if err := os.WriteFile(filepath.Join(cacheHome, "config.json"), []byte("{not valid json"), 0o644); err != nil {
+	configPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("{not valid json"), 0o644); err != nil {
 		t.Fatalf("write malformed config.json: %v", err)
 	}
 
-	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "tier-pb", nil, wsconfig.Options{CacheHome: cacheHome}, "", nil)
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "tier-pb", nil, wsconfig.Options{CacheHome: cacheHome, ProjectRoot: cacheHome}, "", nil)
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}

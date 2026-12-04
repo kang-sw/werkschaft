@@ -82,7 +82,7 @@ func TestShippedClaudePackageDefaults(t *testing.T) {
 				if resp := keyedCall(t, server, 931010+i, sessionKey, "config.tune", map[string]any{"key": want.key, "value": want.optIn}); toolIsError(t, resp) {
 					t.Fatalf("config.tune(%s=%s) = %s", want.key, want.optIn, resp)
 				}
-				if got := configGetJSON(t, server, 931020+i, map[string]any{"key": want.key}); got.Value != want.tuned || got.Scope != "project" {
+				if got := configGetJSON(t, server, 931020+i, map[string]any{"key": want.key, "session_key": sessionKey}); got.Value != want.tuned || got.Scope != "project" {
 					t.Errorf("config.get(%s) after tune = %+v, want %v from project", want.key, got, want.tuned)
 				}
 			}
@@ -209,7 +209,7 @@ func TestShippedAgyModelWaitConfig(t *testing.T) {
 					t.Fatalf("config.tune(%s=120) = %s", key, resp)
 				}
 				callID++
-				if got := configGetJSON(t, server, callID, map[string]any{"key": key}); got.Value != float64(120) || got.Scope != "project" {
+				if got := configGetJSON(t, server, callID, map[string]any{"key": key, "session_key": sessionKey}); got.Value != float64(120) || got.Scope != "project" {
 					t.Fatalf("config.get(%s) after tune = %+v", key, got)
 				}
 				callID++

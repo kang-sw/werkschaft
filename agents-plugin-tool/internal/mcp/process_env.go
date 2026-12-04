@@ -412,7 +412,7 @@ func (s *Server) pid() int {
 // configOptions anchors wsconfig at the caller's WS_CONFIG_HOME and
 // WS_CACHE_HOME rather than this process's.
 func (s *Server) configOptions() wsconfig.Options {
-	return wsconfig.Options{ConfigHome: s.getenv(wsconfig.EnvConfigHome), CacheHome: s.getenv(wsstate.EnvCacheHome)}
+	return wsconfig.Options{ConfigHome: s.getenv(wsconfig.EnvConfigHome), CacheHome: s.getenv(wsstate.EnvCacheHome), Env: s.environ()}
 }
 
 // stateOptions anchors wsstate at the caller's WS_CACHE_HOME.

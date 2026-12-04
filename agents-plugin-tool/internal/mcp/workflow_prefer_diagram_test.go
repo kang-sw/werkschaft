@@ -112,7 +112,7 @@ func TestPreferDiagramEmbeddedSectionIgnoresEarlierExamples(t *testing.T) {
 			"whiteboard/whiteboard.md": &fstest.MapFile{Data: []byte(custom)},
 			"manifest.json":            &fstest.MapFile{Data: []byte(manifest)},
 		}
-		got, err := applyWhiteboardVariants(f.s, rsrc, workflowManualPlaybookName, earlier, true, true, false)
+		got, err := applyWhiteboardVariants(f.s, rsrc, workflowManualPlaybookName, earlier, true, true, false, f.s.sessionConfigOptions(f.key))
 		if err != nil {
 			t.Fatal(err)
 		}

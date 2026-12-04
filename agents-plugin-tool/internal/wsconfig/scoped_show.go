@@ -13,7 +13,7 @@ import (
 // sessionKey may be empty; when empty the session scope is skipped.
 // r.sessionR must be set when a sessionKey is provided.
 func ScopedShow(r *Resolver, opts Options, sessionKey string) (View, error) {
-	path, err := Path(opts)
+	path, err := projectDisplayPath(opts)
 	if err != nil {
 		return View{}, fmt.Errorf("scoped show: resolve project path: %w", err)
 	}
@@ -23,7 +23,24 @@ func ScopedShow(r *Resolver, opts Options, sessionKey string) (View, error) {
 	}
 
 	repoInfo := RepoScope(opts)
-	view := View{Path: path, Config: cfg, RepoScope: &repoInfo}
+	globalPath, err := GlobalPath(opts)
+	if err != nil {
+		return View{}, fmt.Errorf("scoped show: resolve global path: %w", err)
+	}
+	view := View{Path: path, Config: cfg, RepoScope: &repoInfo,
+		Paths: &ScopePaths{Project: path, Repo: repoInfo.Path, Global: globalPath}}
+	structured, err := r.ListStructured("", nil)
+	if err != nil {
+		return View{}, fmt.Errorf("scoped show: structured values: %w", err)
+	}
+	structuredKeys := make(map[string]bool, len(structured))
+	for _, item := range structured {
+		structuredKeys[item.Key] = true
+		view.ResolvedOverrides = append(view.ResolvedOverrides, ScopedItem{
+			Key: item.Key, Value: "<object>", Scope: item.Scope,
+			StructuredValue: item.Value, RepoScope: RepoScoped(item.Key, true),
+		})
+	}
 
 	// Gather all known item keys across all scopes so we can report each one.
 	allKeys := map[string]struct{}{}
@@ -78,8 +95,11 @@ func ScopedShow(r *Resolver, opts Options, sessionKey string) (View, error) {
 
 	// Resolve each key through the full precedence chain.
 	if len(allKeys) > 0 {
-		view.ResolvedOverrides = make([]ScopedItem, 0, len(allKeys))
+
 		for k := range allKeys {
+			if structuredKeys[k] {
+				continue
+			}
 			rv, rerr := r.Get(sessionKey, k)
 			if rerr != nil {
 				return View{}, fmt.Errorf("scoped show: resolve key %q: %w", k, rerr)

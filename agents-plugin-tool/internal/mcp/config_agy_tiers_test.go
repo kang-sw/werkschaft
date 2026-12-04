@@ -14,8 +14,10 @@ func TestServeStdioConfigAgyTierTuneAndReset(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
 	server := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, server, 100, root, nil))
 	call := func(input, want string) {
 		t.Helper()
+		input = withSessionKeyInToolCalls(t, input, key)
 		var out bytes.Buffer
 		if err := server.ServeStdio(context.Background(), strings.NewReader(input+"\n"), &out); err != nil {
 			t.Fatal(err)

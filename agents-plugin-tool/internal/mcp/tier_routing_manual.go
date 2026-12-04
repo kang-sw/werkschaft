@@ -26,7 +26,7 @@ func (s *Server) tierRoutingManualBlock(callerKey string, configOpts wsconfig.Op
 	// configOpts with the caller's repo anchor (sessionResolver's rule), so
 	// session, project, repo, and global values all apply.
 	opts := configOpts
-	opts.RepoRoot = s.sessionConfigOptions(callerKey).RepoRoot
+	opts = callerPlaybookConfigOptions(s, callerKey, opts)
 	adapter := sessionConfigAdapter{s: s.sessions}
 	resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
 	expose, err := resolver.Get(callerKey, wsconfig.ItemAgentTierRoutingExpose)
@@ -39,7 +39,7 @@ func (s *Server) tierRoutingManualBlock(callerKey string, configOpts wsconfig.Op
 	}
 	var parts []string
 	if strings.EqualFold(strings.TrimSpace(expose.Value), "on") {
-		if graph, err := s.tierGraph(configOpts); err == nil && graph.Err() == nil {
+		if graph, err := s.tierGraph(opts); err == nil && graph.Err() == nil {
 			if list := customTierList(graph); list != "" {
 				parts = append(parts, list)
 			}

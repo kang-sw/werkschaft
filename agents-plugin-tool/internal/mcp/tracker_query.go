@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wstracker"
 	"github.com/kang-sw/devenv/internal/wstrackerhost"
 )
@@ -245,8 +246,8 @@ func (s *Server) trackerPlaybookSection(heading string) string {
 // trackerManualSection is the workflow manual's knob-on tracker section:
 // the tracker playbook's content under "### Tracker" (its title dropped,
 // its headings demoted under the section), so the lead needs no extra read.
-func trackerManualSection(s *Server, rsrcRoot fs.FS) (string, error) {
-	playbook, _, err := renderPlaybookBody(s, rsrcRoot, trackerPlaybookName, nil, s.configOptions(), "", "", "", nil, "")
+func trackerManualSection(s *Server, rsrcRoot fs.FS, opts wsconfig.Options) (string, error) {
+	playbook, _, err := renderPlaybookBody(s, rsrcRoot, trackerPlaybookName, nil, opts, "", "", "", nil, "")
 	if err != nil {
 		return "", fmt.Errorf("render %s playbook: %w", trackerPlaybookName, err)
 	}

@@ -110,7 +110,7 @@ func TestTierRoutingBareIsProjectScopeOnly(t *testing.T) {
 }
 
 func TestLoadTierGraphProjectBareAppliesAndResetRestoresCallerFallthrough(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := Options{ProjectRoot: t.TempDir(), ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	r := NewResolver(opts, nil, nil, nil)
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(`{"bare":{"large":"claude.large"}}`), ScopeProject); err != nil {
 		t.Fatal(err)

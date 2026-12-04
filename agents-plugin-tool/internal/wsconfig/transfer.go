@@ -19,7 +19,7 @@ func storedScopePath(opts Options, scope Scope) (string, error) {
 	case ScopeGlobal:
 		return GlobalPath(opts)
 	case ScopeProject:
-		return Path(opts)
+		return projectConfigFile(opts)
 	default:
 		return "", fmt.Errorf("settings transfer requires global or project scope")
 	}
@@ -34,6 +34,9 @@ func configBytesRevision(raw []byte) string {
 // reconciliation, or tier normalization. The revision covers unknown members too.
 func ReadStoredConfig(opts Options, scope Scope) (Config, string, error) {
 	path, err := storedScopePath(opts, scope)
+	if errors.Is(err, ErrNoProjectAnchor) {
+		return Config{}, configBytesRevision(nil), nil
+	}
 	if err != nil {
 		return Config{}, "", err
 	}

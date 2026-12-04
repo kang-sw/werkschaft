@@ -512,11 +512,12 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 		t.Fatalf("write config.json: %v", err)
 	}
 
-	// Create a fake Git workspace directory and register it in workspaces.json.
+	// Create a Git workspace and register it in workspaces.json.
 	wsDir := filepath.Join(t.TempDir(), "customer-repo")
-	if err := os.MkdirAll(filepath.Join(wsDir, ".git"), 0o755); err != nil {
-		t.Fatalf("mkdir .git: %v", err)
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatalf("mkdir workspace: %v", err)
 	}
+	runGit(t, wsDir, "init", "-q")
 	wsFile := wsdashboard.WorkspacesFilePath(cfgPath)
 	if err := os.MkdirAll(filepath.Dir(wsFile), 0o700); err != nil {
 		t.Fatalf("mkdir workspaces dir: %v", err)

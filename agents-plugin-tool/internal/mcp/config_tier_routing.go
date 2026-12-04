@@ -94,8 +94,8 @@ func tierRoutingGraphFor(root fs.FS, routing wsconfig.TierRouting, opts wsconfig
 // a whole graph (the written value alone, since a project value replaces the
 // global one whole) before any write, with the collisions with legacy aliases
 // echoed after it.
-func (s *Server) tierRoutingFamily() structuredFamily {
-	opts := s.configOptions()
+func (s *Server) tierRoutingFamily(sessionKey string) structuredFamily {
+	opts := s.sessionConfigOptions(sessionKey)
 	return structuredFamily{
 		prefix:       wsconfig.ItemAgentTierRouting,
 		label:        "tier routing",
@@ -103,7 +103,7 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 		defaultScope: wsconfig.ScopeGlobal,
 		validateName: func(string) error { return nil },
 		effective: func(resolver *wsconfig.Resolver, _ string) (wsconfig.Scope, string, bool, error) {
-			_, scope, _, err := wsconfig.LoadTierRoutingScoped(s.configOptions())
+			_, scope, _, err := wsconfig.LoadTierRoutingScoped(opts)
 			if err != nil {
 				return "", "", false, err
 			}
@@ -154,9 +154,9 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 		},
 		note: func(reset bool) string {
 			if reset {
-				return s.tierCollisionLines()
+				return s.tierCollisionLines(sessionKey)
 			}
-			return s.tierWriteTraceLines() + s.tierCollisionLines()
+			return s.tierWriteTraceLines(sessionKey) + s.tierCollisionLines(sessionKey)
 		},
 	}
 }
@@ -166,8 +166,8 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 // resolves it: each named node at all four sizes, each named bundle, and
 // every listed route whose walk passes one of them. An unreadable graph
 // reports nothing here.
-func (s *Server) tierWriteTraceLines() string {
-	opts := s.configOptions()
+func (s *Server) tierWriteTraceLines(sessionKey string) string {
+	opts := s.sessionConfigOptions(sessionKey)
 	graph, err := s.tierGraph(opts)
 	if err != nil || graph.Err() != nil {
 		return ""
@@ -203,7 +203,7 @@ func (s *Server) tierWriteTraceLines() string {
 		return false
 	}
 	var b strings.Builder
-	for _, line := range tierRouteTraces(graph, s.playbookHarness(), tokens, touches, s.tierLeadHarness(s.playbookHarness())) {
+	for _, line := range tierRouteTraces(graph, s.playbookHarness(), tokens, touches, s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey)) {
 		fmt.Fprintf(&b, "trace: %s\n", line)
 	}
 	return b.String()
@@ -259,8 +259,8 @@ func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string,
 // tierCollisionLines is one "collision: ..." line per place a legacy alias
 // overlaps the stored graph. Informational: a collision never fails a write,
 // and an unreadable graph reports nothing here (config.list shows why).
-func (s *Server) tierCollisionLines() string {
-	graph, err := s.tierGraph(s.configOptions())
+func (s *Server) tierCollisionLines(sessionKey string) string {
+	graph, err := s.tierGraph(s.sessionConfigOptions(sessionKey))
 	if err != nil || graph.Err() != nil {
 		return ""
 	}

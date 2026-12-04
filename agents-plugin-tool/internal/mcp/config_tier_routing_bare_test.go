@@ -14,7 +14,7 @@ const projectBareRouting = `{"bare":{"large":"claude.large","xlarge":"claude.xla
 
 func setProjectRouting(t *testing.T, f *piRecordFixture, raw string) {
 	t.Helper()
-	resolver := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
+	resolver := wsconfig.NewResolver(f.s.sessionConfigOptions(f.leadKey), nil, nil, nil)
 	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(raw), wsconfig.ScopeProject); err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func setProjectRouting(t *testing.T, f *piRecordFixture, raw string) {
 
 func resolveAgent(t *testing.T, f *piRecordFixture, id int, tier, harness string) resolveAgentTierResult {
 	t.Helper()
-	args := map[string]any{"tier": tier, "format": "json"}
+	args := map[string]any{"session_key": f.leadKey, "tier": tier, "format": "json"}
 	if harness != "" {
 		args["harness"] = harness
 	}
@@ -61,7 +61,7 @@ func TestProjectBareRoutingOnResolveAgent(t *testing.T) {
 		t.Fatalf("explicit agy.large = %+v", got)
 	}
 
-	resolver := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
+	resolver := wsconfig.NewResolver(f.s.sessionConfigOptions(f.leadKey), nil, nil, nil)
 	if err := resolver.UnsetStructured(wsconfig.ItemAgentTierRouting, wsconfig.ScopeProject); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestProjectBareRoutingOnPlaybookRender(t *testing.T) {
 	}
 
 	// Removing the project value restores the caller-harness recommendation.
-	resolver := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
+	resolver := wsconfig.NewResolver(f.s.sessionConfigOptions(f.leadKey), nil, nil, nil)
 	if err := resolver.UnsetStructured(wsconfig.ItemAgentTierRouting, wsconfig.ScopeProject); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestConfigTuneTierRoutingBareIsProjectOnly(t *testing.T) {
 // bare sizes from a scope an older binary could not have honoured.
 func TestConfigListGlobalBareReportsAnError(t *testing.T) {
 	f := roleRenderFixture(t)
-	path, err := wsconfig.GlobalPath(f.s.configOptions())
+	path, err := wsconfig.GlobalPath(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestConfigListGlobalBareReportsAnError(t *testing.T) {
 // own harness, and the stored file is left alone.
 func TestLegacyOwnBucketBackendAgreesAcrossConfigSurfaces(t *testing.T) {
 	f := roleRenderFixture(t)
-	path, err := wsconfig.Path(f.s.configOptions())
+	path, err := wsconfig.Path(f.s.sessionConfigOptions(f.leadKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestLegacyOwnBucketBackendAgreesAcrossConfigSurfaces(t *testing.T) {
 	if got := resolveAgent(t, f, 1, "large", "claude"); got.Backend != "claude" || got.Model != "opus" {
 		t.Fatalf("config.resolve_agent = %+v", got)
 	}
-	text := toolText(t, callToolOnce(t, f.s, 2, "config.list", map[string]any{}))
+	text := toolText(t, callToolOnce(t, f.s, 2, "config.list", map[string]any{"session_key": f.leadKey}))
 	if !strings.Contains(text, "claude: claude/opus effort=high") || strings.Contains(text, "claude: agy/opus") {
 		t.Fatalf("config.list text does not report the healed backend:\n%s", text)
 	}

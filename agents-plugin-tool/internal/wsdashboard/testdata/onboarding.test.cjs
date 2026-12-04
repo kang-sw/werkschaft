@@ -27,6 +27,18 @@ function routes(over) {
   }, over || {});
 }
 function landing(doc) { return h(doc, "div.dlanding", [h(doc, "div.dlogo")]); }
+function railWorkspace(doc, target, worktree, name) {
+  const title = h(doc, "span.nm");
+  title.textContent = name || "Alpha";
+  const bar = h(doc, "div.wsbar", [
+    title,
+    h(doc, `a[data-scope-entry="project"][data-settings-target="${target || "ws-1"}"]`)
+  ]);
+  const wt = h(doc, "div.rwt", [
+    h(doc, `a[data-scope-entry="repo"][data-settings-target="${worktree || "wt-1"}"]`)
+  ]);
+  return h(doc, "aside.rail", [h(doc, "section.rws", [bar, wt])]);
+}
 // A parent window apart from the page (the vm hands the page its own global
 // proxy for the sandbox, so the sandbox itself never equals window.parent);
 // without WsShell the page still counts as unframed.
@@ -234,7 +246,11 @@ test("any chapter opens from the TOC at any time and the user's pick wins over t
 test("the shell showing the frame again and a storage change reread the config without moving the user", async () => {
   let snapshot = snap();
   const parent = parentWin();
-  const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot } });
+  const p = open({
+    parent,
+    build: (doc) => { doc.body.appendChild(railWorkspace(doc, "ws-1", "wt-1", "Alpha")); },
+    routes: { "GET /api/config/snapshot": () => snapshot }
+  });
   await flush();
   assert.equal(chapter(p), "vrm");
   snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
@@ -264,7 +280,11 @@ test("the shell closing Settings rereads the config and harnesses and redraws an
   let snapshot = snap();
   let packs = [{ id: "a", name: "Aria", renderer: "vrm" }];
   const parent = parentWin();
-  const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot, "/api/companion/packs": () => ({ packs }) } });
+  const p = open({
+    parent,
+    build: (doc) => { doc.body.appendChild(railWorkspace(doc, "ws-1", "wt-1", "Alpha")); },
+    routes: { "GET /api/config/snapshot": () => snapshot, "/api/companion/packs": () => ({ packs }) }
+  });
   await flush();
   assert.equal(chapter(p), "vrm");
   assert.equal(q(p, `[data-onboarding-level=avatar]`).getAttribute("aria-checked"), "false");
@@ -636,11 +656,13 @@ test("Chapter 5 compaction modes and shared WsCompactionWidget preserve untouche
   assert.deepEqual(writes, [{ scope: "global", key: "compaction.lead_advisory", value: "70%|160k", selectors: { harness: "*" } }], "only the edited threshold key is saved, leaving legacy lead_hard untouched");
 });
 
-test("Chapters 6 and 7 write project-scoped worktree and review controls and disable gracefully when unavailable", async () => {
+test("Chapters 6 and 7 write project-scoped worktree and review controls with workspace target and disable gracefully without 404s when unavailable", async () => {
   const p = open({
+    build: (doc) => { doc.body.appendChild(railWorkspace(doc, "ws-1", "wt-1", "Alpha")); },
     routes: {
       "GET /api/config/snapshot": (url) => {
         if (url.includes("scope=project")) {
+          assert.ok(url.includes("target=ws-1"), "project snapshot includes active workspace target");
           return {
             entries: [
               { key: "worktree_pool", value: "$(GitRoot)/../pool" },
@@ -668,14 +690,26 @@ test("Chapters 6 and 7 write project-scoped worktree and review controls and dis
   stale.value = "14";
   stale.dispatchEvent({ type: "blur" });
   await flush();
-  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", key: "worktree.nudge_stale_days", value: 14 });
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", target: "ws-1", key: "worktree.nudge_stale_days", value: 14 });
 
   NS(p).open("review-gates");
   q(p, '[data-wob-config="sage_review_design"] [data-wob-choice="ask"]').click();
   await flush();
-  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", key: "sage_review_design", value: "ask" });
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "project", target: "ws-1", key: "sage_review_design", value: "ask" });
 
+  // Zero-workspace rail: skips project snapshot without issuing a 404 request.
+  const noWs = open();
+  await flush();
+  assert.equal(noWs.log.filter((c) => c.url.includes("scope=project")).length, 0, "no scope=project request when no workspace exists");
+  NS(noWs).open("worktree");
+  assert.ok(q(noWs, '[data-wob-project-unavailable="1"]'));
+  assert.equal(q(noWs, '[data-wob-config="worktree_pool"]').disabled, true);
+  NS(noWs).open("review-gates");
+  assert.ok(q(noWs, '[data-wob-project-unavailable="1"]'));
+
+  // Workspace present but server returns 404: also disables gracefully.
   const noProj = open({
+    build: (doc) => { doc.body.appendChild(railWorkspace(doc, "ws-gone", "wt-gone", "Gone")); },
     routes: {
       "GET /api/config/snapshot": (url) => (url.includes("scope=project") ? { status: 404, body: { error: "unavailable" } } : snap())
     }

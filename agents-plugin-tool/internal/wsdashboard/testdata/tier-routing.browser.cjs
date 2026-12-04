@@ -8,7 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [login, shots, projectPath] = process.argv.slice(2);
+const { createTierRoutingHelpers } = require('./tier-routing-browser-helpers.cjs');
+const [login, shots, projectPath, ws1ID, wt1ID] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
 // Objects from the page's realm compare by shape only through JSON.
@@ -31,46 +32,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const view = async (scope, harness, leadHarness) => (await page.request.get(`${origin}/api/config/tier-routing?scope=${scope || 'global'}&harness=${harness || 'claude'}&lead_harness=${leadHarness || ''}`)).json();
+    const { view, settle, badge, setScope, drag, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
     const traceOf = (v, name, size) => routeOf(v, name, size).trace;
-    const settle = ms => page.waitForTimeout(ms || 250);
     async function openSettings() {
       await frame.locator('[data-settings-section=tier_routing]').click();
       await card.locator('.node').first().waitFor();
       await settle(400);
-    }
-    const badge = () => card.locator('.scope-badge').first().getAttribute('data-state');
-    async function setScope(scope) {
-      await card.locator(`.scope-box button[data-value=${scope}]`).click();
-      await card.locator('.node').first().waitFor();
-      await settle(300);
-    }
-    // drag moves the pointer from a source's centre to a target's centre in
-    // small steps, as a person would; the 5px threshold is crossed at once.
-    async function drag(from, to, opts = {}) {
-      // A floating inspector can cover a different source after scroll flips it.
-      const current = card.locator('[data-tier-inspector]');
-      if (await current.count()) await current.locator('.close').click();
-      // Centre the span between both endpoints in the settings scroller, out
-      // from under its sticky header, so both can be reached by the mouse.
-      await from.evaluate((el, toHandle) => {
-        const box = el.closest('.scontent');
-        const a = el.getBoundingClientRect(), b = toHandle.getBoundingClientRect(), c = box.getBoundingClientRect();
-        box.scrollTop += (a.top + b.bottom) / 2 - (c.top + c.height / 2);
-      }, await to.elementHandle());
-      await settle(120);
-      const a = await from.boundingBox(), b = await to.boundingBox();
-      assert.ok(a && b, 'drag endpoints are on screen');
-      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(a.x + a.width / 2 + 9, a.y + a.height / 2 + 9, { steps: 3 });
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
-      if (opts.hold) await opts.hold();
-      if (opts.cancel) { await page.keyboard.press('Escape'); await page.mouse.up(); return; }
-      await page.mouse.up();
-      await settle(300);
     }
     async function openEditor(selector) {
       const current = card.locator('[data-tier-inspector]');
@@ -79,15 +48,6 @@ const plain = value => JSON.parse(JSON.stringify(value));
     }
     const toast = () => card.locator('.toast.on');
     const dirtyOn = () => card.locator('.dock .dirty.on');
-    async function save() {
-      const wrote = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
-      const reread = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
-      await card.locator('.dock .tr-save').click();
-      const res = await wrote;
-      assert.equal(res.status(), 200, await res.text());
-      await reread;
-      await settle(300);
-    }
 
     const matrix = card.locator('[data-bundle-matrix=global]');
     const panel = card.locator('[data-tier-inspector]');
@@ -225,7 +185,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await badge(), 'inherit');
     assert.equal(await card.locator('[data-tier-bare]').count(), 1, 'project scope shows the bare card');
     assert.equal(await card.locator('[data-bare]').count(), 4, 'four bare rows');
-    assert.match(await card.locator('.prec').textContent(), /Project.*Global.*Package defaults/s);
+    assert.match(await card.locator('.prec').textContent(), /devenv.*Global.*Package defaults/s);
     assert.equal(await card.locator('[data-tier-reset=project]').isDisabled(), true, 'nothing to reset while inheriting');
     const pv = await view('project');
     assert.equal(pv.scope, 'project');
@@ -619,7 +579,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // pi routes loads; the editor never offers pi, keeps the labelled retired
     // option and terminal for what is stored, and a stale pi caller falls back.
     const projectWrite = async (path, value) => {
-      const data = { scope: 'project', target: '', context: { worktree: '', session: '' }, key: 'agent.tier_routing', selectors: {}, revision: (await view('project')).revision };
+      const data = { scope: 'project', target: ws1ID, context: { worktree: wt1ID, session: '' }, key: 'agent.tier_routing', selectors: {}, revision: (await view('project')).revision };
       if (value !== undefined) data.value = value;
       const res = await page.request.post(origin + path, { headers: { Origin: origin }, data });
       assert.equal(res.status(), 200, await res.text());

@@ -215,13 +215,13 @@ func TestSplitManifestListAcceptsSemicolonOnEveryPlatform(t *testing.T) {
 	}
 }
 
-// TestDashboardSettingsReadTunedValues: a project- or global-scope tune
-// reaches the startup read.
+// TestDashboardSettingsReadTunedValues: global tunes reach the keyless
+// startup read; clone overrides require a session anchor.
 func TestDashboardSettingsReadTunedValues(t *testing.T) {
 	list := dashboardPackages[0].own + ";" + dashboardPackages[0].dashboard
 	server := dashboardServer(t, list)
-	r := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
-	if err := r.Set(DashboardEnabledKey, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+	r := wsconfig.NewResolver(wsconfig.Options{RepoRoot: server.root}, nil, nil, nil)
+	if err := r.Set(DashboardEnabledKey, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Set(DashboardPortKey, "31999", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -230,8 +230,15 @@ func TestDashboardSettingsReadTunedValues(t *testing.T) {
 	if got, want := server.DashboardSettings(), (DashboardSettings{Enabled: false, Port: 31999}); got != want {
 		t.Fatalf("DashboardSettings = %+v, want %+v", got, want)
 	}
+	// Startup has no clone anchor, so a project override cannot shadow it.
+	if err := r.Set(DashboardEnabledKey, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+		t.Fatal(err)
+	}
+	if got := server.DashboardSettings(); got.Enabled {
+		t.Fatalf("keyless startup read a clone override: %+v", got)
+	}
 	// An invalid stored port falls back to the manifest default.
-	if err := r.Set(DashboardPortKey, "not-a-port", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
+	if err := r.Set(DashboardPortKey, "not-a-port", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
 	if got := server.DashboardSettings(); got.Port != wsdashboard.DefaultPort {
@@ -250,7 +257,7 @@ func TestDashboardLANIsGlobalOnly(t *testing.T) {
 		t.Fatalf("a project-scope write of %s was accepted, want a global-only refusal", DashboardLANKey)
 	}
 	// A project file written by hand (an older or hand-edited one) is ignored.
-	projectFile, err := wsconfig.Path(wsconfig.Options{})
+	projectFile, err := wsconfig.Path(wsconfig.Options{RepoRoot: server.root})
 	if err != nil {
 		t.Fatal(err)
 	}

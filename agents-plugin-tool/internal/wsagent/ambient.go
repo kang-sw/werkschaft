@@ -59,7 +59,7 @@ func (c *conv) resolveAmbient() (block, lang string, parallel bool, err error) {
 	if li := WorkflowLanguageInstruction(resolved.Value); li != "" {
 		instructions = append(instructions, li)
 	}
-	if cfg.RepoRoot != "" && wsstate.NewManager(wsstate.Options{CacheHome: cfg.CacheHome}).ParallelWorktreeMode(cfg.RepoRoot) {
+	if cfg.RepoRoot != "" && wsstate.NewManager(wsstate.Options{CacheHome: cfg.CacheHome, Env: cfg.Env}).ParallelWorktreeMode(cfg.RepoRoot) {
 		parallel = true
 	}
 	return ambientBlock(strings.Join(instructions, "\n")), strings.TrimSpace(resolved.Value), parallel, nil

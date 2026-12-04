@@ -23,6 +23,7 @@ type dashboardTierView struct {
 	// layer's own file). The field is additive: a view that predates scopes
 	// carries none and means global.
 	Scope wsconfig.Scope `json:"scope"`
+	Path  string         `json:"path"`
 	// Stored is the value this scope's own file stores (absent: none stored). A
 	// project with none Inherits the global graph, which Routing then describes.
 	Stored   *wsconfig.TierRouting `json:"stored,omitempty"`
@@ -178,8 +179,9 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 
 // dashboardTierRoutingScopedViewForLead also simulates a distinct root harness.
 func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
-	if scope != wsconfig.ScopeProject {
-		scope = wsconfig.ScopeGlobal
+	path, err := dashboardTierRoutingPath(opts, scope)
+	if err != nil {
+		return dashboardTierView{}, err
 	}
 	declared, err := wsrsrc.TierRoles(rsrc)
 	if err != nil {
@@ -206,7 +208,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	if leadHarness == "" {
 		leadHarness = harness
 	}
-	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Path: path, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
 	type availability struct {
 		why   string
 		known bool

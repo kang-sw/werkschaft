@@ -59,6 +59,7 @@ type configSelection struct {
 type configSnapshot struct {
 	configSelection
 	Path           *string                 `json:"path"`
+	LegacyCopy     *wsconfig.LegacyCopy    `json:"legacy_copy,omitempty"`
 	SessionHarness string                  `json:"session_harness,omitempty"`
 	Entries        []wsconfigservice.Entry `json:"entries"`
 	Companion      CompanionConfig         `json:"companion"`
@@ -213,6 +214,8 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 		return result, configUnavailable
 	}
 	result.opts = d.config.Options
+	// Request selection alone anchors the inspected clone and repo layers.
+	result.opts.ProjectRoot, result.opts.RepoRoot = "", ""
 	var workspaces map[string]string
 	var worktrees map[string]configWorktree
 	var sessionWorktrees map[string]string
@@ -233,11 +236,14 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 		path, err = wsconfig.GlobalPath(result.opts)
 	case wsconfig.ScopeProject:
 		if selection.Target != "" {
-			if _, ok := workspaces[selection.Target]; !ok {
+			root, ok := workspaces[selection.Target]
+			if !ok {
 				return result, configTargetMissing
 			}
+			result.opts.ProjectRoot = root
+		} else if selection.Context.Worktree == "" {
+			return result, configTargetMissing
 		}
-		path, err = wsconfig.Path(result.opts)
 	case wsconfig.ScopeRepo:
 		worktree, ok := worktrees[selection.Target]
 		if !ok {
@@ -255,12 +261,6 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 		}
 	default:
 		return result, badConfigRequest
-	}
-	if err != nil {
-		return result, configUnavailable
-	}
-	if path != "" {
-		result.path = &path
 	}
 	ctx := selection.Context
 	if ctx.Worktree != "" {
@@ -281,6 +281,18 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 	}
 	if selection.Scope == wsconfig.ScopeSession && (ctx.Session != selection.Target || ctx.Worktree == "") {
 		return result, badConfigContext
+	}
+	if selection.Scope == wsconfig.ScopeProject {
+		if result.opts.ProjectRoot == "" {
+			result.opts.ProjectRoot = result.opts.RepoRoot
+		}
+		path, err = wsconfig.Path(result.opts)
+	}
+	if err != nil {
+		return result, configUnavailable
+	}
+	if path != "" {
+		result.path = &path
 	}
 	return result, configError{}
 }
@@ -376,8 +388,13 @@ func (d *Daemon) handleConfigSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, failure)
 		return
 	}
+	var legacyCopy *wsconfig.LegacyCopy
+	if sel.Scope == wsconfig.ScopeProject {
+		legacyCopy = layers.Files[wsconfig.ScopeProject].LegacyCopy
+	}
 	writeJSON(w, http.StatusOK, configSnapshot{
 		configSelection: sel,
+		LegacyCopy:      legacyCopy,
 		Path:            resolved.path,
 		SessionHarness:  strings.ToLower(strings.TrimSpace(resolved.session.Harness)),
 		Entries:         d.config.Catalog.Entries(sel.Scope, layers),
@@ -651,6 +668,10 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, request.Harness, request.LeadHarness)
 	if err != nil {
+		if errors.Is(err, wsconfigservice.ErrScope) {
+			writeConfigError(w, configUnsupported)
+			return
+		}
 		writeConfigError(w, configUnavailable)
 		return
 	}

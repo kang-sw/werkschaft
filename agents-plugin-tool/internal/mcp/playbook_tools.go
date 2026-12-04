@@ -28,6 +28,7 @@ func printPlaybook(s *Server, rsrcRoot fs.FS, name string, callerContext map[str
 // printPlaybookForCaller is printPlaybook for the caller holding callerKey
 // and selecting profile (see renderPlaybookBodyForCaller).
 func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, workflowLang string, overrideLookup overrideLookupFn) (string, string, error) {
+	configOpts = callerPlaybookConfigOptions(s, callerKey, configOpts)
 	// playbook.read takes no tier spec — always "" (frontmatter tier).
 	body, recommendedTier, err := renderPlaybookBodyForCaller(s, callerKey, profile, rsrcRoot, name, callerContext, configOpts, "", "", workflowLang, overrideLookup, "", true)
 	if err != nil {
@@ -264,7 +265,7 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			trackerOn = false
 		}
 	}
-	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn, keyStr)
+	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn, keyStr, s.sessionConfigOptions(keyStr))
 	if err != nil {
 		return "", err
 	}

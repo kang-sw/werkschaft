@@ -60,7 +60,7 @@ func (c *hostedCLI) root(root string) string {
 	return c.absolute(root)
 }
 func (c *hostedCLI) config() wsconfig.Options {
-	return wsconfig.Options{ConfigHome: c.getenv(wsconfig.EnvConfigHome), CacheHome: c.getenv(wsstate.EnvCacheHome), RepoRoot: c.root(".")}
+	return wsconfig.Options{ConfigHome: c.getenv(wsconfig.EnvConfigHome), CacheHome: c.getenv(wsstate.EnvCacheHome), RepoRoot: c.root("."), Env: c.env}
 }
 func (c *hostedCLI) state() wsstate.Options {
 	return wsstate.Options{CacheHome: c.getenv(wsstate.EnvCacheHome), Env: c.env}

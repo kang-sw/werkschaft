@@ -391,21 +391,25 @@ var wsSettingsChoiceLabels = {
     if (!event.repeat) send("settings-close");
   }, true);
 
-  function projectForWorktree(worktree) {
-    var gears = window.parent.document.querySelectorAll(".rail [data-settings-worktree]");
-    for (var gear of gears) {
-      if (gear.dataset.settingsWorktree !== worktree) continue;
-      var workspace = gear.closest(".rws");
-      var project = workspace && workspace.querySelector(".wsbar [data-scope-entry='project']");
-      if (project) return project.dataset.settingsTarget;
-    }
-    return "";
+  function rememberedProject() {
+    return new URLSearchParams((modal ? location.hash : window.parent.location.hash).slice(1)).get("project") || "";
   }
-
+  function projectForWorktree(worktree) {
+    return window.WsShell.railProjectForWorktree(window.parent.document, worktree);
+  }
+  function selectedWorkspaceInfo() {
+    var target = selection.scope === "project" ? selection.target : rememberedProject();
+    return window.WsShell.railWorkspaceInfo(window.parent.document, target, selection.context.worktree);
+  }
+  function workspaceName() { return selectedWorkspaceInfo().name; }
+  function globalContextWorktree() { return selectedWorkspaceInfo().worktree; }
+  function transferProjectInfo() {
+    var info = selectedWorkspaceInfo();
+    return info.target ? info : window.WsShell.railActiveWorkspace(window.parent.document);
+  }
   function scopeHref(name) {
     if (name === "synced") return "";
-    var rememberedProject = new URLSearchParams((modal ? location.hash : window.parent.location.hash).slice(1)).get("project");
-    return window.WsShell.settingsScopeHref(name, selection, projectForWorktree, rememberedProject);
+    return window.WsShell.settingsScopeHref(name, selection, projectForWorktree, rememberedProject());
   }
 
   function scopeName(name) {
@@ -429,17 +433,6 @@ var wsSettingsChoiceLabels = {
     var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
     use.setAttribute("href", "#" + name);
     svg.append(use);
-    return svg;
-  }
-
-  function cloudIcon() {
-    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "i");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z");
-    svg.append(path);
     return svg;
   }
 
@@ -564,6 +557,7 @@ var wsSettingsChoiceLabels = {
 
   var moduleCtx = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
+    workspaceName, globalContextWorktree,
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
     visible: sectionVisible, callerState: {},
@@ -748,18 +742,37 @@ var wsSettingsChoiceLabels = {
     renderCounts();
   }
 
-  function syncCard() {
-    var toggle = button("tg", "");
-    toggle.disabled = true;
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-checked", "false");
-    toggle.setAttribute("aria-label", tr("js.settings.sync.title"));
-    var sync = button("btn", tr("js.settings.sync.disabled"));
-    sync.disabled = true;
-    return append(el("div", "sync-card"), append(el("div", "sync-card-left"),
-      append(el("div", "sync-card-title"), cloudIcon(), el("strong", "", tr("js.settings.sync.title")), el("span", "tag", tr("js.settings.sync.planned"))),
-      el("div", "sync-card-desc", tr("js.settings.sync.description"))),
-      append(el("div", "settings-sync-actions"), toggle, sync));
+  var legacyNoticeModule = null;
+  var legacyNoticeHost = view.querySelector("[data-settings-legacy-notice]");
+  async function reloadSnapshot() {
+    var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
+    if (!Array.isArray(loaded.entries)) throw new Error();
+    snapshot = loaded;
+    selection = {scope: loaded.scope, target: loaded.target, context: loaded.context, section: activeSection};
+    scope = selection.scope;
+    renderHeader();
+    renderLegacyNotice();
+    renderCounts();
+    renderContent();
+  }
+  function renderLegacyNotice() {
+    if (!legacyNoticeHost) return;
+    if (scope !== "project" || !snapshot || !snapshot.legacy_copy) {
+      legacyNoticeHost.hidden = true;
+      legacyNoticeHost.replaceChildren();
+      return;
+    }
+    var url = view.dataset.settingsLegacyNoticeModule;
+    if (!url) return;
+    var snap = snapshot, sel = selection;
+    Promise.resolve(legacyNoticeModule || import(url)).then(function (mod) {
+      legacyNoticeModule = mod;
+      if (snapshot !== snap) return;
+      mod.renderLegacyCopyNotice({
+        host: legacyNoticeHost, legacyCopy: snap.legacy_copy, scope: scope, selection: sel,
+        tr: tr, request: request, statusText: rows.statusText, onResolved: reloadSnapshot
+      });
+    }).catch(function () {});
   }
 
   function renderContent() {
@@ -834,7 +847,7 @@ var wsSettingsChoiceLabels = {
     }
     var heading = append(el("header", "sec-head"), el("h2", "", sectionName(activeSection)),
       el("p", "", tr(sectionNotes[activeSection])));
-    if (activeSection === "workflow" && scope === "global") content.append(syncCard());
+    if (activeSection === "workflow" && scope === "global") content.append(window.WsSettingsNav.syncCard(moduleCtx));
     content.append(heading);
     if (activeSection === "appearance") return;
     if (activeSection === "agents" && account) content.append(append(el("p", "info-note account-tier-note"),
@@ -908,97 +921,6 @@ var wsSettingsChoiceLabels = {
     }
     var grouper = searchUI.createGrouper(list);
     var cmpMounted = false;
-    function buildCompactionWidget(items) {
-      if (!window.WsCompactionWidget) return null;
-      var bucket = rows.activeBucket("compaction", items);
-      var slotMap = [
-        ["lead_advisory", "compaction.lead_advisory"],
-        ["lead_hard", "compaction.lead_hard"],
-        ["worker_advisory", "compaction.worker_advisory"],
-        ["worker_hard", "compaction.worker_hard"]
-      ];
-      var found = {};
-      var leadMatched = false;
-      var workerMatched = false;
-      slotMap.forEach(function (pair) {
-        var slot = pair[0];
-        var key = pair[1];
-        var listRows = byKey.get(key) || [];
-        var cur = listRows.find(function (e) { return e.selectors.harness === bucket; });
-        var kSpec = specFor(key);
-        if (!cur || !kSpec) return;
-        found[slot] = { entry: cur, spec: kSpec };
-        if (matches(cur, kSpec)) {
-          if (slot.startsWith("lead_")) leadMatched = true;
-          else workerMatched = true;
-        }
-      });
-      if (!leadMatched && !workerMatched) return null;
-      var initialRole = compactionRole;
-      if (workerMatched && !leadMatched) initialRole = "worker";
-      else if (leadMatched && !workerMatched) initialRole = "lead";
-      var widgetValues = {};
-      slotMap.forEach(function (pair) {
-        var slot = pair[0];
-        var info = found[slot];
-        if (!info) return;
-        var entry = info.entry;
-        var kSpec = info.spec;
-        var canEdit = editable(entry, kSpec);
-        var val = scope === "builtin" ? entry.default : rows.selected(entry);
-        if (val === undefined) val = entry.value;
-        if (extension.value) val = extension.value(entry, selection, val);
-        var hBucket = entry.selectors && entry.selectors.harness;
-        var keySuffix = hBucket && hBucket !== "*" ? "." + hBucket : "";
-        widgetValues[slot] = {
-          key: entry.key,
-          raw: val,
-          defaultRaw: entry.default,
-          keyLabel: entry.key + keySuffix,
-          description: tr(kSpec.description),
-          editable: canEdit,
-          lockReason: !canEdit ? rows.reasonLabel(entry, kSpec) : "",
-          overridden: rows.selected(entry) !== undefined,
-          hasDraft: !!(extension.hasDraft && extension.hasDraft(entry, selection)),
-          entry: entry,
-          spec: kSpec,
-          warnings: rows.renderWarnings(entry),
-          renderProvenance: function () {
-            return rows.renderKeyProvenance(entry, kSpec);
-          },
-          onMountField: function (fieldEl) {
-            if (extension.renderRow) {
-              extension.renderRow({
-                entry: entry,
-                spec: kSpec,
-                selection: selection,
-                row: fieldEl,
-                control: fieldEl,
-                form: fieldEl,
-                editable: canEdit,
-                syncDrawer: function () {
-                  var existing = fieldEl.querySelector(".layer-drawer");
-                  if (existing && existing.isConnected) {
-                    var fresh = rows.buildLayerDrawer(entry, kSpec, existing.id);
-                    fresh.hidden = existing.hidden;
-                    existing.replaceWith(fresh);
-                  }
-                }
-              });
-            }
-          }
-        };
-      });
-      return window.WsCompactionWidget.render({
-        mode: "settings",
-        queueKey: scope + ":" + (selection.target || "") + ":" + bucket,
-        initialRole: initialRole,
-        onRoleChange: function (nextRole) { compactionRole = nextRole; },
-        values: widgetValues,
-        onSaveKey: rows.boundSubmit(),
-        t: tr
-      });
-    }
     for (var spec of catalog) {
       if (spec.section !== (activeSection === "adapters" ? adapter : activeSection)) continue;
       for (var [key, listRows] of byKey) {
@@ -1007,7 +929,7 @@ var wsSettingsChoiceLabels = {
         if (activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
           if (!cmpMounted) {
             cmpMounted = true;
-            var cmp = buildCompactionWidget(compaction);
+            var cmp = window.WsSettingsNav.buildCompactionWidget(moduleCtx, compaction, byKey, compactionRole);
             if (cmp) grouper.add(spec, cmp, "block");
           }
           continue;
@@ -1052,10 +974,14 @@ var wsSettingsChoiceLabels = {
       var inputDraft = Array.from(card.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); });
       return card.wsRefreshAfterTransfer ? card.wsRefreshAfterTransfer(inputDraft) : false;
     }));
-    var loaded = await Promise.all(["global", "project"].map(function (targetScope) {
+    var projInfo = typeof transferProjectInfo === "function" ? transferProjectInfo() : {target: selection.scope === "project" ? selection.target : "", worktree: selection.context.worktree || ""};
+    var refreshScopes = ["global"].concat(projInfo.target || selection.context.worktree ? ["project"] : []);
+    var loaded = await Promise.all(refreshScopes.map(function (targetScope) {
       var params = new URLSearchParams({scope: targetScope});
-      if (selection.context.worktree) params.set("worktree", selection.context.worktree);
-      if (selection.context.session) params.set("session", selection.context.session);
+      if (targetScope === "project" && projInfo.target) params.set("target", projInfo.target);
+      var wt = selection.context.worktree || (targetScope === "global" ? "" : projInfo.worktree);
+      if (wt) params.set("worktree", wt);
+      if (selection.context.session && wt === selection.context.worktree) params.set("session", selection.context.session);
       return request("/api/config/snapshot?" + params);
     }));
     var drafts = graphConflicts.some(Boolean) ||
@@ -1066,6 +992,7 @@ var wsSettingsChoiceLabels = {
       current = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
     }
     snapshot = current;
+    if (typeof renderLegacyNotice === "function") renderLegacyNotice();
     renderCounts();
     if (!drafts) renderContent();
     var notice = view.querySelector("[data-settings-transfer-notice]");
@@ -1086,10 +1013,13 @@ var wsSettingsChoiceLabels = {
       var url = view.dataset.settingsTransferModule;
       if (!url) throw new Error();
       transferModule = transferModule || await import(url);
+      var projInfo = transferProjectInfo();
+      var wt = selection.context.worktree || projInfo.worktree || "";
       await transferModule.openSettingsTransfer({
         mode: mode,
-        selection: {scope: scope === "project" ? "project" : "global", target: "",
-          context: Object.assign({}, selection.context)},
+        selection: {scope: scope === "project" ? "project" : "global", target: scope === "project" ? (selection.target || projInfo.target) : "",
+          context: {worktree: wt, session: wt === selection.context.worktree ? (selection.context.session || "") : ""}},
+        projectTarget: projInfo.target || "",
         initialCategories: initialCategories, trigger: trigger,
         onApplied: refreshAfterTransfer
       });
@@ -1181,6 +1111,7 @@ var wsSettingsChoiceLabels = {
     }
     probeCompanionAttention();
     renderHeader();
+    renderLegacyNotice();
     renderCounts();
     renderContent();
     if (extension.mount && snapshot) extension.mount({

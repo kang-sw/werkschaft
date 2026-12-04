@@ -23,6 +23,8 @@ func TestWerkWebSearchConfigCatalogTuneAndCaveats(t *testing.T) {
 		Root:    root,
 		Version: "test",
 		Env: []string{
+			"PATH=" + os.Getenv("PATH"),
+			"SystemRoot=" + os.Getenv("SystemRoot"),
 			"XDG_CACHE_HOME=" + cacheHome,
 			"XDG_CONFIG_HOME=" + configHome,
 		},

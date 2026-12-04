@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [login, shots, fixtures, globalPath, projectPath, relativeJSON] = process.argv.slice(2);
+const [login, shots, fixtures, globalPath, projectPath, relativeJSON, wsID, wtID] = process.argv.slice(2);
 
 async function until(predicate, label, ms = 8000) {
   const end = Date.now() + ms;
@@ -142,10 +142,16 @@ async function until(predicate, label, ms = 8000) {
       if (expected === 200) {
         assert.match(await status().textContent(), conflict ? /unsaved editor draft was preserved/i : /Both scopes refreshed/);
         const reads = network.slice(start).filter(r => r.method === 'GET');
-        for (const endpoint of ['/api/config/snapshot', '/api/config/tier-routing']) {
-          for (const scope of ['global', 'project']) {
-            assert.ok(reads.some(r => r.path === endpoint && r.scope === scope),
-              endpoint + ' must refresh ' + scope + ': ' + JSON.stringify(reads));
+        for (const scope of ['global', 'project']) {
+          assert.ok(reads.some(r => r.path === '/api/config/snapshot' && r.scope === scope),
+            '/api/config/snapshot must refresh ' + scope + ': ' + JSON.stringify(reads));
+        }
+        if (await card.locator('[data-tier-scope-ident]').count()) {
+          const activeScope = await card.locator('[data-tier-scope-ident]').getAttribute('data-tier-scope-ident');
+          const tierScopes = activeScope === 'project' ? ['global', 'project'] : ['global'];
+          for (const scope of tierScopes) {
+            assert.ok(reads.some(r => r.path === '/api/config/tier-routing' && r.scope === scope),
+              '/api/config/tier-routing must refresh ' + scope + ': ' + JSON.stringify(reads));
           }
         }
         assert.equal(network.slice(start).filter(r => r.path.endsWith('/transfer/apply')).length, 1);
@@ -156,8 +162,10 @@ async function until(predicate, label, ms = 8000) {
     async function graph(scope = 'global') {
       await frame.locator('[data-settings-section=tier_routing]').click();
       await card.locator('.node').first().waitFor();
-      if (scope !== await card.locator('.scope-box button[aria-pressed=true]').getAttribute('data-value')) {
-        await card.locator('.scope-box button[data-value=' + scope + ']').click();
+      const currentScope = await card.locator('[data-tier-scope-ident]').getAttribute('data-tier-scope-ident');
+      if (scope !== currentScope) {
+        await frame.locator('[data-settings-precedence] [data-settings-scope=' + scope + ']').click();
+        await card.locator('[data-tier-scope-ident=' + scope + ']').waitFor();
       }
       await card.locator('.node').first().waitFor();
       await page.waitForTimeout(250);
@@ -326,7 +334,7 @@ async function until(predicate, label, ms = 8000) {
       await preview();
       const before = configBytes();
       const scalar = await page.request.post(origin + '/api/config/set', {
-        headers: { Origin: origin }, data: { scope: 'project', key: 'workflow.lang', selectors: {}, value: 'Japanese' },
+        headers: { Origin: origin }, data: { scope: 'project', target: wsID, context: { worktree: wtID }, key: 'workflow.lang', selectors: {}, value: 'Japanese' },
       });
       assert.equal(scalar.status(), 200, await scalar.text());
       const body = await apply({ expected: 409 });
@@ -406,10 +414,10 @@ async function until(predicate, label, ms = 8000) {
     await run('toolbar same dialog, category defaults retained on mode switch, Project bare strip', async () => {
       // The prior roundtrip deliberately replaced Project routing; restore a
       // supported Project-only bare map through the real authenticated writer.
-      const view = await (await page.request.get(origin + '/api/config/tier-routing?scope=project&harness=claude')).json();
+      const view = await (await page.request.get(`${origin}/api/config/tier-routing?scope=project&target=${encodeURIComponent(wsID)}&worktree=${encodeURIComponent(wtID)}&harness=claude`)).json();
       const routing = { ...view.stored, bare: { large: 'codex.large' } };
       const set = await page.request.post(origin + '/api/config/set', { headers: { Origin: origin },
-        data: { scope: 'project', key: 'agent.tier_routing', selectors: {}, revision: view.revision, value: routing } });
+        data: { scope: 'project', target: wsID, context: { worktree: wtID }, key: 'agent.tier_routing', selectors: {}, revision: view.revision, value: routing } });
       assert.equal(set.status(), 200, await set.text());
       await graph('project');
       await capture('header-toolbar', frame.locator('[data-settings-view]'));
@@ -447,9 +455,9 @@ async function until(predicate, label, ms = 8000) {
     });
 
     await run('Global import refreshes inherited Project graph without creating a Project record', async () => {
-      const project = await (await page.request.get(origin + '/api/config/tier-routing?scope=project&harness=claude')).json();
+      const project = await (await page.request.get(`${origin}/api/config/tier-routing?scope=project&target=${encodeURIComponent(wsID)}&worktree=${encodeURIComponent(wtID)}&harness=claude`)).json();
       const reset = await page.request.post(origin + '/api/config/reset', { headers: { Origin: origin },
-        data: { scope: 'project', key: 'agent.tier_routing', selectors: {}, revision: project.revision } });
+        data: { scope: 'project', target: wsID, context: { worktree: wtID }, key: 'agent.tier_routing', selectors: {}, revision: project.revision } });
       assert.equal(reset.status(), 200, await reset.text());
       await graph('project');
       await open('export', true);
@@ -464,7 +472,7 @@ async function until(predicate, label, ms = 8000) {
       await graph('project');
       assert.equal(await card.locator('.scope-badge').first().getAttribute('data-state'), 'inherit');
       assert.equal(readConfig('project').structured_overrides?.['agent.tier_routing'], undefined);
-      const inherited = await (await page.request.get(origin + '/api/config/tier-routing?scope=project&harness=claude')).json();
+      const inherited = await (await page.request.get(`${origin}/api/config/tier-routing?scope=project&target=${encodeURIComponent(wsID)}&worktree=${encodeURIComponent(wtID)}&harness=claude`)).json();
       assert.equal(inherited.inherits, true);
       await graph('global');
       assert.equal(await card.locator('[data-tier-shadowed]').count(), 0);
@@ -498,7 +506,7 @@ async function until(predicate, label, ms = 8000) {
           await active.click();
         } else {
           await frame.locator('[data-settings-section=workflow]').click();
-          control = frame.locator('[data-config-key="workflow.profile"] .settings-choice').first();
+          control = frame.locator('[data-config-key="workflow.whiteboard_log_emoji"] .settings-choice').first();
           active = control.locator('button[aria-pressed=false]').first();
           attribute = 'aria-pressed';
           await active.click();

@@ -226,8 +226,8 @@ const snapshot = '/api/config/snapshot';
         await page.setViewportSize({ width: 1440, height: 960 });
         await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base},
           {name: 'ws_dashboard_lang', value: 'ko', url: base}]);
-        await page.goto(base + '/settings');
-        await show('global');
+        await page.goto(endpoint('global', null, root));
+        await show('global', null, root);
         assert.equal(await frame().locator('[data-settings-modes]').count(), 0);
         assert.match(await frame().locator('[data-settings-precedence] .prec-hint').textContent(), /\S/);
 

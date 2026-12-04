@@ -386,12 +386,7 @@
       }
 
       function legacyClearTarget(itemScope) {
-        var target = rows.preferenceTarget(itemScope);
-        if (target) return target;
-        if (itemScope === "project") {
-          return { scope: "project", target: "", context: selection.context };
-        }
-        return null;
+        return rows.preferenceTarget(itemScope);
       }
 
       var legacyBanner = null;
@@ -472,19 +467,24 @@
     }
 
     // tierRoutingRow is the agent.tier_routing graph editor
-    // (dashboard-settings-tiers.js). The editor has its own Global/Project
-    // tabs, seeded from the page scope, because the graph is stored in those
-    // two files whichever scope the page lists; only the builtin view (and a
-    // read-only entry) is not editable. A save refreshes this row's entry
-    // when it wrote the scope the page shows.
+    // (dashboard-settings-tiers.js). It follows the page's active scope
+    // selection (Global or Project); Repo and Session render a read-only
+    // guidance banner without requesting the graph, and Built-in is read-only.
     function tierRoutingRow(entry, spec) {
       var rows = ctx.rows;
       var pageScope = getScope();
-      var open = (entry.editable || entry.disabled_reason === "global_only") && pageScope !== "builtin" && ctx.enabledWhenMet(spec);
+      var sel = getSelection();
+      var snapshot = getSnapshot();
+      var open = (entry.editable || entry.disabled_reason === "global_only") && (pageScope === "global" || pageScope === "project") && ctx.enabledWhenMet(spec);
       return window.WsSettingsTierRouting.render({
         sessionHarness: currentSessionHarness(), callerState: ctx.callerState,
         openTransfer: ctx.openTransfer,
-        entry: entry, editable: open, scope: pageScope, label: tr(spec.label), description: tr(spec.description),
+        entry: entry, editable: open, scope: pageScope, selection: sel,
+        workspaceName: ctx.workspaceName ? ctx.workspaceName() : "",
+        globalContextWorktree: ctx.globalContextWorktree ? ctx.globalContextWorktree() : (sel && sel.context && sel.context.worktree) || "",
+        snapshotPath: (snapshot && snapshot.path) || "",
+        scopeHref: ctx.scopeHref,
+        label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
         canOpenScope: function (targetScope) {
           return Boolean(ctx.scopeHref && ctx.scopeHref(targetScope));
@@ -498,9 +498,9 @@
         },
         onSaved: function (result, written) {
           if (!result || !result.entry || (written && written !== pageScope)) return;
-          var snapshot = getSnapshot();
+          var snap = getSnapshot();
           var affected = new Map((result.affected_entries || [result.entry]).map(item => [rows.entryID(item), item]));
-          snapshot.entries = snapshot.entries.map(item => affected.get(rows.entryID(item)) || item);
+          snap.entries = snap.entries.map(item => affected.get(rows.entryID(item)) || item);
           ctx.renderCounts();
         }
       });

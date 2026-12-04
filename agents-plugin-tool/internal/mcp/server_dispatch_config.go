@@ -38,7 +38,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 	// config.tuning path: project the per-key writer schema + current values,
 	// with the no-agent full-ws-only cut applied per entry.
 	catalogResolver := s.sessionResolver(sessionKey, s.declared.withDefaults(builtinConfigAndPromptDefaults()))
-	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey), s.noAgentMode(), s.configOptions(), s.agentBackends()...)
+	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey), s.noAgentMode(), configOpts, s.agentBackends()...)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -156,7 +156,7 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 			return toolTextResponse(id, "", fmt.Errorf("config.tune: %s does not support reset", key))
 		}
 		if entry.Key == "agents.tier" {
-			result, err := tuneAgentsTier(s.configOptions(), args["value"], harness, explicitScope, true)
+			result, err := tuneAgentsTier(writeOpts, args["value"], harness, explicitScope, true)
 			return toolJSONResponse(id, result, err)
 		}
 		if rawValue, hasValue := args["value"]; hasValue && rawValue != nil {
@@ -219,7 +219,7 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 	adapter := sessionConfigAdapter{s: s.sessions}
 	switch {
 	case entry.Key == "agents.tier":
-		result, err := tuneAgentsTier(s.configOptions(), args["value"], harness, explicitScope, false)
+		result, err := tuneAgentsTier(writeOpts, args["value"], harness, explicitScope, false)
 		return toolJSONResponse(id, result, err)
 	case strings.HasPrefix(entry.Key, "prompt."):
 		// prompt override set (subsumes config.prompt.set). The text lives in the
@@ -280,7 +280,7 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		if entry.Key == wsconfig.ItemAgentTierAliases {
 			// Informational: an alias that overlaps the routing graph keeps
 			// exact-name precedence, so the write stands and says where.
-			text += s.tierCollisionLines()
+			text += s.tierCollisionLines(sessionKey)
 		}
 		return toolTextResponse(id, text, nil)
 	}
@@ -343,7 +343,7 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 	if explicit, ok := args["lead_harness"].(string); ok {
 		lead = strings.ToLower(strings.TrimSpace(explicit))
 	}
-	result, err := s.resolveAgentTier(tier, harness, lead)
+	result, err := s.resolveAgentTier(tier, harness, key, lead)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: %w", err))
 	}

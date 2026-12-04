@@ -105,7 +105,7 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_LOOK_SHOTS must be absolute")
 	}
-	startClean := func(t *testing.T, seed func(wsconfig.Options)) (wsconfig.Options, string) {
+	startClean := func(t *testing.T, project bool, seed func(wsconfig.Options)) (wsconfig.Options, string) {
 		t.Helper()
 		cache, home := t.TempDir(), t.TempDir()
 		t.Setenv("WS_CACHE_HOME", cache)
@@ -113,15 +113,39 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 		t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
 		t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 		opts := wsconfig.Options{CacheHome: cache, ConfigHome: home}
+		if project {
+			opts.ProjectRoot = filepath.Join(wstestutil.CanonicalTempDir(t), "clone")
+			if out, err := exec.Command("git", "init", "-q", opts.ProjectRoot).CombinedOutput(); err != nil {
+				t.Fatalf("initialize cleanup clone: %v\n%s", err, out)
+			}
+		}
 		seed(opts)
 		source := mcp.NewDashboardSessionSource()
-		backend, err := mcp.DashboardConfigBackend("ws", opts, source, nil, nil)
+		backendOpts := opts
+		backendOpts.ProjectRoot = ""
+		backend, err := mcp.DashboardConfigBackend("ws", backendOpts, source, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		dir := filepath.Join(cache, "dashboard")
-		// Zero registered workspaces/sessions: simulates opening plain /settings
-		// from the normal Global gear with no workspace target.
+		// Project cleanup uses Global settings with a selected clone. The
+		// global-only case retains plain /settings with no registered workspace.
+		settingsPath := "/settings"
+		if project {
+			// The session source admits only minted lead keys, as in the sibling fixtures.
+			key, err := mcp.NewAgentKeyStore().MintLead(opts.ProjectRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC().Format(time.RFC3339)
+			if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
+				ReplyID: wsmailbox.ReplyID(key), Project: opts.ProjectRoot, Harness: "claude",
+				GitCommonDir: filepath.Join(opts.ProjectRoot, ".git"), RegisteredAt: now, HeartbeatAt: now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			settingsPath += "?scope=global&worktree=" + (wsdashboard.RailWorktree{Path: opts.ProjectRoot}).SettingsID()
+		}
 		d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 			Dir: dir, Home: t.TempDir(), Sessions: source, Worktrees: tierUIWorktrees{}, Config: backend, Agents: tierUIAgents{},
 		})
@@ -129,7 +153,12 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { d.Close() })
-		login, err := d.LoginLink("/settings")
+		if project {
+			wstestutil.Wait(t, "cleanup clone indexed", func() (bool, string) {
+				return d.Index().Loaded() && len(d.Index().Sessions()) == 1, "waiting for registered clone"
+			})
+		}
+		login, err := d.LoginLink(settingsPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +179,7 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 	}
 
 	t.Run("project-only", func(t *testing.T) {
-		opts, login := startClean(t, func(opts wsconfig.Options) {
+		opts, login := startClean(t, true, func(opts wsconfig.Options) {
 			if _, err := wsconfig.SetAgentTierValue(opts, false, "small", "default", wsconfig.AgentTier{Backend: "codex", Model: "legacy-project-small"}); err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +195,7 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 	})
 
 	t.Run("mixed-global-and-project", func(t *testing.T) {
-		opts, login := startClean(t, func(opts wsconfig.Options) {
+		opts, login := startClean(t, true, func(opts wsconfig.Options) {
 			if _, err := wsconfig.SetAgentTierValue(opts, true, "small", "default", wsconfig.AgentTier{Backend: "codex", Model: "legacy-global-small"}); err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +217,7 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 	})
 
 	t.Run("global-only-and-builtin-readonly", func(t *testing.T) {
-		opts, login := startClean(t, func(opts wsconfig.Options) {
+		opts, login := startClean(t, false, func(opts wsconfig.Options) {
 			if _, err := wsconfig.SetAgentTierValue(opts, true, "small", "default", wsconfig.AgentTier{Backend: "codex", Model: "legacy-global-only"}); err != nil {
 				t.Fatal(err)
 			}
