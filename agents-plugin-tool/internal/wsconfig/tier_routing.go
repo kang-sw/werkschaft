@@ -1159,25 +1159,3 @@ func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []Tie
 	}
 	return nil
 }
-
-func (g *TierGraph) checkChangedPointers(pointers, prior map[string]string) error {
-	for _, selector := range sortedKeys(pointers) {
-		pointer := pointers[selector]
-		if pointer == prior[selector] {
-			continue
-		}
-		target, err := parseTierTarget(pointer)
-		if err != nil {
-			return err
-		}
-		if target.kind == tierTargetHarness || target.kind == tierTargetDynamic {
-			continue
-		}
-		_, node := g.nodes[target.name]
-		_, bundle := g.bundles[target.name]
-		if !node && !bundle {
-			return g.missingTarget(target)
-		}
-	}
-	return nil
-}
