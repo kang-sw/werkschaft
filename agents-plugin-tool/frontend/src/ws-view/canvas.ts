@@ -1241,7 +1241,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
   }
 
   function renderDiagram(): Promise<void> {
-    var mm = global.mermaid;
+    const mm = global.mermaid;
     if (!mm) {
       svgHost.innerHTML = '<div class="wsv-mmd-err"><div class="wsv-mmd-err-title">Mermaid 런타임 없음</div></div>';
       return Promise.resolve();
