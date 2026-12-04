@@ -538,7 +538,14 @@
       }
     },
     "261204-feat-werk-web-research-tool-and-playbook": {
-      "registered_at": "2026-12-04T13:57:20Z"
+      "registered_at": "2026-12-04T13:57:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T14:26:17Z"
+      }
     },
     "261204-feat-ws-do-sqlite-local-global-state": {
       "registered_at": "2026-12-04T14:24:44Z"
