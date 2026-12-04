@@ -8,7 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [login, shots, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID, replyID1] = process.argv.slice(2);
+const { createTierRoutingHelpers } = require('./tier-routing-browser-helpers.cjs');
+const [login, shots, projectPath, ws1ID, wt1ID] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
 // Objects from the page's realm compare by shape only through JSON.
@@ -31,61 +32,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const view = async (scope, harness, leadHarness, opts = {}) => {
-      const sc = scope || 'global';
-      const qs = new URLSearchParams({ scope: sc, harness: harness || 'claude', lead_harness: leadHarness || '' });
-      if (sc === 'project') {
-        qs.set('target', opts.target || ws1ID);
-        qs.set('worktree', opts.worktree || wt1ID);
-      } else if (sc === 'global') {
-        qs.set('worktree', opts.worktree || wt1ID);
-      }
-      return (await page.request.get(`${origin}/api/config/tier-routing?${qs.toString()}`)).json();
-    };
+    const { view, settle, badge, setScope, drag, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
     const traceOf = (v, name, size) => routeOf(v, name, size).trace;
-    const settle = ms => page.waitForTimeout(ms || 250);
     async function openSettings() {
       await frame.locator('[data-settings-section=tier_routing]').click();
       await card.locator('.node').first().waitFor();
       await settle(400);
-    }
-    const badge = () => card.locator('.scope-badge').first().getAttribute('data-state');
-    async function setScope(scope) {
-      const current = card.locator('[data-tier-inspector]');
-      if (await current.count()) await current.locator('.close').click();
-      await frame.locator(`[data-settings-precedence] [data-settings-scope=${scope}]`).click();
-      if (scope === 'global' || scope === 'project') {
-        await card.locator(`[data-tier-scope-ident=${scope}]`).waitFor();
-        await card.locator('.node').first().waitFor();
-      }
-      await settle(300);
-    }
-    // drag moves the pointer from a source's centre to a target's centre in
-    // small steps, as a person would; the 5px threshold is crossed at once.
-    async function drag(from, to, opts = {}) {
-      // A floating inspector can cover a different source after scroll flips it.
-      const current = card.locator('[data-tier-inspector]');
-      if (await current.count()) await current.locator('.close').click();
-      // Centre the span between both endpoints in the settings scroller, out
-      // from under its sticky header, so both can be reached by the mouse.
-      await from.evaluate((el, toHandle) => {
-        const box = el.closest('.scontent');
-        const a = el.getBoundingClientRect(), b = toHandle.getBoundingClientRect(), c = box.getBoundingClientRect();
-        box.scrollTop += (a.top + b.bottom) / 2 - (c.top + c.height / 2);
-      }, await to.elementHandle());
-      await settle(120);
-      const a = await from.boundingBox(), b = await to.boundingBox();
-      assert.ok(a && b, 'drag endpoints are on screen');
-      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(a.x + a.width / 2 + 9, a.y + a.height / 2 + 9, { steps: 3 });
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
-      if (opts.hold) await opts.hold();
-      if (opts.cancel) { await page.keyboard.press('Escape'); await page.mouse.up(); return; }
-      await page.mouse.up();
-      await settle(300);
     }
     async function openEditor(selector) {
       const current = card.locator('[data-tier-inspector]');
@@ -94,15 +48,6 @@ const plain = value => JSON.parse(JSON.stringify(value));
     }
     const toast = () => card.locator('.toast.on');
     const dirtyOn = () => card.locator('.dock .dirty.on');
-    async function save() {
-      const wrote = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
-      const reread = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
-      await card.locator('.dock .tr-save').click();
-      const res = await wrote;
-      assert.equal(res.status(), 200, await res.text());
-      await reread;
-      await settle(300);
-    }
 
     const matrix = card.locator('[data-bundle-matrix=global]');
     const panel = card.locator('[data-tier-inspector]');
@@ -230,20 +175,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('[data-tier-inspector] .close').click();
     console.log('layout: one-line cards, no horizontal overflow at 1440/820/420, pi hidden');
 
-    // 2. Scope model: no per-card scope bar; global shows machine identity + save path and no bare card; project inherits and shows workspace name + project path.
+    // 2. Scope model: global shows no bare card; project inherits and shows it.
     let v = await view('global');
-    assert.equal(await card.locator('.scope-box').count(), 0, 'per-card scope bar is removed');
     assert.equal(await badge(), 'global');
-    assert.match(await card.locator('[data-tier-scope-ident=global]').textContent(), /Global/);
-    assert.match(await card.locator('[data-tier-save-path]').textContent(), /config\.json$/);
     assert.equal(await card.locator('[data-tier-bare]').count(), 0, 'bare is project-only');
     assert.equal(await card.locator('[data-tier-reset]').getAttribute('data-tier-reset'), 'global');
     assert.equal(await card.locator('.node').count(), v.nodes.length, 'one card per daemon node');
     await setScope('project');
-    assert.equal(await card.locator('.scope-box').count(), 0, 'per-card scope bar is removed on project');
     assert.equal(await badge(), 'inherit');
-    assert.match(await card.locator('[data-tier-scope-ident=project]').textContent(), /devenv/);
-    assert.equal(await card.locator('[data-tier-save-path]').textContent(), projectPath);
     assert.equal(await card.locator('[data-tier-bare]').count(), 1, 'project scope shows the bare card');
     assert.equal(await card.locator('[data-bare]').count(), 4, 'four bare rows');
     assert.match(await card.locator('.prec').textContent(), /devenv.*Global.*Package defaults/s);
@@ -826,107 +765,6 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('.grp-form input').waitFor();
     await card.locator('.node').first().waitFor();
     await card.locator('.grp-form button', { hasText: 'Cancel' }).click();
-
-    // 9c. Unsupported repo/session scopes render read-only banner with zero tier-routing requests and links back to Global/Project.
-    const unsupportedReqs = [];
-    const trackTierReqs = req => {
-      const u = new URL(req.url());
-      if (u.pathname.startsWith('/api/config/tier-routing')) unsupportedReqs.push(u.pathname + u.search);
-    };
-    page.on('request', trackTierReqs);
-    await frame.locator('[data-settings-precedence] [data-settings-scope=repo]').click();
-    await card.locator('[data-tier-unsupported=repo]').waitFor();
-    await settle(250);
-    assert.deepEqual(unsupportedReqs, [], 'repo scope issues zero tier-routing API requests');
-    assert.equal(await card.locator('[data-tier-unsupported=repo] [data-tier-open-scope=global]').count(), 1);
-    assert.equal(await card.locator('[data-tier-unsupported=repo] [data-tier-open-scope=project]').count(), 1);
-    await frame.locator('[data-settings-precedence] [data-settings-scope=session]').click();
-    await card.locator('[data-tier-unsupported=session]').waitFor();
-    await settle(250);
-    assert.deepEqual(unsupportedReqs, [], 'session scope issues zero tier-routing API requests');
-    page.off('request', trackTierReqs);
-    await card.locator('[data-tier-unsupported=session] [data-tier-open-scope=global]').click();
-    await card.locator('[data-tier-scope-ident=global]').waitFor();
-    await card.locator('.node').first().waitFor();
-    console.log('unsupported: repo and session scopes show banner with zero tier-routing requests and working links');
-
-    // 9d. Two-workspace Project isolation & Global worktree context (Decision 2165).
-    await setScope('project');
-    await drag(card.locator('[data-node=review]'), card.locator('[data-drop="harness:codex:*"]'));
-    await save();
-    assert.equal(await badge(), 'override');
-    // Second workspace remains inheriting with its own save path and name.
-    await page.goto(`${origin}/settings?scope=project&target=${encodeURIComponent(ws2ID)}&worktree=${encodeURIComponent(wt2ID)}&section=tier_routing`);
-    await card.locator('[data-tier-scope-ident=project]').waitFor();
-    await card.locator('.node').first().waitFor();
-    assert.equal(await badge(), 'inherit', 'second workspace does not inherit first workspace project override');
-    assert.match(await card.locator('[data-tier-scope-ident=project]').textContent(), /second-app/);
-    assert.equal(await card.locator('[data-tier-save-path]').textContent(), project2Path);
-    // Global with worktree2 sees no shadow; Global with worktree1 sees shadow and sends worktree without target.
-    const globalReqs = [];
-    const trackGlobal = req => {
-      const u = new URL(req.url());
-      if (u.pathname === '/api/config/tier-routing') globalReqs.push({ scope: u.searchParams.get('scope'), target: u.searchParams.get('target'), worktree: u.searchParams.get('worktree') });
-    };
-    page.on('request', trackGlobal);
-    await page.goto(`${origin}/settings?scope=global&worktree=${encodeURIComponent(wt2ID)}&section=tier_routing`);
-    await card.locator('[data-tier-scope-ident=global]').waitFor();
-    await card.locator('.node').first().waitFor();
-    assert.equal(await card.locator('[data-tier-shadowed]').count(), 0, 'global with second-app worktree is not shadowed');
-    assert.ok(globalReqs.some(r => r.scope === 'global' && r.target === null && r.worktree === wt2ID), 'global carries worktree without target: ' + JSON.stringify(globalReqs));
-    await page.goto(`${origin}/settings?scope=global&worktree=${encodeURIComponent(wt1ID)}&section=tier_routing`);
-    await card.locator('[data-tier-scope-ident=global]').waitFor();
-    await card.locator('.node').first().waitFor();
-    assert.equal(await card.locator('[data-tier-shadowed]').count(), 1, 'global with devenv worktree shows workspace-scoped shadow');
-    assert.match(await card.locator('[data-tier-shadowed]').textContent(), /devenv/);
-    page.off('request', trackGlobal);
-    console.log('isolation: two workspaces keep isolated project overrides, paths, and global shadow context');
-
-    // 9e. Legacy-copy notice at project scope across sections: Clear (with cancel + confirm) and Keep.
-    const writeLegacy = (p, lang) => {
-      fs.mkdirSync(path.dirname(p), { recursive: true });
-      fs.writeFileSync(p, JSON.stringify({
-        schema_version: 1,
-        overrides: { 'workflow.lang': lang },
-        legacy_copy: { source: '/legacy/machine-project.json', copied_at: '2026-11-15T12:00:00Z' }
-      }));
-    };
-    writeLegacy(projectPath, 'Korean');
-    writeLegacy(project2Path, 'Japanese');
-    // Workspace 1: visible on Workflow and Tier Routing; Cancel preserves notice; Confirm clears overrides & notice.
-    await page.goto(`${origin}/settings?scope=project&target=${encodeURIComponent(ws1ID)}&worktree=${encodeURIComponent(wt1ID)}&section=workflow`);
-    const legacyNotice = frame.locator('[data-settings-legacy-notice]:not([hidden])');
-    await legacyNotice.waitFor();
-    assert.match(await legacyNotice.textContent(), /\/legacy\/machine-project\.json/);
-    assert.match(await legacyNotice.textContent(), /2026-11-15/);
-    await frame.locator('[data-settings-section=tier_routing]').click();
-    await card.locator('.node').first().waitFor();
-    assert.equal(await legacyNotice.isVisible(), true, 'legacy-copy notice renders on Tier Routing section too');
-    await legacyNotice.locator('[data-legacy-copy-clear]').click();
-    await legacyNotice.locator('[data-legacy-copy-confirm-text]').waitFor();
-    await legacyNotice.locator('[data-legacy-copy-clear-cancel]').click();
-    assert.equal(await legacyNotice.locator('[data-legacy-copy-confirm-text]').count(), 0, 'Cancel closes confirm box');
-    assert.equal(await legacyNotice.isVisible(), true, 'Cancel leaves notice visible');
-    await legacyNotice.locator('[data-legacy-copy-clear]').click();
-    const clearResp = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/project/clear');
-    await legacyNotice.locator('[data-legacy-copy-clear-confirm]').click();
-    assert.equal((await clearResp).status(), 200);
-    await frame.locator('[data-settings-legacy-notice]').waitFor({ state: 'hidden' });
-    const clearedFile = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-    assert.equal(clearedFile.legacy_copy, undefined, 'Clear removes legacy_copy');
-    assert.equal(clearedFile.overrides?.['workflow.lang'], undefined, 'Clear wipes project overrides');
-
-    // Workspace 2: Keep preserves overrides and clears legacy_copy marker.
-    await page.goto(`${origin}/settings?scope=project&target=${encodeURIComponent(ws2ID)}&worktree=${encodeURIComponent(wt2ID)}&section=workflow`);
-    await legacyNotice.waitFor();
-    const keepResp = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/project/keep');
-    await legacyNotice.locator('[data-legacy-copy-keep]').click();
-    assert.equal((await keepResp).status(), 200);
-    await frame.locator('[data-settings-legacy-notice]').waitFor({ state: 'hidden' });
-    const keptFile = JSON.parse(fs.readFileSync(project2Path, 'utf8'));
-    assert.equal(keptFile.legacy_copy, undefined, 'Keep clears legacy_copy marker');
-    assert.equal(keptFile.overrides?.['workflow.lang'], 'Japanese', 'Keep preserves existing project overrides');
-    console.log('legacy-copy notice: visible across sections, Clear (cancel + confirm) and Keep verified');
 
     // 10. The new-session picker offers the saved bundles.
     await page.unroute('**/support/choices');

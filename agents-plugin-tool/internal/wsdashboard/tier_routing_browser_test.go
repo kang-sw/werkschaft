@@ -44,18 +44,18 @@ func (tierUIWorktrees) ReadRepoWorktrees(repo string, _ []wsdashboard.Registrati
 // daemon's resolution, and the picker filling the launch fields.
 // WS_TIER_ROUTING_SHOTS=<abs dir> saves the captures. Needs
 // WS_PLAYWRIGHT_MODULE.
-func TestTierRoutingUIBrowser(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+type tierRoutingFixture struct {
+	login        string
+	projectPath  string
+	project2Path string
+	ws1ID        string
+	ws2ID        string
+	wt1ID        string
+	wt2ID        string
+}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
-	}
-	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
-	if shots != "" && !filepath.IsAbs(shots) {
-		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")
-	}
+func startTierRoutingFixture(t *testing.T) tierRoutingFixture {
+	t.Helper()
 	cache, home := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", home)
@@ -138,7 +138,7 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	t.Cleanup(d.Close)
 	deadline := time.Now().Add(5 * time.Second)
 	for (!d.Index().Loaded() || len(d.Index().Sessions()) < 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -151,13 +151,55 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return tierRoutingFixture{
+		login: login, projectPath: projectPath, project2Path: project2Path,
+		ws1ID: ws1ID, ws2ID: ws2ID, wt1ID: wt1ID, wt2ID: wt2ID,
+	}
+}
+
+func TestTierRoutingUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
+	}
+	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
+	if shots != "" && !filepath.IsAbs(shots) {
+		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")
+	}
+	f := startTierRoutingFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID, replyID1)
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", f.login, shots, f.projectPath, f.ws1ID, f.wt1ID)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("tier routing UI in Chromium: %v", err)
+	}
+}
+
+// TestTierRoutingScopeBrowser verifies unified page-scope behavior on Tier
+// Routing (no per-card scope bar, workspace/machine header + save path),
+// unsupported repo/session banner with zero tier-routing requests, two-workspace
+// project isolation + global worktree shadow context, and legacy-copy notice
+// Clear/Keep across Settings sections.
+func TestTierRoutingScopeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing scope Chromium acceptance")
+	}
+	f := startTierRoutingFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing-scope.browser.cjs", f.login, f.projectPath, f.project2Path, f.ws1ID, f.ws2ID, f.wt1ID, f.wt2ID)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("tier routing scope UI in Chromium: %v", err)
 	}
 }

@@ -26,6 +26,14 @@ func TestTierRoutingUI(t *testing.T) {
 	runNodeTestSuite(t, "testdata/tier-routing-ui.test.cjs")
 }
 
+func TestTierRoutingScopeUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/tier-routing-scope-ui.test.cjs")
+}
+
 func TestSettingsTransferHooks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
