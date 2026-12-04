@@ -127,6 +127,7 @@ data-premark to reveal the rows. */}}
 <div class="top{{if .OwnHead}} sh-own{{end}}"><div class="top-start"><div class="top-left" id="slot-top-left"><button type="button" class="desktop-logo" id="desktop-home" aria-label="{{t "nav.sessions"}}">{{.Assets.TitlebarLogo}}</button><button type="button" class="desktop-menu" id="desktop-menu" aria-label="Application menu">{{icon "menu"}}</button>{{template "railbtn"}}{{region . "head"}}{{template "sse"}}</div><div class="tb-drag" aria-hidden="true"></div></div><div class="top-center" id="slot-top-center">{{template "shellqs"}}</div><div class="top-end"><div class="tb-drag" aria-hidden="true"></div><div class="tb-frame-inset" aria-hidden="true"></div><div class="top-right" id="slot-top-right"><div id="rc-trigger-wrap"{{if .RemoteBridge}} data-remote-bridge="1"{{end}}><button type="button" class="rc-trigger-btn" id="rc-trigger-btn" aria-haspopup="dialog" aria-controls="rc-drawer" aria-expanded="false" title="{{t "remote.drawer.title"}}" aria-label="{{t "remote.drawer.title"}}">{{icon "chat"}}<span class="rc-trigger-badge" id="rc-trigger-badge" hidden>0</span></button></div></div></div><div class="tb-caption-inset" aria-hidden="true"></div></div>
 {{template "account-consent"}}
 {{template "daemon-confirm"}}
+<div class="banner" id="dash-banner" role="status" aria-live="polite" hidden></div>
 <div class="dbody"><aside id="rail" class="rail" aria-label="{{t "rail.title"}}" data-premark>{{region . "rail"}}</aside><script>(function () {
   var R = window.WsRail, r = document.getElementById("r-rail"), s = null;
   try {
@@ -530,6 +531,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <body class="dash live">{{.Assets.WhiteboardSprite}}{{.Assets.Sprite}}<div class="dwrap">
 <div class="top">{{template "railbtn"}}{{region . "head"}}{{template "sse"}}{{template "tcen"}}{{template "qsslot"}}</div>
 {{if not .Frame}}{{template "account-consent"}}{{end}}
+<div class="banner" id="dash-banner" role="status" aria-live="polite" hidden></div>
 <div class="dbody">{{if .Frame}}{{template "railph"}}{{else}}<aside id="rail" class="rail" aria-label="{{t "rail.title"}}">{{region . "rail"}}{{template "rfoot"}}</aside><div class="rscrim" id="rscrim"></div>{{template "memopad"}}{{end}}<main id="grid" class="dgrid">{{template "landing" .}}</main></div>
 </div>
 {{if not .Frame}}{{template "settings" .}}{{end}}
