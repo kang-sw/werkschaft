@@ -137,7 +137,11 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if d.piLoginBusyForSlot(harness, slotID) {
+	// Pair with start preparation so removal cannot pass its busy check
+	// before a concurrent re-auth arms cancel.
+	d.slotSignIn.mutationMu.Lock()
+	defer d.slotSignIn.mutationMu.Unlock()
+	if d.piLoginBusyForSlot(harness, slotID) || d.slotSignInBusyForSlot(harness, slotID) {
 		accountError(w, http.StatusConflict, "login_in_progress")
 		return
 	}

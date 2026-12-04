@@ -19,6 +19,8 @@ const demoAccount = () => ({client_id:'fixture-client', email:'operator@example.
 async function setup(page) {
   const state = {
     openrouter: {configured:false}, openai: null, sign_in: {state:'idle'},
+    slot_sign_in: {state:'idle'},
+    slot_login_modes: {claude:['browser'], codex:['browser', 'device_auth'], agy:['browser']},
     endpoints: demoEndpoints(), localKeys: {'lab-vllm':'...a3b7'},
     slots: {
       claude: [
@@ -114,6 +116,8 @@ async function setup(page) {
           sign_in:state.sign_in, consent_prompt:state.prompt,
           local_keys:Object.entries(state.localKeys).map(([name, masked]) => ({provider:'local/' + name, configured:true, masked})),
           slots:state.slots,
+          slot_login_modes:state.slot_login_modes,
+          slot_sign_in:state.slot_sign_in,
           harness_auth:state.harness_auth,
           voice_keys:state.voice_keys,
         });
@@ -125,6 +129,33 @@ async function setup(page) {
         slot.label = String(body.label || '').trim();
         return json(slot);
       }
+      case 'slots/sign-in/start': {
+        const list = state.slots[body.harness] || [];
+        const target = list.find(item => item.id === body.slot_id);
+        const mode = body.mode || 'browser';
+        state.slot_sign_in = {
+          reauth: !!body.reauth,
+          state: 'waiting',
+          attempt: 'slot-attempt-' + body.harness + '-' + mode,
+          harness: body.harness,
+          slot_id: body.slot_id || 'new',
+          label: target?.label || body.slot_id || 'New',
+          mode,
+          authorize_url: mode === 'device_auth' ? undefined : 'https://auth.example.test/oauth',
+          verify_url: mode === 'device_auth' ? 'https://auth.example.test/device' : undefined,
+          user_code: mode === 'device_auth' ? 'WXYZ-9876' : undefined,
+          callback_ready: mode !== 'device_auth',
+        };
+        return json(state.slot_sign_in, 202);
+      }
+      case 'slots/sign-in/status':
+        return json(state.slot_sign_in);
+      case 'slots/sign-in/complete':
+        state.slot_sign_in = {...state.slot_sign_in, state:'succeeded'};
+        return json(state.slot_sign_in);
+      case 'slots/sign-in/cancel':
+        state.slot_sign_in = {state:'cancelled', harness:state.slot_sign_in.harness, reauth:state.slot_sign_in.reauth};
+        return json(state.slot_sign_in);
       case 'key':
         if (body.op === 'set') {
           if (state.keyOutcome === 'network-error') return route.abort();
@@ -396,6 +427,52 @@ async function exercise(page) {
   await rnInput.press('Enter');
   await claude.getByText('Work Renamed', {exact:true}).waitFor();
   assert.deepEqual(state.requests.at(-1), {action:'slots/rename', body:{harness:'claude', slot_id:'work-1', label:'Work Renamed'}});
+
+  // Verify managed slot Refresh login (Claude single-mode + Codex mode picker & localStorage)
+  state.slots.claude.push({id:'custom-1', label:'Custom Dir', kind:'custom', managed:false, active:false, config_dir:'/Users/demo/custom-claude'});
+  state.slots.codex.push({id:'codex-work', label:'Codex Work', kind:'managed', managed:true, active:false, config_dir:'/Users/demo/.codex-work'});
+  await page.goto(origin + '/settings?scope=builtin&section=account');
+  await claude.locator('[data-slot-refresh="work-1"]').waitFor();
+  assert.equal(await claude.locator('[data-slot-id="default"] [data-slot-refresh]').count(), 0);
+  assert.equal(await claude.locator('[data-slot-id="custom-1"] [data-slot-refresh]').count(), 0);
+
+  await claude.locator('[data-slot-refresh="work-1"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'claude', slot_id:'work-1', mode:'browser', reauth:true}});
+  await claude.getByText('Refreshing login…', {exact:true}).waitFor();
+  await claude.getByText('Finish signing in to refresh credentials for Work Renamed.').waitFor();
+  await claude.getByText(/Already-running sessions stay active/).waitFor();
+  assert.equal(await claude.locator('[data-slot-rename="work-1"]').isDisabled(), true);
+  assert.equal(await claude.locator('[data-slot-remove="work-1"]').isDisabled(), true);
+
+  await claude.locator('[data-slot-paste]').fill('http://127.0.0.1:4321/cb?code=ok');
+  await claude.getByRole('button', {name:'Complete sign-in', exact:true}).click();
+  await claude.locator('.acc-prov-notice .account-message.ok').getByText('Login refreshed for Work Renamed.').waitFor();
+  assert.equal(await claude.locator('[data-slot-rename="work-1"]').isDisabled(), false);
+  assert.equal(await claude.locator('[data-slot-remove="work-1"]').isDisabled(), false);
+
+  const codex = row(frame, 'slots-codex');
+  await codex.locator('[data-slot-refresh="codex-work"]').click();
+  const picker = codex.locator('[data-slot-reauth-picker="codex-work"]');
+  await picker.waitFor();
+  assert.equal(await picker.locator('[data-reauth-mode="browser"]').getAttribute('data-preferred'), '1');
+  await picker.locator('[data-reauth-mode="browser"]').press('Escape');
+  await picker.waitFor({state:'detached'});
+  assert.equal(await codex.locator('[data-slot-refresh="codex-work"]').evaluate(n => n === n.ownerDocument.activeElement), true);
+
+  await codex.locator('[data-slot-refresh="codex-work"]').click();
+  await picker.locator('[data-reauth-mode="device_auth"]').click();
+  assert.deepEqual(state.requests.at(-1), {action:'slots/sign-in/start', body:{harness:'codex', slot_id:'codex-work', mode:'device_auth', reauth:true}});
+  assert.equal(await codex.evaluate(n => n.ownerDocument.defaultView.localStorage.getItem('ws.account.codexReauthMode')), 'device_auth');
+  await codex.getByText('Finish signing in to refresh credentials for Codex Work.').waitFor();
+  await codex.getByText('WXYZ-9876', {exact:true}).waitFor();
+  await codex.getByRole('button', {name:'Cancel', exact:true}).click();
+  await codex.getByText('Sign-in cancelled.').waitFor();
+
+  await codex.locator('[data-slot-refresh="codex-work"]').click();
+  await picker.waitFor();
+  assert.equal(await picker.locator('[data-reauth-mode="device_auth"]').getAttribute('data-preferred'), '1');
+  await picker.getByRole('button', {name:'Cancel', exact:true}).click();
+  await picker.waitFor({state:'detached'});
 
   // Verify legacy /settings?section=account&provider=voice deep link normalizes to Voice section
   await page.goto(origin + '/settings?section=account&provider=voice');

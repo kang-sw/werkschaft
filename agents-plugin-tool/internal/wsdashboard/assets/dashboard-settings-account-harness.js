@@ -13,6 +13,11 @@
     codex: "js.settings.account.codex_slots_description",
     agy: "js.settings.account.agy_slots_description"
   };
+  const REAUTH_MODE_KEY = "ws.account.codexReauthMode";
+  const MODE_LABEL_KEY = {
+    browser: "js.settings.account.slot_sign_in_browser",
+    device_auth: "js.settings.account.slot_sign_in_device"
+  };
 
   // Default (Keychain) login state of a harness_auth provider: label key, tone.
   function authPillOf(item) {
@@ -34,6 +39,7 @@
 
     let slotSignIn = null, slotPollTimer = null, slotBusy = false, slotError = "", slotErrorHarness = "";
     let slotAddForm = null;
+    let reauthPicker = null; // {harness, slotId, drawer, modeBtns, cancelBtn}
     let renameState = null; // {harness, slotId, form, input, saveBtn, cancelBtn, errEl, busy}
     let harnessAuthSignIn = null, harnessAuthPollTimer = null, harnessAuthBusy = false, harnessAuthError = "";
 
@@ -70,12 +76,15 @@
       slotBusy = true;
       slotError = "";
       slotErrorHarness = body?.harness || "";
+      if (path === "slots/sign-in/start") closeReauthPicker(false);
       render();
+      let shouldRefresh = path === "slots/switch" || path === "slots/add" || path === "slots/remove";
       try {
         const result = await accountRequest(path, body);
         if (path.startsWith("slots/sign-in/")) {
           slotSignIn = result;
           scheduleSlotPoll();
+          if (path === "slots/sign-in/complete" && result?.state === "succeeded") shouldRefresh = true;
         }
         if (path === "slots/add") closeSlotAddEditor();
       } catch (error) {
@@ -83,9 +92,105 @@
         slotErrorHarness = body?.harness || "";
       } finally {
         slotBusy = false;
-        if (path === "slots/switch" || path === "slots/add" || path === "slots/remove") await refreshStatus();
+        if (shouldRefresh) await refreshStatus();
         render();
       }
+    }
+
+    function readPreferredReauthMode(modes) {
+      try {
+        const saved = window.localStorage?.getItem(REAUTH_MODE_KEY);
+        if (saved && modes.includes(saved)) return saved;
+      } catch (_) {}
+      return modes.includes("browser") ? "browser" : modes[0];
+    }
+
+    function savePreferredReauthMode(mode) {
+      try { window.localStorage?.setItem(REAUTH_MODE_KEY, mode); } catch (_) {}
+    }
+
+    function closeReauthPicker(restoreToBtn) {
+      if (!reauthPicker) return;
+      const {harness, slotId, drawer, onWinKeyDown} = reauthPicker;
+      if (onWinKeyDown) window.removeEventListener("keydown", onWinKeyDown, true);
+      drawer.remove();
+      reauthPicker = null;
+      if (restoreToBtn) {
+        render();
+        const btn = group.body.querySelector('[data-account-row="slots-' + harness + '"] [data-slot-refresh="' + slotId + '"]');
+        if (btn) btn.focus({preventScroll: true});
+      }
+    }
+
+    function cancelSlotRename(harness, slotId) {
+      if (renameState && renameState.harness === harness && renameState.slotId === slotId) {
+        renameState.form.remove();
+        renameState = null;
+      }
+    }
+
+    function openReauthPicker(harness, slot, modes) {
+      if (slotBusy || !slot || slot.id === "default" || !slot.managed) return;
+      closeReauthPicker(false);
+      const label = slot.label || slot.id;
+      const preferred = readPreferredReauthMode(modes);
+      const drawer = el("div", "acc-drawer");
+      drawer.dataset.slotReauthPicker = slot.id;
+      drawer.tabIndex = -1;
+      const onKeyDown = event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeReauthPicker(true);
+        }
+      };
+      const onWinKeyDown = event => {
+        if (event.key !== "Escape" || !reauthPicker) return;
+        const active = document.activeElement;
+        if (drawer.contains(event.target) || (active && drawer.contains(active))) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeReauthPicker(true);
+        }
+      };
+      drawer.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keydown", onWinKeyDown, true);
+
+      let preferredBtn = null;
+      const modeBtns = modes.map(mode => {
+        const isPreferred = mode === preferred;
+        const btn = h.ab(
+          MODE_LABEL_KEY[mode] ? t(MODE_LABEL_KEY[mode]) : mode,
+          () => {
+            savePreferredReauthMode(mode);
+            closeReauthPicker(false);
+            cancelSlotRename(harness, slot.id);
+            changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode, reauth: true});
+          },
+          {cls: isPreferred ? "solid" : "pri", disabled: slotBusy}
+        );
+        btn.id = "account-slot-reauth-" + harness + "-" + slot.id + "-" + mode;
+        btn.dataset.reauthMode = mode;
+        if (isPreferred) {
+          btn.dataset.preferred = "1";
+          preferredBtn = btn;
+        }
+        btn.addEventListener("keydown", onKeyDown);
+        return btn;
+      });
+
+      const cancelBtn = h.ab(t("js.settings.account.cancel"), () => closeReauthPicker(true));
+      cancelBtn.id = "account-slot-reauth-cancel-" + harness + "-" + slot.id;
+      cancelBtn.addEventListener("keydown", onKeyDown);
+
+      drawer.append(
+        append(el("div", "acc-dr-t"), el("span", "", t("js.settings.account.slot_reauth_picker_title", label))),
+        h.message(t("js.settings.account.slot_reauth_picker_help")),
+        append(el("div", "acc-dr-foot"), cancelBtn, ...modeBtns)
+      );
+      reauthPicker = {harness, slotId: slot.id, drawer, modeBtns, cancelBtn, onWinKeyDown};
+      render();
+      (preferredBtn || modeBtns[0] || cancelBtn).focus({preventScroll: true});
     }
 
     function closeSlotAddEditor() {
@@ -97,6 +202,7 @@
     function showSlotAddEditor(harness) {
       if (slotBusy) return;
       closeSlotAddEditor();
+      closeReauthPicker(false);
       slotError = "";
       slotErrorHarness = "";
       const form = el("form", "acc-drawer");
@@ -148,6 +254,7 @@
 
     function openRename(harness, slot) {
       if (slotBusy || !slot || slot.id === "default") return;
+      if (pending(slotSignIn) && slotSignIn.harness === harness && slotSignIn.reauth && slotSignIn.slot_id === slot.id) return;
       if (renameState) {
         renameState.form.remove();
         renameState = null;
@@ -300,9 +407,17 @@
         append(el("div", "account-copy-row"), inp, copyBtn, openLink));
     }
 
-    function renderSlotDrawer(harness, preservedPaste) {
+    function renderSlotDrawer(harness, list, preservedPaste) {
       const drawer = el("div", "acc-drawer account-signin-drawer");
-      drawer.append(h.message(t("js.settings.account.slot_login_started")));
+      if (slotSignIn.reauth) {
+        const targetLabel = list.find(s => s.id === slotSignIn.slot_id)?.label || slotSignIn.label || slotSignIn.slot_id;
+        drawer.append(
+          h.message(t("js.settings.account.slot_reauth_started", targetLabel)),
+          h.message(t("js.settings.account.slot_reauth_running_note"))
+        );
+      } else {
+        drawer.append(h.message(t("js.settings.account.slot_login_started")));
+      }
       if (slotSignIn.mode === "device_auth") {
         if (slotSignIn.verify_url) {
           drawer.append(buildLinkCopyRow(slotSignIn.verify_url, t("js.settings.account.slot_device_url_label")));
@@ -438,7 +553,9 @@
           () => changeHarnessAuth("harness-auth/cancel", {harness: authItem.harness, attempt: authAttempt.attempt}),
           {disabled: harnessAuthBusy || authAttempt.state === "cancelling" || !authAttempt.attempt}));
       } else if (signActive) {
-        block.acts.append(h.busyPill(slotSignIn.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
+        block.acts.append(h.busyPill(slotSignIn.state === "cancelling"
+          ? "js.settings.account.cancelling"
+          : (slotSignIn.reauth ? "js.settings.account.slot_reauth_in_progress" : "js.settings.account.signing_in")));
         block.acts.append(h.ab(t("js.settings.account.cancel"), () => changeSlot("slots/sign-in/cancel", {attempt: slotSignIn.attempt}), {
           disabled: slotSignIn.state === "cancelling" || !slotSignIn.attempt
         }));
@@ -461,13 +578,20 @@
         }
       }
 
-      if (renameState && renameState.harness === harness && !list.some(s => s.id === renameState.slotId)) {
+      if (renameState && renameState.harness === harness &&
+          (!list.some(s => s.id === renameState.slotId) ||
+           (signActive && slotSignIn.reauth && slotSignIn.slot_id === renameState.slotId))) {
         renameState.form.remove();
         renameState = null;
+      }
+      if (reauthPicker && reauthPicker.harness === harness &&
+          (anySignActive || !list.some(s => s.id === reauthPicker.slotId && s.id !== "default" && !!s.managed))) {
+        closeReauthPicker(false);
       }
 
       for (const slot of list) {
         const isRenaming = !!(renameState && renameState.harness === harness && renameState.slotId === slot.id);
+        const isReauthingSlot = !!(signActive && slotSignIn.reauth && slotSignIn.slot_id === slot.id);
         const label = slot.id === "default" ? t("js.settings.account.slot_default") : (slot.label || slot.id);
         const row = el("div", "acc-row" + (slot.active ? " is-active" : ""));
         row.dataset.slotId = slot.id;
@@ -514,14 +638,29 @@
           }
         }
         if (slot.id !== "default") {
+          if (slot.managed) {
+            const rfBtn = h.ab(t("js.settings.account.slot_refresh_login"), () => {
+              if (modes.length <= 1) {
+                closeReauthPicker(false);
+                cancelSlotRename(harness, slot.id);
+                changeSlot("slots/sign-in/start", {harness, slot_id: slot.id, mode: modes[0] || "browser", reauth: true});
+              } else {
+                openReauthPicker(harness, slot, modes);
+              }
+            }, {disabled: slotBusy || anySignActive || !nav.status?.loopback_peer});
+            rfBtn.dataset.slotRefresh = slot.id;
+            acts.append(rfBtn);
+          }
           if (!isRenaming) {
-            const rnBtn = h.ab(t("js.settings.account.slot_rename"), () => openRename(harness, slot), {disabled: slotBusy});
+            const rnBtn = h.ab(t("js.settings.account.slot_rename"), () => openRename(harness, slot), {disabled: slotBusy || isReauthingSlot});
             rnBtn.dataset.slotRename = slot.id;
             acts.append(rnBtn);
           }
-          acts.append(h.holdBar(t("js.settings.account.remove_btn"), t("js.settings.account.slot_remove", label),
+          const rmBtn = h.holdBar(t("js.settings.account.remove_btn"), t("js.settings.account.slot_remove", label),
             () => changeSlot("slots/remove", {harness, slot_id: slot.id, delete_dir: !!slot.managed}),
-            {disabled: slotBusy}));
+            {disabled: slotBusy || isReauthingSlot});
+          rmBtn.dataset.slotRemove = slot.id;
+          acts.append(rmBtn);
         }
         row.append(lead, main, acts);
         block.kids.append(row);
@@ -531,7 +670,11 @@
         block.kids.append(renderAuthDrawer(authItem.harness, authAttempt, preservedAuthPaste));
       }
       if (signActive && slotSignIn.state !== "cancelling") {
-        block.kids.append(renderSlotDrawer(harness, preservedPaste));
+        block.kids.append(renderSlotDrawer(harness, list, preservedPaste));
+      }
+      if (reauthPicker && reauthPicker.harness === harness) {
+        for (const b of reauthPicker.modeBtns) b.disabled = slotBusy;
+        block.kids.append(reauthPicker.drawer);
       }
       if (slotAddForm && slotAddForm.harness === harness) {
         block.kids.append(slotAddForm.form);
@@ -549,6 +692,10 @@
       } else if (slotSignIn?.harness === harness && slotSignIn.state === "cancelled") {
         slotNotice = t("js.settings.account.sign_in_cancelled");
         slotTone = "";
+      } else if (slotSignIn?.harness === harness && slotSignIn.reauth && slotSignIn.state === "succeeded") {
+        const targetLabel = list.find(s => s.id === slotSignIn.slot_id)?.label || slotSignIn.label || slotSignIn.slot_id;
+        slotNotice = t("js.settings.account.slot_reauth_succeeded", targetLabel);
+        slotTone = "ok";
       }
       if (slotError && (!slotErrorHarness || slotErrorHarness === harness)) {
         slotNotice = slotError;
@@ -625,9 +772,11 @@
       const anyVisible = harnesses.length > 0 || standalone.length > 0;
       group.root.hidden = !anyVisible;
       if (!anyVisible) {
+        closeReauthPicker(false);
         group.body.replaceChildren();
         return;
       }
+      if (reauthPicker && !harnesses.includes(reauthPicker.harness)) closeReauthPicker(false);
 
       const savedFocus = h.captureFocus(group.body);
       const existingPaste = group.body.querySelector("[data-slot-paste]");
@@ -677,10 +826,12 @@
       applyStatus,
       closeEditors() {
         closeSlotAddEditor();
+        closeReauthPicker(false);
         cancelRename(false);
         render();
       },
       destroy() {
+        closeReauthPicker(false);
         if (slotPollTimer) { window.clearTimeout(slotPollTimer); slotPollTimer = null; }
         if (harnessAuthPollTimer) { window.clearTimeout(harnessAuthPollTimer); harnessAuthPollTimer = null; }
       }

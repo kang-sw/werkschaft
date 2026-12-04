@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b3e9b56d48b42a11
 sage-review-design-reviewed: b3e9b56d48b42a11
+completed: 2026-12-04
 ---
 
 # Account Management: Add "Refresh Login" (OAuth Re-Authentication) to Managed Harness Slots
@@ -120,3 +121,49 @@ Because OAuth tokens have a finite TTL and periodically expire or enter auth hol
 - Frontend JS unit tests (`agents-plugin-tool/internal/wsdashboard/frontend-settings-account-rework.test.js`) and Playwright browser check verifying `"Refresh login"` visibility (managed slots only, hidden on custom/default slots), Codex mode picker + `localStorage` memory, re-auth drawer copy + running-session note, visible `"login refreshed"` confirmation notice on re-auth success, cancel/complete/poll flow, and disabled Rename/Remove during active re-auth.
 - i18n parity check across all 11 `internal/wsi18n/tables/*.json` files (`go test ./internal/wsi18n ./internal/wsdashboard` on w5090).
 - CLI overwrite check confirming `codex login`, `claude auth login`, and `agy acp --gemini-dir ... --login` overwrite existing tokens cleanly without interactive prompts (`(2100)=a`).
+
+### Result (871b594) - 2026-12-04
+
+**What landed:**
+- **Backend re-auth & non-overwriting backup-restore safety net** (`5ac179e`, `871b594`):
+  - `agents-plugin-tool/internal/wscred/private_file_other.go`: exported `RestrictPrivateFile(name string) error` (`os.Chmod(name, 0o600)`) to match Windows's `private_file_windows.go` owner-only DACL contract.
+  - `agents-plugin-tool/internal/wsdashboard/account_slot_signin.go`, `account_slots_routes.go`, `daemon.go`:
+    - Added additive T0 `Reauth bool` on `POST /api/account/slots/sign-in/start` (`json:"reauth"`) and `accountSlotSignInStatus` (`json:"reauth,omitempty"`).
+    - Validated explicit non-default managed slots (`400 invalid_slot_id`, `404 account_slot_not_found`, `400 unmanaged_slot_unsupported`, `400 invalid_config_dir` via Windows-prefix-normalized `withinDir`), serialized start preparation against `slots/remove` with `mutationMu` plus `slotSignInBusyForSlot` (`409 login_in_progress`), preserved existing labels (skipping `ReadAgySlotEmail`), ignored `activate: true`, skipped `AddSlot`/`SetActive`, and gated both `os.RemoveAll(slotDir)` sites with `!reauth`.
+    - Implemented pre/post SHA-256 unchanged-credential detection (`auth_not_ready` on no-op exit 0) and an unconditional `!SlotAuthReady`-guarded in-memory backup-restore safety net (scrubbed via `clear(backupBytes)` on exit) running before `finishSlotSignIn` using non-overwriting exclusive publication (`os.Link` with `O_CREATE|O_EXCL` fallback) and private sibling quarantine-and-validate recovery so a valid concurrent token rotation is never clobbered.
+    - Verified `/complete` and `completeAgySlotSignIn` preserve `reauth: true` end-to-end; on active managed `agy` slot re-auth success, invoke `d.planUsage.clearAgyAuthHoldAndReverify()` before `finishSlotSignIn` and `accountChanged()` (leaving active hold intact when re-authenticating an inactive slot).
+  - `agents-plugin-tool/internal/wsdashboard/account_slots_reauth_test.go`: deterministic fake-CLI + real-fixture tests (`wstestutil.Wait`, zero raw `time.Sleep`) covering `codex` (`browser` & `device_auth`), `claude`, and `agy` (`/complete`) re-auth, unchanged-credential rejection, rejection matrix, non-destructive cancel/fail/timeout/preflight/setup-error recovery, late concurrent rotation race preservation, and active-only `agy` auth hold clearing.
+- **11-locale i18n parity** (`cf71127`): added 9 alphabetically ordered `js.settings.account.*` keys (`slot_refresh_login`, `slot_reauth_in_progress`, `slot_reauth_picker_title`, `slot_reauth_picker_help`, `slot_reauth_started`, `slot_reauth_running_note`, `slot_reauth_succeeded`, `slot_unmanaged_unsupported`, `slot_sign_in_in_progress`) with exact `{0}` placeholder parity across all 11 `agents-plugin-tool/internal/wsi18n/tables/*.json` files.
+- **Frontend UI & tests** (`22c066c`):
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-account-shared.js`: mapped `unmanaged_slot_unsupported` and `sign_in_in_progress` in `errorText`.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-account-harness.js` (842 lines / 38,645 bytes, within 1,000-line / 40 KiB guardrails): added managed-only `"Refresh login"` (`data-slot-refresh`), direct single-mode dispatch (`claude`/`agy`), Codex inline `acc-drawer` mode picker (`data-slot-reauth-picker`) with `localStorage["ws.account.codexReauthMode"]` memory and capture-phase `Escape`/Cancel/`closeEditors()` dismissal, re-auth drawer copy + running-session note + busy pill, disabled Rename/Remove (`data-slot-remove`) during active re-auth, `refreshStatus()` on direct `/complete` success, and `"ok"` completion notice in `block.noticeSlot`.
+  - `agents-plugin-tool/internal/wsdashboard/frontend-settings-account-rework.test.js` & `testdata/account-settings.browser.cjs`: unit tests (13/13) and Playwright Chromium end-to-end coverage.
+
+**Verification (on `w5090` after final code commit `871b594`):**
+- `node --test internal/wsdashboard/frontend-settings-account-rework.test.js`: PASS (13/13, 299.9ms).
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wscred ./internal/wstestutil ./internal/wsi18n`: PASS (`wscred` 1.496s, `wstestutil`/ratchet 4.675s, `wsi18n` 6.987s).
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"`: PASS (14.924s).
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsdashboard -run "TestAccountSettingsBrowser"`: PASS (Playwright Chromium, 25.722s).
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wscred ./internal/wsdashboard ./internal/wsi18n`: PASS (clean).
+- Independent `code-review-lite` (`68d044de-01-findings.md`): 0 Critical, 1 Important (concurrent rotation window during rollback), 0 Minor; Important fixed in `871b594` and re-verified on `w5090`.
+
+**Decisions & Smoke Notes:**
+- Added `mutationMu` on `accountSlotSignIn` (ordered strictly outside `s.mu`, never taken by `runSlotSignIn`/`finishSlotSignIn`) to close the start-vs-remove TOCTOU window before `s.cancel` is armed.
+- Implemented the `!SlotAuthReady`-guarded `0600` in-memory backup-restore safety net unconditionally with non-overwriting exclusive publication and sibling quarantine validation, per lead Flag 2.
+- **Post-reload owner smoke check (`(2100)=a`):** Interactive real-browser OAuth against live providers (`codex login`, `codex login --device-auth`, `claude auth login`, `agy acp --gemini-dir <slotDir>/.gemini --login`) was intentionally not executed during this automated worker run; verify once against real managed slots after daemon reload.
+
+#### Edition (6810cb1) - 2026-12-04
+
+Addressed both Important findings from post-fix `code-review-lite` (`b51ccb46-01-findings.md`):
+- Removed the unconditional `wsstate.AtomicReplaceFile` fallback in quarantine recovery (`account_slot_signin.go`): unified `restoreSlotCredentialFile` + `quarantineExistingSlotCredential` around a bounded non-overwriting exclusive-publish loop (`os.Link` with `O_CREATE|O_EXCL` fallback) where any displaced valid rotation supersedes the prior candidate.
+- Retained the private `0700` quarantine directory holding a validated concurrent winner on any non-`ErrExist` publish error, quarantine error, or retry exhaustion unless the destination itself is confirmed `SlotAuthReady`.
+- Added deterministic regressions in `account_slots_reauth_test.go` across `codex`, `claude`, and `agy` for internal winner-recovery newer rotation preservation, incomplete-file discard, publish-error winner retention, and retry-exhaustion winner retention.
+- Verified on `w5090`: `go test -count=1 ./internal/wscred ./internal/wstestutil` (1.396s / 3.724s), `go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"` (14.590s), and `GOOS=windows go vet ./internal/wscred ./internal/wsdashboard` (PASS).
+
+#### Edition (e2f8f28) - 2026-12-04
+
+Addressed the final Important finding from `code-review-lite` (`7631037a-01-findings.md`):
+- Removed all pathname `os.Remove(dstPath)` error cleanups from the `O_CREATE|O_EXCL` copy fallback in `publishPrivateFileExclusive` (`account_slot_signin.go`) and switched non-Windows fallback permission enforcement to fd-based `f.Chmod(0o600)`, eliminating any TOCTOU window that could unlink a newer concurrently rotated credential at `dstPath`.
+- Guarded non-`ErrExist` publish error recovery in `restoreSlotCredentialFile` with `slotCredentialDiffers(credPath, candidate.path)` so a distinct valid concurrent replacement completes cleanly while an unsynced self-write after `sync`/`close` failure still reports error and retains any quarantined external winner directory.
+- Added `TestAccountSlotReauthCopyFallbackErrorPreservesConcurrentReplacement` (`account_slots_reauth_test.go`) forcing the internal hard-link fallback across `codex`, `claude`, and `agy` for fallback success, `restrict`/`write`/`sync`/`close` faults with concurrent atomic rename replacement, and quarantined-winner sync failure without replacement.
+- Verified on `w5090`: `go test -count=1 ./internal/wstestutil` (4.496s), `go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"` (15.112s), and `GOOS=windows go vet ./internal/wsdashboard` (PASS).
