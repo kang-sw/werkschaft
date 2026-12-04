@@ -49,8 +49,10 @@ type SessionWriter interface {
 	DeleteOverride(sessionKey, itemKey string) error
 }
 
-// Resolver resolves config item values across the session > project > global >
-// builtin precedence chain. It is a value type; construct one with NewResolver.
+// Resolver resolves config item values across the session > project > repo > global >
+// builtin precedence chain. Project is per-clone, machine-local
+// (<CacheRoot>/proj/<rootID>/config.json). It is a value type; construct one
+// with NewResolver.
 type Resolver struct {
 	opts     Options
 	builtin  map[string]string
@@ -192,7 +194,7 @@ func (r *Resolver) Set(itemKey, value string, setOpts SetOptions) error {
 		}
 		return r.sessionW.SetOverride(setOpts.SessionKey, itemKey, value)
 	case ScopeProject:
-		path, err := Path(r.opts)
+		path, err := projectConfigFile(r.opts)
 		if err != nil {
 			return err
 		}
@@ -254,7 +256,7 @@ func (r *Resolver) Unset(itemKey string, setOpts SetOptions) error {
 
 	switch targetScope {
 	case ScopeProject:
-		path, err := Path(r.opts)
+		path, err := projectConfigFile(r.opts)
 		if err != nil {
 			return err
 		}

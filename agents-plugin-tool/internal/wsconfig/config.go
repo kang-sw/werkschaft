@@ -26,9 +26,13 @@ type Options struct {
 	// reads <RepoRoot>/.ws-workflow/config.json (see RepoPath). It is the caller's
 	// canonical Git worktree root — the same root the session key resolves to, so
 	// each worktree reads its own checked-out copy of the committed file. Empty
-	// means "no repo scope for this resolver" (the file scopes fall through to
-	// global/builtin); the repo layer is never an error just for being absent.
+	// means "no repo scope for this resolver"; an absent repo layer is never
+	// an error. ProjectRoot can still anchor the project layer independently.
 	RepoRoot string
+	// ProjectRoot anchors the per-clone, machine-local project scope
+	// (<CacheRoot>/proj/<rootID>/config.json), independently of the repo layer.
+	// Empty uses RepoRoot; with neither anchor, the project layer is absent.
+	ProjectRoot string
 }
 
 type Config struct {
@@ -45,6 +49,15 @@ type Config struct {
 	// its json.Unmarshal ignores this unknown member. The member name is a
 	// committed on-disk format downstream repositories carry; do not rename it.
 	StructuredOverrides map[string]json.RawMessage `json:"structured_overrides,omitempty"`
+	// LegacyCopy marks a clone file copied from <CacheRoot>/config.json.
+	// Only new binaries read clone files (T0).
+	LegacyCopy *LegacyCopy `json:"legacy_copy,omitempty"`
+}
+
+// LegacyCopy records provenance of a copy from the former shared project file.
+type LegacyCopy struct {
+	Source   string `json:"source"`
+	CopiedAt string `json:"copied_at"`
 }
 
 type AgentsConfig struct {
@@ -90,6 +103,7 @@ func Load(opts Options) (Config, error) {
 		return Config{}, err
 	}
 	cfg := effectiveAgentConfig(stored)
+	cfg.LegacyCopy = stored.LegacyCopy
 	cfg.Overrides = stored.Overrides
 	cfg.StructuredOverrides = stored.StructuredOverrides
 	return cfg, nil
@@ -99,7 +113,10 @@ func Load(opts Options) (Config, error) {
 // does not add builtin aliases: callers that combine project and global layers
 // must distinguish an absent leaf from a builtin fallback.
 func loadProjectConfig(opts Options) (Config, error) {
-	path, err := Path(opts)
+	path, err := projectConfigFile(opts)
+	if errors.Is(err, ErrNoProjectAnchor) {
+		return Config{}, nil
+	}
 	if err != nil {
 		return Config{}, err
 	}
@@ -234,44 +251,6 @@ func normalizeLegacyTierKeys(tiers map[string]AgentTier, aliases map[string]map[
 		}
 		delete(aliases, legacyKey)
 	}
-}
-
-func Show(opts Options) (View, error) {
-	path, err := Path(opts)
-	if err != nil {
-		return View{}, err
-	}
-	cfg, err := Load(opts)
-	if err != nil {
-		return View{}, err
-	}
-	return View{Path: path, Config: presentationAgentConfig(cfg)}, nil
-}
-
-// ShowResolved is Show's display-layer sibling: it composes the agents.tier
-// model_aliases the same builtin<global<project way LoadAgentTierConfig
-// already resolves them (the same precedence the MCP config.list tuning
-// catalog surfaces via currentAgentTierMappings), instead of Show's
-// project-only Load. Path and Overrides stay project-scoped, matching Show;
-// only the agent-tier mapping gains global-scope visibility. Intended for CLI
-// display callers that want the MCP-consistent resolved view without
-// reimplementing precedence.
-func ShowResolved(opts Options) (View, error) {
-	path, err := Path(opts)
-	if err != nil {
-		return View{}, err
-	}
-	tierCfg, err := LoadAgentTierConfig(opts)
-	if err != nil {
-		return View{}, err
-	}
-	projectCfg, err := loadProjectConfig(opts)
-	if err != nil {
-		return View{}, err
-	}
-	cfg := presentationAgentConfig(tierCfg)
-	cfg.Overrides = projectCfg.Overrides
-	return View{Path: path, Config: cfg}, nil
 }
 
 // presentationAgentConfig keeps the legacy Tiers view aligned with an explicit
@@ -662,14 +641,6 @@ func InferBackend(model string) string {
 	}
 }
 
-func Path(opts Options) (string, error) {
-	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: opts.CacheHome})
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, "config.json"), nil
-}
-
 func defaultConfig() Config {
 	tiers := map[string]AgentTier{}
 	applyDefaultTiers(tiers)
@@ -989,7 +960,7 @@ func agentsConfigPath(opts Options, global bool) (string, error) {
 	if global {
 		return GlobalPath(opts)
 	}
-	return Path(opts)
+	return projectConfigFile(opts)
 }
 
 func normalizedTier(tier string) string {

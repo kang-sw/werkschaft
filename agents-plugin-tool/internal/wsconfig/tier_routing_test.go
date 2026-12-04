@@ -404,8 +404,9 @@ type v0508Config struct {
 }
 
 func TestTierRoutingSurvivesAnOlderWriterAndReopens(t *testing.T) {
+	projectRoot := t.TempDir()
 	home := t.TempDir()
-	opts := Options{ConfigHome: home, CacheHome: t.TempDir()}
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: home, CacheHome: t.TempDir()}
 	graph := `{"nodes":{"review":{"*":"codex.*"}},"bundles":{"discussion":{"harness":"agy","model":"claude-opus-4-6-thinking","effort":"high"}}}`
 	r := NewResolver(opts, nil, nil, nil)
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(graph), ScopeGlobal); err != nil {
@@ -451,8 +452,9 @@ func TestTierRoutingSurvivesAnOlderWriterAndReopens(t *testing.T) {
 }
 
 func TestLoadTierGraphProjectReplacesGlobalAndKeepsLegacyTokensOnAParseError(t *testing.T) {
+	projectRoot := t.TempDir()
 	home, cache := t.TempDir(), t.TempDir()
-	opts := Options{ConfigHome: home, CacheHome: cache}
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: home, CacheHome: cache}
 	// A project-file value is read: it is the effective graph.
 	project, err := Path(opts)
 	if err != nil {
@@ -499,7 +501,7 @@ func TestLoadTierGraphProjectReplacesGlobalAndKeepsLegacyTokensOnAParseError(t *
 	if routing, scope, shadowed, err = LoadTierRoutingScoped(opts); err != nil || scope != ScopeGlobal || shadowed || routing.Nodes["mine"] == nil {
 		t.Fatalf("global only: %+v scope %s shadowed %v err %v", routing, scope, shadowed, err)
 	}
-	if _, scope, _, err := LoadTierRoutingScoped(Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}); err != nil || scope != ScopeBuiltin {
+	if _, scope, _, err := LoadTierRoutingScoped(Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}); err != nil || scope != ScopeBuiltin {
 		t.Fatalf("nothing stored: scope %s err %v", scope, err)
 	}
 	if err := os.Remove(project); err != nil && !os.IsNotExist(err) {
@@ -527,7 +529,8 @@ func TestLoadTierGraphProjectReplacesGlobalAndKeepsLegacyTokensOnAParseError(t *
 }
 
 func TestClaudeDefaultsRetainRoutingAndTierOverrides(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	r := NewResolver(opts, nil, nil, nil)
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(`{"nodes":{"implement":{"*":"claude.xlarge"}},"bundles":{"custom":{"harness":"claude","model":"owner-model","effort":"low"}}}`), ScopeGlobal); err != nil {
 		t.Fatal(err)

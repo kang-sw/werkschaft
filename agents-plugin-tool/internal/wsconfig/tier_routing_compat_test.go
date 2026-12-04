@@ -124,7 +124,7 @@ func TestTierCycleAnalysisUsesTheSharedTargetSelection(t *testing.T) {
 // project save that leaves it alone validates; a project override of the
 // group drops the inherited bundle as any stored project node does.
 func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
-	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := Options{ProjectRoot: t.TempDir(), ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	r := NewResolver(opts, nil, nil, nil)
 	global := `{"bundles":{"design":{"harness":"claude","model":"global-design"},"triage":{"harness":"claude","model":"global-triage"},"critique":{"slots":{"medium":{"harness":"claude","model":"global-critique"}}}}}`
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(global), ScopeGlobal); err != nil {

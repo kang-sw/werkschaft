@@ -12,7 +12,8 @@ type Scope string
 const (
 	// ScopeSession is the ephemeral per-key session store (sessions/<key>/key.json).
 	ScopeSession Scope = "session"
-	// ScopeProject is the per-project, machine-local file (~/.ws@<id>/config.json).
+	// ScopeProject is the per-clone, machine-local file
+	// (<CacheRoot>/proj/<rootID>/config.json).
 	ScopeProject Scope = "project"
 	// ScopeRepo is the committed, version-tracked project file
 	// (<repo-root>/.ws-workflow/config.json). Unlike ScopeProject it is checked

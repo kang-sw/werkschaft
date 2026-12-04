@@ -13,7 +13,7 @@ import (
 // sessionKey may be empty; when empty the session scope is skipped.
 // r.sessionR must be set when a sessionKey is provided.
 func ScopedShow(r *Resolver, opts Options, sessionKey string) (View, error) {
-	path, err := Path(opts)
+	path, err := projectDisplayPath(opts)
 	if err != nil {
 		return View{}, fmt.Errorf("scoped show: resolve project path: %w", err)
 	}
