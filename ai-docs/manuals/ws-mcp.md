@@ -2275,6 +2275,11 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    `report-paths`, `prompt-paths`, `tmp` 14 d; `shared/docs` 30 d; 2 GiB LRU
    cap each; deleted `project@worktree` directories after 14 d with no
    session naming them); anything under 24 h is skipped.
+   The same gated pass also discards native transcripts (closed children at
+   0 grace, closed leads after 24 h) and cleans orphan native artifacts after
+   a 24 h mtime grace, limited to managed `<cache>/dashboard/slots/` only;
+   both use the shared `WS_CACHE_GC=off` gate and retry Windows-locked items
+   on the next pass.
    The launcher then waits up to
    `DefaultStartWait` + 5 s (Windows
    + 10 s) for a healthy daemon and applies the replace rule to the one
