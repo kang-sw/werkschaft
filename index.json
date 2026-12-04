@@ -518,7 +518,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T13:50:56Z"
+        "touched_at": "2026-12-04T13:52:02Z",
+        "impl": {
+          "branch": "impl/develop/chute-train-chevy"
+        }
       }
     },
     "261204-feat-voice-silence-chunked-stt-and-input-badge": {
