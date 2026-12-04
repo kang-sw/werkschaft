@@ -1,15 +1,10 @@
   // --- top-level shell 1-click daemon confirmation banner & TTL grants -------
-  // Renders mutating ws/daemon.* single and proactive bundle confirmation
-  // prompts in a dedicated top-level shell slot ([data-daemon-confirm]) that
-  // never collides with the OpenAI account consent banner ([data-openai-consent]
-  // / :root[data-account-banner]); while an open Companion Messenger or
-  // conversation pane is visible the same card docks there instead.
-  // Active timed auto-approval grants render in the pane's .composer > .cbadges
-  // pill, the Companion Messenger's slim strip above .ws-cm-brain-wrap, or the
-  // shell fallback dock when neither is open.
-  // Anti-self-approval: every banner, host, pill, strip, and popover carries
-  // data-ws-dom-exclude="1" and every decision/revoke button requires a real
-  // browser event (event.isTrusted === true).
+  // Mutating ws/daemon.* single and bundle confirmations render in a top-level
+  // shell slot ([data-daemon-confirm]) clear of the OpenAI consent banner, or
+  // dock in a visible Companion Messenger / conversation pane. Timed grants
+  // render as the pane's .composer > .cbadges pill, the messenger's slim strip
+  // or the shell fallback dock. Anti-self-approval: every surface carries
+  // data-ws-dom-exclude="1"; every decision/revoke needs event.isTrusted.
   var dcBanner = doc.querySelector("section[data-daemon-confirm]");
   var dcActive = null, dcQueue = [], dcResize = null, dcTimerId = 0;
 
@@ -113,8 +108,7 @@
     } catch (e) {}
     for (var i = 0; i < cands.length; i++) {
       var c = cands[i];
-      // Page 0 behind a conversation tab keeps its geometry (visibility only);
-      // Brain compact (data-compact="1") keeps it shown.
+      // A hidden Page 0 keeps its geometry; Brain compact keeps it shown.
       if (!c.el || c.el.closest("[data-cv-off]") && c.el.ownerDocument.documentElement.getAttribute("data-compact") !== "1") continue;
       var r = c.el.getBoundingClientRect();
       var left = r.left + c.dx, top = r.top + c.dy, right = r.right + c.dx, bottom = r.bottom + c.dy;
@@ -243,10 +237,8 @@
     if (keep && doc.activeElement !== keep && keep.focus) keep.focus({ preventScroll: true });
   }
 
-  // In-frame tab state of the visible conversation surfaces (#grid of this
-  // document and of the active session frame): data-tab and the conversation
-  // gallery's page (#conv-gal data-cv-active) decide whether #convo is shown,
-  // so a tab switch must re-host the card.
+  // #grid of this document and of the active session frame: data-tab and
+  // #conv-gal data-cv-active decide whether #convo shows; a switch re-hosts.
   function dcGrids() {
     var out = [], g = doc.getElementById("grid");
     if (g) out.push(g);
@@ -270,9 +262,9 @@
     if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
     dcMO.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "data-dc-grant-pop", "data-rail-collapsed", "style"] });
     grids.forEach(function (g) {
-      dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab", "data-ctab"] });
-      var gal = g.ownerDocument.getElementById("conv-gal");
-      if (gal) dcMO.observe(gal, { attributes: true, attributeFilter: ["data-cv-active"] });
+      var v = g.ownerDocument.getElementById("conv-gal");
+      dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab"] });
+      if (v) dcMO.observe(v, { attributes: true, attributeFilter: ["data-cv-active"] });
     });
   }
 

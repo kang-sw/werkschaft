@@ -18,7 +18,7 @@
         var dot = mk("button", "gal-dot page"), close = ibtn("conv-dot-close", "x", wsT("js.card.close"));
         dot.type = "button"; dot.setAttribute("role", "tab"); dot.setAttribute("data-tab-id", tab.id);
         dot.addEventListener("click", function () { cvActivate(tab.id); });
-        close.addEventListener("click", function (e) { e.stopPropagation(); if (cvPrev) cvPrev.hide(); cvClose(tab.id); });
+        close.addEventListener("click", function (e) { e.stopPropagation(); if (cvPrev) cvPrev.hide(); cvCloseDot(tab.id, close); });
         wrap.appendChild(dot); wrap.appendChild(close);
       }
       seen[tab.id] = true;
@@ -34,6 +34,17 @@
     Object.keys(cvDotEls).forEach(function (id) {
       if (seen[id]) return;
       var n = cvDotEls[id]; if (n.parentNode) n.parentNode.removeChild(n); delete cvDotEls[id];
+    });
+  }
+  // cvCloseDot: a tab holding a card that asks before it closes (a running
+  // terminal: confirm, then the daemon's close) closes that card as its own
+  // close button does; the tab's other leaves stay for the next ×.
+  function cvCloseDot(id, opener) {
+    var i = cv ? G.cvTabIndex(cv, id) : -1, refs = i < 1 ? [] : G.leaves(cv.tabs[i].root);
+    var ask = cards.filter(function (c) { return c.k.closing && refs.indexOf(refOf(c)) >= 0; });
+    if (!ask.length) { cvClose(id); return; }
+    ask.forEach(function (c) {
+      Promise.resolve(c.k.closing(c, opener)).then(function (go) { if (go !== false && !c.disposed) c.close(); });
     });
   }
   // cvDescribe is the strip preview's text for a dot: its own label and icon
