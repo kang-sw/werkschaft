@@ -42,6 +42,9 @@ const state = {
   frameMs: 0,
   drawCalls: 0,
   grassInstances: 0,
+  heroInstances: 0,
+  ribbonInstances: 0,
+  treeInstances: 0,
   frames: 0,
   errors: [],
 };
@@ -65,6 +68,8 @@ const params = {
     clouds: true,
     terrain: true,
     grass: true,
+    ribbons: true,
+    treeline: true,
     lake: true,
     birds: true,
   },
@@ -329,7 +334,10 @@ function renderOneFrame(dt) {
   frameMsSmooth += (elapsed - frameMsSmooth) * 0.18;
   state.frameMs = frameMsSmooth;
   state.drawCalls = drawCalls;
-  state.grassInstances = groundStats.grassInstances;
+  state.grassInstances = groundStats.grassInstances || 0;
+  state.heroInstances = groundStats.heroInstances || 0;
+  state.ribbonInstances = groundStats.ribbonInstances || 0;
+  state.treeInstances = groundStats.treeInstances || 0;
 }
 
 function frame(timestamp) {
@@ -591,7 +599,7 @@ $('wind-speed').addEventListener('input', e => { params.windSpeed = Number(e.tar
 $('wind-dir').addEventListener('input', e => { params.windAngleDeg = Number(e.target.value); syncSliders(); markSkyDirty(); });
 $('atmos-haze').addEventListener('input', e => { params.haze = Number(e.target.value); syncSliders(); markSkyDirty(); });
 
-for (const name of ['clouds', 'terrain', 'grass', 'lake', 'birds']) {
+for (const name of ['clouds', 'terrain', 'grass', 'ribbons', 'treeline', 'lake', 'birds']) {
   $(`layer-${name}`).addEventListener('change', e => setLayer(name, e.target.checked));
 }
 $('layer-debug').addEventListener('change', e => setLayerMaps(e.target.checked));
@@ -724,6 +732,9 @@ window.__skyMeadow = {
     frameMs: state.frameMs,
     drawCalls: state.drawCalls,
     grassInstances: state.grassInstances,
+    heroInstances: state.heroInstances,
+    ribbonInstances: state.ribbonInstances,
+    treeInstances: state.treeInstances,
     resolution: [deviceWidth, deviceHeight],
     dpr,
     ground: params.ground,

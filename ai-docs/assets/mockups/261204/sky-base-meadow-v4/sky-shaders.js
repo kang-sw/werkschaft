@@ -157,11 +157,13 @@ vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
            + uCloudBounce * ((1.0 - g) * (1.0 - g)) * (0.9 * realW + 0.65 * dramW + 1.35 * paintW);
 
   float ph = mix(0.42, phase, gain);
-  float sunBoost = 0.94 * realW + 1.24 * dramW + 1.08 * paintW;
-  float direct = s.r * (0.55 + 1.05 * ph) * sunBoost;
-  // Subtle realistic softness vs dramatic contrast curve on direct scattering.
-  direct = mix(direct, pow(max(direct, 0.0), 1.16) * 1.15, dramW);
-  float rimTerm = s.b * (silver * gain) * (0.75 * realW + 1.25 * dramW + 1.65 * paintW);
+  // Soft-compress extreme forward-scattering spikes near the sun so sunset clouds keep sculpted golden relief instead of clipping flat white.
+  ph = ph / (1.0 + 0.28 * max(ph, 0.0));
+  float sunBoost = 0.90 * realW + 1.16 * dramW + 1.04 * paintW;
+  float direct = s.r * (0.52 + 0.96 * ph) * sunBoost;
+  direct = mix(direct, pow(max(direct, 0.0), 1.14) * 1.10, dramW);
+  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW);
+  rimTerm = rimTerm / (1.0 + 0.45 * max(rimTerm, 0.0));
   vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
   return sunTint * (direct + rimTerm) + amb * s.a;
 }
@@ -228,41 +230,48 @@ vec3 applyAerialPerspective(vec3 col, vec3 worldPos, vec3 camPos) {
 }
 
 // 0ms uniform-driven style tone mapping & grading (linear HDR -> sRGB display).
+// Soft highlight knee prevents sunset/bright cloud crests from clipping to flat #ffffff.
+vec3 softKneeHDR(vec3 x) {
+  float peak = max(max(x.r, x.g), x.b);
+  if (peak <= 1.25) return x;
+  float compressed = 1.25 + (peak - 1.25) / (1.0 + 0.26 * (peak - 1.25));
+  return x * (compressed / peak);
+}
+
 vec3 skyGrade(vec3 hdr) {
-  vec3 x = max(hdr * uSkyTint.w, vec3(0.0));
+  vec3 x = softKneeHDR(max(hdr * uSkyTint.w, vec3(0.0)));
   float realW = uStyleWeights.x;
   float dramW = uStyleWeights.y;
   float paintW = uStyleWeights.z;
 
-  // ACES Filmic (Narkowicz fit) for realistic & dramatic.
+  // ACES Filmic (Narkowicz fit) with subtle highlight roll-off preservation.
   vec3 aces = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  // Gently lift toe / preserve bright cream detail instead of hard clipping at 1.0.
+  aces = aces / (1.0 + 0.06 * max(x - vec3(1.6), vec3(0.0)));
 
-  // Hue-preserving luminous grade for painterly (clean white cloud crowns, rich warm midtones).
+  // Hue-preserving luminous grade for painterly (clean warm cloud crowns, rich midtones).
   float l = dot(x, SKY_LUMA);
   float lm = (l * (2.51 * l + 0.03)) / (l * (2.43 * l + 0.59) + 0.14);
   vec3 hue = x * (lm / max(l, 1e-5));
   vec3 paintC = mix(hue, aces, smoothstep(0.45, 0.94, lm));
   float over = max(max(paintC.r, paintC.g), paintC.b) - 1.0;
-  paintC += max(over, 0.0) * 0.40;
+  paintC += max(over, 0.0) * 0.24;
 
-  // Dramatic: gentle S-curve contrast push in linear-mapped space.
-  vec3 dramX = x * 1.12;
-  vec3 dramC = (dramX * (2.68 * dramX + 0.02)) / (dramX * (2.45 * dramX + 0.56) + 0.16);
+  // Dramatic: crisp cinema curve with controlled sunlit cloud highlights.
+  vec3 dramX = x * 1.08;
+  vec3 dramC = (dramX * (2.62 * dramX + 0.02)) / (dramX * (2.46 * dramX + 0.58) + 0.16);
 
   vec3 c = aces * realW + dramC * dramW + paintC * paintW;
-  c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+  c = pow(clamp(c, 0.0, 0.992), vec3(1.0 / 2.2));
 
   // Style saturation & subtle micro-contrast polish in display space.
   float g = dot(c, SKY_LUMA);
-  float sat = 1.02 * realW + 1.08 * dramW + 1.15 * paintW;
+  float sat = 1.03 * realW + 1.08 * dramW + 1.14 * paintW;
   c = mix(vec3(g), c, sat);
-  // Dramatic crispness (gentle S-curve in shadows/midtones).
   vec3 sCurve = c * c * (3.0 - 2.0 * c);
-  c = mix(c, sCurve, 0.16 * dramW);
-  // Painterly warm lift.
-  c = mix(c, c * vec3(1.025, 1.005, 0.965), 0.55 * paintW);
+  c = mix(c, sCurve, 0.14 * dramW);
+  c = mix(c, c * vec3(1.025, 1.005, 0.965), 0.52 * paintW);
 
-  // Subtle 8-bit blue-noise-free hash dither to eliminate sky banding.
   float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   return clamp(c + dither / 255.0, 0.0, 1.0);
 }
