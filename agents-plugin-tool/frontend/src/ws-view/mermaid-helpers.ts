@@ -129,5 +129,3 @@ export function parseEdgeEndpoints(dataId: string | null | undefined, knownIds: 
   if (parts.length === 2) return { from: parts[0]!, to: parts[1]! };
   return null;
 }
-
-

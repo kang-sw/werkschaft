@@ -323,4 +323,3 @@ export function assignSourceLocators(root: Element): Map<Element, string> {
   walk(root, "");
   return map;
 }
-

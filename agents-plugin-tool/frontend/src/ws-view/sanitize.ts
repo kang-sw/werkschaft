@@ -48,4 +48,3 @@ export function isChipEvent(ev: { target: EventTarget | null }): boolean {
 export function toneClass(tone: string | null | undefined, fallback?: ViewTone): string {
   return "wsv-tone-" + normalizeTone(tone, fallback || "default");
 }
-
