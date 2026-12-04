@@ -336,29 +336,6 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 	return f
 }
 
-func (f *companionFixture) postUserMessage(text string) {
-	f.t.Helper()
-	ep := f.daemon.Endpoint()
-	body, _ := json.Marshal(map[string]string{"text": text})
-	url := fmt.Sprintf("http://127.0.0.1:%d/api/companion/phone/send", ep.Port)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		f.t.Fatalf("NewRequest: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", fmt.Sprintf("http://127.0.0.1:%d", ep.Port))
-	req.AddCookie(f.authCookie)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		f.t.Fatalf("POST /api/companion/phone/send: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		f.t.Fatalf("POST send status=%d body=%s", resp.StatusCode, string(raw))
-	}
-}
-
 type rpcWireResponse struct {
 	ID     json.RawMessage `json:"id"`
 	Result json.RawMessage `json:"result,omitempty"`

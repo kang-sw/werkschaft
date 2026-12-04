@@ -41,13 +41,7 @@ const (
 	companionPhoneMaxMessages  = 50
 	companionPhoneMaxSummaries = 10
 	companionPhoneMaxTextRunes = 2000
-	companionPhoneBodyLimit    = 16 << 10
 	companionPhoneEvent        = "companion-phone"
-
-	companionPhoneThreadRoute       = "/api/companion/phone/thread"
-	companionPhoneSendRoute         = "/api/companion/phone/send"
-	companionPhoneMarkReadRoute     = "/api/companion/phone/mark-read"
-	companionPhoneResetSummaryRoute = "/api/companion/phone/reset-summary"
 
 	// companionPhoneBroadcastSession targets the active shell companion
 	// regardless of which session tab is focused.

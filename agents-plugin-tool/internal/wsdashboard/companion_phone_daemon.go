@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -376,111 +375,5 @@ func (d *Daemon) CompanionActiveRoot() string {
 // --- HTTP routes -------------------------------------------------------------
 
 func (d *Daemon) registerCompanionPhoneRoutes(mux *http.ServeMux) {
-	mux.HandleFunc(companionPhoneThreadRoute, d.handleCompanionPhoneThread)
-	mux.HandleFunc(companionReplyRoute, d.handleCompanionReply)
-	mux.HandleFunc(companionPhoneSendRoute, d.handleCompanionPhoneSend)
-	mux.HandleFunc(companionPhoneMarkReadRoute, d.handleCompanionPhoneMarkRead)
-	mux.HandleFunc(companionPhoneResetSummaryRoute, d.handleCompanionPhoneResetSummary)
 	mux.HandleFunc(companionMessengerPresenceRoute, d.handleCompanionMessengerPresence)
-}
-
-func (d *Daemon) handleCompanionPhoneThread(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if !companionReadMethod(w, r) {
-		return
-	}
-	if r.Method == http.MethodHead {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
-	writeJSON(w, http.StatusOK, d.companionPhone.Snapshot())
-}
-
-func (d *Daemon) handleCompanionPhoneSend(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	local, own := TrustedWrite(r)
-	if !local {
-		http.NotFound(w, r)
-		return
-	}
-	if !own {
-		http.Error(w, "same-origin request required", http.StatusForbidden)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, companionPhoneBodyLimit)
-	var body struct {
-		Text string `json:"text"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "invalid companion phone payload", http.StatusBadRequest)
-		return
-	}
-	if boundCompanionPhoneText(body.Text) == "" {
-		http.Error(w, "message text is required", http.StatusBadRequest)
-		return
-	}
-	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
-	d.ObserveCompanionMood(CompanionMoodEventUserMessage)
-	msg, snap, err := d.companionPhone.EnqueueUserMessage(body.Text)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	d.PublishCompanionCommand(CompanionCommand{
-		SessionID: companionPhoneBroadcastSession,
-		Gesture:   "phone_buzz",
-		Prop:      "smartphone",
-		TTLms:     4000,
-	})
-	d.notifyCompanionWake("user-message")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"message": msg,
-		"thread":  snap,
-	})
-}
-
-func (d *Daemon) handleCompanionPhoneMarkRead(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	local, own := TrustedWrite(r)
-	if !local {
-		http.NotFound(w, r)
-		return
-	}
-	if !own {
-		http.Error(w, "same-origin request required", http.StatusForbidden)
-		return
-	}
-	writeJSON(w, http.StatusOK, d.companionPhone.MarkClientRead())
-}
-
-func (d *Daemon) handleCompanionPhoneResetSummary(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	local, own := TrustedWrite(r)
-	if !local {
-		http.NotFound(w, r)
-		return
-	}
-	if !own {
-		http.Error(w, "same-origin request required", http.StatusForbidden)
-		return
-	}
-	writeJSON(w, http.StatusOK, d.companionPhone.ResetSummary())
 }
