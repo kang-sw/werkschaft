@@ -5,7 +5,7 @@
   // / :root[data-account-banner]); while an open Companion Messenger or
   // conversation pane is visible the same card docks there instead.
   // Active timed auto-approval grants render in the pane's .composer > .cbadges
-  // pill, the Companion Messenger's slim strip above .ws-cm-composer, or the
+  // pill, the Companion Messenger's slim strip above .ws-cm-brain-wrap, or the
   // shell fallback dock when neither is open.
   // Anti-self-approval: every banner, host, pill, strip, and popover carries
   // data-ws-dom-exclude="1" and every decision/revoke button requires a real

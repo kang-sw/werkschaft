@@ -180,32 +180,7 @@ async function compactCSS(page) {
     await host.screenshot({ path: path.join(artifacts, 'chat-article.png') });
     assert(requests.length > 0, 'math pages request the content-hashed local KaTeX bundle');
 
-    await host.evaluate(() => localStorage.setItem('ws.companion.messenger.size', JSON.stringify({ width: 320, height: 680 })));
-    await host.reload();
-    await host.locator('#companion-narrow-entry').click();
-    await host.locator('#companion-messenger:not(.is-closed)').waitFor();
-    const popup = await host.locator('#companion-messenger').boundingBox();
-    assert(Math.abs(popup.width - 320) <= 1, 'real Messenger width is 320px: ' + JSON.stringify(popup));
-    const thread = host.locator('.ws-cm-thread');
-    await thread.waitFor();
-    const companionFrame = thread.locator('iframe.ws-cm-doc').first();
-    const companionArticle = await contentFrame(companionFrame);
-    assert(!(await companionFrame.getAttribute('sandbox')).includes('allow-same-origin'), 'bubble frame keeps opaque origin');
-    const chip = companionArticle.locator('.wsv-term-chip').first();
-    await chip.click();
-    await companionArticle.locator('.wsv-term-inline-card').waitFor();
-    await companionArticle.locator('.wsv-term-inline-card math').waitFor({ state: 'attached' });
-    assert.equal(await companionArticle.locator('.wsv-term-popover:not([hidden])').count(), 0, 'narrow term uses inline card');
-    await companionArticle.locator('.wsv-term-inline-card [data-term-close]').click();
-    await disclosureMath(companionArticle, '320px Companion bubble');
-    const plain = thread.locator('.ws-cm-bubble').filter({ hasText: 'Companion plain math' });
-    await plain.locator('math').first().waitFor({ state: 'attached' });
-    assert.equal(await plain.locator('math').count(), 2, 'plain Companion inline and display math hydrate');
-    assert.equal(await plain.locator('.ws-math-block math').count(), 1);
-    assert((await plain.innerText()).includes('$5 and $10'), 'Companion currency remains literal');
-    await host.screenshot({ path: path.join(artifacts, 'companion-320-article.png') });
     assert.deepEqual(external, [], 'all article/math assets stay offline on the daemon origin');
     assert.deepEqual(errors, [], 'production hosts have no browser errors');
-    console.log('PASS real 320px Companion article, inline term, plain MathML and currency');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

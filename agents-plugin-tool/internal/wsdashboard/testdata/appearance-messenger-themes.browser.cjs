@@ -48,26 +48,26 @@ async function samplePopup(page) {
       for (const p of props) out[p] = cs[p];
       return out;
     };
-    const sendSel = document.querySelector('.ws-cm-popup .cc-send') ? '.ws-cm-popup .cc-send' : '.ws-cm-popup .ws-cm-send-btn';
-    const compSel = document.querySelector('.ws-cm-popup .ws-cm-cc') ? '.ws-cm-popup .ws-cm-cc' : '.ws-cm-popup .ws-cm-composer';
+    const sendSel = document.querySelector('[data-appearance-messenger-preview="1"] .cc-send') ? '[data-appearance-messenger-preview="1"] .cc-send' : '[data-appearance-messenger-preview="1"] .ws-cm-send-btn';
+    const compSel = document.querySelector('[data-appearance-messenger-preview="1"] .ws-cm-cc') ? '[data-appearance-messenger-preview="1"] .ws-cm-cc' : '[data-appearance-messenger-preview="1"] footer';
     return {
-      popup: pick('.ws-cm-popup', ['backgroundColor', 'backgroundImage', 'borderRadius']),
-      header: pick('.ws-cm-popup .ws-cm-header', ['backgroundColor', 'color']),
-      avatar: pick('.ws-cm-popup .ws-cm-avatar', ['display']),
-      hash: pick('.ws-cm-popup .ws-cm-channel-hash', ['display']),
-      aiBubble: pick('.ws-cm-popup .ws-cm-msg.ai .ws-cm-bubble', ['backgroundColor', 'color', 'borderRadius']),
-      userBubble: pick('.ws-cm-popup .ws-cm-msg.user .ws-cm-bubble', ['backgroundColor', 'color', 'borderRadius']),
-      userAv: pick('.ws-cm-popup .ws-cm-msg-av.user-av', ['display']),
-      inlineTime: pick('.ws-cm-popup .ws-cm-inline-time', ['display']),
-      outMeta: pick('.ws-cm-popup .ws-cm-out-meta', ['display']),
-      inMeta: pick('.ws-cm-popup .ws-cm-inbubble-meta', ['display']),
-      sentCheck: pick('.ws-cm-popup .ws-cm-msg.user .ws-cm-sent-check', ['display']),
-      sendLbl: pick('.ws-cm-popup .ws-cm-send-lbl', ['display']),
+      popup: pick('[data-appearance-messenger-preview="1"]', ['backgroundColor', 'backgroundImage', 'borderRadius']),
+      header: pick('[data-appearance-messenger-preview="1"] .ws-cm-header', ['backgroundColor', 'color']),
+      avatar: pick('[data-appearance-messenger-preview="1"] .ws-cm-avatar', ['display']),
+      hash: pick('[data-appearance-messenger-preview="1"] .ws-cm-channel-hash', ['display']),
+      aiBubble: pick('[data-appearance-messenger-preview="1"] .ws-cm-msg.ai .ws-cm-bubble', ['backgroundColor', 'color', 'borderRadius']),
+      userBubble: pick('[data-appearance-messenger-preview="1"] .ws-cm-msg.user .ws-cm-bubble', ['backgroundColor', 'color', 'borderRadius']),
+      userAv: pick('[data-appearance-messenger-preview="1"] .ws-cm-msg-av.user-av', ['display']),
+      inlineTime: pick('[data-appearance-messenger-preview="1"] .ws-cm-inline-time', ['display']),
+      outMeta: pick('[data-appearance-messenger-preview="1"] .ws-cm-out-meta', ['display']),
+      inMeta: pick('[data-appearance-messenger-preview="1"] .ws-cm-inbubble-meta', ['display']),
+      sentCheck: pick('[data-appearance-messenger-preview="1"] .ws-cm-msg.user .ws-cm-sent-check', ['display']),
+      sendLbl: pick('[data-appearance-messenger-preview="1"] .ws-cm-send-lbl', ['display']),
       sendSvg: pick(sendSel + ' svg', ['display']),
       composer: pick(compSel, ['backgroundColor', 'borderRadius']),
       send: pick(sendSel, ['backgroundColor', 'color', 'borderRadius']),
-      dateDivider: pick('.ws-cm-popup .ws-cm-date-divider', ['display']),
-      time: pick('.ws-cm-popup .ws-cm-time', ['color', 'fontSize']),
+      dateDivider: pick('[data-appearance-messenger-preview="1"] .ws-cm-date-divider', ['display']),
+      time: pick('[data-appearance-messenger-preview="1"] .ws-cm-time', ['color', 'fontSize']),
     };
   });
 }
@@ -225,45 +225,35 @@ async function readHostOutsideStyles(page, session) {
     // Plant navigation-survival marker in Brain iframe to prove postMessage switches never reload it.
     await brain.evaluate(() => { window.__brainNavMarker = 'alive-no-reload'; });
 
-    // 3. Also prepare a dedicated host-popup legacy page (Brain 404 -> legacy thread + ws-cm-doc frame).
-    const legacyPage = await context.newPage();
-    legacyPage.on('pageerror', e => errors.push('legacy: ' + e.message));
-    const docSrcdoc = await session.locator('iframe.doc-frame').first().getAttribute('srcdoc');
-    const docSandbox = await session.locator('iframe.doc-frame').first().getAttribute('sandbox');
-    const now = Date.now();
-    const legacyMsgs = [
-      { id: 'lg-1', sender: 'companion', text: 'Reviewed `dashboard-compact-themes.css` — all six presets are wired cleanly.', createdAt: now - 180000 },
-      { id: 'lg-2', sender: 'user', text: 'Great! Let us verify Dark and Light palettes side by side.', createdAt: now - 120000 },
-      { id: 'lg-3', sender: 'companion', text: '<ws:view><v:card title="Popup doc">Isolated popup doc</v:card></ws:view>', createdAt: now - 60000 },
-    ];
-    await legacyPage.route('**/api/companion/brain', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
-    await legacyPage.route('**/api/companion/phone/thread', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ seq: 1, state: 'laptop_ambient', posture: 'laptop', messages: legacyMsgs, unreadClient: 0, unreadAgent: 0, tier1Summary: [] }),
-    }));
-    await legacyPage.route('**/api/companion/phone/render*', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        html: `<div class="doc-frame" data-doc-key="popup-doc-1" data-sandbox="${(docSandbox || '').replace(/"/g, '&quot;')}" data-srcdoc="${(docSrcdoc || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></div>`,
-      }),
-    }));
-    await legacyPage.goto(base + '/s/livesession');
-    await legacyPage.waitForFunction(() => window.WsCompanionMessenger?.isMounted());
-    await legacyPage.evaluate(() => window.WsCompanionMessenger.open());
-    await legacyPage.locator('#companion-messenger .ws-cm-msg.user .ws-cm-bubble').waitFor();
-    await legacyPage.locator('#companion-messenger iframe.ws-cm-doc').waitFor({ state: 'attached' });
-    const popupDoc = await (await legacyPage.locator('#companion-messenger iframe.ws-cm-doc').elementHandle()).contentFrame();
-    await popupDoc.waitForFunction(() => document.body?.textContent.includes('Document isolation sample'));
-    const popupDocBaseline = await readDocIsolation(popupDoc);
-    assert.equal(popupDocBaseline.cmThemeAttr, null, 'ws-cm-doc starts without data-cm-theme');
-    assert.deepEqual(popupDocBaseline.leaked, [], 'ws-cm-doc starts without leaked custom properties');
+    // 3. Use the real Appearance preview for rows and composer styling.
+    const previewPage = await context.newPage();
+    previewPage.on('pageerror', e => errors.push('preview: ' + e.message));
+    await previewPage.goto(base + '/s/livesession');
+    await previewPage.locator('a.settings-page-link').first().evaluate(a => a.click());
+    await previewPage.locator('#workflow-settings-card > iframe').waitFor();
+    const preview = await (await previewPage.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame();
+    await preview.locator('[data-settings-section="appearance"]').click();
+    await preview.locator('[data-appearance-messenger-preview="1"] .ws-cm-msg.user .ws-cm-bubble').first().waitFor();
 
-    // 4. Test every preset x Dark/Light on both Brain iframe and host legacy popup.
+    async function setPreviewTheme(preset) {
+      if (await preview.locator(`[data-preset-card="${preset}"]`).getAttribute('aria-checked') === 'true') {
+        // Restore the attribute after the default-vs-unset probe without a redundant config write.
+        await preview.locator('[data-appearance-messenger-preview="1"]').evaluate((el, p) => el.setAttribute('data-cm-theme', p), preset);
+        return;
+      }
+      const saved = previewPage.waitForResponse(resp =>
+        resp.url().includes('/api/config/set') && resp.request().method() === 'POST' && resp.ok()
+      );
+      await preview.locator(`[data-preset-card="${preset}"]`).click();
+      await saved;
+      await preview.waitForFunction(p =>
+        document.querySelector('[data-appearance-messenger-preview="1"]')?.getAttribute('data-cm-theme') === p, preset);
+    }
+
+    // 4. Test every preset x Dark/Light on both Brain iframe and Appearance preview.
     for (const scheme of ['dark', 'light']) {
       await setColorScheme(page, scheme);
-      await setColorScheme(legacyPage, scheme);
+      await setColorScheme(preview, scheme);
       await waitBrainTheme(brain, scheme, await page.evaluate(() => document.querySelector('#companion-messenger').getAttribute('data-cm-theme')));
       const outsideBefore = await readHostOutsideStyles(page, session);
 
@@ -276,16 +266,13 @@ async function readHostOutsideStyles(page, session) {
           window.wsCompanionConfig = { ...(window.wsCompanionConfig || {}), messengerTheme: p };
           window.WsCompanionMessenger.syncMessengerTheme(p);
         }, preset);
-        await legacyPage.evaluate(p => {
-          window.wsCompanionConfig = { ...(window.wsCompanionConfig || {}), messengerTheme: p };
-          window.WsCompanionMessenger.syncMessengerTheme(p);
-        }, preset);
+        await setPreviewTheme(preset);
         await waitBrainTheme(brain, scheme, preset);
 
         // Verify Brain iframe was NOT reloaded.
         assert.equal(await brain.evaluate(() => window.__brainNavMarker), 'alive-no-reload', `Brain must not reload on ${scheme}/${preset}`);
 
-        const pSample = await samplePopup(legacyPage);
+        const pSample = await samplePopup(preview);
         const bSample = await sampleBrain(brain);
 
         // Popup & Brain matching elements must have identical computed colors.
@@ -312,6 +299,12 @@ async function readHostOutsideStyles(page, session) {
           assert.equal(pSample.outMeta.display, 'none', `${scheme}/skyline hides outside meta`);
           assert.equal(pSample.sentCheck.display, 'none', `${scheme}/skyline hides sent check`);
         } else if (preset === 'channel') {
+          const liveHeader = await page.evaluate(() => ({
+            avatar: getComputedStyle(document.querySelector('#companion-messenger .ws-cm-avatar')).display,
+            hash: getComputedStyle(document.querySelector('#companion-messenger .ws-cm-channel-hash')).display,
+          }));
+          assert.equal(liveHeader.avatar, 'none', `${scheme}/channel hides live header avatar`);
+          assert.notEqual(liveHeader.hash, 'none', `${scheme}/channel shows live # header mark`);
           assert.equal(pSample.avatar.display, 'none', `${scheme}/channel hides header avatar`);
           assert.notEqual(pSample.hash.display, 'none', `${scheme}/channel shows # header mark`);
           assert.equal(pSample.userAv.display, 'grid', `${scheme}/channel shows user avatar`);
@@ -346,22 +339,22 @@ async function readHostOutsideStyles(page, session) {
         assert.deepEqual(await readHostOutsideStyles(page, session), outsideBefore, `${scheme}/${preset}: host outside styles unchanged`);
 
         if (captureDir) {
-          // Hide ws-cm-doc message during capture of legacy popup? Keep clean realistic thread screenshot.
-          await legacyPage.locator('#companion-messenger').screenshot({ path: path.join(captureDir, `popup-${preset}-${scheme}.png`) });
+          // Capture the real Appearance preview alongside the live Brain popup.
+          await preview.locator('[data-appearance-messenger-preview="1"]').screenshot({ path: path.join(captureDir, `popup-${preset}-${scheme}.png`) });
           await page.locator('#companion-messenger').screenshot({ path: path.join(captureDir, `brain-${preset}-${scheme}.png`) });
         }
       }
 
       // 5. default vs unset attribute: identical computed styles + all optional nodes display:none.
       await page.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('default'));
-      await legacyPage.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('default'));
+      await setPreviewTheme('default');
       await waitBrainTheme(brain, scheme, 'default');
-      const popupWithDefault = await samplePopup(legacyPage);
+      const popupWithDefault = await samplePopup(preview);
       const brainWithDefault = await sampleBrain(brain);
 
       // Verify all optional nodes are display:none in default.
-      const defaultOptDisplays = await legacyPage.evaluate(sels =>
-        sels.map(sel => [sel, getComputedStyle(document.querySelector('#companion-messenger ' + sel)).display]),
+      const defaultOptDisplays = await preview.evaluate(sels =>
+        sels.map(sel => [sel, getComputedStyle(document.querySelector('[data-appearance-messenger-preview="1"] ' + sel)).display]),
         OPTIONAL_SELECTORS
       );
       for (const [sel, disp] of defaultOptDisplays) {
@@ -369,16 +362,16 @@ async function readHostOutsideStyles(page, session) {
       }
 
       // Remove data-cm-theme attribute and compare.
-      await legacyPage.evaluate(() => document.querySelector('#companion-messenger').removeAttribute('data-cm-theme'));
+      await preview.evaluate(() => document.querySelector('[data-appearance-messenger-preview="1"]').removeAttribute('data-cm-theme'));
       await brain.evaluate(() => document.documentElement.removeAttribute('data-cm-theme'));
-      const popupUnset = await samplePopup(legacyPage);
+      const popupUnset = await samplePopup(preview);
       const brainUnset = await sampleBrain(brain);
       assert.deepEqual(popupWithDefault, popupUnset, `${scheme}: popup default vs unset attribute must have identical computed styles`);
       assert.deepEqual(brainWithDefault, brainUnset, `${scheme}: Brain default vs unset attribute must have identical computed styles`);
 
       // Restore data-cm-theme="default" before the next color-scheme iteration.
       await page.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('default'));
-      await legacyPage.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('default'));
+      await setPreviewTheme('default');
       await waitBrainTheme(brain, scheme, 'default');
     }
 
@@ -389,17 +382,16 @@ async function readHostOutsideStyles(page, session) {
     await brain.waitForFunction(() => document.documentElement.getAttribute('data-cm-theme') === 'default');
     assert.equal(await brain.evaluate(() => window.__brainNavMarker), 'alive-no-reload');
 
-    // 7. Isolation lock under all font areas + presets on BOTH iframe.doc-frame and iframe.ws-cm-doc.
+    // 7. Document isolation under all font areas and presets.
     const writer = await context.newPage();
     await writer.goto(base + '/appearance-writer');
     const allFonts = { ui: 'serif', chat: 'cursive', code: 'fantasy', term: 'monospace', messenger: 'Georgia' };
     await writer.evaluate(({ k, v }) => localStorage.setItem(k, JSON.stringify(v)), { k: FONT_KEY, v: allFonts });
     await page.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('forest'));
-    await legacyPage.evaluate(() => window.WsCompanionMessenger.syncMessengerTheme('forest'));
+    await setPreviewTheme('forest');
     await brain.waitForFunction(() => getComputedStyle(document.querySelector('.bub')).fontFamily === 'Georgia');
 
     assert.deepEqual(await readDocIsolation(sessionDoc), docBaseline, 'iframe.doc-frame fully isolated from all presets and font areas');
-    assert.deepEqual(await readDocIsolation(popupDoc), popupDocBaseline, 'iframe.ws-cm-doc fully isolated from all presets and font areas');
 
     // 8. Optional mockup reference captures when WS_CAPTURE_DIR is set.
     if (captureDir) {
@@ -428,7 +420,7 @@ async function readHostOutsideStyles(page, session) {
     }
 
     assert.deepEqual(errors, [], 'no uncaught page errors');
-    console.log('messenger themes: first-paint, 6x2 presets on popup+Brain, live postMessage without reload, default==unset, and doc/host isolation: PASS');
+    console.log('messenger themes: first-paint, 6x2 presets on Appearance preview+Brain and live channel header, live postMessage without reload, default==unset, and doc/host isolation: PASS');
     await context.close();
   } finally {
     await browser.close();

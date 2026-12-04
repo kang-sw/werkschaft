@@ -118,10 +118,9 @@ function load(opts = {}) {
 
   const popup = new Node_('section', doc);
   popup.className = 'ws-cm-popup is-closed'; popup.attrs['aria-hidden'] = 'true';
-  const iframe = new Node_('iframe', doc), composer = new Node_('footer', doc);
-  composer.className = 'ws-cm-composer';
+  const iframe = new Node_('iframe', doc);
   const wrap = new Node_('div', doc); wrap.className = 'ws-cm-brain-wrap'; wrap.append(iframe);
-  popup.append(wrap, composer); body.append(popup);
+  popup.append(wrap); body.append(popup);
   reg['companion-messenger'] = popup;
   ops = [];
   const setOpen = open => {
@@ -170,19 +169,19 @@ function load(opts = {}) {
   const advanceTime = ms => { nowMs += ms; for (const fn of [...timers.values()]) fn(); };
   const timerIds = () => [...timers.keys()];
   return {
-    api, doc, banner, dwrap, popup, iframe, composer, root, body, reg,
+    api, doc, banner, dwrap, popup, iframe, wrap, root, body, reg,
     fire, mo, ro, mkFrame, useFrame, convo, setOpen, setPane, ev, where,
     active, listeners, posts, gets, timers, timerIds, advanceTime, dispatchDoc,
     getNow: () => nowMs
   };
 }
 
-test('opens inline above the messenger composer: one card, no shell slot, iframe untouched', () => {
+test('opens inline after the Brain wrap: one card, no shell slot, iframe untouched', () => {
   const t = load();
   t.setOpen(true);
   t.api.show(t.ev);
   assert.equal(t.where(), 'messenger');
-  assert.equal(t.popup.kids[t.popup.kids.indexOf(t.banner) + 1], t.composer, 'docked right above the composer');
+  assert.equal(t.popup.kids[t.popup.kids.indexOf(t.banner) - 1], t.wrap, 'docked directly after the Brain wrap');
   assert.equal(t.banner.getAttribute('data-dc-dock'), 'messenger');
   assert.equal(t.root.hasAttribute('data-daemon-confirm'), false, 'no top-level slot reservation');
   assert.equal(t.body.kids.filter(k => k.className === 'dc-pane-host').length, 0);
@@ -477,7 +476,7 @@ test('narrow pane (width <= 400) toggles data-dc-narrow="1" and wide pane clears
   assert.equal(t.banner.getAttribute('data-dc-narrow'), '1');
 });
 
-test('setDaemonGrants mounts pane pill, messenger strip above composer (banner above strip), and shell fallback when neither exists', () => {
+test('setDaemonGrants mounts pane pill, messenger strip after Brain wrap (banner above strip), and shell fallback when neither exists', () => {
   const t = load();
   const grant = {
     grant_id: 'g1', caller_session_id: 'sess-1', caller_label: 'Lead One',
@@ -492,7 +491,7 @@ test('setDaemonGrants mounts pane pill, messenger strip above composer (banner a
   assert.equal(fallback.getAttribute('data-ws-dom-exclude'), '1');
   assert.ok(fallback.querySelector('.dc-grant-pill'));
 
-  // Open messenger + confirmation banner -> banner sits above strip-wrap, strip-wrap above composer, fallback removed
+  // Open messenger + confirmation banner -> Brain wrap precedes banner and strip-wrap, fallback removed
   t.setOpen(true);
   t.api.show(t.ev);
   assert.equal(t.body.querySelector('.dc-grant-fallback-dock'), null, 'fallback removed when messenger opens');
@@ -501,8 +500,8 @@ test('setDaemonGrants mounts pane pill, messenger strip above composer (banner a
   assert.equal(stripWrap.getAttribute('data-ws-dom-exclude'), '1');
   const bIdx = t.popup.kids.indexOf(t.banner);
   const sIdx = t.popup.kids.indexOf(stripWrap);
-  const cIdx = t.popup.kids.indexOf(t.composer);
-  assert.ok(bIdx >= 0 && sIdx === bIdx + 1 && cIdx === sIdx + 1, 'order: banner -> strip-wrap -> composer');
+  const wIdx = t.popup.kids.indexOf(t.wrap);
+  assert.ok(wIdx >= 0 && bIdx === wIdx + 1 && sIdx === bIdx + 1, 'order: Brain wrap -> banner -> strip-wrap');
 
   // Switch to session frame with .cbadges > .sbwrap and close messenger -> pane pill + data-has-grants="1"
   const fa = t.mkFrame('A', { left: 200, top: 40, width: 520, height: 600 }, true);

@@ -96,8 +96,8 @@ type CompanionPendingApproval struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// CompanionPhoneSnapshot is the wire shape returned by GET /api/companion/phone/thread
-// and broadcast over the rail SSE stream as event: companion-phone.
+// CompanionPhoneSnapshot is the wire shape broadcast over the rail SSE stream
+// as event: companion-phone.
 type CompanionPhoneSnapshot struct {
 	Seq uint64 `json:"seq"`
 	// Epoch identifies this store instance (its first-use time in Unix ms):

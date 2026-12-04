@@ -124,7 +124,10 @@
       // one shown (same daemon epoch, lower seq).
       const newer = global.WsCompanion?.phoneSnapNewer;
       if (typeof newer === "function" && !newer(S.snapshot, next)) return;
-      S.snapshot = { ...S.snapshot, ...next };
+      const pendingApproval = next.pendingApproval && typeof next.pendingApproval === "object" && next.pendingApproval.requestId
+        ? next.pendingApproval
+        : null;
+      S.snapshot = { ...next, pendingApproval };
       render();
     }
 
