@@ -13,6 +13,17 @@ import (
 
 const dialogBytes = wscompact.DialogBytes
 
+// CompactionSummaryRequest carries scrubbed, bounded summary evidence.
+type CompactionSummaryRequest struct {
+	Lead            bool
+	Evidence        string
+	Dialog          string
+	PreviousSummary string
+	Ticket          string
+	Phase           string
+	Playbook        string
+}
+
 // CompactionState describes current scheduler state supplied by the owner at
 // the quiescent boundary. Entries are text pointers to durable records.
 type CompactionState = wscompact.CompactionState
@@ -64,10 +75,11 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 		return err
 	}
 	dialog := archive.dialog(reference)
-	var evidence string
+	var evidence, previousSummary string
 	var since time.Time
 	if prior != nil {
-		evidence = "Previous checkpoint (background only):\n" + boundedText(Scrub(prior.Summary, a.cfg.SummarySecrets...), 16<<10) + "\n\n"
+		previousSummary = boundedText(Scrub(prior.Summary, a.cfg.SummarySecrets...), 16<<10)
+		evidence = "Previous checkpoint (background only):\n" + previousSummary + "\n\n"
 		since = time.UnixMilli(prior.At)
 	}
 	var prose []string
@@ -80,10 +92,32 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 		}
 		rereads = a.compactRereads(lead.Paths)
 	} else {
-		var err error
-		prose, err = a.compactModelProse(ctx, evidence+dialog)
-		if err != nil {
-			return err
+		if a.cfg.SummarizeCompaction != nil {
+			candidate, handled, hookErr := a.cfg.SummarizeCompaction(ctx, CompactionSummaryRequest{
+				Lead: a.cfg.Lead, Evidence: evidence + dialog, Dialog: dialog, PreviousSummary: previousSummary,
+				Ticket: Scrub(archive.ticket, a.cfg.SummarySecrets...), Phase: Scrub(archive.phase, a.cfg.SummarySecrets...), Playbook: Scrub(archive.playbook, a.cfg.SummarySecrets...),
+			})
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if hookErr == nil && handled && len(candidate) == len(wscompact.ProseFields()) {
+				bounded := make([]string, len(candidate))
+				nonempty := false
+				for i, text := range candidate {
+					bounded[i] = boundedText(Scrub(strings.TrimSpace(text), a.cfg.SummarySecrets...), wscompact.ProseFieldBytes)
+					nonempty = nonempty || strings.TrimSpace(bounded[i]) != ""
+				}
+				if nonempty {
+					prose = bounded
+				}
+			}
+		}
+		if prose == nil {
+			var err error
+			prose, err = a.compactModelProse(ctx, evidence+dialog)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

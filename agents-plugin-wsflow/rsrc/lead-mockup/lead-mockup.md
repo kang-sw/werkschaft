@@ -32,8 +32,10 @@ Classify the request before delegating:
    `ai-docs/assets/mockups/YYMMDD/<topic>/` (entry `index.html`), and key
    design options or open questions on the whiteboard (or in chat when the
    board is not active). Confirm open policy choices before spawning; if
-   existing code or tokens matter and you have not read them, spawn
-   {{.ExploreAgent}} or pass the paths to `mockup-writer`.
+   editing, extending, or varying an existing UI, use `Base: existing` and
+   list known template/component/stylesheet/token paths, or name the target
+   surface for `mockup-writer` to locate. Use `Base: greenfield` only for a
+   brand-new surface with no production UI to base on.
 2. **Spawn `mockup-writer`.** Choose a size override when complexity warrants
    stepping up or down from `medium`.
 
@@ -53,6 +55,7 @@ Classify the request before delegating:
 
    - The task block names:
      - `Mode: visual | interactive-mock`
+     - `Base: existing (<target surface / known paths>) | greenfield`
      - `Target: ai-docs/assets/mockups/YYMMDD/<topic>/index.html`
      - Settled requirements, options to compare, and any project visual style
        guide or source/API paths declared in `AGENTS.md` or the codebase.

@@ -64,6 +64,8 @@ function createHarness(bundleSource) {
     dirty: false,
     forcedLayouts: 0,
     reads: 0,
+    task: 'sync',
+    readTasks: {},
     writes: 0,
     parses: 0,
     sliceParses: [],
@@ -80,6 +82,7 @@ function createHarness(bundleSource) {
   }
   function markRead() {
     stat.reads++;
+    stat.readTasks[stat.task] = (stat.readTasks[stat.task] || 0) + 1;
     if (stat.dirty) {
       stat.forcedLayouts++;
       stat.dirty = false;
@@ -418,7 +421,9 @@ function createHarness(bundleSource) {
 
   async function drainMicrotasks(turns = 12) {
     stat.currentSliceParses = 0;
+    stat.task = 'promise';
     for (let i = 0; i < turns; i++) await Promise.resolve();
+    stat.task = 'sync';
     if (stat.currentSliceParses > 0) {
       stat.sliceParses.push(stat.currentSliceParses);
       stat.currentSliceParses = 0;
@@ -426,14 +431,17 @@ function createHarness(bundleSource) {
   }
 
   async function stepOneIdleSlice() {
-    if (rafQueue.size) { const b = Array.from(rafQueue.entries()); rafQueue.clear(); for (const [, r] of b) r(); }
+    if (rafQueue.size) { const b = Array.from(rafQueue.entries()); rafQueue.clear(); stat.task = 'frame'; for (const [, r] of b) r(); stat.task = 'sync'; }
     const first = idleQueue.entries().next();
     if (first.done) return false;
     const [id, fn] = first.value;
     idleQueue.delete(id);
     stat.currentSliceParses = 0;
+    stat.task = 'slice';
     fn({ didTimeout: false, timeRemaining: () => 10 });
+    stat.task = 'promise';
     for (let i = 0; i < 8; i++) await Promise.resolve();
+    stat.task = 'sync';
     if (stat.currentSliceParses > 0) {
       stat.sliceParses.push(stat.currentSliceParses);
       stat.currentSliceParses = 0;
@@ -451,6 +459,7 @@ function createHarness(bundleSource) {
     stat.dirty = false;
     stat.forcedLayouts = 0;
     stat.reads = 0;
+    stat.readTasks = {};
     stat.writes = 0;
   }
 
@@ -474,6 +483,12 @@ function createHarness(bundleSource) {
     mount,
     setDocument: mount,
     parse: html => ctx.parse(html),
+    stepFrame() {
+      const list = Array.from(rafQueue.values()); rafQueue.clear();
+      stat.task = 'frame';
+      list.forEach(fn => fn());
+      stat.task = 'sync';
+    },
     stepIdle: stepOneIdleSlice,
     dispatchDoc(type, event) {
       (docListeners[type] || []).slice().forEach(fn => fn(event || { type }));
@@ -543,6 +558,7 @@ test('progressBatch skips offscreen topics with zero speculative rows and forces
 
   h.resetCounters();
   h.window.wbHistory.init(board);
+  h.stepFrame();
 
   // Offscreen topics must have ZERO speculative rows inserted (only their 1 initial anchor row).
   for (const off of ['off-hidden', 'off-virtual', 'off-parked', 'off-seen', 'off-details']) {
@@ -567,6 +583,7 @@ test('progressBatch skips offscreen topics with zero speculative rows and forces
   h.visibleMap.set(offSeenTopic, true);
   h.resetCounters();
   offSeenWatch.opt.onChange({ visible: true });
+  h.stepFrame();
   // 1 flush for readyHeight read after take() writes (+ at most 1 for keep.apply); never 1 per row!
   assert.ok(h.stat.forcedLayouts <= 2, `revealed round forcedLayouts=${h.stat.forcedLayouts} (expected <= 2)`);
   const admittedNow = offSeenTopic.querySelector('.history-live').children.filter(c => c.matches('.timeline-row'));
@@ -588,6 +605,7 @@ test('multi-topic reveal parses hydrateWith templates in separate slices (at mos
   });
 
   h.window.wbHistory.init(board);
+  h.stepFrame();
   const nearWatches = h.watches.filter(w => w.opt.margin === '800px');
   assert.equal(nearWatches.length, 4, 'all 4 lazy topics armed with 800px fillLater watch');
 
@@ -634,6 +652,7 @@ test('multi-topic reveal parses hydrateWith templates in separate slices (at mos
   assert.deepEqual(h.stat.sliceParses, [1, 1, 1, 1], 'every slice parsed strictly 1 topic');
   assert.equal(Math.max(...h.stat.sliceParses), 1, 'max parses per slice === 1');
 
+  h.stepFrame();
   for (const n of names) {
     assert.equal(!!topicOf(n).querySelector('.history-gap[data-lazy]'), false, `${n} hydrated`);
     assert.equal(!!topicOf(n).querySelector('[data-wb-history-placeholder]'), false, `${n} placeholder cleared after live rows landed`);
@@ -655,6 +674,7 @@ test('WINDOW_PX fill spreads rounds over slices without loading beyond WINDOW_PX
   h.visibleMap.set(topic, true);
 
   h.window.wbHistory.init(board);
+  h.stepFrame();
 
   // Round 1 (in init): anchor e101 (20px) + first 32 rows (e69..e100 = 640px) = 660px < 1000px.
   const live = topic.querySelector('.history-live');
@@ -709,6 +729,7 @@ test('wbHistory.reset cancels queued hydrate slices, fill slices, and active wat
   });
 
   h.window.wbHistory.init(board);
+  h.stepFrame();
   assert.equal(h.idleQueue.size, 1, 'long topic Round 2 queued');
 
   const p = h.window.wbHistory.hydrateAll(board);
@@ -758,6 +779,7 @@ test('trailing lazy topic template hydrates once on bottom-reach band of its exi
   const summary = board.querySelector('summary');
 
   h.window.wbHistory.init(board);
+  h.stepFrame();
 
   // ZERO sibling placeholder or wrapper divs inserted into #r-board!
   assert.deepEqual(rBoard.children, initialDirectChildren, '#r-board direct children strictly unchanged');
@@ -802,6 +824,7 @@ test('trailing lazy topic template hydrates once on bottom-reach band of its exi
   // Re-triggering or re-init does NOT fetch closed-1 or closed-2 a second time.
   moreWatch.opt.onChange({ visible: true });
   h.window.wbHistory.init(board);
+  h.stepFrame();
   await h.drainMicrotasks();
   assert.equal(h.requests.length, 1, 'hydrates strictly once');
 });
@@ -826,6 +849,7 @@ test('data-board-free / BoardViewport regression (b2e233c3a guardrails): zero no
   h.visibleMap.set(topicOf('live-a'), true);
 
   h.window.wbHistory.init(board);
+  h.stepFrame();
 
   // 1. ZERO non-section.topic / non-button.closed-more / non-template placeholder direct children under #r-board!
   const illegalDirect = rBoard.children.filter(c =>
@@ -968,6 +992,7 @@ test('Important 1: ws-page-visibility resumes slices parked under data-animation
   h.seenMap.set(sec2, { visible: true });
   h.visibleMap.set(sec2, true);
   h.window.wbHistory.init(board2);
+  h.stepFrame();
   assert.ok(h.idleQueue.size > 0, 'wsTopVisible()===true allows slice scheduling even when document.hidden is true');
   while (await h.stepIdle()) await h.drainMicrotasks();
   assert.ok(sec2.querySelectorAll('.timeline-row').length > 33, 'sliced fill completes under wsTopVisible');
@@ -984,6 +1009,7 @@ test('Important 2 & Minor 1: two consecutive lazy refreshes before fetch 1 resol
   h.seenMap.set(sec0, { visible: true });
   h.visibleMap.set(sec0, true);
   h.window.wbHistory.init(initialBoard);
+  h.stepFrame();
   assert.equal(sec0.querySelector('.history-live').getBoundingClientRect().height, 420, 'initial filled height is 420px');
 
   // Refresh 1 arrives (lazy shell, live height 20px) -> capture + morph + restore.
@@ -1070,6 +1096,7 @@ test('Important 3: stale session-A resume rAF does not clear session-B pending r
   h.seenMap.set(secA, { visible: true });
   h.visibleMap.set(secA, true);
   h.window.wbHistory.init(boardA);
+  h.stepFrame();
   // r2 is pending unknown frame height; clear admitted()'s wbhistoryload rAF,
   // then trigger RO on A to schedule resume(A).
   h.rafQueue.clear();
@@ -1087,6 +1114,7 @@ test('Important 3: stale session-A resume rAF does not clear session-B pending r
   h.seenMap.set(secB, { visible: true });
   h.visibleMap.set(secB, true);
   h.window.wbHistory.init(boardB);
+  h.stepFrame();
   const frameB = secB.querySelector('[id="f-sess-b"]');
   assert.ok(frameB, 'session B admitted pending row waiting on frame height');
   frameB.style.height = '120px';
@@ -1114,6 +1142,7 @@ test('Important 4: morphBoard incremental init(node)/restore(node) on trailing b
   );
   const rBoard = root.querySelector('[id="r-board"]');
   h.window.wbHistory.init(rBoard);
+  h.stepFrame();
 
   // Simulate morphBoard appending individual trailing nodes (button.closed-more + 2 lazy <template>s)
   // and calling wbHistory.init(n) + wbHistory.restore(n, history) on EACH individual node.
@@ -1126,6 +1155,7 @@ test('Important 4: morphBoard incremental init(node)/restore(node) on trailing b
   inserted.forEach(n => rBoard.appendChild(n));
   inserted.forEach(n => {
     h.window.wbHistory.init(n);
+  h.stepFrame();
     h.window.wbHistory.restore(n, []);
   });
 
@@ -1179,6 +1209,7 @@ test('Important 5: opening closed <details> without a new IO report triggers def
   const details = root.querySelector('[id="closed-group"]');
   const summary = details.querySelector('summary');
   h.window.wbHistory.init(root);
+  h.stepFrame();
 
   const watch = h.watches.find(w => !w.unwatched && w.node === summary && w.opt.margin === '800px');
   assert.ok(watch, 'closed details deferred template watches summary');
@@ -1219,6 +1250,7 @@ test('Important 6: wbHistory.sweep prunes disconnected handles from activeWatche
     h.visibleMap.set(liveSec, false);
     h.window.wbHistory.sweep();
     h.window.wbHistory.init(liveSec);
+  h.stepFrame();
   }
   // Sweep once more to confirm all 19 disconnected topics were unwatched.
   h.window.wbHistory.sweep();
@@ -1357,6 +1389,7 @@ test('Minor 2: real BoardViewport controller integration with inside-topic place
   h.seenMap.set(topics[0], { visible: true });
   h.visibleMap.set(topics[0], true);
   h.window.wbHistory.init(rBoard);
+  h.stepFrame();
   const w0 = h.watches.find(w => !w.unwatched && w.node === topics[0] && w.opt.margin === '800px');
   assert.ok(w0, 'fillLater armed on vp-0');
   w0.opt.onChange({ node: topics[0], visible: true, ratio: 1 });
@@ -1443,9 +1476,11 @@ test('Delta Important 1: pagePaused() prioritizes window.top.wsTopVisible over l
   h.seenMap.set(sec2, { visible: true });
   h.visibleMap.set(sec2, true);
   h.window.wbHistory.init(board2);
+  h.stepFrame();
   assert.equal(h.idleQueue.size, 0, ':root[data-animation-paused] still pauses slices even when window.top.wsTopVisible()===true');
   h.document.documentElement.removeAttribute('data-animation-paused');
   h.dispatchDoc('ws-page-visibility');
+  h.stepFrame();
   assert.ok(h.idleQueue.size > 0, 'removing data-animation-paused + ws-page-visibility resumes under top.wsTopVisible()===true');
   while (await h.stepIdle()) await h.drainMicrotasks();
   assert.ok(sec2.querySelectorAll('.timeline-row').length > 33, 'sliced fill completes after explicit pause clears');
@@ -1571,9 +1606,11 @@ test('269 deferred templates resolve in one linear pass; template init never sca
   const query = board.querySelectorAll.bind(board);
   board.querySelectorAll = sel => { scans++; return query(sel); };
   h.window.wbHistory.init(board);
+  h.stepFrame();
   assert.ok(steps <= 271, 'one sibling read per template, plus first host resolution: ' + steps);
   steps = 0; scans = 0;
   h.window.wbHistory.init(templates[0]);
+  h.stepFrame();
   assert.equal(scans, 0, 'template-only init must not query parent');
   assert.ok(steps <= 2);
   const watch = h.watches.find(w => w.node === board.children[0] && !w.unwatched);
@@ -1615,6 +1652,7 @@ test('WebSocket state messages leave pending region applies on their scheduled f
   vm.runInContext(fn, c);
   const state = ['tracker','execjobs','usercmd','board-audit','memos','ephemeral-calls','companion','daemon-grant-state'];
   const dom = ['conv-reveal','account-changed','openai-consent','wb-items'];
+  assert.match(fn, /\^\(conv-reveal\|account-changed\|openai-consent\|wb-items\)\$/);
   const events = Object.fromEntries([...state,...dom].map(e => [e, () => handled++]));
   c.openStream('/events', {events});
   state.forEach(event => socket.onmessage({data: JSON.stringify({event})}));
@@ -1631,6 +1669,7 @@ test('inserted section init re-arms retained trailing lazy templates on its new 
   const sec = h.parse(topicHtml('inserted', { noGap: true, anchor: 1 })).querySelector('section.topic');
   board.insertBefore(sec, board.children[0]);
   h.window.wbHistory.init(sec);
+  h.stepFrame();
   assert.ok(h.watches.some(w => !w.unwatched && w.node === sec && w.opt.margin === '800px'));
   assert.equal(sec._wbDeferredTpls.size, 1);
 });
@@ -1640,7 +1679,7 @@ test('inserted inert templates skip all board decoration and restoration passes'
   const start = source.indexOf('ins.forEach(function (n) {', source.indexOf('ins = morphBoard'));
   const end = source.indexOf('// The morph retains unchanged', start);
   const calls = [];
-  const c = vm.createContext({ ins: [], window: { wbHistory: { init: n => calls.push(n) } } });
+  const c = vm.createContext({ ins: [], stageJank: null, window: { wbHistory: { init: n => calls.push(n) } } });
   const lazy = {tagName: 'TEMPLATE', hasAttribute: () => true};
   const inert = {tagName: 'TEMPLATE', hasAttribute: () => false};
   c.ins = [lazy, inert];
@@ -1683,6 +1722,7 @@ for (const mockup of [true, false]) test('hydrated frame readiness clears overla
   live.style.minHeight = '500px'; live.setAttribute('data-wb-reserved-h', '500');
   h.visibleMap.set(sec, true); h.seenMap.set(sec, {visible: true});
   h.window.wbHistory.init(board);
+  h.stepFrame();
   assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
   assert.equal(history.hasAttribute('data-loading'), false);
   assert.equal(history._wbHistoryFilling, !mockup, 'ordinary document keeps resize-driven sizing');
@@ -1714,8 +1754,162 @@ test('empty rehydrate response releases overlay and pending marker for retry', a
   assert.ok(history.querySelector('[data-wb-history-placeholder]'));
   h.requests[0].resolve([]);
   await h.drainMicrotasks();
+  h.stepFrame();
   assert.equal(history._wbFillPending, false);
   assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
   assert.equal(history.hasAttribute('data-loading'), false);
   assert.ok(history.querySelector('.history-gap[data-lazy]'), 'lazy content remains eligible for retry');
+});
+
+test('restore indexes changed subtrees once and retains materialized history for repeated saved keys', () => {
+  const h = createHarness();
+  const board = h.mount('<div>' + topicHtml('live', { noGap: true }) +
+    '<template data-history-topic="deferred">' + topicHtml('deferred', { noGap: true }) + '</template></div>');
+  h.window.wbHistory.init(board);
+  h.stepFrame();
+  const original = board.querySelectorAll;
+  const scans = new Map();
+  board.querySelectorAll = function (selector) {
+    scans.set(selector, (scans.get(selector) || 0) + 1);
+    return original.call(this, selector);
+  };
+  const saved = Array.from({ length: 80 }, (_, i) => ({ key: 'missing' + i }));
+  saved.push({ key: 'live' }, { key: 'deferred' }, { key: 'deferred' });
+  const keeps = h.stat.keepCount;
+  h.window.wbHistory.restore(board, saved);
+  assert.equal(scans.get('.wb-history'), 2, 'init and restore each enumerate histories once');
+  assert.equal(scans.get('template[data-history-topic]'), 1, 'missing saved keys share one template scan');
+  assert.equal(h.stat.keepCount - keeps, 4, 'live restore, materialized init, and both deferred restores');
+  assert.equal(board.querySelectorAll('section.topic').length, 2);
+});
+
+test('capture reuses one row enumeration for membership and owner-loaded rows', () => {
+  const h = createHarness();
+  const board = h.mount(topicHtml('rows', { noGap: true }));
+  const history = board.querySelector('.wb-history'), original = history.querySelectorAll;
+  let scans = 0;
+  history.querySelectorAll = function (selector) {
+    if (selector === '.timeline-row') scans++;
+    return original.call(this, selector);
+  };
+  const saved = h.window.wbHistory.capture(board);
+  assert.equal(scans, 1);
+  assert.deepEqual(Array.from(saved[0].rows), ['e100']);
+});
+
+test('init and IO reveals defer fill to one shared later frame with one read round', () => {
+  const h = createHarness();
+  const board = h.mount('<div>' + ['a','b','c'].map(name => topicHtml(name, {
+    gapRows: makeRowsRange(1,20), gapCount: 20, anchor: 21
+  })).join('') + '</div>');
+  const topics = Array.from(board.querySelectorAll('section.topic'));
+  topics.forEach(topic => h.seenMap.set(topic, {visible:false}));
+  h.window.wbHistory.init(board);
+  assert.ok(topics.every(t => t.querySelectorAll('.timeline-row').length === 1));
+  // Scroller adoption is a separate one-time write/read before admission.
+  h.window.historyKit.own([h.defaultScroller]);
+  h.resetCounters();
+  h.watches.filter(w => w.opt.margin === '800px').forEach(w => w.opt.onChange({visible:true}));
+  assert.equal(h.stat.reads, 0, 'IO callbacks perform no geometry reads');
+  assert.equal(h.rafQueue.size, 1, 'all revealed histories share one resume frame');
+  h.stepFrame();
+  assert.ok(topics.every(t => t.querySelectorAll('.timeline-row').length === 21));
+  assert.ok(h.stat.forcedLayouts <= 2, 'one admission read phase plus refresh/keep phase for the batch');
+
+  const fresh = h.mount(topicHtml('swap', {gapRows: makeRowsRange(1,20), gapCount:20, anchor:21}));
+  h.window.wbHistory.init(fresh);
+  assert.equal(fresh.querySelectorAll('.timeline-row').length, 1, 'swap init admits nothing in its own frame');
+  h.stepFrame();
+  assert.equal(fresh.querySelectorAll('.timeline-row').length, 21, 'next frame fills the initial window');
+});
+
+for (const mode of ['reveal','owner','restore','target']) for (const cancel of [false,true]) {
+  test('lazy ' + mode + ' promise reads zero geometry; frame continuation cancelled=' + cancel, async () => {
+    const h = createHarness();
+    const board = h.mount(topicHtml('lazy', {lazy:true, anchor:21, gapCount:20}));
+    const topic = board.querySelector('section.topic'), history = topic.querySelector('.wb-history');
+    h.seenMap.set(topic, {visible:false});
+    h.window.wbHistory.init(board);
+    let waiting;
+    if (mode === 'restore') {
+      h.window.wbHistory.restore(board, [{key:'lazy',shown:true,rows:['e1','e21']}]);
+    } else if (mode === 'target') {
+      h.window.wbHistory.loadTarget(board, 'e1');
+      waiting = h.window.wbHistory.loading('e1');
+    } else if (mode === 'owner') {
+      const button = history.querySelector('[data-load="up"]');
+      history.on.click[0]({target:button});
+    } else {
+      h.watches.find(w => w.opt.margin === '800px').opt.onChange({visible:true});
+    }
+    await h.drainMicrotasks();
+    assert.equal(h.requests.length,1);
+    h.resetCounters();
+    h.requests[0].resolve([{name:'lazy',html:topicHtml('lazy',{
+      gapRows:makeRowsRange(1,20),gapCount:20,anchor:21
+    })}]);
+    await h.drainMicrotasks();
+    assert.equal(h.stat.reads,0,'fetch response only queues parsing');
+    await h.stepOneIdleSlice();
+    assert.equal(h.stat.readTasks.promise || 0,0,'post-parse promise continuations read no geometry');
+    assert.equal(history.querySelectorAll('.timeline-row').length,1,'hydrated payload remains inert until frame');
+    assert.ok(h.rafQueue.size > 0);
+    h.resetCounters();
+    if (cancel) {
+      h.window.wbHistory.reset();
+      h.stepFrame();
+      await h.drainMicrotasks();
+      if (waiting) assert.equal(await waiting,null,'reset settles a navigation waiter');
+      assert.equal(h.stat.reads,0,'reset cancels the geometric continuation');
+      assert.equal(history.querySelectorAll('.timeline-row').length,1);
+    } else {
+      h.stepFrame();
+      await h.drainMicrotasks();
+      if (waiting) assert.equal(await waiting,true);
+      assert.ok(h.stat.readTasks.frame > 0,'frame owns geometry');
+      assert.equal(h.stat.readTasks.promise || 0,0);
+      assert.ok(history.querySelectorAll('.timeline-row').length > 1,'frame admits rows');
+    }
+  });
+}
+
+test('paused resume frames perform no geometry and restart only on page visibility', () => {
+  const h = createHarness();
+  const board = h.mount(topicHtml('paused', {gapRows:makeRowsRange(1,20),gapCount:20,anchor:21}));
+  h.window.wbHistory.init(board);
+  h.document.documentElement.setAttribute('data-animation-paused','');
+  h.resetCounters(); h.stepFrame();
+  assert.equal(h.stat.reads,0);
+  assert.equal(board.querySelectorAll('.timeline-row').length,1);
+  h.document.documentElement.removeAttribute('data-animation-paused');
+  h.dispatchDoc('ws-page-visibility'); h.stepFrame();
+  assert.equal(board.querySelectorAll('.timeline-row').length,21);
+});
+
+for (const [file, name, call] of [
+  ['dashboard-rail.js','admissionToast','admissionToast({approve:1},true)'],
+  ['dashboard-workspace-admission.js','wsAdmissionToast','wsAdmissionToast("saved",true)']
+]) test(name + ' measures anchor placement before toast writes and preserves animation restart', () => {
+  const source = readAssetSource('wsdashboard', file);
+  const start = source.indexOf('  function ' + name + '(');
+  const body = source.slice(start,source.indexOf('\n  }',start)+4);
+  const order = [];
+  const anchor = {hidden:false,get offsetHeight(){order.push('read:anchor');return 20;},
+    getBoundingClientRect(){order.push('read:bounds');return {top:80};}};
+  const rail = {querySelector(){return anchor;},appendChild(n){order.push('write:append');n.parentNode=this;},
+    getBoundingClientRect(){order.push('read:bounds');return {bottom:120};}};
+  let toast;
+  const c = {railEl:rail,rtoastEl:null,rtoastTimer:0,region:()=>rail,wsT:()=> 'saved',
+    mk(){toast={style:{},setAttribute(){order.push('write:attr');},
+      set textContent(x){order.push('write:text');},set className(x){order.push('write:class');},
+      get offsetWidth(){order.push('read:animation');return 100;},
+      classList:{add(){order.push('write:show');},remove(){}}};return toast;},
+    Math,setTimeout(){return 1;},clearTimeout(){}};
+  vm.runInNewContext(body + '\n' + call,c);
+  const writes = order.findIndex(x => x.startsWith('write:'));
+  assert.ok(order.indexOf('read:anchor') < writes);
+  assert.ok(order.lastIndexOf('read:bounds') < writes);
+  assert.equal(toast.style.bottom,'48px');
+  assert.ok(order.indexOf('read:animation') > writes,'intentional CSS transition restart retained');
+  assert.equal(order.at(-1),'write:show');
 });

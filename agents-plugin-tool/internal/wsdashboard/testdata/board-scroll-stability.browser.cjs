@@ -65,6 +65,7 @@ function bootstrap() {
     var histories = function () { return q('.wb-history'); }, gaps = function () { return []; };
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var resume = function () {}, bandBoard = function () {};
+    var topicVisible = function () { return true; }, fillLater = function () {};
     var fill = function () {}, progressBatch = function () {}, arm = function () {};
     ${shipped(WSW, 'stream-navigation.js', 'init')}
     var keeps = 0, keep = kit.keep;
@@ -215,6 +216,7 @@ for (const viewport of [{width:390,height:844}, {width:1440,height:900}]) {
       }));
       assert.equal(layout.cols,viewport.width>1100 ? 2 : 1);
       assert.equal(layout.owned,true); assert.equal(layout.anchor,'none');
+      // Cold boot + warm swap each run one kit.keep via snap.scroller (d41a4a338).
       assert.ok(await page.evaluate(() => window.__board.warm()) >= 2);
       await frames(page,6);
       await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'),{smooth:false}));
@@ -242,12 +244,16 @@ for (const viewport of [{width:390,height:844}, {width:1440,height:900}]) {
       await page.evaluate(() => { const d=window.__dock; d.parent.insertBefore(d.node,d.next); window.__gal.remove(); window.__board.restore(d.node,d.offset); });
       await frames(page,6);
       assert.ok(Math.abs(await scrollTop(page)-before)<=1,'dock/undock ' + await scrollTop(page) + ' vs ' + before);
-      await page.evaluate(() => { document.documentElement.setAttribute('data-overview',''); window.WsBoardAnchor.suspendForOverview(); });
+      const beforeOv=await scrollTop(page);
+      await page.evaluate(() => { document.documentElement.setAttribute('data-overview',''); });
       await frames(page);
-      await page.evaluate(() => { document.documentElement.removeAttribute('data-overview'); window.WsBoardAnchor.resumeFromOverview(); window.__board.settle(); });
+      assert.equal(await page.evaluate(() => window.WsBoardAnchor.free() && window.WsBoardScroll.ready()),true,'Overview overlay leaves BoardViewport in READY(free)');
+      assert.equal(await scrollTop(page),beforeOv,'Overview overlay leaves #bcol.scrollTop untouched (0px delta)');
+      await page.evaluate(() => { document.documentElement.removeAttribute('data-overview'); window.__board.settle(); });
       await frames(page,6);
-      assert.equal(await page.evaluate(() => window.WsBoardAnchor.free()),true,'Overview exit resumes free canvas');
-      assert.equal(await page.evaluate(() => window.WsBoardScroll.ready()),true,'Overview exit reactivates owner without selection '+await page.evaluate(()=>JSON.stringify({state:WsBoardScroll.state(),top:document.getElementById('bcol').scrollTop,last:WsBoardScroll.last})));
+      assert.equal(await page.evaluate(() => window.WsBoardAnchor.free()),true,'Overview exit keeps free canvas active');
+      assert.equal(await page.evaluate(() => window.WsBoardScroll.ready()),true,'Overview exit keeps owner active without selection '+await page.evaluate(()=>JSON.stringify({state:WsBoardScroll.state(),top:document.getElementById('bcol').scrollTop,last:WsBoardScroll.last})));
+      assert.equal(await scrollTop(page),beforeOv,'Overview dismiss leaves #bcol.scrollTop untouched (0px delta)');
       await page.evaluate(() => {
         const col=document.getElementById('bcol'), node=document.createElement('div');
         node.style.cssText='height:90px;overflow:auto'; node.wbScrollOwner=true;

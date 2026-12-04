@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -13,7 +15,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-const compactionSummaryTimeout = 60 * time.Second
+var (
+	pooledSummaryResponseStartBudget = 30 * time.Second
+	pooledSummaryInferenceBudget     = 600 * time.Second
+	errSummarySuperseded             = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
+	errSummaryInterrupted            = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
+)
 
 func summaryStageSize(stage SupervisorStage) string {
 	if size := wsconfig.NormalizedTier(stage.Size); size != "" {
@@ -24,11 +31,13 @@ func summaryStageSize(stage SupervisorStage) string {
 
 type summaryTargetKey struct{ harness, ceiling string }
 type compactionSummaryCache struct {
-	loaded  bool
-	gen     uint64
-	mode    map[string]bool
-	targets map[summaryTargetKey]AcquireSpec
-	tiers   map[summaryTargetKey]string
+	wired         bool
+	selfSupported map[string]bool
+	loaded        bool
+	gen           uint64
+	mode          map[string]bool
+	targets       map[summaryTargetKey]AcquireSpec
+	tiers         map[summaryTargetKey]string
 }
 
 // Resolve routes at startup/config refresh, never during the summary call.
@@ -42,7 +51,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	if c.summaryCache.loaded && c.summaryCache.gen == gen {
 		return
 	}
-	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
+	cache := compactionSummaryCache{selfSupported: map[string]bool{}, loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
 	resolver := c.compactionResolver(c.record())
 	harnesses := TierHarnesses(c.r.opts.Backends)
 	anyPooled := false
@@ -51,7 +60,13 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 		cache.mode[h] = err == nil && v.Value == wsconfig.CompactionSummaryPooled
 		anyPooled = anyPooled || cache.mode[h]
 	}
-	if anyPooled && w.Pool != nil && w.Stage.SystemPrompt != "" && len(w.Stage.Schema) > 0 {
+	cache.wired = w.Pool != nil && strings.TrimSpace(w.Stage.SystemPrompt) != "" && len(w.Stage.Schema) > 0
+	if cache.wired {
+		for _, h := range harnesses {
+			cache.selfSupported[h] = w.Pool.SupportsHarness(TierRuntimeHarness(h))
+		}
+	}
+	if anyPooled && cache.wired {
 		cfg := c.r.supervisorConfig(c.record())
 		graph, err := c.r.tierGraph(AgentCaller{Config: cfg})
 		if err == nil {
@@ -78,6 +93,13 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 		}
 	}
 	c.summaryCache = cache
+	// Publish independent immutable maps: actor-owned state stays private.
+	snapshot := cache
+	snapshot.mode = maps.Clone(cache.mode)
+	snapshot.targets = maps.Clone(cache.targets)
+	snapshot.tiers = maps.Clone(cache.tiers)
+	snapshot.selfSupported = maps.Clone(cache.selfSupported)
+	c.summarySnapshot.Store(&snapshot)
 }
 
 func summaryTierCeiling(recorded string) string {
@@ -113,9 +135,31 @@ func capSummaryRoute(route wsconfig.TierResolution, ceiling string) wsconfig.Tie
 	return route
 }
 
-func (c *conv) pooledSummaryEnabled() bool { return c.summaryCache.mode[c.rec.Backend] }
+func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
+	h := c.rec.Backend
+	if req != nil && req.target != nil {
+		h = req.target.backend
+	}
+	_, primary := c.summaryCache.targets[summaryTargetKey{h, summaryTierCeiling(c.rec.Tier)}]
+	return c.summaryCache.mode[c.rec.Backend] && c.summaryCache.wired && (primary || c.summaryCache.selfSupported[h])
+}
+
+func (c *conv) summarySelfTuple(req *compactRequest, prompt string) AcquireSpec {
+	backend, model, effort, provider := c.rec.Backend, c.rec.Model, c.rec.Effort, c.rec.Provider
+	if req.target != nil {
+		backend, model, effort, provider = req.target.backend, req.target.model, req.target.effort, req.target.provider
+	}
+	harness := strings.TrimSpace(TierRuntimeHarness(strings.TrimSpace(backend)))
+	return AcquireSpec{Harness: harness, Model: strings.TrimSpace(model), Effort: strings.TrimSpace(effort),
+		Provider: strings.TrimSpace(provider), AccountSlotID: strings.TrimSpace(c.summaryAccountSlot(req, harness)),
+		Mode: PureOneShot, SystemPrompt: prompt}
+}
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {
+	// Non-slot harnesses must use the same empty slot for primary and self.
+	if !wscred.SupportedSlotHarness(routedHarness) {
+		return ""
+	}
 	destination := c.rec.Backend
 	if req.target != nil {
 		destination = req.target.backend
@@ -145,7 +189,7 @@ func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) str
 // methods wait for done only after c.do returns.
 type pendingRotation struct {
 	done   chan struct{}
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	err    error
 	after  []func(error) error
 	abort  []func()
@@ -201,10 +245,14 @@ func (p *pendingRotation) abortRotation() {
 	p.finish(context.Canceled, false)
 }
 
-func (c *conv) cancelSummaryRotation() {
+func (c *conv) cancelSummaryRotation(cause ...error) {
 	if p := c.summaryPending; p != nil {
 		c.summaryPending = nil
-		p.cancel()
+		reason := context.Canceled
+		if len(cause) > 0 {
+			reason = cause[0]
+		}
+		p.cancel(reason)
 		p.abortRotation()
 	}
 }
@@ -272,7 +320,7 @@ type externalRotationInput struct {
 // started. Unsupported/disabled/explicit-summary paths keep the synchronous
 // mechanical rotation. The old holder stays live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
-	if !c.pooledSummaryEnabled() || !req.lead.Empty() {
+	if !c.pooledSummaryEnabled(req) || !req.lead.Empty() {
 		return nil
 	}
 	harness := in.rec.Backend
@@ -280,15 +328,13 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		harness = req.target.backend
 	}
 	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
-	spec, ok := c.summaryCache.targets[targetKey]
-	if !ok {
-		return nil
+	spec, primaryAvailable := c.summaryCache.targets[targetKey]
+	if primaryAvailable {
+		spec.AccountSlotID = c.summaryAccountSlot(req, spec.Harness)
 	}
-	spec.AccountSlotID = c.summaryAccountSlot(req, spec.Harness)
 	w := c.r.compactionSummaryWiring()
-	if w.Pool == nil || !w.Pool.SupportsHarness(spec.Harness) {
-		return nil
-	}
+	self := c.summarySelfTuple(req, w.Stage.SystemPrompt)
+	selfSupported := c.summaryCache.selfSupported[harness]
 	summaryTier := c.summaryCache.tiers[targetKey]
 	if summaryTier == "" {
 		summaryTier = summaryStageSize(w.Stage)
@@ -300,54 +346,89 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		reqCopy.target = &targetCopy
 	}
 	req = &reqCopy
-	c.cancelSummaryRotation()
-	ctx, cancel := context.WithTimeout(context.Background(), compactionSummaryTimeout)
+	c.cancelSummaryRotation(errSummarySuperseded)
+	ctx, cancel := context.WithCancelCause(context.Background())
 	p := &pendingRotation{done: make(chan struct{}), cancel: cancel}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
 	c.summaryPending = p
 	c.stopCompactWatchdog()
 	c.compactCommand = true
 	c.syncLoopBusy()
+	// Capture loop-owned inputs before starting the attempt chain.
+	responseBudget, inferenceBudget := pooledSummaryResponseStartBudget, pooledSummaryInferenceBudget
 	c.r.wg.Add(1)
 	go func() {
 		defer c.r.wg.Done()
-		defer cancel()
+		defer cancel(nil)
 		go func() {
 			select {
 			case <-c.r.quit:
-				cancel()
+				cancel(nil)
 			case <-c.done:
-				cancel()
+				cancel(nil)
 			case <-ctx.Done():
 			}
 		}()
-		raw, callErr := w.Pool.Execute(ctx, EphemeralRequest{
-			Acquire:        spec,
-			Prompt:         prompt,
-			ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
-			Timeout:        compactionSummaryTimeout,
-			Attribution: EphemeralAttribution{
-				Role:    "compaction",
-				Tier:    summaryTier,
-				Session: in.rec.ReplyID,
-			},
-		})
-		var summary *wscompact.LeadSummary
-		if callErr == nil && ctx.Err() == nil {
-			summary = parsePooledSummary(raw, in.summary.Paths)
+		log := func(step, class string) {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: compaction summary %s: %s\n", in.rec.ReplyID, step, class)
 		}
-		c.do(func() {
+		attempt := func(target AcquireSpec, role string) (*wscompact.LeadSummary, string) {
+			raw, err := w.Pool.Execute(ctx, EphemeralRequest{
+				Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
+				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
+				Attribution: EphemeralAttribution{Role: role, Tier: summaryTier, Session: in.rec.ReplyID},
+			})
+			return classifyPooledSummary(ctx, raw, err, in.summary.Paths)
+		}
+		var summary *wscompact.LeadSummary
+		class, outcome := "unavailable", "mechanical"
+		if primaryAvailable {
+			summary, class = attempt(spec, "compaction")
+		}
+		log("primary", class)
+		if summary != nil {
+			outcome = "pooled"
+		} else {
+			reason := ""
+			switch {
+			case ctx.Err() != nil:
+				reason = "canceled"
+				if errors.Is(context.Cause(ctx), errSummarySuperseded) {
+					reason = "superseded"
+				}
+			case self.Harness == "":
+				reason = "no_self_tuple"
+			case !selfSupported:
+				reason = "unsupported_harness"
+			case primaryAvailable && summaryTupleKey(spec) == summaryTupleKey(self):
+				reason = "same_tuple"
+			}
+			if reason != "" {
+				log("fallback", "skipped:"+reason)
+			} else {
+				log("fallback", "attempted")
+				summary, class = attempt(self, "compaction-self-fallback")
+				log("fallback result", class)
+				if summary != nil {
+					outcome = "self_fallback"
+				}
+			}
+		}
+		if !c.do(func() {
 			if c.summaryPending != p {
+				log("outcome", "aborted")
 				return
 			}
 			c.summaryPending = nil
 			select {
 			case <-c.r.quit:
+				log("outcome", "aborted")
 				p.abortRotation()
 				return
 			default:
 			}
-			if c.closed || c.quitting || c.proc != proc || c.summaryTurnEpoch != turnEpoch {
+			if ctx.Err() != nil || c.closed || c.quitting || c.proc != proc || c.summaryTurnEpoch != turnEpoch {
+				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.compactOrigin = ""
 				p.abortRotation()
@@ -357,6 +438,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if summary != nil {
 				in.summary = summary
 			}
+			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
 			if err == nil && !rotated {
 				err = errors.New("session rotation did not complete")
@@ -374,9 +456,41 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
-		})
+		}) {
+			log("outcome", "aborted")
+		}
 	}()
 	return p
+}
+
+// The pool key supplies the canonical tuple; prompt and mode do not identify it.
+func summaryTupleKey(spec AcquireSpec) ephemeralSlotKey {
+	key := slotKeyFor(spec)
+	key.mode, key.systemPrompt = 0, ""
+	return key
+}
+
+func classifyPooledSummary(ctx context.Context, raw string, err error, paths []string) (*wscompact.LeadSummary, string) {
+	switch {
+	case ctx.Err() != nil:
+		return nil, "canceled"
+	case errors.Is(err, ErrResponseStartTimeout):
+		return nil, "phase1_timeout"
+	case errors.Is(err, ErrInferenceTimeout):
+		return nil, "phase2_timeout"
+	case errors.Is(err, ErrEphemeralStartFailed):
+		return nil, "start_failed"
+	case errors.Is(err, ErrInvalidJSONResponse):
+		return nil, "invalid_json"
+	case errors.Is(err, ErrSchemaViolation):
+		return nil, "schema_violation"
+	case err != nil:
+		return nil, "turn_failed"
+	}
+	if summary := parsePooledSummary(raw, paths); summary != nil {
+		return summary, "succeeded"
+	}
+	return nil, "rejected_summary"
 }
 
 func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {

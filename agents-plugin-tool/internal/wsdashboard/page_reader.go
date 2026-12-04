@@ -104,7 +104,7 @@ func adapterStampOf(snap *wslive.Snapshot, now time.Time) (bool, string) {
 	// missed.
 	running := 0
 	for _, a := range snap.Agents {
-		if a.Status == wslive.StatusRunning {
+		if activeChild(a) {
 			running++
 		}
 	}

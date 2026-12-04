@@ -388,6 +388,10 @@ func dashboardCommand(args []string) {
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
+		OnCacheGC: func(ctx context.Context) {
+				agents.SweepClosedNativeDiscards(ctx)
+				agents.SweepOrphanNativeSessions(ctx)
+		},
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
@@ -857,18 +861,15 @@ type mailLabels struct {
 	daemon atomic.Pointer[wsdashboard.Daemon]
 }
 
-func (l *mailLabels) label(replyID string) string {
+func (l *mailLabels) label(viewerRoot, replyID string) string {
+	label := ""
 	if r := l.agents.Load(); r != nil {
-		if label := r.SpawnLabel(replyID); label != "" {
-			return label
-		}
+		label = r.SpawnLabel(replyID)
 	}
 	if d := l.daemon.Load(); d != nil {
-		if s, ok := d.Index().Session(replyID); ok {
-			return s.Label
-		}
+		return d.MailHierarchy(viewerRoot, replyID, label)
 	}
-	return ""
+	return label
 }
 
 // credentialStatus is the provider credential store's status as the agent
@@ -927,6 +928,8 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	return hub
 }
 
+var prepareDashboardSuccessor = wsdashboard.PrepareDetachedSuccessor
+
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {
 	spawn := func(args []string) error {
 		exe, err := candidate()
@@ -945,7 +948,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		}
 		preflight, cancel := context.WithTimeout(ctx, 2*wsdashboard.DefaultStartWait)
 		defer cancel()
-		return wsdashboard.PrepareDetachedSuccessor(preflight, exe, args, dir, strict)
+		return prepareDashboardSuccessor(preflight, exe, args, dir, strict)
 	}
 	return spawn, prepare
 }

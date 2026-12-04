@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -346,4 +347,82 @@ func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T
 			t.Fatalf("forced-rotation worker checkpoint missing %q:\n%s", want, cp)
 		}
 	}
+}
+
+func TestCompactionWindowlessThresholds(t *testing.T) {
+	for _, window := range []int64{0, -1} {
+		c := &conv{compactLoaded: true, compactAdvisoryEnabled: true,
+			compactAdvisory: wsconfig.Threshold{Percent: 70, Tokens: 200000},
+			compactHard:     wsconfig.Threshold{Percent: 80, Tokens: 500000}}
+		tokens := int64(258680)
+		c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: window}})
+		if !c.compactUsageFresh || c.compactWindow != 0 || c.aboveCompactHard() {
+			t.Fatalf("bad observation: fresh=%v window=%v hard=%v", c.compactUsageFresh, c.compactWindow, c.aboveCompactHard())
+		}
+		if bands := c.workerCompactionBands(float64(window)); !slices.Equal(bands, []float64{200000, 250000, 300000, 350000, 400000, 450000}) {
+			t.Fatalf("bands = %v", bands)
+		}
+		m1, m2, ok := c.compactMilestones(float64(window))
+		if !ok || m1 != 300000 || m2 != 400000 {
+			t.Fatalf("milestones = %v %v %v", m1, m2, ok)
+		}
+		usage := c.usageCompaction(window)
+		if usage == nil || usage.Soft != 200000 || usage.Hard != 500000 {
+			t.Fatalf("usage = %+v", usage)
+		}
+		tokens = 500000
+		c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: window}})
+		if !c.aboveCompactHard() {
+			t.Fatal("absolute hard cap disabled")
+		}
+		c.compactHard = wsconfig.Threshold{Percent: 80}
+		if c.aboveCompactHard() {
+			t.Fatal("percent-only hard cap enabled")
+		}
+		if bands := c.workerCompactionBands(0); !slices.Equal(bands, []float64{200000}) {
+			t.Fatalf("soft-only bands = %v", bands)
+		}
+		c.compactAdvisory = wsconfig.Threshold{Percent: 70}
+		if c.usageCompaction(window) != nil || len(c.workerCompactionBands(0)) != 0 {
+			t.Fatal("percent-only thresholds enabled")
+		}
+	}
+}
+
+func TestCompactionWindowlessFormatting(t *testing.T) {
+	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: true}}
+	c.loadCompaction()
+	c.compactTokens = 210000
+	c.compactHard = wsconfig.Threshold{Percent: 80}
+	c.stageCompactionNudge(math.Inf(1))
+	if c.compactNudge.level != 1 || !strings.Contains(c.compactNudge.text, "advisory point 200000 tokens.") || strings.Contains(c.compactNudge.text, "%") {
+		t.Fatalf("nudge = %+v", c.compactNudge)
+	}
+	c.compactHard = wsconfig.Threshold{Tokens: 200000}
+	c.compactUsageFresh = true
+	c.stageHardCompaction(false, false)
+	if !strings.Contains(c.compactNote, "Context usage is 210000 tokens.") || strings.Contains(c.compactNote, "%") {
+		t.Fatalf("note = %q", c.compactNote)
+	}
+}
+
+func TestCompactionWindowlessUsageDrop(t *testing.T) {
+	h, _ := newAgyLeadHarness(t)
+	h.startAt("http://127.0.0.1:1")
+	id := h.lead(BackendAgy, LeadOptions{}).ID
+	c := h.runner.conv(id)
+	c.doT(t, func(failf func(string, ...any)) {
+		tokens := int64(100000)
+		ev := wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens}}
+		c.checkUsageDropCompaction(ev)
+		if c.compactPrevTokens != tokens {
+			failf("missing windowless baseline")
+			return
+		}
+		tokens = 50000
+		c.checkUsageDropCompaction(ev)
+		if c.compactPrevTokens != tokens || !c.compactUsageFresh || c.compactTokens != 50000 || c.compactAwaitTurn {
+			failf("windowless drop not detected")
+		}
+	})
 }

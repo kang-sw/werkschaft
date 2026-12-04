@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
-// werkEfforts are the reasoning effort levels OpenRouter's unified reasoning
-// parameter takes, lowest first.
-var werkEfforts = []string{"minimal", "low", "medium", "high", "xhigh"}
+// werkEfforts is the unlearned picker catalog; provider/model capabilities narrow it.
+var werkEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 
 // maxModelList bounds the model list read.
 const maxModelList = 32 << 20
@@ -37,7 +37,8 @@ const werkModelsTimeout = 15 * time.Second
 // a worker. Thinking is true for a model that lists reasoning, and false for
 // one that declares its parameters without it; a listing that declares none
 // says nothing.
-func (b WerkBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
+func (b WerkBackend) Choices(ctx context.Context) (models []ModelChoice, efforts []string, err error) {
+	defer func() { models = b.refreshModelEfforts(models) }()
 	providers := b.localProviders()
 	if len(providers) == 0 {
 		return b.hostedChoices(ctx)
@@ -57,7 +58,7 @@ func (b WerkBackend) Choices(ctx context.Context) ([]ModelChoice, []string, erro
 			local[i].models, local[i].err = b.localChoices(ctx, provider)
 		}()
 	}
-	models, efforts, err := b.hostedChoices(ctx)
+	models, efforts, err = b.hostedChoices(ctx)
 	requests.Wait()
 	for _, result := range local {
 		models = append(models, result.models...)
@@ -111,11 +112,7 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the endpoint answered %d", resp.StatusCode)
 	}
-	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
+	var list localModelList
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxModelList+1))
 	if err != nil || len(raw) > maxModelList || json.Unmarshal(raw, &list) != nil || list.Data == nil {
 		return nil, errors.New("the endpoint model list is not readable")
@@ -125,7 +122,18 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 	for _, entry := range list.Data {
 		if modelPattern.MatchString(entry.ID) && !seen[entry.ID] {
 			seen[entry.ID] = true
+			if efforts, known := entry.reasoningEfforts(); known {
+				key := providerEffortKey(provider, entry.ID)
+				if _, cached := b.efforts.lookup(key); !cached {
+					b.efforts.learn(key, efforts)
+				}
+			}
 			models = append(models, ModelChoice{ID: entry.ID, Provider: string(provider.ID)})
+			if window := entry.window(); window > 0 {
+				value := authoritativeLocalWindow(provider.Dialect, "models", window)
+				value.resolved = time.Now()
+				b.localWindows.publish(localKey(provider, entry.ID), value)
+			}
 		}
 	}
 	slices.SortFunc(models, func(a, b ModelChoice) int { return strings.Compare(a.ID, b.ID) })
@@ -227,6 +235,9 @@ func (b WerkBackend) contextWindow(model string) int64 {
 }
 
 func (b WerkBackend) providerContextWindow(provider, model string) int64 {
+	if wsconfig.IsLocalWerkProvider(provider) {
+		return b.localContextWindow(provider, model)
+	}
 	cache := b.modelWindows
 	if provider == string(wscred.ProviderOpenAI) {
 		cache = b.openAIWindows

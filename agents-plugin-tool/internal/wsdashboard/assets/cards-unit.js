@@ -168,6 +168,7 @@
     }
     if (isCard(u.el)) { u.paint(); if (!on) u.sized(); }
     else { decorate(); tidy(u); }
+    syncHoldAll();
     persist();
   }
   function topicUnit(sec) {
@@ -410,10 +411,9 @@
     var el = this.el;
     if (opt && opt.reveal) opt.reveal();
     activate(el);
-    var calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     // An unpinned card is a Main Board card: showing it selects it (anchor).
-    if (window.WsBoardAnchor && window.WsBoardAnchor.select(el, { smooth: true })) { /* aligned */ }
-    else if (el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+    if (window.WsBoardAnchor && window.WsBoardAnchor.select(el, { smooth: false })) { /* aligned */ }
+    else if (el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "instant" });
     el.classList.remove("flash");
     void el.offsetWidth;
     el.classList.add("flash");

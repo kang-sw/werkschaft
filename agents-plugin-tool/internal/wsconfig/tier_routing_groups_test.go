@@ -6,10 +6,13 @@ import (
 	"testing"
 )
 
-// groupTierRoles has one role under each built-in group, shaped like the
-// packaged roles that moved into orchestrate, critique, and design.
+// groupTierRoles mirrors the packaged roles used in group compatibility tests.
 var groupTierRoles = []TierRole{
 	{Name: "playbook-explore", Parent: "explore:*", Size: "small"},
+	{Name: "reference-discovery", Parent: "explore:*", Size: "small"},
+	{Name: "ticket-selector", Parent: "triage:*", Size: "small"},
+	{Name: "ticket-batch-selector", Parent: "triage:*", Size: "medium"},
+	{Name: "ticket-classifier", Parent: "triage:*", Size: "medium"},
 	{Name: "ticket-worker", Parent: "implement:*", Size: "medium"},
 	{Name: "ticket-handler", Parent: "orchestrate:*", Size: "large"},
 	{Name: "reviewer", Parent: "review:*", Size: "large"},
@@ -26,8 +29,8 @@ func groupGraph(t *testing.T, raw string) *TierGraph {
 	return g
 }
 
-func TestTierGroupsAreTheSixBuiltInGroups(t *testing.T) {
-	want := []string{"explore", "implement", "orchestrate", "review", "critique", "design"}
+func TestTierGroupsAreTheSevenBuiltInGroups(t *testing.T) {
+	want := []string{"explore", "triage", "implement", "orchestrate", "review", "critique", "design"}
 	if !slices.Equal(TierGroups, want) {
 		t.Fatalf("TierGroups = %v, want %v", TierGroups, want)
 	}
@@ -40,7 +43,7 @@ func TestTierGroupsAreTheSixBuiltInGroups(t *testing.T) {
 			groups = append(groups, n.Name)
 		}
 	}
-	if got := strings.Join(groups, " "); got != "critique design explore implement orchestrate review" {
+	if got := strings.Join(groups, " "); got != "critique design explore implement orchestrate review triage" {
 		t.Fatalf("group nodes = %s", got)
 	}
 }
@@ -50,6 +53,7 @@ func TestTierGroupsAreTheSixBuiltInGroups(t *testing.T) {
 func TestNewTierGroupsFallThroughToTheCallerHarness(t *testing.T) {
 	g := groupGraph(t, `{}`)
 	for token, want := range map[string]string{
+		"ticket-selector:small":  "ticket-selector:small -> triage:small -> small -> codex.small",
 		"ticket-handler:large":   "ticket-handler:large -> orchestrate:large -> large -> codex.large",
 		"code-review-fit:medium": "code-review-fit:medium -> critique:medium -> medium -> codex.medium",
 		"mockup-writer:medium":   "mockup-writer:medium -> design:medium -> medium -> codex.medium",
@@ -65,6 +69,12 @@ func TestNewTierGroupsFallThroughToTheCallerHarness(t *testing.T) {
 			t.Errorf("%s = %q (caller fallthrough %v), want %q", token, res.Trace(), res.CallerFallthrough, want)
 		}
 	}
+	for _, size := range TierSizes {
+		res := mustResolve(t, g, "triage:"+size, "codex")
+		if want := "triage:" + size + " -> " + size + " -> codex." + size; res.Trace() != want || !res.CallerFallthrough {
+			t.Errorf("triage:%s = %q, want %q and caller fallthrough", size, res.Trace(), want)
+		}
+	}
 	// @lead on a group re-points it the way it does an old one.
 	g = groupGraph(t, `{"nodes":{"orchestrate":{"*":"@lead.*"}}}`)
 	res, err := g.Resolve("ticket-handler:large", "codex", "claude")
@@ -73,15 +83,21 @@ func TestNewTierGroupsFallThroughToTheCallerHarness(t *testing.T) {
 	}
 }
 
-// Re-pointing implement or review moves only that group: orchestrate and
-// design stay on the caller after implement moves, critique after review
-// moves, and each new group moves alone.
+// Re-pointing a group moves its own roles and leaves the other groups alone.
 func TestTierGroupOverridesAreIndependent(t *testing.T) {
 	harnessOf := func(g *TierGraph, token string) string {
 		t.Helper()
 		return mustResolve(t, g, token, "claude").Harness
 	}
 	for raw, want := range map[string]map[string]string{
+		`{"nodes":{"explore":{"*":"codex.*"}}}`: {
+			"playbook-explore:small": "codex", "reference-discovery:small": "codex",
+			"ticket-selector:small": "claude", "ticket-batch-selector:medium": "claude", "ticket-classifier:medium": "claude",
+		},
+		`{"nodes":{"triage":{"*":"codex.*"}}}`: {
+			"playbook-explore:small": "claude", "reference-discovery:small": "claude",
+			"ticket-selector:small": "codex", "ticket-batch-selector:medium": "codex", "ticket-classifier:medium": "codex",
+		},
 		`{"nodes":{"implement":{"*":"codex.*"}}}`: {
 			"ticket-worker:medium": "codex", "ticket-handler:large": "claude", "mockup-writer:medium": "claude",
 			"reviewer:large": "claude", "code-review-fit:medium": "claude", "playbook-explore:small": "claude",
@@ -119,6 +135,7 @@ func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 	for token, harness := range map[string]string{
 		"ticket-worker:medium": "claude", "playbook-explore:small": "codex", "mine:small": "codex",
 		"ticket-handler:large": "pi", "code-review-fit:medium": "pi", "mockup-writer:medium": "pi",
+		"ticket-selector:small": "pi", "ticket-batch-selector:medium": "pi", "ticket-classifier:medium": "pi",
 	} {
 		if got := mustResolve(t, g, token, "pi").Harness; got != harness {
 			t.Errorf("%s -> %s, want %s", token, got, harness)
@@ -145,7 +162,7 @@ func TestThreeGroupRoutingValueLoadsAndNewGroupsAreBuiltIn(t *testing.T) {
 			t.Errorf("bundle %q = %v, want the built-in node refusal", name, err)
 		}
 	}
-	for _, name := range []string{"orchestrate", "critique", "design"} {
+	for _, name := range []string{"orchestrate", "critique", "design", "triage"} {
 		raw := `{"bundles":{"` + name + `":{"harness":"codex","model":"m"}}}`
 		if err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err(); err != nil {
 			t.Errorf("legacy bundle %q = %v, want it to keep loading", name, err)
@@ -163,6 +180,8 @@ func TestLegacyGroupNodeCyclesLoadAndKeepLegacyParent(t *testing.T) {
 	// pointer is the healed role's listed "*" pointer: the pre-split parent
 	// when that holds, none (fall through to the caller) when it cycles too.
 	for _, tc := range []struct{ raw, token, want, pointer string }{
+		{`{"nodes":{"triage":{"*":"ticket-selector:*"}}}`, "ticket-selector:small", "ticket-selector:small -> explore:small -> small -> codex.small", "explore:*"},
+		{`{"nodes":{"triage":{"*":"ticket-selector:*"},"explore":{"*":"triage:*"}}}`, "ticket-selector:small", "ticket-selector:small -> small -> codex.small", ""},
 		{`{"nodes":{"design":{"*":"mockup-writer:*"}}}`, "mockup-writer:medium", "mockup-writer:medium -> implement:medium -> medium -> codex.medium", "implement:*"},
 		{`{"nodes":{"orchestrate":{"*":"ticket-handler:*"}}}`, "ticket-handler:large", "ticket-handler:large -> implement:large -> large -> codex.large", "implement:*"},
 		{`{"nodes":{"critique":{"*":"code-review-fit:*"}}}`, "code-review-fit:medium", "code-review-fit:medium -> review:medium -> medium -> codex.medium", "review:*"},
@@ -191,9 +210,13 @@ func TestLegacyGroupNodeCyclesLoadAndKeepLegacyParent(t *testing.T) {
 }
 
 func TestLegacyGroupCycleOverridesStillRefuseOrStayUnaffected(t *testing.T) {
-	raw := `{"nodes":{"design":{"*":"mockup-writer:*"},"mockup-writer":{"*":"design:*"}}}`
-	if err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err(); err == nil || !strings.Contains(err.Error(), "pointer cycle") {
-		t.Fatalf("authored cycle err = %v, want pointer cycle", err)
+	for _, raw := range []string{
+		`{"nodes":{"design":{"*":"mockup-writer:*"},"mockup-writer":{"*":"design:*"}}}`,
+		`{"nodes":{"triage":{"*":"ticket-classifier:*"},"ticket-classifier":{"*":"triage:*"}}}`,
+	} {
+		if err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err(); err == nil || !strings.Contains(err.Error(), "pointer cycle") {
+			t.Errorf("%s: authored cycle err = %v, want pointer cycle", raw, err)
+		}
 	}
 	g := groupGraph(t, `{"nodes":{"design":{"*":"claude.*"}}}`)
 	res, err := g.Resolve("mockup-writer:medium", "codex")
@@ -226,6 +249,7 @@ func chainRaw(head, selector string, links int) string {
 
 func TestLegacyGroupEightHopChainsKeepLoading(t *testing.T) {
 	for _, tc := range []struct{ head, role, token, parentVia string }{
+		{"triage", "ticket-selector", "ticket-selector:small", "explore"},
 		{"design", "mockup-writer", "mockup-writer:medium", "implement"},
 		{"orchestrate", "ticket-handler", "ticket-handler:large", "implement"},
 		{"critique", "code-review-fit", "code-review-fit:medium", "review"},
@@ -245,16 +269,21 @@ func TestLegacyGroupEightHopChainsKeepLoading(t *testing.T) {
 }
 
 func TestLegacyGroupEightHopChainsBothParentsFallToCaller(t *testing.T) {
-	// No role sits under implement here: one there would already have
-	// exceeded the limit before the split.
-	roles := slices.DeleteFunc(slices.Clone(groupTierRoles), func(r TierRole) bool { return r.Parent == "implement:*" })
-	g := NewTierGraph(roles, mustRouting(t, `{"nodes":{`+chainRaw("design", "*", 7)+`,"implement":{"*":"m1:*"},"m1":{"*":"m2:*"},"m2":{"*":"m3:*"},"m3":{"*":"m4:*"},"m4":{"*":"m5:*"},"m5":{"*":"m6:*"},"m6":{"*":"m7:*"},"m7":{"*":"codex.*"}}}`), nil, testHarnesses)
-	if err := g.Err(); err != nil {
-		t.Fatal(err)
-	}
-	res, err := g.Resolve("mockup-writer:medium", "claude")
-	if err != nil || res.Trace() != "mockup-writer:medium -> medium -> claude.medium" {
-		t.Fatalf("both overflow = %q, %v", res.Trace(), err)
+	for _, tc := range []struct{ group, parent, token, size string }{
+		{"design", "implement", "mockup-writer:medium", "medium"},
+		{"triage", "explore", "ticket-selector:small", "small"},
+	} {
+		// A role under the legacy parent would already overflow before the split.
+		roles := slices.DeleteFunc(slices.Clone(groupTierRoles), func(r TierRole) bool { return r.Parent == tc.parent+":*" })
+		raw := `{"nodes":{` + chainRaw(tc.group, "*", 7) + `,"` + tc.parent + `":{"*":"m1:*"},"m1":{"*":"m2:*"},"m2":{"*":"m3:*"},"m3":{"*":"m4:*"},"m4":{"*":"m5:*"},"m5":{"*":"m6:*"},"m6":{"*":"m7:*"},"m7":{"*":"codex.*"}}}`
+		g := NewTierGraph(roles, mustRouting(t, raw), nil, testHarnesses)
+		if err := g.Err(); err != nil {
+			t.Fatal(err)
+		}
+		res, err := g.Resolve(tc.token, "claude")
+		if want := tc.token + " -> " + tc.size + " -> claude." + tc.size; err != nil || res.Trace() != want {
+			t.Errorf("%s both overflow = %q, %v; want %q", tc.group, res.Trace(), err, want)
+		}
 	}
 }
 
@@ -274,8 +303,10 @@ func TestLegacyGroupPerSizeEightHopChainKeepsLoading(t *testing.T) {
 
 func TestLegacyGroupAuthoredOverlongChainsStillRefuse(t *testing.T) {
 	for name, raw := range map[string]string{
-		"nine-hop design chain": `{"nodes":{` + chainRaw("design", "*", 8) + `}}`,
-		"stored role edge":      `{"nodes":{` + chainRaw("design", "*", 7) + `,"mockup-writer":{"*":"design:*"}}}`,
+		"nine-hop triage chain":   `{"nodes":{` + chainRaw("triage", "*", 8) + `}}`,
+		"stored triage role edge": `{"nodes":{` + chainRaw("triage", "*", 7) + `,"ticket-classifier":{"*":"triage:*"}}}`,
+		"nine-hop design chain":   `{"nodes":{` + chainRaw("design", "*", 8) + `}}`,
+		"stored role edge":        `{"nodes":{` + chainRaw("design", "*", 7) + `,"mockup-writer":{"*":"design:*"}}}`,
 	} {
 		err := NewTierGraph(groupTierRoles, mustRouting(t, raw), nil, testHarnesses).Err()
 		if err == nil || !strings.Contains(err.Error(), "hops") {

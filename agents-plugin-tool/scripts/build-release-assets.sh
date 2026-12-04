@@ -31,6 +31,9 @@ test -s "$tool_dir/internal/wsdashboard/assets/generated/companion-scene-engine.
 test -s "$tool_dir/internal/wsdashboard/assets/generated/companion-scene-colosseum.mjs"
 test -s "$tool_dir/internal/wsdashboard/assets/generated/companion-scene-moraine.mjs"
 
+test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view.mjs"
+test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view-classic.mjs"
+
 python3 "$script_dir/generate-package-assets.py"
 python3 "$script_dir/generate-package-assets.py" --check
 

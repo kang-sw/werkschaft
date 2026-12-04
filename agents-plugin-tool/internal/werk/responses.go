@@ -59,6 +59,8 @@ type Request struct {
 	WebSearch *WebSearchRequest
 	// Effort is the reasoning effort; empty sends no reasoning setting.
 	Effort string
+	// OmitReasoning suppresses reasoning settings and encrypted replay requests.
+	OmitReasoning bool
 }
 
 // Usage is one response's figures.
@@ -369,12 +371,12 @@ func (r Request) bodyFor(provider wscred.ProviderID, dialect string) ([]byte, er
 	if len(w.Tools) > 0 {
 		w.ParallelToolCalls = true
 	}
-	if r.Effort != "" {
+	if !r.OmitReasoning && r.Effort != "" {
 		// A provider-exposed summary is asked for with the effort; opaque
 		// reasoning content comes back for the stateless replay.
 		w.Reasoning = &reasoningWire{Effort: r.Effort, Summary: "auto"}
 	}
-	if r.Effort != "" || provider == wscred.ProviderOpenAI {
+	if !r.OmitReasoning && (r.Effort != "" || provider == wscred.ProviderOpenAI) {
 		w.Include = []string{"reasoning.encrypted_content"}
 	}
 	return json.Marshal(w)
@@ -458,7 +460,12 @@ func (c *Client) Respond(ctx context.Context, req Request, h StreamHandler) (out
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, httpFailure(resp, secret, stall, cancel)
+		failure := httpFailure(resp, secret, stall, cancel)
+		var effortErr *EffortUnsupportedError
+		if errors.As(failure, &effortErr) {
+			effortErr.Requested = req.Effort
+		}
+		return nil, failure
 	}
 	timer := time.AfterFunc(stall, cancel)
 	defer timer.Stop()
@@ -511,7 +518,7 @@ func httpFailure(resp *http.Response, secret string, stall time.Duration, cancel
 		}
 	}
 	e.Message = Scrub(e.Message, secret)
-	return e
+	return detectEffortUnsupported(e, Scrub(string(raw), secret))
 }
 
 // parseRetryAfter reads a Retry-After value: whole seconds, or an HTTP date.

@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // generatedFS holds the compiled TypeScript frontend modules: agents-plugin-tool/
@@ -22,6 +23,15 @@ var generatedFS embed.FS
 // generatedAssetDir is where compiled modules live, under the assets directory
 // and under a dev source root alike.
 const generatedAssetDir = "generated"
+
+const wsViewModule = "ws-view.mjs"
+const wsViewClassicModule = "ws-view-classic.mjs"
+
+func init() {
+	wswhiteboard.RegisterGeneratedViewScript(func() ([]byte, error) {
+		return generatedAssetFrom(nil, wsViewClassicModule)
+	})
+}
 
 // generatedModuleName is the allow-list for module names: a bare *.mjs file
 // name. It rejects separators, drive and stream syntax (Windows "x.mjs:s"),

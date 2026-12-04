@@ -58,34 +58,48 @@ func TestElectronBreakawaySignalAndJobLifetimeMode(t *testing.T) {
 }
 
 func TestWindowsStrictBreakawayDoesNotFallback(t *testing.T) {
-	refused := errors.New("job forbids breakaway")
 	for _, tc := range []struct {
-		strict    bool
+		name      string
+		mode      detachMode
+		refused   error
 		wantCalls int
-	}{{true, 1}, {false, 2}} {
-		var flags []uint32
-		_, err := startWindowsDetachedWith(tc.strict, func(flag uint32) (*exec.Cmd, error) {
-			flags = append(flags, flag)
-			if len(flags) == 1 {
-				return nil, refused
+	}{
+		{"strict success", detachStrict, nil, 1},
+		{"strict denied", detachStrict, windows.ERROR_ACCESS_DENIED, 1},
+		{"strict other", detachStrict, windows.ERROR_FILE_NOT_FOUND, 1},
+		{"cold denied", detachCold, fmt.Errorf("wrapped: %w", windows.ERROR_ACCESS_DENIED), 2},
+		{"cold other", detachCold, windows.ERROR_FILE_NOT_FOUND, 1},
+		{"cold untyped", detachCold, errors.New("Access is denied."), 1},
+		{"replace denied", detachReplace, windows.ERROR_ACCESS_DENIED, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var flags []uint32
+			_, err := startWindowsDetachedWith(tc.mode, false, func(flag uint32) (*exec.Cmd, error) {
+				flags = append(flags, flag)
+				if len(flags) == 1 {
+					return nil, tc.refused
+				}
+				return &exec.Cmd{}, nil
+			}, func(*exec.Cmd) (bool, error) { t.Fatal("unexpected probe"); return false, nil },
+				func(*exec.Cmd) { t.Fatal("unexpected termination") }, func(string) {})
+			if len(flags) != tc.wantCalls {
+				t.Fatalf("flags=%v", flags)
 			}
-			return &exec.Cmd{}, nil
+			if flags[0]&windows.CREATE_BREAKAWAY_FROM_JOB == 0 {
+				t.Fatal("first attempt must request breakaway")
+			}
+			for _, flag := range flags {
+				if flag&windows.NORMAL_PRIORITY_CLASS == 0 {
+					t.Fatalf("flags %#x must include NORMAL_PRIORITY_CLASS", flag)
+				}
+			}
+			if tc.wantCalls == 1 {
+				if !errors.Is(err, tc.refused) {
+					t.Fatalf("refusal = %v", err)
+				}
+			} else if err != nil || flags[1]&windows.CREATE_BREAKAWAY_FROM_JOB != 0 {
+				t.Fatalf("cold fallback = %v, flags %v", err, flags)
+			}
 		})
-		if len(flags) != tc.wantCalls {
-			t.Fatalf("strict=%v: flags=%v", tc.strict, flags)
-		}
-		if flags[0]&windows.CREATE_BREAKAWAY_FROM_JOB == 0 {
-			t.Fatal("first attempt must request breakaway")
-		}
-		if flags[0]&windows.NORMAL_PRIORITY_CLASS == 0 {
-			t.Fatalf("first attempt flags %#x must include NORMAL_PRIORITY_CLASS", flags[0])
-		}
-		if tc.strict {
-			if !errors.Is(err, refused) {
-				t.Fatalf("strict refusal = %v", err)
-			}
-		} else if err != nil || flags[1]&windows.CREATE_BREAKAWAY_FROM_JOB != 0 || flags[1]&windows.NORMAL_PRIORITY_CLASS == 0 {
-			t.Fatalf("default fallback = %v, flags %v", err, flags)
-		}
 	}
 }

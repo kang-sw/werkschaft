@@ -231,18 +231,24 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.conv-reveal-pulse::after { animation: none; opacity: 0; }
 }
 
-/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, and C1 .sbn badge */
+/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, .ract, and C1 .sbn badge */
 :root:not([data-theme="light"]) {
   --rc-remote-green: #56d364;
   --sbn-accent: #67c7d6;
   --sbn-glow: rgb(103 199 214 / .42);
   --sbn-num: var(--wb-fg);
+  --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+  --ract-reply-ink: color-mix(in srgb, var(--wb-on-ph-reply) 74%, var(--wb-ph-reply));
+  --ract-compact-ink: color-mix(in srgb, var(--wb-warn-ink) 86%, var(--wb-muted-fg));
 }
 :root[data-theme="light"] {
   --rc-remote-green: #2ea043;
   --sbn-accent: #0b7a83;
   --sbn-glow: rgb(11 122 131 / .28);
   --sbn-num: var(--wb-fg);
+  --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+  --ract-reply-ink: var(--wb-ph-reply);
+  --ract-compact-ink: var(--wb-warn-ink);
 }
 
 .rail .s1 {
@@ -258,8 +264,43 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   container-name: rail-s1;
 }
 
+/* Priority 1 (.drslot/.chip) protected by min-width: min-content;
+   Priority 3 (.ract) uses contain: inline-size so it contributes 0px
+   to .drtail's min-content and collapses to 0px BEFORE .rid truncates. */
+.rail .drtail {
+  min-width: min-content;
+  gap: 0;
+}
+.rail .drtail > .chip {
+  flex: none;
+  margin-left: 6px;
+}
+.rail .ract {
+  flex: 1 1 0;
+  min-width: 0;
+  contain: inline-size;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  text-indent: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ract-muted);
+}
+.rail .ract[data-act="reply"] {
+  color: var(--ract-reply-ink);
+  font-weight: 550;
+}
+.rail .ract[data-act="compacting"] {
+  color: var(--ract-compact-ink);
+}
+
 .rail .drslot {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   margin-left: 4px;
   text-align: right;
@@ -336,16 +377,16 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 1px;
   vertical-align: middle;
   user-select: none;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   height: 18px;
-  padding: 1px 2px 0 0;
-  white-space: nowrap;
+  padding: 1px 6px 0 0;
   cursor: default;
 }
+.rail .sbn[data-digits="2"] { padding-right: 10px; }
+.rail .sbn[data-digits="3"] { padding-right: 14px; }
 .rail .sbn .i {
   display: block;
   flex: none;
@@ -358,23 +399,71 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   animation: sbn-breathe-soft 2.8s ease-in-out infinite;
 }
 .rail .sbn .d-sbn-sub {
-  position: static;
-  flex: 0 0 auto;
+  position: absolute;
+  right: 0;
+  bottom: 0;
   font-family: var(--wb-sans);
   font-size: 8.5px;
   font-weight: 750;
   line-height: 1;
   letter-spacing: -.03em;
   color: var(--sbn-num);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  text-shadow: none;
+  text-shadow:
+    0 0 2px var(--rs-ground),
+    1px 0 0 var(--rs-ground),
+    -1px 0 0 var(--rs-ground),
+    0 1px 0 var(--rs-ground),
+    0 -1px 0 var(--rs-ground);
 }
 :root[data-animation-paused] .rail .sbn .i,
 .rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .rail .sbn,
   .rail .sbn .i { animation: none; }
+}
+
+/* Worktree gutter fold toggle & collapsed status roll-up (Options D + B; hosted here to keep dashboard-rail.css under 40,960 B). */
+.rail .wthd:not(.worktree-selected):not(:focus-visible):hover { background: var(--wb-wash); }
+.rail .wthd-tog { isolation: isolate; position: absolute; left: 7px; top: 0; bottom: 0; width: 18px; height: auto; padding: 0; border: 0; border-radius: 5px; display: inline-grid; place-items: center; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: 0; transition: opacity .14s ease, background .12s ease, color .12s ease; }
+/* The transparent target stops at x=25px, before the label at x=28px.
+   Row-relative top/bottom keep it out of adjacent rows; ancestors have no left inset. */
+.rail .wthd-tog::before { content: ""; position: absolute; inset: 0 0 0 -7px; }
+.rail .wthd-tog::after { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 5px; background: var(--wt-toggle-fill, transparent); transition: background .12s ease; pointer-events: none; z-index: -1; }
+.rail .wthd-tog .i { width: 12px; height: 12px; stroke-width: 1.9; transition: transform .15s ease; }
+.rail .wthd:hover > .wthd-tog,
+.rail .wthd:focus-within > .wthd-tog,
+.rail .wthd-tog:focus-visible { opacity: .82; }
+@media (hover: none) { .rail .wthd-tog { opacity: .5; } }
+.rail .wthd-tog:hover { opacity: 1; color: var(--wb-fg); --wt-toggle-fill: var(--wb-muted); }
+.rail .wthd-tog:focus-visible { outline: none; }
+.rail .wthd-tog:focus-visible::after { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rail .rwt.wtcol > .rsessions { display: none; }
+.rail .rwt.wtcol > .wthd { border-radius: 6px; background: color-mix(in srgb, var(--wb-fg) 4.5%, transparent); }
+.rail .rwt.wtcol > .wthd:hover { background: color-mix(in srgb, var(--wb-fg) 8%, transparent); }
+.rail .rwt.wtcol > .wthd > .wthd-tog { opacity: 1; --wt-toggle-fill: color-mix(in srgb, var(--wb-primary) 15%, transparent); color: var(--wb-primary); }
+.rail .rwt.wtcol > .wthd > .wthd-tog:hover,
+.rail .rwt.wtcol > .wthd > .wthd-tog:focus-visible { opacity: 1; --wt-toggle-fill: color-mix(in srgb, var(--wb-primary) 25%, transparent); color: var(--wb-primary); }
+.rail .rwt.wtcol > .wthd > .wthd-tog .i { transform: rotate(-90deg); }
+.rail .rwt.wtcol.wtcur > .wthd { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.rail .rwt.wtcol.wtcur > .wthd:hover { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
+.rail .rwt.wtcol.wtcur > .wthd::before { content: ""; position: absolute; left: 2px; top: 4px; bottom: 4px; width: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; }
+.rail .rwt.wtcol.wtcur > .wthd .wt-rollup-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); }
+.rail .wt-rollup { display: none; flex: none; align-items: center; gap: 5px; padding-left: 4px; }
+.rail .rwt.wtcol > .wthd > .wt-rollup { display: inline-flex; order: 1; }
+.rail .rwt.wtcol > .wthd > :is(.rnew, .r-config-gear, .rficons, .rpwt, .rdel, .gs) { order: 2; }
+@media (hover: hover) {
+  .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .rnew,
+  :root[data-can-control] .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .r-config-gear:not([aria-current="page"]) { display: none; }
+  .rail .rwt.wtcol > .wthd:hover > .wt-rollup,
+  .rail .rwt.wtcol > .wthd:focus-within > .wt-rollup { display: none; }
+}
+.rail .wt-rollup-cnt { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }
+.rail .wt-rollup-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-accent-policy); box-shadow: 0 0 0 1.5px var(--wb-card); flex: none; }
+.rail .wt-rollup-run { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--wb-primary); flex: none; }
+.rail .wt-rollup-sbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
+.rail .wthd .wt-rollup-sbn .i { width: 11px; height: 11px; color: var(--sbn-accent); filter: drop-shadow(0 0 2px var(--sbn-glow)); }
+@media (prefers-reduced-motion: reduce) {
+  .rail .wthd, .rail .wthd-tog, .rail .wthd-tog::after, .rail .wthd-tog .i { transition: none; }
 }
 
 

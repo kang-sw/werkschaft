@@ -23,6 +23,9 @@ func restrictDir(dir string) error { return os.Chmod(dir, 0o700) }
 // harness home is owner-only (0700 on POSIX).
 func RestrictPrivateDir(dir string) error { return os.Chmod(dir, 0o700) }
 
+// RestrictPrivateFile ensures an existing credential file is owner-only (0600).
+func RestrictPrivateFile(name string) error { return os.Chmod(name, 0o600) }
+
 func replaceCredentialFile(staged, current string) error {
 	return wsstate.AtomicReplaceFile(staged, current)
 }

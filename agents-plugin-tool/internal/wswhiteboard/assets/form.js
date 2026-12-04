@@ -116,7 +116,7 @@
       return state === "ans" ? answered : state === "held" ? held && !answered : !answered && !held;
     }) || asks;
     for (var p = target; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
-    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "smooth" });
+    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
     target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
@@ -265,7 +265,7 @@
         e.preventDefault();
         if (/^p[1-9]/.test(id) && history.loadTarget && history.loadTarget(doc, id)) return;
         for (var d = el.parentElement; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
-        history.navigate(el);
+        history.navigate(el, { behavior: "instant" });
         el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
       });
     });

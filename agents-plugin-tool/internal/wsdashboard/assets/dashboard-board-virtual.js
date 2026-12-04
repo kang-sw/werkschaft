@@ -183,7 +183,7 @@
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
     var k = topicKey(s);
     if (s.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) { if (typeof boardStubWant === "function") boardStubWant(s); return false; }
-    var upd = !(o && o.fromReconcile) && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
+    var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
@@ -239,7 +239,11 @@
     if (k === null || k === undefined) return null;
     var b = typeof region === "function" ? region("board") : null;
     var hit = b && b.querySelector ? b.querySelector('section.topic[data-topic="' + vpEsc(k) + '"]') : null;
-    return hit || (typeof anchorNode === "function" ? anchorNode("t:" + k) : null);
+    if (hit) return hit;
+    var pv = doc.querySelector ? doc.querySelector('.overview-preview-stage > section.topic[data-topic="' + vpEsc(k) + '"]') : null;
+    if (pv) return pv;
+    var anc = typeof anchorNode === "function" ? anchorNode("t:" + k) : null;
+    return anc && !anc.hasAttribute("data-overview-placeholder") ? anc : null;
   }
   function virtualHydrateForTarget(id) {
     if (!id) return false;

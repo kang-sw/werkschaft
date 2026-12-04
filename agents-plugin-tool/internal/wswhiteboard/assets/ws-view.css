@@ -1369,7 +1369,7 @@
   background-image: radial-gradient(circle, var(--wsv-canvas-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
-.wsv-zoom-scaler { position: relative; transform-origin: center center; transition: transform 140ms var(--wsv-ease); }
+.wsv-zoom-scaler { position: relative; transform-origin: center center; }
 
 
 @media (prefers-reduced-motion: reduce) {

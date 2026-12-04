@@ -137,7 +137,7 @@ func TestHistoryLazyTargetAfterConcurrentPrefetchUnderNode(t *testing.T) {
 	runLazyHistoryScript(t, `(async function(){
   for(var claimed of [false,true]){
     root=templates(parse(topic(true,'')));watches=[];requests=[];jumps=[];
-    window.wbHistory.init(root);
+    window.wbHistory.init(root);await drain();
     var near=watches.find(w=>w.opt.margin==='800px');
     if(!near)throw Error('near-view prefetch was not armed');
     near.opt.onChange({visible:true});

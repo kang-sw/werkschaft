@@ -98,20 +98,146 @@
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
     var st = { disposed: false, loading: true, packs: [], active: "", level: "off", busy: false, feedback: null, ready: "", official: { state: "idle", text: "" }, officialId: "", byoId: "" };
+    var agents = { data: null, loading: false, error: false, seq: 0, saving: false, values: {} };
     var root = el("div", "wob-step wob-vrm");
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
 
     function load() {
-      return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(LEVEL_KEY), ctx.config(ENABLED_KEY)]).then(function (r) {
+      return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(LEVEL_KEY), ctx.config(ENABLED_KEY), ctx.config("dashboard.companion_work_tier"), ctx.config("dashboard.companion_body_tier")]).then(function (r) {
         if (st.disposed) return;
         st.loading = false;
         st.packs = r[0].ok ? vrmPacks(r[0].data) : [];
         st.active = typeof r[1] === "string" ? r[1] : "";
         st.level = readLevel(r[2], r[3]);
+        agents.values.work = normalizedTier(r[4]);
+        agents.values.body = normalizedTier(r[5]);
         render();
       });
     }
+
+    function normalizedTier(value) {
+      return typeof value === "string" && value.trim().toLowerCase() !== "auto" ? value.trim().toLowerCase() : "";
+    }
+    function loadAgents() {
+      var seq = ++agents.seq;
+      agents.loading = true;
+      agents.error = false;
+      return ctx.api("/api/companion/agents").then(function (r) {
+        if (st.disposed || seq !== agents.seq) return;
+        agents.loading = false;
+        agents.data = r.ok && r.data && r.data.resolved_agents || null;
+        agents.error = !agents.data;
+        render();
+      });
+    }
+    function saveAgent(id, key, value) {
+      if (st.disposed || agents.saving) return;
+      var previous = agents.values[id];
+      agents.seq++; // An earlier GET must not publish during or after this write.
+      agents.loading = false;
+      agents.saving = true; // Serialize writes across both roles.
+      agents.values[id] = value;
+      render();
+      (value ? ctx.setConfig(key, value) : ctx.resetConfig(key)).then(function (r) {
+        if (st.disposed) return;
+        agents.saving = false;
+        if (r.ok) {
+          ctx.remember(key, value || "auto");
+          loadAgents();
+        } else {
+          agents.values[id] = previous;
+          st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
+        }
+        render();
+      });
+    }
+    function agentControls() {
+      if (!agents.data && !agents.loading && !agents.error && !agents.saving) loadAgents();
+      var section = tier("agents", "js.settings.companion.agents.title", false);
+      section.appendChild(el("p", "wob-tier-text", t("js.settings.companion.agents.sub")));
+      var options = agents.data && Array.isArray(agents.data.options) ? agents.data.options : [];
+      var roles = [
+        ["work", "dashboard.companion_work_tier", "js.settings.key.dashboard.companion_work_tier.label", "js.settings.companion.agents.work_hint"]
+      ];
+      if (st.level === "avatar") roles.push(
+        ["body", "dashboard.companion_body_tier", "js.settings.key.dashboard.companion_body_tier.label", "js.settings.companion.agents.body_hint"]);
+      var terms = false;
+      roles.forEach(function (role) {
+        var id = role[0], key = role[1], current = agents.values[id] || "";
+        var row = el("div", "wob-agent");
+        row.setAttribute("data-companion-agent-role", id);
+        var label = el("label", "wob-agent-label", t(role[2]));
+        var select = el("select", "wob-agent-select");
+        select.setAttribute("data-onboarding-agent", id);
+        select.setAttribute("aria-label", t(role[2]));
+        select.disabled = agents.saving;
+        // Always offer auto, even when an older daemon omits it.
+        var auto = el("option", "", t("js.settings.companion.agents.auto"));
+        auto.value = "";
+        select.appendChild(auto);
+        options.forEach(function (option) {
+          if (!option || typeof option.value !== "string" || option.kind === "auto" || option.value === "auto" || !option.value) return;
+          var name = option.kind === "alias" && option.target ? option.value + " → " + option.target : option.value;
+          var text = [option.model || t("js.settings.companion.agents.default_model"), option.effort].filter(Boolean).join(" · ");
+          var item = el("option", "", name + " — " + text);
+          item.value = option.value;
+          select.appendChild(item);
+        });
+        if (current && !Array.from(select.options).some(function (o) { return o.value === current; })) {
+          var custom = el("option", "", t("js.settings.companion.agents.custom", current));
+          custom.value = current;
+          select.appendChild(custom);
+        }
+        select.value = current; // Snapshot/local save owns selection, never an older readback.
+        select.addEventListener("change", function () { saveAgent(id, key, select.value); });
+        label.appendChild(select);
+        row.appendChild(label);
+        row.appendChild(el("p", "wob-tier-note", t(role[3])));
+        var res = agents.data && agents.data[id];
+        var kind = "", text = t("js.settings.companion.agents.loading");
+        if (agents.error) {
+          kind = "warn";
+          text = t("js.settings.companion.agents.load_failed");
+        } else if (res) {
+          kind = !res.available ? "fail" : res.fallback_reason ? "warn" : "ok";
+          text = res.available
+            ? [res.harness, res.model || t("js.settings.companion.agents.default_model"), res.effort].filter(Boolean).join(" · ")
+            : t("js.settings.companion.agents.unavailable");
+        }
+        var pill = el("span", "wob-agent-readback" + (kind ? " " + kind : ""), text);
+        pill.setAttribute("data-companion-agent-readback", id);
+        pill.setAttribute("role", "status");
+        if (res && res.bundle) pill.title = res.bundle;
+        row.appendChild(pill);
+        if (!agents.error && res && res.fallback_reason) {
+          var reason = el("p", "wob-tier-note", t("js.settings.companion.agents.fallback", res.fallback_reason));
+          reason.setAttribute("data-companion-agent-fallback", id);
+          row.appendChild(reason);
+        }
+        if (!agents.error && res && res.available === true && !current && options.length === 1 &&
+            (options[0].kind === "auto" || options[0].value === "auto")) {
+          var hint = el("p", "wob-tier-note", t("js.onboarding.vrm.agents_default_hint"));
+          hint.setAttribute("data-onboarding-agent-default", id);
+          var settings = button("wob-link", t("js.onboarding.view_in_settings"), function () { ctx.openSettings("/settings?section=agents"); });
+          settings.setAttribute("data-onboarding-agent-settings", id);
+          hint.appendChild(settings);
+          row.appendChild(hint);
+        }
+        // Options identify aliases/bundles; a missing explicit slot still targets its prefix.
+        var option = options.find(function (o) { return o && o.value === current; });
+        if (current && (option ? option.harness : current.split(".")[0]) === "agy") terms = true;
+        section.appendChild(row);
+      });
+      if (terms) {
+        var notice = el("p", "wob-tier-note", t("js.lead.agy.terms"));
+        notice.setAttribute("data-companion-agent-terms", "1");
+        notice.setAttribute("role", "note");
+        section.appendChild(notice);
+      }
+      return section;
+    }
+
     function reloadPacks(extra) {
       return ctx.api("/api/companion/packs").then(function (r) {
         if (st.disposed) return;
@@ -321,6 +447,15 @@
       else if (st.level === "messenger") s.appendChild(messengerReady());
       else if (st.active) s.appendChild(ready("avatar", t("js.onboarding.vrm.ready", activeName())));
       else s.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.avatar_note")));
+      if (st.level === "avatar") {
+        var persona = el("div", "wob-persona");
+        persona.setAttribute("data-onboarding-persona-note", "1");
+        persona.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.persona_note")));
+        var pick = button("wob-link-pill", t("js.onboarding.vrm.pick_persona"), function () { ctx.openSettings("/settings?section=companion_soul"); });
+        pick.setAttribute("data-onboarding-persona", "1");
+        persona.appendChild(pick);
+        s.appendChild(persona);
+      }
       return s;
     }
     // optIn is the collapsed avatar tier below the avatar level: one dimmed,
@@ -507,6 +642,7 @@
       }
       root.setAttribute("data-state", st.packs.length ? "populated" : "empty");
       root.appendChild(choice());
+      if (st.level !== "off") root.appendChild(agentControls());
       if (st.level === "avatar") {
         root.appendChild(cast());
         if (st.packs.length) root.appendChild(installed());
@@ -524,7 +660,7 @@
     render();
     load();
     return {
-      dispose: function () { st.disposed = true; root.remove(); },
+      dispose: function () { st.disposed = true; agents.seq++; root.remove(); },
       handleFile: handleFile,
       official: official,
       setLevel: setLevel

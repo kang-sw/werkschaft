@@ -327,6 +327,11 @@ var wsSettingsChoiceLabels = {
       case "daemon-bridge-req": handleSettingsDaemonBridgeReq(message); break;
     }
   });
+  document.addEventListener("keydown", function (e) {
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "F12" && !e.repeat) {
+      e.preventDefault(); send("key", {key: "frontend-dump"});
+    }
+  });
   document.addEventListener("pointerdown", function () { send("press"); }, true);
   document.addEventListener("keydown", function (event) {
     if (event.code === "Backquote" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing) {

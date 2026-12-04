@@ -26,6 +26,13 @@ func TestFrontendViewportFirstSwitchContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-viewport-first-switch.test.js")
 }
 
+func TestFrontendLoafPhase1Contracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	runNodeTestSuite(t, "frontend-loaf-phase1.test.js")
+}
+
 func TestFrontendLoafPhase2Contracts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -57,4 +64,13 @@ func TestFrontendDiagramSheetContracts(t *testing.T) {
 func TestFrontendLoafHotfixContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/loaf-hotfix.test.cjs")
 	runNodeTestSuite(t, "../wswhiteboard/testdata/loaf-hotfix.test.cjs")
+}
+
+func TestFrontendRailLayoutContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-rail-layout.test.js")
+}
+
+func TestFrontendCompanionFrameCostContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-frame-cost.test.js")
+	runNodeTestSuite(t, "frontend-companion-pass-through.test.js")
 }

@@ -51,6 +51,24 @@ type correlatedWSTools interface {
 	CallCorrelated(context.Context, string, json.RawMessage, string) (CallResult, error)
 }
 
+// RequestProjection is a request snapshot. Input's slice header is cloned;
+// its element byte slices are read-only and must not be mutated.
+type RequestProjection struct {
+	Turn         int
+	Model        string
+	Instructions string
+	Input        []json.RawMessage
+}
+
+// TurnResult describes a completed, flushed turn.
+type TurnResult struct {
+	Turn          int
+	TurnID        string
+	Reason        string
+	Error         string
+	TranscriptLen int
+}
+
 // Config is what an Agent runs with.
 type Config struct {
 	// Dir is the session directory the conversation file lives under.
@@ -61,10 +79,15 @@ type Config struct {
 	Ephemeral bool
 	// Root and Cwd are the worktree root and the working directory;
 	// Authority is the worker's permission level.
-	Root, Cwd string
-	Authority Authority
-	Model     string
-	Effort    string
+	Root, Cwd     string
+	Authority     Authority
+	Model         string
+	Effort        string
+	OmitReasoning bool
+	// OnEffortUnsupported learns endpoint capabilities on every effort rejection.
+	OnEffortUnsupported func(model, requested string, supported []string)
+	// NormalizeEffort consults the host's memory-only learned capabilities before each request.
+	NormalizeEffort func(model, effort string) (string, bool)
 	// Provider and Dialect identify the active model endpoint when Endpoint is
 	// not a *Client (e.g. a test double). When Endpoint is a *Client with a
 	// non-empty Provider, the client's Provider and Dialect take precedence.
@@ -103,6 +126,15 @@ type Config struct {
 	// AfterToolBatch observes all results of one model response. A true result
 	// ends the turn at that boundary before any further model or tool work.
 	AfterToolBatch func(context.Context) bool
+	// SummarizeCompaction optionally supplies seven prose fields off the primary
+	// model. Unhandled, errored or invalid results fall back to self-summary.
+	SummarizeCompaction func(context.Context, CompactionSummaryRequest) ([]string, bool, error)
+	// TransformInput projects each outgoing request outside the agent lock.
+	// Its result never replaces the transcript or changes the recovery log.
+	TransformInput func(context.Context, RequestProjection) ([]json.RawMessage, error)
+	// AfterTurn observes a flushed turn after LineTurnEnd, outside the lock and
+	// before the next command. Its context follows the host, even after abort.
+	AfterTurn func(context.Context, TurnResult)
 
 	// Now is the clock (nil is time.Now). Sleep waits for d or the context
 	// (nil is a timer). Backoff is the delay before retry n, one-based (nil is
@@ -192,20 +224,23 @@ type Agent struct {
 	mutationMu   sync.Mutex
 	mutationCall *activeMutationCall
 
-	mu             sync.Mutex
-	model          string
-	effort         string
-	session        string
-	transcript     []json.RawMessage
-	steers         []Steer
-	turn           int
-	journal        turnJournal
-	tools          map[string]toolEntry
-	defs           []ToolDef
-	toolsDone      bool
-	toolsAuthority Authority
-	resumed        int
-	repaired       int
+	mu     sync.Mutex
+	model  string
+	effort string
+	// requestedEffort survives model-specific normalization and refusals.
+	requestedEffort string
+	omitReasoning   bool
+	session         string
+	transcript      []json.RawMessage
+	steers          []Steer
+	turn            int
+	journal         turnJournal
+	tools           map[string]toolEntry
+	defs            []ToolDef
+	toolsDone       bool
+	toolsAuthority  Authority
+	resumed         int
+	repaired        int
 
 	// The last turn's account, for a status ask: whether a turn runs, the
 	// final reply and end of the last one, and the steers it took.
@@ -280,9 +315,13 @@ func New(cfg Config) (*Agent, error) {
 		store: store,
 		out:   &emitter{out: cfg.Out, emit: cfg.Emit, now: now},
 		now:   now,
-		model: cfg.Model, effort: cfg.Effort, session: session,
+		model: cfg.Model, effort: cfg.Effort, requestedEffort: cfg.Effort, omitReasoning: cfg.OmitReasoning, session: session,
 		transcript: items, resumed: len(items),
 		journal: initial, turn: initial.number,
+	}
+	if cfg.NormalizeEffort != nil {
+		a.effort, a.omitReasoning = cfg.NormalizeEffort(a.model, a.requestedEffort)
+		a.omitReasoning = a.omitReasoning || cfg.OmitReasoning
 	}
 	if !cfg.Ephemeral {
 		a.skills = make(map[string]Skill, len(cfg.Skills))
@@ -325,6 +364,9 @@ func (a *Agent) Reset() error {
 		return errors.New("werk: cannot reset while a turn is running")
 	}
 	a.transcript = nil
+	a.effort = a.cfg.Effort
+	a.requestedEffort = a.cfg.Effort
+	a.omitReasoning = a.cfg.OmitReasoning
 	a.steers = nil
 	a.turn = 0
 	a.journal = turnJournal{}
@@ -500,7 +542,7 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				err = a.runDurableTurn(tctx, ctx, cmd)
 				return
 			}
-			a.runTurn(tctx, cmd.Text)
+			a.runTurn(tctx, ctx, cmd.Text)
 		}(done)
 	}
 	defer func() {
@@ -597,11 +639,16 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				}
 			case CmdSet:
 				a.mu.Lock()
+				if c.Model != "" || c.Effort != nil {
+					a.omitReasoning = false
+				}
 				if c.Model != "" {
 					a.model = c.Model
+					a.effort = a.requestedEffort
 				}
 				if c.Effort != nil {
 					a.effort = *c.Effort
+					a.requestedEffort = *c.Effort
 				}
 				a.mu.Unlock()
 			}
@@ -653,7 +700,7 @@ func (a *Agent) hasSteers() bool {
 }
 
 // runTurn runs one user turn to its end and reports it.
-func (a *Agent) runTurn(ctx context.Context, text string) {
+func (a *Agent) runTurn(ctx, host context.Context, text string) {
 	a.mu.Lock()
 	a.turn++
 	turn := a.turn
@@ -664,7 +711,7 @@ func (a *Agent) runTurn(ctx context.Context, text string) {
 		if recover() != nil {
 			result = durableEnd{Reason: ReasonError, Error: "the werk turn failed unexpectedly"}
 		}
-		a.endTurn(turn, result)
+		a.endTurn(host, turn, result)
 	}()
 	a.out.line(Line{T: LineTurnStart, Turn: turn})
 	a.out.line(Line{T: LineUser, Turn: turn, Text: text})
@@ -672,10 +719,10 @@ func (a *Agent) runTurn(ctx context.Context, text string) {
 	result, _ = a.loop(ctx, nil, turn, "", a.newTurnSearchBudget(0))
 }
 
-func (a *Agent) endTurn(turn int, result durableEnd) {
+func (a *Agent) endTurn(host context.Context, turn int, result durableEnd) {
 	// Complete the log before publishing the turn end, including after an
 	// interrupt. On a log failure the existing notice reports the cause.
-	a.log.Flush()
+	flushErr := a.log.Flush()
 	a.mu.Lock()
 	a.running, a.lastReason, a.lastError = false, result.Reason, result.Error
 	a.mu.Unlock()
@@ -689,6 +736,24 @@ func (a *Agent) endTurn(turn int, result durableEnd) {
 		UsageLimit: result.UsageLimit,
 		PlanPaused: result.PlanPaused,
 	})
+	if flushErr == nil {
+		a.afterTurn(host, turn, "", result)
+	}
+}
+
+// A hook cannot change the outcome of an already committed turn.
+func (a *Agent) afterTurn(host context.Context, turn int, turnID string, result durableEnd) {
+	if a.cfg.AfterTurn == nil {
+		return
+	}
+	if host == nil {
+		host = context.Background()
+	}
+	a.mu.Lock()
+	n := len(a.transcript)
+	a.mu.Unlock()
+	defer func() { _ = recover() }()
+	a.cfg.AfterTurn(host, TurnResult{Turn: turn, TurnID: turnID, Reason: result.Reason, Error: result.Error, TranscriptLen: n})
 }
 
 func classifyTurnError(err error) durableEnd {
@@ -886,15 +951,35 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 	if limit <= 0 {
 		limit = DefaultMaxRetries
 	}
+	effortRetried := false
 	for attempt := 0; ; attempt++ {
-		wsReq, reserved := budget.reserve()
 		a.mu.Lock()
+		if a.cfg.NormalizeEffort != nil {
+			effort, omit := a.cfg.NormalizeEffort(a.model, a.requestedEffort)
+			a.effort = effort
+			a.omitReasoning = a.omitReasoning || omit
+		}
 		req := Request{
-			Model: a.model, Effort: a.effort, Instructions: a.instructions(),
+			Model: a.model, Effort: a.effort, OmitReasoning: a.omitReasoning, Instructions: a.instructions(),
 			Input: append([]json.RawMessage(nil), a.transcript...), Tools: a.defs,
-			WebSearch: wsReq,
 		}
 		a.mu.Unlock()
+		if a.cfg.TransformInput != nil {
+			projected, err := a.cfg.TransformInput(ctx, RequestProjection{Turn: turn, Model: req.Model, Instructions: req.Instructions, Input: req.Input})
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			switch {
+			case err != nil:
+				a.out.line(Line{T: LineNotice, Turn: turn, Text: "Input projection fell back to the transcript: " + Scrub(err.Error(), a.cfg.SummarySecrets...)})
+			case len(projected) == 0 && len(req.Input) > 0:
+				a.out.line(Line{T: LineNotice, Turn: turn, Text: "Input projection was empty; using the transcript"})
+			case len(projected) > 0:
+				req.Input = projected
+			}
+		}
+		wsReq, reserved := budget.reserve()
+		req.WebSearch = wsReq
 		resp, err := a.cfg.Endpoint.Respond(ctx, req, a.streamHandler(turn))
 		if err == nil {
 			if resp != nil {
@@ -910,6 +995,30 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var effortErr *EffortUnsupportedError
+		if errors.As(err, &effortErr) {
+			requested := req.Effort
+			if a.cfg.OnEffortUnsupported != nil {
+				a.cfg.OnEffortUnsupported(req.Model, requested, append([]string(nil), effortErr.Supported...))
+			}
+			fallback, changed := SelectFallbackEffort(requested, effortErr.Supported)
+			changed = changed || (fallback == "" && !req.OmitReasoning)
+			if changed {
+				a.mu.Lock()
+				a.effort = fallback
+				a.omitReasoning = fallback == ""
+				a.mu.Unlock()
+			}
+			if !effortRetried && changed {
+				effortRetried = true
+				// A 400 refusal ran no search; preserve its reservation.
+				if budget != nil {
+					budget.remaining += reserved
+				}
+				attempt--
+				continue
+			}
 		}
 		delay, ok := Retryable(err)
 		if !ok || attempt >= limit {

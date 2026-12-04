@@ -53,6 +53,8 @@ type ModelChoice struct {
 	ID          string `json:"id"`
 	Provider    string `json:"provider,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
+	// Efforts is the optional provider/model-specific capability list.
+	Efforts []string `json:"efforts,omitempty"`
 	// Thinking reports whether the model takes a reasoning effort; absent
 	// when the harness does not say.
 	Thinking      *bool `json:"thinking,omitempty"`
@@ -456,6 +458,11 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 			if c.models != nil {
 				h.Models = c.models
 			}
+			if refresh, ok := backend.(interface {
+				refreshModelEfforts([]ModelChoice) []ModelChoice
+			}); ok {
+				h.Models = refresh.refreshModelEfforts(h.Models)
+			}
 			h.Efforts = c.efforts
 			if h.Error == "" {
 				h.Error = c.err
@@ -751,6 +758,11 @@ func (s *Support) pickers(skip map[string]bool) (out []SupportHarness, pending b
 		}
 		if c.models != nil {
 			h.Models = c.models
+		}
+		if refresh, ok := reg.Backend.(interface {
+			refreshModelEfforts([]ModelChoice) []ModelChoice
+		}); ok {
+			h.Models = refresh.refreshModelEfforts(h.Models)
 		}
 		if c.efforts != nil {
 			h.Efforts = c.efforts

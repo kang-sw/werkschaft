@@ -1,0 +1,244 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+func nativeDiscardPastGrace(rec Record, now time.Time) bool {
+	if rec.ClosedAt == "" || rec.HolderID != "" || rec.nativeDiscardedForClose() {
+		return false
+	}
+	if !rec.Lead {
+		return true
+	}
+	at, err := time.Parse(time.RFC3339, rec.ClosedAt)
+	return err == nil && !at.IsZero() && now.Sub(at) >= nativeDiscardLeadGrace
+}
+
+// SweepClosedNativeDiscards retries children immediately and retires native
+// lead transcripts after their reopen grace. Ineligible rows stay RAM-only.
+func (r *Runner) SweepClosedNativeDiscards(ctx context.Context) int {
+	if r == nil || !r.started.Load() || !r.startupReady() {
+		return 0
+	}
+	now := r.opts.Now()
+	eligible := func(id string, s closedSummary) bool {
+		_, draining := r.deadBindings[id]
+		return r.convs[id] == nil && !r.parked[id] && !draining &&
+			r.nativeDiscarder(s.state.Backend) != nil && nativeDiscardPastGrace(s.record(), now)
+	}
+	var ids []string
+	r.mu.Lock()
+	for id, s := range r.closedIndex {
+		if eligible(id, s) {
+			ids = append(ids, id)
+		}
+	}
+	r.mu.Unlock()
+	discarded := 0
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		func() {
+			unlock, err := wsdashboard.LockRegistration(r.opts.Dir, id)
+			if err != nil {
+				r.logNativeDiscardWarning(Record{ReplyID: id}, err)
+				return
+			}
+			defer unlock()
+			r.mu.Lock()
+			s, found := r.closedIndex[id]
+			ok := found && eligible(id, s)
+			r.mu.Unlock()
+			if !ok {
+				return
+			}
+			rec, ok := r.loadClosedRecord(id)
+			if !ok || !nativeDiscardPastGrace(rec, now) {
+				return
+			}
+			d := r.nativeDiscarder(rec.Backend)
+			if d == nil || rec.SessionID != "" && r.managedSlotsRoot() == "" {
+				return
+			}
+			if rec.SessionID != "" {
+				if r.hasOtherBackendSessionRef(rec.ReplyID, rec.Backend, rec.SessionID, now) {
+					return
+				}
+				if err := d.DiscardNativeSession(ctx, r.nativeDiscardSpec(rec)); err != nil {
+					r.logNativeDiscardWarning(rec, err)
+					return
+				}
+			}
+			rec.NativeDiscardedAt = now.UTC().Format(time.RFC3339)
+			if err := r.persistClosedNativeRecord(rec); err != nil {
+				r.logNativeDiscardWarning(rec, err)
+				return
+			}
+			discarded++
+		}()
+	}
+	return discarded
+}
+
+func (r *Runner) orphanSweepWarning(format string, args ...any) {
+	if r != nil && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "agent: orphan native session sweep skipped: "+format+"\n", args...)
+	}
+}
+
+// buildProtectedNativeSessionCensus unions every authority, including legacy
+// disk projections. Any unreadable source makes absence unprovable.
+func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[string]map[string]bool, bool) {
+	if r == nil || !r.started.Load() || !r.startupReady() {
+		r.orphanSweepWarning("runner startup not complete")
+		return nil, false
+	}
+	protected := map[string]map[string]bool{}
+	seen := map[string]Record{}
+	var convs []*conv
+	var records []Record
+	cold := map[string]closedSummary{}
+	parked := map[string]bool{}
+	r.mu.Lock()
+	for _, c := range r.convs {
+		convs = append(convs, c)
+	}
+	for id, yes := range r.parked {
+		parked[id] = yes
+	}
+	for _, rec := range r.closed {
+		records = append(records, rec)
+	}
+	for id, s := range r.closedIndex {
+		cold[id] = s
+	}
+	for _, binding := range r.deadBindings {
+		records = append(records, binding.rec)
+		parked[binding.rec.ReplyID] = true
+	}
+	r.mu.Unlock()
+	add := func(rec Record, live bool) {
+		seen[rec.ReplyID] = rec
+		if rec.SessionID == "" || !(live || parked[rec.ReplyID] || rec.HolderID != "" ||
+			rec.ClosedAt == "" && rec.HandedOffAt != "" || !rec.nativeDiscardedForClose()) {
+			return
+		}
+		if protected[rec.Backend] == nil {
+			protected[rec.Backend] = map[string]bool{}
+		}
+		protected[rec.Backend][rec.SessionID] = true
+	}
+	for _, c := range convs {
+		add(c.record(), true)
+	}
+	for _, rec := range records {
+		add(rec, false)
+	}
+	if r.meta != nil {
+		rows, err := r.meta.Records(ctx)
+		if err != nil {
+			r.orphanSweepWarning("wsmeta records: %v", err)
+			return nil, false
+		}
+		for id, row := range rows {
+			rec, err := decodeRecord("sqlite agent record", id, row.JSON)
+			if err != nil {
+				r.orphanSweepWarning("wsmeta record %s: %v", id, err)
+				return nil, false
+			}
+			add(rec, false)
+		}
+	}
+	if r.durableRecords != nil {
+		rows, err := r.durableRecords.DurableAgentRecords(ctx)
+		if err != nil {
+			r.orphanSweepWarning("durable agent records: %v", err)
+			return nil, false
+		}
+		for _, row := range rows {
+			rec, err := decodeRecord("durable agent record", row.ReplyID, row.JSON)
+			if err != nil {
+				r.orphanSweepWarning("durable record %s: %v", row.ReplyID, err)
+				return nil, false
+			}
+			add(rec, false)
+		}
+	}
+	sessions := filepath.Join(r.opts.Dir, "sessions")
+	entries, err := os.ReadDir(sessions)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.orphanSweepWarning("%s: %v", sessions, err)
+		return nil, false
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			r.orphanSweepWarning("%s: %v", sessions, ctx.Err())
+			return nil, false
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(sessions, entry.Name())
+		regPath := filepath.Join(dir, "registration.json")
+		raw, err := os.ReadFile(regPath)
+		if err == nil {
+			var reg wsdashboard.Registration
+			err = json.Unmarshal(raw, &reg)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			r.orphanSweepWarning("%s: %v", regPath, err)
+			return nil, false
+		}
+		path := recordPath(dir)
+		rec, err := readRecord(dir)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				r.orphanSweepWarning("%s: %v", path, err)
+				return nil, false
+			}
+		} else {
+			add(rec, false)
+		}
+	}
+	for id, s := range cold {
+		rec := s.record()
+		if !parked[id] && rec.HolderID == "" && !(rec.ClosedAt == "" && rec.HandedOffAt != "") && rec.nativeDiscardedForClose() {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		// Store/disk enumeration above already tried every retained source. A
+		// summary cannot supply SessionID and must never stand in for its payload.
+		r.orphanSweepWarning("protected cold record %s could not be resolved", id)
+		return nil, false
+	}
+	if ctx.Err() != nil {
+		r.orphanSweepWarning("census: %v", ctx.Err())
+		return nil, false
+	}
+	return protected, true
+}
+
+func (r *Runner) SweepOrphanNativeSessions(ctx context.Context) int {
+	protected, ok := r.buildProtectedNativeSessionCensus(ctx)
+	if !ok {
+		return 0
+	}
+	n := r.sweepOrphanNativeArtifacts(ctx, protected, r.opts.Now())
+	if n > 0 && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "agent: removed %d orphan native sessions from managed slots\n", n)
+	}
+	return n
+}

@@ -770,6 +770,9 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 	id := rec.ReplyID
 	sessionDir := wsdashboard.SessionDir(r.opts.Dir, id)
 	wslive.DropRing(wslive.RingDir(sessionDir))
+	if !rec.Lead && rec.HolderID == "" && !rec.nativeDiscardedForClose() {
+		r.discardChildNativeSession(&rec, r.opts.Now())
+	}
 	if err := os.RemoveAll(sessionDir); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: delete: %v\n", id, err)
 		return false

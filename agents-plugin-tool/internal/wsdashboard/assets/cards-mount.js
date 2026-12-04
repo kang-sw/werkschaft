@@ -133,7 +133,7 @@
     var isBcard = head.classList.contains("bc-hd");
     var cardEl = isBcard ? head.closest(".bcard") : head.closest("section.topic");
     if (!cardEl) return false;
-    var calm = reducedMotion(), behavior = calm ? "auto" : "smooth";
+    var behavior = "instant";
     var inPreview = !!(cardEl.closest && cardEl.closest(".overview-preview-stage"));
     var isMax = !!(cardEl.hasAttribute && cardEl.hasAttribute("data-max"));
     if (isMax || inPreview) {
@@ -150,7 +150,7 @@
     var bcol = doc.getElementById("bcol") || (board && board.closest && board.closest("#bcol")) || board;
     if (bcol && bcol.hasAttribute && bcol.hasAttribute("data-board-free") &&
         window.WsBoardAnchor && typeof window.WsBoardAnchor.select === "function") {
-      window.WsBoardAnchor.select(cardEl, { smooth: !calm, alignTop: true });
+      window.WsBoardAnchor.select(cardEl, { smooth: false, alignTop: true });
       return true;
     }
     var sc = scroller(board) || doc.scrollingElement || doc.documentElement;
@@ -299,8 +299,10 @@
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       persist();
       releaseSessionHold();
+      syncHoldAll();
       if (!first) { fetchMissing(); return; }
       [board, galEl].forEach(function (box) {
+        box.addEventListener("toggle", syncHoldAll, true);
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
           var pp = e.target.closest && e.target.closest(".ppin");
@@ -436,6 +438,7 @@
     decorate: function (scope) { if (board) decorate(scope); },
     unfoldTopic: unfoldTopic,
     revealTopic: revealTopic,
+    syncHoldAll: syncHoldAll,
     onFrameWheel: onFrameWheel,
     zoomSteps: ZOOM_STEPS,
     buildZoomGroup: buildZoomGroup,

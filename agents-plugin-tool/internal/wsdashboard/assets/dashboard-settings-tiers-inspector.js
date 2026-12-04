@@ -201,7 +201,7 @@
     model.value = harness.value === "werk" && cb ? cb.modelKey(slot.model, slot.provider) : slot.model;
     function choices(select, values, selected, defaultLabel) {
       select.replaceChildren(option("", defaultLabel));
-      Array.from(new Set(values.concat(selected ? [selected] : []))).forEach(function (value) {
+      Array.from(new Set(values.filter(Boolean).concat(selected ? [selected] : []))).forEach(function (value) {
         select.append(option(value, value));
       });
       select.value = selected || "";
@@ -209,7 +209,7 @@
     function sync(p, e) {
       provider.hidden = harness.value !== "werk";
       choices(provider, cb ? cb.providerOptions("werk") : [], p, tr("js.settings.tier_routing.provider.default"));
-      choices(effort, cb ? cb.effortOptions(harness.value).map(function (v) { return v.id; }) : [], e, "—");
+      choices(effort, cb ? cb.effortOptions(harness.value, model.value.trim(), provider.value).map(function (v) { return v.id; }) : [], e, "—");
     }
     sync(slot.provider, slot.effort);
     const modelCtl = cb && !readOnly ? cb.attach(model, { getOptions: function () {
@@ -231,10 +231,14 @@
       if (effort.value) value.effort = effort.value;
       update(value);
     }
-    model.addEventListener("change", commit);
+    model.addEventListener("change", function () {
+      sync(provider.value, effort.value);
+      commit();
+    });
     effort.addEventListener("change", commit);
     provider.addEventListener("change", function () {
       if (cb && model.value.trim()) model.value = cb.modelKey(cb.modelSelection(model.value.trim(), "").model, provider.value);
+      sync(provider.value, effort.value);
       if (modelCtl) modelCtl.refresh();
       commit();
     });

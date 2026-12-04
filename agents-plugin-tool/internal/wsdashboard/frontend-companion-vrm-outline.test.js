@@ -1,101 +1,131 @@
-
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const test = require("node:test");
 
-for (const dpr of [1, 1.5, 2, 3]) test("outline normalization at DPR " + dpr, () => {
+function loadStudio(dpr = 1) {
   const C = {};
-  vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
-    { window: { WsCompanion: C, devicePixelRatio: dpr } });
-  function material(width, mode = "worldCoordinates", extra = {}) {
-    let updates = 0;
-    return {
-      isOutline: true, outlineWidthFactor: width, outlineLightingMixFactor: 0,
-      outlineColorFactor: { r: 0, g: 0, b: 0 }, visible: true, ...extra,
-      get outlineWidthMode() { return mode; },
-      set outlineWidthMode(value) { mode = value; this.needsUpdate = true; },
-      set needsUpdate(value) { if (value) updates++; },
-      get updates() { return updates; }
-    };
-  }
-  const mats = [material(.000427), material(.0008), material(.0007), material(.00001),
-    material(.08), material(.0008, "none"), material(.0008, "screenCoordinates"),
-    material(NaN, "worldCoordinates", { visible: false }),
-    material(.0008, "worldCoordinates", { visible: false, outlineLightingMixFactor: .95, outlineColorFactor: { r: .5, g: .4, b: .3 } })];
-  const root = { traverse(fn) { for (const m of mats) fn({ material: [m, m] }); } };
-  const normalize = () => C.vrmStudio.normalizeDockedVrmMaterials({}, root, null);
-  normalize();
-  const stageDpr = Math.min(1.5, dpr);
-  const px = m => m.outlineWidthFactor * 140 * stageDpr;
-  assert.equal(px(mats[0]), 1.1);
-  assert.equal(px(mats[1]), 1.5);
-  assert.ok(px(mats[0]) >= 1.1 && px(mats[1]) >= 1.5, "HiDPI outlines stay above the 1.0px dropout floor at capped stage DPR");
-  assert.ok(Math.abs(px(mats[2]) / px(mats[1]) - .0007 / .0008) < 1e-10);
-  assert.equal(px(mats[3]), 1.1);
-  assert.equal(px(mats[4]), 1.5);
-  assert.equal(mats[5].outlineWidthMode, "none");
-  assert.equal(mats[5].outlineWidthFactor, .0008);
-  assert.equal(mats[5].outlineLightingMixFactor, 0);
-  assert.equal(mats[5].updates, 0);
-  assert.equal(mats[6].updates, 0);
-  assert.equal(px(mats[7]), 1.5, "a NaN authored width falls back to the 1.5px ratio");
-  assert.equal(px(mats[8]), 1.5);
-  const active = [...mats.slice(0, 5), mats[7], mats[8]];
-  for (const m of active) {
-    assert.equal(m.outlineWidthMode, "screenCoordinates");
-    assert.equal(m.visible, true, "hidden outlines are restored");
-    assert.equal(m.updates, 1);
-  }
-  for (const m of [...mats.slice(0, 5), mats[7]]) {
-    assert.equal(m.outlineLightingMixFactor, .8);
-    assert.deepEqual({ ...m.outlineColorFactor }, { r: .04, g: .03, b: .025 }, "near-black channels hit their per-channel floors");
-  }
-  assert.equal(mats[8].outlineLightingMixFactor, .95, "a higher authored lighting mix is kept");
-  assert.deepEqual({ ...mats[8].outlineColorFactor }, { r: .5, g: .4, b: .3 }, "bright channels are untouched");
-  assert.equal(mats[5].visible, true);
-  assert.equal(mats[5].outlineColorFactor.g, 0, "outlineWidthMode none keeps its authored color");
-  assert.equal(normalize().outlinesNormalized, 0);
-  for (const m of active) assert.equal(m.updates, 1);
-});
-
-function normalizeWith({ windowDpr, maxStageDpr, rendererDpr }) {
-  const C = maxStageDpr === undefined ? {} : { MAX_STAGE_DPR: maxStageDpr };
-  vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
-    { window: { WsCompanion: C, devicePixelRatio: windowDpr } });
-  const minMat = { isOutline: true, outlineWidthFactor: 0.00001, outlineWidthMode: "worldCoordinates", visible: true };
-  const maxMat = { isOutline: true, outlineWidthFactor: 0.08, outlineWidthMode: "worldCoordinates", visible: true };
-  const root = { traverse(fn) { fn({ material: [minMat, maxMat] }); } };
-  const renderer = rendererDpr === undefined ? null : { getPixelRatio: () => rendererDpr };
-  C.vrmStudio.normalizeDockedVrmMaterials({}, root, renderer);
-  return { minMat, maxMat };
+  vm.runInNewContext(
+    fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
+    { window: { WsCompanion: C, devicePixelRatio: dpr } }
+  );
+  return C.vrmStudio;
 }
 
-test("outline normalization follows a capped companion-stage renderer pixel ratio of 1.5 on a DPR-3 window", () => {
-  const { minMat, maxMat } = normalizeWith({ windowDpr: 3, maxStageDpr: 1.5, rendererDpr: 1.5 });
-  assert.equal(minMat.outlineWidthFactor * 140 * 1.5, 1.1);
-  assert.equal(maxMat.outlineWidthFactor * 140 * 1.5, 1.5);
-});
+function makeOutlineMaterial(width, mode = "worldCoordinates", extra = {}) {
+  let updates = 0;
+  return {
+    isOutline: true,
+    outlineWidthFactor: width,
+    outlineLightingMixFactor: 0,
+    outlineColorFactor: { r: 0.0612, g: 0.0086, b: 0.0144 },
+    visible: true,
+    ...extra,
+    get outlineWidthMode() { return mode; },
+    set outlineWidthMode(value) { mode = value; this.needsUpdate = true; },
+    set needsUpdate(value) { if (value) updates++; },
+    get updates() { return updates; }
+  };
+}
 
-test("outline normalization honors an explicit DPR-2 renderer pixel ratio", () => {
-  const { minMat, maxMat } = normalizeWith({ windowDpr: 2, maxStageDpr: 1.5, rendererDpr: 2 });
-  assert.equal(minMat.outlineWidthFactor * 140 * 2, 1.1);
-  assert.equal(maxMat.outlineWidthFactor * 140 * 2, 1.5);
-  assert.equal(minMat.outlineWidthFactor, 1.1 / (140 * 2), "the renderer ratio, not the window DPR, sizes the outline");
-});
+for (const dpr of [1, 1.5, 2]) {
+  test("authored outline preservation across DPR " + dpr, () => {
+    const S = loadStudio(dpr);
+    const mats = [
+      makeOutlineMaterial(0.0008, "worldCoordinates"),
+      makeOutlineMaterial(0.000427, "worldCoordinates"),
+      makeOutlineMaterial(0.0007, "worldCoordinates", {
+        outlineLightingMixFactor: 0.35,
+        outlineColorFactor: { r: 0, g: 0, b: 0 }
+      }),
+      makeOutlineMaterial(0.02, "worldCoordinates", {
+        visible: false,
+        outlineLightingMixFactor: 0.95,
+        outlineColorFactor: { r: 0.5, g: 0.4, b: 0.3 }
+      }),
+      makeOutlineMaterial(0.003, "screenCoordinates", {
+        outlineLightingMixFactor: 0,
+        outlineColorFactor: { r: 0.02, g: 0.01, b: 0.015 }
+      }),
+      makeOutlineMaterial(0.0008, "none", {
+        visible: false,
+        outlineLightingMixFactor: 0,
+        outlineColorFactor: { r: 0, g: 0, b: 0 }
+      })
+    ];
+    const root = { traverse(fn) { for (const m of mats) fn({ material: [m, m] }); } };
+    const renderer = { getPixelRatio: () => dpr };
 
-test("outline normalization reads C.MAX_STAGE_DPR as the fallback when the renderer reports no pixel ratio", () => {
-  for (const cap of [1.25, 1.5]) {
-    const { minMat, maxMat } = normalizeWith({ windowDpr: 3, maxStageDpr: cap, rendererDpr: NaN });
-    assert.equal(minMat.outlineWidthFactor, 1.1 / (140 * cap), `cap ${cap}: min width uses the explicit cap`);
-    assert.equal(maxMat.outlineWidthFactor, 1.5 / (140 * cap), `cap ${cap}: max width uses the explicit cap`);
+    const first = S.normalizeDockedVrmMaterials({}, root, renderer);
+    assert.equal(first.outlinesNormalized, 5);
+
+    // Hana-style authored worldCoordinates outline: 0.0008, lightingMix 0, deep burgundy ink.
+    assert.equal(mats[0].outlineWidthMode, "worldCoordinates");
+    assert.equal(mats[0].outlineWidthFactor, 0.0008);
+    assert.equal(mats[0].outlineLightingMixFactor, 0);
+    assert.deepEqual({ ...mats[0].outlineColorFactor }, { r: 0.0612, g: 0.0086, b: 0.0144 });
+    assert.equal(mats[0].updates, 0);
+
+    // Other valid worldCoordinates widths, zero/intermediate lightingMix, and pure black ink stay intact.
+    assert.equal(mats[1].outlineWidthMode, "worldCoordinates");
+    assert.equal(mats[1].outlineWidthFactor, 0.000427);
+    assert.equal(mats[2].outlineWidthMode, "worldCoordinates");
+    assert.equal(mats[2].outlineWidthFactor, 0.0007);
+    assert.equal(mats[2].outlineLightingMixFactor, 0.35);
+    assert.deepEqual({ ...mats[2].outlineColorFactor }, { r: 0, g: 0, b: 0 });
+
+    // Hidden active outline is restored without diluting width, lightingMix, or color.
+    assert.equal(mats[3].visible, true);
+    assert.equal(mats[3].outlineWidthFactor, 0.02);
+    assert.equal(mats[3].outlineLightingMixFactor, 0.95);
+    assert.deepEqual({ ...mats[3].outlineColorFactor }, { r: 0.5, g: 0.4, b: 0.3 });
+
+    // Authored screenCoordinates outlines are also preserved intact.
+    assert.equal(mats[4].outlineWidthMode, "screenCoordinates");
+    assert.equal(mats[4].outlineWidthFactor, 0.003);
+    assert.equal(mats[4].outlineLightingMixFactor, 0);
+    assert.deepEqual({ ...mats[4].outlineColorFactor }, { r: 0.02, g: 0.01, b: 0.015 });
+    assert.equal(mats[4].updates, 0);
+
+    // outlineWidthMode "none" is left completely untouched.
+    assert.equal(mats[5].outlineWidthMode, "none");
+    assert.equal(mats[5].outlineWidthFactor, 0.0008);
+    assert.equal(mats[5].visible, false);
+    assert.equal(mats[5].updates, 0);
+
+    // Idempotent across repeated calls.
+    assert.equal(S.normalizeDockedVrmMaterials({}, root, renderer).outlinesNormalized, 0);
+  });
+}
+
+test("outline normalization safety guard clamps NaN, negative, and extreme widths without altering mode or color", () => {
+  const S = loadStudio(1.5);
+  const mats = [
+    makeOutlineMaterial(NaN, "worldCoordinates"),
+    makeOutlineMaterial(-0.002, "worldCoordinates"),
+    makeOutlineMaterial(0.08, "worldCoordinates"),
+    makeOutlineMaterial(NaN, "screenCoordinates"),
+    makeOutlineMaterial(0.25, "screenCoordinates")
+  ];
+  const root = { traverse(fn) { fn({ material: mats }); } };
+  const stats = S.normalizeDockedVrmMaterials({}, root, null);
+  assert.equal(stats.outlinesNormalized, 5);
+
+  assert.equal(mats[0].outlineWidthMode, "worldCoordinates");
+  assert.equal(mats[0].outlineWidthFactor, 0.0008);
+  assert.equal(mats[1].outlineWidthMode, "worldCoordinates");
+  assert.equal(mats[1].outlineWidthFactor, 0.0008);
+  assert.equal(mats[2].outlineWidthMode, "worldCoordinates");
+  assert.equal(mats[2].outlineWidthFactor, 0.02);
+  assert.equal(mats[3].outlineWidthMode, "screenCoordinates");
+  assert.equal(mats[3].outlineWidthFactor, 0.005);
+  assert.equal(mats[4].outlineWidthMode, "screenCoordinates");
+  assert.equal(mats[4].outlineWidthFactor, 0.05);
+
+  for (const m of mats) {
+    assert.equal(m.outlineLightingMixFactor, 0);
+    assert.deepEqual({ ...m.outlineColorFactor }, { r: 0.0612, g: 0.0086, b: 0.0144 });
+    assert.equal(m.visible, true);
+    assert.equal(m.updates, 0);
   }
-  const at125 = normalizeWith({ windowDpr: 3, maxStageDpr: 1.25, rendererDpr: NaN }).minMat.outlineWidthFactor;
-  const at15 = normalizeWith({ windowDpr: 3, maxStageDpr: 1.5, rendererDpr: NaN }).minMat.outlineWidthFactor;
-  assert.notEqual(at125, at15, "a custom MAX_STAGE_DPR changes the result instead of a hardcoded 1.5");
-});
-
-test("outline normalization without MAX_STAGE_DPR falls back to a 1.5 cap on a DPR-3 window", () => {
-  const { minMat } = normalizeWith({ windowDpr: 3, maxStageDpr: undefined, rendererDpr: undefined });
-  assert.equal(minMat.outlineWidthFactor, 1.1 / (140 * 1.5));
 });

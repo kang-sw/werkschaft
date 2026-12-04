@@ -51,7 +51,8 @@ const [base, shots] = process.argv.slice(2);
       await page.waitForTimeout(400); // production Overview size transition
       assert.equal(await recap('panel-only').locator('.rtext').innerText(), before, 'Overview preserves same full summary text');
       await check('mixed', 'panel', 'P', '수리 3/5 병합');
-      const clamp = await recap('panel-only').locator('.rtext').evaluate(el => {
+      // The recap container clamps the inline clock and text together.
+      const clamp = await recap('panel-only').evaluate(el => {
         const s = getComputedStyle(el);
         return { lines: s.webkitLineClamp, height: el.getBoundingClientRect().height, line: parseFloat(s.lineHeight), full: el.scrollHeight };
       });

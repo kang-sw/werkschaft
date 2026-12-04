@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // seedGeneratedModule is the module frontend/src/format-bytes.ts compiles to.
@@ -28,6 +29,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
 	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount",
+		wsViewModule: "createView", wsViewClassicModule: "WsView",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -437,5 +439,56 @@ func TestAlarmCommandAssetRoute(t *testing.T) {
 	}
 	if assets.data.AlarmCommandFile != name || !bytes.Contains([]byte(assets.data.CSS), []byte(".d-ualarm-")) {
 		t.Fatal("dashboard assets must carry alarm-command module name and alarm styles")
+	}
+}
+
+func TestWSViewModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.CopyFS(filepath.Join(src, "internal", "wswhiteboard", "assets"), os.DirFS("../wswhiteboard/assets")); err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wswhiteboard.SetDevAssets(root)
+	t.Cleanup(func() { wswhiteboard.SetDevAssets(nil) })
+	var previous string
+	for _, version := range []string{"first", "rebuilt"} {
+		for name, body := range map[string]string{
+			wsViewModule:        "export function createView() {} // " + version,
+			wsViewClassicModule: "window.WsView = {}; // " + version,
+		} {
+			if err := os.WriteFile(filepath.Join(gen, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := generatedAssetFrom(root, name); err != nil || string(got) != body {
+				t.Fatalf("%s = %q, %v; want %q", name, got, err, body)
+			}
+		}
+		rendered := wswhiteboard.RenderText("<ws:view><v:card>live</v:card></ws:view>", wswhiteboard.TextTargets{HTML: true, ViewKey: "reply:test:0"})
+		name := regexp.MustCompile(`wb-ws-view-[0-9a-f]{12}\.js`).FindString(string(rendered))
+		if name == "" || name == previous {
+			t.Fatalf("rebuilt classic bundle must have a fresh frame asset name: %q (previous %q)", name, previous)
+		}
+		got, kind, ok := wswhiteboard.FrameAsset(name)
+		if !ok || kind != "text/javascript; charset=utf-8" || string(got) != "window.WsView = {}; // "+version {
+			t.Fatalf("live frame asset = %q, %q, %t", got, kind, ok)
+		}
+		if previous != "" {
+			if _, _, ok := wswhiteboard.FrameAsset(previous); ok {
+				t.Fatal("stale classic bundle hash still resolves")
+			}
+		}
+		previous = name
 	}
 }

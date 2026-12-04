@@ -62,8 +62,8 @@ func (c *conv) handle(ev Event) {
 			c.replayGap, c.replayBoundary = true, false
 		}
 	case ev.SessionID != "":
-		if ev.SessionID != c.rec.SessionID {
-			c.update(func(rec *Record) { rec.SessionID = ev.SessionID })
+		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {
+			c.update(func(rec *Record) { rec.SessionID = ev.SessionID; rec.NativeDiscardedAt = "" })
 		}
 	case ev.ReasoningSummary != nil:
 		c.summaryProjection(ev, quiet)
@@ -85,7 +85,7 @@ func (c *conv) handle(ev Event) {
 		}
 		if !quiet && ev.Live.Kind == wslive.KindCompact && ev.Live.Phase == wslive.CompactStart {
 			if c.summaryPending != nil {
-				c.cancelSummaryRotation()
+				c.cancelSummaryRotation(errSummarySuperseded)
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 			}
 			// The requested compaction started: its own turn holds kick

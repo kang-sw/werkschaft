@@ -45,7 +45,7 @@
     }
 
     function syncCrown() {
-      const hidden = !shown || !pinned();
+      const hidden = !shown || !pinned() || !!S.characterHidden;
       if (crown && crown.hidden !== hidden) crown.hidden = hidden;
     }
 
@@ -72,16 +72,17 @@
       S.options?.signal?.addEventListener("abort", () => watch.disconnect(), { once: true });
     }
 
-    // Runs last in the layout pass, after its final read: the one read here
-    // (the card rail's scrollbar width) lands on the layout those reads already
-    // flushed, and the bay writes force no later read in the pass. Inline style
-    // writes happen only when the value changes.
-    function layout(railRect) {
+    // The stage takes this scrollbar snapshot alongside its other geometry
+    // reads, before changing slot height or bay styles.
+    function measure() {
       const raw = S.rail?.dataset?.companionWindowMode;
       const list = raw === "menu-slot" || raw === "menu-full" ? S.rail.querySelector?.("#rlist") : null;
-      // Classic scrollbars take room from the card rail's right gutter; overlay
-      // or hidden ones take none, so the CSS pads the difference back.
-      const bar = list ? Math.max(0, list.offsetWidth - list.clientWidth) + "px" : "";
+      return list ? Math.max(0, list.offsetWidth - list.clientWidth) + "px" : "";
+    }
+
+    // A supplied snapshot makes the stage's final bay pass write-only. Direct
+    // callers retain the combined measure/layout seam.
+    function layout(railRect, bar = measure()) {
       if (S.rail?.style && S.rail.style.getPropertyValue?.(BAR_VAR) !== bar) {
         if (bar) S.rail.style.setProperty(BAR_VAR, bar);
         else S.rail.style.removeProperty(BAR_VAR);
@@ -124,11 +125,12 @@
     }
 
     return {
+      measure,
       layout,
       // The rail grip sizes the character only outside the pinned modes; the
       // crown only inside them.
       drivesVrm(el) { return el === crown ? pinned() : !pinned(); },
-      show(visible) { shown = !!visible; syncCrown(); },
+      show(visible) { shown = !!visible; syncMode(); syncCrown(); },
       resizing() { return sizing.isActive(); },
       mode() { return mode; },
       reset() { sizing.reset(); }

@@ -14,6 +14,7 @@
     let railResize = null;
     let railChanges = null;
     let observed = [];
+    let layoutFrame = 0, railNodesDirty = false;
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
     let lastBodyHit = "", bodyDown = null, lastTipX = "", lastTipY = "";
@@ -95,12 +96,13 @@
     }
 
     function setOverlayVisible(visible) {
-      const hidden = !visible;
+      const hidden = !visible || S.characterHidden;
       S.stageOverlay.hidden = hidden;
       S.hit.hidden = hidden;
-      S.dock.hidden = hidden;
-      S.grip.hidden = hidden;
+      S.dock.hidden = !visible;
       bay?.show(visible);
+      S.grip.hidden = !visible || (S.characterHidden && (!bay || bay.drivesVrm(S.grip)));
+      if (S.characterHidden) { setBodyHit(false); S.crown.hidden = true; }
     }
 
     // The messenger entry's rect while it shows (no docked body), otherwise
@@ -259,6 +261,8 @@
     }
 
     function layout() {
+      if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
+      if (railNodesDirty) { railNodesDirty = false; observeRailLayout(); }
       S.dirty = false;
       S.markedRid = undefined;
       S.vw = window.innerWidth;
@@ -289,18 +293,24 @@
         S.home = { x: 0, y: 0, vrm: true, rail: false, hidden: true, avoiding: false };
         return;
       }
+      const bayScrollbar = bay?.measure?.();
       const wasVisible = S.vrmRailVisible;
       S.vrmRailVisible = true;
       const defaultH = computeRailVrmHeight(railRect);
       const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || S.vh) * 0.48)));
       const targetH = Math.round(vrmSizing.value(defaultH, Math.max(S.vw, 400), maxRailH + 24));
       const slotCss = targetH + "px";
-      if (S.rail.style.getPropertyValue("--companion-slot") !== slotCss) S.rail.style.setProperty("--companion-slot", slotCss);
+      const heightChanged = S.rail.style.getPropertyValue("--companion-slot") !== slotCss;
+      // Once docked the slot is absolute bottom:0. Measure before the height
+      // write and derive its new top from that same bottom, avoiding a flush
+      // on every resize drag. Initial docking still measures the CSS result.
+      const measuredSlot = S.rail.dataset.companionDock === "rail-slot" && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      if (heightChanged) S.rail.style.setProperty("--companion-slot", slotCss);
       if (S.rail.dataset.companionDock !== "rail-slot") S.rail.dataset.companionDock = "rail-slot";
       if (slotEl.hidden) slotEl.hidden = false;
-      const slotRect = slotEl.getBoundingClientRect();
+      const slotRect = measuredSlot?.width > 0 && measuredSlot?.height > 0 ? measuredSlot : slotEl.getBoundingClientRect();
       const nextW = Math.max(160, Math.round(slotRect.width || railRect.width));
-      const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() ? targetH : (slotRect.height || targetH)));
+      const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() || (heightChanged && slotRect === measuredSlot) ? targetH : (slotRect.height || targetH)));
       const nextVw = Math.max(64, Math.round(S.vw));
       const nextVh = Math.max(64, Math.round(S.vh));
       const nextDpr = Math.min(S.dpr, 2);
@@ -350,8 +360,10 @@
         deps.markVrmActivity();
         S.lastVrmRenderAt = -Infinity;
       }
-      if (!wasVisible) {
-        setOverlayVisible(true);
+      setOverlayVisible(true);
+      if (S.characterHidden) S.rig?.pause?.();
+      if (!S.characterHidden && (!wasVisible || S.characterRestorePending)) {
+        S.characterRestorePending = false;
         if (!S.doc.hidden) {
           S.rig?.resume?.();
           deps.markVrmActivity();
@@ -368,22 +380,31 @@
         S.bodyBox.y = slotTop;
         syncLaptopHit();
       }
-      window.WsCompanionMessenger?.reposition?.();
-      bay?.layout(railRect);
+      const messenger = window.WsCompanionMessenger;
+      if (messenger?.isOpen?.()) {
+        if (typeof messenger.repositionPhased === "function") messenger.repositionPhased();
+        else messenger.reposition?.();
+      }
+      bay?.layout(railRect, bayScrollbar);
+      if (S.characterHidden) S.crown.hidden = true;
+    }
+
+    function flushLayout() {
+      layoutFrame = 0;
+      if (S.cancel.signal.aborted || S.doc.hidden || !S.dirty) return;
+      const started = performance.now();
+      layout();
+      const elapsed = performance.now() - started;
+      if (elapsed > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", "layout.flush", started, elapsed);
+      deps.schedule();
     }
 
     function invalidated() {
       S.dirty = true;
-      if (deps.isVrm() && !S.doc.hidden && !S.cancel.signal.aborted) {
-        const wideNow = railDocked(window.innerWidth);
-        if (wideNow !== S.vrmRailVisible) {
-          layout();
-        }
-      }
-      // The slot rect is read once, in the scheduled frame: S.dirty makes
-      // animate() run layout(), which reads it after the switch's style writes
-      // and marks the activity (slotChanged), so a switch burst forces no layout here.
+      // Active animation consumes dirty geometry. A separate one-shot covers
+      // hidden characters and an undocked rail without starting a render loop.
       deps.schedule();
+      if (!S.frame && !layoutFrame && !S.doc.hidden && !S.cancel.signal.aborted) layoutFrame = requestAnimationFrame(flushLayout);
     }
 
     function observeRailLayout() {
@@ -482,9 +503,9 @@
         active: el => docked() && (!bay || bay.drivesVrm(el))
       });
       railResize = new ResizeObserver(invalidated);
-      railChanges = new MutationObserver(() => {
+      railChanges = new MutationObserver(function onRailLayoutMutation() {
         if (deps.isModalDimActive()) { abortVrmBreakout("modal-dim"); setBodyHit(false); }
-        observeRailLayout();
+        railNodesDirty = true;
         invalidated();
       });
       if (S.rail) {
@@ -510,7 +531,7 @@
           S.alertCtrl?.hide?.();
           S.rig?.pause?.();
         } else {
-          if (deps.isVrm() && S.vrmRailVisible) {
+          if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible) {
             S.rig?.resume?.();
             deps.markVrmActivity();
           }
@@ -702,6 +723,7 @@
     }
 
     function dispose() {
+      if (layoutFrame) { cancelAnimationFrame(layoutFrame); layoutFrame = 0; }
       railChanges?.disconnect();
       railResize?.disconnect();
       clearRailDock();

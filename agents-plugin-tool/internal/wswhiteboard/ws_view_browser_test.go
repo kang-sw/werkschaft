@@ -204,6 +204,12 @@ flowchart LR
 	if err != nil {
 		t.Fatal(err)
 	}
+	if assets.viewJSFile.name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-classic.mjs not built; frontend build has not run")
+	}
 	pages := map[string]string{}
 	for name, source := range cases {
 		state := &State{}

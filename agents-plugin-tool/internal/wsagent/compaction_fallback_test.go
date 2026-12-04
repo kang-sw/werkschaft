@@ -20,6 +20,9 @@ func newNativeFallbackLead(t *testing.T) (*Runner, *wsCompactBackend, *conv, *ws
 	if err := resolver.Set("compaction.lead_hard."+BackendClaude, "250k", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
+	if err := resolver.Set(wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
 	NotifyCompactionConfigChanged()
 	if _, err := r.Send(id, "work"); err != nil {
 		t.Fatal(err)
@@ -76,7 +79,7 @@ func TestNativeFallbackThresholdPoint(t *testing.T) {
 		{"minimum", wsconfig.Threshold{Tokens: 250_000}, 1_000_000, 100, 250_000},
 		{"percent_wins", wsconfig.Threshold{Percent: 20, Tokens: 250_000}, 1_000_000, 120, 240_000},
 		{"disabled", wsconfig.Threshold{}, 1_000_000, 120, math.Inf(1)},
-		{"missing_window", wsconfig.Threshold{Tokens: 250_000}, 0, 120, math.Inf(1)},
+		{"missing_window", wsconfig.Threshold{Tokens: 250_000}, 0, 120, 300_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &conv{compactHard: tc.hard, compactNativeFallbackPercent: tc.percent}
@@ -550,6 +553,8 @@ func TestNativeFallbackScopeAndSendErrorExceptions(t *testing.T) {
 		}
 		c.rec.CompanionRole = ""
 		c.summaryCache.mode[c.rec.Backend] = true
+		c.summaryCache.wired = true
+		c.summaryCache.selfSupported[c.rec.Backend] = true
 		if c.gatesAutoNativeFallback() {
 			t.Error("pooled lead behind fallback gate")
 		}

@@ -101,7 +101,7 @@ func durableHistoryProjection(rec Record) Record {
 		ReplyID:       rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend,
 		Root: rec.Root, Cwd: rec.Cwd, SessionFile: rec.SessionFile,
 		SessionID: rec.SessionID, Model: rec.Model, Effort: rec.Effort,
-		CreatedAt: rec.CreatedAt, CreatedUnixNano: rec.CreatedUnixNano, ClosedAt: rec.ClosedAt,
+		CreatedAt: rec.CreatedAt, CreatedUnixNano: rec.CreatedUnixNano, ClosedAt: rec.ClosedAt, NativeDiscardedAt: rec.NativeDiscardedAt,
 		WSKey: rec.WSKey, Lead: rec.Lead, Listed: rec.Listed,
 		Parent: rec.Parent, Label: rec.Label, Tier: rec.Tier, SpawnerBackend: rec.SpawnerBackend,
 		LastTurn: rec.LastTurn, LastReportedTurn: rec.LastReportedTurn, ActiveMs: rec.ActiveMs,

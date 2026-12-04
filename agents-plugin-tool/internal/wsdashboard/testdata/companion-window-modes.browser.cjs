@@ -270,6 +270,59 @@ async function cycle(page, scene, label) {
   }
 }
 
+async function checkCharacterHide(page) {
+  for (const mode of MODES) {
+    await apply(page, 'meadow', mode);
+    await page.locator('.ws-companion-character').dispatchEvent('contextmenu');
+    await page.locator('.ws-companion-menu button').filter({hasText: /^(Hide|숨기기)$/}).click();
+    await page.waitForFunction(() => WsCompanion.debugStage().characterHidden);
+    const hidden = await page.evaluate(() => {
+      const state = WsCompanion.debugStage();
+      const restore = document.querySelector('.ws-companion-restore-btn');
+      const r = restore.getBoundingClientRect();
+      const overlap = el => {
+        if (!el || !el.getClientRects().length) return false;
+        const b = el.getBoundingClientRect();
+        return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+      };
+      return {paused: state.vrm.paused, pack: state.pack, overlay: document.querySelector('.ws-companion-stage-overlay').hidden,
+        bay: !!document.querySelector('.rail-companion-window')?.getClientRects().length,
+        restore: !restore.hidden, pointer: getComputedStyle(restore).pointerEvents,
+        overlap: overlap(document.querySelector('.ws-companion-gear')) || overlap(document.querySelector('#companion-narrow-entry'))};
+    });
+    assert.equal(hidden.paused, true);
+    assert.ok(hidden.pack && hidden.overlay && hidden.bay && hidden.restore);
+    assert.equal(hidden.pointer, 'auto');
+    assert.equal(hidden.overlap, false);
+    await page.evaluate(() => document.documentElement.setAttribute('data-rail-collapsed', 'true'));
+    await page.waitForFunction(() => WsCompanion.debugStage().entry !== 'hidden');
+    assert.equal(await page.locator('.ws-companion-restore-btn').isVisible(), true);
+    await page.setViewportSize({width: 1280, height: 960});
+    assert.equal(await page.locator('.ws-companion-restore-btn').isVisible(), true);
+    await page.setViewportSize({width: 1680, height: 960});
+    await page.evaluate(() => document.documentElement.removeAttribute('data-rail-collapsed'));
+    await page.waitForFunction(() => WsCompanion.debugStage().vrmRailVisible);
+    await page.locator('.ws-companion-gear').dispatchEvent('contextmenu');
+    assert.ok(await page.locator('.ws-companion-menu button').filter({hasText: /Show avatar|아바타 다시 표시/}).count());
+    await page.locator('.ws-companion-restore-btn').click();
+    await page.waitForFunction(() => !WsCompanion.debugStage().characterHidden && !document.querySelector('.ws-companion-stage-overlay').hidden);
+    assert.equal(await page.locator('.ws-companion-restore-btn').isVisible(), false);
+    assert.equal(await page.evaluate(() => WsCompanion.debugStage().vrm.paused), false);
+
+    await page.locator('.ws-companion-character').dispatchEvent('contextmenu');
+    await page.locator('.ws-companion-menu button').filter({hasText: /^(Hide|숨기기)$/}).click();
+    await page.reload();
+    await ready(page);
+    await page.waitForFunction(() => WsCompanion.debugStage().characterHidden && WsCompanion.debugStage().vrm.paused);
+    await page.locator('.ws-companion-gear').click();
+    const sf = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
+    await sf.locator('[data-companion-level-choice="avatar"]').click();
+    await page.waitForFunction(() => !WsCompanion.debugStage().characterHidden && !WsCompanion.debugStage().vrm.paused);
+    await sf.locator('[data-settings-close]').click();
+    console.log('character hide/restore, reload and selected-avatar settings: ' + mode);
+  }
+}
+
 async function checkScene(page, scene, legacy) {
   for (const mode of MODES) {
     await apply(page, scene, mode);
@@ -421,12 +474,18 @@ function ready(page) {
     const page = await browser.newPage({ viewport: { width: 1680, height: 960 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    page.on('console', event => { if (event.type() === 'error') errors.push(event.text()); });
+    page.on('console', event => { if (event.type() === 'error') errors.push(event.text() + ' ' + event.location().url); });
     await page.addInitScript(instrument);
+    await page.route('**/api/companion/agents', route => route.fulfill({ json: { resolved_agents: {} } }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [], rev: 0 } }));
     await page.goto(base + '/s/alpha01');
     await ready(page);
 
+    if (process.env.WS_COMPANION_HIDE_ONLY) {
+      await checkCharacterHide(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await checkScene(page, 'meadow', true);
     console.log('meadow: placement, layering, padding, elevation, bottom-row hits and context reuse verified in 4 modes');
     await checkPassThrough(page);

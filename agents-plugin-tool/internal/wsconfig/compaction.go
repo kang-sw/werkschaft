@@ -10,13 +10,13 @@ import (
 )
 
 const (
-	ItemCompactionIdleNudgeTokens          = "compaction.idle_nudge_tokens"
-	DefaultCompactionIdleNudgeTokens       = 100000
-	ItemCompactionIdleNudgeSeconds         = "compaction.idle_nudge_seconds"
-	DefaultCompactionIdleNudgeSeconds      = 1500
-	MaxCompactionIdleNudgeSeconds    int64 = math.MaxInt64 / int64(time.Second)
-	ItemCompactionNativeFallbackPercent    = "compaction.native_fallback_percent"
-	DefaultCompactionNativeFallbackPercent = 120
+	ItemCompactionIdleNudgeTokens                = "compaction.idle_nudge_tokens"
+	DefaultCompactionIdleNudgeTokens             = 100000
+	ItemCompactionIdleNudgeSeconds               = "compaction.idle_nudge_seconds"
+	DefaultCompactionIdleNudgeSeconds            = 1500
+	MaxCompactionIdleNudgeSeconds          int64 = math.MaxInt64 / int64(time.Second)
+	ItemCompactionNativeFallbackPercent          = "compaction.native_fallback_percent"
+	DefaultCompactionNativeFallbackPercent       = 120
 	// ItemCompactionLeadMode selects whether hosted leads use native or ws-managed compaction.
 	ItemCompactionLeadMode = "compaction.lead_mode"
 	// ItemCompactionWorkerMode is the worker counterpart: native or ws-managed
@@ -35,11 +35,11 @@ var CompactionDefaults = map[string]string{
 	ItemCompactionIdleNudgeTokens:       "100000",
 	ItemCompactionIdleNudgeSeconds:      "1500",
 	ItemCompactionNativeFallbackPercent: strconv.Itoa(DefaultCompactionNativeFallbackPercent),
-	ItemCompactionSummaryMode:           CompactionSummarySelf,
+	ItemCompactionSummaryMode:           CompactionSummaryPooled,
 	ItemCompactionLeadMode:              CompactionModeWS,
 	ItemCompactionWorkerMode:            CompactionModeWS,
-	"compaction.lead_advisory":          "70%|180k",
-	"compaction.lead_hard":              "80%|250k",
+	"compaction.lead_advisory":          "70%|200k",
+	"compaction.lead_hard":              "80%|300k",
 	"compaction.worker_advisory":        "70%|200k",
 	"compaction.worker_hard":            "80%|500k",
 }
@@ -89,15 +89,14 @@ func ParseThreshold(value string) (Threshold, error) {
 
 // Point is the first threshold inside window; counts beyond it never fire.
 //
-// An unknown window (<= 0) is +Inf even for a token count: a token term is
-// checked against the window (a count past it never fires), and that check
-// cannot run without one. A fallback on the bare count could fire a hard
-// compaction against a window that turns out smaller than the count. Every
-// hosted harness reports its window with its usage: Claude from each init's
-// get_context_usage and every result, Codex and agy with each usage push.
-// So a zero window is only a brief gap, and the observation after it
-// decides.
+// With an unknown window, only absolute token thresholds can resolve.
 func (t Threshold) Point(window float64) float64 {
+	if window <= 0 {
+		if t.Tokens > 0 {
+			return t.Tokens
+		}
+		return math.Inf(1)
+	}
 	point := math.Inf(1)
 	if t.Percent > 0 && window > 0 {
 		point = window * t.Percent / 100

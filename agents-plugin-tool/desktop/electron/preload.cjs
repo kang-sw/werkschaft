@@ -34,6 +34,7 @@ const CHANNELS = Object.freeze({
   TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
+  DUMP_COPY: 'ws:dump:copy',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
@@ -103,6 +104,7 @@ function installDesktop(init) {
   const onCompanionShortcut = (callback) => {
     ipcRenderer.on(CHANNELS.COMPANION_SHORTCUT, () => callback());
   };
+  const copyDumpPath = (path) => ipcRenderer.invoke(CHANNELS.DUMP_COPY, path).then((ok) => ok === true, () => false);
   const channel = init.update?.channel ?? null;
   const send = (command) => {
     if (navigator.userActivation?.isActive === false) return;
@@ -157,7 +159,7 @@ function installDesktop(init) {
     replace: () => (activated() ? ipcRenderer.invoke(CHANNELS.DAEMON_REPLACE) : refused()),
   });
   // An unconfigured updater (init.update null) exposes no `update` at all.
-  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut } : { runtimeUpdate, login, daemon, onCompanionShortcut }));
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath } : { runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath }));
   if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
 }
 

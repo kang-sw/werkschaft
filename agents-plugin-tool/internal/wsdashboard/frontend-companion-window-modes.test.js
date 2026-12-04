@@ -266,6 +266,23 @@ test("scene bay height defaults, clamps to its range and the panel, and persists
   }
 });
 
+test("bay layout consumes an early scrollbar snapshot without reading after stage writes", () => {
+  const f = bayFixture("menu-slot");
+  let reads = 0, allowRead = true;
+  const list = {
+    get offsetWidth() { assert.ok(allowRead, "late offsetWidth read"); reads++; return 280; },
+    get clientWidth() { assert.ok(allowRead, "late clientWidth read"); reads++; return 272; }
+  };
+  f.rail.querySelector = selector => selector === "#rlist" ? list : null;
+  const snapshot = f.bay.measure();
+  assert.equal(snapshot, "8px");
+  assert.equal(reads, 2);
+  allowRead = false;
+  f.bay.layout({ height: 900 }, snapshot);
+  assert.equal(reads, 2);
+  assert.equal(f.rail.style.values.get("--companion-list-scrollbar"), "8px");
+});
+
 test("the card rail's classic scrollbar width feeds the right gutter in the menu modes only", () => {
   const f = bayFixture("menu-slot");
   const list = { offsetWidth: 280, clientWidth: 272 };
@@ -446,4 +463,29 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
   assert.doesNotMatch(css, /ws-companion-resize\s*\{[^}]*height:\s*8px/, "no floating horizontal bar remains");
   assert.doesNotMatch(css, /rgb\(28 30 35/, "frosted cards use theme tokens");
   assert.doesNotMatch(css, /@keyframes|animation:/, "no new motion");
+});
+
+test("hidden character preserves scenic grips and keeps crowns hidden through mode changes", () => {
+  const f = bayFixture("bottom");
+  // Run the production visibility function with the real bay controller.
+  const source = asset("dashboard-companion-stage-layout.js");
+  const body = source.match(/function setOverlayVisible\(visible\) \{([\s\S]*?)\n    \}/)[1];
+  Object.assign(f.S, { characterHidden: true, stageOverlay: {}, hit: {}, dock: {} });
+  const sync = vm.runInNewContext("(visible) => {" + body + "}", { S: f.S, bay: f.bay, setBodyHit() {} });
+  for (const mode of ["bottom", "scene-front", "menu-slot", "menu-full", "bottom", "menu-slot"]) {
+    f.rail.dataset.companionWindowMode = mode;
+    sync(true);
+    assert.equal(f.bay.drivesVrm(f.S.grip), mode === "bottom", mode);
+    assert.equal(f.S.grip.hidden, mode === "bottom", mode + " grip visibility follows its target");
+    assert.equal(f.S.crown.hidden, true, mode + " crown stays hidden");
+    f.bay.show(true);
+    assert.equal(f.S.crown.hidden, true, mode + " direct show respects hidden character");
+    sync(false);
+    assert.equal(f.S.grip.hidden, true);
+    f.S.characterHidden = false;
+    sync(true);
+    assert.equal(f.S.grip.hidden, false);
+    assert.equal(f.S.crown.hidden, mode === "bottom", mode + " restore recovers crown");
+    f.S.characterHidden = true;
+  }
 });

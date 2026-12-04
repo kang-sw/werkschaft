@@ -39,3 +39,33 @@ func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
 		t.Fatal(block)
 	}
 }
+
+func TestWorkerToolCatalogFullLoadoutStripsAmbientForwarding(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv(wsagent.EnvPiToken, "ambient-worker-token")
+	t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
+	t.Setenv(wsagent.EnvAgentSessionKey, "ambient-worker-key")
+	root := t.TempDir()
+	runGit(t, root, "init")
+	key, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	block, err := renderWorkerToolCatalog(mcp.HostedRender{Harness: "claude"}, root, key, wsagent.AgentWSTools, wsagent.PermissionReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, absent := range []string{"namespace agent {", "function set(", "function render(", "function commit("} {
+		if strings.Contains(block, absent) {
+			t.Fatalf("worker catalog advertises %q: %s", absent, block)
+		}
+	}
+	if !strings.Contains(block, "function diff(") || !strings.Contains(block, "namespace todo {") {
+		t.Fatal(block)
+	}
+}

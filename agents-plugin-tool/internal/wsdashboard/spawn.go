@@ -30,10 +30,12 @@ const stagedBinDir = "bin"
 
 // SpawnDetached starts exe with args as a process detached from the caller:
 // its own session (POSIX) or its own process group with its own hidden
-// console, outside the caller's job when the job allows it (Windows), stdio
-// on the null device, and dir as its working directory. It returns once the
-// process has started and reaps it in the background if it exits while the
-// caller lives.
+// console (Windows), stdio on the null device, and dir as its working
+// directory. This cold-start path warns and accepts caller Job lifetime when
+// Windows denies full breakaway. Prepared replacements require an explicit
+// job-lifetime opt-in; strict Electron starts retain their own retry contract.
+// It returns once the process has started and reaps it in the background if
+// it exits while the caller lives.
 //
 // On macOS the process is first offered to launchd (see launchdSpawn) so it
 // escapes a utility QoS clamp inherited from the caller's tree; any launchd
@@ -54,7 +56,7 @@ func SpawnDetached(exe string, args []string, dir string) error {
 // prestart path. Electron may explicitly retry with job lifetime after a numeric
 // access-denied signal; the retry keeps the same drain/compatibility ordering.
 func SpawnDetachedStrict(exe string, args []string, dir string) error {
-	cmd, err := startDetachedWithPipes(exe, args, dir, nil, nil, true)
+	cmd, err := startDetachedWithPipes(exe, args, dir, nil, nil, detachStrict)
 	if err != nil {
 		return err
 	}
@@ -79,7 +81,11 @@ func PrepareDetachedSuccessor(ctx context.Context, exe string, args []string, di
 	defer ready.Close()
 	args = appendLockWaitIfMissing(args, SuccessorLockWait.String())
 	args = append(args, "--desktop-preflight")
-	cmd, err := startDetachedWithPipes(exe, args, dir, input, output, strict)
+	mode := detachReplace
+	if strict {
+		mode = detachStrict
+	}
+	cmd, err := startDetachedWithPipes(exe, args, dir, input, output, mode)
 	input.Close()
 	output.Close()
 	if err != nil {

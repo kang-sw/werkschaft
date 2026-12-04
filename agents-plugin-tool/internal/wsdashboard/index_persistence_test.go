@@ -641,3 +641,15 @@ func TestSessionIndexHydratedZeroedListingChainedRevalidation(t *testing.T) {
 		})
 	}
 }
+
+func (s *boardHoldRestartSource) SetBoardHolds(reg Registration, ids []int, held bool) ([]int, []int, bool, error) {
+	var all []int
+	for _, id := range ids {
+		var err error
+		all, _, err = s.SetBoardHold(reg, id, held)
+		if err != nil {
+			return nil, nil, false, err
+		}
+	}
+	return ids, all, true, nil
+}

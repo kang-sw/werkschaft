@@ -91,7 +91,7 @@
     if (window.WsCards && window.WsCards.unfoldTopic && topic) window.WsCards.unfoldTopic(topic);
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic || n);
     if (card) anchor.select(card, { smooth: false });
-    else if (topic) topic.scrollIntoView({ block: "nearest" });
+    else if (topic) topic.scrollIntoView({ block: "nearest", behavior: "instant" });
     if (n) {
       var pen = topic && topic.querySelector(".tnote-toggle");
       if (n.hidden && pen) pen.click();

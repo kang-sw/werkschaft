@@ -117,7 +117,7 @@ async function tab(b, width) {
       await shot(p, `mixed-dark-${width}`);
 
       // Expanding the earlier version recovers its own payload in place.
-      await p.locator(`#${v1.id} .entry-recap`).click();
+      await p.locator(`#${v1.id} .pmark`).click();
       await p.waitForTimeout(200);
       const old = await p.evaluate(id => {
         const a = document.getElementById(id), d = a.querySelector('.entry-panel');
@@ -126,7 +126,7 @@ async function tab(b, width) {
       old.body = await p.frameLocator(`#${v1.id} iframe.doc-frame`).locator('.doc-body').innerText();
       assert(old.open && old.note === '이전 버전 v1 · 09:05의 내용입니다. 최신은 v2 · 09:55 ↓' && old.body.includes('생성 UI: 대기'), JSON.stringify(old));
       await shot(p, `mixed-expanded-dark-${width}`);
-      await p.locator(`#${v1.id} .entry-recap`).click();
+      await p.locator(`#${v1.id} .pmark`).click();
 
       // The link menu copies pN or the exact eN; the panel never toggles.
       await p.locator(`#${v2.id} .pflink`).click();

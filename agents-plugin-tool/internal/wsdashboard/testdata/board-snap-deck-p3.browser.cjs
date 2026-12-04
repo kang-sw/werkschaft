@@ -272,6 +272,13 @@ function buildBootstrapScript(opts = {}) {
       function sweepOutImgs() {}
       function syncSpinnerPhases() {}
       function mermaid() {}
+      function math() {}
+      function convoFrame() { return false; }
+      function convoFrameSwap() {}
+      function convoFrameHeights() {}
+      function convoFramesSync() {}
+      function convoFrameNear() { return false; }
+      function convoFrameAllowed() { return false; }
       function syncChips() {}
       function applySent() {}
       function outboxSync() {}
@@ -348,7 +355,6 @@ function buildBootstrapScript(opts = {}) {
       indexFrames();
       if (window.WsBoardAnchor) window.WsBoardAnchor.settle();
       window.__testSwapBoard = function (hash, html) { swap("board", hash, html, true); };
-      window.__testOverviewHeld = function () { return boardOverviewHeld; };
     })();`,
   ].join('\n');
 }
@@ -421,12 +427,12 @@ test('Phase 3: middle-click toggle, autoscroll suppression, exclusions & doc-fra
     assert.ok(openLog.some(x => x.type === 'mousedown' && x.prevented === true), 'mousedown must call preventDefault()');
     assert.ok(openLog.some(x => x.type === 'auxclick' && x.prevented === true), 'auxclick must call preventDefault()');
 
-    // Verify Hero Panel highlight is on topic-2.
-    const hereTopic = await page.evaluate(() => document.querySelector('.overview-here')?.getAttribute('data-topic'));
+    // Verify Hero Panel highlight is on topic-2 in the translucent overlay.
+    const hereTopic = await page.evaluate(() => document.querySelector('.d-ov-card.d-ov-here')?.getAttribute('data-ov-topic'));
     assert.equal(hereTopic, 'topic-2');
 
-    // 2. Middle-clicking again in #bcol cancels Overview and returns to topic-2.
-    const t3Tile = page.locator('section.topic[data-topic="topic-3"]');
+    // 2. Middle-clicking again over the overlay cancels Overview and returns to topic-2.
+    const t3Tile = page.locator('.d-ov-card[data-ov-topic="topic-3"]');
     const t3Box = await t3Tile.boundingBox();
     await page.mouse.click(t3Box.x + t3Box.width / 2, t3Box.y + t3Box.height / 2, { button: 'middle' });
     await page.waitForFunction(() => window.WsOverview.active() === false);
@@ -505,20 +511,21 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         const galStyle = getComputedStyle(gal);
         const galRect = gal.getBoundingClientRect();
         const ph = document.querySelector('.overview-placeholder');
+        const ov2 = document.querySelector('.d-ov-card[data-ov-topic="topic-2"]');
         const live = document.querySelector('.overview-preview-stage > section.topic');
         return {
           galHidden: gal.hidden,
           galFilter: galStyle.filter,
           galWidth: Math.round(galRect.width),
-          phHere: ph && ph.classList.contains('overview-here'),
-          phPreviewing: ph && ph.classList.contains('overview-previewing'),
+          ovHere: !!(ov2 && ov2.classList.contains('d-ov-here')),
+          phPreviewing: !!(ph && ph.classList.contains('overview-previewing')),
           liveTopic: live && live.getAttribute('data-topic'),
         };
       });
       assert.equal(wideState.galHidden, false);
       assert.equal(wideState.galFilter, 'none', 'column 3 must be un-dimmed in Quick Look');
       assert.ok(wideState.galWidth >= 280, `column 3 width >= 280px, got ${wideState.galWidth}`);
-      assert.equal(wideState.phHere, true);
+      assert.equal(wideState.ovHere, true);
       assert.equal(wideState.phPreviewing, true);
       assert.equal(wideState.liveTopic, 'topic-2');
 
@@ -536,8 +543,13 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         if (ta) ta.value = 'Draft answer before preview';
       });
 
-      const t3OrigRect = await page.locator('section.topic[data-topic="topic-3"]').boundingBox();
-      await page.mouse.move(t3OrigRect.x + 60, t3OrigRect.y + 20);
+      const t3CachedH = await page.evaluate(() => {
+        const t3 = document.querySelector('section.topic[data-topic="topic-3"]');
+        const wi = window.WsBoardAnchor.windowInfo();
+        return wi.indexOf(t3) >= 0 ? Math.round(wi.heightOf(t3)) : Math.round(t3.getBoundingClientRect().height);
+      });
+      const t3CardRect = await page.locator('.d-ov-card[data-ov-topic="topic-3"]').boundingBox();
+      await page.mouse.move(t3CardRect.x + 60, t3CardRect.y + 20);
       // Should NOT switch immediately (<120ms debounce).
       await page.waitForTimeout(40);
       assert.equal(
@@ -546,31 +558,28 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         'hover switch must wait for ~120ms debounce'
       );
 
-      // After settle, topic-3 moves into column 3 via Element.moveBefore with exact-height placeholder.
+      // After settle, topic-3 moves into column 3 via Element.moveBefore with height-locked placeholder.
       await page.waitForFunction(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic') === 'topic-3');
-      // Wait for Exemption (0): previewed iframe.doc-frame sizes immediately while Overview is holding!
       await page.waitForFunction(() => {
         const f = document.querySelector('.overview-preview-stage section.topic[data-topic="topic-3"] iframe.doc-frame');
         return f && parseFloat(f.style.height) > 50;
       });
 
       const hoverCheck = await page.evaluate((origH) => {
-        const t2 = document.querySelector('#r-board section.topic[data-topic="topic-2"]');
+        const ov2 = document.querySelector('.d-ov-card[data-ov-topic="topic-2"]');
         const ph = document.querySelector('#r-board .overview-placeholder');
         const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"]');
-        const f4 = document.querySelector('#r-board section.topic[data-topic="topic-4"] iframe.doc-frame');
         return {
-          t2StillHere: !!(t2 && t2.classList.contains('overview-here')),
+          t2StillHere: !!(ov2 && ov2.classList.contains('d-ov-here')),
           phHeightDiff: ph ? Math.abs(ph.getBoundingClientRect().height - origH) : 999,
           tokenPreserved: live && live.__preserveToken === 'alive-via-moveBefore',
           draftPreserved: live && live.querySelector('textarea.ask-input')?.value === 'Draft answer before preview',
           previewFrameHeight: parseFloat(live.querySelector('iframe.doc-frame')?.style.height || '0'),
-          offPreviewFrameHeight: f4 ? parseFloat(f4.style.height || '0') : 0,
         };
-      }, t3OrigRect.height);
+      }, t3CachedH);
 
-      assert.equal(hoverCheck.t2StillHere, true, 'Hero Panel topic-2 stays visibly marked .overview-here');
-      assert.ok(hoverCheck.phHeightDiff <= 1.5, `placeholder height matches original within 1.5px, got diff=${hoverCheck.phHeightDiff}`);
+      assert.equal(hoverCheck.t2StillHere, true, 'Hero Panel topic-2 stays visibly marked .d-ov-here');
+      assert.ok(hoverCheck.phHeightDiff <= 1.5, `placeholder height matches cached BoardViewport height within 1.5px, got diff=${hoverCheck.phHeightDiff}`);
       assert.equal(hoverCheck.tokenPreserved, true, 'Element.moveBefore must preserve live DOM node identity');
       assert.equal(hoverCheck.draftPreserved, true, 'Element.moveBefore must preserve form input state');
       assert.ok(hoverCheck.previewFrameHeight > 50, 'Exemption (0): previewed doc-frame must size immediately');
@@ -622,15 +631,13 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
           overviewActive: window.WsOverview.active(),
           askText: live?.querySelector('.ask-status')?.textContent,
           scrollTop: live?.scrollTop,
-          t5RevStillOld: t5?.getAttribute('data-th') === 'rev-5',
-          heldHash: window.__testOverviewHeld()?.hash,
+          t5RevUpdatedLive: t5?.getAttribute('data-th') === 'rev-5-held',
         };
       });
       assert.equal(patchCheck.overviewActive, true, 'Exemption (c): live board patch must NOT exit Overview');
       assert.equal(patchCheck.askText, 'Answer recorded: Option A', 'Exemption (c): previewed topic must update live');
       assert.equal(patchCheck.scrollTop, 42, 'Exemption (c): previewed topic must preserve scrollTop');
-      assert.equal(patchCheck.t5RevStillOld, true, 'Exemption (c): non-previewed #bcol topics must remain held');
-      assert.equal(patchCheck.heldHash, 'h1');
+      assert.equal(patchCheck.t5RevUpdatedLive, true, 'Exemption (c): non-previewed #bcol topics update live without freeze');
 
       // Exemption (d): clicking maximize (.d-max) inside Quick Look cleanly exits Overview and maximizes topic-3 in #bcol.
       await page.locator('.overview-preview-stage section.topic[data-topic="topic-3"] .d-max').click();
@@ -664,9 +671,11 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
 
       await page.evaluate(() => window.WsOverview.toggle());
       await page.waitForFunction(() => window.WsOverview.active() === true);
+      const previewBeforeArrow = await page.evaluate(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic'));
+      const expectedAfterArrow = previewBeforeArrow === 'topic-2' ? 'topic-3' : 'topic-4';
       await page.keyboard.press('ArrowDown');
       const previewAfterArrow = await page.evaluate(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic'));
-      assert.equal(previewAfterArrow, 'topic-3', 'ArrowDown must switch Quick Look immediately');
+      assert.equal(previewAfterArrow, expectedAfterArrow, 'ArrowDown must switch Quick Look immediately');
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => window.WsOverview.active() === false);
       const committed = await page.evaluate(() => ({
@@ -674,7 +683,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         motionLeft: document.querySelectorAll('[data-overview-motion]').length,
         placeholdersLeft: document.querySelectorAll('.overview-placeholder').length,
       }));
-      assert.equal(committed.current, 'topic-3', 'Enter commits previewed topic as Hero Panel');
+      assert.equal(committed.current, expectedAfterArrow, 'Enter commits previewed topic as Hero Panel');
       assert.equal(committed.motionLeft, 0);
       assert.equal(committed.placeholdersLeft, 0);
 
@@ -686,7 +695,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
       const narrowCheck = await page.evaluate(() => ({
         overviewActive: window.WsOverview.active(),
         placeholdersLeft: document.querySelectorAll('.overview-placeholder').length,
-        herePresent: !!document.querySelector('#r-board .overview-here'),
+        herePresent: !!document.querySelector('.d-ov-card.d-ov-here'),
       }));
       assert.equal(narrowCheck.overviewActive, true);
       assert.equal(narrowCheck.placeholdersLeft, 0);
@@ -799,18 +808,18 @@ test('Phase 3 review regressions: #1 boardRendered sync, #2 bgal relayout, #3 fa
     });
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
 
-    // --- Regression #7: pointerleave on #r-board cancels pending 120ms hover switch ---
-    const t3Box = await page.locator('#r-board section.topic[data-topic="topic-3"]').boundingBox();
+    // --- Regression #7: pointerleave on .d-ov-panel cancels pending 120ms hover switch ---
+    const t3Box = await page.locator('.d-ov-card[data-ov-topic="topic-3"]').boundingBox();
     await page.mouse.move(t3Box.x + 40, t3Box.y + 15);
     await page.waitForTimeout(30);
     await page.evaluate(() => {
-      document.getElementById('r-board').dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
+      document.querySelector('.d-ov-panel').dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
     });
     await page.waitForTimeout(160);
     assert.equal(
       await page.evaluate(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic')),
       'topic-2',
-      '#7: pointerleave on #r-board must cancel pending 120ms hover preview switch'
+      '#7: pointerleave on .d-ov-panel must cancel pending 120ms hover preview switch'
     );
 
     // --- Regression #2: WsCards.relayout() during Quick Look keeps #bgal visible; exit re-hides it ---
@@ -824,24 +833,22 @@ test('Phase 3 review regressions: #1 boardRendered sync, #2 bgal relayout, #3 fa
     assert.equal(galDuringRelayout.hidden, false, '#2: paintGallery must keep #bgal visible while data-overview-preview is active');
     assert.equal(galDuringRelayout.hasPreviewAttr, true);
 
-    // --- Regression #6: replacePreviewNode preserves .overview-here and migrates tabs Map ---
+    // --- Regression #6: replacePreviewNode migrates live node and keeps overlay state ---
     const replaceCheck = await page.evaluate(() => {
       const oldNode = window.WsOverview.previewNode();
-      const hadHere = oldNode.classList.contains('overview-here');
       const clone = oldNode.cloneNode(true);
-      clone.classList.remove('overview-here');
       clone.removeAttribute('data-overview-live');
       oldNode.parentNode.replaceChild(clone, oldNode);
       window.WsOverview.replacePreviewNode(oldNode, clone);
       return {
-        hadHere,
-        newHasHere: clone.classList.contains('overview-here'),
+        newHasLive: clone.hasAttribute('data-overview-live'),
         newIsPreview: window.WsOverview.previewNode() === clone,
+        ovCardStillHere: !!document.querySelector('.d-ov-card[data-ov-topic="topic-2"].d-ov-here'),
       };
     });
-    assert.equal(replaceCheck.hadHere, true);
-    assert.equal(replaceCheck.newHasHere, true, '#6: replacePreviewNode must copy .overview-here');
+    assert.equal(replaceCheck.newHasLive, true, '#6: replacePreviewNode must transfer data-overview-live');
     assert.equal(replaceCheck.newIsPreview, true);
+    assert.equal(replaceCheck.ovCardStillHere, true);
 
     // --- Regression #4 & #5: folded topic-4 unfolds in Quick Look, destructive btns hidden, .d-max visible ---
     await page.evaluate(() => {
@@ -898,8 +905,8 @@ test('Phase 3 review regressions: #1 boardRendered sync, #2 bgal relayout, #3 fa
           '<div class="bc-folded">folded summary</div>' +
           '<div class="bc-body"><div class="tm-host">terminal body</div></div>' +
         '</div>';
-      const spacer = board.querySelector('.overview-spacer');
-      board.insertBefore(card, spacer || null);
+      board.appendChild(card);
+      window.WsOverview.refresh();
     });
     await page.keyboard.press('ArrowDown'); // topic-5
     await page.keyboard.press('ArrowDown'); // topic-6

@@ -26,7 +26,6 @@ const isNum = v => typeof v === "number" && isFinite(v);
 const clampTop = (top, max) => Math.max(0, isFinite(max) ? Math.min(max, top) : top);
 const isDead = orSuspended => phase === DETACHED || phase === RESET || (orSuspended && phase === SUSPENDED);
 const pageHidden = () => !!(typeof shHidden !== "undefined" && shHidden) || !!doc.hidden || vpHas(doc.documentElement, "data-animation-paused");
-const overview = () => vpHas(doc.documentElement, "data-overview");
 const getModel = () => model || (model = createBoardViewportModel());
 const navigating = () => mode === GESTURING || mode === JUMPING;
 const pinActive = () => !!(pinner && !pinner.done);
@@ -34,7 +33,7 @@ const inputHeld = () => !!(keysDown.size || pointersIn.size || touching);
 const clearInput = () => { keysDown.clear(); pointersIn.clear(); pointersAll.clear(); touching = false; };
 const pointerId = e => e?.pointerId ?? "_";
 const keyOf = n => keyByNode.get(n) || anchorId(n);
-const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow");
+const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-overview-live") || vpHas(n, "data-overview-placeholder");
 const originOf = () => BoardViewportDOM.origin(col);
 const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
 const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
@@ -145,6 +144,7 @@ function onInput(e) {
     if (active && active !== doc.body && active !== doc.documentElement && !col.contains(active)) return false;
     keysDown.add(e.key); armDeadman();
   } else {
+    if (type === "pointerdown" && e.button > 0) return false;
     if (inInnerScroller(target)) return false;
     if (type === "touchstart") touching = true; else { pointersIn.add(pointerId(e)); pointersAll.add(pointerId(e)); }
     armDeadman();
@@ -221,7 +221,7 @@ function schedule() {
   frameId = requestAnimationFrame(() => { frameId = 0; dragPending = false; if (g === gen) runFrame(); });
 }
 function invalidate(flags, sync) {
-  if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden() && !overview()) remount();
+  if (phase === SUSPENDED && (flags & VIEWPORT) && !pageHidden()) remount();
   if (isDead(true)) return;
   dirty |= flags || GEOMETRY;
   if (sync && !depth) runFrame(); else schedule();
@@ -294,7 +294,7 @@ function flush() {
   var firstSizes = new Map();
   if (!hidden && bounded && !isFree) for (var n of list) { var k = anchorId(n), h = k && !skipsMeasure(n) && !heightCache.has(k) ? vpElH(n) : 0; if (h > 0) firstSizes.set(k, h); }
   Object.assign(sized, { h: viewH, bounded, padTop, inset });
-  var nextFree = bounded && viewH > 0 && list.length > 0 && !overview();
+  var nextFree = bounded && viewH > 0 && list.length > 0;
   var reindex = (flags & ORDER) || list !== nodes || m.count !== list.length, keys = m.keys;
   if (reindex) {
     keys = list.map((n, i) => anchorId(n) || "i:" + i); nodes = list; nodeByKey = new Map(); keyByNode = new WeakMap();
@@ -583,8 +583,7 @@ var viewport = {
     token.done = true;
     if (depth > 0 && --depth === 0) { dirty |= GEOMETRY; schedule(); }
   },
-  reset, flush, invalidate, recordCardSizes, select, endPin, restore, windowInfo, suspendForOverview: suspend,
-  resumeFromOverview() { if (phase === SUSPENDED) { remount(); dirty |= ORDER | VIEWPORT | GEOMETRY; runFrame(); } },
+  reset, flush, invalidate, recordCardSizes, select, endPin, restore, windowInfo,
   recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; schedule(); } },
   releaseNode(n, opts) {
     if (!n) return;

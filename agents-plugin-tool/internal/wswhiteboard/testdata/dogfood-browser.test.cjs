@@ -4,11 +4,20 @@ const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
 test('maximized Mermaid fills its frame, beat prose remains inline, and compile errors reach the host',
- {skip:!process.env.WS_PLAYWRIGHT_MODULE,timeout:60000},async()=>{
+ {skip:!process.env.WS_PLAYWRIGHT_MODULE,timeout:60000},async(t)=>{
+ let view;
+ try {
+  view=fs.readFileSync(path.join(__dirname,'../../wsdashboard/assets/generated/ws-view-classic.mjs'));
+ } catch(err) {
+  if(err.code!=='ENOENT') throw err;
+  if(process.env.WS_REQUIRE_FRONTEND_BUILD==='1') assert.fail('ws-view-classic.mjs not built; frontend build has not run');
+  t.skip('ws-view-classic.mjs not built; frontend build has not run');
+  return;
+ }
  const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
  const assets=path.join(__dirname,'../assets');
  const files={
-  '/view.js':fs.readFileSync(path.join(assets,'ws-view.js')),
+  '/view.js':view,
   '/init.js':fs.readFileSync(path.join(assets,'mermaid-init.js')),
   '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
   '/view.css':fs.readFileSync(path.join(assets,'ws-view.css')),

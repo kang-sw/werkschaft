@@ -54,7 +54,7 @@
   // shCompanion is the avatar level's stage (the only one that targets a
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
   // Messenger-only host, which never sends companion-gate active.
-  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = "off";
+  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
   // shCompanionFloat: the companion entry floats bottom-left (Mid, or a
   // collapsed rail from 1100px), over where a session frame's composer
   // starts; every frame hears it (companion-entry) and insets its composer.
@@ -98,7 +98,13 @@
   function shCompanionConfigure(config) {
     if (!config || !window.WsCompanion) return;
     var level = window.WsCompanion.levelOf(config);
-    if (level !== shCompanionLevel) shCompanionMuted = false;
+    if (level !== shCompanionLevel) {
+      shCompanionMuted = false;
+      if (shCompanionLevel !== null) {
+        try { localStorage.removeItem("ws.companion.characterHidden"); } catch (_) { /* storage unavailable */ }
+        shCompanion?.showCharacter?.();
+      }
+    }
     shCompanionLevel = level;
     if (level !== "avatar" || shCompanionMuted) shCompanionStop();
     if (level !== "messenger") shCompanionHostStop();
@@ -196,7 +202,7 @@
   // A plain click on a link the page would load goes through go, but a
   // link to the page's own document (a hash route) and one that opens
   // elsewhere (a target, a download, a modified click).
-  if (shell || framed) window.addEventListener("click", function (e) {
+  if (shell || framed) window.addEventListener("click", function shellNavigationClick(e) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var a = e.target && e.target.closest && e.target.closest("a[href]");
     if (!a || (a.target && a.target !== "_self" && a.target !== "_top") || a.hasAttribute("download")) return;
@@ -207,6 +213,7 @@
     if (shell && shOpenSettings(u, a)) { e.preventDefault(); return; }
     if (shell && !window.WsShell.framed(u, location.origin)) return;
     e.preventDefault();
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "click");
     go(u.href);
   });
 
@@ -354,6 +361,7 @@
     try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
   }
   function shSwap(ent, f, push) {
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "dispatch");
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
     var anchor = (window.WsShell.srcAnchor && window.WsShell.srcAnchor(f)) || "", token = ent.swapToken = (ent.swapToken || 0) + 1;

@@ -408,7 +408,7 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
       } },
       './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
     };
-    const core = new Set(['./companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
+    const core = new Set(['./frontend-dump-shortcut.cjs', './companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
     require('node:vm').runInNewContext(source + `
 hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection;`, {
       hooks,

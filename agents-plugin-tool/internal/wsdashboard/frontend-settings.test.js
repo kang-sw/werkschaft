@@ -1517,7 +1517,7 @@ test("settings combobox offers the pickers' models beside the harnesses, with th
   assert.equal(JSON.stringify(cb.backendOptions().map(o => o.id)), JSON.stringify(["claude", "werk"]));
   assert.equal(cb.backendOptions()[1].unavailable, true, "a picker harness that is not available yet says so");
   assert.equal(JSON.stringify(cb.modelOptions("werk")), JSON.stringify([{ id: "openrouter vendor/m", thinking: true }]));
-  assert.equal(JSON.stringify(cb.effortOptions("werk").map(e => e.id)), JSON.stringify(["low", "high"]));
+  assert.equal(JSON.stringify(cb.effortOptions("werk").map(e => e.id)), JSON.stringify(["", "low", "high"]));
 });
 
 test("settings combobox asks again when a picker's model list is still being fetched and refreshes the open list", async () => {
@@ -2748,4 +2748,71 @@ test("window mode settings expose translated choices and follow live config", as
   h.values["dashboard.companion_stage_scene"] = "off";
   h.doc.dispatchEvent({type: "ws-companion-config"}); await settle(h);
   assert.equal(row().dataset.dim, "1");
+});
+
+test("per-model efforts match provider and model, with harness fallback and retained overrides", async () => {
+  const harness = {harness: "werk", efforts: ["low", "high"], models: [
+    {id: "same", provider: "openai", efforts: ["none", "xhigh"]},
+    {id: "same", provider: "local/office", efforts: ["medium"]},
+    {id: "same", efforts: ["minimal"]},
+    {id: "empty", provider: "openai", efforts: []},
+    {id: "legacy", provider: "openai"}
+  ]};
+  const win = {};
+  vm.runInNewContext(read("dashboard-settings-combobox.js"), {window: win,
+    fetch: async () => ({ok: true, json: async () => ({harnesses: [harness]})})});
+  const cb = win.WsSettingsCombobox;
+  await cb.loadChoices();
+  const source = read("dashboard-lead-permissions.js");
+  const ctx = {supHarness: () => harness, LEAD_EFFORTS: {claude: ["max"]}};
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(source.indexOf("  function leadModelKey("), source.indexOf('  // leadOptions lists')), ctx);
+  for (const [model, provider, expected] of [
+    ["same", "openai", ["none", "xhigh"]],
+    ["openai same", "local/office", ["none", "xhigh"]],
+    ["same", "local/office", ["medium"]],
+    ["same", "", ["minimal"]],
+    ["empty", "openai", ["low", "high"]],
+    ["legacy", "openai", ["low", "high"]],
+    ["unknown", "openai", ["low", "high"]],
+    ["same", "local/home", ["low", "high"]]
+  ]) {
+    assert.deepEqual(Array.from(cb.effortOptions("werk", model, provider), v => v.id), ["", ...expected]);
+    assert.deepEqual(Array.from(ctx.leadEfforts("werk", model, provider)), expected);
+    assert.deepEqual(Array.from(cb.effortOptions("werk", model, provider, "old-effort"), v => v.id), ["", ...expected, "old-effort"]);
+  }
+  assert.deepEqual(Array.from(cb.effortOptions("missing"), v => v.id), [""]);
+  assert.deepEqual(Array.from(cb.effortOptions("werk", "same", "openai", "none"), v => v.id), ["", "none", "xhigh"]);
+});
+
+test("bundle effort options refresh after model and provider changes without dropping saved effort", async () => {
+  const {doc, win, FakeEvent} = createFakeDOM();
+  const ctx = {window: win, document: doc, Event: FakeEvent,
+    fetch: async () => ({ok: true, json: async () => ({harnesses: [{harness: "werk", efforts: ["low"], models: [
+      {id: "a", provider: "openai", efforts: ["none"]},
+      {id: "b", provider: "openai", efforts: ["high"]},
+      {id: "b", provider: "openrouter", efforts: ["medium"]}
+    ]}]})})};
+  vm.createContext(ctx);
+  vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
+  await win.WsSettingsCombobox.loadChoices();
+  const source = read("dashboard-settings-tiers-inspector.js");
+  Object.assign(ctx, {M: {PALETTE: ["werk"]}, RETIRED: "pi", tr: k => k,
+    el: tag => doc.createElement(tag), option: (value, text) => {const o = doc.createElement("option"); o.value = value; o.textContent = text; return o;}});
+  vm.runInContext(source.slice(source.indexOf("  function slotFields("), source.indexOf("    return [harness, modelCell, effort];") + '    return [harness, modelCell, effort];\n  }'.length), ctx);
+  let saved;
+  const [harness, cell, effort] = ctx.slotFields({harness: "werk", model: "a", provider: "openai", effort: "max"}, "", false, v => saved = v);
+  const provider = cell.children[0], model = cell.children[1].children[0];
+  const ids = () => effort.children.map(o => o.value);
+  assert.deepEqual(ids(), ["", "none", "max"]);
+  model.value = "openai b";
+  model.dispatchEvent(new FakeEvent("change"));
+  assert.deepEqual(ids(), ["", "high", "max"]);
+  assert.equal(saved.effort, "max");
+  provider.value = "openrouter";
+  provider.dispatchEvent(new FakeEvent("change"));
+  assert.deepEqual(ids(), ["", "medium", "max"]);
+  effort.value = "";
+  effort.dispatchEvent(new FakeEvent("change"));
+  assert.equal(saved.effort, undefined);
 });

@@ -675,7 +675,7 @@ func (c *conv) loadCompactionThresholds() {
 }
 
 func (c *conv) compactMilestones(window float64) (m1, m2 float64, ok bool) {
-	if !c.compactAdvisoryEnabled || window <= 0 {
+	if !c.compactAdvisoryEnabled {
 		return 0, 0, false
 	}
 	soft := c.compactAdvisory.Point(window)
@@ -696,7 +696,7 @@ const (
 // for a worker (starting at soft and strictly below hard), spaced by the more
 // granular of 50k tokens or (hard - soft)/3, capped at workerMilestoneMaxCount.
 func (c *conv) workerCompactionBands(window float64) []float64 {
-	if !c.compactAdvisoryEnabled || window <= 0 {
+	if !c.compactAdvisoryEnabled {
 		return nil
 	}
 	soft := c.compactAdvisory.Point(window)
@@ -740,7 +740,7 @@ func (c *conv) workerCompactionBandIndex(tokens, window float64) (bandIdx int, b
 }
 
 func (c *conv) usageCompaction(window int64) *wslive.UsageCompaction {
-	if !c.compactLoaded || window <= 0 {
+	if !c.compactLoaded {
 		return nil
 	}
 	w := float64(window)
@@ -835,12 +835,11 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	}
 	ctx := ev.Context
 	c.compactUsageFresh = false
-	// A sample without a window stays stale: no threshold resolves without
-	// one (wsconfig.Threshold.Point), and the next sample carries it.
-	if ctx.Tokens == nil || *ctx.Tokens < 0 || *ctx.Tokens > wslive.MaxContextTokens || ctx.Window <= 0 {
+	// Absolute token thresholds also resolve without a known window.
+	if ctx.Tokens == nil || *ctx.Tokens < 0 || *ctx.Tokens > wslive.MaxContextTokens {
 		return
 	}
-	c.compactTokens, c.compactWindow = float64(*ctx.Tokens), float64(ctx.Window)
+	c.compactTokens, c.compactWindow = float64(*ctx.Tokens), float64(max(ctx.Window, 0))
 	c.compactUsageFresh = true
 	c.refreshCompaction()
 	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
@@ -887,7 +886,7 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 		return
 	}
 	used, window := *ev.Context.Tokens, ev.Context.Window
-	if used <= 0 || used > wslive.MaxContextTokens || window <= 0 {
+	if used <= 0 || used > wslive.MaxContextTokens {
 		return
 	}
 	if c.compactPrevWindow > 0 && window != c.compactPrevWindow {
@@ -914,7 +913,7 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 	// fresh usage so the next turn does not re-trigger on the same drop.
 	c.compactPrevTokens = used
 	c.compactAwaitTurn = false
-	c.compactTokens, c.compactWindow, c.compactUsageFresh = float64(used), float64(window), true
+	c.compactTokens, c.compactWindow, c.compactUsageFresh = float64(used), float64(max(window, 0)), true
 	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
 		c.compactNativeFallback = nil
@@ -1074,7 +1073,7 @@ func (c *conv) compactIdle() bool {
 		c.compactPending = nil
 		c.notifyLeadBusy()
 		c.turnDaemonInternal = true
-		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled() {
+		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled(req) {
 			req.stage1 = false
 			if req.lead == nil {
 				req.lead = emptyWorkerSummary()
@@ -1399,7 +1398,11 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	if why := c.compactUnsupported(); why != "" {
 		c.setStatus(func() { c.lastErr = why })
 		if c.compactAdvisoryEnabled && c.compactNote == "" {
-			c.compactNote = fmt.Sprintf("Context usage is %.0f tokens (%.0f%%). Native compaction is unavailable. %s\n", c.compactTokens, c.compactTokens/c.compactWindow*100, c.compactionStateInstruction())
+			usage := fmt.Sprintf("Context usage is %.0f tokens", c.compactTokens)
+			if c.compactWindow > 0 {
+				usage += fmt.Sprintf(" (%.0f%%)", c.compactTokens/c.compactWindow*100)
+			}
+			c.compactNote = fmt.Sprintf("%s. Native compaction is unavailable. %s\n", usage, c.compactionStateInstruction())
 		}
 		return
 	}
@@ -1509,7 +1512,7 @@ func stage1CompactionPrompt() string {
 // lead or ws-mode worker: builds the checkpoint, replaces the holder, and
 // records the explicit audit cut before sending any input to the replacement.
 func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool, error) {
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(errSummarySuperseded)
 	rec := c.record()
 	var (
 		rp  ResolvedProfile
@@ -2149,15 +2152,19 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	if !(denom > 0) || math.IsInf(denom, 0) || math.IsNaN(denom) {
 		denom = c.compactWindow
 	}
-	if !(denom > 0) {
-		c.compactNudge = compactionNudge{}
-		return
+	usage := fmt.Sprintf("Context usage is %.0f tokens", c.compactTokens)
+	if denom > 0 {
+		usage += fmt.Sprintf(" (%.0f%%)", c.compactTokens/denom*100)
 	}
-	usage := fmt.Sprintf("Context usage is %.0f tokens (%.0f%%); ", c.compactTokens, c.compactTokens/denom*100)
+	usage += "; "
 	if c.compactAdvised {
 		usage += fmt.Sprintf("compaction reminder %d/3 (%.0f tokens, hard point %.0f tokens). ", level-1, point, hard)
 	} else {
-		usage += fmt.Sprintf("advisory point %.0f tokens (%.0f%%). ", soft, soft/denom*100)
+		usage += fmt.Sprintf("advisory point %.0f tokens", soft)
+		if denom > 0 {
+			usage += fmt.Sprintf(" (%.0f%%)", soft/denom*100)
+		}
+		usage += ". "
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
@@ -2252,7 +2259,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		return
 	}
 	if c.summaryPending != nil {
-		c.cancelSummaryRotation()
+		c.cancelSummaryRotation(errSummarySuperseded)
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 	}

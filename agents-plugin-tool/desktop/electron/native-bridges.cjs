@@ -203,6 +203,10 @@ function installNativeBridges(options = {}) {
       return { ok: false, error: message(error) };
     }
   });
+  handle(DASHBOARD.DUMP_COPY, false, (_event, path) => {
+    if (!clipboard || typeof path !== 'string' || !path || path.length > 32768 || path.includes('\0')) return false;
+    try { clipboard.writeText(path); return true; } catch { return false; }
+  });
   handle(DASHBOARD.LOGIN_COPY, false, async (event) => {
     if (!runtime || typeof runtime.loginLink !== 'function' || !clipboard) return false;
     try {

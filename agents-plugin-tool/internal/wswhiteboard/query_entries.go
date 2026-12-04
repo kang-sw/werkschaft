@@ -38,6 +38,36 @@ type entryQueryFilter struct {
 // otherwise discovery is metadata-only. Filters never implicitly retrieve
 // current content or panel bodies. Direct locators fail explicitly when stale.
 func Query(state *State, payload any) (QueryResult, []string) {
+	return QueryWithHolds(state, nil, payload)
+}
+
+// QueryWithHolds adds read-only user deferrals without changing item status or state.
+func QueryWithHolds(state *State, heldIDs []int, payload any) (QueryResult, []string) {
+	result, problems := queryWithoutHolds(state, payload)
+	if len(problems) > 0 || state == nil || result.Direct != nil || len(heldIDs) == 0 {
+		return result, problems
+	}
+	selected := make(map[int]bool, len(heldIDs))
+	for _, id := range heldIDs {
+		selected[id] = true
+	}
+	counts := make(map[string]int)
+	for _, item := range state.Items {
+		if item.Status == StatusOpen && selected[item.ID] {
+			if result.Held == nil {
+				result.Held = make(map[int]bool)
+			}
+			result.Held[item.ID] = true
+			counts[item.Topic]++
+		}
+	}
+	for i := range result.Topics {
+		result.Topics[i].HeldCount = counts[result.Topics[i].Name]
+	}
+	return result, problems
+}
+
+func queryWithoutHolds(state *State, payload any) (QueryResult, []string) {
 	p := &problems{}
 	obj, ok := payloadObject(p, payload)
 	if !ok {

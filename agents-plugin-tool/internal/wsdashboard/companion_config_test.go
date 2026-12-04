@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,8 +74,7 @@ func TestCompanionConfigNotificationRequiresMachineCredential(t *testing.T) {
 	}
 }
 
-// The shell keeps scene/view settings labels for the quick menu and drops
-// every other settings string.
+// Home and the shell keep scene/view labels and Step 3 launch bindings only.
 func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 	for _, lang := range wsi18n.Languages() {
 		script := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
@@ -94,12 +94,12 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 			if !strings.HasPrefix(id, "js.settings.") {
 				continue
 			}
-			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.")
+			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.") || strings.HasPrefix(id, "js.settings.companion.agents.") || id == "js.settings.key.dashboard.companion_work_tier.label" || id == "js.settings.key.dashboard.companion_body_tier.label"
 			if strings.Contains(script, strconv.Quote(id)) != keep {
 				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
 			}
 		}
-		for _, id := range []string{"js.settings.key.dashboard.companion_stage_scene.label", "js.settings.key.dashboard.companion_stage_scene.colosseum", "js.settings.key.dashboard.companion_stage_scene.moraine", "js.settings.key.dashboard.companion_stage_scene.off", "js.settings.key.dashboard.companion_stage_scene_view.label", "js.settings.key.dashboard.companion_stage_scene_view.grand-rim", "js.settings.key.dashboard.companion_stage_scene_view.sunbeam", "js.settings.key.dashboard.companion_stage_scene_view.arch-portal", "js.settings.key.dashboard.companion_stage_scene_view.facade", "js.settings.key.dashboard.companion_stage_scene_view.sky-crown", "js.settings.key.dashboard.companion_stage_scene_view.outlook", "js.companion.settings", "js.companion.return_home", "js.companion.reset_size", "js.companion.hide", "js.companion.reload"} {
+		for _, id := range []string{"js.settings.companion.agents.title", "js.settings.companion.agents.default_model", "js.settings.key.dashboard.companion_work_tier.label", "js.settings.key.dashboard.companion_body_tier.label", "js.settings.key.dashboard.companion_stage_scene.label", "js.settings.key.dashboard.companion_stage_scene.colosseum", "js.settings.key.dashboard.companion_stage_scene.moraine", "js.settings.key.dashboard.companion_stage_scene.off", "js.settings.key.dashboard.companion_stage_scene_view.label", "js.settings.key.dashboard.companion_stage_scene_view.grand-rim", "js.settings.key.dashboard.companion_stage_scene_view.sunbeam", "js.settings.key.dashboard.companion_stage_scene_view.arch-portal", "js.settings.key.dashboard.companion_stage_scene_view.facade", "js.settings.key.dashboard.companion_stage_scene_view.sky-crown", "js.settings.key.dashboard.companion_stage_scene_view.outlook", "js.companion.settings", "js.companion.return_home", "js.companion.reset_size", "js.companion.hide", "js.companion.reload"} {
 			if !strings.Contains(script, strconv.Quote(id)) {
 				t.Errorf("%s: the shell lacks companion string %s", lang.Code, id)
 			}
@@ -185,5 +185,29 @@ func TestCompanionConfigMessengerThemeRefresh(t *testing.T) {
 	}
 	if got := d.companion.current().config.MessengerTheme; got != "mint" {
 		t.Fatal(got)
+	}
+}
+
+func TestHomeCompanionAgentStrings(t *testing.T) {
+	source, err := dashboardTestAsset("dashboard-onboarding-vrm.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := regexp.MustCompile(`"(js\.[a-z0-9_.]+)"`).FindAllStringSubmatch(string(source), -1)
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range wsi18n.Languages() {
+		inline := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
+		frame := a.files[a.data.FrameI18nFiles[lang.Code]].body
+		for _, key := range keys {
+			if _, ok := wsi18n.Lookup(lang.Code, key[1]); !ok {
+				t.Errorf("%s: Step 3 lacks translation %s", lang.Code, key[1])
+			}
+			if !strings.Contains(inline, strconv.Quote(key[1])) || !strings.Contains(frame, strconv.Quote(key[1])) {
+				t.Errorf("%s: inline/framed Home drops Step 3 string %s", lang.Code, key[1])
+			}
+		}
 	}
 }

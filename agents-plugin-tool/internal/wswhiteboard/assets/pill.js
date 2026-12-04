@@ -14,7 +14,8 @@
   var st = window.wbPill || (window.wbPill = {});
   if (st.off) st.off();
 
-  var items = Array.prototype.slice.call(d.querySelectorAll('.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])'));
+  var ASK_SELECTOR = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
+  var items = Array.prototype.slice.call(d.querySelectorAll(ASK_SELECTOR));
 
   function itemKey(el) {
     if (!el || !el.getAttribute) return "";
@@ -40,6 +41,13 @@
   function answered(el) {
     return responded(el) || el.classList.contains("sent-sent") || el.classList.contains("sent-held");
   }
+  function folded(el, topic) {
+    for (var p = el.parentElement || el.parentNode; p && p !== topic; p = p.parentElement || p.parentNode) {
+      var tag = (p.tagName || p.tag || "").toUpperCase();
+      if (tag === "DETAILS" && (typeof p.open === "boolean" ? !p.open : !(p.hasAttribute && p.hasAttribute("open")))) return true;
+    }
+    return false;
+  }
 
   function sessionReplyId() {
     var html = d.documentElement;
@@ -50,20 +58,70 @@
     var rid = sessionReplyId();
     return rid ? "/s/" + encodeURIComponent(rid) + "/board/hold" : "";
   }
+  function holdBatchRouteURL() {
+    var u = holdRouteURL();
+    return u ? u.replace(/\/board\/hold$/, "/board/holds") : "";
+  }
   function normItemId(k) {
     var s = String(k || "").trim();
+    if (/^item-([0-9]+)$/.test(s)) s = s.slice(5);
     if (/^[0-9]+$/.test(s)) return String(parseInt(s, 10));
     return s;
   }
   var currentRid = sessionReplyId();
   if (st._holdRid !== currentRid) {
     st._holdRid = currentRid;
+    st.held = {};
     st._holdPending = {};
     st._holdDraftCleared = {};
+    st._holdItemSeq = {};
     st._holdSeq = 0;
+    st._holdAppliedSeq = 0;
   }
+  var heldMap = st.held || (st.held = {});
   var holdPending = st._holdPending || (st._holdPending = {});
   var holdDraftCleared = st._holdDraftCleared || (st._holdDraftCleared = {});
+  var holdItemSeq = st._holdItemSeq || (st._holdItemSeq = {});
+  var bulkHoldListeners = st._bulkHoldListeners || (st._bulkHoldListeners = []);
+  function notifyBulkHold() {
+    bulkHoldListeners.slice().forEach(function (fn) {
+      try { fn(); } catch (e) {}
+    });
+  }
+  function onBulkHoldState(fn) {
+    if (typeof fn !== "function") return function () {};
+    if (bulkHoldListeners.indexOf(fn) < 0) bulkHoldListeners.push(fn);
+    return function () {
+      var i = bulkHoldListeners.indexOf(fn);
+      if (i >= 0) bulkHoldListeners.splice(i, 1);
+    };
+  }
+  function scanRoots() {
+    var boardEl = d.getElementById ? d.getElementById("r-board") : null;
+    var galEl = d.getElementById ? d.getElementById("bgal") : null;
+    var roots = [];
+    if (boardEl) roots.push(boardEl);
+    if (galEl) roots.push(galEl);
+    if (!roots.length) roots.push(d);
+    return roots;
+  }
+  function collectAskElsById() {
+    var byId = {}, seen = [];
+    function addEl(el) {
+      if (!el || seen.indexOf(el) >= 0) return;
+      seen.push(el);
+      var nid = normItemId(itemKey(el));
+      if (!nid) return;
+      if (!byId[nid]) byId[nid] = [];
+      byId[nid].push(el);
+    }
+    items.forEach(addEl);
+    scanRoots().forEach(function (root) {
+      if (!root || !root.querySelectorAll) return;
+      Array.prototype.forEach.call(root.querySelectorAll(ASK_SELECTOR), addEl);
+    });
+    return byId;
+  }
   function holdButton(el) {
     var b = el && el.querySelector ? el.querySelector(".wb-hold-toggle") : null;
     return b && b.hasAttribute && b.hasAttribute("data-wb-hold") ? b : null;
@@ -75,6 +133,11 @@
     return !!(b && b.getAttribute("aria-pressed") === "true");
   }
   function syncHoldDOM(el, on) {
+    var nid = normItemId(itemKey(el));
+    if (nid) {
+      if (on) heldMap[nid] = true;
+      else delete heldMap[nid];
+    }
     if (el.classList && el.classList.contains("wb-held") !== on) el.classList.toggle("wb-held", on);
     var b = holdButton(el);
     if (!b) return;
@@ -84,28 +147,49 @@
     if (b.title !== tip) b.title = tip;
     if (b.getAttribute("aria-label") !== tip) b.setAttribute("aria-label", tip);
   }
-  function applyServerHeld(list) {
+  function applyServerHeld(list, seq, scopedIDs) {
     if (!Array.isArray(list)) return;
     var set = {};
     list.forEach(function (id) {
       var nid = normItemId(id);
       if (nid) set[nid] = true;
     });
-    items.forEach(function (el) {
-      var nid = normItemId(itemKey(el));
+    var scoped = null;
+    if (Array.isArray(scopedIDs)) {
+      scoped = {};
+      scopedIDs.forEach(function (id) {
+        var nid = normItemId(id);
+        if (nid) scoped[nid] = true;
+      });
+    }
+    var appliedSeq = st._holdAppliedSeq || 0;
+    var allowUnscoped = typeof seq !== "number" || seq >= appliedSeq;
+    var byId = collectAskElsById();
+    Object.keys(byId).forEach(function (nid) {
       if (!nid || holdPending[nid]) return;
-      syncHoldDOM(el, !!set[nid] && !answered(el));
+      if (typeof seq === "number") {
+        if ((holdItemSeq[nid] || 0) > seq) return;
+        if (!allowUnscoped && (!scoped || !scoped[nid])) return;
+      }
+      if (!set[nid]) delete heldMap[nid];
+      byId[nid].forEach(function (el) {
+        syncHoldDOM(el, !!set[nid] && !answered(el));
+      });
     });
+    if (typeof seq === "number" && seq > appliedSeq) st._holdAppliedSeq = seq;
     syncTopicBars();
     retitle();
     redrawSoon();
   }
   function revertHold(nid, prevHeld) {
-    items.forEach(function (el) {
-      if (normItemId(itemKey(el)) !== nid) return;
-      if (holdPending[nid]) return;
-      syncHoldDOM(el, !!prevHeld && !answered(el));
-    });
+    var byId = collectAskElsById();
+    if (!holdPending[nid]) {
+      if (prevHeld) heldMap[nid] = true;
+      else delete heldMap[nid];
+      (byId[nid] || []).forEach(function (el) {
+        syncHoldDOM(el, !!prevHeld && !answered(el));
+      });
+    }
     syncTopicBars();
     retitle();
     redrawSoon();
@@ -155,12 +239,14 @@
       var src = b.closest('[id^="item-"]'), el = src && at[src.id];
       if (el) syncHoldDOM(el, domHeld(src));
     });
+    notifyBulkHold();
   };
   function postHold(rawId, next, prevHeld, acceptGone) {
     var nid = normItemId(rawId);
     if (!nid) return;
     var seq = ++st._holdSeq;
     var reqRid = currentRid;
+    holdItemSeq[nid] = seq;
     holdPending[nid] = { seq: seq, held: !!next };
     var url = holdRouteURL();
     if (!url || typeof window.fetch !== "function") {
@@ -179,7 +265,7 @@
       if (resp && resp.ok) {
         return resp.json().then(function (data) {
           if (st._holdRid !== reqRid || st._holdSeq !== seq) return;
-          if (data && Array.isArray(data.held) && st._applyServerHeld) st._applyServerHeld(data.held);
+          if (data && Array.isArray(data.held) && st._applyServerHeld) st._applyServerHeld(data.held, seq, [nid]);
         }, function () {});
       }
       if (acceptGone && resp && (resp.status === 404 || resp.status === 409)) return;
@@ -290,6 +376,134 @@
     });
     if (openChanged && window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
   }
+  // Held asks stay readable via whiteboard.query without triggering agent nudges.
+  function isTopicRevealed(topic) {
+    if (!topic) return false;
+    if (topic.hasAttribute && (topic.hasAttribute("data-max") || topic.hasAttribute("data-overview-live"))) return true;
+    return !!(topic.closest && topic.closest("[data-max], [data-overview-live]"));
+  }
+  function visibleOpenAsks() {
+    var out = [], seenIDs = {}, seenTopics = [];
+    scanRoots().forEach(function (root) {
+      if (!root || !root.querySelectorAll) return;
+      Array.prototype.forEach.call(root.querySelectorAll('section.topic[data-topic]'), function (topic) {
+        if (!topic || seenTopics.indexOf(topic) >= 0) return;
+        seenTopics.push(topic);
+        if (topic.hidden) return;
+        if (topic.hasAttribute && (topic.hasAttribute("hidden") || topic.hasAttribute("data-state-filtered"))) return;
+        if (topic.getAttribute && topic.getAttribute("data-size") === "fold" && !isTopicRevealed(topic)) return;
+        if (!topic.querySelectorAll) return;
+        Array.prototype.forEach.call(topic.querySelectorAll(ASK_SELECTOR), function (el) {
+          if (folded(el, topic) || answered(el) || held(el)) return;
+          var nid = normItemId(itemKey(el));
+          if (!nid || seenIDs[nid]) return;
+          seenIDs[nid] = true;
+          out.push({ id: nid, el: el });
+        });
+      });
+    });
+    return out;
+  }
+  function holdVisibleOpenAsks(ids, opts) {
+    var reqIDs = [], reqSeen = {};
+    (Array.isArray(ids) ? ids : []).forEach(function (entry) {
+      var nid = normItemId(entry && typeof entry === "object" ? entry.id : entry);
+      if (!nid || reqSeen[nid]) return;
+      reqSeen[nid] = true;
+      reqIDs.push(nid);
+    });
+    if (!reqIDs.length) return Promise.resolve({ ok: true, changed: [], held: [] });
+    var byId = collectAskElsById();
+    var targetIDs = reqIDs.filter(function (nid) {
+      var els = byId[nid];
+      if (!els || !els.length) return false;
+      if (els.some(answered)) return false;
+      return els.some(function (el) { return !held(el); });
+    });
+    if (!targetIDs.length) return Promise.resolve({ ok: true, changed: [], held: [] });
+
+    var seq = ++st._holdSeq;
+    var reqRid = currentRid;
+    var snapshots = {};
+    targetIDs.forEach(function (nid) {
+      var els = byId[nid] || [];
+      snapshots[nid] = {
+        prevHeld: !!(heldMap[nid] || els.some(domHeld)),
+        prevDraftCleared: !!holdDraftCleared[nid]
+      };
+      heldMap[nid] = true;
+      holdItemSeq[nid] = seq;
+      holdPending[nid] = { seq: seq, held: true };
+      delete holdDraftCleared[nid];
+      els.forEach(function (el) { syncHoldDOM(el, true); });
+    });
+    syncTopicBars();
+    retitle();
+    redrawSoon();
+
+    function rollbackBatch(err) {
+      if (st._holdRid === reqRid) {
+        var liveById = collectAskElsById();
+        targetIDs.forEach(function (nid) {
+          var pend = holdPending[nid];
+          if (!pend || pend.seq !== seq) return;
+          delete holdPending[nid];
+          var snap = snapshots[nid] || {};
+          var prev = !!snap.prevHeld;
+          if (prev) heldMap[nid] = true;
+          else delete heldMap[nid];
+          if (snap.prevDraftCleared) holdDraftCleared[nid] = true;
+          else delete holdDraftCleared[nid];
+          var els = liveById[nid] || byId[nid] || [];
+          els.forEach(function (el) { syncHoldDOM(el, prev && !answered(el)); });
+        });
+        syncTopicBars();
+        retitle();
+        redrawSoon();
+      }
+      if (opts && typeof opts.onError === "function") opts.onError(err);
+      return { ok: false, error: err };
+    }
+
+    var url = holdBatchRouteURL();
+    if (!url || typeof window.fetch !== "function") {
+      return Promise.resolve(rollbackBatch(new Error("batch hold unavailable")));
+    }
+    return window.fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: targetIDs, held: true })
+    }).then(function (resp) {
+      if (!resp || !resp.ok) {
+        var httpErr = new Error("HTTP " + (resp ? resp.status : 0));
+        httpErr.status = resp ? resp.status : 0;
+        return rollbackBatch(httpErr);
+      }
+      return resp.json().then(function (data) {
+        if (st._holdRid !== reqRid) return { ok: false, error: new Error("session changed") };
+        targetIDs.forEach(function (nid) {
+          if (holdPending[nid] && holdPending[nid].seq === seq) delete holdPending[nid];
+        });
+        if (data && Array.isArray(data.held)) {
+          (st._applyServerHeld || applyServerHeld)(data.held, seq, targetIDs);
+        } else {
+          syncTopicBars();
+          retitle();
+          redrawSoon();
+        }
+        return {
+          ok: true,
+          held: (data && Array.isArray(data.held)) ? data.held : [],
+          changed: (data && Array.isArray(data.changed)) ? data.changed : []
+        };
+      }, function (parseErr) {
+        return rollbackBatch(parseErr || new Error("invalid batch hold response"));
+      });
+    }, function (netErr) {
+      return rollbackBatch(netErr || new Error("batch hold request failed"));
+    });
+  }
   function toggleHold(el) {
     var rawId = itemKey(el);
     var nid = normItemId(rawId);
@@ -297,7 +511,12 @@
     var wasHeld = holdPending[nid] ? !!holdPending[nid].held : domHeld(el);
     if (!wasHeld && answered(el)) return false;
     var next = !wasHeld;
-    if (next) delete holdDraftCleared[nid];
+    if (next) {
+      heldMap[nid] = true;
+      delete holdDraftCleared[nid];
+    } else {
+      delete heldMap[nid];
+    }
     syncHoldDOM(el, next);
     postHold(rawId, next, wasHeld, !next);
     syncTopicBars();
@@ -314,6 +533,7 @@
   function retitle() {
     var n = items.filter(function (el) { return !answered(el) && !held(el); }).length;
     if (window.wbTitleCount) window.wbTitleCount(n);
+    notifyBulkHold();
   }
 
   // Two zero-height sticky wrappers, first and last in the host, carry the
@@ -501,10 +721,6 @@
   // or below the view takes its side from the topic's rect, read once per
   // update, unless a closed fold hides it. Only an item in a topic crossing
   // the view reads its own rect.
-  function folded(el, topic) {
-    for (var p = el.parentElement; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS" && !p.open) return true;
-    return false;
-  }
   function update() {
     if (stopped) return;
     var rt = 0, rb = window.innerHeight, boardVisible = true;
@@ -604,13 +820,17 @@
   // topics update .tbar chips and Overview placeholders live.
   host.addEventListener("click", onHostClick);
   host.addEventListener("input", redrawSoon);
+  host.addEventListener("input", notifyBulkHold);
   host.addEventListener("change", redraw);
+  host.addEventListener("change", notifyBulkHold);
   var gal = d.getElementById ? d.getElementById("bgal") : null;
   var galHost = gal && gal !== host && (!host.contains || !host.contains(gal)) && gal.addEventListener ? gal : null;
   if (galHost) {
     galHost.addEventListener("click", onHostClick);
     galHost.addEventListener("input", redrawSoon);
+    galHost.addEventListener("input", notifyBulkHold);
     galHost.addEventListener("change", redraw);
+    galHost.addEventListener("change", notifyBulkHold);
   }
   // The dashboard's sent marks land after its region swaps, including a
   // conversation-only swap that does not re-run this script, so watch the
@@ -627,8 +847,8 @@
       }
       if (edge === "top" && e.target.closest && e.target.closest(".oq-arr, .oq-updates")) {
         if (st.home) st.home();
-        else if (window.wbHistory && window.wbHistory.jump) window.wbHistory.jump(pills.top, { top: 0, behavior: "smooth" });
-        else (root || window).scrollTo({ top: 0, behavior: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        else if (window.wbHistory && window.wbHistory.jump) window.wbHistory.jump(pills.top, { top: 0, behavior: "instant" });
+        else (root || window).scrollTo({ top: 0, behavior: "instant" });
         return;
       }
       var b = e.target.closest && e.target.closest(".oq-seg");
@@ -645,13 +865,12 @@
         if (!el) return;
       }
       var w = window.wbHistory;
-      if (w && w.navigate) w.navigate(el, { behavior: "smooth" });
+      if (w && w.navigate) w.navigate(el, { behavior: "instant" });
       else {
         if (window.WsCards && window.WsCards.activate) window.WsCards.activate(el);
         var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(el);
-        var calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-        if (card) { anchor.select(card, { smooth: el === card && !calm }); if (el === card) return; }
-        el.scrollIntoView({ block: "center", behavior: calm ? "instant" : "smooth" });
+        if (card) { anchor.select(card, { smooth: false }); if (el === card) return; }
+        el.scrollIntoView({ block: "center", behavior: "instant" });
       }
     };
   }
@@ -663,12 +882,16 @@
   st.syncTopicBars = syncTopicBars;
   st.isHeld = isHeldExternal;
   st.toggleHold = toggleHold;
+  st.visibleOpenAsks = visibleOpenAsks;
+  st.holdVisibleOpenAsks = holdVisibleOpenAsks;
+  st.onBulkHoldState = onBulkHoldState;
+  if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
   redrawSoon();
   var stopped = false;
   st.off = function () {
     if (stopped) return;
     stopped = true;
-    st.update = st.syncTopicBars = st.isHeld = st.toggleHold = null;
+    st.update = st.syncTopicBars = st.isHeld = st.toggleHold = st.visibleOpenAsks = st.holdVisibleOpenAsks = st.onBulkHoldState = null;
     io.disconnect();
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
@@ -689,11 +912,15 @@
     window.removeEventListener("resize", later);
     host.removeEventListener("click", onHostClick);
     host.removeEventListener("input", redrawSoon);
+    host.removeEventListener("input", notifyBulkHold);
     host.removeEventListener("change", redraw);
+    host.removeEventListener("change", notifyBulkHold);
     if (galHost) {
       galHost.removeEventListener("click", onHostClick);
       galHost.removeEventListener("input", redrawSoon);
+      galHost.removeEventListener("input", notifyBulkHold);
       galHost.removeEventListener("change", redraw);
+      galHost.removeEventListener("change", notifyBulkHold);
     }
   };
   }

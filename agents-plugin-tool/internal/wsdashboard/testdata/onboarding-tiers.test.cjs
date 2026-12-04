@@ -146,7 +146,8 @@ test("Option A drawer expands on ready harness, reuses snapshot with no extra GE
   p.win.WsOnboarding.open("harness");
   await flush();
 
-  assert.equal(reads(p, "/api/config/snapshot").length, 1, "zero extra /api/config/snapshot requests on Step 1 render");
+  assert.deepEqual(reads(p, "/api/config/snapshot").map(c => c.url).sort(),
+    ["/api/config/snapshot?scope=global", "/api/config/snapshot?scope=project"], "one cached snapshot per scope, no drawer refetch");
   assert.equal(q(p, ".wob-card[data-harness=claude]").getAttribute("data-tier-open"), "true");
   assert.equal(q(p, "[data-onboarding-tier-toggle=claude]").getAttribute("aria-expanded"), "true");
   assert.equal(q(p, "[data-onboarding-tier-drawer]").getAttribute("data-onboarding-tier-drawer"), "claude");

@@ -407,8 +407,13 @@
     });
     return labels;
   }
-  function leadEfforts(harness) {
+  function leadEfforts(harness, model, provider) {
     var h = supHarness(harness);
+    var picked = harness === "werk" ? leadModelPick(model || "") : { model: model || "", provider: "" };
+    var entry = h && Array.isArray(h.models) && h.models.find(function (m) {
+      return m && m.id === picked.model && (m.provider || (harness === "werk" ? "openrouter" : "")) === (picked.provider || provider || (harness === "werk" ? "openrouter" : ""));
+    });
+    if (entry && Array.isArray(entry.efforts) && entry.efforts.length) return entry.efforts.map(String);
     return h && Array.isArray(h.efforts) && h.efforts.length ? h.efforts.map(String) : (harness === "claude" ? LEAD_EFFORTS.claude : []);
   }
   // leadOptions lists "default" and list in sel with cur picked (added when
@@ -488,7 +493,7 @@
     };
     // set shows harness's choices with v's model, effort, and mode picked.
     R.set = function (harness, v) {
-      var h = supHarness(harness), models = leadModels(harness, v.provider, keep), efforts = leadEfforts(harness), modes = leadModes(harness);
+      var h = supHarness(harness), models = leadModels(harness, v.provider, keep), efforts = leadEfforts(harness, v.model, v.provider), modes = leadModes(harness);
       own = ownNote = extra = "";
       cur.modes = modes;
       leadOptions(m.sel, models, v.model, leadModelLabels(harness, v.provider, keep));
@@ -511,7 +516,7 @@
         var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
         busyNow = !!busy;
         m.sel.disabled = busy || unavailable || (!models.length && !(keep && v.model));
-        e.sel.disabled = busy || unavailable || (!efforts.length && !(keep && v.effort));
+        e.sel.disabled = busy || unavailable || (!efforts.length && !v.effort);
         p.sel.disabled = busy || unavailable || !modes.length || !!own;
       };
       R.disable(false);

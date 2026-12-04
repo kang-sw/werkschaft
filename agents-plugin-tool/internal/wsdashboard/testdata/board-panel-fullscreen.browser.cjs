@@ -58,7 +58,9 @@ async function checkJumpPin(browser, release) {
       }), held.top);
       assert.ok((await measure()).top > held.top + 80, 'native wheel moved the board during the pin');
     } else if (release === 'timeout') {
-      await tab.waitForTimeout(600);
+      // Expiry transfers the target into saved reading; wait for that handoff.
+      const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await frame.waitForFunction(() => !window.WsBoardAnchor.pinning(), null, { timeout: 5000 });
     } else if (release === 'native-scroll') {
       await board.evaluate(el => el.scrollBy({ top: 85, behavior: 'instant' }));
       assert.ok((await measure()).top > held.top + 80, 'native programmatic scroll moved the board without wheel input');
@@ -86,9 +88,14 @@ async function checkJumpPin(browser, release) {
     const released = await measure();
     await grow(110);
     const after = await measure();
-    assert.ok(Math.abs(after.top - released.top) <= 3, release + ' releases scrollTop: ' + JSON.stringify({ released, after }));
-    assert.ok(after.offset > released.offset + 100, 'growth after release moves the panel');
-    console.log('conversation panel jump holds through late heights and releases on ' + release);
+    if (release === 'timeout') {
+      assert.ok(Math.abs(after.offset - released.offset) <= 3, 'saved reading preserves the expired pin target: ' + JSON.stringify({ released, after }));
+      assert.ok(after.top > released.top + 100, 'saved reading compensates for growth after pin expiry');
+    } else {
+      assert.ok(Math.abs(after.top - released.top) <= 3, release + ' releases scrollTop: ' + JSON.stringify({ released, after }));
+      assert.ok(after.offset > released.offset + 100, 'growth after release moves the panel');
+    }
+    console.log('conversation panel jump holds through late heights; ' + (release === 'timeout' ? 'expiry hands off to saved reading' : 'releases on ' + release));
   } finally {
     await tab.close();
   }

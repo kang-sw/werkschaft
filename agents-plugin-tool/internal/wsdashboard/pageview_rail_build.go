@@ -163,7 +163,7 @@ func buildRailViewWith(sessions []railInput, repos map[string]railRepo, stored [
 			if row.Approval != nil {
 				view.CountApproval++
 			}
-			if row.Hosted && !row.Stopped() && !row.Working && row.BackgroundTasks == 0 && row.Approval == nil {
+			if row.Hosted && !row.Stopped() && !row.Working && row.Subagents == 0 && row.runningAgents == 0 && row.BackgroundTasks == 0 && row.Approval == nil {
 				view.CountSleep++
 			}
 		}

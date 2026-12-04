@@ -9,7 +9,7 @@ var _ wsdashboard.BoardQuerySource = (*DashboardSessionSource)(nil)
 
 // QueryBoard answers the Companion Brain's read-only board peek (conv.board):
 // the session's board, read without renewing its idle lease, queried in the
-// whiteboard.query grammar and rendered as the same text. It writes nothing.
+// whiteboard.query grammar without user-hold annotations. It writes nothing.
 func (src *DashboardSessionSource) QueryBoard(reg wsdashboard.Registration, payload any) (string, bool, []string, error) {
 	_, _, record, ok, err := src.lookupRecordWithActivity(reg, false, false)
 	if err != nil {

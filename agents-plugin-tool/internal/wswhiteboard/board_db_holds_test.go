@@ -375,3 +375,46 @@ func TestBoardRenderHeldMarkupCountPolicyAndTopicRevision(t *testing.T) {
 		t.Fatalf("untouched t2 topicRevision changed from %q to %q", revsNone["t2"], revsHeld["t2"])
 	}
 }
+
+func TestBoardDBSetHoldsDelta(t *testing.T) {
+	b, dir := createHoldTestBoard(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Ack</wb:title></wb:add><wb:add class="check"><wb:title>Done</wb:title></wb:add></wb:topic><wb:answer id="4" value="a">done</wb:answer>`)
+	rev := b.Revision()
+	changed, held, err := b.SetHolds([]int{3, 2, 1, 2, 0, -1, 999, 4}, true)
+	if err != nil || !slices.Equal(changed, []int{1, 2, 3}) || !slices.Equal(held, changed) {
+		t.Fatalf("batch: %v %v %v", changed, held, err)
+	}
+	changes := func() int {
+		var n int
+		if err := b.db.QueryRow(`SELECT total_changes()`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := changes()
+	changed, _, err = b.SetHolds([]int{1, 2, 3, 999, 4}, true)
+	if err != nil || changed != nil || changes() != before || b.Revision() != rev {
+		t.Fatalf("no-op wrote or advanced revision: %v %v", changed, err)
+	}
+	b.mu.Lock()
+	b.holds[2] = boardItemHold{LoadedAt: "stale", Changed: -1}
+	b.mu.Unlock()
+	changed, _, err = b.SetHolds([]int{2}, true)
+	if err != nil || !slices.Equal(changed, []int{2}) {
+		t.Fatalf("refresh: %v %v", changed, err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenBoardDB(dir, nil, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if !slices.Equal(reopened.HeldIDs(), []int{1, 2, 3}) {
+		t.Fatal(reopened.HeldIDs())
+	}
+	changed, held, err = reopened.SetHolds([]int{3, 1, 2, 2, 4}, false)
+	if err != nil || !slices.Equal(changed, []int{1, 2, 3}) || len(held) != 0 {
+		t.Fatalf("clear: %v %v %v", changed, held, err)
+	}
+}

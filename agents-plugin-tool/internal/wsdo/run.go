@@ -28,7 +28,11 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 			if result.PrimaryErr == nil {
 				result.PrimaryErr = result.Err
 			}
-			result.Formatted = FormatError(result.Err, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+			headerErr := result.Err
+			if result.StaticRefused && len(result.StaticDiagnostics) > 0 {
+				headerErr = fmt.Errorf("static validation failed (%d issue(s))", len(result.StaticDiagnostics))
+			}
+			result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
 		} else {
 			result.Formatted = FormatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l)
 		}

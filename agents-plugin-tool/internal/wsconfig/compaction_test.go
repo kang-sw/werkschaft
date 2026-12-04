@@ -2,6 +2,7 @@ package wsconfig
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strconv"
 	"testing"
@@ -129,7 +130,7 @@ func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
 	if CompactionDefaults["compaction.worker_advisory"] != "70%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
 		t.Fatalf("worker defaults = (%q, %q), want (70%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
 	}
-	if CompactionDefaults["compaction.lead_advisory"] != "70%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|250k" {
+	if CompactionDefaults["compaction.lead_advisory"] != "70%|200k" || CompactionDefaults["compaction.lead_hard"] != "80%|300k" {
 		t.Fatalf("lead defaults drifted: (%q, %q)", CompactionDefaults["compaction.lead_advisory"], CompactionDefaults["compaction.lead_hard"])
 	}
 	adv, err := ParseThreshold(CompactionDefaults["compaction.worker_advisory"])
@@ -203,7 +204,7 @@ func TestCompactionSummaryModeLayerMajor(t *testing.T) {
 			t.Fatalf("mode = %+v, %v; want %s %s", got, err, want, scope)
 		}
 	}
-	check(CompactionSummarySelf, ScopeBuiltin)
+	check(CompactionSummaryPooled, ScopeBuiltin)
 	set := func(k, v string, scope Scope) {
 		t.Helper()
 		if err := r.Set(k, v, SetOptions{ExplicitScope: scope}); err != nil {
@@ -350,6 +351,20 @@ func TestIdleNudgeSeconds(t *testing.T) {
 		got, _, err := r.Compaction("", key, tc.harness, "")
 		if err != nil || got.Value != tc.want {
 			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestThresholdWindowless(t *testing.T) {
+	for _, window := range []float64{0, -1} {
+		for raw, want := range map[string]float64{"70%|200k": 200000, "80%|500k": 500000, "70%": math.Inf(1), "200k": 200000} {
+			th, err := ParseThreshold(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := th.Point(window); got != want {
+				t.Errorf("%s at %v = %v, want %v", raw, window, got, want)
+			}
 		}
 	}
 }

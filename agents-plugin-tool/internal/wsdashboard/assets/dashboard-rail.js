@@ -22,7 +22,7 @@
   var memoPad = railEl && $("memo-pad") && window.WsMemo ? window.WsMemo.mount(doc, railEl, $("memo-pad"), function (open) { railOpen(open === true); }) : null;
   var stopNeedsHold = new Set();
   var railStore = { load: load, save: save }, railSets = WsRail ? WsRail.state(railStore) : null;
-  var colSet = railSets && railSets.collapsed, kidSet = railSets && railSets.kids;
+  var colSet = railSets && railSets.collapsed, kidSet = railSets && railSets.kids, wtColSet = railSets && railSets.wtcol;
   // rdrag is the press or drag in the rail (the drag block below);
   // railSaving counts the layout ops in flight, and railMinGen is the
   // layout generation the last one applied answered (a rail render below
@@ -144,6 +144,7 @@
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
     railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
     q(".wthd", r).forEach(function (hd) {
       var path = hd.closest(".rwt").getAttribute("data-g").replace(/\\/g, "/").replace(/^\//, "");
@@ -170,8 +171,8 @@
       }
     });
     if (usageGutter && usageGutter.sync() && rp.P && rp.kind === "usage") rp.placeClean = false;
-    admissionSync();
-    railPopSync();
+    admissionSync(true);
+    railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
   }
   // conv-reveal highlight state: survives rail swaps for ~12s (or until click),
@@ -189,6 +190,7 @@
     q(".conv-reveal-pulse", r).forEach(function (n) { n.classList.remove("conv-reveal-pulse"); });
     q(".conv-reveal-jump", r).forEach(function (n) { n.remove(); });
   }
+  // Expands collapsed workspace/parent/worktree ancestors.
   function railRevealExpand(r, row) {
     var changed = false;
     var ws = row.closest && row.closest(".rws");
@@ -206,6 +208,12 @@
         changed = true;
       }
       box = par && par.parentNode;
+    }
+    var wt = row.closest && row.closest(".rwt");
+    if (wt && wt.classList.contains("wtcol") && wtColSet) {
+      wtColSet.put(wt.getAttribute("data-g") || "", false);
+      wt.classList.remove("wtcol");
+      changed = true;
     }
     if (changed && WsRail) WsRail.marks(r, railSets, rid);
   }
@@ -266,25 +274,49 @@
   // focus went elsewhere meanwhile. A keyboard move (Alt and an arrow)
   // lands its swap on the row it moved, so the next key still finds it.
   var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".rc-rail-more", ".drren", ".drcopy", ".drstop", ".drarch", ".rrev"];
+  var railRefocusPending = null;
   function railFocus() {
+    // Carry focus through consecutive swaps that land before the read phase.
+    if (railRefocusPending && (!doc.activeElement || doc.activeElement === doc.body)) return railRefocusPending.focus;
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
     if (!row) return null;
     for (var i = 0; i < RAIL_FOCUS.length; i++) if (a.matches(RAIL_FOCUS[i])) return { rid: row.getAttribute("data-rid") || "", sel: RAIL_FOCUS[i] };
     return null;
   }
+  function railRefocusClear() {
+    if (railRefocusPending && railRefocusPending.row) railRefocusPending.row.classList.remove("d-rfocus");
+    railRefocusPending = null;
+  }
   function railRefocus(f) {
+    railRefocusClear();
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
     var row = WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid }), n = row && row.querySelector(f.sel);
     if (!n) return;
     var rfocus = n.closest && n.closest(".d-rhover") ? row : null;
     if (rfocus) rfocus.classList.add("d-rfocus");
-    try {
-      if (n.getClientRects().length) n.focus({ preventScroll: true });
-    } finally {
-      if (rfocus) rfocus.classList.remove("d-rfocus");
+    var pending = railRefocusPending = { focus: f, row: rfocus };
+    function current() {
+      return railRefocusPending === pending && n.isConnected !== false && r === region("rail") && (!doc.activeElement || doc.activeElement === doc.body);
     }
+    function apply(shown) {
+      if (railRefocusPending !== pending) return;
+      try { if (shown && current()) n.focus({ preventScroll: true }); }
+      finally { railRefocusClear(); }
+    }
+    function measure() {
+      if (railRefocusPending !== pending) return;
+      var shown = current() && n.getClientRects().length > 0;
+      if (typeof wsWritePhase === "function") wsWritePhase(function () { apply(shown); });
+      else apply(shown);
+    }
+    // Expose hover controls with the row writes, measure in the shared read
+    // pass, then focus with preventScroll in its final write pass.
+    if (typeof wsReadPhase === "function") wsReadPhase(measure);
+    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(measure);
+    else measure();
   }
+  if (typeof onSessionReset === "function") onSessionReset(railRefocusClear);
   // railSay says text in the rail's live line (rlive, made once outside
   // the rail region): what a keyboard or menu move did.
   var rliveEl = null;
@@ -377,7 +409,7 @@
     admissionDraft = admissionDraft.filter(function (d) { return admissionKey(d) !== admissionKey(s); });
     admissionSave();
   }
-  function admissionSync() {
+  function admissionSync(phased) {
     var r = region("rail");
     if (!r) return;
     var seen = {}, correction = r.querySelector(".admission-corrections");
@@ -415,7 +447,7 @@
       correction.appendChild(line);
     }
     admissionDraft.forEach(function (d) { if (!seen[admissionKey(d)]) correctionRow(d, wsT("js.admission.fix.missing", d.path), null); });
-    var wsCounts = typeof wsAdmissionDraft === "undefined" ? { approve: 0, reject: 0 } : wsAdmissionSync();
+    var wsCounts = typeof wsAdmissionDraft === "undefined" ? { approve: 0, reject: 0 } : wsAdmissionSync(phased);
     var cap = r.querySelector(".rcap"), ap = admissionDraft.filter(function (d) { return d.action === "approve"; }).length + wsCounts.approve;
     var reject = admissionDraft.filter(function (d) { return d.action === "reject"; }).length + wsCounts.reject;
     cap.hidden = !(admissionDraft.length + wsCounts.approve + wsCounts.reject); railEl.classList.toggle("capon", !cap.hidden);
@@ -472,6 +504,13 @@
     if (n.approve) lines.push(wsT("js.admission.toast.approved", n.approve));
     if (n.undo) lines.push(wsT("js.admission.toast.undone", n.undo));
     if (!lines.length || !railEl) return;
+    var r = region("rail"), anchor = null;
+    ["admission-feedback", "rcap", "rfoot", "rail-companion-slot"].some(function (c) {
+      var el = (r && r.querySelector("." + c)) || (railEl && railEl.querySelector("." + c));
+      if (el && !el.hidden && el.offsetHeight) anchor = el;
+      return !!anchor;
+    });
+    var bottom = anchor ? Math.round(railEl.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top + 8) + "px" : "8px";
     if (!rtoastEl) {
       rtoastEl = mk("div", "rtoast");
       rtoastEl.setAttribute("role", "status");
@@ -481,13 +520,7 @@
     rtoastEl.textContent = lines[0];
     lines.slice(1).forEach(function (x) { rtoastEl.appendChild(mk("small", "", x)); });
     rtoastEl.className = "rtoast" + (n.reject ? "" : " ok");
-    var r = region("rail"), anchor = null;
-    ["admission-feedback", "rcap", "rfoot", "rail-companion-slot"].some(function (c) {
-      var el = (r && r.querySelector("." + c)) || (railEl && railEl.querySelector("." + c));
-      if (el && !el.hidden && el.offsetHeight) anchor = el;
-      return !!anchor;
-    });
-    rtoastEl.style.bottom = anchor ? Math.round(railEl.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top + 8) + "px" : "8px";
+    rtoastEl.style.bottom = bottom;
     void rtoastEl.offsetWidth;
     rtoastEl.classList.add("on");
     clearTimeout(rtoastTimer);
@@ -586,7 +619,7 @@
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
-      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".rbt")], route: "/s/" + encodeURIComponent(id) + "/label",
+      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
       saved: function (label) {

@@ -412,7 +412,7 @@
         harness: "*",
         label: "js.onboarding.compaction.summary_mode.label",
         desc: "js.onboarding.compaction.summary_mode.desc",
-        fallback: "self",
+        fallback: "pooled",
         options: [
           { value: "self", label: "js.onboarding.compaction.summary.self" },
           { value: "pooled", label: "js.onboarding.compaction.summary.pooled" }

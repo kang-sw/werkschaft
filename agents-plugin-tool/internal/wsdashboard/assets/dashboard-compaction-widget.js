@@ -12,8 +12,8 @@
   var MIN_GAP_K = 10;
 
   var DEFAULTS = {
-    lead_advisory: "70%|180k",
-    lead_hard: "80%|250k",
+    lead_advisory: "70%|200k",
+    lead_hard: "80%|300k",
     worker_advisory: "70%|200k",
     worker_hard: "80%|500k"
   };

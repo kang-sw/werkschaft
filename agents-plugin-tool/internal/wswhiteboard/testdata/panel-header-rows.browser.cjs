@@ -96,6 +96,259 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
   }
 }
 
+async function assertPanelMeasurementCost(page) {
+  const client = await page.context().newCDPSession(page);
+  await client.send('Performance.enable');
+  await page.evaluate(async () => {
+    const source = document.querySelector('#p1');
+    window.__costPanels = [];
+    for (let i = 0; i < 12; i++) {
+      const article = source.parentElement.cloneNode(false);
+      article.removeAttribute('id');
+      const panel = source.cloneNode(false);
+      panel.removeAttribute('id');
+      const sum = source.querySelector('summary').cloneNode(true);
+      sum.classList.remove('wb-panel-stuck');
+      sum.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+      const body = document.createElement('div');
+      body.className = 'entry-body doc-body'; body.style.height = '100px';
+      panel.append(sum, body); article.append(panel);
+      source.parentElement.parentElement.append(article);
+      window.__costPanels.push(article);
+    }
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    window.__probeCount = 0;
+    window.__probeObserver = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes)
+        if (node.nodeType === 1 && node.matches('details.entry-panel') && node.style.position === 'absolute') window.__probeCount++;
+    });
+    window.__probeObserver.observe(document.querySelector('#bcol'), { childList: true, subtree: true });
+  });
+  const layouts = async () => (await client.send('Performance.getMetrics')).metrics.find(m => m.name === 'LayoutCount').value;
+  const before = await layouts();
+  await page.evaluate(async () => {
+    for (const article of window.__costPanels)
+      article.querySelector('.entry-recap').textContent += ' refreshed';
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  const delta = await layouts() - before;
+  assert(delta <= 6, 'twelve changed headers batch layout work: ' + delta);
+  assert.equal(await page.evaluate(() => window.__probeCount), 24, 'one resting/compact probe pair per changed header');
+  await page.evaluate(async () => {
+    window.__probeCount = 0;
+    window.__costPanels[0].querySelector('.entry-body').style.height = '120px';
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await page.evaluate(() => window.__probeCount), 0, 'body-only refresh reuses cached header sizes');
+  await page.evaluate(async () => {
+    window.__probeObserver.disconnect();
+    window.__costPanels.forEach(article => article.remove());
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  await client.detach();
+}
+
+async function assertInvariantScroll(page, label) {
+  const result = await page.evaluate(async () => {
+    const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    await settle();
+    const p = document.querySelector('#p1'), sum = p.querySelector('summary');
+    const body = p.querySelector(':scope > .entry-body');
+    const head = p.closest('.topic').querySelector('.tophead').offsetHeight;
+    const start = p.parentElement.getBoundingClientRect().top + scrollY - head;
+    const entryRange = Math.max(60, Math.ceil(sum.getBoundingClientRect().height) + 2);
+    const end = p.getBoundingClientRect().bottom + scrollY - head;
+    // Ensure the bottom-exit range is reachable even in short fixtures.
+    const spacer = document.createElement('div');
+    spacer.style.height = '2000px';
+    document.body.append(spacer);
+    await settle();
+    const height = document.scrollingElement.scrollHeight;
+    const failures = [];
+    let entered = false;
+    let previous = false;
+    const offsets = [];
+    for (let x = start; x <= start + entryRange; x++) offsets.push(x);
+    for (let x = end - 60; x <= end + 40; x++) offsets.push(x);
+    // Also exercise reverse re-entry and exit.
+    offsets.push(...offsets.slice().reverse());
+    for (const top of offsets) {
+      window.scrollTo({ top, behavior: 'instant' });
+      await settle();
+      const stuck = sum.classList.contains('wb-panel-stuck');
+      if (Math.abs(document.scrollingElement.scrollHeight - height) > 1) failures.push(JSON.stringify({top, delta: document.scrollingElement.scrollHeight-height, h:sum.getBoundingClientRect().height, comp:p.style.getPropertyValue('--wb-stuck-comp'), margin:getComputedStyle(body).marginTop, panel:p.getBoundingClientRect().height}));
+      if (stuck && !previous && top <= start + entryRange) {
+        entered = true;
+        if (body.getBoundingClientRect().top - sum.getBoundingClientRect().bottom > 1) failures.push('entry gap');
+      }
+      previous = stuck;
+      if (failures.length) break;
+    }
+    for (let top = failures.length ? end + 6 : end - 15; top <= end + 5; top++) {
+      window.scrollTo({ top, behavior: 'instant' });
+      await settle();
+      const y = scrollY, state = sum.classList.contains('wb-panel-stuck');
+      // Observe twelve consecutive paints at each formerly unstable position.
+      for (let i = 0; i < 12; i++) {
+        await tick();
+        if (sum.classList.contains('wb-panel-stuck') !== state) failures.push('class toggle at ' + top);
+        if (scrollY !== y) failures.push('scroll drift at ' + top);
+        if (Math.abs(document.scrollingElement.scrollHeight - height) > 1) failures.push('held scrollHeight');
+      }
+    }
+    spacer.remove();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    await settle();
+    return { failures, entered };
+  });
+  assert(result.entered, label + ': entry range reaches compact header');
+  assert.deepEqual(result.failures, [], label + ': invariant scroll geometry');
+}
+
+async function assertStickyPanel(page, label) {
+  await page.evaluate(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const panel = document.querySelector('#p1');
+    panel.open = true;
+    // The fixture supplies dashboard CSS without mounting the cards controller.
+    // Supply its pin control so compact geometry covers the complete action row.
+    if (document.body.classList.contains('dash') && !panel.querySelector('.ppin')) {
+      const pin = document.createElement('button');
+      pin.type = 'button'; pin.className = 'ibtn ppin'; pin.textContent = 'Pin';
+      panel.querySelector('.pmeta-actions').prepend(pin);
+    }
+    window.__panelBody = panel.querySelector(':scope > .entry-body');
+    window.__panelBodyHTML = window.__panelBody.innerHTML;
+    window.__panelBodyHeight = window.__panelBody.getBoundingClientRect().height;
+    window.scrollTo({ top: window.scrollY + panel.parentElement.getBoundingClientRect().top + 180, behavior: 'instant' });
+  });
+  try {
+    await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+  } catch (error) {
+    console.error(label, await page.evaluate(() => {
+      const rect = el => el && { top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, height: el.getBoundingClientRect().height };
+      const panel = document.querySelector('#p1'), host = document.querySelector('#bcol');
+      return { scrollY, innerHeight, scrollHeight: document.scrollingElement.scrollHeight,
+        panel: rect(panel), article: rect(panel.parentElement), body: rect(panel.querySelector('.entry-body')),
+        summary: rect(panel.querySelector('summary')), head: rect(panel.closest('.topic').querySelector('.tophead')),
+        open: panel.open, rail: !!window.wbRail, hostClass: host.className,
+        hostOverflow: getComputedStyle(host).overflowY, hostScroll: host.scrollTop, hostHeight: host.clientHeight,
+        summaryStyle: getComputedStyle(panel.querySelector('summary')).position };
+    }));
+    throw error;
+  }
+  const m = await page.locator('#p1 > summary').evaluate(sum => {
+    const title = sum.querySelector('.entry-recap'), mention = sum.querySelector('.pfmention');
+    return { height: sum.getBoundingClientRect().height, titleHeight: title.getBoundingClientRect().height,
+      stickyTop: sum.getBoundingClientRect().top,
+      headBottom: sum.closest('.topic').querySelector('.tophead').getBoundingClientRect().bottom,
+      ellipsis: getComputedStyle(title).textOverflow, nowrap: getComputedStyle(title).whiteSpace,
+      hiddenMeta: [...sum.querySelectorAll('.pfname, .mref, .pfver, .pdg-chip')].every(el => !el.getClientRects().length),
+      controls: ['.pmark', '.pchev', '.pfmention', '.pflink'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => [sel, sum.querySelector(sel).getBoundingClientRect().width]),
+      line: parseFloat(getComputedStyle(title).lineHeight), mentionOpacity: getComputedStyle(mention).opacity,
+      mentionWidth: mention.getBoundingClientRect().width, bodySame: window.__panelBody === sum.parentElement.querySelector(':scope > .entry-body'),
+      bodyHTML: window.__panelBody.innerHTML === window.__panelBodyHTML,
+      bodyHeight: window.__panelBody.getBoundingClientRect().height, originalHeight: window.__panelBodyHeight };
+  });
+  assert(Math.abs(m.stickyTop - m.headBottom) <= 2, `${label}: summary sticks directly below topic head: ${JSON.stringify(m)}`);
+  assert(m.hiddenMeta, `${label}: compact header hides secondary metadata`);
+  assert.equal(m.ellipsis, 'ellipsis');
+  assert.equal(m.nowrap, 'nowrap');
+  assert(m.controls.every(([, width]) => width > 0), `${label}: compact controls remain visible`);
+  assert(m.titleHeight <= m.line + 2, `${label}: stuck title is one line: ${JSON.stringify(m)}`);
+  assert(m.height <= m.line + 26, `${label}: compact summary: ${JSON.stringify(m)}`);
+  assert.equal(m.mentionOpacity, '1', `${label}: stuck mention always visible`);
+  assert(m.mentionWidth > 0);
+  assert(m.bodySame && m.bodyHTML, `${label}: compact header preserves body nodes/content`);
+  assert(Math.abs(m.bodyHeight - m.originalHeight) <= 1, `${label}: body height unchanged`);
+  // Make scrolled content compete in the parent stacking context, including
+  // a real iframe. Without body isolation these layers cover the sticky head.
+  for (const kind of ['positioned', 'iframe']) {
+    await page.evaluate(kind => {
+      const child = document.createElement(kind === 'iframe' ? 'iframe' : 'div');
+      child.id = 'stacking-probe';
+      child.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:60;background:red';
+      if (kind === 'iframe') child.srcdoc = '<body style="background:red">view content</body>';
+      window.__panelBody.append(child);
+    }, kind);
+    const layers = await page.locator('#p1 > summary').evaluate(sum => {
+      const css = getComputedStyle(sum);
+      const alpha = css.backgroundColor.startsWith('color(')
+        ? Number((css.backgroundColor.match(/\/\s*([\d.]+)/) || [0, 1])[1])
+        : Number((css.backgroundColor.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)/) || [0, 1])[1]);
+      return { alpha, z: Number(css.zIndex), topic: Number(getComputedStyle(sum.closest('.topic').querySelector('.tophead')).zIndex),
+        hits: ['.entry-recap', '.pchev', '.pfmention', '.pflink', '.pmark'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => {
+          const el = sum.querySelector(sel), r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + (sel === '.entry-recap' ? 3 : r.width / 2), r.y + r.height / 2);
+          return [sel, sum.contains(hit), hit && hit.outerHTML.slice(0, 250)];
+        }) };
+    });
+    assert.equal(layers.alpha, 1, `${label}: opaque sticky background`);
+    assert(layers.z < layers.topic && layers.z < 4, `${label}: header below topic and jump bar`);
+    assert(layers.hits.every(([, hit]) => hit), `${label} ${kind}: header hit targets ${JSON.stringify(layers)}`);
+    await page.locator('#p1 > summary .pflink').click();
+    assert(await page.locator('.pfmenu').evaluate(menu => {
+      const r = menu.querySelector('.pfmi').getBoundingClientRect();
+      return Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(menu.parentElement).zIndex)
+        && menu.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), `${label}: menu paints above content without clipping`);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      window.__mentions = [];
+      window.WsComposer = { addPanelMention: mention => window.__mentions.push(mention) };
+    });
+    await page.locator('#p1 > summary .pfmention').click();
+    assert.equal(await page.evaluate(() => window.__mentions.length), 1, `${label}: scrolled mention reaches composer`);
+    await page.locator('#p1 > summary .pchev').click();
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: scrolled fold click works`);
+    await page.evaluate(() => {
+      document.querySelector('#stacking-probe').remove();
+      const p = document.querySelector('#p1'); p.open = true;
+      window.scrollTo({ top: window.scrollY + p.parentElement.getBoundingClientRect().top + 500, behavior: 'instant' });
+    });
+    await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+  }
+  await page.locator('#p1 > summary .pflink').click();
+  const menu = await page.locator('.pfmenu').boundingBox();
+  assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
+  await page.keyboard.press('Escape');
+  for (const target of ['.entry-recap', '.ptime', ':scope']) {
+  const alignment = await page.locator('#p1 > summary').evaluate((sum, target) => {
+    const title = target === ':scope' ? sum : sum.querySelector(target);
+    const panel = sum.parentElement;
+    const scroller = document.scrollingElement, calls = [];
+    const elementScrollTo = scroller.scrollTo, windowScrollTo = window.scrollTo;
+    scroller.scrollTo = function (opts) { calls.push(opts); return elementScrollTo.call(this, opts); };
+    window.scrollTo = function (opts) { calls.push(opts); return windowScrollTo.call(this, opts); };
+    try { title.click(); } finally {
+      scroller.scrollTo = elementScrollTo;
+      window.scrollTo = windowScrollTo;
+    }
+    const css = getComputedStyle(sum);
+    return { calls, open: panel.open, top: panel.parentElement.getBoundingClientRect().top,
+      clear: (parseFloat(css.getPropertyValue('--wb-rail-top')) || 0) + (parseFloat(css.getPropertyValue('--wb-topic-head-h')) || 0) };
+  }, target);
+  assert.equal(alignment.open, true, `${label}: alignment keeps body open`);
+  assert(alignment.calls.length > 0 && alignment.calls.every(c => c.behavior === 'instant'), `${label}: instant alignment`);
+  assert(Math.abs(alignment.top - alignment.clear) <= 2, `${label}: synchronous alignment below topic head: ${JSON.stringify(alignment)}`);
+  }
+  const bodyClick = await page.locator('#p1 > .entry-body').evaluate(body => {
+    const before = window.scrollY, panel = body.parentElement;
+    body.click();
+    return { before, after: window.scrollY, open: panel.open };
+  });
+  assert.equal(bodyClick.after, bodyClick.before, `${label}: body click leaves scrolling untouched`);
+  assert.equal(bodyClick.open, true, `${label}: body click leaves panel open`);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.waitForFunction(() => !document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+}
+
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
@@ -130,7 +383,7 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
       }
 
       // Verify click targets: .pfmention and .pflink do not toggle panel open/close;
-      // clicking .entry-recap toggles collapsed panel p2 open and back closed.
+      // recap aligns; only dedicated controls fold.
       const p2 = page.locator('#p2');
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: p2 starts collapsed`);
       await page.locator('#p2 .pflink').click();
@@ -140,9 +393,26 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
       await page.locator('#p2 .pfmention').click({ force: true });
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: mention button does not toggle p2`);
       await page.locator('#p2 .entry-recap').click();
-      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: clicking recap opens p2`);
-      await page.locator('#p2 .entry-recap').click();
-      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: clicking recap closes p2`);
+      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: recap alignment preserves collapsed state`);
+      await page.mouse.move(0, 0);
+      assert.equal(await page.locator('#p2 .pfmention').evaluate(el => getComputedStyle(el).opacity), '1', `${sc.name}: mention visible without hover`);
+      for (const control of ['.pmark', '.pchev']) {
+        const button = page.locator('#p2 > summary ' + control);
+        await button.click();
+        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} click opens`);
+        await button.click();
+        assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} click closes`);
+        for (const key of ['Enter', 'Space']) {
+          await button.focus();
+          await page.keyboard.press(key);
+          assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} ${key} opens once`);
+          await page.keyboard.press(key);
+          assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} ${key} closes once`);
+        }
+      }
+      await assertStickyPanel(page, sc.name);
+      await assertInvariantScroll(page, sc.name);
+      if (sc.name === 'wide-light-1280') await assertPanelMeasurementCost(page);
 
       if (shotsDir) {
         await page.mouse.move(0, 0);

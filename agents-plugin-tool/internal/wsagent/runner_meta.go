@@ -35,6 +35,7 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	if r == nil || store == nil || snap == nil || r.started.Load() {
 		return
 	}
+	r.bindWerkEfforts(store, snap)
 	r.meta = store
 	r.metaSnap = snap
 	r.durableRecords = store

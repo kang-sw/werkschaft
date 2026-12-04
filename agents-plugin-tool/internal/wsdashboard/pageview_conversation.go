@@ -219,7 +219,7 @@ func buildIndexView(sessions []indexInput, now time.Time, version string) IndexV
 				row.Tool = p.ToolName
 			}
 			for _, a := range in.Snapshot.Agents {
-				if a.Status == wslive.StatusRunning {
+				if activeChild(a) {
 					row.RunningAgents++
 				}
 			}

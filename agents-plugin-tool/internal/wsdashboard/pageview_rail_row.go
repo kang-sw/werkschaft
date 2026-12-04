@@ -150,7 +150,21 @@ type RailRow struct {
 	// session (epoch ms), using its last sighting and RegistryRetention.
 	Archived bool
 	DeleteAt int64
+	// ActStage is the working row's short fixed stage caption key, shown in
+	// the first line's middle slot (.ract): one of the RailAct* values, or
+	// empty when the lead does not work or waits on an approval. It never
+	// carries a duration or a tool argument (railActStage).
+	ActStage string
 }
+
+// The rail row's stage captions (RailRow.ActStage), in precedence order.
+const (
+	RailActCompacting = "compacting"
+	RailActTool       = "tool"
+	RailActSubagent   = "subagent"
+	RailActReply      = "reply"
+	RailActWorking    = "working"
+)
 
 const (
 	// ReviveReopen and ReviveTakeover are RailRow.Revive's values; each is
@@ -290,7 +304,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			row.permission = snap.Lead.Phase == wslive.PhasePermission
 			row.Subagents = levelOneRunning(snap.Agents)
 			for _, a := range snap.Agents {
-				if a.Status == wslive.StatusRunning {
+				if activeChild(a) {
 					row.runningAgents++
 					if wslive.NativeAgentID(a.ID) {
 						runningNativeAgents++
@@ -341,7 +355,38 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		meta = AgentSessionMeta{}
 	}
 	railRowHover(&row, in, snap, meta.Model, meta.Effort, now)
+	row.ActStage = railActStage(row, snap)
 	return row
+}
+
+// railActStage is the working row's stage caption (RailRow.ActStage), from
+// the snapshot and hover activity already derived: compaction first (it
+// overrides the lead's phase, as wslive does), then a running or prepared
+// tool, a running level-one child, a reply being written, else plain work.
+// Empty for a row that does not work or waits on an approval, so it never
+// sits beside the approval or background chip.
+func railActStage(row RailRow, snap *wslive.Snapshot) string {
+	if !row.Working || row.Approval != nil {
+		return ""
+	}
+	var phase, kind string
+	if snap != nil {
+		phase = snap.Lead.Phase
+	}
+	if act := row.Hover.Act; act != nil {
+		kind = act.Kind
+	}
+	switch {
+	case phase == wslive.PhaseCompacting || kind == ActCompacting:
+		return RailActCompacting
+	case kind == ActTool || kind == ActToolPrep || phase == wslive.PhaseTool:
+		return RailActTool
+	case kind == ActChild:
+		return RailActSubagent
+	case kind == ActReply || phase == wslive.PhaseReplying:
+		return RailActReply
+	}
+	return RailActWorking
 }
 
 // railRowHover completes the row's hover card from memory only: the display

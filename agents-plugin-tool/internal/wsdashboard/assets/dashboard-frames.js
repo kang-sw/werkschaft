@@ -407,17 +407,17 @@
       for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
       var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
       // loadTarget has already navigated to an exact history target.
-      if (!loaded && card === target) { anchor.select(card, { smooth: true }); return; }
-      if (!loaded && w && w.navigate) w.navigate(target);
+      if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
+      if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
       else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
       // History targets were anchored by the loader; never scroll their clip.
       if (!target.closest(".wb-history")) {
         if (!loaded && (!w || !w.navigate)) {
-          if (card) anchor.select(card);
+          if (card) anchor.select(card, { smooth: false });
           if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
             var navCol = $("bcol");
-            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { knownTop: navCol.scrollTop });
-          } else target.scrollIntoView({ block: "start" });
+            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
+          } else target.scrollIntoView({ block: "start", behavior: "instant" });
           if (card && anchor.land) anchor.land(target);
         }
       }
@@ -528,23 +528,13 @@
   // board's worth of frames rather than one per message. The height it
   // eases from is its set height (style.height), 0 when it has none, as the
   // stylesheet's iframe.doc-frame starts it, so nothing reads layout.
-  var frameSizes = new Map(), frameSizeFrame = 0, frameOverviewWait = false;
+  var frameSizes = new Map(), frameSizeFrame = 0;
   function frameInOverviewPreview(f) {
     return !!(f && window.WsOverview && window.WsOverview.inPreview && window.WsOverview.inPreview(f));
   }
   function queueFrameHeight(f, h) {
     if (shHidden) return;
     frameSizes.set(f, h);
-    if (window.WsOverview && window.WsOverview.holding()) {
-      if (!frameOverviewWait && window.WsOverview.onRelease) {
-        frameOverviewWait = true;
-        window.WsOverview.onRelease(function () {
-          frameOverviewWait = false;
-          if (!shHidden && frameSizes.size && !frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
-        });
-      }
-      if (!frameInOverviewPreview(f)) return;
-    }
     if (!frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
   }
   function applyFrameHeights() {
@@ -552,34 +542,9 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "applyFrameHeights") : null;
     var jCount = 0, update = null, kept = null;
     try {
-    // While overview is active or transitioning, off-preview board frames are
-    // inside display:none containers and report collapsed heights; defer them
-    // with a one-shot release listener while sizing Quick Look preview frames
-    // immediately.
-    var holding = !!(window.WsOverview && window.WsOverview.holding());
-    var batch;
-    if (holding) {
-      batch = new Map();
-      frameSizes.forEach(function (h, f) {
-        if (frameInOverviewPreview(f)) {
-          batch.set(f, h);
-          frameSizes.delete(f);
-        }
-      });
-      frameSizeFrame = 0;
-      if (frameSizes.size && !frameOverviewWait && window.WsOverview.onRelease) {
-        frameOverviewWait = true;
-        window.WsOverview.onRelease(function () {
-          frameOverviewWait = false;
-          if (!shHidden && frameSizes.size && !frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
-        });
-      }
-      if (!batch.size) return;
-    } else {
-      batch = frameSizes;
-      frameSizes = new Map();
-      frameSizeFrame = 0;
-    }
+    var batch = frameSizes;
+    frameSizes = new Map();
+    frameSizeFrame = 0;
     // Every height applies at once, under one capture per actual scroller,
     // including old frames and independent pinned columns. A frame's srcdoc
     // never changes, so its height reports are the rendering of content the
@@ -676,6 +641,10 @@
       relayImage(f, m);
     } else if (m.wbDoc === "sel") {
       if (cchips) frameMention(f, str(m.text), num(m.x), num(m.y));
+    } else if (m.wbDoc === "frontend-dump") {
+      var da = navigator.userActivation;
+      if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        doc.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", ctrlKey: true, bubbles: true, cancelable: true }));
     } else if (m.wbDoc === "ctrl-space") {
       if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) shCtrlSpace();
     } else if (m.wbDoc === "companion") {

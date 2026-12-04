@@ -1,6 +1,11 @@
 package wswhiteboard
 
 import (
+	"bytes"
+	"errors"
+	"html/template"
+	"io/fs"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -90,6 +95,12 @@ func TestWSViewPanelScopeAndAssets(t *testing.T) {
 	a, err := loadAssets()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a.viewJSFile.name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-classic.mjs not built; frontend build has not run")
 	}
 	for _, tc := range []struct {
 		source        string
@@ -186,6 +197,12 @@ func TestWSViewReplyPayloadIdentityAndAssets(t *testing.T) {
 	a, err := loadAssets()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a.viewJSFile.name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-classic.mjs not built; frontend build has not run")
 	}
 	source := "<ws:view state=\"tab=a\">\n\n<v:card><b>한글 &amp; exact</b>\n<code>&lt;x&gt;</code></v:card>\n<script>throw 1</ScRiPt> WSVEND WSVENDX <\\/script\n</ws:view>\n"
 	for _, mermaid := range []bool{false, true} {
@@ -667,5 +684,48 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 	plainReply := string(RenderText(plainMD, TextTargets{HTML: true, ViewKey: "reply:plain:0"}))
 	for _, out := range []string{plainPanel, plainReply} {
 		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`)
+	}
+}
+
+func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
+	a, err := buildAssets(embeddedAsset, func() ([]byte, error) { return nil, fs.ErrNotExist })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.viewJSFile.name != "" {
+		t.Fatalf("absent script has a name: %q", a.viewJSFile.name)
+	}
+	doc := (&pageData{}).frameDocument("view", template.HTML("<p>body</p>"), false, false, false, true, a, "")
+	wantNone(t, doc, `<script src="">`)
+	wantAll(t, doc, `<link rel="stylesheet" href="`+a.viewCSSFile.name+`">`)
+	if _, _, ok := FrameAsset(""); ok {
+		t.Fatal("empty asset name must never resolve")
+	}
+	denied := errors.New("generated view denied")
+	if _, err := buildAssets(embeddedAsset, func() ([]byte, error) { return nil, denied }); !errors.Is(err, denied) {
+		t.Fatalf("non-missing generated script error = %v, want %v", err, denied)
+	}
+	previous := generatedViewScript.Load()
+	t.Cleanup(func() { generatedViewScript.Store(previous) })
+	for _, tc := range []struct {
+		name string
+		body []byte
+		err  error
+	}{
+		{"bundle", []byte("provider bundle"), nil},
+		{"missing", nil, fs.ErrNotExist},
+		{"denied", nil, denied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			RegisterGeneratedViewScript(func() ([]byte, error) {
+				calls++
+				return tc.body, tc.err
+			})
+			got, err := loadGeneratedViewScript()
+			if calls != 1 || !bytes.Equal(got, tc.body) || err != tc.err {
+				t.Fatalf("provider calls=%d, result=%q, %v; want %q, %v", calls, got, err, tc.body, tc.err)
+			}
+		})
 	}
 }

@@ -219,6 +219,7 @@
   // setLevel writes dashboard.companion_level (global; the daemon mirrors
   // the legacy companion_enabled/companion_mode in the same file write).
   function setLevel(ctx, level) {
+    ctx.notifyStageAction("show-character");
     var entry = ctx.byKey.get(LEVEL_KEY);
     if (!entry || state.levelBusy || !canEditLevel(ctx) || levelOf(ctx) === level) return;
     state.levelBusy = true;

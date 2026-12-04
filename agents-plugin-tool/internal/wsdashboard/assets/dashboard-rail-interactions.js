@@ -110,6 +110,15 @@
         railGearOpen(gear);
         return;
       }
+      var wtt = t.closest && t.closest(".wthd-tog");
+      if (wtt) {
+        e.preventDefault();
+        e.stopPropagation();
+        var wtr = wtt.closest(".rwt");
+        if (wtr && wtColSet) wtColSet.toggle(wtr.getAttribute("data-g") || "");
+        railMarks();
+        return;
+      }
       if (admissionClick(t)) { e.preventDefault(); return; }
       var kt = t.closest && t.closest(".kidtog");
       if (kt) {
@@ -871,4 +880,3 @@
     railEl.addEventListener("touchmove", function (e) { if (rdrag && rdrag.on) e.preventDefault(); }, { passive: false });
     railEl.addEventListener("contextmenu", function (e) { if (rdrag && rdrag.touch) e.preventDefault(); });
   }
-

@@ -410,7 +410,7 @@
     }
 
     function speak(text, ttl) {
-      if (!text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
+      if (S.characterHidden || !text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
       const durationMs = Math.min(ttl, C.vrmSpeech?.estimateDurationMs?.(text) || ttl);
       S.quipUntil = performance.now() + durationMs;
       S.pendingQuip = text;
@@ -479,7 +479,7 @@
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
       S.runner.fire(kind, S.now, S.guards, signal);
-      if (deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
+      if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
         deps.markVrmActivity();
       }
@@ -496,7 +496,7 @@
       // The rail names the session behind the `!` even when the frame's
       // twin signal already startled her.
       if (signal.source === "rail" && signal.kind === "ask.open" && signal.reason && deps.isVrm() && S.vrmRailVisible &&
-        !S.doc.hidden && S.alertCtrl?.show(signal)) {
+        !S.characterHidden && !S.doc.hidden && S.alertCtrl?.show(signal)) {
         S.alertUntil = S.now + ALERT_LINGER_MS;
         alertPill(undefined);
       }

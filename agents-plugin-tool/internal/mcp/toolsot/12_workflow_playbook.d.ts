@@ -60,7 +60,7 @@ declare namespace ws {
      */
     function render(args: {
       /**
-       * <stem>[:<group>][:<size>]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge.
+       * <stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design, size small|medium|large|xlarge.
        */
       name: string;
       /**

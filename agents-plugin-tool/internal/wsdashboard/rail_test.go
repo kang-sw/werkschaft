@@ -1865,3 +1865,133 @@ func TestRailClosedMetadataLeavesActiveListAndMailboxTags(t *testing.T) {
 		}
 	}
 }
+
+// Stage captions follow the derived hover activity, except compaction must
+// remain visible even when a running batch wins the hover's activity ranking.
+func TestRailActStage(t *testing.T) {
+	now := testNow
+	running := []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "Bash", ArgsPreview: "volatile arguments", StartedAt: now.UnixMilli() - 9000}}}
+	for _, tc := range []struct {
+		name, phase string
+		batches     []wslive.BatchView
+		agents      []wslive.Agent
+		exec        int
+		bg          int
+		want        string
+	}{
+		{name: "thinking", phase: wslive.PhaseThinking, want: RailActWorking},
+		{name: "running tool", phase: wslive.PhaseThinking, batches: running, want: RailActTool},
+		{name: "tool preparation", phase: wslive.PhaseReplying, batches: []wslive.BatchView{{Generating: &wslive.GeneratingView{Kind: "tool", ToolName: "Read"}}}, want: RailActTool},
+		{name: "tool phase without batch", phase: wslive.PhaseTool, want: RailActTool},
+		{name: "child agent", phase: wslive.PhaseThinking, agents: []wslive.Agent{{ID: "child", Status: wslive.StatusRunning}}, want: RailActSubagent},
+		{name: "reply", phase: wslive.PhaseReplying, want: RailActReply},
+		{name: "compacting", phase: wslive.PhaseCompacting, want: RailActCompacting},
+		{name: "compacting during tool", phase: wslive.PhaseCompacting, batches: running, want: RailActCompacting},
+		{name: "own exec", phase: wslive.PhaseThinking, exec: 1, want: RailActWorking},
+		{name: "idle", phase: wslive.PhaseIdle},
+		{name: "permission", phase: wslive.PhasePermission},
+		{name: "background idle", phase: wslive.PhaseIdle, bg: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := railSession("stage", "/p", now, time.Time{})
+			session.Registration.Hosted = true
+			snap := &wslive.Snapshot{Adapter: "claude", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: wslive.Lead{Activity: wslive.Activity{Phase: tc.phase, Batches: tc.batches}}, Agents: tc.agents}
+			row := railRow(railInput{Session: session, Snapshot: snap, OwnExecJobs: tc.exec}, true, now)
+			row.BackgroundTasks = tc.bg
+			if row.ActStage != tc.want {
+				t.Fatalf("stage = %q, want %q (hover %+v)", row.ActStage, tc.want, row.Hover.Act)
+			}
+			assertRailActMarkup(t, row, tc.want)
+		})
+	}
+	// The helper also accepts working rows without a live activity source.
+	row := RailRow{Working: true}
+	if got := railActStage(row, nil); got != RailActWorking {
+		t.Fatalf("no snapshot = %q", got)
+	}
+	row.Approval = &ApprovalWait{}
+	if got := railActStage(row, nil); got != "" {
+		t.Fatalf("approval while working = %q", got)
+	}
+	row.Approval = nil
+	row.ActStage = RailActWorking
+	row.KidApprovals = 1
+	assertRailActMarkup(t, row, RailActWorking)
+}
+
+func assertRailActMarkup(t *testing.T, row RailRow, stage string) {
+	t.Helper()
+	html := renderNamed(t, "rrow", row)
+	tail := regexp.MustCompile(`<a class="drtail"[^>]*>(.*?)</a>`).FindStringSubmatch(html)
+	if len(tail) != 2 {
+		t.Fatalf("missing drtail: %s", html)
+	}
+	captions := map[string]string{RailActWorking: "Working", RailActTool: "Running tool", RailActReply: "Replying", RailActCompacting: "Compacting", RailActSubagent: "Subagent"}
+	want := `<span class="ract"></span>`
+	if stage != "" {
+		want = `<span class="ract" data-act="` + stage + `">` + captions[stage] + `</span>`
+	}
+	// Exact first-child markup excludes title, durations and nested content.
+	if !strings.HasPrefix(tail[1], want) {
+		t.Fatalf("drtail = %s, want first child %s", tail[1], want)
+	}
+	for _, chip := range []struct {
+		class string
+		want  bool
+	}{
+		{"chip perm", row.Approval != nil},
+		{"chip bgt", !row.Working && row.Approval == nil && row.BackgroundTasks > 0},
+		{"chip perm kap", row.KidApprovals > 0},
+	} {
+		if got := strings.Contains(tail[1], `class="`+chip.class+`"`); got != chip.want {
+			t.Errorf("%s present = %v, want %v", chip.class, got, chip.want)
+		}
+	}
+}
+
+func TestRailWorktreeFoldMarkup(t *testing.T) {
+	live := []RailRow{{ReplyID: "live", Live: true}}
+	for _, tc := range []struct {
+		name   string
+		wt     RailWorktree
+		folder bool
+		want   bool
+	}{
+		{name: "admitted live", wt: RailWorktree{Sessions: live}, want: true},
+		{name: "empty"},
+		{name: "ended only", wt: RailWorktree{Ended: live}},
+		{name: "archived only", wt: RailWorktree{Archived: live}},
+		{name: "pending", wt: RailWorktree{Admission: "pending", Sessions: live}},
+		{name: "rejected", wt: RailWorktree{Admission: "rejected", Sessions: live}},
+		{name: "plain folder", folder: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.wt.Path = "/repo/wt"
+			view := RailView{Workspaces: []RailWorkspace{{Path: "/repo", Repo: !tc.folder, Worktrees: []RailWorktree{tc.wt}}}}
+			if tc.folder {
+				view.Workspaces[0].Sessions = live
+			}
+			region, err := renderRailRegion(view, "en")
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(region.HTML)
+			for _, token := range []string{`class="wthd-tog"`, `class="wt-rollup"`} {
+				if got := strings.Contains(html, token); got != tc.want {
+					t.Errorf("%s present = %v, want %v", token, got, tc.want)
+				}
+			}
+			if tc.want {
+				const first = `<div class="wthd" tabindex="0" role="link" title="/repo/wt"><button type="button" class="wthd-tog"`
+				if !strings.Contains(html, first) {
+					t.Fatal("fold toggle is not first heading child")
+				}
+				_, rest, _ := strings.Cut(html, first)
+				_, rest, _ = strings.Cut(rest, `</button>`)
+				if !strings.HasPrefix(rest, `<svg`) {
+					t.Fatal("branch icon must follow toggle")
+				}
+			}
+		})
+	}
+}

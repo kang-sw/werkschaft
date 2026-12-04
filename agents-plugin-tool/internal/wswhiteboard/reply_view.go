@@ -50,7 +50,7 @@ func (p *pageData) frameDocument(key string, body template.HTML, stale, mermaid,
 	if math {
 		doc.WriteString(`<script src="` + template.HTMLEscapeString(p.KaTeXFile()) + `"></script><script>` + string(a.mathInit) + `</script>`)
 	}
-	if view {
+	if view && a.viewJSFile.name != "" {
 		doc.WriteString(`<script src="` + a.viewJSFile.name + `"></script>`)
 	}
 	doc.WriteString(`</body></html>`)

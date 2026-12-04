@@ -491,7 +491,7 @@
       if (!btn) return;
       var idx = parseInt(btn.getAttribute("data-idx"), 10);
       if (isNaN(idx) || !dialCards[idx]) return;
-      anchorSelect(dialCards[idx], { smooth: true });
+      anchorSelect(dialCards[idx], { smooth: false });
     });
 
     el.addEventListener("pointerover", function (e) {
@@ -528,7 +528,7 @@
       else return;
       e.preventDefault();
       if (next !== dialActive && dialCards[next]) {
-        anchorSelect(dialCards[next], { smooth: true });
+        anchorSelect(dialCards[next], { smooth: false });
         var dot = dialDots[next - dialWinStart];
         if (dot) { dot.focus({ preventScroll: true }); dialShowTip(dot, next); }
       }

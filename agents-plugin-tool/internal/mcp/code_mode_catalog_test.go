@@ -325,7 +325,7 @@ func TestCodeModeCatalogAuthorityParity(t *testing.T) {
 				entry, _ := s.lookupSession(key)
 				s.prepareCodeModeAuthority(key, entry)
 				ck, sk := s.codeModeCapabilityKeys(key, entry, true)
-				want := sortedCatalogNames(discoveryToolNames(s.callDiscoveryTools(key, entry, true)))
+				want := sortedCatalogNames(discoveryToolNames(s.codeModeDiscoveryTools(key, entry, true)))
 				got := sortedCatalogNames(discoveryToolNames(s.codeModeVisibleTools(key, entry, true, ck, sk)))
 				if !slices.Equal(want, got) {
 					t.Fatalf("want %v\ngot %v", want, got)
@@ -375,5 +375,89 @@ func TestCodeModeCatalogPiggybackExclusions(t *testing.T) {
 		if catalogResponseText(t, got) != "ok" {
 			t.Fatal(role)
 		}
+	}
+}
+
+func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
+	for _, forwarding := range []bool{false, true} {
+		t.Run(fmt.Sprint(forwarding), func(t *testing.T) {
+			base, parent := doTestServer(t)
+			enableCatalogMode(t, base, parent)
+			key, err := NewAgentKeyStore().MintChild(base.root, parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(envHostedSession, "")
+			t.Setenv(envHostedSessionKey, "")
+			t.Setenv(wsagent.EnvAgentSessionKey, key)
+			t.Setenv(envAllowedTools, strings.Join(wsagent.AgentWSTools, ","))
+			t.Setenv(wsagent.EnvPermissionLevel, string(wsagent.PermissionReadOnly))
+			t.Setenv(wsagent.EnvPiToken, "")
+			t.Setenv(wsagent.EnvPiEndpoint, "")
+			if forwarding {
+				t.Setenv(wsagent.EnvPiToken, "ambient-worker-token")
+				t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
+			}
+			render := HostedRender{Harness: "claude"}
+			block, err := RenderWorkerToolCatalog(os.Environ(), base.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, absent := range []string{"namespace agent {", "function set(", "function render("} {
+				if strings.Contains(block, absent) {
+					t.Fatalf("prompt advertises %q: %s", absent, block)
+				}
+			}
+			if !strings.Contains(block, "function diff(") || !strings.Contains(block, "namespace todo {") {
+				t.Fatal(block)
+			}
+			rendered, release, err := hostedRenderServer(os.Environ(), base.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if rendered.workerForwards() || rendered.connectionSessionKey() != "" {
+				t.Fatal("throwaway render adopted ambient worker credentials")
+			}
+
+			live := NewServerWithOptions(ServerOptions{Root: base.root, Env: os.Environ(), Harness: "claude"})
+			defer live.Close()
+			entry, found := live.lookupSession(key)
+			live.prepareCodeModeAuthority(key, entry)
+			ck, sk := live.codeModeCapabilityKeys(key, entry, found)
+			visible := discoveryToolNames(live.codeModeVisibleTools(key, entry, found, ck, sk))
+			docVisible := discoveryToolNames(live.codeModeDiscoveryTools(key, entry, found))
+			if !slices.Equal(sortedCatalogNames(visible), sortedCatalogNames(docVisible)) {
+				t.Fatalf("live catalog/doc mismatch: %v / %v", visible, docVisible)
+			}
+			for _, name := range []string{"agent.spawn", "agent.spawn_batch", "agent.interrupt", "agent.list", "agent.collection_release", "agent.tiers", "agenda.set", "playbook.render"} {
+				if visible[name] {
+					t.Fatalf("live read-only catalog advertises %s", name)
+				}
+				assertDocVisibility(t, live, key, name, false)
+				resp := runDo(t, live, key, "return ws."+name+"({});")
+				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "read-only ws/do calls require ChildSafeWSTools") {
+					t.Fatalf("%s runtime enforcement: %s", name, doResponseText(resp))
+				}
+			}
+			// The safe spawn wrapper remains usable on forwarding connections;
+			// authority capping is enforced by its existing runtime contract.
+			if visible[wsagent.AgentSpawnPlaybookTool] != forwarding {
+				t.Fatal("safe spawn wrapper visibility changed")
+			}
+			for _, name := range []string{"todo.add", "git.diff"} {
+				if !visible[name] {
+					t.Fatalf("safe tool hidden: %s", name)
+				}
+				assertDocVisibility(t, live, key, name, true)
+			}
+			// Non-code-mode call discovery retains its existing runtime surface.
+			callVisible := discoveryToolNames(live.callDiscoveryTools(key, entry, found))
+			for _, name := range []string{"agenda.set", "playbook.render"} {
+				if !callVisible[name] {
+					t.Fatalf("ws/call discovery lost %s", name)
+				}
+			}
+		})
 	}
 }

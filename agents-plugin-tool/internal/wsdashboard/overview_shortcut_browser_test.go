@@ -34,3 +34,7 @@ func TestBoardOverviewShortcutBrowser(t *testing.T) {
 		t.Fatalf("board Overview shortcut: %v", err)
 	}
 }
+
+func TestBoardOverviewTranslucentOverlayBrowser(t *testing.T) {
+	runSnapDeckBrowserSuite(t, "testdata/overview-translucent-overlay.browser.cjs", 120*time.Second)
+}

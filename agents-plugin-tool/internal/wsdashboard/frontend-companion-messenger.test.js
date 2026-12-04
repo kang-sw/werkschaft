@@ -2197,3 +2197,136 @@ test("Shell bridge appearance receiver validates cmTheme in compact frame only a
   assert.equal(nc.attrs["data-cm-theme"], undefined, "non-compact frame never receives data-cm-theme");
   assert.equal(nc.props["--ws-font-messenger"], undefined, "non-compact frame never receives --ws-font-messenger");
 });
+
+test('messenger resize coalesces refit, measures after preparation, and drops callbacks after dispose', () => {
+  const listeners = {}, reads = [], writes = [], calls = [];
+  let notifyResize;
+  const h = makeMessengerHarness({ window: {
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    wsReadPhase(fn) { reads.push(fn); }, wsWritePhase(fn) { writes.push(fn); },
+    WsCompanionMessengerResize: { attach(_popup, options) {
+      notifyResize = options.onResize;
+      return { refit() { calls.push('refit'); notifyResize(); }, size: () => ({ width: 360, height: 540 }), destroy() {} };
+    } }
+  } });
+  let probes = 0;
+  // Replace the placement input only; the real controller still computes
+  // and applies its popup rectangle through production read/write phases.
+  h.M.mount({ document: h.doc, getAnchorRect() { probes++; calls.push('read'); return { left: 0, right: 300, top: 300, bottom: 600 }; }, fetch: async () => ({ ok: false, status: 404 }) });
+  calls.length = 0; probes = 0;
+  const resize = listeners.resize.at(-1);
+  assert.equal(resize.name, 'messengerResizeInvalidated');
+  resize(); resize(); resize();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(calls, [], 'resize event does no layout or DOM work');
+  writes.shift()();
+  assert.deepEqual(calls, ['refit'], 'onResize from refit does not duplicate placement');
+  assert.equal(reads.length, 1);
+  reads.shift()();
+  assert.equal(probes, 1);
+  assert.equal(writes.length, 1);
+  writes.shift()();
+  resize(); h.M.dispose();
+  while (writes.length) writes.shift()();
+  assert.equal(reads.length, 0, 'retired resize preparation schedules no geometry');
+});
+
+
+test('ready Brain Escape closes only the unpinned messenger and validates origin and source', async () => {
+  const listeners = {};
+  const h = makeMessengerHarness({ window: {
+    location: { origin: 'http://fixture.test' },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }
+  } });
+  const button = makeFakeElement('button', h.doc);
+  h.M.mount({ document: h.doc, getChatButton: () => button,
+    fetch: async () => ({ ok: true, json: async () => ({ ready: true, replyId: 'brain' }) }) });
+  h.M.open();
+  await new Promise(resolve => setImmediate(resolve));
+  const popup = h.doc.body.children.findLast(el => el.id === 'companion-messenger');
+  const frame = popup.all().find(el => el.tagName === 'IFRAME');
+  assert.ok(frame, 'ready Brain owns the focused child frame');
+  frame.contentWindow = { postMessage() {} };
+  const key = extra => { for (const fn of listeners.message) fn({ source: frame.contentWindow,
+    origin: 'http://fixture.test', data: { wsShell: 'key', key: 'esc' }, ...extra }); };
+  key({ origin: 'http://foreign.test' }); key({ source: {} });
+  assert.equal(h.M.isOpen(), true, 'untrusted key messages do not close the messenger');
+  const pin = popup.all().find(el => el.dataset?.action === 'toggle-pin');
+  pin.dispatchEvent({ type: 'click' }); key();
+  assert.equal(h.M.isOpen(), true, 'pinned floating messenger stays open');
+  pin.dispatchEvent({ type: 'click' }); key();
+  assert.equal(h.M.isOpen(), false);
+  assert.equal(button.focused, true, 'Escape returns focus to the narrow entry');
+  h.M.dispose();
+});
+
+
+test('phased popup placement coalesces and cannot overwrite a newer synchronous placement', () => {
+  const reads = [], writes = [];
+  const h = makeMessengerHarness({ window: {
+    wsReadPhase(fn) { reads.push(fn); }, wsWritePhase(fn) { writes.push(fn); }
+  } });
+  let left = 20, probes = 0;
+  h.M.mount({ document: h.doc, placePopup() { probes++; return { left, top: 30, width: 300, height: 400 }; },
+    fetch: async () => ({ ok: false, status: 404 }) });
+  probes = 0;
+  h.M.repositionPhased(); h.M.repositionPhased();
+  assert.equal(reads.length, 1);
+  assert.equal(probes, 0);
+  reads.shift()();
+  assert.equal(probes, 1);
+  left = 80; h.M.reposition();
+  writes.shift()();
+  const popup = h.doc.body.children.findLast(el => el.id === 'companion-messenger');
+  assert.equal(popup.style.left, '80px', 'queued old snapshot cannot overwrite a newer placement');
+  h.M.repositionPhased(); h.M.dispose();
+  reads.shift()();
+  assert.equal(writes.length, 0, 'retired placement does not publish');
+});
+
+
+test('compact Brain key relay forwards only unhandled Escape with no child modal', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
+  const helper = source.match(/^  function shFrameEscape\(e\) \{[\s\S]*?^  \}/m)?.[0];
+  assert.ok(helper);
+  assert.ok(source.includes('if (typeof compact !== "undefined" && compact) doc.addEventListener("keydown", shFrameEscape);'));
+  const messages = []; let modal = null;
+  const ctx = { doc: { querySelector: () => modal }, shPost: (kind, data) => messages.push([kind, data.key]) };
+  vm.createContext(ctx); vm.runInContext(helper, ctx);
+  const key = extra => ctx.shFrameEscape({ key: 'Escape', defaultPrevented: false, isComposing: false, keyCode: 27, ...extra });
+  key({ defaultPrevented: true }); key({ isComposing: true }); key({ keyCode: 229 }); key({ key: 'Enter' });
+  modal = {}; key();
+  assert.deepEqual(messages, []);
+  modal = null; key();
+  assert.deepEqual(messages, [['key', 'esc']]);
+});
+
+
+test('queued compact shown and focus messages cannot revive a closed messenger', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
+  const helper = source.match(/^  function shCompactHostClosed\(\) \{[\s\S]*?^  \}/m)?.[0];
+  assert.ok(helper);
+  const shown = source.slice(source.indexOf('      if (m.wsShell === "shown") {'), source.indexOf('      } else if (m.wsShell === "companion-gate")'));
+  const focus = source.slice(source.indexOf('      } else if (m.wsShell === "companion-focus") {'), source.indexOf('      } else if (m.wsShell === "search")'));
+  const calls = [];
+  let open = true;
+  const ctx = { compact: true, window: { parent: { WsCompanionMessenger: { isOpen: () => open } } },
+    m: { wsShell: 'shown', shown: true }, shHidden: false, ctext: { focus() { calls.push('focus'); } },
+    hideFrameNow() { ctx.shHidden = true; calls.push('hide'); },
+    syncPageVisibility() {}, shUnstage() {}, showRegions() { calls.push('show'); }, pauseDocFrames() {},
+    mountFramesPaced() {}, boardRevealSchedule() {}, tickTimes() {}, entryJumpRunPending() {},
+    doc: {}, shTrackerRev: null, queue() {}, shPost() {} };
+  vm.createContext(ctx); vm.runInContext(helper, ctx);
+  const receiveShown = 'function receiveShown() {' + shown + '}}';
+  const receiveFocus = 'function receiveFocus() {' + focus.replace('      } else if', '      if') + '}}';
+  vm.runInContext(receiveShown + receiveFocus, ctx);
+  ctx.m.wsShell = "shown"; ctx.receiveShown(); ctx.m.wsShell = "companion-focus"; ctx.receiveFocus();
+  assert.deepEqual(calls, ['show', 'focus']);
+  calls.length = 0; open = false;
+  ctx.m.wsShell = "shown"; ctx.receiveShown(); ctx.m.wsShell = "companion-focus"; ctx.receiveFocus();
+  assert.deepEqual(calls, ['hide'], 'queued open messages leave the closed Brain hidden and never steal trigger focus');
+  ctx.compact = false;
+  assert.equal(ctx.shCompactHostClosed(), false, 'ordinary session frames keep their shell visibility contract');
+  ctx.compact = true; delete ctx.window.parent.WsCompanionMessenger;
+  assert.equal(ctx.shCompactHostClosed(), false, 'standalone compact frames need no messenger host');
+});

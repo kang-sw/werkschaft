@@ -88,9 +88,9 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 var shippedTierRoleInventory = map[string][2]string{
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
-	"ticket-selector":              {"explore:*", "small"},
-	"ticket-batch-selector":        {"explore:*", "medium"},
-	"ticket-classifier":            {"explore:*", "medium"},
+	"ticket-selector":              {"triage:*", "small"},
+	"ticket-batch-selector":        {"triage:*", "medium"},
+	"ticket-classifier":            {"triage:*", "medium"},
 	"implementer":                  {"implement:*", "medium"},
 	"delegate-implementer":         {"implement:*", "medium"},
 	"ticket-worker":                {"implement:*", "medium"},

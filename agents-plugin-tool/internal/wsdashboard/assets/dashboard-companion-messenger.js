@@ -375,12 +375,9 @@
       else if (S.inputEl) S.inputEl.value = "";
     }
 
-    function reposition() {
-      if (!S.popup || !S.mounted) return;
-      if (S.popup.hasAttribute("data-settings-docked")) {
-        S.popup.parentElement.style.setProperty("--ws-cm-dock-width", (S.resizer?.size()?.width || POPUP_DEFAULT_W) + "px");
-        return;
-      }
+    function readPopupPlacement() {
+      if (!S.popup || !S.mounted) return null;
+      if (S.popup.hasAttribute("data-settings-docked")) return { dockWidth: (S.resizer?.size()?.width || POPUP_DEFAULT_W) + "px" };
       const vw = global.innerWidth || 1280;
       const vh = global.innerHeight || 800;
       const sz = S.resizer?.size();
@@ -390,14 +387,42 @@
       // floating entry, stretched on a phone); otherwise it sits beside the anchor.
       const placed = typeof S.opts?.placePopup === "function" ? S.opts.placePopup(viewport, size) : null;
       const rect = placed || computePopupRect(typeof S.opts?.getAnchorRect === "function" ? S.opts.getAnchorRect() : null, viewport, size);
-      S.popup.style.left = rect.left + "px";
-      S.popup.style.top = rect.top + "px";
-      S.popup.style.width = rect.width + "px";
-      S.popup.style.height = rect.height + "px";
-      if (S.caret) {
-        S.caret.dataset.side = rect.caretSide;
-        S.caret.style.bottom = rect.caretBottom + "px";
+      return rect;
+    }
+    function applyPopupPlacement(rect) {
+      if (!rect || !S.popup || !S.mounted) return;
+      if (rect.dockWidth) {
+        const parent = S.popup.parentElement;
+        if (parent.style.getPropertyValue("--ws-cm-dock-width") !== rect.dockWidth) parent.style.setProperty("--ws-cm-dock-width", rect.dockWidth);
+        return;
       }
+      for (const key of ["left", "top", "width", "height"]) {
+        const value = rect[key] + "px";
+        if (S.popup.style[key] !== value) S.popup.style[key] = value;
+      }
+      if (S.caret) {
+        if (S.caret.dataset.side !== rect.caretSide) S.caret.dataset.side = rect.caretSide;
+        const bottom = rect.caretBottom + "px";
+        if (S.caret.style.bottom !== bottom) S.caret.style.bottom = bottom;
+      }
+    }
+    let popupPlacement = null;
+    function reposition() { popupPlacement = null; applyPopupPlacement(readPopupPlacement()); }
+    function repositionPhased() {
+      const popup = S.popup, cancel = S.cancel;
+      if (popupPlacement && popupPlacement.popup === popup && popupPlacement.cancel === cancel) return;
+      const pending = popupPlacement = { popup, cancel };
+      const current = () => popupPlacement === pending && S.mounted && S.popup === popup && S.cancel === cancel && !cancel?.signal.aborted;
+      const read = () => {
+        if (!current()) return;
+        const rect = readPopupPlacement();
+        const write = () => { if (current()) { popupPlacement = null; applyPopupPlacement(rect); } };
+        if (typeof global.wsWritePhase === "function") global.wsWritePhase(write);
+        else write();
+      };
+      if (typeof global.wsReadPhase === "function") global.wsReadPhase(read);
+      else if (global.requestAnimationFrame) global.requestAnimationFrame(read);
+      else read();
     }
 
     function renderConfirmCard(doc, card) {
@@ -707,6 +732,7 @@
     }
 
     function dispose() {
+      popupPlacement = null;
       mathLoading = false;
       global.removeEventListener?.("message", replyMessage);
       replyFrames.clear();
@@ -739,7 +765,7 @@
     }
 
     Object.assign(F, global.WsCompanionMessengerControl.install({
-      S, t, statusForSnapshot, docRef, fetchImpl, render, reposition, syncInputSize,
+      S, t, statusForSnapshot, docRef, fetchImpl, render, reposition, repositionPhased, syncInputSize,
       resetComposer, buildDom, attachWsInput, isBrainActive, dispose
     }));
 
@@ -755,7 +781,7 @@
       syncSettings: F.syncSettings,
       settingsShortcut: F.settingsShortcut,
       settingsFocus: F.settingsFocus,
-      reposition,
+      reposition, repositionPhased,
       applySnapshot: F.applySnapshot,
       syncTheme: F.syncTheme,
       syncAppearance: F.syncAppearance,

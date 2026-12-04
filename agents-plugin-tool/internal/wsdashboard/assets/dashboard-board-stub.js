@@ -42,7 +42,7 @@
     if (st.idle || st.load) return;
     st.idle = true;
     setTimeout(function () {
-      var run = function () { st.idle = false; boardStubLoadAll(); };
+      var run = function () { st.idle = false; if (stubState === st) boardStubLoadAll(); };
       if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: STUB_IDLE_MS });
       else run();
     }, delay || 0);
@@ -55,7 +55,10 @@
   function boardStubLoadAll() {
     var st = stubSt();
     if (st.load) return st.load;
-    if (st.fails >= STUB_FAILS) return Promise.resolve(0);
+    if (st.fails >= STUB_FAILS) {
+      if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
+      return Promise.resolve(0);
+    }
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
@@ -69,15 +72,17 @@
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (ans) {
+      if (stubState !== st || BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       st.load = null; st.fails = 0;
-      if (BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       var n = boardStubInstall(ans && ans.topics || []);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
       if (boardStubs().some(function (s) { var k = topicKey(s); return names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
     }, function () {
+      if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
       st.load = null;
       if (++st.fails < STUB_FAILS) boardStubSchedule(STUB_RETRY_MS * st.fails);
+      else if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
       return 0;
     });
     return st.load;
@@ -131,7 +136,13 @@
     boardStubCanon(t.name, t.hash, node);
     var wanted = st.want.delete(t.name);
     st.filled++;
-    if (!board || !board.contains(sec)) { boardStubDocked(sec, node); return true; }
+    if (!board || !board.contains(sec)) {
+      if (!sec.hasAttribute("data-overview-live")) { boardStubDocked(sec, node); return true; }
+      sec.removeAttribute("data-wb-stub");
+      virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
+      vpInvVirtual(t.name);
+      return sec;
+    }
     sec.removeAttribute("data-wb-stub");
     virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
     if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
@@ -147,7 +158,10 @@
   function stubSettle(mount) {
     var update = BoardScroll.beginUpdate("stub-settle");
     try {
-      mount.forEach(function (sec) { virtualHydrate(sec); });
+      mount.forEach(function (sec) {
+        virtualHydrate(sec);
+        if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+      });
       virtualReconcile({ full: true });
     } finally { BoardScroll.commitUpdate(update); }
     if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();

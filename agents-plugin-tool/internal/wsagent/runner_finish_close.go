@@ -12,6 +12,12 @@ func (c *conv) finishClose() {
 	c.stopIdleCompactionNudgeTimer()
 	c.syncHost(false)
 	c.stopProcess("")
+	if !c.rec.Lead && c.proc == nil && c.rec.HolderID == "" {
+		rec := c.record()
+		if c.r.discardChildNativeSession(&rec, c.r.opts.Now()) {
+			c.update(func(r *Record) { r.NativeDiscardedAt = rec.NativeDiscardedAt })
+		}
+	}
 	if len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
 		c.parkedReports = 0
 		c.update(func(rec *Record) { rec.Mail, rec.Reports = nil, nil })

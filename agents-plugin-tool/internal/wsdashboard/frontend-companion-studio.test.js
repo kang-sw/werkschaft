@@ -433,20 +433,33 @@ test("Phase 2 studio lighting: Dark/Light preset selection, live theme following
   assert.equal(st.mode, "dark");
   assert.equal(st.observing, true);
   const key = scene.getObjectByName("ws-studio-key");
+  const fill = scene.getObjectByName("ws-studio-fill");
   const rim = scene.getObjectByName("ws-studio-rim");
   const hemi = scene.getObjectByName("ws-studio-hemi");
-  assert.equal(key.color.getHex(), S.STUDIO_PRESETS.dark.key.color);
-  assert.equal(rim.intensity, S.STUDIO_PRESETS.dark.rim.intensity);
+  // C1 Dark preset: single warm key + flat warm hemi (fill=0, rim=0).
+  assert.equal(key.color.getHex(), 0xfff8f2);
+  assert.equal(key.intensity, 1.22);
+  assert.deepEqual(key.position.toArray(), [0.55, 1.05, 2.2]);
+  assert.equal(fill.intensity, 0);
+  assert.equal(rim.intensity, 0);
+  assert.equal(hemi.color.getHex(), 0xfff6f0);
+  assert.equal(hemi.groundColor.getHex(), 0xe8dcd8);
+  assert.equal(hemi.intensity, 0.30);
   const keyColorObj = key.color;
 
-  // data-theme flips to light -> light preset in place.
+  // data-theme flips to light -> C1 Light preset in place.
   env.setAttr("light");
   st = studio.getState();
   assert.equal(st.mode, "light");
   assert.equal(key.color, keyColorObj, "theme switch mutates colors in place (no allocation)");
-  assert.equal(key.color.getHex(), S.STUDIO_PRESETS.light.key.color);
-  assert.ok(rim.intensity < S.STUDIO_PRESETS.dark.rim.intensity, "light theme lowers the separation rim");
-  assert.equal(hemi.groundColor.getHex(), S.STUDIO_PRESETS.light.hemi.ground);
+  assert.equal(key.color.getHex(), 0xfff8f2);
+  assert.equal(key.intensity, 1.26);
+  assert.deepEqual(key.position.toArray(), [0.55, 1.05, 2.2]);
+  assert.equal(fill.intensity, 0);
+  assert.equal(rim.intensity, 0);
+  assert.equal(hemi.color.getHex(), 0xfff6f0);
+  assert.equal(hemi.groundColor.getHex(), 0xe8dcd8);
+  assert.equal(hemi.intensity, 0.34);
 
   // data-theme changes are observed via MutationObserver.
   env.setAttr("dark");
@@ -585,7 +598,9 @@ test("scene lighting overrides theme lights in place and clears to the latest th
   assert.equal(key.color.getHex(), snapshot.key.color);
   assert.deepEqual(key.position.toArray(), snapshot.key.pos);
   assert.equal(fill.color.getHex(), snapshot.fill.color);
+  assert.equal(fill.intensity, 0.5);
   assert.equal(rim.color.getHex(), snapshot.rim.color);
+  assert.equal(rim.intensity, 0.9);
   assert.equal(hemi.groundColor.getHex(), snapshot.hemi.ground);
   // The producer mutates and reuses its object; values copy immediately.
   snapshot.key.pos[0] = 5;

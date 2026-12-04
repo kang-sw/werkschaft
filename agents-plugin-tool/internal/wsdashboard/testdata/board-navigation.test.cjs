@@ -226,17 +226,24 @@ for (const entry of ['palette', 'effect', 'fragment']) test('Overview defers exp
 });
 
 test('direct Overview target selection applies before landing on its fresh identity', () => {
-  const { context, nodes, events } = environment(true), callbacks = [];
+  const { context, nodes, events } = environment(true);
   let holding = true;
-  context.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
-  Object.assign(context, { o: {}, on: true, busy: false, preview: null, pendingLandNode: null, pendingLandKey: null,
-    ITEM: 'section.topic', identity: n => n.id,
-    find: id => nodes[id], clearance: () => 0, keep: n => n.scrollIntoView(), flash() {}, select: n => events.push('select:' + n.id) });
+  context.window.WsOverview = { holding: () => holding, after: fn => { holding = false; fn(); } };
+  Object.assign(context, {
+    o: { place() {}, toolbar: null }, on: true, preview: null,
+    root: { removeAttribute() {} },
+    ITEM: 'section.topic',
+    keyOf: n => ({ topic: n.id }),
+    findBoardNode: key => nodes[key.topic],
+    unbindPreviewCancel() {}, teardownPreview() {}, unmountOverlay() {},
+    save() {}, changed() {}, notifyDone() { holding = false; },
+    clearance: () => 0, keep: n => n.scrollIntoView(), flash() {},
+    select: n => events.push('select:' + n.id),
+  });
   const source = readAssetSource('wsdashboard', 'overview.js');
-  vm.runInContext(func(source, 'resolveTarget') + func(source, 'exit'), context);
+  vm.runInContext(func(source, 'resolveTarget') + func(source, 'commitLand') + func(source, 'exit'), context);
   context.exit(nodes['topic-aa']);
-  assert.deepEqual(events, []); assert.equal(callbacks.length, 1);
-  holding = false; context.on = false; callbacks.shift()();
+  assert.equal(context.on, false);
   assert.deepEqual(events, ['apply', 'scroll:topic-aa', 'select:topic-aa', 'focus:topic-aa']);
 });
 

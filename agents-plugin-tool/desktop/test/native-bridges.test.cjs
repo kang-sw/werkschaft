@@ -11,7 +11,7 @@ const { sanitizeLocale, parseSpeechCommand } = require('../electron/speech-forwa
 const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, senderEvent, drive } = require('./e1-fakes.cjs');
 
 const ORIGIN = 'http://127.0.0.1:39417';
-const INVOKE = ['NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
+const INVOKE = ['DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
 const SEND = ['BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
 
 function setup(overrides = {}) {
@@ -295,4 +295,13 @@ test('macOS urgency chooses dock bounce and every clear cancels the held bounce'
   const count = calls.length;
   await s.ipcMain.invoke(DASHBOARD.NOTIFY, s.event, { title: 'T', tag: 'focused', urgency: 'alarm' });
   assert.equal(calls.length, count);
+});
+
+test('native clipboard copies untruncated dump paths only for the dashboard', async () => {
+  const s = setup(), path = '/Downloads/' + 'long/'.repeat(100) + 'dump.zip';
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.DUMP_COPY, s.event, path), true);
+  assert.deepEqual(s.clipboard.texts, [path]);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.DUMP_COPY, senderEvent(new FakeWebContents('https://evil.test/')), path), false);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.DUMP_COPY, s.event, null), false);
+  s.bridges.dispose();
 });

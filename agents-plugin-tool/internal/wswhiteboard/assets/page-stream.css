@@ -153,7 +153,7 @@
 .entry-panel { container-type: inline-size; background: transparent; min-width: 0; }
 /* Native maximize reuses this shell; transparent renderer bodies need a sheet. */
 .entry-panel[data-max] { background: var(--wb-bg); }
-.entry-panel > summary { list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto; column-gap: 8px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
+.entry-panel > summary { position: relative; list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto; column-gap: 8px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
 /* Standalone whiteboard pages have no dashboard sheet sprite; dashboard-board.css
    re-enables .d-max and swaps to .d-min/.sheet-width when maximized. */
 :where(.entry-panel > summary > button) { display: none; }
@@ -216,7 +216,7 @@
 .pmeta .pflink { width: 22px; height: 22px; min-width: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
 .pmeta .pflink .i { width: 13px; height: 13px; }
 .pmeta .pflink.on, .pmeta .pflink:hover { background: var(--wb-wash); color: var(--wb-fg); }
-.pmeta .pfmention { box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; opacity: 0; transition: opacity .14s ease, color .14s ease, background .14s ease; }
+.pmeta .pfmention { box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; opacity: 1; transition: color .14s ease, background .14s ease; }
 .entry-panel > summary:hover .pfmention, .entry-panel > summary:focus-within .pfmention, .pfmention:focus-visible { opacity: 1; }
 .pmeta .pfmention:hover, .pmeta .pfmention:focus-visible { background: var(--wb-wash); border-color: var(--wb-line); color: var(--wb-primary); }
 .pmeta .pfmention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
@@ -231,7 +231,7 @@
 .pfoldnote .i { width: 12px; height: 12px; flex: none; }
 .pfoldnote a, .pfprev a { color: var(--wb-primary); text-decoration: none; font-weight: 600; }
 .pfprev { margin: 4px 0 2px 15px; font-size: 11.5px; }
-.pfmenu { position: absolute; right: 8px; top: 52px; z-index: 6; width: 268px; max-width: calc(100vw - 40px); padding: 4px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-card, var(--wb-bg)); box-shadow: var(--wb-shadow-hi); }
+.pfmenu { position: absolute; right: 8px; top: calc(100% + 4px); z-index: 6; width: 268px; max-width: calc(100vw - 40px); padding: 4px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-card, var(--wb-bg)); box-shadow: var(--wb-shadow-hi); }
 .pfmh { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 700; color: var(--wb-muted-fg); letter-spacing: .02em; }
 .pfmi { display: grid; grid-template-columns: 16px minmax(0, 1fr) 14px; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-fg); text-align: left; font: inherit; cursor: pointer; }
 .pfmi:hover, .pfmi:focus { outline: none; background: var(--wb-wash); }
@@ -342,4 +342,47 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
   .history-live .entry-text { padding-left: 0; text-indent: 0; }
   .owner-input, .timeline-answer > summary { grid-template-columns: var(--h-av) minmax(0, 1fr); }
   .owner-input .entry-at, .timeline-answer .entry-at { grid-column: 2; }
+}
+
+/* Contain positioned body content (views, diff gutters, code tools) below
+   the sticky summary. Keep overflow visible for body controls and popovers;
+   a stacking context bounds z-index without adding a scroll/clip container. */
+.wb-rail details.entry-panel:not([data-max]) > .entry-body {
+  position: relative;
+  z-index: 0;
+}
+
+/* Panel heads share the topic rail, below its opaque topic head. */
+.wb-rail details.entry-panel[open]:not([data-max]) > summary {
+  position: sticky;
+  top: calc(var(--wb-rail-top, 0px) + var(--wb-topic-head-h, 0px));
+  z-index: 1;
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+}
+.wb-rail details.entry-panel[open]:not([data-max]) > summary:hover {
+  background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card));
+}
+details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+}
+.wb-panel-stuck > .pmeta, .wb-panel-stuck .pmeta-info, .wb-panel-stuck .pmeta-actions { display: contents; }
+.wb-panel-stuck .pfname, .wb-panel-stuck .mref, .wb-panel-stuck .pfnewer,
+.wb-panel-stuck .pfver, .wb-panel-stuck .pdg-chip, .wb-panel-stuck .wb-panel-updated,
+.wb-panel-stuck > .d-zoom-grp { display: none !important; }
+.wb-panel-stuck > .pmark { display: flex !important; order: 0; flex-shrink: 0; }
+.wb-panel-stuck .ptime { order: 1; flex-shrink: 0; }
+.wb-panel-stuck > .entry-recap { order: 2; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-panel-stuck .ppin { order: 3; }
+.wb-panel-stuck .d-max { order: 4; }
+.wb-panel-stuck .pfmention { order: 5; }
+.wb-panel-stuck .pflink { order: 6; }
+.wb-panel-stuck > .pchev { order: 7; }
+.wb-panel-stuck .ppin, .wb-panel-stuck .d-max, .wb-panel-stuck .pfmention,
+.wb-panel-stuck .pflink, .wb-panel-stuck > .pchev { flex-shrink: 0; }
+.pmark[role="button"]:focus-visible, .pchev[role="button"]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+
+/* Keep total panel height invariant without extending the sticky margin box.
+   Optional version/diff notes (including hidden notes) can precede the body. */
+.wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck ~ .entry-body {
+  margin-top: var(--wb-stuck-comp, 0px);
 }

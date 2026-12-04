@@ -74,8 +74,8 @@
       P.mode = modes.indexOf(v.mode) >= 0 ? v.mode : defaultMode(k);
     }
     function showPick(k) {
-      var v = pick(k), models = leadModels(k, "", true), model = leadModelKey(v.model, v.provider), efforts = leadEfforts(k);
-      setValues(k, { model: models.indexOf(model) >= 0 ? model : "", effort: efforts.indexOf(v.effort) >= 0 ? v.effort : "", mode: v.mode });
+      var v = pick(k), models = leadModels(k, "", true), model = leadModelKey(v.model, v.provider);
+      setValues(k, { model: models.indexOf(model) >= 0 ? model : "", effort: v.effort || "", mode: v.mode });
       P.iso = v.iso === "isolated" ? "isolated" : "default";
       permDraw();
     }
@@ -83,7 +83,7 @@
       return P.busy || P.loading || off(P.harness) || (!leadModels(P.harness, "", true).length && !P.model);
     }
     function effortOff() {
-      return P.busy || P.loading || off(P.harness) || (!leadEfforts(P.harness).length && !P.effort);
+      return P.busy || P.loading || off(P.harness) || (!leadEfforts(P.harness, P.model).length && !P.effort);
     }
     function freeMode() {
       var modes = leadModes(P.harness);
@@ -193,7 +193,7 @@
         var v = String(text || "").trim();
         if (v !== P.model) { P.model = v; tierPick.manual(); }
         if (!P.busy) setErr("");
-        drawModelTag();
+        drawModelAndEffort();
         drawCta();
         tierPick.draw();
       },
@@ -321,7 +321,7 @@
     }
     function setErr(text) { err.textContent = text || ""; err.hidden = !text; }
     function tierUsable(t) {
-      return !!t.harness && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness).length > 0);
+      return !!t.harness && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
     }
     function applyTier(t) {
       if (P.busy || P.loading) return;
@@ -361,7 +361,7 @@
       modelTag.hidden = !(P.model && known.indexOf(P.model) < 0);
     }
     function drawModelAndEffort() {
-      var h = supHarness(P.harness), efforts = leadEfforts(P.harness);
+      var h = supHarness(P.harness), efforts = leadEfforts(P.harness, P.model);
       modelCombo.input.placeholder = wsT(P.harness === "werk" ? "js.lead.ns.model.required" : "js.lead.ns.model.placeholder");
       modelCombo.setDisabled(modelOff());
       modelCombo.sync(false);
@@ -370,7 +370,7 @@
       if (modelNote.textContent !== notice) modelNote.textContent = notice;
       modelNote.hidden = !notice;
       var effDisabled = effortOff();
-      effortKnob.set(efforts, P.effort, effDisabled);
+      effortKnob.set([""].concat(efforts), P.effort, effDisabled);
       var noEff = !efforts.length && !P.effort;
       effRst.hidden = effDisabled || !P.effort;
       effNote.hidden = !noEff;
@@ -391,7 +391,7 @@
       if (start.classList) start.classList.toggle("danger", !!danger);
       startLbl.textContent = P.busy && P.statusText ? P.statusText : wsT(P.refused ? "js.perm.recheck" : gone ? (modes.length ? "js.perm.start.native" : "js.perm.start.plain") : (supported && level === "full") ? "js.perm.start.full" : "js.lead.start");
       startWarn.hidden = !danger;
-      var hasEff = leadEfforts(P.harness).length > 0 || !!P.effort;
+      var hasEff = leadEfforts(P.harness, P.model).length > 0 || !!P.effort;
       var parts = [permHarness(P.harness), P.model || wsT("js.sup.default"), hasEff ? (P.effort || wsT("js.sup.default")) : null].filter(Boolean);
       startSum.textContent = parts.join(" · ");
       var hint = danger === "level" ? wsT("js.lead.ns.danger.confirm") : danger === "native" ? wsT("js.lead.ns.danger.bypass") : missingModel ? wsT("js.lead.ns.model.need", permHarness(P.harness)) : "";

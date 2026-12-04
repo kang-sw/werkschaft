@@ -46,9 +46,9 @@ const TierRoutingMaxHops = 8
 // TierSizes are the four canonical tier sizes, in rank order.
 var TierSizes = []string{"small", "medium", "large", "xlarge"}
 
-// TierGroups are the built-in parents of playbook roles. None has a pointer,
-// so each falls through to the bare size on the caller's harness.
-var TierGroups = []string{"explore", "implement", "orchestrate", "review", "critique", "design"}
+// TierGroups are the built-in role parents; none has a pointer, so each
+// falls through to the caller harness's bare size.
+var TierGroups = []string{"explore", "triage", "implement", "orchestrate", "review", "critique", "design"}
 
 // tierSelectorAll is the default-pointer selector of a node.
 const tierSelectorAll = "*"
@@ -1156,28 +1156,6 @@ func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []Tie
 	}
 	if err := graph.checkChangedPointers(routing.Bare, prior.Bare); err != nil {
 		return fmt.Errorf("%s: bare: %w", ItemAgentTierRouting, err)
-	}
-	return nil
-}
-
-func (g *TierGraph) checkChangedPointers(pointers, prior map[string]string) error {
-	for _, selector := range sortedKeys(pointers) {
-		pointer := pointers[selector]
-		if pointer == prior[selector] {
-			continue
-		}
-		target, err := parseTierTarget(pointer)
-		if err != nil {
-			return err
-		}
-		if target.kind == tierTargetHarness || target.kind == tierTargetDynamic {
-			continue
-		}
-		_, node := g.nodes[target.name]
-		_, bundle := g.bundles[target.name]
-		if !node && !bundle {
-			return g.missingTarget(target)
-		}
 	}
 	return nil
 }

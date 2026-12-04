@@ -1344,7 +1344,7 @@ func railSetBusy(r *RailRow) bool {
 func railKidBusy(rows []RailRow) int {
 	n := 0
 	for _, r := range rows {
-		if r.Working || r.Subagents > 0 {
+		if r.Working || r.Subagents > 0 || r.runningAgents > 0 {
 			n++
 		}
 		n += railKidBusy(r.Children)

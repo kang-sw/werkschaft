@@ -584,8 +584,18 @@ test("Chapter 4 interactive diagram and lazy tier-routing renderer mount cleanly
   NS(p).open("tier-routing");
   await flush();
   assert.ok(q(p, '[data-wob-rt-diagram="1"]'));
+  const scenarios = qa(p, "[data-wob-scenario]");
+  assert.deepEqual(Array.from(scenarios, el => el.getAttribute("data-wob-scenario")), ["explore", "triage", "implement", "orchestrate", "review", "critique", "design"]);
+  for (const pill of scenarios) {
+    pill.click();
+    assert.doesNotMatch(q(p, ".wob-rt-flow").text(), /@lead/);
+  }
+  q(p, '[data-wob-scenario="triage"]').click();
+  assert.match(q(p, ".wob-rt-flow").text(), /ticket-selector:small/);
+  assert.match(q(p, ".wob-rt-flow").text(), /triage:\*/);
   q(p, '[data-wob-scenario="review"]').click();
-  assert.match(q(p, ".wob-rt-flow").text(), /review:medium/);
+  assert.match(q(p, ".wob-rt-flow").text(), /reviewer:large/);
+  assert.match(q(p, ".wob-rt-flow").text(), /review:\*/);
   assert.ok(q(p, '[data-mock-tr="1"]'), "single-source WsSettingsTierRouting.render mounted");
   assert.equal(renderedCtx.scope, "global");
   assert.equal(renderedCtx.entry.key, "agent.tier_routing");
@@ -687,9 +697,9 @@ test("budgets: every onboarding source stays under 40,960 bytes and keeps litera
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
-  // Home frames ship every js.* key except js.settings.* (frame_assets.go), so
-  // the card speaks only its own keys.
-  assert.doesNotMatch(js, /"js\.settings\./, "no js.settings.* key reaches the Home card");
+  // Home also keeps the shared Companion launch-binding labels.
+  for (const key of js.match(/"js\.settings\.[^"]+"/g) || [])
+    assert.match(key, /^"js\.settings\.(companion\.agents\.|key\.dashboard\.companion_(work|body)_tier\.label")/);
   assert.doesNotMatch(js, /js\.onboarding\.(skip|replay|banner)/, "no Skip, Replay, or banner");
   assert.doesNotMatch(js, /\bsleep\(/, "no sleep helper");
   assert.equal((js.match(/setInterval\(/g) || []).length, 1, "the only interval is the sign-in poll");

@@ -3,108 +3,13 @@
 // Release Notes side card, rail docking, live tour, settings sync, and layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { vrm1 } = require('./companion-zip-fixture.cjs');
 
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-// settle waits, in each document, two animation frames (so a just-changed
-// media query or class has started its transitions) and then for every
-// finite CSS animation or transition to finish. A screenshot taken after it
-// shows the resting state instead of a mid-fade frame.
-async function settle(...docs) {
-  for (const d of docs) {
-    await d.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await d.waitForFunction(() => document.getAnimations().every(a =>
-      a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
-  }
-}
-const shot = async (page, name, ...docs) => {
-  if (!shots) return;
-  await settle(page, ...docs);
-  await page.screenshot({ path: path.join(shots, name) });
-};
-
-// accountStatus is the fixture account read: Antigravity needs a sign-in, Pi
-// is not installed. Claude Code and Codex come from the daemon's support stub.
-const accountStatus = {
-  harness_auth: [{ harness: 'agy', label: 'Antigravity', probed: true, available: true, auth_required: true, sign_in: { state: 'idle' } }],
-  pi_runtime: { installed: false, installing: false }
-};
-
-async function stubRoutes(context) {
-  await context.route(url => url.origin === origin && url.pathname === '/rail/usage', route =>
-    route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } }));
-  await context.route(url => url.origin === origin && url.pathname === '/tracker/stores', route =>
-    route.fulfill({ json: { rev: 1, stores: [] } }));
-  await context.route(url => url.origin === origin && url.pathname === '/api/account/status', route =>
-    route.fulfill({ json: accountStatus }));
-  // The Companion step opens the Messenger, which reads the Brain; the fixture
-  // daemon has no Brain host (the MCP server installs one), so it answers idle.
-  await context.route(url => url.origin === origin && url.pathname === '/api/companion/brain', route =>
-    route.fulfill({ json: { replyId: '', ready: false } }));
-  // The shipped official catalog lists real packs hosted on GitHub; this test
-  // stays offline, so the official fetch answers an empty catalog and an
-  // install (which the empty state never offers) fails loudly.
-  await context.route(url => url.origin === origin && url.pathname === '/api/companion/sources/fetch', route =>
-    route.fulfill({ json: { listing: { source: 'official', kind: 'zip', official: true, name: 'Werkschaft official packs', packs: [], errors: [] } } }));
-  await context.route(url => url.origin === origin && url.pathname === '/api/companion/sources/install', route =>
-    route.fulfill({ status: 500, json: { error: 'the offline onboarding test must not install' } }));
-}
-
-async function homeFrame(page) {
-  const handle = await page.locator('#frames iframe.sframe.on').elementHandle();
-  const frame = await handle.contentFrame();
-  await frame.locator('#grid .dlanding .wob[data-onboarding="card"]').waitFor();
-  return frame;
-}
-
-// layout reads the shell's session rail and the shown Home frame's card
-// against the window (the frame fills it), the Home rail mark, and the
-// stored rail preference.
-async function layout(page, home) {
-  const shell = await page.evaluate(() => {
-    const el = document.querySelector('#rail'), r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-    return {
-      mark: document.documentElement.hasAttribute('data-home-rail'),
-      collapsed: document.documentElement.getAttribute('data-rail-collapsed'),
-      pref: localStorage.getItem('ws.dashboard.railCollapsed'),
-      shown: cs.display !== 'none' && cs.visibility === 'visible' && r.width > 0,
-      left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: innerWidth, vh: innerHeight,
-      scrim: (() => { const s = document.querySelector('.rscrim'); return !!s && getComputedStyle(s).display !== 'none' && s.getBoundingClientRect().width > 0; })()
-    };
-  });
-  const frame = await home.evaluate(() => {
-    const box = document.querySelector('.dlanding'), b = box.getBoundingClientRect();
-    const stage = document.querySelector('.wob-stage').getBoundingClientRect();
-    const toc = document.querySelector('.wob-toc').getBoundingClientRect();
-    const mid = b.left + box.clientLeft + box.clientWidth / 2;
-    return {
-      cardLeft: stage.left, cardRight: stage.right, cardWidth: stage.width, tocWidth: toc.width, tocTop: toc.top, mainTop: document.querySelector('.wob-main').getBoundingClientRect().top,
-      off: Math.abs((stage.left + stage.right) / 2 - mid), across: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      own: b.bottom <= innerHeight + 0.5 && document.documentElement.scrollHeight <= document.documentElement.clientHeight + 0.5
-    };
-  });
-  return Object.assign(shell, frame);
-}
-function docked(l, what) {
-  assert.equal(l.mark, true, what + ': Home marks the rail docked');
-  assert.equal(l.shown, true, what + ': the rail is hidden');
-  assert.equal(l.scrim, false, what + ': a scrim covers Home');
-  assert.ok(Math.abs(l.left) < 0.5, what + ': rail left ' + l.left);
-  assert.ok(l.right >= 200, what + ': rail right ' + l.right);
-  assert.ok(l.bottom <= l.vh + 0.5 && l.bottom > l.vh - 60, what + ': rail bottom ' + l.bottom + ' of ' + l.vh);
-  assert.ok(l.cardLeft >= l.right, what + ': the card slips under the rail (' + l.cardLeft + ' < ' + l.right + ')');
-  assert.ok(l.cardRight <= l.vw, what + ': the card runs off the window');
-  assert.ok(l.off < 2, what + ': the card is off centre by ' + l.off);
-  assert.equal(l.across, false, what + ': Home scrolls across');
-  assert.equal(l.own, true, what + ': the landing is not its own scroll box');
-}
-
-const chip = async (home, id) => (await home.locator(`.wob-card[data-harness="${id}"] .wob-chip`).textContent()).trim();
-const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
+const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
+  require('./onboarding-browser-helpers.cjs')(origin, shots);
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -271,78 +176,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await checkNoOverflow('ch2-workflow');
     await shot(page, 'live-ch2-wide.png', home);
 
-    // --- Ch. 3: Companion & Live Tour ----------------------------------------------
-    const bothThemes = async (name) => {
-      await checkNoOverflow(name);
-      await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
-      await shot(page, name + '-dark.png', home);
-      await pinTheme(page, 'light');
-      await shot(page, name + '-light.png', home);
-      await pinTheme(page, 'dark');
-    };
-    await home.locator('.wob-next').click();
-    const vrm = home.locator('.wob-vrm[data-state="empty"]');
-    await vrm.waitFor();
-    assert.equal(await home.locator('[data-onboarding-tour-section]').count(), 1, 'Live Tour section is embedded inside Ch. 3');
-    assert.deepEqual(await home.locator('.wob-feat').evaluateAll(n => n.map(f => f.dataset.feature)), ['chat', 'avatar', 'guide']);
-    assert.deepEqual(await home.locator('[data-onboarding-level]').evaluateAll(n => n.map(b => b.dataset.onboardingLevel)), ['off', 'messenger', 'avatar']);
-    if (await vrm.getAttribute('data-level') !== 'off') {
-      await home.locator('[data-onboarding-level="off"]').click();
-      await home.locator('.wob-vrm[data-level="off"]').waitFor();
-    }
-    // Off: the step stays unfinished; the cast is one collapsed, dimmed, inert note.
-    assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'off dims the avatar opt-in');
-    assert.equal(await home.locator('.wob-tier[data-tier="official"], .wob-tier[data-tier="byo"]').count(), 0, 'off keeps the cast collapsed');
-    assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'off leaves the step unfinished');
-    await bothThemes('f2-step2-off');
-
-    // Messenger: done at once, with the confirmation and its quick links.
-    await home.locator('[data-onboarding-level="messenger"]').click();
-    await home.locator('.wob-vrm[data-level="messenger"] [data-onboarding-ready="messenger"]').waitFor();
-    assert.equal(await home.locator('[data-onboarding-level="messenger"]').getAttribute('aria-checked'), 'true');
-    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
-    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '3 of 3 done', 'messenger finishes the step');
-    assert.equal(await home.locator('[data-onboarding-open-messenger]').isVisible(), true, 'the framed Home offers to open the Messenger');
-    assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
-    assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'the VRM picker stays collapsed and muted');
-    await bothThemes('f2-step2-messenger');
-    await home.locator('[data-onboarding-open-messenger]').click();
-    await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
-    await page.evaluate(() => window.WsCompanionMessenger.close());
-    await page.waitForFunction(() => !window.WsCompanionMessenger.isOpen());
-
-    // Avatar: the official cast and bring-your-own expand; done only with a pack.
-    await home.locator('[data-onboarding-level="avatar"]').click();
-    await home.locator('.wob-vrm[data-level="avatar"] .wob-tier[data-tier="official"]:not([data-dim])').waitFor();
-    assert.equal(await home.locator('[data-onboarding-level="avatar"]').getAttribute('aria-checked'), 'true');
-    assert.equal(await home.locator('[data-onboarding-official]').isEnabled(), true);
-    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="todo"]').waitFor();
-    await bothThemes('f2-step2-avatar');
-    await home.locator('[data-onboarding-official]').click();
-    const note = home.locator('[data-onboarding-official-note="empty"]');
-    await note.waitFor();
-    assert.match(await note.textContent(), /publishing soon/i, 'an empty catalog gets the honest note');
-    assert.equal(await home.locator('[data-onboarding-official]').isDisabled(), true);
-    assert.deepEqual(await home.locator('.wob-castcard').evaluateAll(n => n.map(c => c.dataset.cast)), ['official', 'byo'], 'the official cast and your own .vrm, no placeholder');
-    assert.equal(await home.locator('[data-onboarding-file]').getAttribute('accept'), '.vrm');
-    assert.equal(await home.locator('[data-onboarding-settings="companion"]').count(), 0, 'no installed packs yet, no quick-pick list');
-    assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'avatar without a pack is not done');
-    // Bring your own: the pill opens the picker; the import activates the new pack.
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), home.locator('[data-onboarding-byo]').click()]);
-    assert.equal(chooser.isMultiple(), false);
-    await chooser.setFiles({ name: 'Onboarding Mine.vrm', mimeType: 'model/gltf-binary', buffer: vrm1(5) });
-    await home.locator('[data-onboarding-byo]', { hasText: 'In use' }).waitFor();
-    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
-    assert.match(await home.locator('[data-onboarding-ready="avatar"]').textContent(), /Onboarding Mine/, 'the imported pack answers');
-    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '3 of 3 done');
-    assert.equal(await home.locator('.wob-pack[data-active]').count(), 1, 'the quick picks list the import as active');
-    assert.equal(await home.locator('[data-onboarding-settings="companion"]').isVisible(), true);
-    const cfg = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
-    const value = (k) => { const e = (cfg.entries || []).find(x => x.key === k); return e ? e.value : undefined; };
-    assert.equal(value('dashboard.companion_level'), 'avatar');
-    assert.ok(value('dashboard.companion_pack'), 'the uploaded pack is the active one');
-    await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
-    await shot(page, 'live-ch3-wide.png', home);
+    await require('./onboarding-companion.browser.cjs')({ page, home, checkNoOverflow, shot, pinTheme, toc, snapVal });
 
     // --- Live tour embedded inside Ch. 3 over the shell ----------------------------
     await home.locator('.wob-tour[data-phase="intro"]').waitFor();
@@ -390,9 +224,19 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await home.locator('.wob[data-chapter="tier-routing"]').waitFor();
     assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=tier_routing');
     await home.locator('[data-wob-rt-diagram]').waitFor();
+    const scenarioPills = home.locator("[data-wob-scenario]");
+    assert.deepEqual(await scenarioPills.evaluateAll(els => els.map(el => el.getAttribute("data-wob-scenario"))), ["explore", "triage", "implement", "orchestrate", "review", "critique", "design"]);
+    for (let i = 0; i < 7; i++) {
+      await scenarioPills.nth(i).click();
+      assert.doesNotMatch(await home.locator(".wob-rt-flow").textContent(), /@lead/);
+    }
+    await home.locator('[data-wob-scenario="triage"]').click();
+    assert.match(await home.locator(".wob-rt-flow").textContent(), /ticket-selector:small/);
+    assert.match(await home.locator(".wob-rt-flow").textContent(), /triage:\*/);
     await home.locator('[data-wob-scenario="review"]').click();
     assert.equal(await home.locator('[data-wob-scenario="review"]').getAttribute('aria-selected'), 'true');
-    assert.match(await home.locator('[data-wob-rt-diagram]').textContent(), /review:medium/);
+    assert.match(await home.locator('[data-wob-rt-diagram]').textContent(), /reviewer:large/);
+    assert.match(await home.locator(".wob-rt-flow").textContent(), /review:\*/);
     await home.locator('[data-wob-diagram-toggle]').click();
     assert.equal(await home.locator('[data-wob-diagram-toggle]').getAttribute('aria-expanded'), 'false');
     await home.locator('[data-wob-diagram-toggle]').click();

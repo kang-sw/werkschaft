@@ -32,6 +32,11 @@ func (r *Runner) Close() {
 		}
 	})
 	r.wg.Wait()
+	for _, reg := range r.opts.Backends {
+		if b, ok := reg.Backend.(WerkBackend); ok {
+			b.efforts.close()
+		}
+	}
 	r.mu.Lock()
 	r.clearAllPendingMCPRecoveryLocked()
 	r.mu.Unlock()
@@ -236,6 +241,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		// kick. canKick's scan/replay gates then order delivery after holder
 		// reconciliation without admitting sessions spawned during the scan.
 		c.compactNote = restartRestoreMarker
+	}
+	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
+		c.queueNativeRecoveryRestore()
 	}
 	c.refreshHeld()
 	c.live.coverage = c.snapshotCoverage

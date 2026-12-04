@@ -284,6 +284,9 @@ type DaemonOptions struct {
 	// CacheGC overrides the cache GC bounds; nil reads the WS_CACHE_GC*
 	// environment once at start (CacheGCConfigFromEnv).
 	CacheGC *CacheGCConfig
+	// OnCacheGC runs after the dashboard cache pass with cancellation tied to
+	// daemon shutdown. Nil leaves caller-owned cache maintenance disabled.
+	OnCacheGC func(context.Context)
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -311,6 +314,8 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	// bootID is immutable after startup; package tests may supply a fixed identity.
+	bootID                 string
 	gitReads               gitReadCache
 	remoteBridge           atomic.Pointer[wsremote.Bridge]
 	remoteConnID           atomic.Uint64
@@ -470,6 +475,7 @@ type Daemon struct {
 	accountSignIn             accountSignIn
 	slotSignIn                accountSlotSignIn
 	slotAuthPreflight         func(harness, configDir string) error
+	slotRestoreHooks          slotRestoreHooks
 	slotLoginCmd              func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	setActiveSlotWithRevision func(harness, slotID string) (uint64, bool, error)
 	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)
@@ -586,6 +592,7 @@ type Daemon struct {
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	executable        string
 	gcDone            chan struct{}
+	onCacheGC         func(context.Context)
 	sessionPruneEvery time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
