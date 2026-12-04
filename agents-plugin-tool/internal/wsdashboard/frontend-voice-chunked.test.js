@@ -242,14 +242,20 @@ function makeMedia() {
   };
 }
 
-// feed pushes ms of constant-amplitude audio in 100 ms frames to the live
-// ScriptProcessor; false once capture stopped listening.
+// feed pushes ms of 1 kHz speech-band tone (or silence when amp === 0) in 100 ms
+// frames to the live ScriptProcessor; false once capture stopped listening.
 function feed(media, amp, ms) {
   const ctx = media.contexts[media.contexts.length - 1];
   for (let t = 0; t < ms; t += 100) {
     const p = ctx && ctx.processor;
     if (!p || typeof p.onaudioprocess !== 'function') return false;
-    const data = new Float32Array(1600).fill(amp);
+    const data = new Float32Array(1600);
+    if (amp !== 0) {
+      const peak = amp * Math.SQRT2;
+      for (let i = 0; i < data.length; i++) {
+        data[i] = peak * Math.sin((2 * Math.PI * 1000 * i) / 16000);
+      }
+    }
     p.onaudioprocess({ inputBuffer: { getChannelData: () => data } });
   }
   return true;

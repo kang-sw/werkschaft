@@ -2,6 +2,11 @@
 // into independently uploadable chunks sealed on silence boundaries. All
 // buffers are in memory and bounded (pre-roll, active chunk, first-chunk raw
 // fallback), so a stalled consumer never grows them without limit.
+//
+// Detection runs a sidechain 2nd-order speech-band IIR filter (300-3400 Hz)
+// and an adaptive ambient noise floor with onset/hold hysteresis so hum,
+// hiss, and steady fan noise do not fragment or stall segmentation, while
+// raw PCM frames are preserved untouched for WAV encoding.
 
 export const DEFAULT_SILENCE_THRESHOLD_MS = 500;
 export const MIN_SILENCE_THRESHOLD_MS = 200;
@@ -10,6 +15,16 @@ export const DEFAULT_MIN_SPEECH_MS = 250;
 export const DEFAULT_MAX_CHUNK_MS = 25000;
 export const DEFAULT_RMS_SPEECH_THRESHOLD = 0.015;
 export const DEFAULT_PRE_ROLL_MS = 120;
+
+export const DEFAULT_BANDPASS_LOW_HZ = 300;
+export const DEFAULT_BANDPASS_HIGH_HZ = 3400;
+export const DEFAULT_NOISE_FLOOR_MAX = 0.03;
+export const DEFAULT_NOISE_FLOOR_TAU_UP_MS = 600;
+export const DEFAULT_NOISE_FLOOR_TAU_DOWN_MS = 250;
+export const DEFAULT_ONSET_MULTIPLIER = 2.5;
+export const DEFAULT_HOLD_MULTIPLIER = 1.5;
+export const DEFAULT_HOLD_RATIO = 0.6;
+export const DEFAULT_FLOOR_MARGIN = 0.003;
 
 const DEFAULT_SAMPLE_RATE = 16000;
 
@@ -72,6 +87,131 @@ function positive(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+function validSampleRate(value: number | undefined, fallback: number = DEFAULT_SAMPLE_RATE): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+interface Biquad {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+  z1: number;
+  z2: number;
+}
+
+function makeIdentityBiquad(): Biquad {
+  return { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0, z1: 0, z2: 0 };
+}
+
+function configureButterworthBiquad(target: Biquad, kind: "highpass" | "lowpass", cutoffHz: number, sampleRate: number): void {
+  const rate = validSampleRate(sampleRate);
+  // If the lowpass cutoff sits near or above Nyquist (e.g. 8 kHz stream),
+  // bypass it rather than warping the speech band downward.
+  if (kind === "lowpass" && cutoffHz >= rate * 0.45) {
+    target.b0 = 1;
+    target.b1 = 0;
+    target.b2 = 0;
+    target.a1 = 0;
+    target.a2 = 0;
+    target.z1 = 0;
+    target.z2 = 0;
+    return;
+  }
+  const clampedHz = Math.min(cutoffHz, rate * 0.4);
+  const w0 = (2 * Math.PI * clampedHz) / rate;
+  const cosW0 = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2); // Q = 1/sqrt(2): 2nd-order Butterworth
+  const invA0 = 1 / (1 + alpha);
+  if (kind === "highpass") {
+    const halfOnePlusCos = (1 + cosW0) * 0.5;
+    target.b0 = halfOnePlusCos * invA0;
+    target.b1 = -(1 + cosW0) * invA0;
+    target.b2 = halfOnePlusCos * invA0;
+  } else {
+    const halfOneMinusCos = (1 - cosW0) * 0.5;
+    target.b0 = halfOneMinusCos * invA0;
+    target.b1 = (1 - cosW0) * invA0;
+    target.b2 = halfOneMinusCos * invA0;
+  }
+  target.a1 = -2 * cosW0 * invA0;
+  target.a2 = (1 - alpha) * invA0;
+  target.z1 = 0;
+  target.z2 = 0;
+}
+
+export interface SpeechBandFilter {
+  computeRms(samples: Float32Array, sampleRate?: number): number;
+  computeDetectionRms(samples: Float32Array, sampleRate?: number): number;
+  reset(): void;
+  getSampleRate(): number;
+}
+
+// createSpeechBandFilter builds a detection-only cascaded 2nd-order Butterworth
+// bandpass (300-3400 Hz) using Direct Form II Transposed biquads. All state
+// lives in two preallocated biquad records for zero-allocation hot-path use.
+export function createSpeechBandFilter(initialSampleRate = DEFAULT_SAMPLE_RATE): SpeechBandFilter {
+  let configuredRate = 0;
+  const hp = makeIdentityBiquad();
+  const lp = makeIdentityBiquad();
+
+  function configure(rate: number): void {
+    const normalized = validSampleRate(rate);
+    if (normalized === configuredRate) return;
+    configuredRate = normalized;
+    configureButterworthBiquad(hp, "highpass", DEFAULT_BANDPASS_LOW_HZ, normalized);
+    configureButterworthBiquad(lp, "lowpass", DEFAULT_BANDPASS_HIGH_HZ, normalized);
+  }
+
+  configure(initialSampleRate);
+
+  function reset(): void {
+    hp.z1 = 0;
+    hp.z2 = 0;
+    lp.z1 = 0;
+    lp.z2 = 0;
+  }
+
+  function run(samples: Float32Array, rate: number | undefined, boundByRaw: boolean): number {
+    if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) configure(rate);
+    if (samples.length === 0) return 0;
+    const hb0 = hp.b0, hb1 = hp.b1, hb2 = hp.b2, ha1 = hp.a1, ha2 = hp.a2;
+    const lb0 = lp.b0, lb1 = lp.b1, lb2 = lp.b2, la1 = lp.a1, la2 = lp.a2;
+    let hz1 = hp.z1, hz2 = hp.z2;
+    let lz1 = lp.z1, lz2 = lp.z2;
+    let bandSum = 0;
+    let rawSum = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const raw = samples[i] ?? 0;
+      const x = Number.isFinite(raw) ? raw : 0;
+      if (boundByRaw) rawSum += x * x;
+      const hpOut = hb0 * x + hz1;
+      hz1 = hb1 * x - ha1 * hpOut + hz2;
+      hz2 = hb2 * x - ha2 * hpOut;
+      const lpOut = lb0 * hpOut + lz1;
+      lz1 = lb1 * hpOut - la1 * lpOut + lz2;
+      lz2 = lb2 * hpOut - la2 * lpOut;
+      bandSum += lpOut * lpOut;
+    }
+    hp.z1 = hz1;
+    hp.z2 = hz2;
+    lp.z1 = lz1;
+    lp.z2 = lz2;
+    // Bounding by raw frame energy prevents filter ring-down from a loud
+    // previous frame from making a silent frame look active.
+    const effectiveSum = boundByRaw ? Math.min(rawSum, bandSum) : bandSum;
+    return Math.sqrt(effectiveSum / samples.length);
+  }
+
+  return {
+    computeRms: (samples, rate) => run(samples, rate, false),
+    computeDetectionRms: (samples, rate) => run(samples, rate, true),
+    reset,
+    getSampleRate: () => configuredRate,
+  };
+}
+
 // FrameWindow is a FIFO of frames trimmed from the front so it keeps at least
 // the most recent limit samples and at most one frame beyond that.
 interface FrameWindow {
@@ -101,10 +241,13 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   const silenceThresholdMs = clampSilenceThresholdMs(opts.silenceThresholdMs ?? DEFAULT_SILENCE_THRESHOLD_MS);
   const minSpeechMs = positive(opts.minSpeechMs, DEFAULT_MIN_SPEECH_MS);
   const maxChunkMs = Math.max(1, positive(opts.maxChunkMs, DEFAULT_MAX_CHUNK_MS));
-  const rmsSpeechThreshold = positive(opts.rmsSpeechThreshold, DEFAULT_RMS_SPEECH_THRESHOLD);
+  const baseThreshold = positive(opts.rmsSpeechThreshold, DEFAULT_RMS_SPEECH_THRESHOLD);
   const preRollMs = positive(opts.preRollMs, DEFAULT_PRE_ROLL_MS);
+  const floorMargin = Math.min(DEFAULT_FLOOR_MARGIN, baseThreshold * 0.2);
+  const maxNoiseFloor = Math.max(DEFAULT_NOISE_FLOOR_MAX, baseThreshold * 2);
 
-  let sampleRate = positive(opts.sampleRate, DEFAULT_SAMPLE_RATE) || DEFAULT_SAMPLE_RATE;
+  let sampleRate = validSampleRate(opts.sampleRate);
+  const bandFilter = createSpeechBandFilter(sampleRate);
   let seq = 0;
   let preRoll: FrameWindow = { frames: [], samples: 0 };
   // Until the first chunk seals, every frame is also kept (bounded by
@@ -117,8 +260,18 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   let speechMs = 0;
   let trailingSilenceMs = 0;
   let flushed = false;
+  // Conservative 0 init keeps PTT start lenient so immediate first syllables are
+  // never dropped while non-speech EMA adapts upward to steady background noise.
+  let noiseFloor = 0;
 
   const msToSamples = (ms: number): number => Math.ceil((ms * sampleRate) / 1000);
+
+  function updateNoiseFloor(bandRms: number, frameMs: number): void {
+    const target = Math.min(bandRms, maxNoiseFloor);
+    const tauMs = target > noiseFloor ? DEFAULT_NOISE_FLOOR_TAU_UP_MS : DEFAULT_NOISE_FLOOR_TAU_DOWN_MS;
+    const alpha = 1 - Math.exp(-frameMs / tauMs);
+    noiseFloor = Math.min(maxNoiseFloor, Math.max(0, noiseFloor + alpha * (target - noiseFloor)));
+  }
 
   function clearActive(): void {
     active = [];
@@ -153,7 +306,13 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
     if (samples.length === 0) return;
     flushed = false;
     const frameMs = (samples.length / sampleRate) * 1000;
-    const speech = computeRms(samples) >= rmsSpeechThreshold;
+    // Sidechain-only speech-band RMS: raw `samples` stays untouched for WAV output.
+    const bandRms = bandFilter.computeDetectionRms(samples, sampleRate);
+    const threshold = hasSpeech
+      ? Math.max(baseThreshold * DEFAULT_HOLD_RATIO, noiseFloor * DEFAULT_HOLD_MULTIPLIER + floorMargin)
+      : Math.max(baseThreshold, noiseFloor * DEFAULT_ONSET_MULTIPLIER + floorMargin);
+    const speech = bandRms >= threshold;
+    if (!speech) updateNoiseFloor(bandRms, frameMs);
     if (seq === 0) pushBounded(raw, samples, msToSamples(maxChunkMs));
 
     if (!hasSpeech) {
@@ -212,6 +371,8 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
 
   function reset(): void {
     seq = 0;
+    noiseFloor = 0;
+    bandFilter.reset();
     clearActive();
     preRoll = { frames: [], samples: 0 };
     raw = { frames: [], samples: 0 };

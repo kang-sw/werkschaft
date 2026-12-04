@@ -17,7 +17,12 @@ import type { ChunkedSessionOptions } from "./session.ts";
 
 const RATE = 16000;
 const FRAME = 1600; // 100ms at 16kHz
-const speech = (amp = 0.1): Float32Array => new Float32Array(FRAME).fill(amp);
+const speech = (amp = 0.1): Float32Array => {
+  const out = new Float32Array(FRAME);
+  const peak = amp * Math.SQRT2;
+  for (let i = 0; i < FRAME; i++) out[i] = peak * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+  return out;
+};
 const silence = (): Float32Array => new Float32Array(FRAME);
 const repeat = (n: number, make: () => Float32Array): Float32Array[] => Array.from({ length: n }, make);
 
