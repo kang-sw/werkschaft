@@ -809,3 +809,15 @@ test('descendant resource-only changes use their own full map identity', () => {
  assert.equal(script.localLine, 2);
  assert.equal(script.sameWindow, false);
 });
+
+test('modal hidden layout guards and relative-time contract', () => {
+  const css = fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-jank.css'), 'utf8');
+  assert.match(css, /\.d-jank-empty\[hidden\], \.d-jank-body\[hidden\] \{ display: none; \}/);
+  const env = loadJankEnv();
+  env.WsJank.ingest({id:'relative',wallTs:Date.now(),durMs:500,source:'loaf',scripts:[]});
+  env.WsJank.openModal();
+  const age = env.body.querySelector('.d-jank-relative');
+  assert.ok(age.textContent);
+  assert.equal(age.getAttribute('data-f'), 'relago');
+  assert.ok(Number(age.getAttribute('data-ms')) > 0);
+});
