@@ -94,7 +94,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDra
 			priorSummary = wscompact.ParseCheckpointSummary(prior.Summary)
 		}
 	}
-	if priorSummary == nil && a.cfg.PriorSummary != nil {
+	if prior == nil && priorSummary == nil && a.cfg.PriorSummary != nil {
 		priorSummary = a.cfg.PriorSummary(ctx)
 	}
 

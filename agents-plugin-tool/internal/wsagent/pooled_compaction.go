@@ -276,13 +276,8 @@ func (c *conv) summaryPrompt(in externalRotationInput) string {
 		// Prose-only prior summary; reread paths are single-shot across delta merges.
 		priorSnap = wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: in.priorSummary.Prose}, in.rec.WSKey)
 	}
-	var rereadPaths []string
-	if !in.hasDelta && in.summary != nil {
-		rereadPaths = append([]string(nil), in.summary.Paths...)
-	}
-	if rereadPaths == nil {
-		rereadPaths = []string{}
-	}
+	// Delta merges always send empty reread_paths (rereads are single-shot on delta).
+	rereadPaths := []string{}
 	encoded, _ := json.Marshal(struct {
 		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
 		Recovery     string                     `json:"recovery"`
@@ -399,11 +394,8 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
 				Attribution: EphemeralAttribution{Role: role, Tier: summaryTier, Session: in.rec.ReplyID},
 			})
-			var allowedPaths []string
-			if !in.hasDelta && in.summary != nil {
-				allowedPaths = in.summary.Paths
-			}
-			return classifyPooledSummary(ctx, raw, err, allowedPaths, in.priorSummary)
+			// Pooled rotations run only on hasDelta, where reread paths are single-shot (nil allowlist).
+			return classifyPooledSummary(ctx, raw, err, nil, in.priorSummary)
 		}
 		var summary *wscompact.LeadSummary
 		var accepted bool
