@@ -531,19 +531,6 @@
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
       "registered_at": "2026-12-03T22:23:58Z"
     },
-    "261204-feat-pooled-compaction-self-fallback-2phase-timeout-and-default": {
-      "registered_at": "2026-12-04T03:11:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T03:42:07Z",
-        "impl": {
-          "branch": "impl/develop/gas-gush-skied"
-        }
-      }
-    },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
     },
