@@ -17,6 +17,8 @@ var catalogBuildVersion = func() string {
 	return codeModeHash(string(raw))
 }()
 
+const codeModeStateGuidance = "Persistent JSON state: `ws.local.{get,set,del,keys,clear}` (session-scoped) and `ws.global.{get,getWithRev,set,del,update,keys}` (project-scoped, CAS via `expectedRev` or `update`)."
+
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; single-threaded, use host parallel tools like `ws.agent.spawn_batch` for concurrency."
 
 type codeCatalogKey struct {
@@ -231,7 +233,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		catalog, hit = s.codeCatalog.catalogs[ck]
 		if !hit {
 			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
-			body := codeModeJSGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + s.renderBriefCatalogForTools(visible, ToolTierCore) + "```"
+			body := codeModeJSGuidance + "\n" + codeModeStateGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + s.renderBriefCatalogForTools(visible, ToolTierCore) + "```"
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {

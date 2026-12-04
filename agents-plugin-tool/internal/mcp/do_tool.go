@@ -209,7 +209,7 @@ func doResponseText(resp response) string {
 	return strings.Join(texts, "\n")
 }
 
-func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string) response {
+func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string, caller sessionEntry, callerFound bool) response {
 	code, ok := args["code"].(string)
 	if !ok {
 		return toolErrorTextResponse(id, "do: code must be a string")
@@ -226,9 +226,13 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	}
 	sort.Strings(paths)
 	paths = slices.Compact(paths)
+	var stateBridge wsdo.StateBridge
+	if callerFound && strings.TrimSpace(callerKey) != "" {
+		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
+	}
 	seq := doExecutionSeq.Add(1)
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, ToolPaths: paths,
+		Code: code, ToolPaths: paths, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}

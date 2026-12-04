@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
@@ -29,6 +30,9 @@ import (
 )
 
 type Server struct {
+	doStatesMu               sync.Mutex
+	doStates                 *wsdostate.DoStateStores
+	doStatesOwned            bool
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool

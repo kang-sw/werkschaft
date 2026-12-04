@@ -461,3 +461,17 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeModeCatalogStatePreamble(t *testing.T) {
+	s, key := doTestServer(t)
+	entry, found := s.lookupSession(key)
+	block, hash, _ := s.codeModeCatalog(key, entry, found)
+	preamble, _, ok := strings.Cut(block, "```ts")
+	if !ok || !strings.Contains(preamble, codeModeStateGuidance) ||
+		!strings.Contains(preamble, "ws.local") || !strings.Contains(preamble, "ws.global") {
+		t.Fatalf("state guidance missing: %s", block)
+	}
+	if strings.Contains(preamble, "function set(") || !strings.Contains(block, hash) {
+		t.Fatal("invalid preamble or hash")
+	}
+}
