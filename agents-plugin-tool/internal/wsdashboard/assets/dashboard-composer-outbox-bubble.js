@@ -1,8 +1,23 @@
   // Build the held bubble from the accepted send.
   function outboxBubble(m) {
     var el = doc.createElement("div"), mh = doc.createElement("div"), bub = doc.createElement("div");
-    var src = doc.querySelector("#convo .msg .src.wb"), tag = doc.querySelector("#r-convlive .heldtag:not(.steertag)");
-    var steer = heldAct("steer", m.id), cancel = heldAct("cancel", m.id);
+    var steered = m.steered === true || (m.steered === undefined && !!(m.body && m.body.steer));
+    var tpl = doc.querySelector("#heldacts");
+    var src = doc.querySelector("#convo .msg .src.wb");
+    var tag = steered
+      ? (doc.querySelector("#r-convlive .steertag") || (tpl && tpl.content && tpl.content.querySelector(".steertag")))
+      : doc.querySelector("#r-convlive .heldtag:not(.steertag)");
+    if (steered && !tag) {
+      tag = doc.createElement("span");
+      tag.className = "heldtag steertag";
+      if (typeof wsT === "function") {
+        var stLabel = wsT("held.steer");
+        if (stLabel && stLabel !== "held.steer") tag.textContent = stLabel;
+        var stTitle = wsT("held.steer.title");
+        if (stTitle && stTitle !== "held.steer.title") tag.title = stTitle;
+      }
+    }
+    var steer = steered ? null : heldAct("steer", m.id), cancel = heldAct("cancel", m.id);
     el.className = "msg user held";
     el.setAttribute("data-entry", m.id);
     mh.className = "mh";

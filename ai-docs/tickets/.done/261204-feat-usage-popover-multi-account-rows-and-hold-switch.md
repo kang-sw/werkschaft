@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0907d844bd6c3f06
 sage-review-completeness-reviewed: 0907d844bd6c3f06
+completed: 2026-12-05
 ---
 
 # Plan Usage Popover: Unified Harness-to-Account Multi-Row Hierarchy and 0.75s Hold-to-Switch
@@ -196,6 +197,23 @@ Two sequential phases: Phase 1 extends the Go `/rail/usage?history=1` `slotPrevi
 
 **Phase 1 Verification:** `go test -race -count=1 ./internal/wsdashboard -run 'Test.*(PlanUsage|Agy|Slot|Usage)'`, `GOOS=windows go vet ./...`.
 
+### Result (b43b40807) - 2026-12-05
+
+- Landed: `planUsageSlotPreview` gains `Groups map[string]planUsageSlotPreview` (`groups,omitempty`) and `Windows`/`Samples` become `omitempty`. The `slotPreviews` early return is widened to `len(s.slotSnapshots) == 0 && len(s.agySlotGroups) == 0`. New helper `agySlotPreviewsLocked(now)` in `plan_usage_agy.go`:
+  - skips the active slot (`agySlotKeyLocked()`, with `""` normalized to `"default"`);
+  - keeps only groups that still have live `currentUsage` windows, and omits a slot that has none;
+  - prunes `s.agyHist` once in memory and projects it per slot with `projectPlanUsageHistoryForSlots`, so `default` gets only unstamped samples and a named slot gets only its own;
+  - sets the container `AsOf` to the latest group `AsOf`.
+  It never touches the slot registry while holding `s.mu`.
+- Tests:
+  - `plan_usage_slots_test.go` / `plan_usage_agy_slots_test.go`: AgY-only emission; the active slot is omitted for both the `""` and `default` keys; empty and expired slots are omitted; default and named history stay separate; `slotPreviews` is absent without `?history=1`; zero agy CLI probes and zero preview `readFile` calls.
+  - `plan_usage_compat_test.go`: default-slot `plan-usage-agy.json` and `wsmeta.UsageSourceAgy` bytes are unchanged, and an older-client decode that ignores `groups` succeeds.
+- Verification:
+  - `go test -race -count=1 ./internal/wsdashboard -run 'Test.*(PlanUsage|Agy|Slot|Usage)'`: ok (34.7s).
+  - `GOOS=windows go vet ./...`: exit 0.
+  - Sizes: `plan_usage.go` 35,053 B; `plan_usage_agy.go` 29,831 B.
+- Decision: T0 additive wire change; nothing persisted changes.
+
 ### Phase 2: Unified Multi-Account Row Tree, 0.75s Hold-to-Switch, Zero-Clipping Layout, i18n & Visual Verification
 
 1. **Multi-account tree DOM & 0.75s press-and-hold controller (`usage-popover-slots.js`, `usage-popover.js`):**
@@ -224,3 +242,47 @@ Two sequential phases: Phase 1 extends the Go `/rail/usage?history=1` `slotPrevi
    - Run side-by-side Chromium screenshot verification comparing the live popover against `ai-docs/assets/mockups/261204/usage-popover-multi-account-rows/index.html` in Dark & Light themes across single-account, mixed multi-account, expanded multi-account, and partial/unprobed cache states (in both `data-split="1"` and live `data-split="2"`), verifying zero clipping of long email labels and `5H`/`7D` reset timestamps within `1000×620`.
 
 **Phase 2 Verification:** `node --test agents-plugin-tool/internal/wsdashboard/usage*.test.js`, Playwright Chromium suites (`usage-popover.browser.cjs`, `usage-agy.browser.cjs`, `usage-footer.browser.cjs`, `TestUsageTokenMatrixBrowser`), `go test -race -count=1 ./internal/wsdashboard ./internal/wsi18n`, `TestCSSClassesDoNotCollideAcrossModules`, `GOOS=windows go vet ./...`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, file-size check (`< 40,960 B`), and side-by-side Chromium screenshot diff vs mockup. (Note: commit `01f408eee` left pre-existing baseline failures in `usage-agy.browser.cjs`, `TestUsageTokenMatrixBrowser`, and `usage-render-perf.test.js` `dashboard.css` Bundle A-2; verify zero new regressions in this ticket's touched surfaces and record any unchanged pre-existing baseline failure against base HEAD.)
+
+### Result (b53985887) - 2026-12-05
+
+- Landed (commits cfc6ca35b, 76b91bcfe, 4e8295b23, b53985887):
+  - **Charts** (`usage-charts.js`, 39,933 B):
+    - `setPreview(harness, slotId, group)`.
+    - `previewRecord`/`previewSeries` read `slotPreviews.agy[slot].groups[group]`.
+    - `inactiveSlotsList` covers both AgY bucket defs and adds one no-cache entry for each uncached AgY slot.
+    - Preview layers and callouts are keyed by def `k`. A whole-account AgY preview shows both curves but at most one callout per panel.
+    - Row records now carry `{el,k,h,slot,g}`. The old hidden preview cells (`prevCells`/`nocacheEls`) are gone, and every live row dims while a preview is on.
+  - **Group ①** (`usage-popover-slots.js`, 25,836 B):
+    - `buildSlotPills` is removed; `.up-sp` pills remain only in the `.up-sess` drawer.
+    - A single account keeps one compact `.up-hr` row.
+    - With 2+ accounts, Claude, Codex and Pi get `.up-hg` with an `.up-hg-h` header and one `.up-acct-row` per account. Inactive rows carry `data-hold-target` and no `data-k`; Pi rows never carry `data-k` and never drive preview or focus.
+    - AgY with 2+ accounts gets one `.up-ag-acct-block` per account: live bucket sub-rows, cached `.up-ag-subrow`s, or a single unprobed line.
+    - `.up-acct-id` and `.up-ag-acct-hd` hold only the dot, the name and the active badge.
+  - **750ms hold controller:**
+    - Completion is time-based; rAF only paints `--hold-p`.
+    - A hold cancels on: pointermove outside the row, pointercancel, pointerleave, window blur, target blur, `back()` (which returns true so the popover stays open), a redraw, and `close()`.
+    - A short press shows an absolutely positioned `.up-hold-tip` overlay that clears after 2200ms.
+    - The delegated click ignores hold targets.
+  - **`usage-popover.js`** (33,765 B): hook changes only.
+  - **i18n:** `usage.js` (33,794 B) maps 5 new `js.usage.*` keys, added to all 11 locale tables. `preview_no_cache` is reworded to "Unprobed · refreshes on switch" / "미조회 · 전환 시 갱신". `slot_active_tip`/`slot_switch_tip` are removed.
+  - **`usage.css`** (36,534 B):
+    - Account-tree styles with the split-aware tracks from Decision §3. Split 2 and `@container (max-width: 559px)` stack rows into 2 lines; the AgY sub-row track is compact.
+    - The hold bar uses `transform: scaleX(var(--hold-p))` and the wash uses opacity only, with a `prefers-reduced-motion` fallback.
+    - The dead `.up-slots` rules are removed.
+  - **Tests:** new `usage-acct-tree.test.js` uses fake rAF, timers and clock. `usage-slots.test.js` and `usage-render-perf.test.js` are rewritten. The fixture and `usage-popover.browser.cjs` are rewritten for the account tree, with hold, clipping, AgY preview and Pi non-dimming assertions.
+- Verification:
+  - `node --test usage*.test.js`: 84 tests, 80 pass. The 4 failures also fail at base 73a3222a2: render-perf Bundle A Items 1, 2 and 4b, and the railPopPlace 1000px clamp.
+  - Chromium (Playwright) suites: `usage-popover.browser.cjs`, `usage-agy.browser.cjs` and `usage-footer.browser.cjs` exit 0 at b53985887. They include real-mouse 750ms row and AgY block holds, the short-tap hint, Escape-cancel, and `scrollWidth <= clientWidth` for `work@company.com`, `alt-dev@gmail.com` and every 5H/7D `.up-nc-r` in split 1 and split 2 at 1000×620.
+  - `go test ./internal/wsi18n`: ok.
+  - `go test -race ./internal/wsdashboard`: its failures are a strict subset of base's (14 vs 16). All are outside the usage files, e.g. `TestSearchPaletteAssets`.
+  - `TestCSSClassesDoNotCollideAcrossModules`: the same 4 dashboard↔whiteboard collisions as base, none new.
+  - `TestUsageTokenMatrixBrowser` and `generate-package-assets.py --check`: identical at base.
+  - `GOOS=windows go vet ./...`: exit 0.
+  - Every modified non-locale file is under 40,960 B. `usage-werk.js` and `.gitattributes` are untouched. LF only; zero `.12s`/`.15s`/`:has(`.
+  - Side-by-side Chromium comparison vs `ai-docs/assets/mockups/261204/usage-popover-multi-account-rows/index.html` (`cmp-{dark,light}-{single,mixed,expanded,expanded-partial}-split{1,2}.png`, `hold-hint`, `hold-progress`, `preview-agy-cached`): match. The only differences are the mandated ones: no truncated names, no inline hold text, one unprobed line per AgY block.
+- Decisions:
+  - Split-2 AgY nesting is tighter (kids indent, block padding, sub-row gaps). With the original nesting the cached 7D reset labels clipped by 11px, because about 427px was left, not the roughly 464px the ticket assumed.
+  - No `hold_progress` key, because no UI reads it.
+  - The AgY header bucket count is a constant 2.
+  - `pointerleave` also cancels a hold, as a safety net.
+  - Lite review Important finding (a keyboard hold survived focus loss) is fixed in b53985887 with a regression test, which fails when the fix is removed.

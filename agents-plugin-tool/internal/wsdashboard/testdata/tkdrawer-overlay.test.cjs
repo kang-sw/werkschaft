@@ -375,7 +375,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
     region: () => ({ innerHTML: 'head', offsetHeight: 40 }),
     $: id => (id === 'tkdrawer' ? tkdrawer : null),
     q(sel) {
-      if (sel === '.rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open]') return [tkdrawer, chatdrawer].filter(n => n.hasAttribute('open'));
+      if (sel === '.rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden])') return [tkdrawer, chatdrawer].filter(n => n.hasAttribute('open'));
       return [];
     },
     tkApi: {
