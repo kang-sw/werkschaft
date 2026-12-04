@@ -22,7 +22,12 @@ func groupFixtureLabels(f fanOutFixture) MailLabelFunc {
 		wsmailbox.ReplyID(f.aliceKey):  "Alice; the [first] reviewer, with a long title",
 		wsmailbox.ReplyID(f.daveKey):   "Dave",
 	}
-	return func(replyID string) string { return labels[replyID] }
+	return func(root, replyID string) string {
+		if root != f.root {
+			panic("incorrect recipients viewer root: " + root)
+		}
+		return labels[replyID]
+	}
 }
 
 // sendGroup sends one fan-out from the fixture's worker (To alice and dave,
@@ -51,7 +56,7 @@ type recipientsOut struct {
 // TestMailboxRecipientsListsThePublicAudienceToEveryMember pins the read
 // contract: the sender and every To, CC, and BCC recipient (each on its own
 // MCP connection) get the sender, the sent time, and the To and CC list with
-// the labels known when the mail was sent, cleaned and cut; no answer names
+// the current viewer labels, cleaned and cut; no answer names
 // the BCC recipient or any routing identity.
 func TestMailboxRecipientsListsThePublicAudienceToEveryMember(t *testing.T) {
 	f := newFanOutFixture(t)
@@ -61,7 +66,7 @@ func TestMailboxRecipientsListsThePublicAudienceToEveryMember(t *testing.T) {
 	}
 	gid := sendGroup(t, f, "the body")
 
-	wantTo := []mailGroupMemberOut{{Address: "alice@worktree", Label: "Alice the [first reviewer, with"}, {Address: f.daveAddr, Label: "Dave"}}
+	wantTo := []mailGroupMemberOut{{Address: "alice@worktree", Label: "Alice the [first reviewer, with a long title"}, {Address: f.daveAddr, Label: "Dave"}}
 	wantCc := []mailGroupMemberOut{{Address: "bob@worktree"}}
 	wantSender := mailGroupMemberOut{Address: wsmailbox.ReplyIDPrefix + wsmailbox.ReplyID(f.workerKey), Label: "Worker One"}
 	cacheRoot := os.Getenv("WS_CACHE_HOME")
@@ -101,7 +106,7 @@ func TestMailboxRecipientsListsThePublicAudienceToEveryMember(t *testing.T) {
 			}
 		}
 		wantText := "group " + gid + " sent at " + out.SentAt + "\nfrom " + wantSender.Address + " (Worker One)\n" +
-			"to alice@worktree (Alice the [first reviewer, with)\nto " + f.daveAddr + " (Dave)\ncc bob@worktree\n"
+			"to alice@worktree (Alice the [first reviewer, with a long title)\nto " + f.daveAddr + " (Dave)\ncc bob@worktree\n"
 		if text != wantText {
 			t.Fatalf("%s: text = %q, want %q", member.name, text, wantText)
 		}
@@ -305,9 +310,9 @@ func TestMailGroupStoreEvictsPastTheCountBound(t *testing.T) {
 	}
 }
 
-// bulkGroup is a group retaining about n bytes of address and label text.
+// bulkGroup is a group retaining about n bytes of address text.
 func bulkGroup(n int) mailGroup {
-	return mailGroup{to: []mailGroupMember{{address: "a@worktree", label: strings.Repeat("x", n)}}}
+	return mailGroup{to: []mailGroupMember{{address: strings.Repeat("x", n)}}}
 }
 
 // TestMailGroupStoreEvictsPastTheByteBound pins the byte bound, apart from
@@ -342,7 +347,7 @@ func TestMailGroupStoreKeepsAnOversizedNewestGroup(t *testing.T) {
 	if _, ok := s.get(small); ok {
 		t.Fatal("an older group survived beside an oversized newest one")
 	}
-	if g, ok := s.get(big); !ok || len(g.to[0].label) != mailGroupMaxBytes+1 {
+	if g, ok := s.get(big); !ok || len(g.to[0].address) != mailGroupMaxBytes+1 {
 		t.Fatal("the oversized newest group was not kept")
 	}
 	next := s.add(mailGroup{sentAt: "t"})

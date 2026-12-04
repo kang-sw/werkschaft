@@ -473,6 +473,16 @@ retry:
 		reg = wsdashboard.Registration{ReplyID: sess.replyID, Project: sess.project, RegisteredAt: dashboardStamp(now)}
 		reg.GitCommonDir = commonDir
 	}
+	if live := s.live.existing(sessionKey); live != nil {
+		live.repoMu.Lock()
+		if live.repo != nil {
+			reg.Branch = live.repo.Branch
+			if live.repo.Detached {
+				reg.Branch = ""
+			}
+		}
+		live.repoMu.Unlock()
+	}
 	reg.Harness = s.currentHarness()
 	// Recorded so the daemon refuses to take the session over while its
 	// harness still runs; it never makes the session live.

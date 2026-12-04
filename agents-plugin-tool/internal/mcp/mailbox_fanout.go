@@ -176,7 +176,7 @@ func (s *Server) resolveMailboxFanOutPaths(f *mailboxFanOut, root string) {
 		if r.addr.Kind != wsmailbox.AddressSlug {
 			continue
 		}
-		r.path, r.pathErr = s.mailboxPaths().ForScope(r.addr.Scope, root)
+		r.path, r.pathErr = s.resolveMailboxScope(r.addr.Scope, root)
 	}
 }
 

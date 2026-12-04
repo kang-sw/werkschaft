@@ -861,18 +861,15 @@ type mailLabels struct {
 	daemon atomic.Pointer[wsdashboard.Daemon]
 }
 
-func (l *mailLabels) label(replyID string) string {
+func (l *mailLabels) label(viewerRoot, replyID string) string {
+	label := ""
 	if r := l.agents.Load(); r != nil {
-		if label := r.SpawnLabel(replyID); label != "" {
-			return label
-		}
+		label = r.SpawnLabel(replyID)
 	}
 	if d := l.daemon.Load(); d != nil {
-		if s, ok := d.Index().Session(replyID); ok {
-			return s.Label
-		}
+		return d.MailHierarchy(viewerRoot, replyID, label)
 	}
-	return ""
+	return label
 }
 
 // credentialStatus is the provider credential store's status as the agent
