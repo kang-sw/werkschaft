@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dab5b29e95c29731
 sage-review-completeness-reviewed: dab5b29e95c29731
+completed: 2026-12-04
 ---
 
 # Windows holder child Job breakaway and daemon replace lifetime guard
@@ -323,3 +324,85 @@ Verification:
      (ai-docs/tickets/.done/261202-feat-ws-go-multiplexed-core-holder.md#L834-L849).
      The sys-lock remote recipe has no Windows host. Do not route native
      Windows tests through it.
+
+### Result (0f02c7b93) - 2026-12-04
+
+Landed (fa533b441..0f02c7b93):
+
+- (2160) `windowsProcess.CreateJob` sets `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`
+  (05e03da22). `internal/wsext/proc_windows.go` is unchanged.
+- (2161/2190/2191) The new `detachMode` (`detachCold`, `detachReplace`,
+  `detachStrict`) replaces `strict bool` in `startDetachedWithPipes` on
+  both platforms. The non-strict decision lives in the platform-neutral
+  `detachedStarter` (`internal/wsdashboard/spawn_detach.go`). On Windows,
+  only `ERROR_ACCESS_DENIED` counts as denied. After a successful breakaway
+  start, a post-start `IsProcessInJob` probe opens the child by PID with
+  `PROCESS_QUERY_LIMITED_INFORMATION`. An in-Job result or a probe error
+  is treated as denied.
+  - Cold start warns `breakaway denied; daemon starts inside caller's job`.
+  - Replacement without `WS_MCP_DAEMON_JOB_LIFETIME=1` kills and reaps the
+    successor and returns a diagnostic error. That error reaches
+    `replaceWithPreparedSuccessor` before any `RequestShutdown`.
+  - Strict keeps `startElectronDetachedWith` with no probe.
+  - The exported `PrepareDetachedSuccessor(..., strict bool)` signature is
+    unchanged.
+  - Comments are updated (fa533b441).
+- (2192) The new `internal/childenv.Scrub` removes the opt-in
+  (case-insensitive on Windows) at three points:
+  - the `holderhub.normalizeEnvironment` Core handoff;
+  - the legacy `wsholder.Client.Spawn` request, which now always carries an
+    explicit environment (the daemon snapshot when `spec.Env` is nil);
+  - both legacy holder `startDetached` environments.
+  The daemon's own environment keeps the variable (3c799c273). A lead
+  follow-up drops empty-key entries (the hidden Windows `=C:=` drive
+  entries) from the explicit legacy env, which `holder.py` would otherwise
+  receive as an empty variable name (c2766b11b).
+
+Tests:
+
+- Linux-runnable:
+  - (c), (d), (e), (g) policy: `spawn_detach_test.go`.
+  - Ensure sends no shutdown on denial:
+    `TestEnsureBreakawayDenialLeavesPredecessorServing`.
+  - (h) wiring through the `prepareDashboardSuccessor` seam: cmd/ws-mcp
+    `dashboard_detach_test.go`.
+  - (i) scrub: `holderhub/environment_test.go`,
+    `wsholder/environment_test.go`.
+- Native Windows, compiled only:
+  - `TestDetachedWindowsJobLifetime`: denying outer Job plus permitting
+    inner Job; cold, replace and opt-in.
+  - `TestWindowsStrictBreakawayDoesNotFallback`: rewritten to the new
+    rules.
+  - `TestWindowsHolderJobContainsNormalGrandchild` (a): closes the last
+    Job handle with no prior terminate.
+  - `TestWindowsHolderJobAllowsExplicitBreakawayGrandchild` (b).
+- `TestElectronBreakawaySignalAndJobLifetimeMode` is unchanged.
+
+Verification (w5090 sys-lock remote; no local `go test`):
+
+- `go vet` and `GOOS=windows go vet` on wsdashboard, wsholdergo,
+  holderhub, wsholder, childenv, wsext and cmd/ws-mcp: ok.
+- `GOOS=windows go test -c` of each of those packages: ok.
+- `go build ./...`: ok.
+- `go test -short -count=1`:
+  - wsholdergo, holderhub, wsholder, wsext, cmd/ws-mcp: ok.
+  - `TestTestwaitRatchet` (wstestutil): ok.
+  - wsdashboard: fails 4 tests that predate this change:
+    `TestBoardTopicSkipKeepsHeadsAndSheets`,
+    `TestScriptLineStartMetadata`,
+    `TestSessionSwapAuditBootstrapComposer`,
+    `TestSessionOverlayLayerScale`. They check frontend CSS/JS assets this
+    range does not touch.
+  - Every new and changed wsdashboard spawn test passes.
+- `node --test desktop/test/daemon-launch.test.cjs`: 11 pass, 0 fail.
+
+Not yet run (gate 2): the native Windows `*_windows_test.go` above, the
+existing `spawn_electron_windows_test.go`, and the (f) smoke check
+(Playwright/Chromium, a node `detached: true` child, and git/bash inside a
+`wsholdergo` child, then a Job close). These need the Windows CI lane or an
+owner-approved native Windows host. Rollout per Constraints: children get
+`BREAKAWAY_OK` only from a new holder `BinaryHash` generation.
+
+Lite review: two Important findings, both in the native (a)/(b) fixtures.
+(a) terminated the Job before closing it; (b) let the escaped leaf exit on
+pipe EOF. Both are fixed in 0f02c7b93. There are no Critical findings.
