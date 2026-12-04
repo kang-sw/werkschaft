@@ -558,7 +558,14 @@
       "registered_at": "2026-12-03T22:23:58Z"
     },
     "261204-feat-session-rail-middle-activity-slot": {
-      "registered_at": "2026-12-04T01:23:57Z"
+      "registered_at": "2026-12-04T01:23:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T01:37:26Z"
+      }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
