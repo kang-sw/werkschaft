@@ -1630,6 +1630,7 @@
   "js.lmenu.pill.applied": "Applied",
   "js.lmenu.readonly": "Child agents cannot switch harness, set a permission level, or toggle MCP access.",
   "js.lmenu.target_model": "Target model",
+  "js.loading": "Loading…",
   "js.login.copied": "Login link copied. Use it once within 10 minutes.",
   "js.login.copyfail": "Could not copy a login link.",
   "js.memo.toolong": "Memo is too long: {0} bytes (limit {1})",

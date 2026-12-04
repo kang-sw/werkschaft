@@ -1630,6 +1630,7 @@
   "js.lmenu.pill.applied": "적용됨",
   "js.lmenu.readonly": "하위 에이전트는 하네스 전환, 권한 수준 설정, MCP 접근 토글을 할 수 없습니다.",
   "js.lmenu.target_model": "대상 모델",
+  "js.loading": "불러오는 중…",
   "js.login.copied": "로그인 링크를 복사했습니다. 10분 이내에 한 번만 사용하세요.",
   "js.login.copyfail": "로그인 링크를 복사할 수 없습니다.",
   "js.memo.toolong": "메모가 너무 깁니다: {0}바이트 (한도 {1})",

@@ -1630,6 +1630,7 @@
   "js.lmenu.pill.applied": "已套用",
   "js.lmenu.readonly": "子代理無法切換框架、設定權限等級或切換 MCP 存取。",
   "js.lmenu.target_model": "目標模型",
+  "js.loading": "載入中…",
   "js.login.copied": "已複製登入連結。請在 10 分鐘內使用一次。",
   "js.login.copyfail": "無法複製登入連結。",
   "js.memo.toolong": "備忘過長:{0} 位元組(上限 {1})",
