@@ -1,0 +1,106 @@
+import { clamp, lerp, mod, smoothstep, TAU } from './math-utils.ts';
+import { blendTodState, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, SEASONS, WEATHER_MODES, wmoToWeatherState } from './sky-presets.ts';
+import type { WeatherStatePayload, RuntimeBlendFrame, TodId, SeasonId, SkyArchetypeId, RgbTuple } from './types.ts';
+
+const TOD_ANCHORS: readonly [number, TodId][] = [
+  [0, 'blue'], [5, 'blue'], [6.5, 'dawn'], [8.5, 'day'],
+  [17.5, 'day'], [19, 'golden'], [20.5, 'blue'], [24, 'blue'],
+];
+
+export function evaluateTodBlend(dateOrHour: Date | number) {
+  const hour = mod(typeof dateOrHour === 'number' ? dateOrHour :
+    dateOrHour.getHours() + dateOrHour.getMinutes() / 60 + dateOrHour.getSeconds() / 3600 + dateOrHour.getMilliseconds() / 3600000, 24);
+  let i = 0;
+  while (i < TOD_ANCHORS.length - 2 && hour >= TOD_ANCHORS[i + 1]![0]) i++;
+  const [start, from] = TOD_ANCHORS[i]!, [end, to] = TOD_ANCHORS[i + 1]!;
+  const t = smoothstep(start, end, hour);
+  return { ...blendTodState(from, to, t), from, to, t, todLabel: t < 0.5 ? from : to };
+}
+
+/** UTC arithmetic on local civil dates avoids DST changing the seasonal phase. */
+export function evaluateSeasonBlend(date: Date) {
+  const year = date.getFullYear();
+  const origin = Date.UTC(year, 0, 1);
+  const daysInYear = ((Date.UTC(year + 1, 0, 1) - origin) / 86400000) as 365 | 366;
+  const dayOfYear = (Date.UTC(year, date.getMonth(), date.getDate()) - origin) / 86400000 +
+    (date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600 + date.getMilliseconds() / 3600000) / 24;
+  const center = (month: number) => (Date.UTC(year, month, 15) - origin) / 86400000;
+  const anchors: [number, SeasonId][] = [
+    [center(0), 'winter'], [center(3), 'spring'], [center(6), 'summer'], [center(9), 'autumn'],
+  ];
+  anchors.unshift([(Date.UTC(year - 1, 9, 15) - origin) / 86400000, 'autumn']);
+  anchors.push([(Date.UTC(year + 1, 0, 15) - origin) / 86400000, 'winter']);
+  let i = 0;
+  while (i < anchors.length - 2 && dayOfYear >= anchors[i + 1]![0]) i++;
+  const [start, from] = anchors[i]!, [end, to] = anchors[i + 1]!;
+  const t = smoothstep(start, end, dayOfYear);
+  const a = SEASONS[from]!, b = SEASONS[to]!;
+  const seasonLabel = t < 0.5 ? from : to;
+  const seasonTintRgb = a.tint.map((c, j) => lerp(c, b.tint[j]!, t)) as RgbTuple;
+  return { dayOfYear: dayOfYear + 1, daysInYear, seasonTintRgb, seasonTint: seasonTintRgb,
+    baseSnow: lerp(a.baseSnow, b.baseSnow, t), seasonNumId: SEASONS[seasonLabel]!.numId, seasonLabel };
+}
+
+export interface EvaluatedRuntimeBlend extends RuntimeBlendFrame {
+  weatherState: WeatherStatePayload;
+  seed: number;
+  archetype: SkyArchetypeId;
+  bloom: number;
+  sunIntensity: number;
+}
+
+export function evaluateRuntimeBlend(date: Date, elapsedSec: number,
+  override: WeatherStatePayload | null = null, userSeed?: number): EvaluatedRuntimeBlend {
+  const src = override?.wmoCode != null ? wmoToWeatherState(override.wmoCode, override) : override;
+  const weather = src?.weather ?? 'partly_cloudy';
+  const baseline = WEATHER_MODES[weather] ?? WEATHER_MODES.partly_cloudy!;
+  const weatherState: WeatherStatePayload = { ...baseline, weather, ...src };
+  if (src?.visibilityKm !== undefined) {
+    weatherState.visibilityKm = clamp(src.visibilityKm, 0.2, 50);
+    weatherState.fogBoost = src.fogBoost ?? clamp(smoothstep(10, 0.6, weatherState.visibilityKm), 0, 1);
+    if (src.haze === undefined) weatherState.haze = clamp(lerp(0.85, 2.2, weatherState.fogBoost), 0.2, 2.5);
+  }
+  if (src?.precipitationIntensity !== undefined)
+    weatherState.precipIntensity = clamp(src.precipitationIntensity, 0, 1);
+  let tod = evaluateTodBlend(date);
+  const env = { weather, overcast: weatherState.overcast, fogBoost: weatherState.fogBoost };
+  const paletteState = src?.tod !== undefined
+    ? blendTodState(src.tod, src.tod, 0, env)
+    : blendTodState(tod.from, tod.to, tod.t, env);
+  if (src?.tod !== undefined) tod = { ...tod, todLabel: src.tod };
+  const season = evaluateSeasonBlend(date);
+  const fixedSeason = src?.season !== undefined ? SEASONS[src.season] : undefined;
+  const seed = src?.seed !== undefined ? normalizeSeed(src.seed) : userSeed ?? defaultDailySeed(date);
+  return { ...paletteState,
+    seasonTintRgb: fixedSeason ? [...fixedSeason.tint] : season.seasonTintRgb,
+    seasonNumId: fixedSeason?.numId ?? season.seasonNumId,
+    baseSnow: fixedSeason?.baseSnow ?? season.baseSnow,
+    seasonLabel: src?.season ?? season.seasonLabel, todLabel: tod.todLabel,
+    cloudBaseDeltaM: 18 * Math.sin(TAU * elapsedSec / 241),
+    windSpeedDelta: 0.28 * Math.sin(TAU * elapsedSec / 173),
+    evolutionRateScale: 1 + 0.035 * Math.sin(TAU * elapsedSec / 307),
+    weatherState, seed, archetype: src?.archetype ?? 'auto',
+  };
+}
+
+export function createRuntimeBlendController(initialSeed?: number) {
+  let userSeed = initialSeed === undefined ? undefined : normalizeSeed(initialSeed);
+  let override: WeatherStatePayload | null = null;
+  return {
+    applyWeatherState(payload: WeatherStatePayload | null) {
+      override = payload === null ? null : payload.wmoCode != null
+        ? wmoToWeatherState(payload.wmoCode, payload) : { ...payload };
+    },
+    setUserSeed(seed: number) { userSeed = normalizeSeed(seed); return userSeed; },
+    reseed() {
+      const current = evaluateRuntimeBlend(new Date(), 0, override, userSeed);
+      const previous = resolveArchetype(current.seed, current.archetype, current.weatherState.weather ?? 'partly_cloudy');
+      let next = normalizeSeed(hashSeed(current.seed, Date.now() ^ Math.floor(Math.random() * 0x7fffffff)));
+      for (let i = 0; i < 32 && resolveArchetype(next, 'auto', current.weatherState.weather ?? 'partly_cloudy') === previous; i++)
+        next = normalizeSeed(hashSeed(next, i + 17));
+      userSeed = next;
+      return next;
+    },
+    evaluate(date = new Date(), elapsedSec = 0) { return evaluateRuntimeBlend(date, elapsedSec, override, userSeed); },
+  };
+}

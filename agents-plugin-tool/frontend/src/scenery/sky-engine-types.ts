@@ -1,0 +1,130 @@
+import type { WeatherStatePayload, SkyPalette, Vec3 } from './types.ts';
+import type { seedOffsetsFor, archetypeTraits } from './sky-presets.ts';
+export interface SkyOptions extends Omit<WeatherStatePayload, 'seed'> {
+  seed?: number | string;
+  preset?: string;
+  refAltitudeM?: number;
+  quality?: string;
+  morphTickMode?: string;
+  cloudsEnabled?: boolean;
+  precipEnabled?: boolean;
+}
+
+export interface SkyParams {
+  preset:string;
+  weather:string;
+  season:string;
+  tod:string;
+  style:string;
+  seed:number;
+  archetype:string;
+  sunElevationDeg:number;
+  sunAzimuthDeg:number;
+  windSpeed:number;
+  windAngleDeg:number;
+  coverage:number;
+  cloudBaseM:number;
+  haze:number;
+  overcast:number;
+  fogBoost:number;
+  wetness:number;
+  snowCover:number;
+  precipType:number;
+  precipIntensity:number;
+  visibilityKm:number;
+  nightFactor:number;
+  refAltitudeM:number;
+  quality:string;
+  morphTickMode:string;
+  cloudsEnabled:boolean;
+  precipEnabled:boolean;
+}
+
+export interface SkyProgram {
+  program:WebGLProgram;
+  u:Record<string, WebGLUniformLocation | null>;
+}
+
+export interface SkyTarget {
+  tex:WebGLTexture;
+  fbo:WebGLFramebuffer;
+  w:number;
+  h:number;
+}
+
+export interface SkySnapshot {
+  preset:string;
+  weather:string;
+  seed:number;
+  archetype:string;
+  resolvedArchetype:string;
+  seedOff:ReturnType<typeof seedOffsetsFor>;
+  traits:ReturnType<typeof archetypeTraits>;
+  sunW:number[];
+  coverage:number;
+  base:number;
+  quality:string;
+  scroll:number;
+  theta:number;
+}
+
+export interface SkyUnit {
+  index:number;
+  w:number;
+  h:number;
+  cols:number;
+  rows:number;
+  tiles:number;
+  A:SkyTarget;
+  B:SkyTarget;
+  S:SkyTarget;
+  D:SkyTarget;
+  fade:number;
+  fadeDur:number;
+  stage:{snap:SkySnapshot;q:number[];done:number;burst:boolean} | null;
+  snap:SkySnapshot | null;
+}
+
+export interface SkyResources {
+  targets:SkyTarget[];
+  programs:SkyProgram[];
+  units:SkyUnit[];
+  vao:WebGLVertexArrayObject | null;
+  noise:WebGLTexture | null;
+  precipVao:WebGLVertexArrayObject | null;
+  precipQuadBuf:WebGLBuffer | null;
+  precipInstBuf:WebGLBuffer | null;
+  fallbackLayer:WebGLTexture | null;
+  fallbackShadow:WebGLTexture | null;
+  hero:SkyProgram;
+  puff:SkyProgram;
+  cirrus:SkyProgram;
+  shadow:SkyProgram;
+  mix:SkyProgram;
+  backdrop:SkyProgram;
+  debug:SkyProgram;
+  precip:SkyProgram;
+}
+
+export interface SkyDrawContext {
+  resolvedSeason():{tint:[number, number, number];numId:number;baseSnow:number};
+  effectiveWindSpeed():number;
+  ready:boolean;
+  contextDirty:boolean;
+  res:SkyResources|null;
+  disposed:boolean;
+  params:SkyParams;
+  styleWeights:number[];
+  sunW:number[];
+  simTime:number;
+  windVec:number[];
+  shadowShift:number[][];
+  lightning:number;
+  locCache:WeakMap<WebGLProgram, Record<string, WebGLUniformLocation|null>>;
+  currentPalette():SkyPalette;
+  effectiveSnowCover():number;
+  resolvedArchetype():string;
+  layerShift(i:number):number;
+  getDebugInfo():{layerTextures:(WebGLTexture|null)[];shadowTexture:WebGLTexture|null;layerShifts:number[];tileCount:number;tilesDone:number;activeBakeLayer:number};
+}
+

@@ -12,7 +12,7 @@
 .gal-plus .gl-target-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .gal-plus .gl-target-btn:disabled { opacity: .45; cursor: not-allowed; }
 .gal-plus .gl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; width: 100%; }
-.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden], .gal-plus .gl-err[hidden], .gal-plus .gl-presets[hidden], .gal-plus .gl-preset-form[hidden], .gal-plus .gl-preset-list[hidden], .gal-plus .gl-preset-empty[hidden], .gal-plus .gl-preset-add[hidden] { display: none; }
+.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden], .gal-plus .gl-err[hidden], .gal-plus .gl-presets[hidden], .gal-plus .gl-preset-form[hidden], .gal-plus .gl-preset-list[hidden], .gal-plus .gl-preset-empty[hidden], .gal-plus .gl-preset-add[hidden], .gal-plus .gl-scenery-pill[hidden] { display: none; }
 .gal-plus .gl-card { box-sizing: border-box; display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-areas: "ic t" "ic d"; align-items: center; column-gap: 12px; row-gap: 1px; margin: 0; padding: 12px 14px; border: 0; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); font: inherit; text-align: left; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
 .gal-plus .gl-card:hover { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
 .gal-plus .gl-card:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
@@ -74,4 +74,27 @@
 :root[data-bdrag] .gal-plus .gl-hint, .gal-plus.drop .gl-hint { display: none; }
 :root[data-bdrag] .gal-plus[data-launch] .gl-drop, .gal-plus.drop[data-launch] .gl-drop { display: block; }
 /* a drag in flight: the page is a drop target, not a launcher */
-:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card, :root[data-bdrag] .gal-plus .gl-presets, .gal-plus.drop .gl-presets, :root[data-bdrag] .gal-plus .gl-target, .gal-plus.drop .gl-target { opacity: .45; pointer-events: none; }
+:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card, :root[data-bdrag] .gal-plus .gl-presets, .gal-plus.drop .gl-presets, :root[data-bdrag] .gal-plus .gl-target, .gal-plus.drop .gl-target, :root[data-bdrag] .gal-plus .gl-scenery-bar, .gal-plus.drop .gl-scenery-bar { opacity: .45; pointer-events: none; }
+/* optional lazy WebGL2 scenery stage (.gal-plus only, default OFF) */
+.gal-plus:not(.gal-page) { position: relative; }
+.gal-plus .gl-scenery-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit; overflow: hidden; overflow: clip; transition: opacity .18s ease; }
+.gal-plus .gl-scenery-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.gal-plus[data-scenery] > .gl-wrap { position: relative; z-index: 1; }
+:root[data-bdrag] .gal-plus .gl-scenery-bg, .gal-plus.drop .gl-scenery-bg { opacity: .35; }
+.gal-plus .gl-scenery-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.gal-plus .gl-scenery-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: var(--wb-shadow); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s, opacity .15s; }
+.gal-plus .gl-scenery-pill:hover { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
+.gal-plus .gl-scenery-pill:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; color: var(--wb-fg); }
+.gal-plus .gl-scenery-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent); }
+.gal-plus[data-scenery] { --gl-scrim: color-mix(in srgb, var(--wb-card) 86%, transparent); --gl-scrim-soft: color-mix(in srgb, var(--wb-card) 80%, transparent); }
+[data-theme="light"] .gal-plus[data-scenery] { --gl-scrim: color-mix(in srgb, var(--wb-card) 90%, transparent); --gl-scrim-soft: color-mix(in srgb, var(--wb-card) 86%, transparent); }
+.gal-plus[data-scenery] .gl-card, .gal-plus[data-scenery] .gl-preset-row, .gal-plus[data-scenery] .gl-preset-form { background: var(--gl-scrim); box-shadow: var(--wb-shadow-hi); }
+.gal-plus[data-scenery] .gl-card:hover, .gal-plus[data-scenery] .gl-card:focus-visible { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.gal-plus[data-scenery] .gl-preset-row:hover { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
+.gal-plus[data-scenery] .gl-target { background: var(--gl-scrim-soft); box-shadow: var(--wb-shadow); }
+.gal-plus[data-scenery] .gl-form { padding: 6px; box-sizing: border-box; border-radius: var(--wb-radius); background: var(--gl-scrim); box-shadow: var(--wb-shadow-hi); }
+.gal-plus[data-scenery] .gl-in { background: color-mix(in srgb, var(--wb-muted) 92%, transparent); }
+.gal-plus[data-scenery] .gl-hint, .gal-plus[data-scenery] .gl-drop, .gal-plus[data-scenery] .gl-presets-t, .gal-plus[data-scenery] .gl-preset-empty { padding: 3px 10px; border-radius: 999px; background: var(--gl-scrim-soft); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.gal-plus[data-scenery] .gl-scenery-pill { background: var(--gl-scrim-soft); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
+.gal-plus[data-scenery] .gl-scenery-pill:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+.gal-plus[data-scenery] .gl-scenery-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }

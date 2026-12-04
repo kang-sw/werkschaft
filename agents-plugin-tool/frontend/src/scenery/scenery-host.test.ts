@@ -1,0 +1,219 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mount, applyWeatherState } from './scenery-host.ts';
+import { createGroundRegistry } from './ground-registry.ts';
+import type { GroundAdapter } from './types.ts';
+function fakeGL() {
+  const enums = new Map<string, number>();
+  const listeners = new Map<string, EventListener>();
+  const canvas = {
+    addEventListener(name: string, fn: EventListener) { listeners.set(name, fn); },
+    removeEventListener(name: string) { listeners.delete(name); },
+  };
+  const gl = new Proxy({ canvas } as unknown as WebGL2RenderingContext, {
+    get(target, key: string) {
+      if (key === 'canvas') return target.canvas;
+      if (/^[A-Z_0-9]+$/.test(key)) {
+        if (!enums.has(key)) enums.set(key, enums.size + 1);
+        return enums.get(key);
+      }
+      if (key === 'isContextLost' || key === 'isEnabled') return () => false;
+      if (key === 'getParameter') return (p: number) =>
+        p === enums.get('VIEWPORT') || p === enums.get('SCISSOR_BOX') ? [0, 0, 800, 600] :
+        p === enums.get('COLOR_WRITEMASK') ? [true, true, true, true] : 0;
+      if (key === 'getProgramParameter') return (_p: unknown, k: number) => k === enums.get('ACTIVE_UNIFORMS') ? 0 : true;
+      if (key === 'getShaderParameter') return () => true;
+      if (key === 'checkFramebufferStatus') return () => enums.get('FRAMEBUFFER_COMPLETE');
+      if (key.startsWith('create')) return () => ({});
+      if (key === 'getUniformLocation') return () => null;
+      return () => undefined;
+    },
+  });
+  // Populate the comparison constant before the first framebuffer check.
+  void gl.FRAMEBUFFER_COMPLETE;
+  return { gl, listeners };
+}
+
+
+class Element extends EventTarget {
+  tagName = 'CANVAS';
+  attrs = new Map<string, string>();
+  classList = { contains: (name: string) => name === 'gal-plus' };
+  style = { getPropertyValue: (_: string) => this.attrs.get('off') ?? '' };
+  inert = false;
+  width = 800; height = 600;
+  ownerDocument!: Document;
+  parent: Element | null = null;
+  setAttribute(k: string, v: string) { this.attrs.set(k, v); }
+  hasAttribute(k: string) { return this.attrs.has(k); }
+  querySelector() { return null; }
+  closest(selector: string) { return selector === '#bgal' ? this.parent : this; }
+  getBoundingClientRect() { return { width: this.width, height: this.height }; }
+  remove() {}
+}
+function fixture(reduced = false) {
+  const root = new Element(), canvas = new Element(), gallery = new Element();
+  canvas.parent = gallery; canvas.setAttribute('data-active', '');
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: null, documentElement: root });
+  canvas.ownerDocument = doc as unknown as Document;
+  const pending = new Map<number, FrameRequestCallback>(); let serial = 0, losses = 0, draws = 0, disposed = 0;
+  const { gl } = fakeGL();
+  const wrapped = new Proxy(gl, { get(t, k) {
+    if (k === 'canvas') return canvas;
+    if (k === 'getExtension') return () => ({ loseContext() { losses++; } });
+    return Reflect.get(t, k);
+  } });
+  const registry = createGroundRegistry({ meadow: () => ({
+    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+    setQuality() {}, getGrassCount: () => 0,
+    render() { draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
+  } as GroundAdapter) });
+  const reasons: string[] = [];
+  const options = { host: canvas as unknown as HTMLElement, reduced, registry,
+    glFactory: () => wrapped, now: () => new Date(2024, 6, 15, 12),
+    raf(fn: FrameRequestCallback) { pending.set(++serial, fn); return serial; },
+    cancelRaf(id: number) { pending.delete(id); }, onFallback: (s: string) => reasons.push(s) };
+  return { canvas, gallery, root, doc, options, pending, reasons,
+    get draws() { return draws; }, get losses() { return losses; }, get disposed() { return disposed; },
+    frame() { const entries = [...pending]; pending.clear(); for (const [, fn] of entries) fn(100); },
+    notify() { doc.dispatchEvent(new Event('ws-page-visibility')); } };
+}
+test('visibility gates stop scheduling and resume only when every condition holds', () => {
+  const f = fixture(); f.doc.hidden = true;
+  const h = mount(f.options); assert.equal(f.pending.size, 0);
+  f.doc.hidden = false; f.notify(); assert.equal(f.pending.size, 1); f.frame(); assert.equal(f.draws, 1);
+  const gates: [Element, string][] = [[f.root, 'data-animation-paused'], [f.gallery, 'data-session-hold'], [f.gallery, 'inert'], [f.gallery, 'hidden'], [f.gallery, 'data-away'], [f.canvas, 'inert'], [f.canvas, 'off']];
+  for (const [el, key] of gates) {
+    el.setAttribute(key, key === 'off' ? '100%' : ''); f.notify(); assert.equal(f.pending.size, 0, key);
+    el.attrs.delete(key); f.notify(); assert.equal(f.pending.size, 1, key);
+  }
+  f.canvas.attrs.delete('data-active'); f.notify(); assert.equal(f.pending.size, 0);
+  f.canvas.setAttribute('data-active', ''); f.notify(); h.setActive(false); assert.equal(f.pending.size, 0);
+  h.setActive(true); assert.equal(f.pending.size, 1); h.dispose(); h.dispose();
+  assert.equal(f.pending.size, 0); assert.equal(f.losses, 1); assert.equal(f.disposed, 1);
+  f.notify(); assert.equal(f.pending.size, 0);
+});
+test('reduced motion renders once per visibility transition or explicit change and reseed changes archetype', () => {
+  applyWeatherState(null); const f = fixture(true), h = mount(f.options);
+  assert.equal(f.draws, 1); assert.equal(f.pending.size, 0); f.notify(); assert.equal(f.draws, 1);
+  const seed = f.canvas.attrs.get('data-scenery-seed'), arch = f.canvas.attrs.get('data-scenery-archetype');
+  const next = h.reseed(); assert.notEqual(String(next), seed); assert.notEqual(f.canvas.attrs.get('data-scenery-archetype'), arch);
+  assert.equal(f.draws, 2); h.applyWeatherState({ weather: 'rain' }); assert.equal(f.draws, 3);
+  h.applyWeatherState(null); assert.equal(f.canvas.attrs.get('data-scenery-seed'), String(next));
+  h.dispose();
+});
+test('global overrides retain before mounting, fan out, replace fields and reset user seeds', () => {
+  applyWeatherState({ seed: 77, archetype: 'mega_anvil', weather: 'snow' });
+  const a = fixture(true), b = fixture(true); const ha = mount(a.options), hb = mount(b.options);
+  for (const f of [a, b]) { assert.equal(f.canvas.attrs.get('data-scenery-seed'), '77'); assert.equal(f.canvas.attrs.get('data-scenery-archetype'), 'mega_anvil'); }
+  applyWeatherState({ weather: 'rain' });
+  for (const f of [a, b]) assert.equal(f.canvas.attrs.get('data-scenery-seed'), '20240715');
+  const seed = ha.reseed(); applyWeatherState(null); assert.equal(a.canvas.attrs.get('data-scenery-seed'), String(seed));
+  ha.dispose(); hb.dispose(); applyWeatherState({ seed: 123 });
+  const c = fixture(true), hc = mount(c.options); assert.equal(c.canvas.attrs.get('data-scenery-seed'), '123'); hc.dispose(); applyWeatherState(null);
+});
+test('unavailable and lost contexts fall back safely', () => {
+  for (const glFactory of [() => null, () => { throw new Error('unavailable'); }]) {
+    const f = fixture(); const h = mount({ ...f.options, glFactory });
+    assert.deepEqual(f.reasons, ['webgl2-unavailable']); assert.equal(f.pending.size, 0);
+    h.setActive(false); h.reseed(); h.applyWeatherState(null); h.dispose();
+  }
+  const f = fixture(), h = mount(f.options), event = new Event('webglcontextlost', { cancelable: true });
+  f.canvas.dispatchEvent(event); assert.ok(event.defaultPrevented); assert.deepEqual(f.reasons, ['webglcontextlost']); assert.equal(f.pending.size, 0);
+  h.dispose();
+});
+
+test('observers gate intersection, wake on mutation/resize and disconnect on disposal', (t) => {
+  let mutation!: () => void, intersection!: (entries: unknown[]) => void, resize!: () => void;
+  const observed: unknown[] = []; let disconnected = 0;
+  class Mutation {
+    constructor(fn: () => void) { mutation = fn; }
+    observe(target: unknown) { observed.push(target); }
+    disconnect() { disconnected++; }
+  }
+  class Intersection {
+    constructor(fn: (entries: unknown[]) => void) { intersection = fn; }
+    observe(target: unknown) { observed.push(target); }
+    disconnect() { disconnected++; }
+  }
+  class Resize {
+    constructor(fn: () => void) { resize = fn; }
+    observe(target: unknown) { observed.push(target); }
+    disconnect() { disconnected++; }
+  }
+  for (const [name, value] of Object.entries({ MutationObserver: Mutation, IntersectionObserver: Intersection, ResizeObserver: Resize })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(globalThis, name, previous); else Reflect.deleteProperty(globalThis, name); });
+  }
+  const f = fixture(), h = mount(f.options);
+  assert.equal(f.pending.size, 0);
+  const report = (visible: boolean, width = 800) => intersection([{ target: f.canvas, isIntersecting: visible, boundingClientRect: { width, height: 600 } }]);
+  report(true, 0); assert.equal(f.pending.size, 0);
+  report(true); assert.equal(f.pending.size, 1);
+  report(false); assert.equal(f.pending.size, 0);
+  report(true); f.gallery.inert = true; mutation(); assert.equal(f.pending.size, 0);
+  f.gallery.inert = false; mutation(); assert.equal(f.pending.size, 1);
+  resize(); assert.equal(f.pending.size, 1);
+  assert.ok(observed.includes(f.root)); assert.ok(observed.includes(f.gallery));
+  h.dispose(); assert.equal(disconnected, 3); assert.equal(f.pending.size, 0);
+  mutation(); resize(); report(true); assert.equal(f.pending.size, 0);
+});
+
+test('init failures dispose partial resources, lose context, trigger fallback and leak no rAF', () => {
+  const f = fixture();
+  const brokenRegistry = createGroundRegistry({ meadow: () => { throw new Error('ground boom'); } });
+  const h = mount({ ...f.options, registry: brokenRegistry });
+  assert.deepEqual(f.reasons, ['webgl2-init-failed']);
+  assert.equal(f.losses, 1);
+  assert.equal(f.pending.size, 0);
+  f.notify();
+  assert.equal(f.pending.size, 0);
+  h.dispose();
+  assert.equal(f.losses, 1);
+
+  const f2 = fixture();
+  let shaders = 0;
+  const badShaderGl = new Proxy(f2.options.glFactory(), {
+    get(target, key) {
+      if (key === 'getShaderParameter') return () => (++shaders === 1 ? false : true);
+      if (key === 'getShaderInfoLog') return () => 'compile error';
+      return Reflect.get(target, key);
+    },
+  });
+  const h2 = mount({ ...f2.options, glFactory: () => badShaderGl });
+  assert.deepEqual(f2.reasons, ['webgl2-init-failed']);
+  assert.equal(f2.losses, 1);
+  assert.equal(f2.pending.size, 0);
+  h2.dispose();
+});
+
+test('live prefers-reduced-motion changes stop continuous rAF, resume when cleared and clean up listener', () => {
+  const f = fixture(false);
+  const mqlListeners = new Set<(e: MediaQueryListEvent) => void>();
+  const mql = {
+    matches: false,
+    addEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.add(fn); },
+    removeEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.delete(fn); },
+  };
+  (f.doc as unknown as { defaultView: unknown }).defaultView = { matchMedia: () => mql };
+  const h = mount(f.options);
+  assert.equal(mqlListeners.size, 1);
+  assert.equal(f.pending.size, 1);
+  f.frame();
+  assert.equal(f.draws, 1);
+  assert.equal(f.pending.size, 1);
+  mql.matches = true;
+  for (const fn of mqlListeners) fn({ matches: true } as MediaQueryListEvent);
+  assert.equal(f.pending.size, 0);
+  f.notify();
+  assert.equal(f.pending.size, 0);
+  assert.equal(f.draws, 1);
+  mql.matches = false;
+  for (const fn of mqlListeners) fn({ matches: false } as MediaQueryListEvent);
+  assert.equal(f.pending.size, 1);
+  f.frame();
+  assert.equal(f.draws, 2);
+  h.dispose();
+  assert.equal(mqlListeners.size, 0);
+});

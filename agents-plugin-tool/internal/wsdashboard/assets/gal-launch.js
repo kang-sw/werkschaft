@@ -7,20 +7,65 @@
 (function () {
   var doc = typeof document !== "undefined" ? document : null;
   var registered = [], instances = [];
-
-  function win(name) { return typeof window !== "undefined" ? window[name] : null; }
-  function mk(tag, cls, text) {
+  var W=typeof window<"u"?window:0,scC={},GA=["inert","hidden","data-away","data-session-hold"],win=n=>W&&W[n];
+  function loadSc(u,f,c){
+    f=typeof f==="function"?f:0;
+    if(!f&&!u)return Promise.resolve(null);
+    c=f?c:scC;
+    return c.p&&(f||c.u===u)?c.p:(c.u=u,c.p=Promise.resolve().then(()=>f?f(u):import(u)).then(m=>m||(c.p=null),()=>(c.p=null)));
+  }
+  function attachSc(host,wrap,t,o,onEnd){
+    var on,dead,ep=0,h,bg,mo,io,gal,obs,see=1,loc={},C="gl-scenery-",H={"aria-hidden":"true"};
+    var bar=mk("div",C+"bar"),tog=mkBtn(C+"pill "+C+"toggle"),rsd=mkBtn(C+"pill "+C+"reseed",t("js.pins.launch.scenery.reseed"));
+    rsd.hidden=true;bar.appendChild(tog);bar.appendChild(rsd);wrap.appendChild(bar);
+    var R=()=>doc.documentElement,has=(e,a)=>e&&e.hasAttribute&&e.hasAttribute(a),bgal=()=>gal||(host.closest&&host.closest("#bgal"));
+    var ui=v=>{tog.setAttribute("aria-pressed",!!v+"");tog.textContent=t(v?"js.pins.launch.scenery.off":"js.pins.launch.scenery.on");rsd.hidden=!v;};
+    var ls=v=>{try{var s=typeof localStorage<"u"&&localStorage,k="ws.gallery.scenery.v1";return s&&(v==null?s.getItem(k)==="1":s.setItem(k,+!!v+""));}catch(e){return false;}};
+    var ob=(e,f)=>e&&mo&&mo.observe(e,{attributes:true,attributeFilter:f});
+    var vis=()=>{
+      var s=host.style,f=s&&(s.getPropertyValue?s.getPropertyValue("--gal-off"):s["--gal-off"]),b=bgal();
+      return !!(!doc.hidden&&!has(R(),"data-animation-paused")&&has(host,"data-active")&&!host.inert&&!has(host,"inert")&&(!f||/^\s*(0|0px|0%)\s*$/.test(f))&&!(b&&(b.inert||GA.some(a=>has(b,a))))&&see);
+    };
+    var sync=()=>{if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(vis());}};
+    function watch(v){
+      if(!obs!==v)return;obs=v;
+      var m=v?"addEventListener":"removeEventListener",ev=(x,n,f)=>x&&x[m]&&x[m](n,f);
+      ev(doc,"ws-page-visibility",sync);ev(doc,"visibilitychange",sync);ev(W,"pagehide",onEnd);
+      if(!v)return mo&&mo.disconnect(),io&&io.disconnect(),mo=io=gal=null;
+      var MO=win("MutationObserver"),IO=win("IntersectionObserver");
+      if(MO){mo=new MO(sync);ob(host,["data-active","inert","style"]);ob(R(),["data-animation-paused"]);ob(gal=bgal(),GA);}
+      if(IO){see=0;(io=new IO(es=>{var e=es.find(x=>x.target===host);if(e)see=!!e.isIntersecting;sync();})).observe(host);}
+    }
+    function clear(u){
+      watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
+      if(bg){bg.remove?bg.remove():host.children&&host.children.splice(host.children.indexOf(bg),1);bg=null;}
+      host.removeAttribute("data-scenery");if(u){on=0;ui(0);}
+    }
+    function set(v,save){
+      if(dead)return;if(save)ls(v);on=!!v;var my=++ep,ok=()=>on&&!dead&&my===ep,fail=()=>{(o.loadScenery?loc:scC).p=null;ep++;clear(1);};
+      if(!on)return clear(1);ui(1);if(bg)return;
+      host.setAttribute("data-scenery","");bg=mk("div",C+"bg",null,H);bg.appendChild(mk("canvas",C+"canvas",null,H));
+      host.insertBefore?host.insertBefore(bg,wrap):host.appendChild(bg);watch(true);
+      var r=R(),u=r&&r.getAttribute?r.getAttribute("data-gallery-scenery-module"):"";
+      loadSc(u,o.loadScenery,loc).then(mod=>{
+        if(!ok())return;if(!mod||typeof mod.mount!=="function")return fail();
+        var m,mm=win("matchMedia");
+        try{m=mod.mount({host:bg,t,reduced:!!(mm&&mm("(prefers-reduced-motion: reduce)").matches),onFallback:fail});}catch(e){}
+        if(!ok()||!m){try{m&&m.dispose&&m.dispose();}catch(e){}return ok()&&fail();}
+        h=m;sync();
+      });
+    }
+    ui(0);tog.addEventListener("click",()=>set(!on,1));rsd.addEventListener("click",()=>{h&&h.reseed&&h.reseed();});
+    return{init:()=>{ls(null)&&set(1,0);},sync,drop:()=>{if(!dead){dead=1;ep++;clear();}}};
+  }
+  function mk(tag, cls, text, attrs) {
     var e = doc.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
+    if (attrs) Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
     return e;
   }
-  function mkBtn(cls, text, attrs) {
-    var b = mk("button", cls, text);
-    b.type = "button";
-    if (attrs) Object.keys(attrs).forEach(function (k) { b.setAttribute(k, attrs[k]); });
-    return b;
-  }
+  function mkBtn(cls, text, attrs) { var b = mk("button", cls, text, attrs); b.type = "button"; return b; }
   function mkInput(cls, ph) {
     var i = mk("input", cls);
     i.type = "text"; i.spellcheck = false; i.setAttribute("autocomplete", "off");
@@ -194,6 +239,7 @@
   function attach(o) {
     // idPrefix names this instance's form ids, so two launchers coexist.
     var epoch = 0, host = o.host, t = o.t, customTools = Array.isArray(o.tools), globalUI = isGlobalEnabled(o), idp = o.idPrefix || "gal-launch";
+    var isPlus = !!(host && host.classList && host.classList.contains("gal-plus"));
     var state = {
       target: (globalUI && o.initialTarget === "global" && o.globalWritable !== false) ? "global" : "session",
       writable: o.globalWritable !== false,
@@ -242,7 +288,9 @@
     var formErr = mk("div", "gl-err");
     formErr.setAttribute("role", "alert"); formErr.hidden = true;
 
-    wrap.appendChild(group); wrap.appendChild(form);
+    wrap.appendChild(group);
+    var sc = isPlus ? attachSc(host, wrap, t, o, destroy) : null;
+    wrap.appendChild(form);
     if (globalUI) wrap.appendChild(filesForm);
     wrap.appendChild(formErr);
 
@@ -685,6 +733,7 @@
       go.disabled = false; filesGo.disabled = false;
       if (presetSaveBtn) presetSaveBtn.disabled = false;
       els.forEach(function (x) { x.el.disabled = false; x.el.removeAttribute("data-busy"); });
+      sc && sc.sync();
     }
     function focus() {
       for (var i = 0; i < els.length; i++) if (!els[i].el.hidden && !els[i].el.disabled) { els[i].el.focus(); return; }
@@ -693,20 +742,24 @@
 
     var inst = { rebuild: rebuild };
     instances.push(inst);
-    function destroy() { var idx = instances.indexOf(inst); if (idx >= 0) instances.splice(idx, 1); }
+    function destroy() {
+      var idx = instances.indexOf(inst); if (idx >= 0) instances.splice(idx, 1);
+      sc && sc.drop();
+    }
 
     group.hidden = true;
     buildCards();
     refresh();
+    sc && sc.init();
     return {
       reset: reset, refresh: refresh, cards: cardsOut, form: form, input: input,
       filesForm: filesForm, filesInput: filesInput,
       setGlobalState: setGlobalState, setTarget: setTarget,
-      getTarget: function () { return state.target; }, focus: focus, destroy: destroy
+      getTarget: function () { return state.target; }, focus: focus, destroy: destroy, dispose: destroy
     };
   }
 
   var api = { attach: attach, register: register, unregister: unregister, tools: tools, TOOLS: TOOLS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  if (typeof window !== "undefined") window.WsGalLaunch = api;
+  if (W) W.WsGalLaunch = api;
 })();
