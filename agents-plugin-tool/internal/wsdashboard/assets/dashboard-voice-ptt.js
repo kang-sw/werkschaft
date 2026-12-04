@@ -633,6 +633,9 @@
     // The recording lock can move focus outside the disabled composer.
     // Leave the initial composer press (including capsules forwarded copies) alone.
     function onDocKeyDown(e) {
+      // Recover before capture can hide a fresh press from the composer. A
+      // repeat also clears a failed hold, but cannot arm a new recording.
+      if (armed && active && controller && !isLiveState(controller.getState())) disarm();
       if ((armed || active) && (isSpaceKey(e) || isImeKey(e)) &&
           (e.repeat || active || !isComposerTarget(e.target))) {
         e.preventDefault();

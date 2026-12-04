@@ -1326,6 +1326,78 @@ test('PTT drops a stale active hold (lost keyup, failed recording) so the next p
   t.handle.destroy();
 });
 
+test('document capture preserves stale-hold recovery after an async error and lost keyup', async () => {
+  for (const repeatAfterError of [false, true]) {
+    const env = makeVoiceEnv();
+    const timers = makeFakeTimers();
+    const captures = [];
+    const add = env.doc.addEventListener.bind(env.doc);
+    env.doc.addEventListener = (type, fn, capture) => {
+      if (type === 'keydown' && capture === true) captures.push(fn);
+      else add(type, fn);
+    };
+    // Match capsules: forwarding is skipped when document capture consumed Space.
+    env.editor.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented) return;
+      const copy = new FakeEvent('keydown', { key: e.key, code: e.code, repeat: e.repeat, target: env.ctext });
+      for (const fn of captures) fn(copy);
+      env.ctext.dispatchEvent(copy);
+      env.doc.dispatchEvent(copy);
+      if (copy.defaultPrevented) e.preventDefault();
+    });
+    const down = (target, init = {}) => {
+      const e = new FakeEvent('keydown', { key: ' ', code: 'Space', target, ...init });
+      for (const fn of captures) fn(e);
+      target.dispatchEvent(e);
+      env.doc.dispatchEvent(e);
+      return e;
+    };
+    let fail, starts = 0;
+    env.window.WsVoiceInput.registerBackend({
+      id: 'native', label: 'OS Native', kind: 'native', available: () => true,
+      onError: (cb) => { fail = cb; },
+      start: () => { starts++; return Promise.resolve(); },
+      stop: () => Promise.resolve({ text: 'done' }), cancel: () => {}
+    });
+    const handle = env.window.WsVoiceInput.attachComposer({
+      document: env.doc, window: env.window, autoDiscover: false,
+      setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout
+    });
+    handle.controller.setCapabilities({ eligible: true, order: ['native'] });
+    down(env.editor);
+    timers.advance(500);
+    await flush();
+    assert.equal(starts, 1);
+    assert.equal(env.ctext.disabled, true);
+    env.editor.dispatchEvent(new FakeEvent('blur'));
+    for (const init of [{ repeat: true }, {}, { key: 'Process', code: '', keyCode: 229 }]) {
+      assert.equal(down(env.doc.body, init).defaultPrevented, true, 'live hold suppresses body Space/IME after lock blur');
+    }
+    fail({ code: 'mic_unavailable' });
+    assert.equal(handle.controller.getState(), 'error');
+    assert.equal(env.ctext.disabled, false);
+    assert.equal(handle.ptt.isActive(), true, 'lost keyup leaves a stale hold');
+    if (repeatAfterError) {
+      assert.equal(down(env.editor, { repeat: true }).defaultPrevented, false);
+      assert.equal(handle.ptt.isArmed(), false, 'dead hold drops without rearming on repeat');
+      timers.advance(500);
+      await flush();
+      assert.equal(starts, 1);
+    }
+    assert.equal(down(env.editor).defaultPrevented, false, 'fresh composer press survives capture and forwarding');
+    assert.equal(handle.ptt.isActive(), false);
+    assert.equal(handle.ptt.isArmed(), true);
+    timers.advance(499);
+    await flush();
+    assert.equal(starts, 1);
+    timers.advance(1);
+    await flush();
+    assert.equal(starts, 2);
+    assert.equal(handle.controller.getState(), 'recording');
+    handle.destroy();
+  }
+});
+
 // OS Native -> next backend fallback on unavailability.
 function makeFallbackEnv(nativeMode, opts = {}) {
   const log = [];
