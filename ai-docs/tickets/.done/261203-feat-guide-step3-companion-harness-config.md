@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 94bf5810612ab6f0
 sage-review-completeness-reviewed: 94bf5810612ab6f0
+completed: 2026-12-04
 ---
 
 # Home Guide Step 3: Companion Harness/Tier Configuration & Avatar Persona Guidance
@@ -115,6 +116,34 @@ Home Guide Step 3 ("Basic · Step 3 of 7 — Set up your Companion", rendered by
 - Playwright browser test (`agents-plugin-tool/internal/wsdashboard/testdata/onboarding.browser.cjs`) extended to assert:
   - `messenger` mode: `work_tier` visible, `body_tier` hidden, live readback pill visible, `data-onboarding-persona` visible.
   - `avatar` mode (before and after VRM pack import): both `work_tier` and `body_tier` visible above the cast cards, live readback pills visible, `data-onboarding-persona` visible and independent-persona guidance present, dark & light theme screenshots with no overflow (`checkNoOverflow`).
+
+### Result (b2cf52288) - 2026-12-04
+
+Implemented the single in-scope phase in `b2cf52288`.
+
+- Added a compact onboarding adapter inside `dashboard-onboarding-vrm.js`, leaving the Settings companion adapter and backend resolution unchanged. Brain appears in Messenger and Avatar; Puppeteer appears only in Avatar. Both controls sit immediately below the level choice and above the VRM cast.
+- Global explicit saves use `ctx.setConfig`; Auto uses `ctx.resetConfig`. Local snapshot values own the selected option, writes are serialized, and sequence tokens discard stale readbacks. Missing/custom bindings remain selectable. Readback covers resolving, available, fallback, unavailable and older-daemon 404 states.
+- Added available-role-only Auto/default-model guidance and the Agents settings link. The agy ACP notice appears once for visible explicit bindings, including aliases, bundles and missing explicit agy slots.
+- Added avatar persona guidance and the Soul settings link before and after pack selection. Messenger keeps its existing open action. Completion at `dashboard-onboarding.js:133` is unchanged; Home never fetches Soul or wakes the Brain.
+- Added two native translations in each of the eleven locale tables. The existing Home/frame i18n keep list now retains the companion-agent strings and the two role labels, verified against the served asset table.
+- Extended the fake DOM with select/option values and deferred route responses. Split the existing browser Step 3 section into `testdata/onboarding-companion.browser.cjs` to keep the browser runner below 40,960 bytes. Final source sizes: VRM adapter 31,105 bytes; Companion unit suite 29,610 bytes; browser runner 39,679 bytes.
+- Fixed one stale tier-drawer test assertion after reproducing it against base `b3d974bf1`: onboarding loads one global and one project snapshot; the drawer must not add another read. No production workaround was introduced.
+
+Verification:
+
+- Local focused Node: Companion + Settings companion-agent suites passed 31/31; related onboarding, tier drawer, release-notes and VRM discovery suites passed 39/39. No local Go tests or builds ran.
+- w5090 preparation: `node frontend/build.mjs --install` and `python3 scripts/generate-package-assets.py` passed; final gofmt and generated-package checks passed.
+- w5090: `go test -count=1 ./internal/wsi18n/...` passed, including eleven-locale parity. Targeted non-short dashboard API/asset/Home/onboarding/i18n suites and `TestOnboardingWizardBrowser` passed.
+- w5090 final scoped gate: `go test -short -race -count=1 ./internal/wsi18n/... ./internal/wsdashboard/...` passed (74.033s / 247.930s); `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wsi18n/...` passed; `go test -count=1 -v ./internal/wsdashboard/... -run '^TestOnboardingWizardBrowser$'` passed (28.54s, six tour steps).
+- Browser assertions cover off/Messenger/Avatar role visibility, readback pills, persona guidance before and after import, order above cast cards, and dark/light overflow. Inspected top and scrolled-control captures under `ai-docs/assets/captures/261204-guide-step3/` (ignored generated PNGs), including `f2-step2-avatar-agents-dark.png` and `f2-step2-avatar-agents-light.png`. No approved visual reference is linked, so reference comparison is n/a.
+- Fresh independent `code-review-lite`: clean, no Critical or Important findings. Full artifact: `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@070b7e1d/review-paths/f0722f83-01-findings.md`. Reviewer performed static correctness/test-integrity review; no duplicate test run or separate fit review was allocated.
+- Broader `bash scripts/ci-test-shard.sh lite all` failed at pre-existing `internal/wsrsrc/TestValidateRealTree`: required `lead-discuss/lead-discuss.md` is absent from the checkout and base `b3d974bf1`; this branch changes no `rsrc/` files. The daemon restart made that job's full retained output unavailable through `exec.tail`; no module-wide pass is claimed. Per lead direction, recorded this unrelated baseline observation and completed only the remaining affected scoped checks, without another broad run.
+
+Decisions: retained T0 additive compatibility and settled decisions (2107)=b / (2108)=a. No new API/config contract, shared helper extraction, backend resolution change, merge, push, release, or live daemon/app mutation. Generated captures and logs remain ignored; only task files were committed.
+
+Unresolved: the unrelated baseline `wsrsrc/TestValidateRealTree` failure above. No in-scope acceptance or review findings remain.
+
+Omitted: visual-reference comparison (none linked); broader-suite rerun (lead explicitly directed scoped verification after the baseline failure); independent fit review (not allocated by lite).
 
 ## Constraints
 
