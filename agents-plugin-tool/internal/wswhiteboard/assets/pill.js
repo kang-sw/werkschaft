@@ -205,6 +205,7 @@
   // markers; the re-run of this script then redraws the chips.
   function holdAttrSkip(el, name) {
     if (name === "data-th") return el.matches("section.topic");
+    if (el.classList.contains("wb-topic-hold") && (name === "hidden" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
   }
@@ -216,6 +217,7 @@
     if (a.nodeType !== 1) {
       if (a.nodeValue === b.nodeValue) return true;
       var p = a.parentNode;
+      if (a.nodeType === 3 && p && p.classList.contains("wb-topic-hold")) return true;
       return a.nodeType === 3 && !!p && p.classList.contains("n") && !!p.parentNode && p.parentNode.hasAttribute("data-tbar-ask");
     }
     if (a.tagName !== b.tagName) return false;

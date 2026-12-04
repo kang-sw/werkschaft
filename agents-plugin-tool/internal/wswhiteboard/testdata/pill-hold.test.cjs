@@ -440,6 +440,7 @@ function renderedTopic(held, opts = {}) {
   const chip = (kind, count) => tree('button', Object.assign({ type: 'button', class: 'chip', 'data-tbar-ask': kind, 'data-status-label': kind, 'data-status-count': String(count), title: kind + ' · ' + count, 'aria-label': kind + ' · ' + count }, count ? {} : { hidden: '' }), {open:'?', held:'..'}[kind]);
   return tree('section', { class: 'topic', id: 'topic-a', 'data-topic': 'a', 'data-th': 'th-' + held.join('-') },
     tree('div', { class: 'tophead' }, tree('div', { class: 'tbar' }, chip('open', 2 - held.length), chip('held', held.length),
+      tree('button', { class: 'btn mini wb-topic-hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, held.length === 2 ? 'Resume' : 'Hold'),
       tree('span', { class: 'n' }, opts.count || '7'))),
     tree('div', { class: 'tdoc' }, opts.body || 'Body'),
     item(1), item(2));
@@ -451,6 +452,7 @@ test('holdOnly tells a hold-only topic echo from any other change, and adoptHold
   const prev = renderedTopic([]);
   assert.equal(holdOnly(prev, renderedTopic([2])), true, 'held class, toggle state and labels, ask chips and data-th only');
   assert.equal(holdOnly(renderedTopic([2]), renderedTopic([])), true, 'releasing is hold-only too');
+  assert.equal(holdOnly(prev, renderedTopic([1, 2])), true, 'topic button label and pressed state are hold-only');
   assert.equal(holdOnly(prev, renderedTopic([2], { body: 'Body edited' })), false, 'a body change');
   assert.equal(holdOnly(prev, renderedTopic([], { title: 'Ask 1 edited' })), false, 'an item title change');
   assert.equal(holdOnly(prev, renderedTopic([], { count: '8' })), false, 'a count outside the ask chips');
