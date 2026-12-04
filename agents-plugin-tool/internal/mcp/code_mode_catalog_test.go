@@ -162,6 +162,7 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 		t.Fatal("not enabled")
 	}
 	entry, _ := s.lookupSession(f.hosted)
+	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
@@ -340,19 +341,25 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 	s, top := doTestServer(t)
 	enableCatalogMode(t, s, top)
 	marked := mintSublead(t, s, s.root, top, "ticket-runner")
+	unmarkedLead, err := s.sessions.mint(s.root, roleLead, top)
+	if err != nil {
+		t.Fatal(err)
+	}
 	child, err := s.sessions.mint(s.root, roleLeaf, top)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	type sessionCase struct {
-		name string
-		key  string
+		name     string
+		key      string
+		expected bool
 	}
 	cases := []sessionCase{
-		{name: "top-level lead", key: top},
-		{name: "marked sublead", key: marked},
-		{name: "ordinary child", key: child},
+		{name: "top-level lead", key: top, expected: true},
+		{name: "marked sublead", key: marked, expected: true},
+		{name: "unmarked lead child", key: unmarkedLead, expected: false},
+		{name: "ordinary child", key: child, expected: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -364,16 +371,36 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 			ck, sk := s.codeModeCapabilityKeys(tc.key, entry, true)
 			docVisible := discoveryToolNames(s.codeModeDiscoveryTools(tc.key, entry, true))["whiteboard.query"]
 			catalogVisible := discoveryToolNames(s.codeModeVisibleTools(tc.key, entry, true, ck, sk))["whiteboard.query"]
-			if docVisible != catalogVisible {
-				t.Fatalf("ws/doc=%v, catalog=%v", docVisible, catalogVisible)
+			if docVisible != tc.expected || catalogVisible != tc.expected {
+				t.Fatalf("expected=%v, ws/doc=%v, catalog=%v", tc.expected, docVisible, catalogVisible)
 			}
 			block, _, _ := s.codeModeCatalog(tc.key, entry, found)
 			catalogBlockVisible := strings.Contains(block, "namespace whiteboard {") && strings.Contains(block, "function query(")
-			if catalogBlockVisible != docVisible {
-				t.Fatalf("rendered catalog contains whiteboard.query=%v, ws/doc=%v", catalogBlockVisible, docVisible)
+			if catalogBlockVisible != tc.expected {
+				t.Fatalf("expected=%v, rendered catalog=%v", tc.expected, catalogBlockVisible)
 			}
-			assertDocVisibility(t, s, tc.key, "whiteboard.query", docVisible)
+			assertDocVisibility(t, s, tc.key, "whiteboard.query", tc.expected)
 		})
+	}
+	for _, order := range [][]sessionCase{
+		{cases[1], cases[2]},
+		{cases[2], cases[1]},
+	} {
+		s.codeCatalog.mu.Lock()
+		s.codeCatalog.catalogs = map[codeCatalogKey]codeCatalogValue{}
+		s.codeCatalog.surfaces = map[codeSurfaceKey]string{}
+		s.codeCatalog.mu.Unlock()
+		for _, tc := range order {
+			entry, found := s.lookupSession(tc.key)
+			if !found {
+				t.Fatal("session record not found")
+			}
+			s.prepareCodeModeAuthority(tc.key, entry)
+			block, _, _ := s.codeModeCatalog(tc.key, entry, found)
+			if got := renderedWhiteboardQueryVisible(block); got != tc.expected {
+				t.Fatalf("cache order %s then %s: %s expected=%v got=%v", order[0].name, order[1].name, tc.name, tc.expected, got)
+			}
+		}
 	}
 
 	render := HostedRender{Harness: "claude"}
@@ -412,6 +439,38 @@ func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
 
 func renderedWhiteboardQueryVisible(text string) bool {
 	return strings.Contains(text, "namespace whiteboard {") && strings.Contains(text, "function query(")
+}
+
+func TestCodeModeCatalogWhiteboardPreparationAvoidsParentReads(t *testing.T) {
+	s, top := doTestServer(t)
+	enableCatalogMode(t, s, top)
+	intermediate, err := s.sessions.mint(s.root, roleLead, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := mintSublead(t, s, s.root, intermediate, "ticket-runner")
+	entry, found := s.lookupSession(marked)
+	if !found {
+		t.Fatal("marked sublead record not found")
+	}
+	s.prepareCodeModeAuthority(marked, entry)
+	block, _, previousSurface := s.codeModeCatalog(marked, entry, found)
+	if !renderedWhiteboardQueryVisible(block) {
+		t.Fatal("prepared marked sublead catalog omitted whiteboard.query")
+	}
+
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for _, effective := range []bool{true, false, true} {
+		s.dashboardControlEffective = effective
+		_, _, surface := s.codeModeCatalog(marked, entry, found)
+		if surface == "" {
+			t.Fatal("empty surface hash")
+		}
+		previousSurface = surface
+	}
+	if operations := wsstate.FileIOCounters()["file_io_total"] - before; operations != 0 {
+		t.Fatalf("prepared catalog surface transitions touched %d files (last surface %s)", operations, previousSurface)
+	}
 }
 
 func TestCodeModeCatalogTier1ChangesRemainFull(t *testing.T) {
