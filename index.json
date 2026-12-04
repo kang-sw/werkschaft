@@ -34,9 +34,6 @@
     "260915-bug-ticket-worker-serial-route-acquires-extra-worktree": {
       "registered_at": "2026-09-24T10:38:33Z"
     },
-    "260924-bug-ws-config-project-scope-is-machine-wide": {
-      "registered_at": "2026-12-04T03:23:50Z"
-    },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
       "registered_at": "2026-09-25T02:03:47Z"
     },
@@ -518,7 +515,14 @@
       "registered_at": "2026-12-03T22:23:58Z"
     },
     "261204-feat-supervisor-triage-schema-telemetry-and-rubric-hardening": {
-      "registered_at": "2026-12-04T08:43:48Z"
+      "registered_at": "2026-12-04T08:43:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T11:49:34Z"
+      }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
