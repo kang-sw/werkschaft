@@ -169,12 +169,47 @@ func renderWorkerPlaybook(render mcp.HostedRender, caller wsagent.AgentCaller, r
 		// wording conservative when the launched allowlist is unknown.
 		allowedTools = "compact"
 	}
-	hello := callerHello(wsdashboard.ProxyHello{Env: map[string]string{
+	// Preserve the authenticated caller's subprocess environment, including Git
+	// overrides. A nil environment denotes the daemon's environment.
+	base := caller.Config.Env
+	if base == nil {
+		base = os.Environ()
+	}
+	env := workerPlaybookEnv(base, map[string]string{
 		"WS_MCP_NAMESPACE": name, "WS_MCP_NO_AGENT": "0",
 		wsagent.EnvAllowedTools: allowedTools,
 		"WS_CACHE_HOME":         caller.Config.CacheHome, "WS_CONFIG_HOME": caller.Config.ConfigHome,
-	}, Cwd: caller.Root})
+		"WS_MAILBOX": "", "WS_MAILBOX_AUTO": "",
+	})
+	hello := callerHello(wsdashboard.ProxyHello{Env: env, Cwd: caller.Root})
 	return mcp.RenderAgentPlaybook(mcp.EnvFromMap(hello.Env), render, caller, ref, resolve)
+}
+
+// workerPlaybookEnv removes every inherited spelling of renderer-owned keys.
+// Windows folds keys after EnvFromMap sorts them, so retaining a lowercase
+// alias could otherwise replace the enforced value.
+func workerPlaybookEnv(base []string, overrides map[string]string) map[string]string {
+	env := map[string]string{}
+	for _, kv := range base {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		owned := false
+		for override := range overrides {
+			if strings.EqualFold(key, override) {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			env[key] = value
+		}
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	return env
 }
 
 // renderLeadManual is the daemon's wsagent.Options.LeadManual: the workflow

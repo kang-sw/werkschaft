@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -563,6 +564,68 @@ func TestAgentRunnerCatalogs(t *testing.T) {
 		reg := regs[want.backend]
 		if reg.LeadProfile != want.lead || reg.WorkerProfile != want.worker || reg.WorkerCapable != want.capable || reg.WorkerHTTPMCP != want.http || reg.WorkerAutoApprove != want.auto {
 			t.Errorf("%s descriptor = %+v; want %+v", want.backend, reg, want)
+		}
+	}
+}
+
+func TestWorkerPlaybookColdCloneEnvironment(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(fmt.Sprint(explicit), func(t *testing.T) {
+			root := t.TempDir()
+			runGit(t, root, "init")
+			cache, home := t.TempDir(), t.TempDir()
+			t.Setenv("WS_CACHE_HOME", cache)
+			t.Setenv("WS_CONFIG_HOME", home)
+			key, err := mcp.NewAgentKeyStore().Mint(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), root, wsagent.BackendClaude, wsconfig.Options{CacheHome: cache, ConfigHome: home, RepoRoot: root})
+			caller.PolicyKey = key
+			caller.AllowedTools = "playbook.render,agent.spawn_playbook"
+			if explicit {
+				caller.Config.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0="+root)
+			}
+			render := hostedRender(wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude], nil, nil)
+			_, err = renderWorkerPlaybook(render, caller, wsagent.AgentPlaybookRef{Stem: "ticket-reviewer-design", Size: "small"}, func(string) (string, error) { return wsagent.BackendClaude, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestWorkerPlaybookEnvRejectsCaseVariantOverrides(t *testing.T) {
+	overrides := map[string]string{
+		"WS_MCP_NAMESPACE": "wsflow", "WS_MCP_NO_AGENT": "0",
+		wsagent.EnvAllowedTools: "playbook.render", "WS_CACHE_HOME": "cache",
+		"WS_CONFIG_HOME": "config", "WS_MAILBOX": "", "WS_MAILBOX_AUTO": "",
+	}
+	base := []string{"PATH=caller-path", "SystemRoot=caller-windows", "GIT_DIR=caller-git"}
+	for key := range overrides {
+		base = append(base, key+"=inherited", strings.ToLower(key)+"=lowercase", "Ws_"+strings.TrimPrefix(key, "WS_")+"=mixed")
+	}
+	env := workerPlaybookEnv(base, overrides)
+	// Simulate Windows newProcEnv's case folding and last-value-wins behavior
+	// after EnvFromMap sorting, even when this test runs on a Unix host.
+	folded := map[string]string{}
+	for _, kv := range mcp.EnvFromMap(env) {
+		key, value, _ := strings.Cut(kv, "=")
+		folded[strings.ToUpper(key)] = value
+		for owned := range overrides {
+			if strings.EqualFold(key, owned) && key != owned {
+				t.Errorf("inherited alias survived: %q", key)
+			}
+		}
+	}
+	for key, want := range overrides {
+		if got := folded[key]; got != want {
+			t.Errorf("%s=%q, want %q", key, got, want)
+		}
+	}
+	for key, want := range map[string]string{"PATH": "caller-path", "SYSTEMROOT": "caller-windows", "GIT_DIR": "caller-git"} {
+		if got := folded[key]; got != want {
+			t.Errorf("caller %s=%q, want %q", key, got, want)
 		}
 	}
 }
