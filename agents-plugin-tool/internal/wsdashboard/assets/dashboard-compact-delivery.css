@@ -58,6 +58,10 @@
   --cm-check-fg: #34b7f1;
 }
 
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user:not(.held) > .d-acts {
+  right: 28px;
+}
+
 :root[data-compact="1"][data-cm-theme="forest"] .msg.user:not(.held) .bub::after {
   content: "" / var(--ws-cm-dl-read, "");
   position: absolute;

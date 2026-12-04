@@ -228,6 +228,30 @@ async function noLabelLeak(frame) {
         marker(received, preset, false);
         if (preset === 'forest') {
           assert.equal(received.inside.bg, scheme === 'dark' ? 'rgb(83, 189, 235)' : 'rgb(52, 183, 241)');
+          // Hovering a forest received message must reveal .d-acts without overlapping the in-bubble check.
+          const forestRow = frame.locator('.msg.user:not(.held)').filter({hasText: text}).first();
+          await forestRow.hover();
+          await frame.waitForFunction(text => {
+            const row = Array.from(document.querySelectorAll('.msg.user:not(.held)')).find(e => e.querySelector('.bub')?.textContent.trim() === text);
+            return row && parseFloat(getComputedStyle(row.querySelector('.d-acts')).opacity) > 0.5;
+          }, text);
+          const hoverGeom = await frame.evaluate(text => {
+            const row = Array.from(document.querySelectorAll('.msg.user:not(.held)')).find(e => e.querySelector('.bub')?.textContent.trim() === text);
+            const b = row.querySelector('.bub').getBoundingClientRect();
+            const a = row.querySelector('.d-acts').getBoundingClientRect();
+            const as = getComputedStyle(row.querySelector('.d-acts'));
+            const s = getComputedStyle(row.querySelector('.bub'), '::after');
+            const w = parseFloat(s.width), h = parseFloat(s.height);
+            const r = parseFloat(s.right), bot = parseFloat(s.bottom);
+            const check = {left: b.right - r - w, right: b.right - r, top: b.bottom - bot - h, bottom: b.bottom - bot};
+            return {check, toolbar: {left: a.left, right: a.right, top: a.top, bottom: a.bottom}, opacity: parseFloat(as.opacity)};
+          }, text);
+          assert.ok(hoverGeom.opacity > 0.5, 'forest hover reveals .d-acts: ' + JSON.stringify(hoverGeom));
+          assert.ok(hoverGeom.toolbar.right <= hoverGeom.check.left || hoverGeom.toolbar.left >= hoverGeom.check.right ||
+            hoverGeom.toolbar.bottom <= hoverGeom.check.top || hoverGeom.toolbar.top >= hoverGeom.check.bottom,
+            'forest hover .d-acts overlaps check: ' + JSON.stringify(hoverGeom));
+          assert.ok(hoverGeom.toolbar.left >= 0, 'forest .d-acts stays inside frame: ' + JSON.stringify(hoverGeom));
+          await page.mouse.move(1, 1);
           await frame.evaluate(() => ['--ws-cm-dl-unread','--ws-cm-dl-read'].forEach(k => document.documentElement.style.removeProperty(k)));
           marker(await sample(frame, text, false), preset, false);
         }
@@ -283,6 +307,25 @@ async function noLabelLeak(frame) {
       assert.ok(geometry.label.right <= geometry.toolbar.left || geometry.label.bottom <= geometry.toolbar.top);
       assert.ok(geometry.label.left >= 0, 'outside label stays inside narrow frame');
       assert.ok(Math.abs(geometry.label.bottom - geometry.bubbleBottom) <= 2);
+      // Forest touch/hover-none check: visible .d-acts never overlaps the bottom-right double check.
+      await appearance(page, frame, 'forest', scheme);
+      const forestText = 'Delivery forest ' + scheme;
+      const forestTouch = await frame.evaluate(text => {
+        const row = Array.from(document.querySelectorAll('.msg.user:not(.held)')).find(e => e.querySelector('.bub')?.textContent.trim() === text);
+        if (!row) throw new Error('forest row missing: ' + text);
+        const b = row.querySelector('.bub').getBoundingClientRect();
+        const a = row.querySelector('.d-acts').getBoundingClientRect();
+        const s = getComputedStyle(row.querySelector('.bub'), '::after');
+        const w = parseFloat(s.width), h = parseFloat(s.height);
+        const r = parseFloat(s.right), bot = parseFloat(s.bottom);
+        const check = {left: b.right - r - w, right: b.right - r, top: b.bottom - bot - h, bottom: b.bottom - bot};
+        return {check, toolbar: {left: a.left, right: a.right, top: a.top, bottom: a.bottom}, hoverNone: matchMedia('(hover: none)').matches};
+      }, forestText);
+      assert.equal(forestTouch.hoverNone, true);
+      assert.ok(forestTouch.toolbar.right <= forestTouch.check.left || forestTouch.toolbar.left >= forestTouch.check.right ||
+        forestTouch.toolbar.bottom <= forestTouch.check.top || forestTouch.toolbar.top >= forestTouch.check.bottom,
+        'forest touch .d-acts overlaps check: ' + JSON.stringify(forestTouch));
+      assert.ok(forestTouch.toolbar.left >= 0, 'forest touch .d-acts stays inside frame');
       assert.deepEqual(errors, []);
       await touch.close();
     }
