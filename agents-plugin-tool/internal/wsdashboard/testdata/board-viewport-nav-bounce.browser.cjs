@@ -17,9 +17,11 @@ async function board(viewport,run) {
 }
 // Records the target's viewport top and #bcol.scrollTop every animation frame;
 // `edit` ([selector, height]) resizes a node in the same task, before the first sample.
+// CENTER is the element on the band's 50% line, the one the viewport holds.
+const CENTER='@center';
 async function watch(page,selector,edit) {
   await page.evaluate(({selector,edit})=>{
-    const n=document.querySelector(selector),col=document.getElementById('bcol'),s=window.__samples=[];
+    const n=selector==='@center'?window.__center:document.querySelector(selector),col=document.getElementById('bcol'),s=window.__samples=[];
     if(edit)document.querySelector(edit[0]).style.height=edit[1];
     (function tick(){if(window.__samples!==s)return;s.push({at:n.getBoundingClientRect().top,top:col.scrollTop});requestAnimationFrame(tick);})();
   },{selector,edit});
@@ -40,6 +42,7 @@ async function steady(page,expected,why,n=100,lead=0) {
 }
 const grow=(page,id,height)=>page.evaluate(({id,height})=>document.getElementById(id).contentWindow.postMessage({grow:height},'*'),{id,height});
 const at=(page,selector)=>page.locator(selector).evaluate(n=>n.getBoundingClientRect().top);
+const center=page=>page.evaluate(()=>{window.__center=__fixture.capture().chain[0].node;return window.__center.getBoundingClientRect().top;});
 
 for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
   const label=viewport.width+'x'+viewport.height;
@@ -56,8 +59,9 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     // The pre-fix chat/wref navigation order: select, then an unfinished keep.
     await page.evaluate(()=>{const b=document.getElementById('topic-8');WsBoardAnchor.select(b,{smooth:true});window.wbHistory.keep(b);});
     await settled(page);
-    const landed=await at(page,'#topic-8');
-    await watch(page,'#topic-8');
+    // B landed; the element on its center line is what the reader sees.
+    const landed=await center(page);
+    await watch(page,CENTER);
     await grow(page,'view-above',420);await grow(page,'view-b',360);
     await page.waitForFunction(()=>document.getElementById('view-above').style.height==='420px'&&document.getElementById('view-b').style.height==='360px');
     await page.evaluate(()=>{
@@ -83,7 +87,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       WsBoardAnchor.land(n,t,true,off);return {off,t,center:c.top+col.clientTop+(col.clientHeight-r.height)/2};
     });
     assert.ok(goal.off>goal.center+200,'the item starts well below center: '+JSON.stringify(goal));
-    // A raw-offset glide runs under its pin (PINNED, not JUMPING): wait for its end.
+    // A raw-offset glide: wait for its end.
     await page.waitForFunction(t=>Math.abs(document.getElementById('bcol').scrollTop-t)<=1,goal.t);
     await settled(page);
     const landed=await at(page,'#read-12');
@@ -95,8 +99,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await steady(page,landed,label+' centered item under the frame burst',20);
     await watch(page,'#read-12',['#topic-12 .spacer','1900px']);
     await steady(page,landed,label+' centered item',100,3);
-    // Past the pin window the landing still holds: only user input releases it.
-    await page.waitForFunction(()=>!WsBoardAnchor.pinning());
+    // Later growth still holds the landed item: only user input moves the line.
     await watch(page,'#read-12',['#topic-12 .spacer','2050px']);
     await steady(page,landed,label+' centered item after the pin window',30,3);
   }));
@@ -109,7 +112,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       WsBoardAnchor.select(document.getElementById('topic-4'),{smooth:false});
     });
     await settled(page);
-    // The question/item link: a centered glide that pins the item, plus the pre-fix leaked keep.
+    // The question/item link: a centered glide to the item, plus a leaked keep token.
     const t=await page.evaluate(()=>{
       const n=document.getElementById('read-4'),col=document.getElementById('bcol'),r=n.getBoundingClientRect(),c=col.getBoundingClientRect();
       const off=r.top-c.top-col.clientTop,t=Math.max(0,col.scrollTop+off-(col.clientHeight-r.height)/2);
@@ -118,9 +121,8 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await page.waitForFunction(t=>Math.abs(document.getElementById('bcol').scrollTop-t)<=1,t);
     await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-8'),{smooth:true}));
     await settled(page);
-    assert.equal(await page.evaluate(()=>WsBoardAnchor.pinning()),false,'the topic navigation ends the item pin');
-    const landed=await at(page,'#topic-8');
-    await watch(page,'#topic-8');
+    const landed=await center(page);
+    await watch(page,CENTER);
     await grow(page,'view-topic',320);
     await page.evaluate(()=>{
       document.querySelector('#topic-7 .after').style.height='700px';

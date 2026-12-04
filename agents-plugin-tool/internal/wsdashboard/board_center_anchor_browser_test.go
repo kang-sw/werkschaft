@@ -1,0 +1,14 @@
+package wsdashboard
+
+import (
+	"testing"
+	"time"
+)
+
+// Chained every-frame acceptance for the single 50% center-line anchor:
+// dehydrate, hydrate with stub fill and frame resize, growth in the viewed
+// card, SSE morphs above, a select glide with late growth, and a wb:log
+// arrival held then applied over the history auto-fold.
+func TestBoardCenterAnchorBrowser(t *testing.T) {
+	runSnapDeckBrowserSuite(t, "testdata/board-center-anchor.browser.cjs", 180*time.Second)
+}

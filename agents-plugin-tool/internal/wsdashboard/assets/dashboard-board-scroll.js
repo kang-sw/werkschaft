@@ -53,18 +53,17 @@ function createBoardViewportModel(o) {
       var r = opt(ins, m.railInset), i = m.readingIndex(t, m.viewH, r), sp = m.heights[i] + (i < N() - 1 ? gap : 0);
       return vpMx(0, vpMn(N() - 1, i + (sp > 0 ? vpMx(0, vpMn(0.999, (t + r - cardY(i)) / sp)) : 0)));
     },
-    applyHeightUpdates: (es, refI) => {
-      var dY = 0, minI = N(), chg = false;
+    applyHeightUpdates: es => {
+      var minI = N(), chg = false;
       const one = (k, nh) => {
         var i = m.indexByKey.get(k); if (i === undefined || !(nh > 0) || !isFinite(nh)) return;
         var oh = m.heights[i]; if (Math.abs(nh - oh) < eps) { m.measured[i] = true; return; }
-        if (vpN(refI) && refI >= 0 && i < refI) dY += nh - oh;
         m.heights[i] = nh; m.measured[i] = true; chg = true; if (i < minI) minI = i;
       };
       if (es instanceof Map) es.forEach((v, k) => one(k, vpN(v) ? v : v && v.height));
       else if (Array.isArray(es)) for (var e of es) if (e) one(e.key, e.height);
       if (chg) rebuild(minI);
-      return { changed: chg, deltaY: dY, minIdx: minI };
+      return { changed: chg, minIdx: minI };
     },
     targetTopForIndex: (i, opt) => {
       if (i < 0 || i >= N()) return 0;
@@ -75,19 +74,22 @@ function createBoardViewportModel(o) {
   return m;
 }
 
-// Pure frame plan; one scroll write: jump > fix > fresh > compensation > clamp.
+// Pure frame plan; one scroll write: jump > held anchor > clamp. The held
+// anchor (hold) moved by its card's model shift plus its own shift inside the
+// card: the scroll follows it, whatever changed above it.
 function vpComputeFrame(m, input) {
-  var { flags, reading, top: seen, viewH, inset, pending, jump, fix, nextFree, nodes } = input;
-  var eps = VP_RESIZE_EPS, delta = 0, top = seen, write = false, behavior = "instant", force = false, why = "geometry", clearJump = false, armJump = false;
+  var { top: seen, viewH, inset, pending, jump, hold, nextFree, nodes } = input;
+  var eps = VP_RESIZE_EPS, top = seen, write = false, behavior = "instant", force = false, why = "geometry", clearJump = false, armJump = false;
   const moved = t => Math.abs(t - seen), indexOf = key => (key && m.indexByKey.has(key) ? m.indexByKey.get(key) : -1);
   if (pending.size) {
-    var batch = [], held = flags & VP_DIRTY.scroll ? -1 : indexOf(reading?.key);
+    var batch = [];
     pending.forEach((rec, key) => { if (rec.gen === input.gen) { batch.push({ key, height: rec.height }); input.heightCache.set(key, rec.height); } });
     pending.clear();
-    if (batch.length) delta = m.applyHeightUpdates(batch, held >= 0 ? held : m.readingIndex(seen, viewH, inset)).deltaY;
+    if (batch.length) m.applyHeightUpdates(batch);
   }
   if (jump) {
-    var index = indexOf(jump.key), target = index >= 0 ? m.targetTopForIndex(index, jump) : m.clampScroll(jump.rawTop);
+    // A node jump lands its node at its held offset: its card's Y plus its live place in the card.
+    var index = indexOf(jump.key), target = index < 0 ? m.clampScroll(jump.rawTop) : vpN(jump.relative) ? m.clampScroll(m.cardY(index) + jump.relative - jump.offset) : m.targetTopForIndex(index, jump);
     if (index < 0 && !vpN(jump.rawTop)) clearJump = true;
     else if (!(jump.smooth && jump.started)) {
       // A smooth jump already at its target never scrolls, so no scrollend would retire it: land it now.
@@ -97,21 +99,21 @@ function vpComputeFrame(m, input) {
     } else if (input.ended) { top = target; write = moved(top) >= eps; why = jump.why || "jump"; clearJump = true; }
     // Late layout moved the target under a glide: retarget it, never snap at its end.
     else if (Math.abs(target - jump.targetTop) >= eps && moved(target) >= eps) { top = jump.targetTop = target; write = force = armJump = true; behavior = "smooth"; why = jump.why || "jump"; }
-  } else if (fix && fix.index >= 0) {
-    var fixed = m.clampScroll(m.cardY(fix.index) + fix.relative - fix.offset);
-    if (moved(fixed) < 1 && Math.abs(fix.alt) >= 1) fixed = m.clampScroll(seen + fix.alt);
-    if (moved(fixed) >= 1) { top = fixed; write = true; why = fix.why || "geometry"; }
-  } else if (input.fresh && m.count > 0) { top = m.clampScroll(m.cardY(0) - inset - (input.padTop || 0)); write = moved(top) >= eps; }
-  else if (nextFree && !input.deferred && Math.abs(delta) >= eps) { top = m.clampScroll(seen + delta); write = true; }
-  else if (nextFree && !input.gesturing && moved(m.clampScroll(seen)) >= 1) { top = m.clampScroll(seen); write = true; }
+  } else {
+    var delta = hold && hold.index >= 0 ? m.cardY(hold.index) - hold.cardY + hold.shift : 0;
+    if (nextFree && Math.abs(delta) >= eps) { top = m.clampScroll(seen + delta); write = moved(top) >= eps; }
+    else if (nextFree && !input.gesturing && moved(m.clampScroll(seen)) >= 1) { top = m.clampScroll(seen); write = true; }
+  }
   var all = { start: 0, end: nodes.length - 1 }, visible = nextFree ? m.visibleRange(top, viewH, inset) : all, mountedSet = new Set(), leaving = new Set();
-  var mount = nextFree ? m.mountRange(top, viewH, input.isFree ? input.mountStart : 0, input.isFree ? input.mountEnd : -1) : all;
+  // An observer frame (settled) keeps the mounted range; the next animation frame moves it.
+  var mount = !nextFree ? all : input.settled && input.isFree && input.mountEnd >= input.mountStart ? { start: input.mountStart, end: vpMn(input.mountEnd, nodes.length - 1) } : m.mountRange(top, viewH, input.isFree ? input.mountStart : 0, input.isFree ? input.mountEnd : -1);
   for (var i = mount.start; i <= mount.end; i++) if (nodes[i]) mountedSet.add(nodes[i]);
   input.mounted.forEach(n => { if (!mountedSet.has(n)) leaving.add(n); });
   return { top, write, behavior, force, why, clearJump, armJump, visible, mount, mountedSet, leaving, topVisible: nodes.length ? m.readingIndex(top, viewH, inset) : -1 };
 }
 
-// Thin ResizeObserver adapter: inner cards only; zero DOM writes in RO.
+// Thin ResizeObserver adapter: inner cards only. A delivery runs the frame's
+// anchor hold before paint; mount changes wait for the next animation frame.
 var vpCardRO = null, vpCardROGen = 0, vpObserved = new Set(), vpColRO = null, vpFaceEl = null, vpReplyEl = null;
 const vpBox = e => e.borderBoxSize?.[0]?.blockSize ?? e.contentRect?.height ?? 0;
 const vpRO = (m, n) => { if (vpCardRO) try { vpCardRO[m](n); } catch {} };

@@ -61,8 +61,9 @@ test('shared outer history uses the funnel; inner history navigation moves only 
   const c = bridge(); vm.runInContext(boardControllerSource(), c);
   vm.runInContext(`
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
-    var a=topic(board,'a',bcol,100), h=k.keep(a,{offset:100});
-    a.y+=50; h.apply(); assert.equal(b.last,'history'); assert.equal(bcol.scrollTop,50);
+    // A board keep is an update batch: it holds no place of its own and writes nothing off the free canvas.
+    var a=topic(board,'a',bcol,100), h=k.keep(a,{offset:100}), w0=writes;
+    assert.ok(k.keeping(bcol)); a.y+=50; h.apply(); assert.equal(k.keeping(bcol),null); assert.equal(writes,w0); assert.equal(bcol.scrollTop,0);
     k.place(a,{offset:0}); assert.equal(b.last,'jump');
     var inner=board.add(new El('inner')); inner.oy='auto'; inner.clientHeight=100; inner.scrollHeight=1000;
     var item=topic(inner,'item',inner,500), before=bcol.scrollTop;
@@ -120,9 +121,10 @@ test('free-canvas writer families all attribute their outer writes to BoardScrol
   c.WsBoardAnchor.select(nodes[6], { smooth: false }); assert.equal(c.BoardScroll.last, 'jump');
   w.fireCardResize(nodes[4], nodes[4].offsetHeight + 40); w.flushRaf();
   assert.equal(c.BoardScroll.last, 'geometry');
-  const h = c.BoardScroll.keep(nodes[6]);
-  nodes[6].getBoundingClientRect = () => ({ top: 200, bottom: 500, left: 0, right: 800, width: 800, height: 300 });
-  h.apply(); assert.equal(c.BoardScroll.last, 'history');
+  // A keep batch's correction is the center anchor's geometry write.
+  const h = c.BoardScroll.keep(nodes[6]), top = bcol.scrollTop;
+  nodes[3].offsetHeight += 30; c.BoardViewport.recordCardSizes([{ target: nodes[3], borderBoxSize: [{ blockSize: nodes[3].offsetHeight }] }], c.BoardViewport.generation());
+  h.apply(); assert.equal(c.BoardScroll.last, 'geometry'); assert.equal(bcol.scrollTop, top + 30);
   const saved = bcol.scrollTop; bcol.scrollTop = 0;
   c.WsBoardAnchor.restore(); assert.equal(c.BoardScroll.last, 'restore');
   assert.equal(bcol.scrollTop, saved);
@@ -168,16 +170,16 @@ test('host and iframe find resolve inner panes without moving the outer owner; d
     current.el=outside; focusCurrent(true); assert.equal(document.documentElement.scrollTop,1110);
   `,c);
 });
-test('history pin facade uses the controller, cancellation and stale pin ends preserve a newer target',()=>{
+test('history pin facade on the board owner is inert: no observer, timer or write; the center anchor owns the place',()=>{
   const c=bridge(); vm.runInContext(boardControllerSource(),c);
   vm.runInContext(`
+    var observed=[];
+    var ResizeObserver=function(){this.observe=function(n){observed.push(n);};this.disconnect=function(){};};
     var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
-    var a=topic(board,'a',bcol,100), p=k.pin(a);
-    a.y+=20; p.apply(); assert.equal(bcol.scrollTop,20); assert.equal(b.last,'geometry');
-    var next=k.pin(a); p.end(); a.y+=10; next.apply(); assert.equal(bcol.scrollTop,30);
-    bcol.on.wheel[0]({type:'wheel',target:bcol,deltaY:10}); a.y+=10; next.apply();
-    assert.equal(bcol.scrollTop,30);
-    var stale=k.pin(a); b.dispose(); stale.apply(); assert.equal(bcol.scrollTop,30);
+    var a=topic(board,'a',bcol,100), w0=writes, p=k.pin(a);
+    assert.equal(p.done,true); a.y+=20; p.apply(); advance(2000); p.end();
+    assert.equal(writes,w0); assert.equal(bcol.scrollTop,0); assert.deepEqual(observed,[]);
+    assert.equal(k.idle(bcol),k.owner(bcol).ready());
   `,c);
 });
 test('tail navigation and native smooth cancellation stay in the funnel',()=>{
@@ -214,19 +216,5 @@ test('non-free title navigation and frame fallback instrument the actual outer s
   `+fn(dashboard('dashboard-frames.js'),'boardJump')+`
     before=writes; boardJump('p33');
     assert.equal(b.last,'jump'); assert.equal(writes,before+1);
-  `,c);
-});
-
-test('non-free pin observes siblings and the reference parent so growth above it compensates',()=>{
-  const c=bridge(); vm.runInContext(boardControllerSource(),c);
-  vm.runInContext(`
-    var observed=[], notify=null;
-    var ResizeObserver=function(fn){notify=fn;this.observe=function(n){observed.push(n);};this.disconnect=function(){};};
-    var b=window.WsBoardScroll; b.bind(bcol); b.measure(0,3500);
-    var above=bcol.add(new El('above')), a=topic(board,'a',bcol,100), p=k.pin(a);
-    assert.ok(observed.includes(above)); assert.ok(observed.includes(board)); assert.ok(observed.includes(a));
-    bcol.scrollHeight+=800; a.y+=600; notify(); advance(16);
-    assert.equal(bcol.scrollTop,600); assert.equal(b.last,'geometry');
-    p.end();
   `,c);
 });

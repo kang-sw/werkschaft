@@ -8,7 +8,7 @@
   var anchorCache = null, anchorUserScroll = 0;
 
   var VIRTUAL_NEAR_DEFAULT = 2, virtualNearSlots = VIRTUAL_NEAR_DEFAULT;
-  var virtualStore = new Map(), virtualExemptSet = new Set(), virtualExemptDirty = new Set();
+  var virtualStore = new Map(), virtualExemptSet = new Set(), virtualExemptDirty = new Set(), virtualHydrating = null;
   var virtualStats = { describes: 0, prunes: 0, fullReconciles: 0, deltaReconciles: 0, slotVisits: 0, frameIndexes: 0 };
   var VIRTUAL_ASK_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
   var VIRTUAL_KEEP_ATTRS = {
@@ -26,8 +26,8 @@
     var s = n.nodeType === 1 && n.matches && n.matches("section.topic[data-topic]") ? n : (n.closest ? n.closest("section.topic[data-topic]") : null);
     if (s && virtualExemptSet.has(s)) virtualExemptDirty.add(s);
   }
-  function virtualIsItemExempt(it) {
-    return !it || !it.isTopic || !!(it.docked || it.overviewLive || it.maximized || it.hasTerminal || it.hasActiveEdit || it.hasSelection);
+  function virtualIsItemExempt(it, node) {
+    return !it || !it.isTopic || (node && node === virtualHydrating) || !!(it.docked || it.overviewLive || it.maximized || it.hasTerminal || it.hasActiveEdit || it.hasSelection);
   }
   function virtualHasActiveEdit(s) {
     if (!s) return false;
@@ -101,7 +101,7 @@
   }
   function virtualCollapse(s, preDesc, o) {
     if (!s || s.nodeType !== 1 || !s.hasAttribute("data-topic") || s.hasAttribute("data-wb-virtual")) return false;
-    if (virtualIsItemExempt(preDesc || virtualDescribeNode(s))) return false;
+    if (virtualIsItemExempt(preDesc || virtualDescribeNode(s), s)) return false;
     var h = s.querySelector && s.querySelector(":scope > .tophead"), k = topicKey(s);
     if (!h || k === null) return false;
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
@@ -115,9 +115,43 @@
     if (!det) return false;
     virtualStore.set(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
+    virtualHoldHeight(s);
     s.setAttribute("data-wb-virtual", "1");
+    s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
+  }
+  // A dehydrated card keeps its exact measured border-box height (the model's,
+  // no layout read) until it hydrates, so mounting it collapsed moves nothing.
+  function virtualHoldHeight(s) {
+    var m = BoardViewport.model(), i = m.indexByKey.get(anchorId(s)), h = i === undefined || !m.measured[i] ? 0 : m.heights[i];
+    s.style.boxSizing = h > 0 ? "border-box" : "";
+    s.style.minHeight = h > 0 ? h + "px" : "";
+  }
+  function virtualHasPendingFrame(s) {
+    if (!s || !s.querySelectorAll || (s.getAttribute && s.getAttribute("data-size") === "fold")) return false;
+    var tdoc = null;
+    for (var c = s.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.classList && c.classList.contains("tdoc") && !c.hidden && c.getAttribute("data-wb-folded") !== "1") { tdoc = c; break; }
+    }
+    if (!tdoc || !tdoc.querySelectorAll) return false;
+    var fs = tdoc.querySelectorAll(".doc-frame[data-srcdoc]");
+    for (var i = 0; i < fs.length; i++) {
+      var f = fs[i];
+      if (f.classList && (f.classList.contains("doc-frame-next") || f.classList.contains("mockup-frame"))) continue;
+      if (!f.style || !f.style.height) return true;
+    }
+    return false;
+  }
+  function virtualSyncPendingFrame(s) {
+    if (!s || !s.removeAttribute) return;
+    if (virtualHasPendingFrame(s)) {
+      virtualHoldHeight(s);
+      s.setAttribute("data-wb-pending-frame", "1");
+    } else {
+      s.removeAttribute("data-wb-pending-frame");
+      s.style.boxSizing = s.style.minHeight = "";
+    }
   }
   function virtualSyncAttrs(live, inc) {
     var keep = ["overview-here", "flash", "wb-stuck"].filter(function (c) { return live.classList && live.classList.contains(c); });
@@ -184,12 +218,14 @@
     var k = topicKey(s);
     if (s.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) { if (typeof boardStubWant === "function") boardStubWant(s); return false; }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
+    var prevHydrating = virtualHydrating;
+    if (upd) virtualHydrating = s;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
       if (k !== null) { virtualStore.delete(k); vpInvVirtual(k); }
       if (!virtualIsNearNode(s)) virtualExemptSet.add(s);
-      if (!rec) return false;
+      if (!rec) { s.removeAttribute("data-wb-pending-frame"); s.style.boxSizing = s.style.minHeight = ""; return false; }
       var imm = !!(o && o.immediate), h = s.querySelector && s.querySelector(":scope > .tophead");
       if (rec.stashed) {
         vpSlice.call(s.childNodes || []).forEach(function (c) { if (c !== h) s.removeChild(c); });
@@ -219,10 +255,11 @@
         if (imm && typeof mountFrames === "function") mountFrames(s); else if (typeof mountFramesPaced === "function") mountFramesPaced(s);
         if (typeof indexFrames === "function") indexFrames(s);
       }
+      virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
-      if (upd) BoardScroll.applyGeometryDelta("hydrate", { layout: true });
+      if (upd) BoardScroll.applyGeometryDelta("hydrate");
       return true;
-    } finally { if (upd) BoardScroll.commitUpdate(upd); }
+    } finally { try { if (upd) BoardScroll.commitUpdate(upd); } finally { virtualHydrating = prevHydrating; } }
   }
   function virtualNodeContainsId(n, id) {
     if (!n || (n.nodeType !== 1 && n.nodeType !== 11)) return false;
@@ -292,7 +329,7 @@
     for (i = 0; i < nodes.length; i++) {
       var n = nodes[i], d = virtualDescribeNode(n);
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
-      if (virtualIsItemExempt(d)) { virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
+      if (virtualIsItemExempt(d, n)) { virtualExemptSet.add(n); if (d.collapsed) plan.push({ n: n, hyd: true }); continue; }
       virtualExemptSet.delete(n);
       if (!d.collapsed) plan.push({ n: n, d: d, snap: virtualCaptureForCollapse(n, !!cold) });
     }

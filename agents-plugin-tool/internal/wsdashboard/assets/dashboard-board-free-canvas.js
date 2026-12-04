@@ -8,7 +8,7 @@
   function vpDelAttr(e, k) { if (e && e.hasAttribute && e.hasAttribute(k)) e.removeAttribute(k); }
   function vpSetStyle(e, k, v) { if (e && e.style && e.style[k] !== v) e.style[k] = v; }
   function vpPx(v) { return Math.round(v * 100) / 100 + "px"; }
-  function vpIsMaximized(e) { return !!(e && e.hasAttribute && e.hasAttribute("data-max")); }
+  function vpIsMaximized(e) { return !!(e && e.hasAttribute && (e.hasAttribute("data-max") || e.hasAttribute("data-has-panel-max"))); }
   // Exempt cards (live widgets, active edits) park instead of hiding; inert overview placeholders hide cleanly.
   function vpParks(card) { return !vpHas(card, "data-overview-placeholder") && (!card.hasAttribute("data-topic") || virtualIsItemExempt(virtualDescribeNode(card))); }
 
@@ -105,14 +105,7 @@
       if (col) BoardViewportDOM.scroll(col, 0, "instant", true);
     }
   };
-  // `off` is n's offset before the jump; the pin holds n where the jump lands
-  // it: measured live after an instant jump, off + from - t for a glide.
+  // `off` is n's offset before the jump; the jump holds n where it lands it.
   function freeLandTarget(n, t, smooth, off) {
-    if (typeof t !== "number") return BoardViewport.select(n, t);
-    var col = $("bcol"), from = col.scrollTop;
-    if (smooth && off == null) off = vpTop(n) - BoardViewportDOM.origin(col);
-    var ok = BoardScroll.jump(t, { behavior: smooth ? "smooth" : "instant", force: true });
-    var maxTop = Math.max(0, (col.scrollHeight || 0) - (col.clientHeight || 0));
-    BoardViewport.pin(n, smooth ? off + from - Math.min(maxTop, Math.max(0, t)) : undefined);
-    return ok || true;
+    return typeof t !== "number" ? BoardViewport.select(n, t) : BoardViewport.land(n, t, smooth, off);
   }

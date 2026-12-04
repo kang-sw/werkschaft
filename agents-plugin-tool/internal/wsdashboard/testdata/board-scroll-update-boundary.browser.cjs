@@ -41,39 +41,42 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await frames(page,6);await reading(page,'#read-2');
     const base=await position(page,'#read-2');
     const innerBase=await position(page,'#transaction-inner-ref');
-    await page.evaluate(()=>{
+    // A batch is synchronous: begin, the nested work and the commit share one
+    // task (a token left open past it is closed by the next frame).
+    const early=await page.evaluate(()=>{
       __writes=[];__trace=[];
-      window.__outer=WsBoardScroll.beginUpdate('browser-parent');
-      window.__history=__fixture.keep(document.querySelector('#read-2'),{scroller:document.getElementById('bcol')});
-      window.__nested=WsBoardScroll.beginUpdate('browser-child');
+      const outer=WsBoardScroll.beginUpdate('browser-parent');
+      const history=__fixture.keep(document.querySelector('#read-2'),{scroller:document.getElementById('bcol')});
+      const nested=WsBoardScroll.beginUpdate('browser-child');
       const inner=document.getElementById('transaction-inner'),ref=document.getElementById('transaction-inner-ref');
-      window.__historyInner=__fixture.keep(ref,{scroller:inner,offset:ref.getBoundingClientRect().top-inner.getBoundingClientRect().top});
+      const historyInner=__fixture.keep(ref,{scroller:inner,offset:ref.getBoundingClientRect().top-inner.getBoundingClientRect().top});
       const prepend=document.createElement('div');prepend.style.height='60px';inner.prepend(prepend);
       document.querySelector('#topic-2 .spacer').style.height='170px';
-    });
-    await updateAbove(page,'full','full-1');
-    const early=await page.evaluate(()=>{
-      WsBoardScroll.commitUpdate(window.__nested);
-      window.__history.apply();
-      window.__historyInner.apply();
+      const f=__fixture.html(),n=f.querySelector('#topic-0');
+      n.setAttribute('data-th','full-1');n.querySelector('.spacer').style.height='180px';n.setAttribute('data-accepted','full-1');
+      __fixture.update(Array.from(f.childNodes).map(n=>n.outerHTML||n.textContent).join(''),'full-1');
+      WsBoardScroll.commitUpdate(nested);
+      history.apply();historyInner.apply();
       __fixture.flush();
-      return {writes:__writes.length,keeping:!!WsBoardScroll.keeping()};
-    });
-    assert.equal(early.writes,0,'depth-close/history cannot restore before outer layout');
-    assert.equal(early.keeping,true,'outer handle remains open');
-    assert.equal(await page.locator('#transaction-inner').evaluate(n=>n.scrollTop),100,'independent inner restoration completes while outer transaction remains open');
-    await page.evaluate(()=>{
-      WsBoardScroll.commitUpdate(window.__outer);
+      const early={writes:__writes.length,keeping:!!WsBoardScroll.keeping(),inner:inner.scrollTop};
+      WsBoardScroll.commitUpdate(outer);
       const sequential=WsBoardScroll.beginUpdate('browser-sequential');
       document.querySelector('#topic-1 .spacer').style.height='150px';
       WsBoardScroll.commitUpdate(sequential);
+      return early;
     });
+    assert.equal(early.writes,0,'depth-close/history cannot restore before outer layout');
+    assert.equal(early.keeping,true,'outer handle remains open');
+    assert.equal(early.inner,100,'independent inner restoration completes while outer transaction remains open');
     await frames(page,8);
     close(await position(page,'#read-2'),base,'first pre-mutation reading offset '+await page.evaluate(()=>JSON.stringify({trace:__trace,writes:__writes})));
     const result=await page.evaluate(()=>({trace:__trace,writes:__writes.length,keeping:!!WsBoardScroll.keeping()}));
     assert.equal(result.keeping,false,'all transaction handles closed');
     close(await position(page,'#transaction-inner-ref'),innerBase,'inner restoration stays independent of outer reading compensation');
-    assert.ok(result.writes<=1,'nested/sequential/frame batch has one outer correction '+JSON.stringify(result));
+    // The nested pair closes as one batch, the sequential one as another: one
+    // outer correction each, in its own commit's frame, none from later frames.
+    const outers=result.trace.map((s,i)=>s==='outer'?result.trace.lastIndexOf('commit',i):-1).filter(i=>i>=0);
+    assert.ok(result.writes<=2&&new Set(outers).size===outers.length,'one outer correction per closed batch '+JSON.stringify(result));
     assert.ok(result.trace.findIndex(s=>s.startsWith('begin:'))<result.trace.indexOf('morph'),'capture precedes production morph');
     const write=result.trace.indexOf('outer');
     if(write>=0)assert.ok(result.trace.lastIndexOf('layout',write)>=0,'layout precedes outer restoration');
@@ -111,13 +114,12 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     assert.equal(await page.evaluate(()=>__writes.length),0,'duplicate height/RO cannot count the delta twice');
   }));
 
-  for(const late of [false,true])test(label+(late?' post-TTL':' pre-TTL')+' Mermaid/image growth, synchronous RO and no painted displaced reading frame',()=>board(viewport,async page=>{
+  for(const late of [false,true])test(label+(late?' long after landing':' right after landing')+' Mermaid/image growth, synchronous RO and no painted displaced reading frame',()=>board(viewport,async page=>{
     await page.evaluate(()=>{
       const pre=document.createElement('pre');pre.className='mermaid';pre.textContent='graph TD; A[Start] --> B[Late render];';
       document.querySelector('#topic-2 .before').appendChild(pre);
     });
     await landed(page,2,late);await reading(page,'#read-2');
-    assert.equal(await page.evaluate(()=>WsBoardAnchor.pinning()),!late,'landing-assistance state before asynchronous growth');
     const base=await position(page,'#read-2');
     await page.evaluate(()=>{
       __writes=[];__ro=[];window.__paint=[];
@@ -131,16 +133,13 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await frames(page,8);
     close(await position(page,'#read-2'),base,'RO-only growth preserves reading');
     const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.map(w=>w.frame)};});
-    assert.ok(mermaid.ro.every(r=>r.writes===0),'card RO performs zero synchronous writes');
-    // Decision 16: Frame 1's RO (after layout) only queues runFrame, behind
-    // check()'s own Frame 2 rAF, so paint[0] and paint[1] sample before the
-    // correction. It must land in Frame 2 (paint[1]'s rAF), not later, and
-    // every sample from Frame 3 on stays balanced with no further correction.
+    // Frame 1's card RO (after layout, before paint) runs the frame itself:
+    // paint[0] samples the unpainted pre-RO layout, the single correction
+    // lands inside that RO, and every later sample stays balanced.
     const stamps=mermaid.paint.map(p=>p.stamp);
-    assert.ok(mermaid.writes.length>0,'the growth is corrected (Frame 2 checks are not vacuous)');
-    assert.ok(mermaid.writes.every(f=>f===stamps[1]),'correction lands in Frame 2: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
-    mermaid.paint.slice(2).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
-    assert.ok(mermaid.writes.length<=1,'RO plus scheduled settlement correct once');
+    assert.equal(mermaid.ro.reduce((s,r)=>s+r.writes,0),1,'the card RO corrects synchronously, once: '+JSON.stringify(mermaid.ro));
+    assert.ok(mermaid.writes.length===1&&mermaid.writes[0]===stamps[0],'correction lands in Frame 1: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
+    mermaid.paint.slice(1).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
     await page.evaluate(()=>{__writes=[];});
     await renderMermaid(page);
     await page.waitForFunction(()=>document.querySelector('#topic-2 pre.mermaid[data-processed="true"] svg'));
@@ -193,15 +192,18 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     });
     await frames(page,6);close(await position(page,'#topic-2'),cardBase,'stable topic retains captured relative reading point');
     await reading(page,'#topic-2');
-    const nextBase=await position(page,'#topic-3');
+    // The held card removed: the scroll stays, the content below closes over
+    // it, and the survivor drawn on the line holds from then on.
+    const scrolled=await top(page);
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('remove-primary');
       document.getElementById('topic-2').remove();__fixture.settle();WsBoardScroll.commitUpdate(t);
     });
-    await frames(page,6);close(await position(page,'#topic-3'),nextBase,'next surviving key uses its own captured offset');
+    await frames(page,6);close(await top(page),scrolled,'removing the held card leaves the scroll');
+    const hand=await handed(page,'removed held card');
     await page.evaluate(()=>{document.querySelector('#topic-1 .spacer').style.height='190px';});
     await frames(page,8);
-    close(await position(page,'#topic-3'),nextBase,'neighbor baseline survives subsequent late growth without recapture');
+    close(await page.evaluate(()=>__center.getBoundingClientRect().top),hand.y,'survivor holds through later growth above it, without recapture');
     await reading(page,'#topic-3');
     const previousBase=await position(page,'#topic-1');
     await page.evaluate(()=>{
@@ -241,28 +243,38 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     assert.ok(await page.evaluate(()=>__writes.length)<=mid.writes,'quiet recovery applies no extra write after in-flight compensation');
   }));
 
-  test(label+' fresh fallback with distant evicted survivors, widget-only and empty board',()=>board(viewport,async page=>{
+  // The held card removed: the line passes to the survivor drawn on it, which
+  // holds from then on without a repeated correction.
+  async function handed(page,why) {
+    const hand=await page.evaluate(()=>{
+      const c=__fixture.capture(),n=c&&c.chain[0].node;window.__center=n;
+      return c&&{key:c.key,y:n.getBoundingClientRect().top,drawn:n.isConnected&&!n.closest('[data-wb-offwindow]')};
+    });
+    assert.ok(hand&&hand.drawn,why+': a drawn survivor holds the line '+JSON.stringify(hand));
+    await page.evaluate(()=>{__writes=[];__fixture.settle();});
+    await frames(page,6);
+    assert.equal(await page.evaluate(()=>__writes.length),0,why+': the handed-over line needs no repeated correction');
+    close(await page.evaluate(()=>__center.getBoundingClientRect().top),hand.y,why+': the survivor stays on the line');
+    return hand;
+  }
+
+  test(label+' removed neighborhood, widget-only and empty board hand the line to a survivor',()=>board(viewport,async page=>{
     await landed(page,12);await reading(page,'#read-12');
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('remove-neighborhood'),info=WsBoardAnchor.windowInfo();
       info.list.slice(info.start,info.end+1).forEach(n=>n.remove());__fixture.settle();WsBoardScroll.commitUpdate(t);
     });
     await frames(page,8);
-    const fresh=await page.evaluate(()=>{
-      const n=WsBoardAnchor.windowInfo().list[0],col=document.getElementById('bcol');
-      return {y:n.getBoundingClientRect().top,line:col.getBoundingClientRect().top+__fixture.pad(),mounted:!n.hasAttribute('data-wb-offwindow')};
-    });
-    assert.equal(fresh.mounted,true,'first distant survivor is hydrated as fresh landing');
-    close(fresh.y,fresh.line,'uncaptured old survivor receives deterministic fresh landing');
+    await handed(page,'distant survivors');
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('widget-only'),b=document.getElementById('r-board');
       b.innerHTML='<div class="bcard" data-card="fresh-widget" id="fresh-widget" style="height:280px">Widget</div><div class="bcard" data-card="widget-2" style="height:280px">Widget 2</div>';
       __fixture.settle();WsBoardScroll.commitUpdate(t);
     });
     await frames(page,8);
-    const widget=await page.evaluate(()=>({y:document.getElementById('fresh-widget').getBoundingClientRect().top,
-      line:document.getElementById('bcol').getBoundingClientRect().top+__fixture.pad()}));
-    close(widget.y,widget.line,'widget-only first eligible card is fresh anchor');
+    const widget=await handed(page,'widget-only');
+    assert.ok(['c:fresh-widget','c:widget-2'].includes(widget.key),'a widget card holds the line '+widget.key);
+    assert.equal(await top(page),0,'the short widget board clamps to its start');
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('empty');document.getElementById('r-board').replaceChildren();__fixture.settle();WsBoardScroll.commitUpdate(t);
     });
@@ -274,7 +286,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
   }));
 
 
-  test(label+' widget-only distant-survivor fresh fallback defers during wheel and retains late reading baseline',()=>board(viewport,async page=>{
+  test(label+' widget neighborhood removed during a wheel hands the line to a survivor that holds through late growth',()=>board(viewport,async page=>{
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('install-widget-board'),b=document.getElementById('r-board');
       b.innerHTML=Array.from({length:30},(_,i)=>'<div class="bcard" data-card="widget-'+i+'" id="widget-'+i+'" style="height:420px"><p>Widget '+i+'</p></div>').join('');
@@ -292,21 +304,22 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       __fixture.settle();WsBoardScroll.commitUpdate(t);
     });
     await frames(page,2);
-    assert.equal(await page.evaluate(()=>__writes.length),0,'widget fresh landing waits for gesture quiet '+await page.evaluate(()=>JSON.stringify(__writes)));
+    // The survivor's newly measured neighbours above it are held for: at most one write a frame.
+    const mid=await page.evaluate(()=>({writes:__writes,state:WsBoardScroll.state()}));
+    assert.equal(mid.state,'GESTURING');
+    assert.equal(new Set(mid.writes.map(w=>w.frame)).size,mid.writes.length,'at most one correction per frame '+JSON.stringify(mid.writes));
     await settled(page);
-    const first=await page.evaluate(()=>{
-      const n=WsBoardAnchor.cards()[0],col=document.getElementById('bcol');
-      return {id:n.id,y:n.getBoundingClientRect().top,line:col.getBoundingClientRect().top+__fixture.pad()};
-    });
-    close(first.y,first.line,'uncaptured evicted widget receives fresh inset landing');
+    const hand=await handed(page,'widget survivor');
     await integrity(page);
-    await page.evaluate(()=>{__writes=[];__fixture.settle();});
-    await frames(page,6);
-    assert.equal(await page.evaluate(()=>__writes.length),0,'fresh widget landing does not repeat');
-    // No remember, selection or history recapture between landing and growth.
-    await page.evaluate(id=>{document.getElementById(id).style.height='510px';},first.id);
+    // No remember, selection or history recapture between the hand-over and growth above it.
+    const above=await page.evaluate(()=>{
+      const card=__center.closest('.bcard'),list=WsBoardAnchor.windowInfo().list,prev=list[list.indexOf(card)-1];
+      if(!prev||prev.hasAttribute('data-wb-offwindow'))return null;
+      prev.style.height='510px';return prev.id;
+    });
+    assert.ok(above,'a drawn card above the survivor grows');
     await frames(page,8);
-    close(await position(page,'#'+first.id),first.y,'fresh widget baseline survives independent late resize');
+    close(await page.evaluate(()=>__center.getBoundingClientRect().top),hand.y,'survivor holds through independent late growth above it');
   }));
 
   test(label+' hide/show and reset invalidate old session tokens',()=>board(viewport,async page=>{
