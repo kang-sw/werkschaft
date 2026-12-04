@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "继续执行重试已用尽",
   "js.quota.title.ready": "已达到使用限额",
   "js.quota.title.scheduled": "已预约继续执行",
+  "js.rail.menu.openfolder": "在文件管理器中打开",
   "js.rail.archive.busy": "仍在检查会话，暂时无法归档。请稍后再试。",
   "js.rail.archive.failed": "未能停止会话，因此无法归档。会话保持原样。",
   "js.rail.attention": "新问题",
