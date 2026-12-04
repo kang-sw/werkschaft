@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "未读",
+  "js.cm.delivery.read": "已读",
   "js.settings.key.dashboard.companion_messenger_theme.label": "消息主题",
   "js.settings.key.dashboard.companion_messenger_theme.description": "消息窗口和紧凑对话框的配色预设。仅应用全局值。",
   "js.settings.key.dashboard.companion_messenger_theme.default": "默认",

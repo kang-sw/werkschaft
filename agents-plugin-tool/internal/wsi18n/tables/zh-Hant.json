@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "未讀",
+  "js.cm.delivery.read": "已讀",
   "js.settings.key.dashboard.companion_messenger_theme.label": "訊息主題",
   "js.settings.key.dashboard.companion_messenger_theme.description": "訊息視窗和精簡對話框的配色預設。僅套用全域值。",
   "js.settings.key.dashboard.companion_messenger_theme.default": "預設",

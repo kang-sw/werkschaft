@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "未読",
+  "js.cm.delivery.read": "既読",
   "js.settings.key.dashboard.companion_messenger_theme.label": "メッセンジャーのテーマ",
   "js.settings.key.dashboard.companion_messenger_theme.description": "メッセージウィンドウとコンパクトな会話フレームの配色。グローバル値のみ適用されます。",
   "js.settings.key.dashboard.companion_messenger_theme.default": "標準",

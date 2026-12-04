@@ -1,0 +1,98 @@
+/* Delivery follows the held / committed DOM through client acknowledgement and region swaps. */
+:root[data-compact="1"][data-cm-theme="butter"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="skyline"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="channel"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="mint"] .d-outbox-row .spin,
+:root[data-compact="1"][data-cm-theme="forest"] .d-outbox-row .spin {
+  color: var(--cm-accent);
+}
+
+:root[data-compact="1"][data-cm-theme="default"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="butter"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="skyline"] .msg.user.held .bub {
+  background: color-mix(in srgb, var(--ws-compact-user-bg) 58%, var(--ws-compact-bg));
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user.held .bub {
+  background: color-mix(in srgb, var(--wb-fg) 6%, var(--ws-compact-bg));
+  border-radius: 6px;
+  padding: 4px 8px 19px;
+  box-shadow: none;
+}
+
+:root[data-compact="1"][data-cm-theme="default"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="butter"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="skyline"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user.held .bub,
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user .bub {
+  position: relative;
+  padding-bottom: 19px;
+}
+
+:root[data-compact="1"][data-cm-theme="default"] .msg.user.held .bub::after,
+:root[data-compact="1"][data-cm-theme="butter"] .msg.user.held .bub::after,
+:root[data-compact="1"][data-cm-theme="skyline"] .msg.user.held .bub::after,
+:root[data-compact="1"][data-cm-theme="channel"] .msg.user.held .bub::after,
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user.held .bub::after {
+  content: "" / var(--ws-cm-dl-unread, "");
+  position: absolute;
+  right: 9px;
+  bottom: 3px;
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--ws-compact-user-fg) 62%, var(--ws-compact-user-bg));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user.held .bub::after {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 13l4 4L15 8'/%3E%3C/svg%3E");
+}
+
+:root[data-compact="1"][data-cm-theme="forest"]:not([data-theme="light"]) .msg.user {
+  --cm-check-fg: #53bdeb;
+}
+
+:root[data-compact="1"][data-cm-theme="forest"][data-theme="light"] .msg.user {
+  --cm-check-fg: #34b7f1;
+}
+
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user:not(.held) > .d-acts {
+  right: 28px;
+}
+
+:root[data-compact="1"][data-cm-theme="forest"] .msg.user:not(.held) .bub::after {
+  content: "" / var(--ws-cm-dl-read, "");
+  position: absolute;
+  right: 9px;
+  bottom: 3px;
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+  background-color: var(--cm-check-fg, var(--cm-accent));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 13l4 4L15 8M9 13l4 4L22 8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+:root[data-compact="1"][data-cm-theme="mint"] .msg.user {
+  position: relative;
+  max-width: min(86%, calc(100% - 9em));
+}
+
+:root[data-compact="1"][data-cm-theme="mint"] .msg.user::after {
+  content: var(--ws-cm-dl-read, "");
+  position: absolute;
+  right: calc(100% + 6px);
+  bottom: 1px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--cm-accent);
+}
+
+:root[data-compact="1"][data-cm-theme="mint"] .msg.user.held::after {
+  content: var(--ws-cm-dl-unread, "");
+  color: var(--cm-time-fg);
+}

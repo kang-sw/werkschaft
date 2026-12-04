@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Non lu",
+  "js.cm.delivery.read": "Lu",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Thème de messagerie",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Palette de couleurs pour la fenêtre de messagerie et la conversation compacte. Seule la valeur globale s’applique.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Par défaut",
