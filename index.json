@@ -34,6 +34,9 @@
     "260915-bug-ticket-worker-serial-route-acquires-extra-worktree": {
       "registered_at": "2026-09-24T10:38:33Z"
     },
+    "260924-bug-ws-config-project-scope-is-machine-wide": {
+      "registered_at": "2026-12-04T03:23:50Z"
+    },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
       "registered_at": "2026-09-25T02:03:47Z"
     },
