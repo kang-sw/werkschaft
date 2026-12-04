@@ -840,6 +840,12 @@ class EncodingAndStagedMetadataTest(unittest.TestCase):
 
 
 class OutOfJobTest(unittest.TestCase):
+    def setUp(self):
+        self.job_patch = mock.patch.object(dev, '_WindowsLaunchJob')
+        self.job_mock = self.job_patch.start()
+        self.job_mock.return_value.__enter__.return_value.name = "test-job"
+        self.addCleanup(self.job_patch.stop)
+
     def test_flags_and_errors(self):
         import ctypes
         kernel = mock.Mock()
@@ -892,6 +898,7 @@ class OutOfJobTest(unittest.TestCase):
             result = dev._run_windows_out_of_job(argv, dict(os.environ, WS_MCP_NAMESPACE="a'b & % !"), 10)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (7, 'out\ufffd', 'err'))
         self.assertTrue(all(not root.exists() for root in roots))
+        self.job_mock.return_value.__exit__.assert_called()
 
     def test_timeout_and_create_failure(self):
         for failure in (False, True):
@@ -926,7 +933,9 @@ class OutOfJobTest(unittest.TestCase):
                 self.assertEqual(env['WS_SKILLS_ROOT'], str(dev.DAEMON_PACKAGE / 'skills'))
                 self.assertTrue(env['WS_MCP_HOLDER_PYTHON'])
 
+    @unittest.skipUnless(sys.platform == 'win32', 'real Windows Job runner')
     def test_runner_executes_exact_argv_and_env(self):
+        self.job_patch.stop()
         real_run = dev.subprocess.run
         real_temp = tempfile.TemporaryDirectory
         roots = []
@@ -946,6 +955,31 @@ class OutOfJobTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), value)
         self.assertEqual(result.stderr.strip(), value)
         self.assertFalse(roots[0].exists())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'real WMI timeout lifecycle')
+    def test_real_wmi_timeout_leaves_no_starter(self):
+        import ctypes
+        from ctypes import wintypes
+        self.job_patch.stop()
+        with tempfile.TemporaryDirectory() as outer:
+            pidfile = Path(outer) / 'pid'
+            code = "import os,pathlib,time; pathlib.Path(" + repr(str(pidfile)) + ").write_text(str(os.getpid())); time.sleep(60)"
+            with self.assertRaises(dev.subprocess.TimeoutExpired):
+                dev._run_windows_out_of_job([sys.executable, '-c', code], dict(os.environ), 4)
+            self.assertTrue(pidfile.exists(), 'probe must reach the sleeping starter')
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenProcess(0x1000, False, int(pidfile.read_text()))
+            if handle:
+                try:
+                    status = wintypes.DWORD()
+                    self.assertTrue(kernel.GetExitCodeProcess(handle, ctypes.byref(status)))
+                    self.assertNotEqual(status.value, 259, 'starter must have exited before timeout returns')
+                finally:
+                    kernel.CloseHandle(handle)
 
 
 if __name__ == "__main__":
