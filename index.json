@@ -570,7 +570,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T14:49:52Z"
+        "touched_at": "2026-12-04T14:51:30Z",
+        "impl": {
+          "branch": "impl/develop/foe-duty-woozy"
+        }
       }
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
