@@ -68,8 +68,14 @@
     return null;
   }
   // pageAt is the page the gallery shows under (x, y), {pos, el}: none on
-  // the narrow view's Page 0, where the board shows through.
-  function pageAt(x, y) {
+  // the narrow view's Page 0, where the board shows through. With host
+  // (#conv-pages) it reads the conversation gallery: its user page in view,
+  // {tab, el}, none on its Page 0.
+  function pageAt(x, y, host) {
+    if (host) {
+      var v = cv && cvViews[cv.active], pg = v && v.pageEls[cv.active];
+      return pg && !pg.hasAttribute("data-cv-off") && inside(rectOf(host), x, y) ? { tab: cv.active, el: pg } : null;
+    }
     if (!galEl || galEl.hidden || !inside(rectOf(viewEl), x, y)) return null;
     var pos = curPos();
     if (pos < 0) return null;
@@ -82,21 +88,22 @@
   function boardShown() { return !(lay && lay.narrow) || curPos() < 0; }
   // paneZone reads a drop on the docked page shown (page el) at (x, y):
   // the pane under the pointer and its zone (WsGallery.zone: the nearest
-  // edge splits it; the center swaps the two, offered only to a docked
-  // pane, so a board item never unpins the pane it lands on), or null (a
-  // divider, the dragged pane itself).
-  function paneZone(el, x, y, d) {
+  // edge splits it; the center swaps the two, offered (center) only to a
+  // pane of the dragged unit's own gallery, so a drop never unpins the pane
+  // it lands on), or null (a divider, the dragged pane itself).
+  function paneZone(el, x, y, d, center) {
     var p = Array.prototype.filter.call(el.querySelectorAll(".gal-pane[data-ref]"), function (n) { return inside(rectOf(n), x, y); })[0];
     var ref = p && p.getAttribute("data-ref");
     if (!p || ref === refOf(d.unit)) return null;
-    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, docked(d.unit)), pane: p };
+    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, center), pane: p };
   }
   // drawZone shows the preview of a zone drop over its pane (null hides
-  // it): the half on the zone's side, the whole pane for the center. The
-  // pane carries data-dz meanwhile.
+  // it): the half on the zone's side, the whole pane for the center, over
+  // to.host (the conversation's pages) or the gallery's viewport. The pane
+  // carries data-dz meanwhile.
   var zoneEl = null, zonePane = null;
   function drawZone(to) {
-    var p = to && to.pane;
+    var p = to && to.pane, host = to && to.host || viewEl;
     if (zonePane && zonePane !== p) zonePane.removeAttribute("data-dz");
     zonePane = p || null;
     if (!p) {
@@ -108,8 +115,8 @@
       zoneEl = mk("div", "gal-overlay");
       zoneEl.setAttribute("aria-hidden", "true");
     }
-    if (zoneEl.parentNode !== viewEl) viewEl.appendChild(zoneEl);
-    var r = rectOf(p), v = rectOf(viewEl), z = to.zone, I = 3;
+    if (zoneEl.parentNode !== host) host.appendChild(zoneEl);
+    var r = rectOf(p), v = rectOf(host), z = to.zone, I = 3;
     var w = z === "left" || z === "right" ? r.width / 2 : r.width, h = z === "top" || z === "bottom" ? r.height / 2 : r.height;
     zoneEl.setAttribute("data-dz", z);
     zoneEl.style.left = (r.left - v.left + (z === "right" ? r.width - w : 0) + I) + "px";
@@ -121,20 +128,22 @@
   // over reads the drop at the pointer: a rail dot (the narrow view's home
   // dot undocks, a page's dot appends to that page, + docks on a new page),
   // the page the gallery shows (+ docks on a new page; on a docked page a
-  // pane's zone, paneZone), or the board's open flow. A drop that leaves
-  // the item where it stands lights nothing.
+  // pane's zone, paneZone), or the board's open flow; the conversation
+  // gallery reads its own drops first (cvDropAt). A drop that leaves the
+  // item where it stands lights nothing.
   function over(x, y) {
     var d = dg;
     d.x = x; d.y = y;
-    var to = null, scr = null, lightEl = null, hit = dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y);
-    if (cvShell && !cvShell.hasAttribute('data-cv-off') && inside(rectOf(cvShell), x, y)) { /* Page 0 is permanent. */ }
+    var to = null, scr = null, lightEl = null, cvTo = cvDropAt(x, y, d);
+    var hit = cvTo === undefined ? dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y) : null;
+    if (cvTo !== undefined) { to = cvTo; lightEl = cvTo && cvTo.light || null; }
     else if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
-      if (d.globalOk) { to = { gal: "global" }; lightEl = globalGroupEl; }
+      if (d.globalOk) { to = { gal: "global" }; lightEl = hit.mirror ? hit.el : globalGroupEl; }
     } else if (hit && hit.el !== plusEl && hit.el.classList.contains("gal-page")) {
       if (hit.el.classList.contains("gal-sys-page")) { to = { gal: "dock" }; lightEl = hit.el; }
       else if (hit.el.classList.contains("gal-global-page")) {
         if (d.globalOk) { to = { gal: "global" }; lightEl = hit.el; }
-      } else to = paneZone(hit.el, x, y, d);
+      } else to = paneZone(hit.el, x, y, d, d.unit.pinned > 0);
     } else if (hit) {
       var cur = G.pageOf(gal, refOf(d.unit));
       if (hit.el && hit.el.classList.contains("sys")) to = null;
@@ -150,12 +159,14 @@
       to = docked(d.unit) ? { gal: "unpin" } : null;
     }
     d.to = to;
-    var hitDot = hit && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
+    // The strip's mirror of the rail neither springs nor previews.
+    var hitDot = hit && !hit.mirror && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
     var previewEl = hitDot ? hitDot.el : (hit && hit.globalGroup && d.globalOk ? (globalDropEmptyEl && globalDropEmptyEl.parentNode ? globalDropEmptyEl : globalGroupEl) : null);
     spring(hitDot);
     if (window.WsGalPreview && window.WsGalPreview.dragOver) window.WsGalPreview.dragOver(previewEl, to);
     markDrop(lightEl);
-    drawZone(to && to.gal === "place" ? to : null);
+    drawZone(to && to.pane ? to : null);
+    cvDropLine(to ? to.line : null);
     d.scr = scr;
     var sr = rectOf(scr);
     d.edge = sr ? (y < sr.top + EDGE ? -1 : y > sr.bottom - EDGE ? 1 : 0) : 0;
@@ -172,16 +183,19 @@
     if (d.scr.scrollTop !== was) over(d.x, d.y);
   }
   function dragStart(e) {
-    if (!opt || overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     var t = e.target;
     if (!t.closest || t.closest("button, a, input, textarea, select, summary, label")) return;
     var head = t.closest(".tbar, .bc-hd");
     if (!head) return;
     var el = head.classList.contains("bc-hd") ? head.closest(".bcard") : head.closest("section.topic");
     if (!el || el.hasAttribute("data-max") || !(isCard(el) || topicName(el) !== null)) return;
-    var u = unitOf(el);
-    if (!u) return;
-    dg = { el: el, head: head, unit: u, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
+    dragFrom(e, el, head, unitOf(el), null);
+  }
+  // dragFrom presses unit u (element el) by handle head: a card or topic
+  // header, or a conversation strip's user dot (tab, which drags its tab).
+  function dragFrom(e, el, head, u, tab) {
+    if (!u || !opt || overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
+    dg = { el: el, head: head, unit: u, tab: tab, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
     if (dg.touch) dg.timer = setTimeout(function () { if (dg && !dg.on) dragBegin(); }, HOLD);
   }
   function dragBegin() {
@@ -192,6 +206,7 @@
     if (galEl) galEl.classList.toggle("gal-drag-global-ok", d.globalOk);
     try { d.head.setPointerCapture(d.id); } catch (x) { /* no capture: the moves still land on the document */ }
     d.el.classList.add("bdrag");
+    if (d.tab) { d.head.parentNode.classList.add("is-dragging"); if (cvPrev) cvPrev.hide(); }
     doc.documentElement.setAttribute("data-bdrag", "");
     if (opt.drag) opt.drag(true);
     relayout();
@@ -225,17 +240,22 @@
     clearTimeout(d.timer);
     if (!d.on) return;
     d.el.classList.remove("bdrag");
+    if (d.tab && d.head.parentNode) d.head.parentNode.classList.remove("is-dragging");
     doc.documentElement.removeAttribute("data-bdrag");
     if (galEl) galEl.classList.remove("gal-drag-global-ok");
     markDrop(null);
     drawZone(null);
+    cvDropLine();
     unspring();
     if (window.WsGalPreview && window.WsGalPreview.dragEnd) window.WsGalPreview.dragEnd();
     dragged = true;
     setTimeout(function () { dragged = false; }, 0);
     var to = d.to;
     if (e && e.type === "pointerup" && to && d.el.isConnected) {
-      if (to.gal) galDrop(d.unit, to);
+      if (to.refuse) cvGuard(G.CV_MAIN);
+      else if (to.convo === "move") cvMoveTo(d.tab, to.idx);
+      else if (to.convo) cvDock(d.unit, to.tab, to.target, to.zone, to.idx);
+      else if (to.gal) galDrop(d.unit, to);
       else if (docked(d.unit)) { to.el = d.el; drop(d.unit, to); }
     }
     relayout();

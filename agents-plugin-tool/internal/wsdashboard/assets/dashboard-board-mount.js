@@ -241,7 +241,8 @@
         convo: $("conv-gal") ? {
           root: $("conv-gal"), key: "ws.dashboard.cards." + cardIdentity + ".convo",
           ctermKey: "ws.dashboard.cterm." + cardIdentity,
-          revealed: function () { ConvoScroll.revealed(); }
+          revealed: function () { ConvoScroll.revealed(); },
+          show: cvShowTab
         } : undefined,
         projectRoot: function () { return worktree || root.getAttribute("data-project") || ""; },
         history: function () { return root.getAttribute("data-mode") === "history"; },
@@ -287,11 +288,13 @@
             });
           }
         },
-        reveal: function () {
+        reveal: function (where) {
           // Linked/durable cards must not remain behind either explorer surface.
           if (filesSheet && filesSheet.el.hasAttribute("data-docked")) window.WsCards.dismissFiles();
           if (filePreview) filePreview.close();
-          if (live && !tabShown("board")) setTab("board");
+          // A conversation gallery card shows on the conversation side.
+          if (where === "convo") cvShowTab("convo");
+          else if (live && !tabShown("board")) setTab("board");
         },
         host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
         leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },

@@ -189,12 +189,12 @@
     arrange(u);
     persist();
   }
-  // A preview origin is a live renderer-owned topic in this board only.
-  // Detached links retain the exact node, so replacement/removal invalidates
-  // their origin rather than borrowing a same-named or unrelated topic.
+  // A preview origin is a live renderer-owned topic in this board (or its
+  // galleries) only. Detached links retain the exact node, so replacement/removal
+  // invalidates their origin rather than borrowing a same-named or unrelated topic.
   function originTopic(n) {
     if (!n || topicName(n) === null || !n.isConnected) return null;
-    for (var p = n.parentNode; p; p = p.parentNode) if (p === board || p === galEl) return n;
+    for (var p = n.parentNode; p; p = p.parentNode) if (p === board || p === galEl || p === cvPages) return n;
     return null;
   }
   // Navigation reveals only the owning whole-topic fold. Inner disclosures
@@ -431,10 +431,11 @@
     // A file preview (or a row-menu terminal) must not open behind Files.
     if (maxed && maxed.files) maximize(null);
     var el = this.el;
-    if (opt && opt.reveal) opt.reveal();
+    // A conversation gallery card shows its tab, not the board.
+    if (opt && opt.reveal) opt.reveal(this.convo ? "convo" : undefined);
     activate(el);
     // An unpinned card is a Main Board card: showing it selects it (anchor).
-    if (window.WsBoardAnchor && window.WsBoardAnchor.select(el, { smooth: false })) { /* aligned */ }
+    if (!this.convo && window.WsBoardAnchor && window.WsBoardAnchor.select(el, { smooth: false })) { /* aligned */ }
     else if (el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "instant" });
     el.classList.remove("flash");
     void el.offsetWidth;

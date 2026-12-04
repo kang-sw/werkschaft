@@ -108,6 +108,19 @@
     return true;
   }
   function cvStep(dir) { return cv ? cvActivate(G.cvStep(cv, dir).active) : false; }
+  // cvReveal shows tab id, and the conversation column where one column
+  // shows a side at a time (opt.convo.show).
+  function cvReveal(id) {
+    var moved = cvActivate(id);
+    if (opt.convo.show) opt.convo.show("convo");
+    return moved;
+  }
+  function cvMoveTo(id, idx) {
+    var next = cv ? G.cvMoveTab(cv, id, idx) : cv;
+    if (next === cv) return false;
+    cv = next; cvPaint(); cvPersist(); cvNotify();
+    return true;
+  }
   function cvGuard(id) {
     if (id !== G.CV_MAIN) return false;
     toastWarn(wsT("js.convo.main.fixed"));
@@ -115,10 +128,11 @@
   }
   // Destination is saved before source: an interrupted move leaves a duplicate,
   // which cvLoad resolves in favor of legacy ownership on the next load.
-  function cvDock(u, tab, target, zone) {
+  // Without a tab, u gets a new tab at user index idx (default: the end).
+  function cvDock(u, tab, target, zone, idx) {
     if (!cv || cvGuard(tab)) return false;
     if (u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
-    var ref = refOf(u), next = tab ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref);
+    var ref = refOf(u), next = tab ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref, idx);
     if (next === cv) return false;
     cv = next; gal = G.undock(gal, ref); u.convo = true; u.pinned = 0;
     cvSync(); cvPersist(); sync(); arrange(u); persist(); u.paint && u.paint();
@@ -131,6 +145,19 @@
     cv = G.cvRemove(cv, refOf(u)); u.convo = false;
     // galSet persists its legacy destination before the companion source.
     return true;
+  }
+  // cvDropAt reads a drag's drop on this gallery (over): the strip
+  // (cvStripDrop), Page 0 refused ({refuse}), a pane zone of the user page
+  // shown (paneZone over #conv-pages; the center only for a unit already
+  // here); null where nothing would change, undefined off the gallery.
+  function cvDropAt(x, y, d) {
+    if (!cv || !cvStrip) return undefined;
+    if (inside(rectOf(cvStrip), x, y)) return cvStripDrop(x, d);
+    if (!cvShell.hasAttribute("data-cv-off") && inside(rectOf(cvShell), x, y)) return { refuse: true };
+    var hit = pageAt(x, y, cvPages);
+    if (!hit) return undefined;
+    var z = paneZone(hit.el, x, y, d, !!d.unit.convo);
+    return z && { convo: true, tab: hit.tab, target: z.target, zone: z.zone, pane: z.pane, host: cvPages };
   }
   function cvClose(id) {
     if (!cv || cvGuard(id)) return false;
@@ -216,5 +243,7 @@
     tabs: function () { return cv ? JSON.parse(JSON.stringify(cv.tabs)) : []; },
     onChange: function (fn) { if (typeof fn !== "function") return function () {}; cvListeners.push(fn); return function () { var i = cvListeners.indexOf(fn); if (i >= 0) cvListeners.splice(i, 1); }; },
     pages: function () { return cvPages; },
+    // The host repaints the strip on its side switch (#grid[data-tab]).
+    mirror: function () { cvPaintStrip(); },
     holds: function (node) { return !!(cvPages && node && cvPages.contains(node)); }
   };

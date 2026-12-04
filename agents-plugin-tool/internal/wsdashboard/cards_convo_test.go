@@ -115,7 +115,7 @@ function setup(p) {
   // Page 0 never participates in hit testing, even if board scroller overlaps.
   shell.getClientRects=function(){return [{}];};
   shell.getBoundingClientRect=function(){return {left:0,top:0,right:200,bottom:200};};
-  check("no drop target over main shell",page.win.cvTest.dragOver(panel,10,10),null);
+  check("main shell refuses a drop",page.win.cvTest.dragOver(panel,10,10),{refuse:true});
   var blocked=0;
   page.win.cvTest.gate(composer,1000,0,0,true,function(){blocked++;});
   page.win.cvTest.gate(shell.querySelector("#convo"),1000,0,0,false,function(){blocked++;});

@@ -429,6 +429,7 @@
     away(rail && narrow && pos >= 0);
     homeWheel(rail && narrow);
     if (window.WsGalPreview && window.WsGalPreview.sync) window.WsGalPreview.sync();
+    cvPaintStrip();
   }
   // away stands the narrow view's Main Board (Page 0) off the view while a
   // docked page shows over it, as slide does an inactive page: the root's
@@ -535,7 +536,7 @@
   // the Main Board shows Page 0) and tells whether it switched; a caller
   // scrolls the node into view after it.
   function activate(node) {
-    if (cvPages && node && cvPages.contains(node)) return cvActivate(node.closest("[data-cv-tab]").getAttribute("data-cv-tab"));
+    if (cvPages && node && cvPages.contains(node)) return cvReveal(node.closest("[data-cv-tab]").getAttribute("data-cv-tab"));
     if (!node || !board || !galEl || !node.closest) return false;
     var narrow = !!(lay && lay.narrow), pane = node.closest(".gal-pane[data-ref]"), want;
     if (pane && galEl.contains(pane)) {
@@ -725,10 +726,11 @@
       reorderGlobalPanels(r.gdot, r.target.idx);
     }
   }
-  // dotAt is the rail dot at (x, y): {pos, el}, or null.
+  // dotAt is the rail dot at (x, y): {pos, el}, or null; one column, the
+  // strip's mirror of it (cvMirrorAt, {mirror}).
   function dotAt(x, y) {
-    if (!galEl || galEl.hidden || !railEl || railEl.hidden) return null;
-    var hit = null;
+    var hit = cvMirrorAt(x, y);
+    if (hit || !galEl || galEl.hidden || !railEl || railEl.hidden) return hit;
     Array.prototype.some.call(dotsEl.querySelectorAll(".gal-dot"), function (b) {
       if (!inside(rectOf(b), x, y)) return false;
       hit = { pos: +b.getAttribute("data-pos"), el: b };

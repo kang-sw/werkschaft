@@ -80,6 +80,14 @@
       p[0].classList.toggle("active", p[1]);
       p[0].setAttribute("aria-selected", String(p[1]));
     });
+    // The runtime's strip (user dots, the rail's mirror) follows the side.
+    var api = cvApi();
+    if (api && api.mirror) api.mirror();
+  }
+  // cvShowTab shows side t ("convo" | "board") where one column shows one
+  // at a time; two columns show both (the cards runtime's opt.convo.show).
+  function cvShowTab(t) {
+    if (grid && grid.hasAttribute("data-cv-unified") && grid.getAttribute("data-tab") !== t) setTab(t);
   }
   function cvSyncUnified() {
     var right = $("conv-right-group");

@@ -312,13 +312,12 @@
   // (mountFramesPaced, frameNear: the lazy frames block), set here, before
   // the page load's first mount pass runs.
   var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "300% 0px", topicNear = {}, topicRO = null;
-  // boardBoxes are the elements holding the board's topics: the board
-  // region and the docking gallery (cards.js #bgal), whose docked topics
-  // are the board's as much as the region's. boardQ queries both; inBoard
-  // tells whether a node is in either.
+  // boardBoxes hold the board's topics: the board region and the cards
+  // galleries (#bgal, #conv-pages), whose docked topics are the board's
+  // too. boardQ queries them; inBoard tells whether a node is in one.
   function boardBoxes() {
-    var b = region("board"), g = window.WsCards && window.WsCards.gallery ? window.WsCards.gallery() : null;
-    return (b ? [b] : []).concat(g && g.isConnected && !(b && b.contains(g)) ? [g] : []);
+    var b = region("board"), W = window.WsCards || {}, g = [W.gallery && W.gallery(), W.convo && W.convo.pages()];
+    return (b ? [b] : []).concat(g.filter(function (x) { return x && x.isConnected && !(b && b.contains(x)); }));
   }
   function boardQ(sel) { return boardBoxes().reduce(function (a, b) { return a.concat(q(sel, b)); }, []); }
   function inBoard(n) { return !!n && boardBoxes().some(function (b) { return b.contains(n); }); }
