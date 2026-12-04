@@ -5,7 +5,7 @@ delegates: false
 role: delegate
 tier: medium
 tier-role: ticket-classifier
-tier-parent: explore:*
+tier-parent: triage:*
 includes:
   - risk-rubric
 ---

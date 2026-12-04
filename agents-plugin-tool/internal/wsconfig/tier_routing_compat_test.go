@@ -6,9 +6,10 @@ import (
 	"testing"
 )
 
-// legacyGroupBundles are bundles stored before orchestrate, critique, and
-// design became built-in groups, each with the packaged role under the group.
+// legacyGroupBundles pairs names that bundles could take before their group
+// existed with a packaged role now parented under that group.
 var legacyGroupBundles = []struct{ group, role, size string }{
+	{"triage", "ticket-selector", "small"},
 	{"orchestrate", "ticket-handler", "large"},
 	{"critique", "code-review-fit", "medium"},
 	{"design", "mockup-writer", "medium"},
@@ -125,11 +126,11 @@ func TestTierCycleAnalysisUsesTheSharedTargetSelection(t *testing.T) {
 func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
 	opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 	r := NewResolver(opts, nil, nil, nil)
-	global := `{"bundles":{"design":{"harness":"claude","model":"global-design"},"critique":{"slots":{"medium":{"harness":"claude","model":"global-critique"}}}}}`
+	global := `{"bundles":{"design":{"harness":"claude","model":"global-design"},"triage":{"harness":"claude","model":"global-triage"},"critique":{"slots":{"medium":{"harness":"claude","model":"global-critique"}}}}}`
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(global), ScopeGlobal); err != nil {
 		t.Fatal(err)
 	}
-	project := `{"nodes":{"mine":{"*":"design:*"},"review":{"*":"critique:medium"}}}`
+	project := `{"nodes":{"mine":{"*":"design:*"},"pick":{"*":"triage:*"},"review":{"*":"critique:medium"}}}`
 	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(project), ScopeProject); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,11 @@ func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
 	if res := mustResolve(t, g, "reviewer:large", "codex"); res.Bundle != "critique" || res.Model != "global-critique" {
 		t.Errorf("project review -> critique:medium = %+v", res)
 	}
+	if res := mustResolve(t, g, "pick:small", "codex"); res.Bundle != "triage" || res.Model != "global-triage" {
+		t.Errorf("project pointer to inherited triage bundle = %+v", res)
+	}
 	for token, want := range map[string]string{
+		"ticket-selector:small":  "ticket-selector:small -> triage:small -> small -> codex.small",
 		"mockup-writer:medium":   "mockup-writer:medium -> design:medium -> medium -> codex.medium",
 		"code-review-fit:medium": "code-review-fit:medium -> critique:medium -> medium -> codex.medium",
 	} {
@@ -155,14 +160,17 @@ func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited := mustRouting(t, `{"nodes":{"mine":{"*":"design:*"},"review":{"*":"critique:medium"},"explore":{"*":"codex.*"}}}`)
+	edited := mustRouting(t, `{"nodes":{"mine":{"*":"design:*"},"pick":{"*":"triage:*"},"review":{"*":"critique:medium"},"explore":{"*":"codex.*"}}}`)
 	if err := CheckProjectTierRoutingWrite(opts, edited, groupTierRoles, testHarnesses, cfg); err != nil {
 		t.Fatalf("unrelated project save = %v", err)
 	}
-	overridden := mustRouting(t, `{"nodes":{"design":{"*":"pi.*"},"mine":{"*":"design:*"}}}`)
+	overridden := mustRouting(t, `{"nodes":{"design":{"*":"pi.*"},"mine":{"*":"design:*"},"triage":{"*":"pi.*"},"pick":{"*":"triage:*"}}}`)
 	g = NewProjectTierGraph(groupTierRoles, overridden, mustRouting(t, global), nil, testHarnesses, nil)
 	if g.Err() != nil {
 		t.Fatalf("project group override beside global legacy bundle = %v", g.Err())
+	}
+	if res := mustResolve(t, g, "pick:small", "codex"); res.Bundle != "" || res.Harness != "pi" {
+		t.Errorf("project-overridden triage = %+v, want the group", res)
 	}
 	if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != "" || res.Harness != "pi" {
 		t.Errorf("project-overridden design = %+v, want the group", res)

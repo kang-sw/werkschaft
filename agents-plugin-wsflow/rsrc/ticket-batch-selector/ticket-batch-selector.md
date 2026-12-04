@@ -5,7 +5,7 @@ delegates: false
 role: delegate
 tier: medium
 tier-role: ticket-batch-selector
-tier-parent: explore:*
+tier-parent: triage:*
 variables:
   - RoleModel
 ---

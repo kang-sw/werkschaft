@@ -584,8 +584,18 @@ test("Chapter 4 interactive diagram and lazy tier-routing renderer mount cleanly
   NS(p).open("tier-routing");
   await flush();
   assert.ok(q(p, '[data-wob-rt-diagram="1"]'));
+  const scenarios = qa(p, "[data-wob-scenario]");
+  assert.deepEqual(Array.from(scenarios, el => el.getAttribute("data-wob-scenario")), ["explore", "triage", "implement", "orchestrate", "review", "critique", "design"]);
+  for (const pill of scenarios) {
+    pill.click();
+    assert.doesNotMatch(q(p, ".wob-rt-flow").text(), /@lead/);
+  }
+  q(p, '[data-wob-scenario="triage"]').click();
+  assert.match(q(p, ".wob-rt-flow").text(), /ticket-selector:small/);
+  assert.match(q(p, ".wob-rt-flow").text(), /triage:\*/);
   q(p, '[data-wob-scenario="review"]').click();
-  assert.match(q(p, ".wob-rt-flow").text(), /review:medium/);
+  assert.match(q(p, ".wob-rt-flow").text(), /reviewer:large/);
+  assert.match(q(p, ".wob-rt-flow").text(), /review:\*/);
   assert.ok(q(p, '[data-mock-tr="1"]'), "single-source WsSettingsTierRouting.render mounted");
   assert.equal(renderedCtx.scope, "global");
   assert.equal(renderedCtx.entry.key, "agent.tier_routing");

@@ -11,6 +11,8 @@ func TestParsePlaybookSpec(t *testing.T) {
 		want PlaybookSpec
 	}{
 		{"ticket-worker", PlaybookSpec{Stem: "ticket-worker"}},
+		{"ticket-selector:triage", PlaybookSpec{Stem: "ticket-selector", Group: "triage"}},
+		{"ticket-selector:triage:small", PlaybookSpec{Stem: "ticket-selector", Group: "triage", Size: "small"}},
 		{"ticket-worker:large", PlaybookSpec{Stem: "ticket-worker", Size: "large"}},
 		{"ticket-worker:design", PlaybookSpec{Stem: "ticket-worker", Group: "design"}},
 		{"ticket-worker:design:xlarge", PlaybookSpec{Stem: "ticket-worker", Group: "design", Size: "xlarge"}},
@@ -23,7 +25,7 @@ func TestParsePlaybookSpec(t *testing.T) {
 	}
 	for _, spec := range []string{
 		"", ":design", "x:", "x::large", "x:design:", "x:bogus", "x:large:design",
-		"x:design:large:small", "x:design:implement", "x:large:small", "x:opus",
+		"x:triage:explore", "x:small:triage", "x:design:large:small", "x:design:implement", "x:large:small", "x:opus",
 	} {
 		if got, err := ParsePlaybookSpec(spec); err == nil {
 			t.Errorf("ParsePlaybookSpec(%q) = %+v, want an error", spec, got)

@@ -351,6 +351,9 @@ func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
 		"ticket-reviewer-design": "large",
 		"ticket-worker-elevated": "large",
 		"explore":                "small",
+		"ticket-selector":        "small",
+		"ticket-batch-selector":  "medium",
+		"ticket-classifier":      "medium",
 	} {
 		if got := tier(codexInitDaemon, name); got != "recommended-tier: "+bare {
 			t.Fatalf("daemon %s = %q, want %q", name, got, bare)
@@ -377,6 +380,21 @@ func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
 	}
 	if native := metadata(renderResponse(t, f.s, f.leadKey, "ticket-reviewer-design", codexInitNative, nil)); native != nativeBefore {
 		t.Fatalf("mapped native metadata = %q, want %q", native, nativeBefore)
+	}
+	for _, group := range []string{"explore", "triage"} {
+		setRouting(t, f.s, `{"nodes":{"`+group+`":{"*":"claude.*"}}}`)
+		for name, size := range map[string]string{"ticket-selector": "small", "ticket-batch-selector": "medium", "ticket-classifier": "medium"} {
+			want := "recommended-tier: " + size
+			if group == "triage" {
+				want = "recommended-tier: claude." + size
+			}
+			if got := tier(codexInitDaemon, name); got != want {
+				t.Errorf("%s override: daemon %s = %q, want %q", group, name, got, want)
+			}
+			if got := tier(codexInitNative, name); got != "recommended-tier: "+size {
+				t.Errorf("%s override: native %s = %q, want bare %s", group, name, got, size)
+			}
+		}
 	}
 }
 

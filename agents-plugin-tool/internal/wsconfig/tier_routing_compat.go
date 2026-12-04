@@ -7,15 +7,17 @@ import (
 
 // tierGroupsAfterBundles are the built-in groups added after a stored bundle
 // could already take their names. A value stored before they existed may
-// define a bundle named orchestrate, critique, or design, and a new binary
-// may not reject valid old stored config (release-compatibility T4), so such
-// a bundle keeps loading beside the group of the same name. That is valid in
-// the one shared validator, so every save surface (config.tune and the
-// dashboard, global or project, with or without inherited global bundles)
+// define a bundle named orchestrate, critique, design, or triage, and a new
+// binary may not reject valid old stored config (release-compatibility T4),
+// so such a bundle keeps loading beside the group of the same name. That is
+// valid in the one shared validator, so every save surface (config.tune and
+// the dashboard, global or project, with or without inherited global bundles)
 // accepts a value that keeps the bundle, and an unrelated save never breaks
 // it. The original groups (explore, implement, review), the roles, the tier
 // spellings, and a stored node override of the same name keep refusing.
-var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": true, "design": true}
+// Every group added to TierGroups must join this map and
+// legacyTierGroupParent in the same change.
+var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": true, "design": true, "triage": true}
 
 // validateBundleName refuses a bundle name taken by a tier spelling or a
 // node, except a pre-existing bundle that keeps the name of a group in
@@ -37,8 +39,9 @@ func (g *TierGraph) validateBundleName(name string) error {
 }
 
 // legacyTierGroupParent is the group a role of a newly added built-in group
-// routed through before the split.
-var legacyTierGroupParent = map[string]string{"orchestrate": "implement", "design": "implement", "critique": "review"}
+// routed through before the split. It stays keyed by group: every role moved
+// into one group shared one pre-split parent.
+var legacyTierGroupParent = map[string]string{"orchestrate": "implement", "design": "implement", "critique": "review", "triage": "explore"}
 
 // walkFailures lists the node:size walks that fail validation's walk (hop
 // limit, bad pointer), ignoring a missing target, as validate does.
