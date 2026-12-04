@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -669,6 +670,213 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 			})
 			if st.Reason != "login_failed" || !st.Reauth {
 				t.Fatalf("status = %+v", st)
+			}
+			retained, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-q-*"))
+			if err != nil || len(retained) != 1 {
+				t.Fatalf("retained quarantine dirs = %v err=%v, want 1", retained, err)
+			}
+			if !wscred.SlotAuthReady(harness, retained[0]) {
+				t.Fatal("retained quarantine dir does not hold a ready credential")
+			}
+			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			assertSlotReauthMetadata(t, d, slot, "default")
+		})
+	}
+}
+
+func atomicReplaceSlotCred(t *testing.T, dstPath string, data []byte) {
+	t.Helper()
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".concurrent-rotate-*")
+	if err != nil {
+		t.Errorf("create concurrent rotation temp file: %v", err)
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		t.Errorf("write concurrent rotation temp file: %v", err)
+		return
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		t.Errorf("chmod concurrent rotation temp file: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		t.Errorf("close concurrent rotation temp file: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, dstPath); err != nil {
+		_ = os.Remove(tmpName)
+		t.Errorf("atomically replace %s with concurrent rotation: %v", dstPath, err)
+	}
+}
+
+func TestAccountSlotReauthCopyFallbackErrorPreservesConcurrentReplacement(t *testing.T) {
+	for _, harness := range []string{"codex", "claude", "agy"} {
+		t.Run(harness+"/fallback_succeeds", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, original := addSlotReauthFixture(t, d, harness, "work")
+			script := writeFakeSlotLoginScript(t, "rm -f "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
+			}
+			var linkCalls atomic.Int32
+			d.slotRestoreHooks = slotRestoreHooks{
+				publishOps: exclusivePublishOps{
+					link: func(string, string) error {
+						linkCalls.Add(1)
+						return errors.ErrUnsupported
+					},
+				},
+			}
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "fallback restore failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			if linkCalls.Load() != 1 {
+				t.Fatalf("link calls = %d, want 1", linkCalls.Load())
+			}
+			assertSlotReauthBytes(t, path, original)
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0o600 {
+					t.Fatalf("restored mode = %v err=%v, want 0600", info, err)
+				}
+			}
+			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
+				t.Fatalf("temp restore artifacts remain: %v err=%v", matches, err)
+			}
+			assertSlotReauthMetadata(t, d, slot, "default")
+		})
+
+		for _, faultStage := range []string{"restrict", "write", "sync", "close"} {
+			t.Run(harness+"/"+faultStage+"_error_preserves_atomic_replacement", func(t *testing.T) {
+				d := newSlotReauthDaemon(t)
+				slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+				_, rotated := slotReauthCredential(harness, "fallback-concurrent-replacement-"+faultStage)
+				script := writeFakeSlotLoginScript(t, "rm -f "+shellQuote(path)+"\nexit 1")
+				d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+					return "/bin/sh", []string{script}, nil
+				}
+				var linkCalls, faultCalls atomic.Int32
+				ops := exclusivePublishOps{
+					link: func(string, string) error {
+						linkCalls.Add(1)
+						return errors.ErrUnsupported
+					},
+				}
+				switch faultStage {
+				case "restrict":
+					ops.restrict = func(*os.File, string) error {
+						faultCalls.Add(1)
+						atomicReplaceSlotCred(t, path, rotated)
+						return errors.New("injected restrict failure")
+					}
+				case "write":
+					ops.write = func(f *os.File, _ []byte) (int, error) {
+						faultCalls.Add(1)
+						n, _ := f.Write([]byte("{"))
+						atomicReplaceSlotCred(t, path, rotated)
+						return n, errors.New("injected write failure")
+					}
+				case "sync":
+					ops.sync = func(*os.File) error {
+						faultCalls.Add(1)
+						atomicReplaceSlotCred(t, path, rotated)
+						return errors.New("injected sync failure")
+					}
+				case "close":
+					ops.close = func(f *os.File) error {
+						faultCalls.Add(1)
+						_ = f.Close()
+						atomicReplaceSlotCred(t, path, rotated)
+						return errors.New("injected close failure")
+					}
+				}
+				d.slotRestoreHooks = slotRestoreHooks{publishOps: ops}
+				startSlotReauth(t, d, harness, "browser", true)
+				st := waitSlotReauth(t, d, "fallback fault reauth failed", func(s accountSlotSignInStatus) bool {
+					return s.State == "failed"
+				})
+				if st.Reason != "login_failed" || !st.Reauth {
+					t.Fatalf("status = %+v", st)
+				}
+				if linkCalls.Load() != 1 || faultCalls.Load() != 1 {
+					t.Fatalf("linkCalls=%d faultCalls=%d, want 1/1", linkCalls.Load(), faultCalls.Load())
+				}
+				if !wscred.SlotAuthReady(harness, slot.ConfigDir) {
+					t.Fatal("concurrently rotated credential is not ready after fallback error")
+				}
+				assertSlotReauthBytes(t, path, rotated)
+				if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
+					t.Fatalf("temp restore artifacts remain: %v err=%v", matches, err)
+				}
+				if logOut := d.log.(*syncLogBuf).String(); strings.Contains(logOut, "credential restore failed") {
+					t.Fatalf("unexpected restore failure log when valid replacement survived: %s", logOut)
+				}
+				assertSlotReauthMetadata(t, d, slot, "default")
+			})
+		}
+
+		t.Run(harness+"/winner_sync_error_without_replacement_retains_quarantine", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+			_, rotated1 := slotReauthCredential(harness, "quarantined-winner-fallback-sync-err")
+			script := writeFakeSlotLoginScript(t, ": > "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
+			}
+			var inWinnerRecovery atomic.Bool
+			var faultCalls atomic.Int32
+			d.slotRestoreHooks = slotRestoreHooks{
+				beforeQuarantine: func(attempt int, recoveringWinner bool) {
+					if attempt == 1 && !recoveringWinner {
+						if err := os.WriteFile(path, rotated1, 0o600); err != nil {
+							t.Errorf("publish rotated1: %v", err)
+						}
+					}
+				},
+				beforePublish: func(_ int, recoveringWinner bool) {
+					inWinnerRecovery.Store(recoveringWinner)
+				},
+				publishOps: exclusivePublishOps{
+					link: func(stagedPath, dstPath string) error {
+						if inWinnerRecovery.Load() {
+							return errors.ErrUnsupported
+						}
+						return os.Link(stagedPath, dstPath)
+					},
+					sync: func(f *os.File) error {
+						if inWinnerRecovery.Load() {
+							faultCalls.Add(1)
+							return errors.New("injected winner sync failure")
+						}
+						return f.Sync()
+					},
+				},
+			}
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "winner fallback sync error failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			if faultCalls.Load() != 1 {
+				t.Fatalf("sync fault calls = %d, want 1", faultCalls.Load())
+			}
+			if logOut := d.log.(*syncLogBuf).String(); !strings.Contains(logOut, "credential restore failed") {
+				t.Fatalf("expected restore failure log on unsynced winner error, got %q", logOut)
+			}
+			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-restore-*")); err != nil || len(matches) != 0 {
+				t.Fatalf("stale restore backup files remain: %v err=%v", matches, err)
 			}
 			retained, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-q-*"))
 			if err != nil || len(retained) != 1 {

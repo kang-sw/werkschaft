@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -812,12 +814,35 @@ func slotCredentialFilePath(harness, slotDir string) string {
 	}
 }
 
+type exclusivePublishOps struct {
+	link     func(oldname, newname string) error
+	restrict func(f *os.File, dstPath string) error
+	write    func(f *os.File, data []byte) (int, error)
+	sync     func(f *os.File) error
+	close    func(f *os.File) error
+}
+
 // publishPrivateFileExclusive publishes stagedPath at dstPath without ever
 // overwriting an existing file. It prefers a hard link (atomic on POSIX and
 // Windows NTFS, preserving stagedPath's 0600 mode / owner-only DACL) and falls
 // back to O_CREATE|O_EXCL only when hard links are unsupported.
 func publishPrivateFileExclusive(stagedPath, dstPath string) error {
-	err := os.Link(stagedPath, dstPath)
+	return publishPrivateFileExclusiveWithOps(stagedPath, dstPath, exclusivePublishOps{})
+}
+
+func restrictExclusiveFile(f *os.File, dstPath string) error {
+	if runtime.GOOS == "windows" {
+		return wscred.RestrictPrivateFile(dstPath)
+	}
+	return f.Chmod(0o600)
+}
+
+func publishPrivateFileExclusiveWithOps(stagedPath, dstPath string, ops exclusivePublishOps) error {
+	linkFn := ops.link
+	if linkFn == nil {
+		linkFn = os.Link
+	}
+	err := linkFn(stagedPath, dstPath)
 	if err == nil || errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -830,32 +855,65 @@ func publishPrivateFileExclusive(stagedPath, dstPath string) error {
 	if openErr != nil {
 		return openErr
 	}
-	if rErr := wscred.RestrictPrivateFile(dstPath); rErr != nil {
+	restrictFn := ops.restrict
+	if restrictFn == nil {
+		restrictFn = restrictExclusiveFile
+	}
+	writeFn := ops.write
+	if writeFn == nil {
+		writeFn = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
+	}
+	syncFn := ops.sync
+	if syncFn == nil {
+		syncFn = func(f *os.File) error { return f.Sync() }
+	}
+	closeFn := ops.close
+	if closeFn == nil {
+		closeFn = func(f *os.File) error { return f.Close() }
+	}
+
+	// Never call os.Remove(dstPath) on fallback error: a concurrent session may
+	// have atomically replaced dstPath with a newer valid credential, and any
+	// pathname-based unlink has an unavoidable TOCTOU window that could delete
+	// it. Leave any unreplaced empty or partial file (already owner-only inside
+	// a private directory) for guarded quarantine.
+	if rErr := restrictFn(f, dstPath); rErr != nil {
 		_ = f.Close()
-		_ = os.Remove(dstPath)
 		return rErr
 	}
-	if _, wErr := f.Write(data); wErr != nil {
+	if _, wErr := writeFn(f, data); wErr != nil {
 		_ = f.Close()
-		_ = os.Remove(dstPath)
 		return wErr
 	}
-	if sErr := f.Sync(); sErr != nil {
+	if sErr := syncFn(f); sErr != nil {
 		_ = f.Close()
-		_ = os.Remove(dstPath)
 		return sErr
 	}
-	if cErr := f.Close(); cErr != nil {
-		_ = os.Remove(dstPath)
+	if cErr := closeFn(f); cErr != nil {
 		return cErr
 	}
 	return nil
+}
+
+func slotCredentialDiffers(pathA, pathB string) bool {
+	a, errA := os.ReadFile(pathA)
+	if errA != nil {
+		return false
+	}
+	defer clear(a)
+	b, errB := os.ReadFile(pathB)
+	if errB != nil {
+		return false
+	}
+	defer clear(b)
+	return !bytes.Equal(a, b)
 }
 
 type slotRestoreHooks struct {
 	beforePublish    func(attempt int, recoveringWinner bool)
 	beforeQuarantine func(attempt int, recoveringWinner bool)
 	publishExclusive func(stagedPath, dstPath string) error
+	publishOps       exclusivePublishOps
 }
 
 // restoreSlotCredentialFile stages backupBytes into a private sibling temp file
@@ -895,7 +953,9 @@ func restoreSlotCredentialFile(harness, slotDir, credPath string, backupBytes []
 
 	publishFn := hooks.publishExclusive
 	if publishFn == nil {
-		publishFn = publishPrivateFileExclusive
+		publishFn = func(stagedPath, dstPath string) error {
+			return publishPrivateFileExclusiveWithOps(stagedPath, dstPath, hooks.publishOps)
+		}
 	}
 
 	type restoreCandidate struct {
@@ -925,7 +985,7 @@ func restoreSlotCredentialFile(harness, slotDir, credPath string, backupBytes []
 			cleanupCandidate()
 			return nil
 		} else if !errors.Is(err, os.ErrExist) {
-			if wscred.SlotAuthReady(harness, slotDir) {
+			if wscred.SlotAuthReady(harness, slotDir) && slotCredentialDiffers(credPath, candidate.path) {
 				cleanupCandidate()
 				return nil
 			}
