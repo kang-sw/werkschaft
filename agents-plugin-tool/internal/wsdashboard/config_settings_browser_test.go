@@ -60,7 +60,9 @@ func RunSettingsVisualBrowser(t *testing.T, backend *ConfigBackend) {
 		t.Fatal(err)
 	}
 	opts.RepoRoot = ""
-	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	projectOpts := opts
+	projectOpts.ProjectRoot = root
+	resolver := wsconfig.NewResolver(projectOpts, nil, nil, nil)
 	if err := resolver.Set("workflow.whiteboard_enabled.claude", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func RunSettingsVisualBrowser(t *testing.T, backend *ConfigBackend) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/settings.browser.cjs", endpointURL(d.Endpoint(), ""), captures, mockup,
-		settingsID("workspace", root), settingsID("worktree", root), settingsID("worktree", linked), reg.ReplyID, mustProjectConfigPath(t, opts))
+		settingsID("workspace", root), settingsID("worktree", root), settingsID("worktree", linked), reg.ReplyID, mustProjectConfigPath(t, projectOpts))
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
