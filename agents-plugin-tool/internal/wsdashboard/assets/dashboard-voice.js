@@ -1,6 +1,4 @@
-// Common provider-agnostic voice input interface (window.WsVoiceInput) and
-// composer integration. Inline span & Spacebar PTT live in dashboard-voice-ptt.js;
-// OS native bridge adapter & frame relay live in dashboard-voice-native.js.
+// Voice input/controller.
 (function () {
   "use strict";
   var MIME_PREFERENCES = [
@@ -294,15 +292,17 @@
         if (!md || typeof md.getUserMedia !== "function") {
           return Promise.reject(voiceError("mic_unavailable"));
         }
-        // Invoke getUserMedia synchronously inside the user gesture call stack
-        // before any async await/fetch so WebView2 IsUserInitiated stays true.
+        // Preserve the synchronous WebView2/WKWebView user gesture.
         var gumPromise;
         try {
-          gumPromise = md.getUserMedia({ audio: true });
+          gumPromise = md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         } catch (err) {
           return Promise.reject(voiceError("mic_denied", err && err.message));
         }
-        startPromise = Promise.resolve(gumPromise).then(function (stream) {
+        startPromise = Promise.resolve(gumPromise).catch(function (err) {
+          if (!cancelled && gen === captureGeneration && err && /^(OverconstrainedError|NotFoundError)$/.test(err.name)) return md.getUserMedia({ audio: true });
+          throw err;
+        }).catch(function (err) { throw voiceError("mic_denied", err && err.message); }).then(function (stream) {
           if (cancelled || gen !== captureGeneration) {
             stopStreamTracks(stream);
             throw voiceError("cancelled");
@@ -416,7 +416,6 @@
       }
     };
   }
-  // Provider-agnostic registry & optional post-processing hook.
   var registry = Object.create(null);
   var globalPostProcess = null;
   function registerBackend(backend) {
@@ -441,8 +440,7 @@
   function getPostProcess() {
     return globalPostProcess;
   }
-  // Walk the effective order left-to-right and pick the first backend available
-  // in the current environment; fall back to legacy selected ID when order is empty.
+  // Resolve order, then the legacy selection.
   function resolveOrder(order, fallbackId) {
     if (Array.isArray(order) && order.length) {
       for (var i = 0; i < order.length; i++) {
@@ -457,6 +455,7 @@
     }
     return null;
   }
+  function duckPercent(v) { return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 15; }
   function normalizeCapabilities(data, eligible) {
     var list = Array.isArray(data && data.backends) ? data.backends : [];
     var rawSelected = data && data.selected ? data.selected : null;
@@ -489,6 +488,7 @@
       legacyModel: legacyModel,
       model: model,
       language: language,
+      pttDuckVolumePercent: duckPercent(data && data.ptt_duck_volume_percent),
       openrouterSharedKey: !!(data && data.openrouter_shared_key)
     };
   }
@@ -545,24 +545,29 @@
     var lastCaps = null;
     var activeBackend = null;
     var lastBackend = null;
-    var generation = 0;
-
+    var generation = 0, pttDuckVolumePercent = 15, duckGuard;
+    function engageDuck() {
+      var api = (opts.window || window).WsVoiceAudioDuck;
+      if (!duckGuard && api) duckGuard = api.createGuard(Object.assign({}, opts, { bridge: opts.audioDuck, doc: opts.document, win: opts.window,
+        getPercent: function () { return pttDuckVolumePercent; }, isRecording: function () { return state === "recording"; } }));
+      if (duckGuard) duckGuard.engage();
+    }
+    function releaseDuck() { if (duckGuard) duckGuard.release(); }
     function setState(next, detail) {
+      if (state === "recording" && next !== state) releaseDuck();
       state = next;
       if (typeof opts.onStateChange === "function") opts.onStateChange(state, detail || {});
     }
-
     function resolvedBackend() {
       return resolveOrder(order, fallbackSelectedId);
     }
-
     function modelForBackend(backend) {
       if (!backend) return "";
       if (legacyBackend && backend.id === legacyBackend) return legacyModel || "";
       return "";
     }
-
     function setCapabilities(caps) {
+      pttDuckVolumePercent = duckPercent(caps && (caps.pttDuckVolumePercent !== undefined ? caps.pttDuckVolumePercent : caps.ptt_duck_volume_percent));
       var hasExplicitEligible = !!(caps && typeof caps.eligible === "boolean");
       var sel = caps && caps.selected ? caps.selected : null;
       var selId = "";
@@ -589,21 +594,18 @@
       lastCaps = caps || null;
       if (typeof opts.onCapabilities === "function") opts.onCapabilities(caps, resolvedBackend(), eligible);
     }
-
     function refreshCapabilities() {
       return discoverCapabilities(opts).then(function (caps) {
         setCapabilities(caps);
         return caps;
       });
     }
-
     function discardLast() {
       if (lastBackend && typeof lastBackend.discardLast === "function") {
         lastBackend.discardLast();
       }
       lastBackend = null;
     }
-
     function finishResult(gen, backend, result) {
       if (gen !== generation) return null;
       var rawText = result && typeof result.text === "string" ? result.text : "";
@@ -630,8 +632,6 @@
       }
       return commit(rawText);
     }
-
-    // fail ends the attempt in error (or idle for a user cancel); null for chaining.
     function fail(gen, err) {
       if (gen !== generation) return null;
       releaseRecorderLock(owner);
@@ -641,11 +641,7 @@
       if (typeof opts.onError === "function") opts.onError(err);
       return null;
     }
-
-    // OS Native alone falls back, and only while the gesture is still held
-    // (state "recording") and nothing was transcribed: when it is unavailable
-    // (not mic-denied, which any recorder would hit), the next available backend
-    // in order takes over. Fallbacks are never native, so each gesture falls back once.
+    // Native unavailability falls back once while recording, before any partial.
     var partialSeen = false, startCtx;
     var UNAVAILABLE = /^(recognizer_unavailable|unavailable|privacy_disabled|language_unavailable|bridge_error)$/;
     function fallback(backend, gen, err) {
@@ -659,7 +655,6 @@
       }
       return null;
     }
-
     function wireBackendCallbacks(backend, gen) {
       if (typeof backend.onPartial === "function") {
         backend.onPartial(function (text) {
@@ -691,7 +686,6 @@
         });
       }
     }
-
     function start(ctx) {
       if (state === "recording" || state === "transcribing" || state === "refining") {
         return Promise.reject(voiceError("recorder_busy"));
@@ -709,9 +703,6 @@
       startCtx = ctx;
       return begin(backend, ctx, true);
     }
-
-    // begin starts one backend attempt under a new generation; fresh enters
-    // "recording", a fallback is already there.
     function begin(backend, ctx, fresh) {
       var gen = ++generation;
       partialSeen = false;
@@ -720,21 +711,19 @@
       wireBackendCallbacks(backend, gen);
       var p;
       try {
-        // In the try so a throwing onStateChange cannot leave the lock held in "recording".
         if (fresh) setState("recording", { backend: backend.id });
         p = Promise.resolve(backend.start(Object.assign({ model: modelForBackend(backend), language: configuredLanguage }, ctx || {})));
+        if (fresh && state === "recording") engageDuck();
       } catch (err) {
         var next = fallback(backend, gen, err);
-        if (next) return next;
+        if (next) { if (fresh && state === "recording") engageDuck(); return next; }
         releaseRecorderLock(owner);
         activeBackend = null;
-        state = "error";
         try { setState("error", { error: err }); if (typeof opts.onError === "function") opts.onError(err); } catch (e) {}
         return Promise.reject(err);
       }
       return p.catch(function (err) { return fallback(backend, gen, err) || fail(gen, err); });
     }
-
     function stop() {
       if (state !== "recording" || !activeBackend) return Promise.resolve(null);
       var backend = activeBackend;
@@ -746,7 +735,6 @@
         return finishResult(gen, backend, result);
       }, function (err) { return fail(gen, err); });
     }
-
     function retry() {
       if (state === "recording" || state === "transcribing" || state === "refining") return Promise.resolve(null);
       var backend = lastBackend;
@@ -768,7 +756,6 @@
         return finishResult(gen, backend, result);
       }, function (err) { return fail(gen, err); });
     }
-
     function cancel(options) {
       options = options || {};
       generation++;
@@ -781,12 +768,10 @@
       if (options.discardLast) discardLast();
       if (state !== "idle") setState("idle", { cancelled: true });
     }
-
     function canRetry() {
       return !!(lastBackend && typeof lastBackend.retry === "function" &&
         (typeof lastBackend.hasLastAudio !== "function" || lastBackend.hasLastAudio()));
     }
-
     return {
       getState: function () { return state; },
       isEligible: function () { return !!eligible; },
@@ -802,10 +787,9 @@
       cancel: cancel,
       discardLast: discardLast,
       canRetry: canRetry,
-      destroy: function () { cancel({ discardLast: true }); }
+      destroy: function () { cancel({ discardLast: true }); if (duckGuard) duckGuard.destroy(); }
     };
   }
-
   function attachComposer(opts) {
     opts = opts || {};
     var doc = opts.document || document;
@@ -948,7 +932,7 @@
       });
     }
 
-    // Pointer press-and-hold on the mic button; click stays for keyboard and the non-idle states.
+    // Pointer hold complements click-toggle.
     function bindMicPTT() {
       if (!pttMod || typeof pttMod.attachMicPointerPTT !== "function" || !win.addEventListener) return;
       micPTT = pttMod.attachMicPointerPTT({
