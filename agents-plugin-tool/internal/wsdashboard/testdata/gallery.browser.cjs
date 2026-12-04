@@ -487,6 +487,12 @@ async function routeTerminal(context) {
       // same frame document (not detached, mark intact), no load since.
       const marks = new Map();
       const keep = async () => {
+        // A frame is recorded once its first load has fired: one mounted just
+        // now would otherwise count its own first load as a reload.
+        for (const h of await page.locator('#bgal .gal-pane > section.topic[data-topic] iframe.doc-frame:not(.doc-frame-next)').elementHandles()) {
+          const f = await h.contentFrame();
+          if (f) await f.waitForLoadState('load', { timeout: 15000 });
+        }
         const r = await page.evaluate(() => {
           const k = window.__keepT || (window.__keepT = {});
           const bad = [];
