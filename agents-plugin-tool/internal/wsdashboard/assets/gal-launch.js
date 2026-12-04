@@ -44,7 +44,7 @@
     function set(v,save){
       if(dead)return;if(save)ls(v);on=!!v;var my=++ep,ok=()=>on&&!dead&&my===ep,fail=()=>{(o.loadScenery?loc:scC).p=null;ep++;clear(1);};
       if(!on)return clear(1);ui(1);if(bg)return;
-      host.setAttribute("data-scenery","");bg=mk("div",C+"bg",0,H);bg.appendChild(mk("canvas",C+"canvas",0,H));
+      host.setAttribute("data-scenery","");bg=mk("div",C+"bg",null,H);bg.appendChild(mk("canvas",C+"canvas",null,H));
       host.insertBefore?host.insertBefore(bg,wrap):host.appendChild(bg);watch(true);
       var r=R(),u=r&&r.getAttribute?r.getAttribute("data-gallery-scenery-module"):"";
       loadSc(u,o.loadScenery,loc).then(mod=>{

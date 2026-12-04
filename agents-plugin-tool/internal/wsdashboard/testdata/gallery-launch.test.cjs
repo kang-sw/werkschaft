@@ -585,7 +585,9 @@ test('scenery ON caches loader, gates visibility, reset preserves state and clea
     const s = scenery(); s.toggle(); await s.flush();
     assert.deepEqual(s.writes, [['ws.gallery.scenery.v1','1']]);
     assert.equal(s.host.children[0], s.find('gl-scenery-bg'));
+    assert.equal(s.host.children[0].textContent, '');
     assert.equal(s.host.children[0].children[0].tagName, 'CANVAS');
+    assert.equal(s.host.children[0].children[0].textContent, '');
     assert.equal(s.host.hasAttribute('data-scenery'), true);
     assert.equal(s.mounts[0].host, s.host.children[0]); assert.equal(s.mounts[0].t, T);
     assert.equal(s.mounts[0].reduced, false); assert.equal(typeof s.mounts[0].onFallback, 'function');
