@@ -422,4 +422,43 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .sbn .i { animation: none; }
 }
 
+/* Worktree gutter fold toggle & collapsed status roll-up (Options D + B; hosted here to keep dashboard-rail.css under 40,960 B). */
+.rail .wthd:not(.worktree-selected):not(:focus-visible):hover { background: var(--wb-wash); }
+.rail .wthd-tog { position: absolute; left: 7px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; display: inline-grid; place-items: center; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: 0; transition: opacity .14s ease, background .12s ease, color .12s ease; }
+.rail .wthd-tog .i { width: 12px; height: 12px; stroke-width: 1.9; transition: transform .15s ease; }
+.rail .wthd:hover > .wthd-tog,
+.rail .wthd:focus-within > .wthd-tog,
+.rail .wthd-tog:focus-visible { opacity: .82; }
+@media (hover: none) { .rail .wthd-tog { opacity: .5; } }
+.rail .wthd-tog:hover { opacity: 1; color: var(--wb-fg); background: var(--wb-muted); }
+.rail .wthd-tog:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rail .rwt.wtcol > .rsessions { display: none; }
+.rail .rwt.wtcol > .wthd { border-radius: 6px; background: color-mix(in srgb, var(--wb-fg) 4.5%, transparent); }
+.rail .rwt.wtcol > .wthd:hover { background: color-mix(in srgb, var(--wb-fg) 8%, transparent); }
+.rail .rwt.wtcol > .wthd > .wthd-tog { opacity: 1; background: color-mix(in srgb, var(--wb-primary) 15%, transparent); color: var(--wb-primary); }
+.rail .rwt.wtcol > .wthd > .wthd-tog:hover,
+.rail .rwt.wtcol > .wthd > .wthd-tog:focus-visible { opacity: 1; background: color-mix(in srgb, var(--wb-primary) 25%, transparent); color: var(--wb-primary); }
+.rail .rwt.wtcol > .wthd > .wthd-tog .i { transform: rotate(-90deg); }
+.rail .rwt.wtcol.wtcur > .wthd { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.rail .rwt.wtcol.wtcur > .wthd:hover { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
+.rail .rwt.wtcol.wtcur > .wthd::before { content: ""; position: absolute; left: 2px; top: 4px; bottom: 4px; width: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; }
+.rail .rwt.wtcol.wtcur > .wthd .wt-rollup-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); }
+.rail .wt-rollup { display: none; flex: none; align-items: center; gap: 5px; padding-left: 4px; }
+.rail .rwt.wtcol > .wthd > .wt-rollup { display: inline-flex; order: 1; }
+.rail .rwt.wtcol > .wthd > :is(.rnew, .r-config-gear, .rficons, .rpwt, .rdel, .gs) { order: 2; }
+@media (hover: hover) {
+  .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .rnew,
+  :root[data-can-control] .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .r-config-gear:not([aria-current="page"]) { display: none; }
+  .rail .rwt.wtcol > .wthd:hover > .wt-rollup,
+  .rail .rwt.wtcol > .wthd:focus-within > .wt-rollup { display: none; }
+}
+.rail .wt-rollup-cnt { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--wb-muted-fg); }
+.rail .wt-rollup-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-accent-policy); box-shadow: 0 0 0 1.5px var(--wb-card); flex: none; }
+.rail .wt-rollup-run { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--wb-primary); flex: none; }
+.rail .wt-rollup-sbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
+.rail .wthd .wt-rollup-sbn .i { width: 11px; height: 11px; color: var(--sbn-accent); filter: drop-shadow(0 0 2px var(--sbn-glow)); }
+@media (prefers-reduced-motion: reduce) {
+  .rail .wthd, .rail .wthd-tog, .rail .wthd-tog .i { transition: none; }
+}
+
 

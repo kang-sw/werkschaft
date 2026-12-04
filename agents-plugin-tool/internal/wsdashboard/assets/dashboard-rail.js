@@ -22,7 +22,7 @@
   var memoPad = railEl && $("memo-pad") && window.WsMemo ? window.WsMemo.mount(doc, railEl, $("memo-pad"), function (open) { railOpen(open === true); }) : null;
   var stopNeedsHold = new Set();
   var railStore = { load: load, save: save }, railSets = WsRail ? WsRail.state(railStore) : null;
-  var colSet = railSets && railSets.collapsed, kidSet = railSets && railSets.kids;
+  var colSet = railSets && railSets.collapsed, kidSet = railSets && railSets.kids, wtColSet = railSets && railSets.wtcol;
   // rdrag is the press or drag in the rail (the drag block below);
   // railSaving counts the layout ops in flight, and railMinGen is the
   // layout generation the last one applied answered (a rail render below
@@ -144,6 +144,7 @@
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
     railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
     q(".wthd", r).forEach(function (hd) {
       var path = hd.closest(".rwt").getAttribute("data-g").replace(/\\/g, "/").replace(/^\//, "");
@@ -189,6 +190,7 @@
     q(".conv-reveal-pulse", r).forEach(function (n) { n.classList.remove("conv-reveal-pulse"); });
     q(".conv-reveal-jump", r).forEach(function (n) { n.remove(); });
   }
+  // Expands collapsed workspace/parent/worktree ancestors.
   function railRevealExpand(r, row) {
     var changed = false;
     var ws = row.closest && row.closest(".rws");
@@ -206,6 +208,12 @@
         changed = true;
       }
       box = par && par.parentNode;
+    }
+    var wt = row.closest && row.closest(".rwt");
+    if (wt && wt.classList.contains("wtcol") && wtColSet) {
+      wtColSet.put(wt.getAttribute("data-g") || "", false);
+      wt.classList.remove("wtcol");
+      changed = true;
     }
     if (changed && WsRail) WsRail.marks(r, railSets, rid);
   }
