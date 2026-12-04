@@ -26,8 +26,9 @@ type HeldView struct {
 	ID string
 	// Steer is set once the user promoted the message to steering; the
 	// bubble then shows a steer marker instead of the steer control.
-	Steer      bool
-	VoiceInput bool
+	Steer       bool
+	SteeredFrom string
+	VoiceInput  bool
 	// At is the send's time (epoch ms), kept by a steer.
 	At int64
 	// Parts are the send's text; an entry merged before sends stopped
@@ -1164,7 +1165,7 @@ type SentMark struct {
 func heldViews(held []wsinbox.Record, attachDir, replyID string) []HeldView {
 	out := make([]HeldView, 0, len(held))
 	for _, r := range held {
-		v := HeldView{ID: r.ID(), Steer: r.Entry.Steer, VoiceInput: r.Entry.VoiceInput, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
+		v := HeldView{ID: r.ID(), Steer: r.Entry.Steer, SteeredFrom: r.Entry.SteeredFrom, VoiceInput: r.Entry.VoiceInput, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
 		if id, ok := r.Entry.ExecNotice(); ok {
 			raw := strings.Join(r.Entry.Parts, "\n\n")
 			if ev, ok := parseExecNotice(raw); ok {

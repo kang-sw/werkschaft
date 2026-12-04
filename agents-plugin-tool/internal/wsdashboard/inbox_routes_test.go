@@ -503,15 +503,15 @@ func TestSteerRouteRewritesTheHeldEntryMarkedAndAcceptsNoMerge(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &ans); err != nil || ans.ID == "" || ans.ID == id {
 		t.Fatalf("steer answer %q (was %s): %v", raw, id, err)
 	}
-	// The entry is rewritten under a fresh name with the steer flag.
+	// The entry is rewritten under a fresh name with the steer flag and SteeredFrom lineage.
 	held := f.held(t)
-	if len(held) != 1 || held[0].ID() != ans.ID || !held[0].Entry.Steer || inboxBody(t, held[0].Entry) != "<wb:answers>\n03=a\n</wb:answers>\n\npromote me" {
+	if len(held) != 1 || held[0].ID() != ans.ID || !held[0].Entry.Steer || held[0].Entry.SteeredFrom != id || inboxBody(t, held[0].Entry) != "<wb:answers>\n03=a\n</wb:answers>\n\npromote me" {
 		t.Fatalf("held after steer = %+v", held)
 	}
-	// The page shows the steer marker and no steer control for it.
+	// The page shows the steer marker, data-steered-from lineage, and no steer control for it.
 	_, page := get(t, f.base+"/s/livesession?frame=1")
-	if !strings.Contains(page, `class="heldtag steertag"`) || strings.Contains(page, `data-steer="`+ans.ID+`"`) || !strings.Contains(page, `data-cancel="`+ans.ID+`"`) {
-		t.Errorf("page lacks the steer marker, still offers steer, or lost cancel for the steered bubble")
+	if !strings.Contains(page, `data-entry="`+ans.ID+`" data-steered-from="`+id+`"`) || !strings.Contains(page, `class="heldtag steertag"`) || strings.Contains(page, `data-steer="`+ans.ID+`"`) || !strings.Contains(page, `data-cancel="`+ans.ID+`"`) {
+		t.Errorf("page lacks the steer marker/lineage, still offers steer, or lost cancel for the steered bubble")
 	}
 	// A later send starts a new held entry, which offers the steer control.
 	next, merged := f.send(t, `{"text":"later"}`)
@@ -844,5 +844,67 @@ func TestMessageRouteCannotForgeExecEventID(t *testing.T) {
 	}
 	if execID, ok := held[0].Entry.ExecNotice(); ok || execID != "" {
 		t.Fatalf("user send classified as exec notice: (%q, %v)", execID, ok)
+	}
+}
+
+func TestSendMessageSteerDirectFlagAndWake(t *testing.T) {
+	wake := &countingMailWake{}
+	f := startPageFixture(t, func(o *DaemonOptions) { o.MailWake = wake })
+
+	// Plain send returns steered:false and keeps Entry.Steer false.
+	code, _, raw := postJSON(t, f.base+"/s/livesession/message", f.base, `{"text":"queued normally"}`)
+	if code != http.StatusOK {
+		t.Fatalf("plain message = %d: %s", code, raw)
+	}
+	var plainRes struct {
+		ID      string `json:"id"`
+		Steered bool   `json:"steered"`
+	}
+	if err := json.Unmarshal([]byte(raw), &plainRes); err != nil || plainRes.ID == "" || plainRes.Steered {
+		t.Fatalf("plain response = %q (%v), want steered:false", raw, err)
+	}
+
+	// Direct steer send returns steered:true, writes Entry.Steer=true directly,
+	// and fires the runner wake without needing a second /steer rewrite.
+	wakesBefore, _ := wake.counts()
+	code, _, raw = postJSON(t, f.base+"/s/livesession/message", f.base, `{"text":"immediate steer","steer":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("steer message = %d: %s", code, raw)
+	}
+	var steerRes struct {
+		ID      string `json:"id"`
+		Steered bool   `json:"steered"`
+	}
+	if err := json.Unmarshal([]byte(raw), &steerRes); err != nil || steerRes.ID == "" || !steerRes.Steered {
+		t.Fatalf("steer response = %q (%v), want steered:true", raw, err)
+	}
+	wakesAfter, _ := wake.counts()
+	if wakesAfter-wakesBefore != 1 {
+		t.Fatalf("direct steer message woke %d times, want 1", wakesAfter-wakesBefore)
+	}
+
+	held := f.held(t)
+	if len(held) != 2 {
+		t.Fatalf("held = %+v, want 2 entries", held)
+	}
+	// Held() orders steered entries first.
+	if held[0].ID() != steerRes.ID || !held[0].Entry.Steer || held[0].Entry.SteeredFrom != "" || inboxBody(t, held[0].Entry) != "immediate steer" {
+		t.Fatalf("held[0] = %+v, want directly steered entry", held[0])
+	}
+	if held[1].ID() != plainRes.ID || held[1].Entry.Steer {
+		t.Fatalf("held[1] = %+v, want queued plain entry", held[1])
+	}
+
+	// Rendered page renders .steertag without data-steer or data-steered-from
+	// for the directly steered bubble, while preserving data-steer on the plain one.
+	_, page := get(t, f.base+"/s/livesession?frame=1")
+	if strings.Contains(page, `data-steer="`+steerRes.ID+`"`) || strings.Contains(page, `data-steered-from`) {
+		t.Fatalf("directly steered bubble should not have data-steer or data-steered-from")
+	}
+	if !strings.Contains(page, `data-entry="`+steerRes.ID+`"`) || !strings.Contains(page, `class="heldtag steertag"`) {
+		t.Fatalf("page lacks directly steered bubble or .steertag")
+	}
+	if !strings.Contains(page, `data-steer="`+plainRes.ID+`"`) {
+		t.Fatalf("page lacks steer control for non-steered sibling")
 	}
 }
