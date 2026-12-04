@@ -756,6 +756,20 @@
       ctext.focus();
     }));
   }
+  function outboxAdoptSteered(oldID, newID) {
+    outbox.filter(function (m) { return m.acked && m.id === oldID; }).forEach(function (m) {
+      if (typeof newID !== "string" || !newID) { outboxDrop(m); return; }
+      m.id = newID;
+      if (m.el) {
+        m.el.setAttribute("data-entry", newID);
+        var cancel = m.el.querySelector("[data-cancel]");
+        if (cancel) cancel.setAttribute("data-cancel", newID);
+        var steer = m.el.querySelector("[data-steer]");
+        if (steer) steer.parentNode.removeChild(steer);
+      }
+    });
+    outboxSync();
+  }
   function outboxSync() {
     var shown = outbox.filter(function (m) { return m.acked; });
     if (!shown.length) return;

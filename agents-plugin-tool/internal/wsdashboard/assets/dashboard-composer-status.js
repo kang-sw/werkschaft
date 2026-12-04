@@ -580,8 +580,10 @@
   // region's next swap shows the steer marker in place of the button.
   function steerHeld(btn) {
     btn.disabled = true;
-    post("steer", { id: btn.getAttribute("data-steer") }, function (ok, res) {
+    var id = btn.getAttribute("data-steer");
+    post("steer", { id: id }, function (ok, res) {
       if (!ok) { btn.disabled = false; noteWarn(wsT("js.steer.fail", res)); return; }
+      outboxAdoptSteered(id, res && res.id);
       noteOk(wsT("js.steer.ok"));
     });
   }
@@ -627,6 +629,12 @@
         noteWarn(wsT("js.steer_all.fail", res));
         syncSteerAll();
         return;
+      }
+      if (res && res.remapped && typeof res.remapped === "object") {
+        Object.keys(res.remapped).forEach(function (id) { outboxAdoptSteered(id, res.remapped[id]); });
+      } else {
+        outbox.filter(function (m) { return m.acked && m.el && m.el.querySelector("[data-steer]"); }).forEach(outboxDrop);
+        outboxSync();
       }
       if (res && res.count > 0) noteOk(wsT("js.steer_all.ok"));
       syncSteerAll();

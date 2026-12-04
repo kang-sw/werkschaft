@@ -963,7 +963,7 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 				unlock()
 			}
 		}()
-		count, err := wsinbox.SteerAllWithAdmission(dir, func(entries []wsinbox.Entry) error {
+		remapped, err := wsinbox.SteerAllRemappedWithAdmission(dir, func(entries []wsinbox.Entry) error {
 			if req.BoardIncarnation == nil {
 				return nil
 			}
@@ -991,7 +991,7 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 			fmt.Fprintf(d.log, "dashboard: inbox steer-all: %v\n", err)
 			return http.StatusInternalServerError, "could not steer the messages"
 		}
-		return http.StatusOK, map[string]any{"ok": true, "count": count}
+		return http.StatusOK, map[string]any{"ok": true, "count": len(remapped), "remapped": remapped}
 	case "interrupt":
 		records, _, err := wsinbox.Interrupt(dir, now)
 		if err != nil {

@@ -49,6 +49,7 @@ func TestSteerAllRouteAtomicAndSingleWake(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	before := f.held(t)
 	wakesBefore, _ := wake.counts()
 	code, _, raw = postJSON(t, f.base+"/s/livesession/steer-all", f.base, `{}`)
 	if code != http.StatusOK {
@@ -60,6 +61,21 @@ func TestSteerAllRouteAtomicAndSingleWake(t *testing.T) {
 	}{}
 	if err := json.Unmarshal([]byte(raw), &res); err != nil || !res.OK || res.Count != 2 {
 		t.Fatalf("steer-all answer = %q (%v), want ok:true count:2", raw, err)
+	}
+	var mapped struct {
+		Remapped map[string]string `json:"remapped"`
+	}
+	if err := json.Unmarshal([]byte(raw), &mapped); err != nil {
+		t.Fatal(err)
+	}
+	after := f.held(t)
+	if len(mapped.Remapped) != 2 {
+		t.Fatalf("remapped = %v", mapped.Remapped)
+	}
+	for i := 0; i < 2; i++ {
+		if got := mapped.Remapped[before[i].ID()]; got == "" || got == before[i].ID() || got != after[i].ID() {
+			t.Fatalf("mapping for %s = %s, want %s", before[i].ID(), got, after[i].ID())
+		}
 	}
 	wakesAfter, _ := wake.counts()
 	if wakesAfter-wakesBefore != 1 {

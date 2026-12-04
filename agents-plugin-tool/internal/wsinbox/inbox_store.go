@@ -297,12 +297,18 @@ func SteerWithAdmission(dir, name string, admit func(Entry) error) (string, erro
 // and before any steered entry is persisted; an error restores every claimed
 // entry with zero partial writes.
 func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, error) {
+	remapped, err := SteerAllRemappedWithAdmission(dir, admit)
+	return len(remapped), err
+}
+
+// SteerAllRemappedWithAdmission also returns the old-to-new public entry IDs.
+func SteerAllRemappedWithAdmission(dir string, admit func(entries []Entry) error) (map[string]string, error) {
 	names, err := entryNames(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+		return map[string]string{}, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	eligible := func(e Entry) bool {
 		if e.Interrupt || e.Steer {
@@ -313,7 +319,7 @@ func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, 
 	}
 	names = filterNames(dir, names, eligible)
 	if len(names) == 0 {
-		return 0, nil
+		return map[string]string{}, nil
 	}
 	type claimedItem struct {
 		name    string
@@ -333,7 +339,7 @@ func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, 
 		}
 		if err != nil {
 			putBack()
-			return 0, err
+			return nil, err
 		}
 		entry, err := readEntry(claimed)
 		if err != nil || !eligible(entry) {
@@ -343,7 +349,7 @@ func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, 
 		items = append(items, claimedItem{name: n, claimed: claimed, entry: entry})
 	}
 	if len(items) == 0 {
-		return 0, nil
+		return map[string]string{}, nil
 	}
 	if admit != nil {
 		entries := make([]Entry, len(items))
@@ -352,9 +358,10 @@ func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, 
 		}
 		if err := admit(entries); err != nil {
 			putBack()
-			return 0, err
+			return nil, err
 		}
 	}
+	remapped := make(map[string]string, len(items))
 	written := make([]string, 0, len(items))
 	for _, it := range items {
 		e := it.entry
@@ -369,14 +376,15 @@ func SteerAllWithAdmission(dir string, admit func(entries []Entry) error) (int, 
 				_ = remove(filepath.Join(dir, w))
 			}
 			putBack()
-			return 0, err
+			return nil, err
 		}
 		written = append(written, steered)
+		remapped[Record{Name: it.name}.ID()] = Record{Name: steered}.ID()
 	}
 	for _, it := range items {
 		_ = remove(it.claimed)
 	}
-	return len(items), nil
+	return remapped, nil
 }
 
 // Cancel takes the held entry name out of the inbox at dir and returns it.
