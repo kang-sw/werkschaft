@@ -102,6 +102,8 @@
     var next = G.cvActivate(cv, id);
     if (next === cv) return false;
     cv = next; cvPaint(); cvPersist();
+    // The page now in view sizes its cards (a held terminal starts its replay).
+    cards.forEach(function (c) { if (c.convo && G.cvTabOf(cv, refOf(c)) === cv.active) c.sized(); });
     cvNotify();
     return true;
   }

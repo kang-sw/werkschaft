@@ -394,7 +394,11 @@
     if (window.IntersectionObserver) {
       s.io = new IntersectionObserver(function (entries) {
         entries.forEach(function (e) { s.near = e.isIntersecting; });
-        if (s.near) activate(c);
+        // A card on a conversation-gallery page out of view replays for
+        // nobody: a page the shell loaded hidden holds it for its first show
+        // (hooks.stage); selecting the page sizes it (sized) and starts it.
+        if (s.near && hooks.stage && c.el.closest("[data-cv-off]")) hooks.stage(function () { activate(c); });
+        else if (s.near) activate(c);
       }, { rootMargin: "200px 0px" });
       s.io.observe(c.el);
     } else activate(c);

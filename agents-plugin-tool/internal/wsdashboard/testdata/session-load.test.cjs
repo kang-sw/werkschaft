@@ -48,7 +48,7 @@ test('off-screen terminal delays backlog; near folded cards keep their preview',
   let emulators = 0, kind;
   const el = () => ({hidden: false, appendChild() {}, setAttribute() {}, addEventListener() {},
     classList: {contains() { return false; }}});
-  const c = vm.createContext({ KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {},
+  const c = vm.createContext({ KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {}, hooks: {},
     foldLine() {}, later() {}, maximized() { return false; }, setTimeout() {}, clearTimeout() {},
     window: {}, cards: {icon: () => '', register(_, value) { kind = value; }},
     emulator() { emulators++; return Promise.resolve(); }, start(card) { started.push(card); card.t.term = {dispose() {}}; },

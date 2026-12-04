@@ -43,9 +43,11 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     const brain = await (await page.locator('iframe.ws-cm-frame').elementHandle()).contentFrame();
     await brain.locator('.bub').first().waitFor();
     await brain.locator('#ctext').waitFor({state:'attached'});
-    await session.locator('[data-ctab-add-term]').click();
+    // The conversation gallery's + launcher opens the terminal on its own page.
+    await session.locator('#conv-tab-add').click();
+    await session.locator('#conv-add-pop .gl-card[data-launch="term"]').click();
     await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
-    await session.locator('[data-ctab=convo]').click();
+    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
     const docEl = session.locator('iframe.doc-frame').first();
     await docEl.waitFor({state:'attached'});
     const view = await (await docEl.elementHandle()).contentFrame();
