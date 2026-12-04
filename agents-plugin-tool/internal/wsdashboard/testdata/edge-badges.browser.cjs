@@ -306,14 +306,38 @@ async function run() {
     const containerCheck = await page.evaluate(() => {
       const frame = document.getElementById("convo-frame");
       const conv = document.querySelector("#convo .centries");
+      const apbox = document.getElementById("apbox");
+      const jumpBtn = document.querySelector("#convo > .d-jump-wrap > .d-jump-btn");
       const wideGutter = getComputedStyle(conv).getPropertyValue("--d-edge-gutter").trim();
+      const wideApboxGutter = getComputedStyle(apbox).getPropertyValue("--d-edge-gutter").trim();
+      const wideJumpLeft = getComputedStyle(jumpBtn).left;
       frame.style.width = "500px";
       const narrowGutter = getComputedStyle(conv).getPropertyValue("--d-edge-gutter").trim();
-      return { viewportWidth: window.innerWidth, wideGutter, narrowGutter };
+      const narrowApboxGutter = getComputedStyle(apbox).getPropertyValue("--d-edge-gutter").trim();
+      const narrowApboxGuide = getComputedStyle(apbox).getPropertyValue("--d-edge-guide-x").trim();
+      const narrowApboxPad = getComputedStyle(apbox).paddingLeft;
+      const narrowJumpLeft = getComputedStyle(jumpBtn).left;
+      return {
+        viewportWidth: window.innerWidth,
+        wideGutter,
+        wideApboxGutter,
+        wideJumpLeft,
+        narrowGutter,
+        narrowApboxGutter,
+        narrowApboxGuide,
+        narrowApboxPad,
+        narrowJumpLeft,
+      };
     });
     assert.equal(containerCheck.viewportWidth, 1440, "viewport remains wide during @container narrow test");
     assert.equal(containerCheck.wideGutter, "44px", "wide #convo uses 44px gutter");
+    assert.equal(containerCheck.wideApboxGutter, "44px", "wide #apbox uses 44px gutter");
+    assert.equal(containerCheck.wideJumpLeft, "52px", "wide .d-jump-btn aligns to 44px + 8px");
     assert.equal(containerCheck.narrowGutter, "38px", "narrow #convo (<= 560px) uses @container 38px tuck-in");
+    assert.equal(containerCheck.narrowApboxGutter, "38px", "narrow #apbox tucks to 38px gutter");
+    assert.equal(containerCheck.narrowApboxGuide, "33px", "narrow #apbox aligns hairline guide to 33px");
+    assert.equal(containerCheck.narrowApboxPad, "38px", "narrow #apbox padding-left tucks to 38px");
+    assert.equal(containerCheck.narrowJumpLeft, "46px", "narrow .d-jump-btn shifts to 38px + 8px");
 
     if (shotsDir) {
       await page.evaluate(() => { if (window.WsEdgeBadges) window.WsEdgeBadges.closePopover(); });

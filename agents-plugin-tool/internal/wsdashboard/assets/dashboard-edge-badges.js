@@ -169,7 +169,7 @@
     var id = carrier.getAttribute("data-agent-id") || "";
     var harness = (carrier.getAttribute("data-agent-harness") || "").toLowerCase();
     var role = carrier.getAttribute("data-agent-role") || "";
-    var perm = carrier.getAttribute("data-agent-perm") === "1";
+    var perm = carrier.getAttribute("data-agent-perm") === "1" && !(carrier.matches && carrier.matches("details.apanswered"));
     // Escalate failed audit tool rows even when server emitted spawn/send.
     if (carrier.matches && carrier.matches("details.au-call-details")) {
       var sum = carrier.querySelector(":scope > summary");

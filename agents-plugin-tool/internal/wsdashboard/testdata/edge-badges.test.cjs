@@ -454,14 +454,24 @@ test("subagent-owned #apbox included via a.agent_id; lead-owned #apbox excluded"
   assert.equal(subCard.getAttribute("data-agent-harness"), "claude");
   assert.equal(subCard.getAttribute("data-agent-role"), "Worker 1");
 
-  // 2. Verify edgeBadgesSync attaches track ONLY to subagent-owned #apbox card.
+  const answeredSub = new El("details", { class: "apanswered" });
+  metaCtx.apMetadata(answeredSub, { tool: "Bash", agent_id: "ag-sub", agent_label: "Worker 1", agent_harness: "claude" });
+  assert.equal(answeredSub.getAttribute("data-agent-id"), "ag-sub");
+  assert.equal(answeredSub.hasAttribute("data-agent-perm"), false, "answered .apanswered trace must NOT carry active data-agent-perm");
+
+  // 2. Verify edgeBadgesSync attaches track ONLY to subagent-owned #apbox card and keeps answered traces non-permission.
   const h = loadHarness();
   h.apbox.appendChild(leadCard);
   h.apbox.appendChild(subCard);
+  h.centries.appendChild(answeredSub);
   h.ctx.testApi.edgeBadgesSync();
   assert.equal(leadCard.querySelectorAll("[data-edge-track]").length, 0, "lead-owned #apbox card must get 0 edge tracks");
   assert.equal(subCard.querySelectorAll("[data-edge-track]").length, 1, "subagent-owned #apbox card must get 1 edge track");
   assert.ok(subCard.querySelector("button.d-edge-cluster.d-edge-has-perm"), "subagent #apbox cluster carries permission state");
+  const ansAnchor = h.centries.querySelector("[data-edge-anchor]");
+  assert.ok(ansAnchor, "answered subagent trace still gets an edge badge");
+  assert.equal(ansAnchor.querySelector("button.d-edge-cluster.d-edge-has-perm"), null, "answered subagent trace must not keep permission highlight");
+  assert.notEqual(ansAnchor.querySelector(".d-edge-badge").getAttribute("data-state"), "permission");
 });
 
 test(":root[data-compact='1'] suppresses all edge badges, tracks, and Option B strips", () => {

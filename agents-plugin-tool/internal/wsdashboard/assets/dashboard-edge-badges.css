@@ -34,16 +34,13 @@
 }
 
 @container convo (max-width: 560px) {
-  .conv,
-  .apbox,
-  .r-entries,
-  .r-convlive,
-  .d-jump-wrap {
+  :root:not([data-compact="1"]) .convo > *,
+  :root:not([data-compact="1"]) .convo .conv {
     --d-edge-gutter: 38px;
     --d-edge-guide-x: 33px;
     --d-edge-inset: 2px;
   }
-  .d-jump-wrap > .d-jump-btn {
+  :root:not([data-compact="1"]) .convo > .d-jump-wrap > .d-jump-btn {
     left: calc(38px + 8px);
   }
   .d-edge-badges.d-edge-pair .d-edge-badge + .d-edge-badge {

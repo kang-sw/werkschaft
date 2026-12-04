@@ -31,7 +31,7 @@
     if (a.agent_id) {
       el.setAttribute("data-agent-id", String(a.agent_id));
       el.setAttribute("data-agent-action", "recv");
-      el.setAttribute("data-agent-perm", "1");
+      if (el.classList && el.classList.contains("apcard")) el.setAttribute("data-agent-perm", "1");
       if (a.agent_label) el.setAttribute("data-agent-role", String(a.agent_label));
       if (a.agent_harness) el.setAttribute("data-agent-harness", String(a.agent_harness));
     }
