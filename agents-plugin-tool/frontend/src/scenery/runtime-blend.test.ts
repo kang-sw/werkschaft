@@ -131,3 +131,12 @@ test('explicit seed masks reseed until reset or replacement reveals the retained
   controller.applyWeatherState({ weather: 'rain' });
   assert.equal(controller.evaluate(date).seed, retained);
 });
+
+test('midnight minute wrap has no palette or atmosphere discontinuity', () => {
+  const before = evaluateRuntimeBlend(new Date(2024, 11, 31, 23, 59), 0);
+  const after = evaluateRuntimeBlend(new Date(2025, 0, 1, 0, 0), 0);
+  assert.deepEqual(before.palette, after.palette);
+  close(before.sunElevationDeg, after.sunElevationDeg);
+  before.seasonTintRgb.forEach((c, i) => close(c, after.seasonTintRgb[i]!, 1e-4));
+  close(before.baseSnow, after.baseSnow, 1e-4);
+});

@@ -520,6 +520,7 @@ type pageAssetsData struct {
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
 	BoardAuditFile     string
+	GallerySceneryFile string
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
@@ -667,6 +668,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	wrefHoverName, _ := wrefHoverAsset()
 	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
+	gallerySceneryName, _ := gallerySceneryAsset()
 	settingsTransferName, _ := settingsTransferAsset()
 	appearanceFontsName, _ := appearanceFontsAsset()
 	settingsLegacyNoticeName, _ := settingsProjectNoticeAsset()
@@ -768,6 +770,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
 			BoardAuditFile:      boardAuditName,
+			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,
 			AppearanceFontsFile: appearanceFontsName,
 			LegacyNoticeFile:    settingsLegacyNoticeName,
