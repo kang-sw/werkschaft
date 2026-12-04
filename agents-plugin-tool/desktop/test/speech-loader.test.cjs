@@ -145,3 +145,67 @@ test('Linux omits native speech without probing or loading any addon', () => {
   assert.equal(speech.loadSpeech({ platform: 'linux', require: l.require }), null);
   assert.deepEqual(l.tried, []);
 });
+
+test('audio duck loading ignores native speech availability, disable flag and speech initialization', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const calls = [];
+    const addon = {
+      available() { calls.push(['available']); return false; },
+      create() { throw new Error('speech initialization must not run'); },
+      audioDuck(percent) { assert.equal(this, addon); calls.push(['duck', percent]); return 4294967295; },
+      audioRestore(token) { assert.equal(this, addon); calls.push(['restore', token]); return token === 4294967295; },
+    };
+    const facade = speech.loadAudioDuck({ platform, env: { WERKSCHAFT_DISABLE_NATIVE_SPEECH: '1' }, require: () => addon });
+    assert.ok(Object.isFrozen(facade));
+    assert.deepEqual(Object.keys(facade).sort(), ['duck', 'restore', 'shutdown']);
+    assert.equal(facade.duck(15), 4294967295, 'native u32 tokens stay JS numbers');
+    assert.equal(facade.restore(4294967295), true);
+    assert.equal(facade.restore(), false);
+    assert.equal(facade.restore(null), false);
+    facade.shutdown();
+    assert.deepEqual(calls, [['duck', 15], ['restore', 4294967295], ['restore', null], ['restore', null], ['restore', null]]);
+  }
+});
+
+test('audio duck supports snake_case exports and catches native exceptions', () => {
+  const addon = { audio_duck: () => 3, audio_restore: () => true };
+  const facade = speech.loadAudioDuck({ platform: 'darwin', require: () => addon });
+  assert.equal(facade.duck(0), 3);
+  assert.equal(facade.restore(3), true);
+  const broken = speech.loadAudioDuck({ platform: 'win32', require: () => ({
+    audioDuck() { throw new Error('unavailable'); },
+    audioRestore() { throw new Error('device gone'); },
+  }) });
+  assert.equal(broken.duck(15), null);
+  assert.equal(broken.restore(3), false);
+  assert.doesNotThrow(() => broken.shutdown());
+});
+
+test('audio duck skips missing or incomplete addons, honors candidate order and platform gate', () => {
+  const l = loader({
+    '/explicit.node': new Error('dlopen failed'),
+    '/env.node': { audioDuck() {} },
+    [path.join('/res', 'native', speech.ADDON_FILE)]: { audioRestore() {} },
+    [speech.PACKAGE_NAME]: { audioDuck: () => 1, audioRestore: () => true },
+  });
+  const logs = [];
+  assert.ok(speech.loadAudioDuck({ platform: 'darwin', modulePath: '/explicit.node', resourcesDir: '/res',
+    env: { WERKSCHAFT_SPEECH_ADDON: '/env.node' }, require: l.require, log: text => logs.push(text) }));
+  assert.deepEqual(l.tried, ['/explicit.node', '/env.node', path.join('/res', 'native', speech.ADDON_FILE), speech.PACKAGE_NAME]);
+  assert.match(logs[0], /failed to load: dlopen failed/);
+  const missing = loader({});
+  assert.equal(speech.loadAudioDuck({ platform: 'win32', env: {}, require: missing.require }), null);
+  for (const platform of ['linux', 'freebsd']) {
+    assert.equal(speech.loadAudioDuck({ platform, require: () => assert.fail('unsupported OS must not load') }), null);
+  }
+});
+
+test('audio duck normalizes native return values without accepting BigInt tokens', () => {
+  for (const token of [null, undefined, 0, -1, 2.5, '2', 2n, Infinity, NaN]) {
+    const facade = speech.loadAudioDuck({ platform: 'darwin', require: () => ({
+      audioDuck: () => token, audioRestore: () => undefined,
+    }) });
+    assert.equal(facade.duck(15), null);
+    assert.equal(facade.restore(), false);
+  }
+});

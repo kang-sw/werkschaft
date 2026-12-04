@@ -143,6 +143,10 @@
     var onRetry = opts.onRetry || function () {};
     var onDismiss = opts.onDismiss || function () {};
     var canRetry = opts.canRetry || function () { return false; };
+    // A partially transcribed chunked take can commit its settled chunks.
+    var onKeepSettled = opts.onKeepSettled || function () {};
+    var canKeepSettled = opts.canKeepSettled || function () { return false; };
+    var getSettledText = opts.getSettledText || function () { return ""; };
 
     var liveSpan = null;
     var caretStart = 0;
@@ -263,39 +267,30 @@
       span.className = "cvox-text";
       if (state === "recording") span.textContent = text || translate("js.voice.recording");
       else if (state === "transcribing" || state === "refining") span.textContent = text || translate("js.voice.transcribing");
+      else if (state === "saturated") span.textContent = text || translate("js.voice.queue_saturated");
       else if (state === "error") span.textContent = errorLabel(err);
       cap.appendChild(span);
 
       var acts = doc.createElement("span");
       acts.className = "cvox-acts";
-      if (state === "recording" || state === "transcribing" || state === "refining") {
-        var cancelBtn = doc.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "cvox-btn cvox-muted";
-        cancelBtn.setAttribute("data-voice-action", "cancel");
-        cancelBtn.textContent = translate("js.voice.cancel");
-        cancelBtn.addEventListener("click", onCancel);
-        acts.appendChild(cancelBtn);
+      function addButton(action, muted, key, handler) {
+        var b = doc.createElement("button");
+        b.type = "button";
+        b.className = muted ? "cvox-btn cvox-muted" : "cvox-btn";
+        b.setAttribute("data-voice-action", action);
+        b.textContent = translate(key);
+        b.addEventListener("click", handler);
+        acts.appendChild(b);
+      }
+      if (state === "recording" || state === "transcribing" || state === "refining" || state === "saturated") {
+        addButton("cancel", true, "js.voice.cancel", onCancel);
       } else if (state === "error") {
-        if (canRetry()) {
-          var resendBtn = doc.createElement("button");
-          resendBtn.type = "button";
-          resendBtn.className = "cvox-btn";
-          resendBtn.setAttribute("data-voice-action", "resend");
-          resendBtn.textContent = translate("js.voice.resend");
-          resendBtn.addEventListener("click", onRetry);
-          acts.appendChild(resendBtn);
-        }
-        var dismissBtn = doc.createElement("button");
-        dismissBtn.type = "button";
-        dismissBtn.className = "cvox-btn cvox-muted";
-        dismissBtn.setAttribute("data-voice-action", "dismiss");
-        dismissBtn.textContent = translate("js.voice.dismiss");
-        dismissBtn.addEventListener("click", function () {
+        if (canRetry()) addButton("resend", false, "js.voice.resend", onRetry);
+        if (canKeepSettled()) addButton("keep-settled", false, "js.voice.keep_settled", onKeepSettled);
+        addButton("dismiss", true, "js.voice.dismiss", function () {
           onDismiss();
-          renderCapsule("idle", "");
+          reset();
         });
-        acts.appendChild(dismissBtn);
       }
       cap.appendChild(acts);
     }
@@ -345,7 +340,8 @@
         }
         return;
       }
-      if (cap && !cap.hidden) {
+      // The saturation notice stays readable while the queued chunks drain.
+      if (cap && !cap.hidden && cap.getAttribute("data-state") !== "saturated") {
         var node = cap.querySelector(".cvox-text");
         if (node) {
           if (!str.trim() && node.textContent && node.textContent.trim()) return;
@@ -355,24 +351,26 @@
       }
     }
 
-    function setRefining() {
-      if (liveSpan) {
-        liveSpan.setAttribute("data-voice-span", "refining");
-        liveSpan.setAttribute("data-label", translate("js.voice.refining"));
-        return;
-      }
+    // detail.saturated: the chunk queue filled and the mic stopped; the settled
+    // text stays in the span while a notice explains the pending uploads.
+    // detail.retry: a resend resumes the span kept by a partial failure.
+    function setRefining(detail) {
+      var saturated = !!(detail && detail.saturated);
       var editor = getEditor();
-      if (editor) {
+      if (!liveSpan && editor) {
         var span = doc.createElement("span");
-        span.setAttribute("data-voice-span", "refining");
-        span.setAttribute("data-label", translate("js.voice.refining"));
         span.setAttribute("contenteditable", "false");
         insertSpanAtCaret(editor, span, caretStart, ctext.wsc);
         liveSpan = span;
-        renderCapsule("idle", "");
-        return;
       }
-      renderCapsule("transcribing", "");
+      if (liveSpan) {
+        liveSpan.setAttribute("data-voice-span", "refining");
+        liveSpan.setAttribute("data-label", translate("js.voice.refining"));
+        if (saturated && !String(liveSpan.textContent || "").trim()) liveSpan.textContent = getSettledText();
+      }
+      if (saturated) renderCapsule("saturated", "");
+      else if (!liveSpan) renderCapsule("transcribing", "");
+      else if (cap && !cap.hidden) renderCapsule("idle", "");
     }
 
     function commitFinal(text) {
@@ -407,9 +405,27 @@
       }
     }
 
+    // A chunked take that failed after some chunks settled keeps its span (and
+    // the settled text in it) so Keep settled can still commit that text.
     function showError(err) {
-      clearSpan();
-      reconcileEditorOnce();
+      if (canKeepSettled()) {
+        var editor = getEditor();
+        if (!liveSpan && editor) {
+          liveSpan = doc.createElement("span");
+          liveSpan.setAttribute("contenteditable", "false");
+          insertSpanAtCaret(editor, liveSpan, caretStart, ctext.wsc);
+        }
+        if (liveSpan) {
+          liveSpan.setAttribute("data-voice-span", "error");
+          liveSpan.setAttribute("data-label", errorLabel(err));
+          // Show exactly what Keep settled commits, not the failed chunk's partial.
+          var settled = getSettledText();
+          if (settled && liveSpan.textContent !== settled) liveSpan.textContent = settled;
+        }
+      } else {
+        clearSpan();
+        reconcileEditorOnce();
+      }
       renderCapsule("error", "", err);
     }
 

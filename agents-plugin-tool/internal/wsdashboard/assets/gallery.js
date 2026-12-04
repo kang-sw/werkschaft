@@ -113,15 +113,25 @@
   var PLUS = "+";
   var SYS = ["workpanel", "ticketmap", "git"];
   var DEFAULT_SYS = "ticketmap";
+  function gCount(gc) { return typeof gc === "number" && gc > 0 && isFinite(gc) ? Math.floor(gc) : 0; }
   function sysIndex(id) { return typeof id === "string" ? SYS.indexOf(id) : -1; }
-  function sysAt(g, pos) {
+  function globalAt(g, pos, globalCount) {
+    var n = g && g.pages ? g.pages.length : 0, gc = gCount(globalCount);
+    var idx = pos - n - 1;
+    return idx >= 0 && idx < gc ? idx : -1;
+  }
+  function globalPos(g, idx) {
     var n = g && g.pages ? g.pages.length : 0;
-    var i = pos - n - 1;
+    return typeof idx === "number" && idx >= 0 && isFinite(idx) ? n + 1 + Math.floor(idx) : -1;
+  }
+  function sysAt(g, pos, globalCount) {
+    var n = g && g.pages ? g.pages.length : 0, gc = gCount(globalCount);
+    var i = pos - n - 1 - gc;
     return i >= 0 && i < SYS.length ? SYS[i] : null;
   }
-  function sysPos(g, id) {
+  function sysPos(g, id, globalCount) {
     var i = sysIndex(id);
-    return i < 0 ? -1 : (g && g.pages ? g.pages.length : 0) + 1 + i;
+    return i < 0 ? -1 : (g && g.pages ? g.pages.length : 0) + 1 + gCount(globalCount) + i;
   }
   function empty() { return { v: 1, active: null, pages: [], rev: 0 }; }
   function copy(g) {
@@ -246,35 +256,47 @@
 
   // --- where the view stands -----------------------------------------------
   // Pager order: -1 for Home (narrow only), 0..N-1 for user-pinned pages,
-  // N for +, and N+1..N+SYS.length for fixed system pages (workpanel,
-  // ticketmap, git). sysActive is the active system page id stored outside
-  // the v1 gallery record; wide mode defaults to DEFAULT_SYS when no user
-  // page is focused, while narrow mode defaults to Home (-1).
+  // N for +, N+1..N+GC for global pinned panels, and N+1+GC..N+GC+SYS.length
+  // for fixed system pages (workpanel, ticketmap, git). Global and system
+  // page selection live outside the v1 gallery record so session-pin
+  // persistence stays clean. Wide mode defaults to DEFAULT_SYS when no user
+  // or global page is focused, while narrow mode defaults to Home (-1).
   function minPos(narrow) { return narrow ? -1 : 0; }
-  function maxPos(g) { return g.pages.length + SYS.length; }
-  function position(g, narrow, sysActive) {
-    var n = g.pages.length;
+  function maxPos(g, globalCount) { return (g && g.pages ? g.pages.length : 0) + gCount(globalCount) + SYS.length; }
+  function position(g, narrow, sysActive, globalCount, globalIdx) {
+    var n = g.pages.length, gc = gCount(globalCount);
     if (g.active === PLUS) return n;
     var i = g.active === null ? -1 : pageIndex(g, g.active);
     if (i >= 0) return i;
+    if (typeof globalIdx === "number" && globalIdx >= 0 && globalIdx < gc) return n + 1 + Math.floor(globalIdx);
     var si = sysIndex(sysActive);
-    if (si >= 0) return n + 1 + si;
-    return narrow ? -1 : n + 1 + sysIndex(DEFAULT_SYS);
+    if (si >= 0) return n + 1 + gc + si;
+    return narrow ? -1 : n + 1 + gc + sysIndex(DEFAULT_SYS);
   }
-  function activate(g, pos, narrow) {
+  function activate(g, pos, narrow, globalCount) {
     var n = g.pages.length;
-    pos = Math.max(minPos(narrow), Math.min(maxPos(g), pos));
+    pos = Math.max(minPos(narrow), Math.min(maxPos(g, globalCount), pos));
     var a = pos === n ? PLUS : (pos < 0 || pos > n) ? null : g.pages[pos].id;
     if (a === g.active) return g;
     g = copy(g);
     g.active = a;
     return g;
   }
+  function resolveSlot(g, pos, narrow, globalCount) {
+    var n = g && g.pages ? g.pages.length : 0, gc = gCount(globalCount);
+    pos = Math.max(minPos(narrow), Math.min(maxPos(g, gc), pos));
+    if (pos < 0) return { pos: pos, home: true, page: -1, plus: false, global: -1, sys: null };
+    if (pos < n) return { pos: pos, home: false, page: pos, plus: false, global: -1, sys: null };
+    if (pos === n) return { pos: pos, home: false, page: -1, plus: true, global: -1, sys: null };
+    var gi = globalAt(g, pos, gc);
+    if (gi >= 0) return { pos: pos, home: false, page: -1, plus: false, global: gi, sys: null };
+    return { pos: pos, home: false, page: -1, plus: false, global: -1, sys: sysAt(g, pos, gc) };
+  }
   // neighbors tells the bounce-snap gate what lies past the page at pos:
   // true an adjacent page, false an edge (a damped micro-bounce only).
   // System pages guarantee the gallery always has multiple pages.
-  function neighbors(g, pos, narrow) {
-    return { prev: pos > minPos(narrow), next: pos < maxPos(g) };
+  function neighbors(g, pos, narrow, globalCount) {
+    return { prev: pos > minPos(narrow), next: pos < maxPos(g, globalCount) };
   }
 
   // --- storage -------------------------------------------------------------
@@ -479,6 +501,7 @@
   return {
     C: C, PLUS: PLUS, SYS: SYS, DEFAULT_SYS: DEFAULT_SYS,
     sysIndex: sysIndex, sysAt: sysAt, sysPos: sysPos,
+    globalAt: globalAt, globalPos: globalPos, maxPos: maxPos, resolveSlot: resolveSlot,
     refOf: refOf, leaf: leaf, isSplit: isSplit, clampRatio: clampRatio, normalize: normalize,
     leaves: leaves, count: count, removeRef: removeRef, splitAt: splitAt, nodeAt: nodeAt,
     empty: empty, pageIndex: pageIndex, pageOf: pageOf, refs: refs, ordinals: ordinals,

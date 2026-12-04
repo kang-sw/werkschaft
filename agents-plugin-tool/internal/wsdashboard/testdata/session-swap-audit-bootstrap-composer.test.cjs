@@ -347,7 +347,7 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {};
   c.imgs = []; c.imgSeq = 0; c.chips = {}; c.chipOrder = [];
-  c.bmentions = []; c.bselections = []; c.closeRequests = []; c.wpicks = []; c.wconsoles = [];
+  c.bmentions = []; c.bselections = []; c.closeRequests = []; c.wpicks = []; c.wconsoles = []; c.voiceInput = false;
   c.cmdSel = null; c.MARKER = '\[image:(\d+)\]';
   c.marker = n => '[image:' + n + ']'; c.markerNums = () => ({});
   c.allNums = () => ({}); c.attachSrc = name => name;
@@ -479,7 +479,7 @@ test('pre-boot cancel while re-booting the same session waits for its draft and 
   c.ctext = { value: 'old draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {};
   c.imgs = []; c.imgSeq = 0; c.chips = {}; c.chipOrder = [];
-  c.bmentions = []; c.bselections = []; c.closeRequests = []; c.wpicks = []; c.wconsoles = [];
+  c.bmentions = []; c.bselections = []; c.closeRequests = []; c.wpicks = []; c.wconsoles = []; c.voiceInput = false;
   c.cmdSel = null; c.MARKER = '\\[image:(\\d+)\\]';
   c.marker = n => '[image:' + n + ']'; c.markerNums = () => ({});
   c.allNums = () => ({}); c.attachSrc = name => name;

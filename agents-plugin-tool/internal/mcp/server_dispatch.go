@@ -332,7 +332,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	switch params.Name {
 	case "do":
-		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey)
+		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)
 	case "doc":
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case "call":

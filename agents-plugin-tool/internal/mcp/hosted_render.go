@@ -49,13 +49,18 @@ func (emptyRecordReader) RecordByReplyID(string) (wsagent.Record, bool) {
 // environment its ws-mcp serves under (the selected package's resource tree
 // and policy) and root its project root. It serves no harness process, so
 // it never adopts or validates a hosted session itself; release returns it.
-func hostedRenderServer(env []string, root string, render HostedRender, key string) (*Server, func(), error) {
+func hostedRenderServer(env []string, root string, render HostedRender, key string, stripWorkerRestrictions ...bool) (*Server, func(), error) {
+	stripWorker := len(stripWorkerRestrictions) > 0 && stripWorkerRestrictions[0]
 	kept := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
 		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey:
 			continue
+		case envAllowedTools, wsagent.EnvPermissionLevel, envNoDashboard:
+			if stripWorker {
+				continue
+			}
 		}
 		kept = append(kept, kv)
 	}
@@ -107,7 +112,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 // RenderLeadManual renders a hosted lead's workflow manual for its system
 // prompt. The daemon delivers the mutable session state in turn input.
 func RenderLeadManual(env []string, root string, render HostedRender, key string) (string, error) {
-	s, release, err := hostedRenderServer(env, root, render, key)
+	s, release, err := hostedRenderServer(env, root, render, key, true)
 	if err != nil {
 		return "", fmt.Errorf("workflow manual: %w", err)
 	}
@@ -158,7 +163,7 @@ func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
 // RenderHostedRestoreBundle reads the current split session state and renders
 // the transient bundle used after native compaction and daemon restart.
 func RenderHostedRestoreBundle(env []string, root string, render HostedRender, key, cause string, children []wsagent.AgentChild) (string, error) {
-	s, release, err := hostedRenderServer(env, root, render, key)
+	s, release, err := hostedRenderServer(env, root, render, key, true)
 	if err != nil {
 		return "", fmt.Errorf("restore bundle: %w", err)
 	}

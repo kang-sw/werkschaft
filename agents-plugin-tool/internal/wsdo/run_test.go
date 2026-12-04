@@ -158,7 +158,7 @@ func TestRunPrimaryErrorPreservation(t *testing.T) {
 
 func TestRunDefaultLimitsAndMetrics(t *testing.T) {
 	l := DefaultLimits()
-	if l.MaxScriptBytes != 32768 || l.MaxCallStack != 256 || l.MaxMainCalls != 32 || l.MaxCleanupCalls != 8 || l.SoftDeadline != 110*time.Second || l.HardDeadline != 120*time.Second || l.CleanupGrace != 10*time.Second || l.CPUSliceLimit != 2*time.Second || l.HeapSamplePeriod != 50*time.Millisecond || l.HeapGrowthLimit != 128<<20 || l.MaxInnerArgBytes != 262144 || l.MaxReturnBytes != 49152 || l.MaxTotalBytes != 65536 || l.MaxStringBytes != 1048576 || l.MaxArrayLen != 100000 || l.Now == nil || l.ReadHeapObjects == nil {
+	if l.MaxScriptBytes != 32768 || l.MaxCallStack != 256 || l.MaxMainCalls != 32 || l.MaxStateOps != 128 || l.MaxCleanupStateOps != 16 || l.MaxCleanupCalls != 8 || l.SoftDeadline != 110*time.Second || l.HardDeadline != 120*time.Second || l.CleanupGrace != 10*time.Second || l.CPUSliceLimit != 2*time.Second || l.HeapSamplePeriod != 50*time.Millisecond || l.HeapGrowthLimit != 128<<20 || l.MaxInnerArgBytes != 262144 || l.MaxReturnBytes != 49152 || l.MaxTotalBytes != 65536 || l.MaxStringBytes != 1048576 || l.MaxArrayLen != 100000 || l.Now == nil || l.ReadHeapObjects == nil {
 		t.Fatal(l)
 	}
 	if l.ReadHeapObjects() == 0 {

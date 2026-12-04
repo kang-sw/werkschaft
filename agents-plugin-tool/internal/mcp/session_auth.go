@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -179,6 +180,8 @@ var sessionKeyFilenamePattern = regexp.MustCompile(`^[a-z0-9-]{1,128}$`)
 // presents only the opaque key, never its root, so the record path must be
 // derivable from the key plus the globally-deterministic cache root.
 type sessionStore struct {
+	doStates        func() *wsdostate.DoStateStores
+	statFile        func(string) (os.FileInfo, error)
 	boards          *WhiteboardStores
 	boardRetirement *whiteboardRetirement
 

@@ -18,6 +18,8 @@
     bottom: var(--botbar-h, 26px); left: 0; width: var(--rail-w, 280px); max-width: none;
     transform: none; visibility: visible; transition: none;
     border-radius: var(--wb-radius) var(--wb-radius) 0 0; box-shadow: var(--wb-shadow); }
+  :root[data-shell][data-home-rail][data-dash-banner] #rail {
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px)); }
   :root[data-shell][data-home-rail] .rscrim { display: none; }
   /* The companion keeps its rail slot too (the stage docks it on Home at
      every width, dashboard-companion-stage-layout.js), laid out as from

@@ -53,6 +53,72 @@ async function readTbar(frame, selector) {
   }, selector);
 }
 
+function parseCssColor(str) {
+  let m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i.exec(str);
+  if (m) {
+    const a = m[4] === undefined ? 1 : (m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+    return [parseFloat(m[1]) / 255, parseFloat(m[2]) / 255, parseFloat(m[3]) / 255, a];
+  }
+  m = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i.exec(str);
+  if (m) {
+    const a = m[4] === undefined ? 1 : (m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+    return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]), a];
+  }
+  throw new Error(`unparsed CSS color: ${str}`);
+}
+
+function compositeOver(fg, bg) {
+  const a = fg[3];
+  return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+}
+
+function luminance([r, g, b]) {
+  const lin = c => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(fgStr, bgStr, underStr) {
+  const under = parseCssColor(underStr);
+  const bg = compositeOver(parseCssColor(bgStr), under);
+  const fg = compositeOver(parseCssColor(fgStr), bg);
+  const l1 = luminance(fg), l2 = luminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+async function readOverviewBadges(frame, selector) {
+  return frame.evaluate(sel => {
+    const box = document.querySelector(sel);
+    if (!box) return null;
+    const card = box.closest('.d-ov-card');
+    const cardBg = card ? getComputedStyle(card).backgroundColor : 'rgb(0, 0, 0)';
+    const badges = [...box.children];
+    return {
+      buttonCount: box.querySelectorAll('button').length,
+      tags: badges.map(el => el.tagName),
+      overflow: box.scrollWidth > box.clientWidth,
+      cardBg,
+      badges: badges.map(el => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          key: el.getAttribute('data-tbar-ask'),
+          count: el.getAttribute('data-status-count'),
+          text: el.querySelector('.d-ov-badge-count')?.textContent || '',
+          title: el.title,
+          aria: el.getAttribute('aria-label'),
+          icon: el.querySelector('use')?.getAttribute('href') || '',
+          bg: cs.backgroundColor,
+          color: cs.color,
+          borderTopWidth: cs.borderTopWidth,
+          borderStyle: cs.borderStyle,
+          height: r.height,
+          overflow: el.scrollWidth > el.clientWidth + 1
+        };
+      })
+    };
+  }, selector);
+}
+
 async function runTheme(browser, theme) {
   const context = await browser.newContext({ viewport: { width: 2240, height: 960 }, colorScheme: theme, reducedMotion: 'reduce' });
   context.setDefaultTimeout(12000);
@@ -201,7 +267,65 @@ async function runTheme(browser, theme) {
   assert.equal(ovCard.open.n, '1', `${theme}: Overview summary card open=1`);
   assert.equal(ovCard.ans.n, '2', `${theme}: Overview summary card ans=2`);
   assert.equal(ovCard.held.n, '1', `${theme}: Overview summary card held=1`);
-  assert.equal(ovCard.ok.glyph, '!', `${theme}: Overview summary card preserves ack chip`);
+  assert.equal(ovCard.ok.n, '1', `${theme}: Overview summary card ack count=1`);
+  const ovBadges = await readOverviewBadges(frame, ovCardSel);
+  assert.equal(ovBadges.buttonCount, 0, `${theme}: Overview badges contain no nested buttons`);
+  assert.deepEqual(ovBadges.tags, ['SPAN', 'SPAN', 'SPAN', 'SPAN'], `${theme}: Overview badges are spans`);
+  assert.equal(ovBadges.overflow, false, `${theme}: Overview badges fit their card`);
+  assert.deepEqual(ovBadges.badges.map(b => [b.key, b.icon, b.count, b.text]), [
+    ['open', '#i-ask', '1', '1'],
+    ['ans', '#i-box-done', '2', '2'],
+    ['held', '#i-pause', '1', '1'],
+    ['ack', '#i-check', '1', '1']
+  ], `${theme}: Overview badges show semantic SVG icons and numeric counts`);
+  for (const badge of ovBadges.badges) {
+    assert.equal(badge.borderTopWidth, '0px', `${theme}: Overview badge has no UA border`);
+    assert.equal(badge.borderStyle, 'none', `${theme}: Overview badge border style is none`);
+    assert.equal(badge.height, 20, `${theme}: Overview badge height is 20px`);
+    assert.equal(badge.overflow, false, `${theme}: Overview badge contents do not overflow`);
+    assert.ok(badge.title && badge.aria, `${theme}: Overview badge tooltip attributes preserved`);
+    assert.notEqual(badge.bg, ovBadges.cardBg, `${theme}: Overview badge ${badge.key} has tonal fill distinct from card surface`);
+    const cr = contrastRatio(badge.color, badge.bg, ovBadges.cardBg);
+    assert.ok(cr >= 4.5, `${theme}: Overview badge ${badge.key} contrast ${cr.toFixed(2)} < 4.5 (${badge.color} on ${badge.bg})`);
+  }
+  assert.equal(new Set(ovBadges.badges.map(b => b.bg)).size, 4, `${theme}: Overview badge tones are distinct across open/ans/held/ack`);
+
+  // Narrow-card + multi-digit counts stay legible and unclipped without overlapping the title.
+  const narrowCheck = await frame.evaluate(sel => {
+    const panel = document.querySelector('.d-ov-panel');
+    const box = document.querySelector(sel);
+    const card = box.closest('.d-ov-card');
+    const title = card.querySelector('.d-ov-title');
+    const prevWidth = panel.style.getPropertyValue('--ov-width');
+    const countEls = [...box.querySelectorAll('.d-ov-badge-count')];
+    const prevCounts = countEls.map(el => el.textContent);
+    try {
+      panel.style.setProperty('--ov-width', '360px');
+      const samples = ['12', '34', '56', '78'];
+      countEls.forEach((el, i) => { el.textContent = samples[i] || '99'; });
+      const cardRect = card.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      const titleRect = title.getBoundingClientRect();
+      return {
+        panelWidth: Math.round(panel.getBoundingClientRect().width),
+        boxOverflow: box.scrollWidth > box.clientWidth + 1,
+        titleWidth: titleRect.width,
+        titleClearOfBadges: titleRect.right <= boxRect.left + 1,
+        badgesWithinCard: boxRect.right <= cardRect.right + 1,
+        perBadgeOverflow: [...box.children].map(el => el.scrollWidth > el.clientWidth + 1)
+      };
+    } finally {
+      countEls.forEach((el, i) => { el.textContent = prevCounts[i]; });
+      if (prevWidth) panel.style.setProperty('--ov-width', prevWidth);
+      else panel.style.removeProperty('--ov-width');
+    }
+  }, ovCardSel);
+  assert.equal(narrowCheck.panelWidth, 360, `${theme}: narrow panel probe measured at 360px`);
+  assert.equal(narrowCheck.boxOverflow, false, `${theme}: narrow-card multi-digit badges do not overflow badge box`);
+  assert.equal(narrowCheck.badgesWithinCard, true, `${theme}: narrow-card multi-digit badges stay inside card bounds`);
+  assert.equal(narrowCheck.titleClearOfBadges, true, `${theme}: narrow-card title does not overlap badges`);
+  assert.ok(narrowCheck.titleWidth >= 40, `${theme}: narrow-card title retains readable width (${narrowCheck.titleWidth})`);
+  assert.deepEqual(narrowCheck.perBadgeOverflow, [false, false, false, false], `${theme}: no multi-digit badge clips its text`);
 
   const alreadyPreviewed = await frame.locator(phTbarSel).count();
   if (!alreadyPreviewed) {

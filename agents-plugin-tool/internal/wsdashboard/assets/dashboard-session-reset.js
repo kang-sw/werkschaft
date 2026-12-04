@@ -92,8 +92,11 @@
       if (stubState.drain && typeof cancelAnimationFrame === "function") cancelAnimationFrame(stubState.drain);
       stubState = undefined;
     }
-    var banner = $("dash-banner");
-    if (banner) { banner.hidden = true; banner.textContent = ""; }
+    if (typeof clearBanner === "function") clearBanner();
+    else {
+      var banner = $("dash-banner");
+      if (banner) { banner.hidden = true; banner.textContent = ""; }
+    }
     var apbox = $("apbox");
     if (apbox) { apbox.hidden = true; apbox.textContent = ""; }
     var qcbox = $("qcbox");
@@ -118,6 +121,7 @@
     if (typeof textFiles !== "undefined") textFiles = [];
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
+    if (typeof voiceInput !== "undefined") voiceInput = false;
     if (typeof cchips !== "undefined" && cchips) cchips.textContent = "";
     if (typeof outbox !== "undefined") { outbox = []; outboxPosting = false; outboxRows = recoveredRows = null; }
   }

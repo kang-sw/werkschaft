@@ -92,7 +92,7 @@ body { margin: 0; padding: 24px; background: var(--wb-bg); color: var(--wb-fg); 
 var doc=document,root=doc.documentElement,grid=null,tkApi=null,effectJumpEpoch=0;
 function q(s,el){return Array.prototype.slice.call((el||doc).querySelectorAll(s));}
 function $(id){return doc.getElementById(id);}
-var cchips=$('cchips'),ctext=$('ctext'),closeRequests=[],wpicks=[],wconsoles=[],bmentions=` + string(mentions) + `;
+var cchips=$('cchips'),ctext=$('ctext'),closeRequests=[],wpicks=[],wconsoles=[],voiceInput=false,bmentions=` + string(mentions) + `;
 var rid='chip-fixture',mbtn=null,mnote=null,mimgs=null,mpend=null,mcomposing=false;
 var bselections=[
 {mentions:[{topic:'handoff',id:'1089',entry:'e7',text:'Selection with no memo yet'}],comment:'',images:[]},

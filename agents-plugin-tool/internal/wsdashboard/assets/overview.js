@@ -11,7 +11,12 @@
   var midHandled = false, midTimer = 0, restoreFrame = 0;
   var PREVIEW_DELAY = 120;
   var ITEM = "section.topic[data-topic], .bcard[data-card]";
-  var CHIP_SELS = [".chip.policy", ".chip.wb-chip-ans", ".chip.wb-chip-held", ".chip.ok"];
+  var CHIP_BADGE_SPECS = [
+    { selector: ".chip.policy", icon: "ask", className: "d-ov-badge-open" },
+    { selector: ".chip.wb-chip-ans", icon: "box-done", className: "d-ov-badge-done" },
+    { selector: ".chip.wb-chip-held", icon: "pause", className: "d-ov-badge-held" },
+    { selector: ".chip.ok", icon: "check", className: "d-ov-badge-ack" }
+  ];
 
   function all(sel, box) { return Array.prototype.slice.call((box || doc).querySelectorAll(sel)); }
   function tLabel(k, fb) { return window.wsT ? window.wsT(k) : fb; }
@@ -176,8 +181,9 @@
     }
     var srcBar = src.querySelector(":scope > .tophead > .tbar"), phBar = ph.querySelector(":scope > .tophead > .tbar");
     if (!srcBar || !phBar) return;
-    for (var i = 0; i < CHIP_SELS.length; i++) {
-      var s = srcBar.querySelector(CHIP_SELS[i]), p = phBar.querySelector(CHIP_SELS[i]);
+    for (var i = 0; i < CHIP_BADGE_SPECS.length; i++) {
+      var sel = CHIP_BADGE_SPECS[i].selector;
+      var s = srcBar.querySelector(sel), p = phBar.querySelector(sel);
       if (!!s !== !!p) { syncPlaceholder(src, true); return; }
       if (!s) continue;
       if (p.hidden !== s.hidden) p.hidden = s.hidden;
@@ -313,17 +319,43 @@
     else teardownPreview();
   }
   // --- standalone translucent overlay DOM & head-only summary cards ----------
+  function chipCount(chip) {
+    var count = chip.getAttribute("data-status-count");
+    if (count !== null && /^\d+$/.test(count)) return count;
+    var label = chip.getAttribute("aria-label") || chip.getAttribute("title") || "";
+    var match = label.match(/(?:^|[^\d])(\d+)\s*$/);
+    return match ? match[1] : "0";
+  }
   function populateChips(box, srcNode, isTopic) {
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!isTopic) return;
     var tbar = srcNode.querySelector(":scope > .tophead > .tbar") || srcNode.querySelector(".tbar");
     if (!tbar) return;
-    for (var i = 0; i < CHIP_SELS.length; i++) {
-      var chip = tbar.querySelector(CHIP_SELS[i]);
-      if (!chip || !chip.cloneNode) continue;
-      var clone = stripIds(chip.cloneNode(true));
-      clone.hidden = !!chip.hidden;
-      box.appendChild(clone);
+    for (var i = 0; i < CHIP_BADGE_SPECS.length; i++) {
+      var spec = CHIP_BADGE_SPECS[i], chip = tbar.querySelector(spec.selector);
+      if (!chip) continue;
+      var badge = doc.createElement("span");
+      badge.className = "d-ov-badge " + spec.className;
+      badge.setAttribute("role", "img");
+      badge.setAttribute("data-tbar-ask", chip.getAttribute("data-tbar-ask") || "");
+      ["title", "aria-label", "data-status-count", "data-status-label"].forEach(function (attr) {
+        var value = chip.getAttribute(attr);
+        if (value !== null) badge.setAttribute(attr, value);
+      });
+      badge.hidden = !!chip.hidden;
+      var svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "i");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("aria-hidden", "true");
+      var use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "#i-" + spec.icon);
+      svg.appendChild(use);
+      var count = doc.createElement("span");
+      count.className = "d-ov-badge-count";
+      count.textContent = chipCount(chip);
+      badge.appendChild(svg);
+      badge.appendChild(count);
+      box.appendChild(badge);
     }
   }
   function syncCardEl(card, srcNode, key, ks) {

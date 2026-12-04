@@ -148,6 +148,7 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
     mpend: null,
     wpicks: [],
     wconsoles: [],
+    voiceInput: false,
     closeRequests: [],
     boardOwn: {},
     cexecSend: () => false,

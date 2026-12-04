@@ -79,6 +79,7 @@ function pruneStale(entries) {
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
   keep.add("ws-view-classic.mjs");
+  keep.add("voice-chunker-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -136,7 +137,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["companion-state-machine-bridge.mjs"];
+const inlined = ["companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -197,6 +198,15 @@ const wsViewClassicOptions = {
   format: "iife",
 };
 
+// The mention bundle inlines the silence-chunked voice helpers as a classic
+// script; its AudioWorklet processor rides inside as a worker-source string.
+const voiceChunkerOptions = {
+  ...options,
+  entryPoints: { "voice-chunker-classic": path.join(srcDir, "voice-chunker", "classic.ts") },
+  format: "iife",
+  globalName: "window.WsVoiceChunker",
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -207,9 +217,11 @@ if (args.has("--watch")) {
     const classic = await esbuild.context(classicOptions);
     const wordNav = await esbuild.context(wordNavOptions);
     const wsViewClassic = await esbuild.context(wsViewClassicOptions);
+    const voiceChunker = await esbuild.context(voiceChunkerOptions);
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
+    await voiceChunker.watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -222,10 +234,11 @@ if (args.has("--watch")) {
     await esbuild.build(classicOptions);
     await esbuild.build(wordNavOptions);
     await esbuild.build(wsViewClassicOptions);
+    await esbuild.build(voiceChunkerOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 3)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 4)} bundle(s) in ${ms}ms`);
 }

@@ -39,8 +39,9 @@ type TrySpan struct {
 }
 
 // Validate performs the entire side-effect-free preflight before execution.
-// check supplies catalog/schema and caller authority checks; it is called for
-// every statically addressed call, in source order, even after another refusal.
+// check supplies catalog/schema and caller authority checks for MCP calls;
+// reserved state calls use positional validation here and authority in Run.
+// All calls are examined in source order, even after another refusal.
 func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScript, []Diagnostic, error) {
 	limits = normalizeLimits(limits)
 	if len(code) > limits.MaxScriptBytes {
@@ -84,7 +85,7 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 		if c.site.ArgError != "" {
 			v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: c.site.ArgError})
 		}
-		if check != nil {
+		if check != nil && !isStatePath(c.site.Path) {
 			for _, message := range check(c.site) {
 				v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: message})
 			}
@@ -571,6 +572,10 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 			s.HasSpread = true
 		}
 	}
+	if isStatePath(path) {
+		s.ArgError = validateStateCall(path, args, s.HasSpread)
+		return s
+	}
 	if len(args) == 0 {
 		return s
 	}
@@ -810,4 +815,147 @@ func maskJSStringsAndComments(code string) string {
 		}
 	}
 	return string(b)
+}
+
+func isStatePath(path string) bool {
+	return path == "local" || path == "global" || strings.HasPrefix(path, "local.") || strings.HasPrefix(path, "global.")
+}
+
+func stateArity(path string) (int, int, bool) {
+	switch path {
+	case "local.get", "local.del", "global.get", "global.getWithRev":
+		return 1, 1, true
+	case "local.set":
+		return 2, 2, true
+	case "global.set", "global.update":
+		return 2, 3, true
+	case "global.del":
+		return 1, 2, true
+	case "local.keys", "global.keys":
+		return 0, 1, true
+	case "local.clear":
+		return 0, 0, true
+	}
+	return 0, 0, false
+}
+
+func literalUndefined(e ast.Expression) bool {
+	id, ok := e.(*ast.Identifier)
+	return ok && id.Name.String() == "undefined"
+}
+
+func knownStateLiteral(e ast.Expression) bool {
+	if template, ok := e.(*ast.TemplateLiteral); ok && len(template.Expressions) > 0 {
+		return false
+	}
+	if _, ok := e.(*ast.ObjectLiteral); ok {
+		return true
+	}
+	if literalUndefined(e) {
+		return true
+	}
+	if _, ok := jsonLiteral(e); ok {
+		return true
+	}
+	return isNonObjectLiteral(e)
+}
+
+func validateStateCall(path string, args []ast.Expression, spread bool) string {
+	lo, hi, ok := stateArity(path)
+	if !ok {
+		return "unknown state method: ws." + path
+	}
+	if spread {
+		return ""
+	}
+	if len(args) < lo || len(args) > hi {
+		return "invalid argument count for ws." + path
+	}
+	if strings.HasSuffix(path, ".keys") {
+		if len(args) > 0 && !literalUndefined(args[0]) {
+			if _, ok := stringKey(args[0]); !ok && knownStateLiteral(args[0]) {
+				return "state prefix must be a string or undefined"
+			}
+		}
+		return ""
+	}
+	if path == "local.clear" {
+		return ""
+	}
+	if key, ok := stringKey(args[0]); ok {
+		if err := validateStateKey(key); err != nil {
+			return err.Error()
+		}
+	} else if knownStateLiteral(args[0]) {
+		return "state key must be a string"
+	}
+	if strings.HasSuffix(path, ".set") {
+		switch args[1].(type) {
+		case *ast.FunctionLiteral, *ast.ArrowFunctionLiteral, *ast.ClassLiteral, *ast.RegExpLiteral:
+			return "state value must be a JSON value"
+		}
+		if literalUndefined(args[1]) {
+			return "state value must not be undefined"
+		}
+	}
+	if path == "global.update" {
+		switch args[1].(type) {
+		case *ast.FunctionLiteral, *ast.ArrowFunctionLiteral:
+		default:
+			if knownStateLiteral(args[1]) {
+				return "state update callback must be callable"
+			}
+		}
+	}
+	optIndex, optKey := 2, "expectedRev"
+	if path == "global.del" {
+		optIndex = 1
+	}
+	if path == "global.update" {
+		optKey = "maxRetries"
+	}
+	if !strings.HasPrefix(path, "global.") || len(args) <= optIndex || literalUndefined(args[optIndex]) {
+		return ""
+	}
+	obj, ok := args[optIndex].(*ast.ObjectLiteral)
+	if !ok {
+		if knownStateLiteral(args[optIndex]) {
+			return "state options must be a plain object"
+		}
+		return ""
+	}
+	for _, prop := range obj.Value {
+		switch p := prop.(type) {
+		case *ast.PropertyShort:
+			if p.Name.Name.String() != optKey {
+				return "unknown state option"
+			}
+		case *ast.PropertyKeyed:
+			var key string
+			var known bool
+			if p.Computed {
+				key, known = stringKey(p.Key)
+			} else {
+				key, known = staticKey(p.Key)
+			}
+			if !known {
+				continue
+			}
+			if key != optKey {
+				return "unknown state option: " + key
+			}
+			if p.Kind != ast.PropertyKindValue || literalUndefined(p.Value) {
+				continue
+			}
+			if val, known := jsonLiteral(p.Value); known {
+				n, numeric := val.(float64)
+				if !numeric || !validStateOptionNumber(key, n) {
+					return "invalid state option: " + key
+				}
+			} else if knownStateLiteral(p.Value) {
+				return "invalid state option: " + key
+			}
+		}
+	}
+	return ""
 }

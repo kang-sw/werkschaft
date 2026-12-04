@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -52,6 +53,8 @@ var _ ExtChatHost = (*wsdashboard.Daemon)(nil)
 
 // ServerOptions configures a Server for one caller process.
 type ServerOptions struct {
+	// DoStates is daemon-owned; servers only close their own fallback registry.
+	DoStates *wsdostate.DoStateStores
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -284,6 +287,8 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.inflightDone = make(chan struct{})
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
+	s.doStates = opts.DoStates
+	s.sessions.doStates = s.existingDoStateStores
 	s.whiteboardSeen = opts.WhiteboardSeen
 	if s.whiteboardSeen == nil {
 		s.whiteboardSeen = fallbackWhiteboardSeen
@@ -559,15 +564,15 @@ func hostedRowPID(path string) int {
 // DropHarnessSessionEnv removes from this process's environment the
 // variables that tie a ws-mcp to one harness session or spawned worker:
 // the hosted-session variables, the harness PID, a hosted session's ws-mcp
-// credentials, and a spawned worker's permission level, forwarding token,
-// endpoint, and configuration session key.
+// credentials, and a spawned worker's permission level, tool allowlist,
+// dashboard flag, forwarding token, endpoint, and configuration session key.
 // The dashboard daemon calls it at start. Its environment is that of
 // whichever session's launcher started it, and the conversations it spawns,
 // with the ws-mcp each attaches without a launcher, would otherwise read
 // that session's as their own, reach its server with its token, or inherit
 // a read-only worker's authority gate.
 func DropHarnessSessionEnv() {
-	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvMCPSessionURL, wsagent.EnvMCPSessionToken, wsagent.EnvPermissionLevel, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
+	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvMCPSessionURL, wsagent.EnvMCPSessionToken, wsagent.EnvPermissionLevel, wsagent.EnvAllowedTools, wsagent.EnvNoDashboard, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
 		_ = os.Unsetenv(name)
 	}
 }
@@ -699,6 +704,15 @@ func (s *Server) Drain(ctx context.Context) bool {
 // must release them itself, or every ended session keeps its Server alive
 // for the daemon's lifetime. Call it after ServeStdio has returned.
 func (s *Server) Close() {
+	s.doStatesMu.Lock()
+	var stores *wsdostate.DoStateStores
+	if s.doStatesOwned && s.doStates != nil {
+		stores, s.doStates = s.doStates, nil
+	}
+	s.doStatesMu.Unlock()
+	if stores != nil {
+		_ = stores.Close()
+	}
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

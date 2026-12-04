@@ -25,8 +25,14 @@
 .d-ov-dot[data-ov-state="awaiting-confirmation"] { --ov-state-ink: light-dark(#145d38, #7fd6a8); }
 .d-ov-card.d-ov-quiet .d-ov-dot { color: color-mix(in srgb, var(--ov-state-ink) 55%, var(--wb-fg)); }
 .d-ov-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.d-ov-badges { flex: none; display: inline-flex; align-items: center; gap: 4px; }
-.d-ov-badges .chip { pointer-events: none; }
+.d-ov-badges { flex: none; min-width: 0; max-width: 65%; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; }
+.d-ov-badge { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 3px; box-sizing: border-box; height: 20px; min-width: 20px; padding: 0 6px; border: 0; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font: 700 11px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.d-ov-badge[hidden] { display: none; }
+.d-ov-badge .i { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.d-ov-badge-open { background: var(--wb-policy); color: var(--wb-on-policy); }
+.d-ov-badge-done { background: var(--wb-announced); color: var(--wb-on-announced); }
+.d-ov-badge-held { background: color-mix(in srgb, var(--wb-accent-policy) 16%, var(--wb-card)); color: var(--wb-fg); }
+.d-ov-badge-ack { background: var(--wb-technical); color: var(--wb-on-technical); }
 .d-ov-recap { font-size: 12px; line-height: 1.45; color: var(--wb-muted-fg); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .d-ov-recap:empty { display: none; }
 /* Keep toolbar and 4-column Quick Look gallery above the translucent scrim, below popovers/modals. */

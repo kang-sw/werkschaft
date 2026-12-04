@@ -841,3 +841,205 @@ test('incomplete SSE stream without transcript.text.done never commits partial t
   assert.equal(handle.controller.canRetry(), false);
   handle.destroy();
 });
+
+// Manual clocks establish ordering without a wall-clock observation window.
+function duckClock() {
+  let id = 0;
+  const jobs = new Map();
+  return {
+    jobs,
+    setInterval(fn, ms) { jobs.set(++id, { fn, ms }); return id; },
+    clearInterval(id) { jobs.delete(id); },
+    tick() { [...jobs.values()].forEach(j => j.fn()); }
+  };
+}
+const deferredDuck = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const plain = value => JSON.parse(JSON.stringify(value));
+const micConstraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+
+test('capture constraints are synchronous, retry once only for constraint/device errors', async () => {
+  for (const name of ['OverconstrainedError', 'NotFoundError', 'NotAllowedError', 'AbortError']) {
+    for (const secondFails of [false, true]) {
+      const env = createEnv(), media = makeFakeMedia(), calls = [];
+      const backend = env.window.WsVoiceInput.createExternalBackend({ id: 'mic', available: true }, {
+        MediaRecorder: media.MediaRecorder,
+        mediaDevices: { getUserMedia(c) {
+          calls.push(plain(c));
+          if (calls.length === 1 || secondFails) return Promise.reject({ name });
+          return media.mediaDevices.getUserMedia(c);
+        } }
+      });
+      const p = backend.start();
+      assert.deepEqual(calls, [micConstraints], 'inside start call stack');
+      const retry = /Overconstrained|NotFound/.test(name);
+      if (!retry || secondFails) await assert.rejects(p, e => e.code === 'mic_denied');
+      else await p;
+      assert.deepEqual(calls, retry ? [micConstraints, { audio: true }] : [micConstraints]);
+      backend.cancel();
+    }
+  }
+  const env = createEnv(), first = deferredDuck();
+  let calls = 0;
+  const b = env.window.WsVoiceInput.createExternalBackend({ id: 'cancel' }, {
+    mediaDevices: { getUserMedia() { calls++; return first.promise; } }
+  });
+  const p = b.start(); b.cancel(); first.reject({ name: 'OverconstrainedError' });
+  await assert.rejects(p, e => e.code === 'mic_denied');
+  assert.equal(calls, 1, 'cancelled capture cannot retry');
+});
+
+test('capabilities normalize duck percent including missing, invalid, zero and bounds', async () => {
+  const env = createEnv();
+  for (const [value, want] of [[undefined, 15], [null, 15], ['0', 15], [NaN, 15], [0, 0], [-1, 0], [101, 100], [14.6, 15]]) {
+    const caps = await env.window.WsVoiceInput.discoverCapabilities({ fetch: async () => ({ ok: true, json: async () => ({ ptt_duck_volume_percent: value }) }) });
+    assert.equal(caps.pttDuckVolumePercent, want);
+    assert.equal(env.window.WsVoiceAudioDuck.normalizePercent(value), want);
+  }
+});
+
+function duckController(percent = 15, delayed) {
+  const env = createEnv(), clock = duckClock(), calls = [], callbacks = {};
+  const backend = { id: 'duck-test', available: () => true,
+    start() { calls.push(['start']); return Promise.resolve(); },
+    stop() { return new Promise(() => {}); }, cancel() {},
+    onError(fn) { callbacks.error = fn; }, onHidden(fn) { callbacks.hidden = fn; },
+    onAutoFinal(fn) { callbacks.final = fn; }
+  };
+  env.window.WsVoiceInput.registerBackend(backend);
+  const bridge = {
+    duck(p) { calls.push(['duck', p]); return delayed ? delayed.promise : { ok: true, token: 7 }; },
+    heartbeat(t) { calls.push(['heartbeat', t]); }, restore(t) { calls.push(['restore', t]); }
+  };
+  const controller = env.window.WsVoiceInput.createController({
+    window: env.window, document: env.doc, audioDuck: bridge,
+    setInterval: clock.setInterval, clearInterval: clock.clearInterval
+  });
+  controller.setCapabilities({ selected: backend.id, ptt_duck_volume_percent: percent });
+  return { env, clock, calls, callbacks, backend, controller, bridge };
+}
+
+test('recording owns one 5s heartbeat and restores immediately on every exit', async () => {
+  for (const exit of ['stop', 'cancel', 'error', 'hidden', 'final', 'refining', 'visibilitychange', 'pagehide', 'beforeunload', 'destroy']) {
+    const f = duckController();
+    const p = f.controller.start();
+    assert.deepEqual(f.calls, [['start'], ['duck', 15]]);
+    await p; await flush();
+    assert.deepEqual([...f.clock.jobs.values()].map(j => j.ms), [5000]);
+    f.clock.tick();
+    assert.deepEqual(f.calls.at(-1), ['heartbeat', 7]);
+    if (exit === 'error') f.callbacks.error({ code: 'mic_denied' });
+    else if (exit === 'hidden') f.callbacks.hidden();
+    else if (exit === 'final' || exit === 'refining') {
+      if (exit === 'refining') f.env.window.WsVoiceInput.setPostProcess(() => new Promise(() => {}));
+      f.callbacks.final('done');
+    }
+    else if (exit === 'visibilitychange') { f.env.doc.hidden = true; f.env.doc.dispatchEvent({ type: exit }); }
+    else if (exit === 'pagehide' || exit === 'beforeunload') f.env.window.dispatchEvent({ type: exit });
+    else f.controller[exit]();
+    assert.deepEqual(f.calls.at(-1), ['restore', 7], exit);
+    assert.equal(f.clock.jobs.size, 0, exit);
+    f.controller.destroy(); f.controller.destroy();
+    assert.equal(f.calls.filter(c => c[0] === 'restore').length, 1);
+  }
+});
+
+test('100 disables ducking, 0 mutes, and synchronous start failures never duck', async () => {
+  for (const percent of [100, 0]) {
+    const f = duckController(percent);
+    f.controller.setCapabilities({ selected: 'duck-test', pttDuckVolumePercent: percent });
+    await f.controller.start(); await flush();
+    assert.deepEqual(f.calls, percent === 100 ? [['start']] : [['start'], ['duck', 0]]);
+    assert.equal(f.clock.jobs.size, percent === 100 ? 0 : 1);
+    f.controller.destroy();
+  }
+  const f = duckController();
+  f.backend.start = () => { throw new Error('sync'); };
+  await assert.rejects(f.controller.start(), /sync/);
+  assert.equal(f.calls.length, 0);
+  f.controller.destroy();
+});
+
+test('late duck tokens restore after stop, Escape cancel, mic rejection and destroy', async () => {
+  for (const exit of ['stop', 'escape', 'mic', 'destroy']) {
+    const d = deferredDuck(), f = duckController(15, d);
+    const mic = deferredDuck();
+    if (exit === 'mic') f.backend.start = () => mic.promise;
+    const p = f.controller.start();
+    if (exit === 'mic') { mic.reject({ code: 'mic_denied' }); await p; }
+    else if (exit === 'escape') f.controller.cancel();
+    else f.controller[exit]();
+    d.resolve({ ok: true, token: 8 });
+    await p; await flush();
+    assert.equal(f.calls.filter(c => c[0] === 'restore' && c[1] === 8).length, 1);
+    assert.equal(f.clock.jobs.size, 0, exit);
+    f.controller.destroy();
+  }
+});
+
+test('plain or gated bridge no-ops; controller resolves the native helper lazily', async () => {
+  const f = duckController();
+  const api = f.env.window.WsVoiceAudioDuck;
+  delete f.env.window.WsVoiceAudioDuck;
+  await f.controller.start(); f.controller.cancel();
+  f.env.window.WsVoiceAudioDuck = api;
+  await f.controller.start(); await flush();
+  assert.deepEqual(f.calls.filter(c => c[0] === 'duck'), [['duck', 15]]);
+  f.controller.destroy();
+  for (const gated of [false, true]) {
+    const env = createEnv();
+    env.window.WsDesktopCaps = { present: () => gated, has: () => false };
+    if (gated) env.window.werkschaftAudioDuck = { duck() { throw new Error('gated'); } };
+    const a = env.window.WsVoiceAudioDuck.create({ window: env.window });
+    assert.equal(a.available(), false);
+    for (const op of ['duck', 'heartbeat', 'restore']) assert.deepEqual(plain(await a[op](15)), { ok: false, token: null });
+    a.destroy();
+  }
+});
+
+
+test('mic gesture captures before ducking; blur/PTT release and Escape restore including a pending lease', async () => {
+  for (const exit of ['blur', 'pointerup', 'Escape']) {
+    const env = createEnv(), media = makeFakeMedia(), clock = duckClock(), d = deferredDuck(), calls = [];
+    env.window.WsVoiceInput.registerBackend(env.window.WsVoiceInput.createExternalBackend({ id: 'mic', available: true }, {
+      mediaDevices: { getUserMedia(c) { calls.push('capture'); assert.deepEqual(plain(c), micConstraints); return media.mediaDevices.getUserMedia(c); } },
+      MediaRecorder: media.MediaRecorder
+    }));
+    const h = env.window.WsVoiceInput.attachComposer({
+      window: env.window, document: env.doc, autoDiscover: false,
+      setTimeout: clock.setInterval, clearTimeout: clock.clearInterval,
+      setInterval: clock.setInterval, clearInterval: clock.clearInterval,
+      audioDuck: { duck() { calls.push('duck'); return exit === 'Escape' ? d.promise : 9; },
+        heartbeat() {}, restore(t) { calls.push(t); } }
+    });
+    h.controller.setCapabilities({ selected: 'mic' });
+    env.btn.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, preventDefault() {} });
+    clock.tick();
+    assert.deepEqual(calls, ['capture', 'duck']);
+    await flush();
+    if (exit === 'Escape') env.doc.dispatchEvent({ type: 'keydown', key: exit, preventDefault() {} });
+    else env.window.dispatchEvent({ type: exit, pointerId: 1, preventDefault() {} });
+    if (exit === 'Escape') { d.resolve(9); await flush(); }
+    assert.equal(calls.at(-1), 9);
+    assert.equal([...clock.jobs.values()].filter(j => j.ms === 5000).length, 0);
+    h.destroy();
+    assert.equal(clock.jobs.size, 0);
+  }
+});
+
+test('native fallback preserves a single duck lease, including synchronous unavailability', async () => {
+  for (const sync of [false, true]) {
+    const f = duckController(), vi = f.env.window.WsVoiceInput;
+    vi.registerBackend({ id: 'native', available: () => true, start() {
+      if (sync) throw { code: 'unavailable' };
+      return Promise.reject({ code: 'unavailable' });
+    } });
+    f.controller.setCapabilities({ order: ['native', 'duck-test'] });
+    await f.controller.start(); await flush();
+    assert.equal(f.controller.getState(), 'recording');
+    assert.equal(f.calls.filter(c => c[0] === 'duck').length, 1);
+    assert.equal(f.calls.filter(c => c[0] === 'restore').length, 0);
+    f.controller.stop();
+    assert.deepEqual(f.calls.at(-1), ['restore', 7]);
+    f.controller.destroy();
+  }
+});

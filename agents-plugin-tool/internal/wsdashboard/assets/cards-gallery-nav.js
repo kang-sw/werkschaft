@@ -6,7 +6,7 @@
   // the page shown never springs.
   var hover = new G.Hover(), springT = 0;
   function spring(hit) {
-    var el = hit && hit.el.classList.contains("gal-dot") && !hit.el.classList.contains("sys") && hit.pos !== curPos() ? hit.el : null;
+    var el = hit && hit.el.classList.contains("gal-dot") && !hit.el.classList.contains("sys") && !hit.el.classList.contains("global") && hit.pos !== curPos() ? hit.el : null;
     if (el === hover.target) return;
     unspring();
     if (!el) return;
@@ -130,7 +130,7 @@
       can = canScroll(target, bound, dy, fall);
     }
     var w = gateIn;
-    nb = G.neighbors(gal, pos, narrow); nbOf = gal; nbNarrow = narrow;
+    nb = G.neighbors(gal, pos, narrow, globalCount()); nbOf = gal; nbNarrow = narrow;
     w.dy = dy;
     w.now = clock();
     w.canUp = dy < 0 && can;
@@ -264,7 +264,7 @@
       boardW = gridW = 900;
     } else {
       gridW = 1300;
-      boardW = convow ? (gridW - gap - Math.max(CONVW_MIN, Math.min(convow, gridW - gap - SPLITB_MIN))) : ((gridW - gap) * 7 / 12);
+      boardW = (gridW - gap) * 7 / 12;
     }
     return stageW - gridW - gap >= boardW;
   }
@@ -284,6 +284,7 @@
     var m = opt.mode ? opt.mode() : null, vw = m ? +m.width || 0 : 0, tabs = !!(m && m.tabs);
     var n = gal.pages.length, drag = !!(dg && dg.on);
     applyBgalWidth(vw);
+    applyConvo();
     var s = G.layout({ width: vw, tabs: tabs, fourCol: canFitFourCol(vw, tabs), pages: n, dragging: drag });
     s.pages = n;
     s.dragging = drag;
@@ -291,6 +292,7 @@
     lay = s;
     paintGallery();
     if (opt.layout) opt.layout(s);
+    applyConvo();
     notifyGalChange("layout");
   }
   // decorate gives every topic on the board a pin button in its title bar,

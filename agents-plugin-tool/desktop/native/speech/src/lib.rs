@@ -15,6 +15,8 @@
 //! onEvent(cb: (detail) => void): void
 //! teardown(reason: string): void    // cancel + hidden{reason}
 //! shutdown(): void                  // cancel without an event
+//! audioDuck(percent: number): number | null
+//! audioRestore(token?: number): boolean
 //! ```
 //!
 //! Layout:
@@ -29,11 +31,16 @@
 //!
 //! The core builds and tests without napi: `cargo test --no-default-features`.
 
+pub mod audio_duck;
 pub mod controller;
 pub mod event;
 pub mod session;
 pub(crate) mod text;
 
+#[cfg(target_os = "macos")]
+mod audio_duck_macos;
+#[cfg(windows)]
+mod audio_duck_windows;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -44,6 +51,8 @@ mod addon;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audio_duck;
 #[cfg(test)]
 mod tests_controller;
 
@@ -72,7 +81,26 @@ pub fn platform_backend() -> Box<dyn Backend> {
 /// observers that tear speech down, as the Tauri shell installed them).
 pub fn install_platform_hooks(controller: &Arc<Controller>) {
     #[cfg(target_os = "macos")]
-    macos::install_lifecycle_observers(controller.clone());
+    macos::install_lifecycle_observers(Some(controller.clone()));
     #[cfg(not(target_os = "macos"))]
     let _ = controller;
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+use audio_duck::NullAudioDuckBackend as PlatformAudioDuckBackend;
+#[cfg(target_os = "macos")]
+use audio_duck_macos::MacAudioDuckBackend as PlatformAudioDuckBackend;
+#[cfg(windows)]
+use audio_duck_windows::WinAudioDuckBackend as PlatformAudioDuckBackend;
+
+// Static destructors never run; addon shutdown and environment cleanup restore
+// this slot explicitly. Lifecycle observers also use get() to avoid creation.
+#[cfg(feature = "napi")]
+pub(crate) static AUDIO_DUCK: std::sync::OnceLock<
+    audio_duck::AudioDuckController<PlatformAudioDuckBackend>,
+> = std::sync::OnceLock::new();
+
+/// Independent platform backend, also available to pure-Rust callers.
+pub fn platform_audio_duck_backend() -> impl audio_duck::AudioDuckBackend {
+    PlatformAudioDuckBackend
 }

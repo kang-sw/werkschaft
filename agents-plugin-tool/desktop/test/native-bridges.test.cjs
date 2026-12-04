@@ -11,7 +11,7 @@ const { sanitizeLocale, parseSpeechCommand } = require('../electron/speech-forwa
 const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, senderEvent, drive } = require('./e1-fakes.cjs');
 
 const ORIGIN = 'http://127.0.0.1:39417';
-const INVOKE = ['DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
+const INVOKE = ['DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'AUDIO_DUCK', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
 const SEND = ['BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
 
 function setup(overrides = {}) {
@@ -304,4 +304,43 @@ test('native clipboard copies untruncated dump paths only for the dashboard', as
   assert.equal(await s.ipcMain.invoke(DASHBOARD.DUMP_COPY, senderEvent(new FakeWebContents('https://evil.test/')), path), false);
   assert.equal(await s.ipcMain.invoke(DASHBOARD.DUMP_COPY, s.event, null), false);
   s.bridges.dispose();
+});
+
+test('audio duck IPC rejects unauthorized senders and disposes its active lease', async () => {
+  const calls = [];
+  const clock = new FakeClock();
+  const audioDuck = {
+    duck: percent => { calls.push(['duck', percent]); return 42; },
+    restore: (...args) => { calls.push(['restore', ...args]); return true; },
+  };
+  const s = setup({ audioDuck, speech: null, timers: clock });
+  const invoke = payload => s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, s.event, payload);
+  const stranger = senderEvent(new FakeWebContents('https://evil.test'));
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, stranger, { op: 'duck', percent: 15 }),
+    { ok: false, error: 'unauthorized' });
+  assert.deepEqual(calls, []);
+  assert.equal(clock.pending, 0);
+  assert.deepEqual(await invoke({ op: 'duck', percent: 15, extra: true }), { ok: false, error: 'bad_request' });
+  assert.deepEqual(await invoke({ op: 'duck', percent: 15 }), { ok: true, token: 42 });
+  assert.deepEqual(await invoke({ op: 'heartbeat', token: 42 }), { ok: true, token: 42 });
+  assert.deepEqual(await invoke({ op: 'restore', token: 41 }), { ok: false, error: 'stale_token' });
+  assert.deepEqual(await invoke({ op: 'restore', token: 42 }), { ok: true, restored: true });
+  assert.deepEqual(calls.at(-1), ['restore', 42]);
+  await invoke({ op: 'duck', percent: 15 });
+  s.bridges.audioDuckRestore('suspend');
+  assert.deepEqual(calls.at(-1), ['restore']);
+  assert.equal(clock.pending, 0);
+  await invoke({ op: 'duck', percent: 15 });
+  s.bridges.dispose();
+  assert.deepEqual(calls.at(-1), ['restore']);
+  assert.equal(clock.pending, 0);
+  assert.equal(s.ipcMain.handlers.has(DASHBOARD.AUDIO_DUCK), false);
+  const count = calls.length;
+  s.bridges.dispose();
+  assert.equal(calls.length, count);
+  const throwing = setup({ audioDuck, isDashboardSender: () => { throw new Error('gate'); } });
+  assert.deepEqual(await throwing.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, throwing.event, { op: 'duck', percent: 15 }),
+    { ok: false, error: 'unauthorized' });
+  assert.equal(calls.length, count);
+  throwing.bridges.dispose();
 });

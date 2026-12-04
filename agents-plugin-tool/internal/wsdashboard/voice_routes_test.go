@@ -781,3 +781,138 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 		t.Fatalf("transcribe native = %d %s", wNative.Code, wNative.Body.String())
 	}
 }
+
+func TestVoicePTTDuckVolumePercent(t *testing.T) {
+	if got := (voiceSettings{}).effectivePTTDuckVolumePercent(); got != 15 {
+		t.Fatalf("zero-valued settings default = %d, want 15", got)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+		set  bool
+	}{
+		{"absent", 15, false}, {"", 15, false}, {"bad", 15, false}, {"0", 0, true}, {"1", 1, true}, {"55", 55, true},
+		{"99", 99, true}, {"100", 100, true}, {"-1", 0, true}, {"101", 100, true}, {" 25 ", 25, true},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			d := authFixture(t)
+			home := t.TempDir()
+			opts := wsconfig.Options{ConfigHome: home}
+			// Exercise the actual global file reader, including invalid and absent values.
+			if err := os.MkdirAll(home, 0755); err != nil {
+				t.Fatal(err)
+			}
+			overrides := map[string]string{}
+			if tc.raw != "absent" {
+				overrides[VoicePTTDuckVolumePercentKey] = tc.raw
+			}
+			cfg := map[string]any{"overrides": overrides}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(home, "config.json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			d.config = &ConfigBackend{Options: opts}
+			settings := d.readVoiceSettings()
+			if settings.PTTDuckVolumePercentSet != tc.set {
+				t.Fatalf("presence = %v", settings.PTTDuckVolumePercentSet)
+			}
+			w := httptest.NewRecorder()
+			d.handleVoiceCapabilities(w, httptest.NewRequest(http.MethodGet, voicePrefix+"capabilities", nil))
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			value, ok := body["ptt_duck_volume_percent"]
+			if !ok {
+				t.Fatal("duck volume missing from JSON")
+			}
+			var got int
+			if err := json.Unmarshal(value, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// GET /api/voice/capabilities always carries the effective silence-chunking
+// settings read from the global config file: defaults when unset or
+// unparsable, an explicit false honored, and the threshold clamped to the
+// manifest bounds.
+func TestVoiceCapabilitiesSilenceChunkingSettings(t *testing.T) {
+	d := authFixture(t)
+	opts := wsconfig.Options{ConfigHome: t.TempDir()}
+	d.config = &ConfigBackend{Options: opts}
+	d.credentials = wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
+	path := globalFile(t, opts)
+
+	for _, tc := range []struct {
+		name      string
+		overrides map[string]string
+		chunking  bool
+		threshold int
+	}{
+		{name: "unset defaults", chunking: true, threshold: 500},
+		{name: "explicit false and custom threshold",
+			overrides: map[string]string{VoiceSilenceChunkingKey: "false", VoiceSilenceThresholdMsKey: "750"},
+			chunking:  false, threshold: 750},
+		{name: "explicit true",
+			overrides: map[string]string{VoiceSilenceChunkingKey: "true"},
+			chunking:  true, threshold: 500},
+		{name: "below minimum clamps",
+			overrides: map[string]string{VoiceSilenceThresholdMsKey: "50"},
+			chunking:  true, threshold: 200},
+		{name: "above maximum clamps",
+			overrides: map[string]string{VoiceSilenceThresholdMsKey: "9000"},
+			chunking:  true, threshold: 3000},
+		{name: "invalid strings fall back to defaults",
+			overrides: map[string]string{VoiceSilenceChunkingKey: "maybe", VoiceSilenceThresholdMsKey: "soon"},
+			chunking:  true, threshold: 500},
+		{name: "non-positive threshold falls back to default",
+			overrides: map[string]string{VoiceSilenceThresholdMsKey: "-5"},
+			chunking:  true, threshold: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"schema_version": 1, "overrides": tc.overrides})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := authRequest(http.MethodGet, voicePrefix+"capabilities", "")
+			req.AddCookie(authCookie(t, d))
+			w := authServe(d, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("capabilities status = %d (%s)", w.Code, w.Body.String())
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := resp["silence_chunking"].(bool); !ok || got != tc.chunking {
+				t.Fatalf("silence_chunking = %#v, want %v (%s)", resp["silence_chunking"], tc.chunking, w.Body.String())
+			}
+			if got, ok := resp["silence_threshold_ms"].(float64); !ok || int(got) != tc.threshold {
+				t.Fatalf("silence_threshold_ms = %#v, want %d (%s)", resp["silence_threshold_ms"], tc.threshold, w.Body.String())
+			}
+		})
+	}
+
+	// Rejected requests still carry the defaults, so a client never reads an
+	// absent setting as an explicit false.
+	bad := authRequest(http.MethodGet, voicePrefix+"capabilities", "")
+	bad.AddCookie(authCookie(t, d))
+	bad.Header.Set("Origin", "https://evil.example")
+	w := authServe(d, bad)
+	var empty voiceCapabilitiesResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &empty); err != nil || w.Code != http.StatusForbidden ||
+		!empty.SilenceChunking || empty.SilenceThresholdMs != 500 || empty.PTTDuckVolumePercent != 15 {
+		t.Fatalf("rejected capabilities = %d %+v (%v)", w.Code, empty, err)
+	}
+}

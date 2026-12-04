@@ -495,12 +495,8 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 	if name == whiteboardLoadTool && !entry.isTopLevelLead() {
 		return nil, whiteboardLeadOnlyDenial(name)
 	}
-	if isWhiteboardTool(name) && !entry.isTopLevelLead() {
-		board, marked := s.subleadBoardFor(key, entry)
-		if !marked {
-			return nil, whiteboardLeadOnlyDenial(name)
-		}
-		return &board, ""
+	if isWhiteboardTool(name) {
+		return s.whiteboardToolAccess(name, key, entry)
 	}
 	// Support conversations may reach only their profile's tracker/wiki tools.
 	if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !entry.isTopLevelLead() {
@@ -513,6 +509,21 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 		}
 	}
 	return nil, ""
+}
+
+// whiteboardToolAccess is the single authority gate for whiteboard discovery
+// and execution. A marked lead-scoped child may use the top-level lead's board;
+// every other spawned session is denied. subleadBoardFor memoizes marker reads,
+// so callers do not reopen the marker file on the interactive path.
+func (s *Server) whiteboardToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if !isWhiteboardTool(name) || entry.isTopLevelLead() {
+		return nil, ""
+	}
+	board, marked := s.subleadBoardFor(key, entry)
+	if !marked {
+		return nil, whiteboardLeadOnlyDenial(name)
+	}
+	return &board, ""
 }
 
 func publicToolDefinition(tool map[string]any, advertisedName, namespace string) map[string]any {

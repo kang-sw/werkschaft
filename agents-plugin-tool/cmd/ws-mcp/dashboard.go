@@ -108,6 +108,8 @@ func dashboardCommand(args []string) {
 			_ = tracker.Close()
 		}
 	}
+	doStates, closeDoStates := newDaemonDoStates(logw)
+	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	sessions := mcp.NewDashboardSessionSource(boards)
 	// The daemon serves the mailbox from memory: every store call opens (or
@@ -288,7 +290,7 @@ func dashboardCommand(args []string) {
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{whiteboardSeen: mcp.NewWhiteboardSeen(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -389,8 +391,8 @@ func dashboardCommand(args []string) {
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {
-				agents.SweepClosedNativeDiscards(ctx)
-				agents.SweepOrphanNativeSessions(ctx)
+			agents.SweepClosedNativeDiscards(ctx)
+			agents.SweepOrphanNativeSessions(ctx)
 		},
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			if err := remoteMail.open(dir, d, agents); err != nil {
@@ -421,6 +423,7 @@ func dashboardCommand(args []string) {
 					fmt.Fprintf(logw, "dashboard: whiteboard close: %v\n", err)
 				}
 			})
+			run(closeDoStates)
 			run(exportMailbox.call)
 			// Stop tracker watch/poll/hooks before SQLite closes and before
 			// dashboard.lock is released so no hook writes race teardown (2122).
@@ -450,6 +453,7 @@ func dashboardCommand(args []string) {
 		},
 	})
 	if err != nil {
+		closeDoStates()
 		_ = remoteBridge.close()
 		_ = remoteMail.close()
 	}

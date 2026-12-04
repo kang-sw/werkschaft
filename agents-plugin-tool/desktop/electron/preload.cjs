@@ -45,6 +45,7 @@ const CHANNELS = Object.freeze({
   CAPTURE: 'ws:capture',
   DRAG: 'ws:drag',
   THEME: 'ws:theme',
+  AUDIO_DUCK: 'ws:audio-duck',
   SPEECH: 'ws:speech',
   SPEECH_EVENT: 'ws:speech-event',
   UPDATE: 'ws:update',
@@ -291,6 +292,14 @@ function installSpeech() {
   window.dispatchEvent(new CustomEvent('ws-native-speech-bridge'));
 }
 
+function installAudioDuck() {
+  expose('werkschaftAudioDuck', Object.freeze({
+    duck: (percent) => ipcRenderer.invoke(CHANNELS.AUDIO_DUCK, { op: 'duck', percent }),
+    heartbeat: (token) => ipcRenderer.invoke(CHANNELS.AUDIO_DUCK, { op: 'heartbeat', token }),
+    restore: (token) => ipcRenderer.invoke(CHANNELS.AUDIO_DUCK, { op: 'restore', token }),
+  }));
+}
+
 // theme-bridge.js: reports the resolved theme ('light' | 'dark') on change.
 function installTheme() {
   const root = document.documentElement;
@@ -319,6 +328,7 @@ function installAll(init) {
   installDrag();
   installBrowser();
   if (caps.features.includes('speech.v1')) installSpeech();
+  if (caps.features.includes('audio-duck.v1')) installAudioDuck();
   installTheme();
 }
 

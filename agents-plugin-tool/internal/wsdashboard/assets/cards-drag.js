@@ -35,6 +35,10 @@
   // swaps the two), "home" (the narrow view's home dot) back to the board
   // as its unpin button does, the Main Board shown.
   function galDrop(u, to) {
+    if (to.gal === "global") {
+      promoteCardToGlobal(u);
+      return;
+    }
     if (!isCard(u.el) && u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
     var ref = refOf(u);
     delete u.rank;
@@ -121,10 +125,14 @@
   function over(x, y) {
     var d = dg;
     d.x = x; d.y = y;
-    var to = null, scr = null, lightEl = null, hit = dotAt(x, y) || pageAt(x, y);
-    if (hit && hit.el !== plusEl && hit.el.classList.contains("gal-page")) {
+    var to = null, scr = null, lightEl = null, hit = dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y);
+    if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
+      if (d.globalOk) { to = { gal: "global" }; lightEl = globalGroupEl; }
+    } else if (hit && hit.el !== plusEl && hit.el.classList.contains("gal-page")) {
       if (hit.el.classList.contains("gal-sys-page")) { to = { gal: "dock" }; lightEl = hit.el; }
-      else to = paneZone(hit.el, x, y, d);
+      else if (hit.el.classList.contains("gal-global-page")) {
+        if (d.globalOk) { to = { gal: "global" }; lightEl = hit.el; }
+      } else to = paneZone(hit.el, x, y, d);
     } else if (hit) {
       var cur = G.pageOf(gal, refOf(d.unit));
       if (hit.el && hit.el.classList.contains("sys")) to = null;
@@ -141,8 +149,9 @@
     }
     d.to = to;
     var hitDot = hit && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
+    var previewEl = hitDot ? hitDot.el : (hit && hit.globalGroup && d.globalOk ? (globalDropEmptyEl && globalDropEmptyEl.parentNode ? globalDropEmptyEl : globalGroupEl) : null);
     spring(hitDot);
-    if (window.WsGalPreview && window.WsGalPreview.dragOver) window.WsGalPreview.dragOver(hitDot ? hitDot.el : null, to);
+    if (window.WsGalPreview && window.WsGalPreview.dragOver) window.WsGalPreview.dragOver(previewEl, to);
     markDrop(lightEl);
     drawZone(to && to.gal === "place" ? to : null);
     d.scr = scr;
@@ -177,6 +186,8 @@
     var d = dg;
     if (!d.el.isConnected) { dg = null; return; }
     d.on = true;
+    d.globalOk = !!(globalWritable && isGlobalEligible(d.unit));
+    if (galEl) galEl.classList.toggle("gal-drag-global-ok", d.globalOk);
     try { d.head.setPointerCapture(d.id); } catch (x) { /* no capture: the moves still land on the document */ }
     d.el.classList.add("bdrag");
     doc.documentElement.setAttribute("data-bdrag", "");
@@ -213,6 +224,7 @@
     if (!d.on) return;
     d.el.classList.remove("bdrag");
     doc.documentElement.removeAttribute("data-bdrag");
+    if (galEl) galEl.classList.remove("gal-drag-global-ok");
     markDrop(null);
     drawZone(null);
     unspring();
@@ -343,9 +355,18 @@
   // with data-convow, on the root, stored globally; double click goes
   // back to the stylesheet's split): at least CONVW_MIN, and at most what
   // leaves the board SPLITB_MIN.
+  // Keep the preference while the rail temporarily narrows the grid.
+  // convow and --convow always describe the same applied width.
+  var convoWanted = 0;
   function setConvo(w) {
+    convoWanted = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    applyConvo();
+  }
+  function applyConvo() {
+    var w = convoWanted;
     var r = doc.documentElement;
-    convow = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
+    convow = w ? Math.max(CONVW_MIN, Math.min(max, Math.round(w))) : 0;
     if (convow) { r.style.setProperty("--convow", convow + "px"); r.setAttribute("data-convow", ""); }
     else { r.style.removeProperty("--convow"); r.removeAttribute("data-convow"); }
   }
@@ -364,13 +385,15 @@
     return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
   }
   function saveConvoWidth() {
-    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convow)); } catch (e) { /* storage unavailable */ }
+    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convoWanted)); } catch (e) { /* storage unavailable */ }
   }
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
       return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
     }, function (from, dx) {
+      if (!dx && !from.moved) return;
+      from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
     }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
   }
