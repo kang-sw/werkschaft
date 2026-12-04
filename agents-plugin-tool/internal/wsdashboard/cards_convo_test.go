@@ -98,6 +98,13 @@ function setup(p) {
   check("divider persists cv ratio",cvRec().tabs[1].root.ratio,0.45);
   divider.fire("dblclick",{});
   check("divider reset uses cvSetRatio",cvRec().tabs[1].root.ratio,0.5);
+  var splitNode = divider.parentNode;
+  splitNode.getBoundingClientRect=function(){return {left:0,top:0,width:100,height:100};};
+  divider.getBoundingClientRect=function(){return {width:0,height:0};};
+  divider.fire("pointerdown",{button:0,clientX:50,clientY:50,pointerId:1,preventDefault:function(){}});
+  divider.fire("pointermove",{clientX:60,clientY:50});
+  divider.fire("pointerup",{});
+  check("conv divider drag persists ratio",cvRec().tabs[1].root.ratio,0.6);
   var T2 = topic("t",20);
   var placement = swap([T2,reply()]);
   check("weave keeps conv topic out of board", [placement.board.indexOf(T2),page.W.isDocked(T2),page.W.convo.holds(T2),page.board.contains(T2)], [-1,true,true,false]);
@@ -191,6 +198,31 @@ function setup(p) {
   page.cvStrip.fire("wheel",{deltaY:-100,deltaMode:0,preventDefault:function(){}});
   check("wheel up steps left",page.W.convo.active(),"main");
   check("old session companion remains",JSON.parse(store["cards.convo"]).activeTabId,oldTab);
+
+  store={"cards.convo":convRecord([{id:"__proto__",root:{card:"first"}},{id:"constructor",root:{card:"second"}}],
+    [{id:"second",kind:"explorer",data:{}},{id:"first",kind:"explorer",data:{}}],"constructor")};
+  boot(store,empty,{convo:true,kinds:["explorer"]});
+  check("runtime tab IDs are ordinary strings",[page.cvPages.children.length,cvDot("__proto__").getAttribute("data-tab-id"),cvDot("constructor").getAttribute("data-tab-id")],[2,"__proto__","constructor"]);
+  check("focusKind chooses first tab, not first card record",await page.W.convo.focusKind("explorer",false),"__proto__");
+  var returned=page.revealed;
+  page.win.cvTest.close("__proto__");
+  check("closing first user tab reveals Page0", [page.W.convo.active(),page.revealed],["main",returned+1]);
+  check("removed named tab releases DOM and dot", [page.cvPages.children.length,page.cvDots.children.length],[1,1]);
+  page.W.convo.activate("constructor");
+  returned=page.revealed;
+  page.W.list()[0].pin(true);
+  check("moving active tab out reveals Page0", [page.W.convo.active(),page.revealed],["main",returned+1]);
+
+  store={}; var staleList;
+  boot(store,empty,{convo:true,kinds:["terminal"],setup:function(p){
+    p.win.WsTerm={list:function(done){staleList=done;},create:function(){throw Error("stale terminal create");}};
+  }});
+  var pendingTerm=page.W.convo.focusKind("terminal",true);
+  page.W.unmount();
+  check("unmount resolves pending focusKind",await pendingTerm,false);
+  page.W.mount(page.board,page.mountOptions);
+  staleList(null,{terminals:[{id:"old-pty"}]});
+  check("late old-session terminal cannot dock",page.W.list("terminal").length,0);
 
   // Recovered topics follow bgal's opt.closed success/exhaustion boundaries.
   store={"cards.convo":convRecord([{id:"t",root:{topic:"old"}}])};

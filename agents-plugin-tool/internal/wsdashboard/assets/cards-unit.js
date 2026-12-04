@@ -449,7 +449,7 @@
     this.disposed = true;
     if (this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
-    if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); }
+    if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }
     else if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }
     else { countTopics(); if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle(); }
     persist();

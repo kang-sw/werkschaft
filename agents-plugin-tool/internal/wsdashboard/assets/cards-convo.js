@@ -1,6 +1,6 @@
   // The conversation gallery shares cards and split rendering with the board.
   // Only its companion key owns its cards; legacy writers never see them.
-  var cv = null, cvRoot = null, cvPages = null, cvShell = null, cvViews = {}, cvListeners = [];
+  var cv = null, cvRoot = null, cvPages = null, cvShell = null, cvViews = Object.create(null), cvListeners = [];
   var cvLoading = false, cvSaved = null, cvPending = {};
   function docked(u) { return u.pinned > 0 || !!u.convo; }
   function cvRead(key) {
@@ -18,7 +18,7 @@
   }
   function cvSync() {
     if (!cv) return;
-    var refs = {};
+    var refs = Object.create(null);
     G.cvRefs(cv).forEach(function (r) { refs[r] = true; if (r.slice(0, 2) === "t:") topicRec(r.slice(2)); });
     cards.forEach(function (c) { c.convo = !!refs["c:" + c.id]; if (c.convo) c.pinned = 0; });
     Object.keys(topics).forEach(function (k) { topics[k].convo = !!refs["t:" + k]; if (topics[k].convo) topics[k].pinned = 0; });
@@ -28,7 +28,7 @@
     cvRoot = opt.convo.root;
     cvPages = cvRoot.querySelector('[id="conv-pages"]');
     cvShell = cvRoot.querySelector('[id="convo-shell"]');
-    var legacy = {};
+    var legacy = Object.create(null);
     cards.forEach(function (c) { legacy["c:" + c.id] = true; });
     G.refs(gal).forEach(function (r) { legacy[r] = true; });
     var rawText = opt.load(opt.convo.key), raw;
@@ -36,10 +36,10 @@
     if (rawText === null || rawText === undefined) {
       var migration = G.cvMigrateCterm(cvRead(opt.convo.ctermKey), function () { return "cvcard" + Date.now().toString(36) + (seq++).toString(36); });
       // A terminal already owned by legacy cards keeps that ownership.
-      var tids = {};
+      var tids = Object.create(null);
       cards.forEach(function (c) { if (c.kind === "terminal") tids[c.data.tid] = true; });
       raw = G.cvRecord(G.cvEmpty(), migration.cards.filter(function (r) { return !tids[r.data.tid]; }));
-      var retained = {};
+      var retained = Object.create(null);
       raw.cards.forEach(function (r) { retained[r.id] = true; });
       raw.tabs = raw.tabs.concat(migration.tabs.filter(function (t) { return retained[t.root.card]; }));
     }
@@ -56,12 +56,12 @@
     Object.keys(cvViews).forEach(function (id) {
       var el = cvViews[id].pageEls[id]; if (el && el.parentNode) el.parentNode.removeChild(el);
     });
-    cvViews = {}; cv = cvRoot = cvPages = cvShell = null; cvSaved = null; cvLoading = false;
+    cvViews = Object.create(null); cv = cvRoot = cvPages = cvShell = null; cvSaved = null; cvLoading = false;
   }
   function cvView(id) {
     return {
       pages: function () { return cv.tabs.filter(function (t) { return t.id === id; }); },
-      pageEls: {}, paneEls: {}, splitEls: {}, divEls: {}, viewEl: cvPages, before: null,
+      pageEls: Object.create(null), paneEls: Object.create(null), splitEls: Object.create(null), divEls: Object.create(null), viewEl: cvPages, before: null,
       pageClass: "conv-page-panel", pageAttr: "data-cv-tab",
       root: function (tab) { var i = G.cvTabIndex(cv, tab); return i < 1 ? null : cv.tabs[i].root; },
       ratio: function (tab, path, r) { cv = G.cvSetRatio(cv, tab, path, r); },
@@ -70,7 +70,7 @@
   }
   function cvBuild(nodes) {
     if (!cv) return;
-    var built = [], seen = {};
+    var built = [], seen = Object.create(null);
     cv.tabs.slice(1).forEach(function (t) {
       seen[t.id] = true;
       var ctx = cvViews[t.id] || (cvViews[t.id] = cvView(t.id));
@@ -85,7 +85,7 @@
   function cvSweep(built) { if (built) { built.forEach(sweepGallery); cvPaint(); } }
   function cvPaint() {
     if (!cv) return;
-    var main = cv.active === G.CV_MAIN;
+    var main = cv.active === G.CV_MAIN, before = cvRoot.getAttribute('data-cv-active');
     cvRoot.setAttribute("data-cv-active", cv.active);
     if (main) cvShell.removeAttribute("data-cv-off"); else cvShell.setAttribute("data-cv-off", "");
     Object.keys(cvViews).forEach(function (id) {
@@ -93,6 +93,7 @@
       if (id === cv.active) el.removeAttribute("data-cv-off"); else el.setAttribute("data-cv-off", "");
     });
     cvPaintStrip();
+    if (main && before && before !== G.CV_MAIN && opt.convo.revealed) opt.convo.revealed();
   }
   function cvNotify() { cvListeners.slice().forEach(function (fn) { fn(cv.active); }); }
   function cvActivate(id) {
@@ -100,7 +101,6 @@
     var next = G.cvActivate(cv, id);
     if (next === cv) return false;
     cv = next; cvPaint(); cvPersist();
-    if (id === G.CV_MAIN && opt.convo.revealed) opt.convo.revealed();
     cvNotify();
     return true;
   }
@@ -126,7 +126,7 @@
   function cvLeave(u, saveDestination) {
     if (!cv || !u.convo) return;
     cv = G.cvRemove(cv, refOf(u)); u.convo = false;
-    saveDestination(); cvPersist();
+    saveDestination(); cvPersist(); cvNotify();
   }
   function cvClose(id) {
     if (!cv || cvGuard(id)) return false;
@@ -146,7 +146,7 @@
   }
   function cvReconcile() {
     if (!cv) return;
-    var live = {}, pending = {};
+    var live = Object.create(null), pending = Object.create(null);
     Object.keys(topics).forEach(function (k) {
       if (topics[k].el) live[k] = true;
       else if (topics[k].convo) pending[k] = true;
@@ -156,7 +156,13 @@
   }
   function cvFocusKind(kind, open, data) {
     if (!cv || ["terminal", "explorer", "web"].indexOf(kind) < 0) return Promise.resolve(false);
-    var held = cards.filter(function (c) { return c.convo && c.kind === kind; })[0];
+    var held;
+    cv.tabs.slice(1).some(function (tab) {
+      return G.leaves(tab.root).some(function (ref) {
+        held = cards.filter(function (c) { return c.convo && c.kind === kind && refOf(c) === ref; })[0];
+        return !!held;
+      });
+    });
     if (held) { var id = G.cvTabOf(cv, refOf(held)); cvActivate(id); return Promise.resolve(id); }
     if (!open || !kinds[kind]) return Promise.resolve(false);
     if (cvPending[kind]) return cvPending[kind].promise;

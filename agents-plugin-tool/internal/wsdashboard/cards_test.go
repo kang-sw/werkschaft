@@ -966,7 +966,7 @@ bootOld(store,servedConvo);
 check("old writer preserves companion byte for byte",store["cards.convo"],companionSnapshot);
 check("old board contains no companion card",page.W.list().some(function(c){return c.id==="cv-card";}),false);
 boot(store,servedConvo,{convo:true});
-check("new reopen recovers companion card/topic", [page.W.list().filter(function(c){return c.convo;}).map(function(c){return c.id;}),page.W.convo.holds(page.doc.querySelector && page.doc.querySelector('section.topic[data-topic="cv-topic"]') || page.cvPages.querySelector('section.topic[data-topic="cv-topic"]'))], [["cv-card"],true]);
+check("new reopen recovers companion card/topic", [page.W.list().filter(function(c){return c.convo;}).map(function(c){return c.id;}),page.W.convo.holds(page.cvPages.querySelector('section.topic[data-topic="cv-topic"]'))], [["cv-card"],true]);
 process.stdout.write(bad.join("\n"));
 `)
 }

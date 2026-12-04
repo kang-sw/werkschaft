@@ -1,11 +1,11 @@
   // User dots own only #conv-user-dots. The right group belongs to the host.
-  var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = {}, cvWheel = null;
+  var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = Object.create(null), cvWheel = null;
   function cvPaintStrip() {
     if (!cvStrip || !cv) return;
     cvMain.classList.toggle("active", cv.active === G.CV_MAIN);
     cvMain.setAttribute("aria-selected", String(cv.active === G.CV_MAIN));
     cvMain.tabIndex = cv.active === G.CV_MAIN ? 0 : -1;
-    var seen = {};
+    var seen = Object.create(null);
     cv.tabs.slice(1).forEach(function (tab, i) {
       var wrap = cvDotEls[tab.id];
       if (!wrap) {
@@ -36,7 +36,7 @@
   }
   function cvStripKey(e) {
     var target = e.target;
-    if (!target || !target.closest || target.closest("input, textarea, select, [contenteditable]")) return;
+    if (!target || !target.closest || target.isContentEditable || target.closest("input, textarea, select, [contenteditable]")) return;
     var b = target.closest('button[data-tab-id]');
     if (!b || !(b === cvMain || cvDots.contains(b))) return;
     var id = b.getAttribute("data-tab-id"), i = G.cvTabIndex(cv, id), next;
@@ -73,5 +73,5 @@
       cvMain.removeEventListener("click", cvMainClick);
       Object.keys(cvDotEls).forEach(function (id) { var n = cvDotEls[id]; if (n.parentNode) n.parentNode.removeChild(n); });
     }
-    cvStrip = cvDots = cvMain = cvWheel = null; cvDotEls = {};
+    cvStrip = cvDots = cvMain = cvWheel = null; cvDotEls = Object.create(null);
   }

@@ -23,7 +23,7 @@
   }
   function buildGallery(nodes, ctx) {
     ctx = ctx || boardGalleryView();
-    var by = {}, want = new Map(), used = { panes: {}, splits: {}, pages: {} };
+    var by = {}, want = new Map(), used = { panes: Object.create(null), splits: Object.create(null), pages: Object.create(null) };
     nodes.forEach(function (n) { by[nodeRef(n)] = n; });
     function hold(el, list) {
       want.set(el, list);
