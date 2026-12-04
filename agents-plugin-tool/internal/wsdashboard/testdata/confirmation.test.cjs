@@ -81,59 +81,51 @@ test('confirmation starts on Cancel, returns one decision, and owns Escape', asy
   assert.notEqual(h.document.activeElement, opener);
 });
 
-test('terminal card and tab close a captured target only after acceptance', async () => {
-  const posts = [], gone = [], removed = [], tabs = new Map();
+test('terminal card closes a captured target only after acceptance', async () => {
+  const posts = [], gone = [];
   const h = page({
     hooks: { post: (route, body, done) => posts.push({ route, done }) },
-    gone: card => gone.push(card), tabFor: id => tabs.get(id),
-    removeTab: id => removed.push(id), toast() {}
+    gone: card => gone.push(card), toast() {}
   });
-  const src = block('terminal.js', '  async function closing(', '  function maximized(') +
-    block('terminal.js', '  async function closeTab(', '  function openTab(');
-  vm.runInContext(src, h.context);
+  vm.runInContext(block('terminal.js', '  async function closing(', '  function maximized('), h.context);
   const opener = h.el('button');
-  for (const tab of [false, true]) {
-    const term = { t: {}, data: { tid: 'a/b' }, el: h.el('div'), closeBtn: opener };
-    tabs.set('a/b', term);
-    const close = () => tab ? h.context.closeTab('a/b', opener) : h.context.closing(term, opener);
+  const term = { t: {}, data: { tid: 'a/b' }, el: h.el('div') };
+  const close = () => h.context.closing(term, opener);
 
-    let decision = close();
-    assert.equal(h.document.activeElement, actions(h.dialog())[0]);
-    actions(h.dialog())[0].click();
-    await decision;
-    assert.equal(posts.length, 0);
-    decision = close();
-    h.escape();
-    await decision;
-    assert.equal(posts.length, 0);
+  let decision = close();
+  assert.equal(h.document.activeElement, actions(h.dialog())[0]);
+  actions(h.dialog())[0].click();
+  await decision;
+  assert.equal(posts.length, 0);
+  decision = close();
+  h.escape();
+  await decision;
+  assert.equal(posts.length, 0);
 
-    decision = close();
-    await close();
-    actions(h.dialog())[1].click();
-    await decision;
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].route, 'terminals/a%2Fb/close');
-    await close();
-    assert.equal(posts.length, 1);
-    assert.equal(gone.length + removed.length, 0);
-    posts.pop().done(true);
-    assert.equal(tab ? removed.pop() : gone.pop(), tab ? 'a/b' : term);
+  decision = close();
+  await close();
+  actions(h.dialog())[1].click();
+  await decision;
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].route, 'terminals/a%2Fb/close');
+  await close();
+  assert.equal(posts.length, 1);
+  assert.equal(gone.length, 0);
+  posts.pop().done(true);
+  assert.equal(gone.pop(), term);
 
-    term.closing = term.t.closing = false;
-    decision = close();
-    if (tab) tabs.set('a/b', { t: {} });
-    else term.data.tid = 'other';
-    actions(h.dialog())[1].click();
-    await decision;
-    assert.equal(posts.length, 0);
+  term.closing = term.t.closing = false;
+  decision = close();
+  term.data.tid = 'other';
+  actions(h.dialog())[1].click();
+  await decision;
+  assert.equal(posts.length, 0);
 
-    tabs.set('a/b', term);
-    term.data.tid = 'a/b';
-    term.t.exited = true;
-    await close();
-    assert.equal(h.dialog(), undefined);
-    assert.equal(posts.pop().route, 'terminals/a%2Fb/close');
-  }
+  term.data.tid = 'a/b';
+  term.t.exited = true;
+  await close();
+  assert.equal(h.dialog(), undefined);
+  assert.equal(posts.pop().route, 'terminals/a%2Fb/close');
 });
 
 test('card framework preserves the close veto while the hook is pending', async () => {

@@ -86,7 +86,8 @@
   function cvPaint() {
     if (!cv) return;
     var main = cv.active === G.CV_MAIN, before = cvRoot.getAttribute('data-cv-active');
-    cvRoot.setAttribute("data-cv-active", cv.active);
+    // Hosts observe data-cv-active as the page switch: written only on change.
+    if (before !== cv.active) cvRoot.setAttribute("data-cv-active", cv.active);
     if (main) cvShell.removeAttribute("data-cv-off"); else cvShell.setAttribute("data-cv-off", "");
     Object.keys(cvViews).forEach(function (id) {
       var el = cvViews[id].pageEls[id];

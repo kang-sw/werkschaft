@@ -58,7 +58,7 @@ function setup(p) {
   check("main outside split panes", page.cvShell.closest(".gal-pane"), null);
   check("selected/off attributes", [page.cvRoot.getAttribute("data-cv-active"),page.cvShell.hasAttribute("data-cv-off"),page.cvPages.children[0].hasAttribute("data-cv-off"),page.cvPages.children[1].hasAttribute("data-cv-off")], ["a",true,false,true]);
   check("strip one wrapper per user tab", [page.cvDots.children.length,page.cvDots.children.every(function(n){return n.classList.contains("conv-dot-wrap");})], [2,true]);
-  check("multi capsule first card icon and role", [cvDot("a").getAttribute("data-multi"),cvDot("a").getAttribute("data-icon"),cvDot("a").getAttribute("role")], ["1","#l-file-text/card","tab"]);
+  check("multi capsule leaf icons and role", [cvDot("a").getAttribute("data-multi"),cvDot("a").getAttribute("data-icon"),cvDot("a").getAttribute("role")], ["1","#l-file-text/card #i-chat/plain","tab"]);
   var right = page.cvRight.firstChild, shell = page.cvShell, composer = shell.querySelector("#composer");
   var changed = [], off = page.W.convo.onChange(function(id){changed.push(id);});
   page.W.convo.activate("main");

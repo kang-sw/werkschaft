@@ -10,8 +10,16 @@
     return v < lo ? lo : v > hi ? hi : v;
   }
 
-  function computePosition(dotRect, popRect, vw, vh) {
+  // placement "below" centers the popover under a horizontal strip's dot;
+  // otherwise it sits right of the dot, or left when the right overflows.
+  function computePosition(dotRect, popRect, vw, vh, placement) {
     var gap = 10, pad = 8;
+    if (placement === "below") {
+      var cx = dotRect.left + dotRect.width / 2;
+      var bx = clamp(cx - popRect.width / 2, pad, Math.max(pad, vw - popRect.width - pad));
+      var by = Math.max(pad, Math.min(vh - popRect.height - pad, dotRect.bottom + 8));
+      return { x: Math.round(bx), y: Math.round(by), caretX: Math.round(clamp(cx - bx, 10, Math.max(10, popRect.width - 10))), side: "below" };
+    }
     var side = "right";
     var x = dotRect.right + gap;
     if (x + popRect.width > vw - pad && dotRect.left - gap - popRect.width >= pad) {
@@ -198,9 +206,52 @@
       return to.gal + (to.pos !== undefined ? ":" + to.pos : "");
     }
 
+    // Strip mode: a host without gallery state describes each dot itself as
+    // {iconHref, iconState, title, sub, chips: [{iconHref, iconState, title}]};
+    // chips list a split page's cards.
+    function stripIcon(href, state) { return makeSvgIcon(href, "gal-dot-icon " + (state || "plain")); }
+    function renderDescribed(dotEl, info) {
+      if (!info) { hide(); return; }
+      var p = ensurePop();
+      if (!p) return;
+      var key = JSON.stringify(info);
+      if (shownDot === dotEl && shownKey === key && !p.hidden) return;
+      var dotRect = dotEl.getBoundingClientRect();
+      var vw = window.innerWidth || 1200;
+      var vh = window.innerHeight || 800;
+      bodyEl.textContent = "";
+      p.setAttribute("data-mode", "strip");
+      var hd = mk("div", "gal-pop-strip-hd");
+      if (info.iconHref) hd.appendChild(stripIcon(info.iconHref, info.iconState));
+      hd.appendChild(mk("span", "gal-pop-strip-t", info.title || ""));
+      bodyEl.appendChild(hd);
+      if (info.sub) bodyEl.appendChild(mk("div", "gal-pop-strip-sub", info.sub));
+      if (info.chips && info.chips.length > 1) {
+        var chips = mk("div", "gal-pop-chips");
+        info.chips.forEach(function (ch) {
+          var chip = mk("span", "gal-pop-chip");
+          if (ch.iconHref) chip.appendChild(stripIcon(ch.iconHref, ch.iconState));
+          chip.appendChild(mk("span", "", ch.title || ""));
+          chips.appendChild(chip);
+        });
+        bodyEl.appendChild(chips);
+      }
+      dropEl.hidden = true;
+      cancelSpringAnim();
+      if (p.hidden) p.hidden = false;
+      shownDot = dotEl;
+      shownKey = key;
+      var geom = computePosition(dotRect, p.getBoundingClientRect(), vw, vh, cfg.placement);
+      p.setAttribute("data-side", geom.side);
+      p.style.transform = "translate3d(" + geom.x + "px, " + geom.y + "px, 0)";
+      if (geom.side === "below") p.style.setProperty("--caret-x", geom.caretX + "px");
+      else p.style.setProperty("--caret-y", geom.caretY + "px");
+    }
+
     function renderForDot(dotEl, isDrag, to) {
       if (!cfg || !dotEl || !doc) return;
       if (cfg.isOverview && cfg.isOverview()) { hide(); return; }
+      if (cfg.describe) { renderDescribed(dotEl, cfg.describe(dotEl)); return; }
       var st = cfg.getState ? cfg.getState() : null;
       if (!st || !st.gal) { hide(); return; }
       var isGlobalDrop = !!(dotEl.hasAttribute("data-global-drop") || dotEl.classList.contains("gal-group-global"));
@@ -298,7 +349,7 @@
 
       // Single layout read after writing content to clamp Y and caret.
       var popRect = p.getBoundingClientRect();
-      var geom = computePosition(dotRect, popRect, vw, vh);
+      var geom = computePosition(dotRect, popRect, vw, vh, cfg.placement);
       p.setAttribute("data-side", geom.side);
       p.style.transform = "translate3d(" + geom.x + "px, " + geom.y + "px, 0)";
       p.style.setProperty("--caret-y", geom.caretY + "px");

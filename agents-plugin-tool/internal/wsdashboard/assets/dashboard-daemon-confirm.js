@@ -113,7 +113,9 @@
     } catch (e) {}
     for (var i = 0; i < cands.length; i++) {
       var c = cands[i];
-      if (!c.el) continue;
+      // Page 0 behind a conversation tab keeps its geometry (visibility only);
+      // Brain compact (data-compact="1") keeps it shown.
+      if (!c.el || c.el.closest("[data-cv-off]") && c.el.ownerDocument.documentElement.getAttribute("data-compact") !== "1") continue;
       var r = c.el.getBoundingClientRect();
       var left = r.left + c.dx, top = r.top + c.dy, right = r.right + c.dx, bottom = r.bottom + c.dy;
       if (c.fb) {
@@ -242,8 +244,9 @@
   }
 
   // In-frame tab state of the visible conversation surfaces (#grid of this
-  // document and of the active session frame): data-tab / data-ctab decide
-  // whether #convo is shown, so a tab switch must re-host the card.
+  // document and of the active session frame): data-tab and the conversation
+  // gallery's page (#conv-gal data-cv-active) decide whether #convo is shown,
+  // so a tab switch must re-host the card.
   function dcGrids() {
     var out = [], g = doc.getElementById("grid");
     if (g) out.push(g);
@@ -266,7 +269,11 @@
     if (doc.body) dcMO.observe(doc.body, { childList: true });
     if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
     dcMO.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "data-dc-grant-pop", "data-rail-collapsed", "style"] });
-    grids.forEach(function (g) { dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab", "data-ctab"] }); });
+    grids.forEach(function (g) {
+      dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab", "data-ctab"] });
+      var gal = g.ownerDocument.getElementById("conv-gal");
+      if (gal) dcMO.observe(gal, { attributes: true, attributeFilter: ["data-cv-active"] });
+    });
   }
 
   function dcOnChange() {

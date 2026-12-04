@@ -429,7 +429,7 @@
   var paneScroll = {}, paneMoved = {}, paneVisible = {}, paneFrame = 0;
   var paneObserver = window.ResizeObserver ? new ResizeObserver(function (entries) {
     entries.forEach(function (entry) {
-      var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0;
+      var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0 && !cvOff(el.id);
       paneVisible[el.id] = shown;
       if (shown && PANES.indexOf(el.id) >= 0 && !el.wbScrollOwner) paneScroll[el.id] = el.scrollTop;
     });
@@ -454,12 +454,7 @@
       if (!paneFrame) paneFrame = requestAnimationFrame(notePanes);
     }, { passive: true });
   });
-  if (paneObserver) {
-    ["files", "cterm-panes"].forEach(function (id) {
-      var el = $(id);
-      if (el && el.id) paneObserver.observe(el);
-    });
-  }
+  if (paneObserver && $("files")) paneObserver.observe($("files"));
   // Region messages that arrive in one frame (a warm switch's reconnect sends
   // every region that changed meanwhile) share the first one's snapshot: the
   // offsets read again after a swap's writes would force a layout per message
@@ -521,10 +516,10 @@
   syncChead();
   function paneShown(id) {
     var el = $(id);
-    if (!el) return false;
+    if (!el || cvOff(id)) return false;
     return paneObserver && Object.prototype.hasOwnProperty.call(paneVisible, id) ? paneVisible[id] : visible(el);
   }
-  function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && (paneShown("files") || paneShown("cterm-panes"))); }
+  function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && paneShown("files")); }
   // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
   // reads wait for the read phase (dashboard-layout-phase.js).
   function revealPanes() {
@@ -546,14 +541,13 @@
   function readPanes() {
     // Every pane's visibility is read (into paneVisible) before any write
     // acts on it: one layout, not one per pane a write before it dirtied.
-    var prev = {}, fs = visible(fpane), ts = visible($("cterm-panes"));
-    PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)); });
+    var prev = {}, fs = visible(fpane);
+    PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)) && !cvOff(id); });
     paneVisible.files = fs;
-    paneVisible["cterm-panes"] = ts;
-    return { prev: prev, files: fs, term: ts };
+    return { prev: prev, files: fs };
   }
   function applyPanes(snapshot, phased) {
-    var prev = snapshot.prev, fs = snapshot.files, ts = snapshot.term;
+    var prev = snapshot.prev, fs = snapshot.files;
     PANES.forEach(function (id) {
       var el = $(id), was = prev[id], shown = paneVisible[id];
       if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was && !phased) window.WsBoardAnchor.restore(); } // boot restores the board once
@@ -564,7 +558,7 @@
     if (!phased) pinConvo();
     if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
     if (!phased) nearTop(); // boot checks after its saved reading position
-    Object.keys(PANE).forEach(function (t) { var d = tabDot(t), shown = phased ? paneVisible[PANE[t]] || (t === "convo" && (fs || ts)) : tabShown(t); if (d && shown) d.classList.remove("on"); });
+    Object.keys(PANE).forEach(function (t) { var d = tabDot(t), shown = phased ? paneVisible[PANE[t]] || (t === "convo" && fs) : tabShown(t); if (d && shown) d.classList.remove("on"); });
     var cv = phased ? paneVisible.convo : typeof convoVisible === "function" ? convoVisible() : (typeof paneVisible.convo === "boolean" ? paneVisible.convo : visible(convo));
     if (cv && ctabDot()) ctabDot().classList.remove("on");
     // The Files pane hears each time it comes into view (a tab, a layout,
@@ -576,11 +570,6 @@
       else notifyFiles.hidden();
     }
     filesSeen = fs;
-    if (window.WsTerm && window.WsTerm.syncCtab) {
-      var termOn = !!(grid && grid.getAttribute("data-ctab") === "term");
-      if (phased) sessionRaf(function () { window.WsTerm.syncCtab(termOn, ts); });
-      else window.WsTerm.syncCtab(termOn, ts);
-    }
     if (typeof convMotionRelayout === "function") convMotionRelayout();
   }
   function setLayout() {

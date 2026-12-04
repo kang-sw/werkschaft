@@ -232,7 +232,7 @@
     function mountBoardCards() {
       if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast });
       if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
-      if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, setCtab: live ? setCtab : null, stage: shStage });
+      if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast });
       // The composer's chips come later in this script: the hooks are hoisted
       // functions, and cchips is not yet assigned here.
       if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });

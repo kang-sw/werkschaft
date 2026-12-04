@@ -26,6 +26,7 @@ func TestGalleryModel(t *testing.T) {
 		"testdata/gallery-wheel.test.cjs",
 		"testdata/gallery-frame-wheel.test.cjs",
 		"testdata/gallery-launch.test.cjs",
+		"testdata/gallery-convo-glue.test.cjs",
 	).CombinedOutput()
 	if err != nil {
 		t.Fatalf("gallery model tests failed: %v\n%s", err, out)

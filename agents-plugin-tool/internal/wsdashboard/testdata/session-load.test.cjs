@@ -55,7 +55,7 @@ test('off-screen terminal delays backlog; near folded cards keep their preview',
     IntersectionObserver: class { constructor(cb) { this.cb = cb; observed.push(this); } observe() {} disconnect() { this.stopped = true; } }
   });
   c.window.IntersectionObserver = c.IntersectionObserver;
-  vm.runInContext(fn(terminal, 'open') + fn(terminal, 'activate') + fn(terminal, 'stop') + terminal.match(/  cards.register\(KIND, \{[\s\S]*?\n  \}\);/)[0], c);
+  vm.runInContext(fn(terminal, 'initTermBody') + fn(terminal, 'open') + fn(terminal, 'activate') + fn(terminal, 'stop') + terminal.match(/  cards.register\(KIND, \{[\s\S]*?\n  \}\);/)[0], c);
   const card = {data: {tid: 'one'}, body: el(), el: el(), folded: false};
   kind.open(card); kind.sized(card);
   assert.equal(emulators, 0, 'no font/script/emulator/socket backlog before near-view');
