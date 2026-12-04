@@ -608,8 +608,8 @@
   // order weaves the cards in list into base, the board's own nodes in
   // order, by the placement rule; at reads a node's topicAt.
   function order(base, list, at) {
-    var pins = list.filter(function (c) { return c.pinned; }).sort(function (a, b) { return a.pinned - b.pinned; });
-    var flow = list.filter(function (c) { return !c.pinned; }).sort(function (a, b) { return b.at - a.at || rank(a) - rank(b); });
+    var pins = list.filter(function (c) { return docked(c); }).sort(function (a, b) { return a.pinned - b.pinned; });
+    var flow = list.filter(function (c) { return !docked(c); }).sort(function (a, b) { return b.at - a.at || rank(a) - rank(b); });
     var out = pins.map(function (c) { return c.el; }), i = 0, counts = {};
     base.forEach(function (n) {
       var t = at(n), time = t === null ? -1 : t, r = counts[time] || 0;
@@ -660,7 +660,7 @@
   function headTime() {
     var t = Date.now();
     if (board) Array.prototype.forEach.call(board.children, function (n) { var a = isCard(n) ? null : topicAt(n); if (a !== null && a >= t) t = a + 1; });
-    units().forEach(function (c) { if (!c.pinned && c.at >= t) t = c.at + 1; });
+    units().forEach(function (c) { if (!docked(c) && c.at >= t) t = c.at + 1; });
     return t;
   }
 
@@ -669,28 +669,25 @@
   // hand-moved topic's place in the flow, 0 for none), bar (its bar time when
   // moved, so its own update ends the move), el (its last served node).
   function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
-  function tidy(r) { if (!r.pinned && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
-  // units are the cards and the topics that place themselves: pinned, or
-  // moved by hand into the flow.
+  function tidy(r) { if (!docked(r) && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
   function units() {
     var list = cards.slice();
-    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (r.el && (r.pinned || r.at)) list.push(r); });
+    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (r.el && (docked(r) || r.at)) list.push(r); });
     return list;
   }
-  function pinned() { return units().filter(function (u) { return u.pinned; }).sort(function (a, b) { return a.pinned - b.pinned; }); }
+  function pinned() { return units().filter(function (u) { return docked(u); }).sort(function (a, b) { return a.pinned - b.pinned; }); }
   // A unit's gallery reference ("c:<id>", "t:<name>"), and a node's.
   function refOf(u) { return isCard(u.el) || u instanceof Card ? "c:" + u.id : "t:" + u.name; }
   function nodeRef(n) { return isCard(n) ? "c:" + n.getAttribute("data-card") : "t:" + topicName(n); }
-  // sync writes the gallery's flat pin orders to the units (0: not docked),
-  // so every pinned reader keeps working, and drops an empty topic record.
   function sync() {
+    cvSync();
     var o = G.ordinals(gal);
     cards.forEach(function (c) { c.pinned = o["c:" + c.id] || 0; });
     Object.keys(topics).forEach(function (k) { var r = topics[k]; r.pinned = o["t:" + k] || 0; tidy(r); });
   }
   function claimed(n) {
     var name = topicName(n), r = name !== null ? topics[name] : null;
-    return !!r && r.el === n && !!(r.pinned || r.at);
+    return !!r && r.el === n && !!(docked(r) || r.at);
   }
   function unitOf(n) {
     if (isCard(n)) return cards.filter(function (c) { return c.el === n; })[0] || null;
@@ -709,19 +706,19 @@
       if (!r) return true;
       seen[name] = true;
       r.el = n;
-      if (r.pinned) return false;
+      if (docked(r)) return false;
       if (r.at && topicAt(n) === r.bar) return false;
       r.at = 0;
       tidy(r);
       return true;
     });
-    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (!seen[k] && !r.pinned) { r.at = 0; tidy(r); } });
+    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (!seen[k] && !docked(r)) { r.at = 0; tidy(r); } });
     return rest;
   }
   // split is the placement of base, the board's own nodes less the claimed
   // topics: the docked nodes, in pin order, and the board column's.
   function split(base) {
-    var flow = units().filter(function (u) { return !u.pinned; });
+    var flow = units().filter(function (u) { return !docked(u); });
     var out = order(base, flow, topicAt);
     // A page may give transient cards a leading seat (the worktree's narrow
     // preview). This changes placement only, never the persisted open time.
@@ -731,6 +728,7 @@
   }
   function weave(base) {
     var rest = claim(base);
+    cvReconcile();
     relayout();
     return split(rest);
   }
@@ -817,8 +815,9 @@
     try {
     p.pins.forEach(releaseFreeNode);
     var built = buildGallery(p.pins);
+    var cvBuilt = cvBuild(p.pins);
     settle(board, p.board, fixed, new Set(p.pins));
-    sweepGallery(built);
+    sweepGallery(built); cvSweep(cvBuilt);
     p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null && topics[name]) topics[name].el = n; });
     paintGallery();
     decorate();

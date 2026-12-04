@@ -17,7 +17,7 @@ function companion() {
 
 test("compact CSS overlays the motion canvas over the flex column without :has(", () => {
   const css = read("dashboard-compact.css");
-  const m = css.match(/:root\[data-compact="1"\] \.dgrid\.live > \.d-conv-motion-overlay\s*\{([^}]*)\}/);
+  const m = css.match(/:root\[data-compact="1"\] \.dgrid \.convo-shell > \.d-conv-motion-overlay\s*\{([^}]*)\}/);
   assert.ok(m, "compact overlay rule exists");
   assert.match(m[1], /position:\s*absolute/);
   assert.match(m[1], /inset:\s*0/);

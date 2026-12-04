@@ -86,7 +86,7 @@ async function sampleBrain(brain) {
       canvas: pick('.dwrap', ['backgroundColor', 'backgroundImage']),
       aiBubble: pick('.msg.fromlead .bub', ['backgroundColor', 'color', 'borderRadius']),
       userBubble: pick('.msg.user .bub', ['backgroundColor', 'color', 'borderRadius']),
-      composer: pick('.dgrid.live > .composer', ['backgroundColor', 'borderRadius']),
+      composer: pick('.dgrid .convo-shell > .composer', ['backgroundColor', 'borderRadius']),
       send: pick('.composer .csend', ['backgroundColor', 'color', 'borderRadius']),
       userMh: pick('.msg.user .mh', ['display', 'justifyContent']),
     };

@@ -119,7 +119,7 @@
 
 /* Header and action chrome only; do not blanket the rail or card headers,
    which also carry copyable IDs, paths and labels. */
-.thead, .tabbar, .ctabs, .board-tools, .bc-acts, .d-acts, .gw-acts, .gacts, .rhd { -webkit-user-select: none; user-select: none; }
+.thead, .tabbar, .board-tools, .bc-acts, .d-acts, .gw-acts, .gacts, .rhd { -webkit-user-select: none; user-select: none; }
 
 /* ===== top bar =====
    The header is one 34px strip of handles hanging from the window's top

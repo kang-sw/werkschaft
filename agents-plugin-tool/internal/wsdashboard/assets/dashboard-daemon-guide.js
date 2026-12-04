@@ -622,18 +622,28 @@
       hook.last[key].set(el, open);
       emit(open ? "modal_opened" : "modal_closed", { modal: dialogName(el) });
     }
+    // cvSection names a conversation gallery page as the retired column tabs
+    // did: Page 0 "convo", a page led by a Files or terminal card "files" or
+    // "term", else its lead card's kind ("page" without one).
+    function cvSection(d, id) {
+      if (!id || id === "main") return "convo";
+      var c = d.querySelector('[data-cv-tab="' + id.replace(/["\\]/g, "") + '"] .bcard[data-kind]'), k = c ? c.getAttribute("data-kind") : "page";
+      return k === "explorer" ? "files" : k === "terminal" ? "term" : k;
+    }
     function watchDoc(d, kind) {
       var w = d && d.defaultView;
       var MO = (w && w.MutationObserver) || window.MutationObserver;
       if (!MO || !d.documentElement) return;
       var filter = ["open"];
-      if (kind === "frame") filter.push("data-tab", "data-ctab");
+      // A frame's sections: #grid[data-tab] (the side one column shows) and
+      // the conversation gallery's page (#conv-gal[data-cv-active], cvSection).
+      if (kind === "frame") filter.push("data-tab", "data-cv-active");
       if (kind === "settings") filter.push("aria-current");
       var hook = { doc: d, kind: kind, last: {}, mo: null };
       if (kind === "frame") {
-        var g = d.getElementById("grid");
+        var g = d.getElementById("grid"), cg = d.getElementById("conv-gal");
         hook.last.tab = g ? g.getAttribute("data-tab") || "" : "";
-        hook.last.ctab = g ? g.getAttribute("data-ctab") || "" : "";
+        hook.last.ctab = cg ? cvSection(d, cg.getAttribute("data-cv-active")) : "";
       }
       if (kind === "settings") {
         var cur = d.querySelector('[data-settings-section][aria-current="true"]');
@@ -647,8 +657,8 @@
         for (var i = 0; i < recs.length; i++) {
           var t = recs[i].target, a = recs[i].attributeName;
           if (a === "open") onModalRecord(hook, t);
-          else if ((a === "data-tab" || a === "data-ctab") && t.id === "grid") {
-            var v = t.getAttribute(a) || "", k = a === "data-tab" ? "tab" : "ctab";
+          else if (a === "data-tab" && t.id === "grid" || a === "data-cv-active" && t.id === "conv-gal") {
+            var v = a === "data-tab" ? t.getAttribute(a) || "" : cvSection(d, t.getAttribute(a)), k = a === "data-tab" ? "tab" : "ctab";
             if (v !== hook.last[k]) { hook.last[k] = v; emit("tab_switched", { section: v }); }
           } else if (a === "aria-current" && t.getAttribute("aria-current") === "true" && t.hasAttribute("data-settings-section")) {
             var sec = t.getAttribute("data-settings-section") || "";

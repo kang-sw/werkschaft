@@ -318,7 +318,7 @@ test('template and CSS define borderless tonal #agloading pill without :has()', 
   assert.ok(tmplSrc.includes('<div id="agloading" class="agview agloading" aria-hidden="true"><span class="spin"></span></div>'),
     'dashboard.tmpl adds #agloading .spin inside #agisland');
   assert.match(composerCssSrc, /\.agisland\[data-mode="loading"\]\s*\{[^}]*width:\s*48px;[^}]*height:\s*30px;[^}]*border-radius:\s*999px;/);
-  assert.match(composerCssSrc, /\.dgrid\.live > \.agisland\[data-mode="loading"\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--wb-fg\) 7%, var\(--wb-card\)\);[^}]*box-shadow:\s*none;/);
+  assert.match(composerCssSrc, /\.dgrid \.convo-shell > \.agisland\[data-mode="loading"\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--wb-fg\) 7%, var\(--wb-card\)\);[^}]*box-shadow:\s*none;/);
   assert.ok(composerCssSrc.includes('.agisland:not([data-mode="loading"]) > .agloading *, .agisland:not([data-mode="loading"]) > .agloading *::before, .agisland:not([data-mode="loading"]) > .agloading *::after { animation-play-state: paused !important; }'),
     'CSS pauses .agloading animations outside data-mode="loading"');
   assert.ok(composerCssSrc.includes('.agisland[data-mode="loading"] > .agloading'),

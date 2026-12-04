@@ -77,7 +77,7 @@ function fixture({ layout = 'auto', width = 1920, live = true, worktree = '', co
     vm.runInContext(readAssetSource('wsdashboard', 'preview.js'), context);
     context.window.WsPreview.open = (path, options) => events.push(['card', path, options]);
     // Execute the production constructor and its closed callback, not a source assertion.
-    vm.runInContext(block('    if (live && !worktree && fpane && window.WsPreview) {', '    function mountBoardCards() {'), context);
+    vm.runInContext(block('    if (live && !worktree && window.WsPreview) {', '    function mountBoardCards() {'), context);
     const pane = context.filePreview, open = pane.open, close = pane.close;
     pane.open = (path, options) => { events.push(['pane', path, options]); return open(path, options); };
     pane.close = () => { if (pane.current()) events.push('close'); return close(); };
@@ -144,7 +144,7 @@ test('linked file cards reveal the board instead of remaining behind explorer pr
   c.setTab = tab => { assert.equal(tab, 'board'); boardTab = true; };
   // Use the exact hook passed to the production card framework.
   const mount = block('      window.WsCards.mount(cardBoard,', '      if (worktree) {');
-  const reveal = mount.match(/reveal: (function \(\) \{[\s\S]*?\}),\n        host:/);
+  const reveal = mount.match(/reveal: (function \(\w*\) \{[\s\S]*?\}),\n        host:/);
   assert.ok(reveal);
   const revealBoard = vm.runInContext('(' + reveal[1] + ')', c);
   Object.assign(c.window.WsCards, {
@@ -381,7 +381,7 @@ test('pane keep and toolbar durable intent close both surfaces before revealing 
     mountSheetFramework(c).fire('click');
     c.tabShown = () => true;
     const reveal = block('      window.WsCards.mount(cardBoard,', '      if (worktree) {')
-      .match(/reveal: (function \(\) \{[\s\S]*?\}),\n        host:/);
+      .match(/reveal: (function \(\w*\) \{[\s\S]*?\}),\n        host:/);
     const revealBoard = vm.runInContext('(' + reveal[1] + ')', c);
     let opened;
     c.window.WsPreview.open = (path, options) => { opened = { path, options }; revealBoard(); };

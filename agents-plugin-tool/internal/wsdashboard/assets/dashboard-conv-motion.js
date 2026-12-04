@@ -523,7 +523,7 @@
       var canvas = opts.canvas || null;
       var ctx = null;
       if (!canvas && d && convoEl) {
-        var host = (gridEl && gridEl.classList && gridEl.classList.contains("live")) ? gridEl : convoEl.parentNode;
+        var host = convoEl.parentNode;
         if (host) {
           overlay = d.createElement("div");
           overlay.className = "d-conv-motion-overlay";
@@ -598,11 +598,9 @@
 
       function isConvoShown() {
         if (opts.convoVisible !== undefined) return !!opts.convoVisible;
-        if (!convoEl) return false;
+        if (!convoEl || (convoEl.closest && convoEl.closest("[data-cv-off]"))) return false;
         if (gridEl && gridEl.getAttribute) {
           var tab = gridEl.getAttribute("data-tab");
-          var ctab = gridEl.getAttribute("data-ctab");
-          if (ctab === "files" || ctab === "term") return false;
           if (tab === "board") {
             // In narrow/tabbed view, convo is hidden when data-tab="board".
             if (typeof convoVisible === "function") return !!convoVisible();

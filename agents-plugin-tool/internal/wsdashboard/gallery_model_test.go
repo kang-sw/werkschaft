@@ -21,10 +21,12 @@ func TestGalleryModel(t *testing.T) {
 	}
 	out, err := exec.Command(node, "--test",
 		"testdata/gallery-state.test.cjs",
+		"testdata/gallery-convo.test.cjs",
 		"testdata/gallery-tree.test.cjs",
 		"testdata/gallery-wheel.test.cjs",
 		"testdata/gallery-frame-wheel.test.cjs",
 		"testdata/gallery-launch.test.cjs",
+		"testdata/gallery-convo-glue.test.cjs",
 	).CombinedOutput()
 	if err != nil {
 		t.Fatalf("gallery model tests failed: %v\n%s", err, out)

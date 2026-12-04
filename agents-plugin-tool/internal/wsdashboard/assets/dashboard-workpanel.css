@@ -160,12 +160,13 @@
 .wp-empty-sub { font-size: 11.5px; max-width: 30ch; line-height: 1.45; }
 
 /* the Workpanel rail slot's approval wait (drawerWait): a pulsing badge on
-   the system dot, the retired drawer handle's direct replacement */
+   the system dot (and the one-column strip's mirror of it), the retired
+   drawer handle's direct replacement */
 #bgal .gal-dot.sys[data-sys="workpanel"] { position: relative; }
-#bgal .gal-dot.sys[data-sys="workpanel"].wait { color: var(--wb-perm-ink); background: color-mix(in srgb, var(--wb-ph-perm) 22%, transparent); }
-#bgal .gal-dot.sys[data-sys="workpanel"].wait::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); animation: wp-wait 1.4s ease-in-out infinite; pointer-events: none; }
+:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait { color: var(--wb-perm-ink); background: color-mix(in srgb, var(--wb-ph-perm) 22%, transparent); }
+:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); animation: wp-wait 1.4s ease-in-out infinite; pointer-events: none; }
 @keyframes wp-wait { 50% { transform: scale(.7); opacity: .6; } }
-@media (prefers-reduced-motion: reduce) { #bgal .gal-dot.sys[data-sys="workpanel"].wait::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { animation: none; } }
 
 @container wp (max-width: 539px) {
   .wp-head { padding: 5px 10px; }
