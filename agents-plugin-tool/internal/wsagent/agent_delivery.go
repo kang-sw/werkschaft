@@ -664,12 +664,21 @@ func (r *Runner) CanForgetClosed(id string) bool {
 	return ok
 }
 
+func (r *Runner) removeWebResearchScratchOnPurge(rec Record) {
+	if rec.WebResearchOnly && rec.Cwd != "" {
+		if err := removeOwnedWebResearchScratchDir(r.opts.Dir, rec.Cwd); err != nil {
+			fmt.Fprintf(r.opts.Log, "agent %s: delete scratch: %v\n", rec.ReplyID, err)
+		}
+	}
+}
+
 // ForgetClosed drops a closed or handed-off conversation and any private
 // record. It returns whether the caller may remove the session directory.
 func (r *Runner) ForgetClosed(id string) bool {
 	rec, purge := r.forgetClosed(id)
 	if purge && !r.CronKnown(id) {
 		if rec.ReplyID != "" {
+			r.removeWebResearchScratchOnPurge(rec)
 			r.deleteDurableRecord(rec)
 		}
 		r.deleteMetaSession(id)
@@ -777,11 +786,7 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 		fmt.Fprintf(r.opts.Log, "agent %s: delete: %v\n", id, err)
 		return false
 	}
-	if rec.WebResearchOnly && rec.Cwd != "" {
-		if err := removeOwnedWebResearchScratchDir(r.opts.Dir, rec.Cwd); err != nil {
-			fmt.Fprintf(r.opts.Log, "agent %s: delete scratch: %v\n", id, err)
-		}
-	}
+	r.removeWebResearchScratchOnPurge(rec)
 	r.deleteDurableRecord(rec)
 	r.deleteMetaSession(id)
 	return true

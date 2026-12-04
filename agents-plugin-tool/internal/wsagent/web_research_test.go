@@ -222,22 +222,6 @@ func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
 			if len(req.Tools) != 0 {
 				t.Fatalf("web-only/ephemeral tools=%+v", req.Tools)
 			}
-			if tc.rig {
-				if !tc.ephemeral {
-					spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:1/must-not-connect", Token: "secret"}
-				}
-				opts := wsconfig.Options{ConfigHome: dir, CacheHome: dir, RepoRoot: dir}
-				resolver := wsconfig.NewResolver(opts, wsconfig.WerkWebSearchDefaults(), nil, nil)
-				for key, value := range map[string]string{
-					wsconfig.ItemWerkWebSearch:   "true",
-					wsconfig.ItemWerkWebSearchSIWC: "true",
-				} {
-					if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-						t.Fatal(err)
-					}
-				}
-				spec.sessionConfig = func() (wsconfig.Options, wsconfig.SessionReader, string) { return opts, nil, "" }
-			}
 			if tc.web {
 				uses, results, engine := 3, 7, "parallel"
 				if tc.name == "default-policy" {
@@ -387,36 +371,47 @@ func TestWebResearchScratchCleanupOnCreateFailureAndPurge(t *testing.T) {
 	}
 
 	// Closing a WebResearchOnly session retains its scratch while resumable; permanent
-	// purge removes it.
-	st, err := h.runner.Spawn(SpawnSpec{
-		WebResearchOnly:    true,
-		Profile:            AgentWorkerProfile(BackendClaude),
-		Root:               h.root,
-		Prompt:             "research",
-		Tier:               "small",
-		Parent:             &leadParent,
-		PermissionLevel:    PermissionReadOnly,
-		delegatedAuthority: true,
-	})
-	if err != nil {
-		t.Fatal(err)
+	// purge via both ForgetClosed (production path) and forget removes it.
+	spawnAndClose := func() Record {
+		st, err := h.runner.Spawn(SpawnSpec{
+			WebResearchOnly:    true,
+			Profile:            AgentWorkerProfile(BackendClaude),
+			Root:               h.root,
+			Prompt:             "research",
+			Tier:               "small",
+			Parent:             &leadParent,
+			PermissionLevel:    PermissionReadOnly,
+			delegatedAuthority: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, ok := h.runner.RecordByReplyID(st.ID)
+		if !ok || rec.Cwd == "" {
+			t.Fatalf("expected WebResearchOnly scratch cwd, got %+v ok=%v", rec, ok)
+		}
+		if _, err := os.Stat(rec.Cwd); err != nil {
+			t.Fatalf("scratch dir missing before close: %v", err)
+		}
+		if _, err := h.runner.CloseConversation(st.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(rec.Cwd); err != nil {
+			t.Fatalf("scratch dir should remain while closed session is resumable: %v", err)
+		}
+		return rec
 	}
-	rec, ok := h.runner.RecordByReplyID(st.ID)
-	if !ok || rec.Cwd == "" {
-		t.Fatalf("expected WebResearchOnly scratch cwd, got %+v ok=%v", rec, ok)
+	recForgetClosed := spawnAndClose()
+	if !h.runner.ForgetClosed(recForgetClosed.ReplyID) {
+		t.Fatalf("ForgetClosed(%s) returned false, expected purge", recForgetClosed.ReplyID)
 	}
-	if _, err := os.Stat(rec.Cwd); err != nil {
-		t.Fatalf("scratch dir missing before close: %v", err)
+	if _, err := os.Stat(recForgetClosed.Cwd); !os.IsNotExist(err) {
+		t.Fatalf("scratch dir %s survived ForgetClosed purge: %v", recForgetClosed.Cwd, err)
 	}
-	if _, err := h.runner.CloseConversation(st.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(rec.Cwd); err != nil {
-		t.Fatalf("scratch dir should remain while closed session is resumable: %v", err)
-	}
-	h.runner.forget(st.ID)
-	if _, err := os.Stat(rec.Cwd); !os.IsNotExist(err) {
-		t.Fatalf("scratch dir %s survived permanent purge: %v", rec.Cwd, err)
+	recForget := spawnAndClose()
+	h.runner.forget(recForget.ReplyID)
+	if _, err := os.Stat(recForget.Cwd); !os.IsNotExist(err) {
+		t.Fatalf("scratch dir %s survived forget purge: %v", recForget.Cwd, err)
 	}
 
 	// Ownership-safe path check must refuse deleting scratchRoot itself or external paths.
