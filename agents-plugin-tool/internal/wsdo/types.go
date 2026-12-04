@@ -5,6 +5,7 @@ package wsdo
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"runtime/metrics"
 	"time"
@@ -14,29 +15,31 @@ import (
 // Heap sampling is process-wide defense in depth, not a per-VM memory quota.
 // Now and ReadHeapObjects must be safe for concurrent watchdog calls.
 type Limits struct {
-	MaxScriptBytes   int
-	MaxCallStack     int
-	MaxMainCalls     int
-	MaxCleanupCalls  int
-	SoftDeadline     time.Duration
-	HardDeadline     time.Duration
-	CleanupGrace     time.Duration
-	CPUSliceLimit    time.Duration
-	HeapSamplePeriod time.Duration
-	HeapGrowthLimit  uint64
-	MaxInnerArgBytes int
-	MaxReturnBytes   int
-	MaxTotalBytes    int
-	MaxStringBytes   int
-	MaxArrayLen      int
-	Now              func() time.Time
-	ReadHeapObjects  func() uint64
+	MaxScriptBytes     int
+	MaxCallStack       int
+	MaxMainCalls       int
+	MaxStateOps        int
+	MaxCleanupStateOps int
+	MaxCleanupCalls    int
+	SoftDeadline       time.Duration
+	HardDeadline       time.Duration
+	CleanupGrace       time.Duration
+	CPUSliceLimit      time.Duration
+	HeapSamplePeriod   time.Duration
+	HeapGrowthLimit    uint64
+	MaxInnerArgBytes   int
+	MaxReturnBytes     int
+	MaxTotalBytes      int
+	MaxStringBytes     int
+	MaxArrayLen        int
+	Now                func() time.Time
+	ReadHeapObjects    func() uint64
 }
 
 // DefaultLimits returns the production budgets for one script.
 func DefaultLimits() Limits {
 	return Limits{MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
-		MaxCleanupCalls: 8, SoftDeadline: 110 * time.Second, HardDeadline: 120 * time.Second,
+		MaxCleanupCalls: 8, MaxStateOps: 128, MaxCleanupStateOps: 16, SoftDeadline: 110 * time.Second, HardDeadline: 120 * time.Second,
 		CleanupGrace: 10 * time.Second, CPUSliceLimit: 2 * time.Second,
 		HeapSamplePeriod: 50 * time.Millisecond, HeapGrowthLimit: 128 << 20,
 		MaxInnerArgBytes: 262144, MaxReturnBytes: 49152, MaxTotalBytes: 65536,
@@ -128,6 +131,7 @@ type TraceEntry struct {
 // RunOptions supplies script source, bindable dotted tool paths, and host hooks.
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
+	StateBridge StateBridge
 	Code        string
 	ToolPaths   []string
 	StaticCheck StaticCheckFunc
@@ -146,4 +150,37 @@ type Result struct {
 	Err, PrimaryErr, SecondaryFinallyErr error
 	StaticRefused                        bool
 	Formatted                            string
+}
+
+// State scopes and strict JSON graph bounds are shared with injected bridges.
+const (
+	StateScopeLocal           = "local"
+	StateScopeGlobal          = "global"
+	StateMaxKeyBytes          = 256
+	StateMaxDepth             = 64
+	StateDefaultUpdateRetries = 16
+	StateMaxUpdateRetries     = 64
+)
+
+// ErrStateCASConflict is returned by conditional writes when the revision moved.
+var ErrStateCASConflict = errors.New("cas_conflict")
+
+// StateAuthority is checked before execution and again at every host boundary.
+type StateAuthority struct {
+	LocalRead   bool
+	LocalWrite  bool
+	GlobalRead  bool
+	GlobalWrite bool
+}
+
+// StateBridge supplies synchronous storage without coupling this runner to I/O.
+// Implementations must honor cancellation and wrap ErrStateCASConflict on CAS
+// mismatch. JSON payloads are validated before writes; revisions are monotonic.
+type StateBridge interface {
+	Authority() StateAuthority
+	Get(ctx context.Context, scope, key string) (valueJSON string, rev int64, found bool, err error)
+	Set(ctx context.Context, scope, key, valueJSON string, expectedRev *int64) (newRev int64, err error)
+	Delete(ctx context.Context, scope, key string, expectedRev *int64) (deleted bool, err error)
+	Keys(ctx context.Context, scope, prefix string) ([]string, error)
+	Clear(ctx context.Context, scope string) (int64, error)
 }

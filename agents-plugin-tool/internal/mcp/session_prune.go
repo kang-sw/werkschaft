@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -63,11 +65,11 @@ func (s *sessionStore) maybePrune() {
 	f.Close()
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	pruneSessionDirs(d.sessions, now)
-	pruneLegacyRecords(d.legacy, now)
+	prunedKeys := pruneSessionDirs(d.sessions, now)
+	prunedKeys = append(prunedKeys, pruneLegacyRecords(d.legacy, now)...)
 	pruneMailboxHistory(s.cacheHome, now)
+	s.mu.Unlock()
+	s.pruneDoStateStores(d, prunedKeys, now)
 }
 
 // pruneSessionDirs removes, whole, every key directory whose key.json mtime is
@@ -75,7 +77,7 @@ func (s *sessionStore) maybePrune() {
 // migration a crash cut short) goes by its own mtime instead, which every
 // file created or renamed in it refreshes. A name that is not a path-safe key
 // is not the store's and is left alone. Errors are ignored.
-func pruneSessionDirs(dir string, now time.Time) {
+func pruneSessionDirs(dir string, now time.Time) (pruned []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -93,14 +95,17 @@ func pruneSessionDirs(dir string, now time.Time) {
 			continue
 		}
 		if now.Sub(info.ModTime()) > keyRetentionAge {
-			_ = os.RemoveAll(keyDir)
+			if err := os.RemoveAll(keyDir); err == nil {
+				pruned = append(pruned, entry.Name())
+			}
 		}
 	}
+	return pruned
 }
 
 // pruneLegacyRecords removes every legacy record file (keys/<key>.json) whose
 // mtime is older than keyRetentionAge. A missing legacy root is a no-op.
-func pruneLegacyRecords(dir string, now time.Time) {
+func pruneLegacyRecords(dir string, now time.Time) (pruned []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -115,9 +120,12 @@ func pruneLegacyRecords(dir string, now time.Time) {
 			continue
 		}
 		if now.Sub(info.ModTime()) > keyRetentionAge {
-			_ = os.Remove(path)
+			if err := os.Remove(path); err == nil {
+				pruned = append(pruned, strings.TrimSuffix(entry.Name(), ".json"))
+			}
 		}
 	}
+	return pruned
 }
 
 // pruneMailboxHistory removes legacy per-session mailbox history
@@ -147,5 +155,59 @@ func pruneMailboxHistory(cacheHome string, now time.Time) {
 		if now.Sub(info.ModTime()) > keyRetentionAge {
 			_ = os.RemoveAll(path)
 		}
+	}
+}
+
+// pruneDoStateStores only opens databases that already exist. The filesystem
+// liveness check preserves rows on ambiguous stat errors (e.g. Windows locks).
+func (s *sessionStore) pruneDoStateStores(d sessionDirs, prunedKeys []string, now time.Time) {
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(cacheRoot, "proj"))
+	if err != nil {
+		return
+	}
+	stat := s.statFile
+	if stat == nil {
+		stat = os.Stat
+	}
+	liveCheck := func(key string) bool {
+		if !sessionKeyFilenamePattern.MatchString(key) {
+			return true
+		}
+		for _, path := range []string{d.partPath(key, partKey), d.keyDir(key), d.legacyPath(key)} {
+			if _, err := stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+				return true
+			}
+		}
+		return false
+	}
+	olderThan := now.Add(-keyRetentionAge)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		projectDir := filepath.Join(cacheRoot, "proj", entry.Name())
+		if _, err := stat(filepath.Join(projectDir, wsdostate.DBName)); err != nil {
+			continue
+		}
+		var open *wsdostate.Store
+		if s.doStates != nil {
+			if registry := s.doStates(); registry != nil {
+				open = registry.Existing(projectDir)
+			}
+		}
+		if open != nil {
+			_, _ = open.PruneSessions(context.Background(), prunedKeys, olderThan, liveCheck)
+			continue
+		}
+		store, err := wsdostate.Open(projectDir, wsdostate.Options{Now: s.clock})
+		if err != nil {
+			continue
+		}
+		_, _ = store.PruneSessions(context.Background(), prunedKeys, olderThan, liveCheck)
+		_ = store.Close()
 	}
 }

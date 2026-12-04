@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsnote"
 )
 
@@ -45,6 +46,7 @@ const hostedCallLinger = 2 * time.Minute
 
 // proxyHost is the daemon's ProxyHandler.
 type proxyHost struct {
+	doStates    *wsdostate.DoStateStores
 	dir         string
 	port        int
 	lan         bool
@@ -234,6 +236,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts := mcp.ServerOptions{
 			BoardOwner:     true,
 			Boards:         h.boards,
+			DoStates:       h.doStates,
 			WhiteboardSeen: h.whiteboardSeen,
 			Root:           root,
 			Notes:          h.notes,

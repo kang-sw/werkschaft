@@ -90,14 +90,17 @@ func serve(args []string) {
 		DirectStdio:  true,
 		EnsureDaemon: ensureDaemon,
 	})
+	defer server.Close()
 	startParentDeathWatch(func(ppid int) {
 		mcp.RecordLifecycleEvent("process.parent_exited", map[string]any{"ppid": ppid, "action": "self_terminate"})
 		server.DashboardEnd()
+		server.Close()
 		os.Exit(0)
 	})
 	go ensureDaemon()
 	if err := server.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "ws-mcp serve: %v\n", err)
+		server.Close()
 		os.Exit(1)
 	}
 }
