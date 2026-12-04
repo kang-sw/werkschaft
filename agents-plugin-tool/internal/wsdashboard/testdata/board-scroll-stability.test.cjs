@@ -127,7 +127,7 @@ function world(count, viewH = 800) {
   class FakeRO { constructor(cb) { this.cb = cb; this.observed = new Set(); ros.push(this); } observe(n) { this.observed.add(n); } unobserve(n) { this.observed.delete(n); } disconnect() { this.observed.clear(); } }
   const ctx = {
     window: null, location: { pathname: '/s/x/', search: '' },
-    doc: { activeElement: null, documentElement: html, body, createElement: tag => makeEl(tag), querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {} },
+    doc: { activeElement: null, elementsFromPoint: () => [], documentElement: html, body, createElement: tag => makeEl(tag), querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {} },
     $: id => (id === 'bcol' ? bcol : id === 'r-board' ? board : null),
     region: name => (name === 'board' ? board : null),
     topicKey: n => (n && n.getAttribute ? n.getAttribute('data-topic') : null),
@@ -161,11 +161,10 @@ function world(count, viewH = 800) {
   return { ctx, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushRaf() { while (rafs.length) rafs.shift()(); } };
 }
 
-// Free-canvas world landed on card i, scroller parked, no pin.
+// Free-canvas world landed on card i, scroller parked.
 function landed(count, i) {
   const w = world(count);
   w.ctx.WsBoardAnchor.select(w.nodes[i], { smooth: false });
-  w.ctx.BoardViewport.endPin();
   return w;
 }
 
@@ -183,7 +182,6 @@ test('A: restore() keeps the reader offset inside the card, with no pin, recente
   ctx.WsBoardAnchor.restore();
   assert.equal(bcol.scrollTop, y + 90);
   assert.deepEqual(bcol.scrollWrites, [], 'no programmatic scrollTop write');
-  assert.equal(ctx.WsBoardAnchor.pinning(), false);
   assert.equal(w.timers.size, 0, 'no pin timer');
 });
 
@@ -196,7 +194,6 @@ test('A: restore() after a hide reset returns to the last known offset', () => {
   bcol.scrollTop = 0; // display:none reset
   ctx.WsBoardAnchor.restore();
   assert.equal(bcol.scrollTop, y + 40);
-  assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
 
 test('B: a gesture stays GESTURING across a >150ms scroll burst and settles once the quiet period elapses', () => {
@@ -232,16 +229,17 @@ test('B: scrollend settles the gesture immediately; dispose removes listeners an
   assert.equal(Array.from(w.timers.values()).some(t => t.ms === 280), false, 'quiet timer cleared');
 });
 
-test('B: above-reference resize compensation applies on rAF even during a live gesture (no RO writes, never suppressed)', () => {
+test('B: above-anchor resize compensation lands in the RO delivery, before paint, even during a live gesture (never suppressed)', () => {
   const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
   bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
   w.fireCardResize(nodes[2], nodes[2].offsetHeight + 60);
-  assert.deepEqual(bcol.scrollWrites, [], 'ZERO synchronous scrollTop writes inside ResizeObserver');
+  assert.equal(bcol.scrollTop, before + 60, 'prefix compensation applied inside the observer callback during a live gesture');
+  assert.equal(bcol.scrollWrites.length, 1, 'one scrollTop write');
   w.flushRaf();
-  assert.equal(bcol.scrollTop, before + 60, 'prefix compensation applied on rAF during live gesture');
+  assert.equal(bcol.scrollTop, before + 60);
 });
 
 test('C: prefix-sum stage height matches exact model height (no 100k runway) and tail jump lands inside extent', () => {
@@ -255,16 +253,16 @@ test('C: prefix-sum stage height matches exact model height (no 100k runway) and
   assert.ok(ctx.WsBoardAnchor.windowInfo().posOf(nodes[19]) >= bcol.scrollTop, 'target card visible');
 });
 
-test('D: ResizeObserver callback performs ZERO sync writes; rAF compensates only cards above reading reference', () => {
+test('D: an RO delivery compensates only cards above the center anchor, in the same callback', () => {
   const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
   bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
   w.fireCardResize(nodes[1], nodes[1].offsetHeight + 100);
   w.fireCardResize(nodes[6], nodes[6].offsetHeight + 150);
-  assert.deepEqual(bcol.scrollWrites, [], 'zero sync writes inside RO');
+  assert.equal(bcol.scrollWrites.length, 1, 'one write: the above-anchor growth; the growth below writes nothing');
   w.flushRaf();
-  assert.equal(bcol.scrollTop, before + 100, 'only above-reference growth compensated on rAF');
+  assert.equal(bcol.scrollTop, before + 100, 'only above-anchor growth compensated');
   bcol.scrollWrites.length = 0;
   w.flushRaf();
   assert.deepEqual(bcol.scrollWrites, [], 'subsequent rAF is a no-op');
@@ -281,11 +279,11 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   const anchor = { restore() { restores++; return real(); } };
   const els = { bcol, 'r-tree': { id: 'r-tree' }, convo: { id: 'convo' } };
   const run = new Function('$', 'visible', 'PANES', 'paneVisible', 'paneScroll', 'convo', 'ConvoScroll', 'window', 'syncFilePreview',
-    'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc',
+    'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc', 'cvOff',
     'var swapBoot = false, bootingPanes = false;\n' + m[0].replace(/\n  function setLayout$/, '') + '\nreturn revealPanes;');
   const visible = el => el === bcol ? shown : false;
   const revealPanes = run(id => els[id], visible, ['bcol', 'r-tree', 'convo'], {}, {}, els.convo, { revealed() {} }, { WsBoardAnchor: anchor, WsTerm: null },
-    () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} });
+    () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} }, () => false);
   const y = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
   bcol.scrollTop = y + 90;
   w.fire('scroll'); w.flushRaf(); // the reader's own scroll is tracked
@@ -304,7 +302,6 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   shown = true; revealPanes();
   assert.equal(restores, 1, 'hide->show restores once');
   assert.equal(bcol.scrollTop, y + 90, 'the reading offset is back');
-  assert.equal(ctx.WsBoardAnchor.pinning(), false);
 });
 
 module.exports = { world, landed, makeEl };

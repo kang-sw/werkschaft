@@ -226,12 +226,16 @@ func TestToolbarPageActionHooks(t *testing.T) {
 		`else if (fs) notifyFiles.shown();`,
 		`else notifyFiles.hidden();`,
 		`local: function () { return root.hasAttribute("data-sysopen"); }`,
-		`if (b) { setCtab(b.getAttribute("data-ctab")); return; }`,
 		`tail.setAttribute("data-closed-more", String(Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count)))`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("missing toolbar page hook %s", want)
 		}
+	}
+	// The live column tabs (#ctabs) are retired: the conversation gallery's
+	// strip selects terminals and files, so no click handler reads them.
+	if strings.Contains(js, `#ctabs [data-ctab]`) {
+		t.Error("retired #ctabs click handler is still wired")
 	}
 }
 

@@ -130,6 +130,17 @@ function createWorld(count = 24, options = {}) {
     createElement: el, createDocumentFragment: () => el('fragment'), getElementById: id => html.querySelector('#' + id),
     querySelector: s => html.querySelector(s), querySelectorAll: s => html.querySelectorAll(s), contains: n => html.contains(n),
     addEventListener: listen, removeEventListener(t, f) { listeners.get(t)?.delete(f); }, elementFromPoint: () => c?.anchorCurrent()?.querySelector('p'),
+    // Chromium's hit test over the fixture geometry, innermost first; not a counted layout read.
+    elementsFromPoint(x, y) {
+      const out = [], drawn = n => !n.hidden && !['hidden', 'parked'].includes(n.getAttribute('data-wb-offwindow')) && !n.classList.contains('doc-frame-next');
+      const visit = n => {
+        for (const ch of n.children) if (drawn(ch)) visit(ch);
+        const t = n.actualY() + OY + CT + BY - top;
+        if (n !== board && t <= y && y < t + n.actualHeight()) out.push(n);
+      };
+      visit(board);
+      return out;
+    },
   };
   c = { console, document, doc: document, root: html, location: { pathname: '/s/x', search: '', hash: '' }, innerHeight: 800,
     Date: { now: () => now }, performance: { now: () => now }, setTimeout(f, ms = 0) { timers.set(++next, { f, at: now + ms }); return next; }, clearTimeout: id => timers.delete(id),

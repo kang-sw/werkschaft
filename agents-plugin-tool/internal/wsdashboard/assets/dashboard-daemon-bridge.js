@@ -182,7 +182,7 @@
     for (var i = 0; i < el.attributes.length; i++) {
       var a = el.attributes[i];
       if (!a || !a.name) continue;
-      if (a.name.indexOf("data-ws-") === 0 || a.name === "data-tab" || a.name === "data-ctab" || a.name === "data-panel" || a.name === "data-entry" || a.name === "data-rid" || a.name === "data-scope-entry" || a.name === "data-dashboard-control-toggle" || a.name === "data-dashboard-control-switch") {
+      if (a.name.indexOf("data-ws-") === 0 || a.name === "data-tab" || a.name === "data-panel" || a.name === "data-entry" || a.name === "data-rid" || a.name === "data-scope-entry" || a.name === "data-dashboard-control-toggle" || a.name === "data-dashboard-control-switch") {
         if (!out) out = {};
         out[a.name] = dcRedactText(String(a.value || "").slice(0, 200));
       }
@@ -364,16 +364,16 @@
       if (typeof setTab === "function" && grid) { setTab("board"); return true; }
       return false;
     }
-    if (panel === "files") {
-      if (doc.querySelector('#ctabs [data-ctab="files"]') && typeof setCtab === "function" && grid) {
-        setCtab("files");
+    // Files and terminals are conversation-gallery cards on a live page: show
+    // the column, then the first tab holding that kind (opened when none).
+    if (panel === "files" || panel === "term") {
+      var cv = typeof cvApi === "function" && grid ? cvApi() : null;
+      if (cv) {
+        if (typeof setTab === "function") setTab("convo");
+        cv.focusKind(panel === "files" ? "explorer" : "terminal", true);
         return true;
       }
-      return typeof runGlobalShortcut === "function" ? runGlobalShortcut("files") : false;
-    }
-    if (panel === "term") {
-      if (typeof setCtab === "function" && grid) { setCtab("term"); return true; }
-      return false;
+      return panel === "files" && typeof runGlobalShortcut === "function" ? runGlobalShortcut("files") : false;
     }
     if (panel === "git") return typeof runGlobalShortcut === "function" ? runGlobalShortcut("git") : false;
     if (panel === "overview") {

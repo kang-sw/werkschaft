@@ -1157,7 +1157,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
   }
 });
 
-test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboard resize, persistence, free-canvas layout, and freePin safety', async () => {
+test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboard resize, persistence, free-canvas layout, and anchor safety', async () => {
   const browser = await launchChromium();
   try {
     const context = await browser.newContext({ viewport: { width: 2560, height: 960 }, reducedMotion: 'reduce' });
@@ -1234,7 +1234,7 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
     assert.equal(vis.previewStageDisplay, 'none', '.bc-grip is hidden in Overview preview stage');
     assert.equal(vis.dockedDisplay, 'none', '.bc-grip is hidden when docked in #bgal');
 
-    // 2. Pointer drag resize: releases active freePin, toggles .bcard.drag,
+    // 2. Pointer drag resize: toggles .bcard.drag,
     //    does 0 forced reflows during pointermove, persists h, calls sized(),
     //    updates freeHeightCache, and shifts downstream cards without jumping resized card's top.
     await page.evaluate(() => {
@@ -1251,7 +1251,6 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
       const idx = info.indexOf(card);
       const next = info.list[idx + 1];
       return {
-        pinning: window.WsBoardAnchor.pinning(),
         bodyH: body.getBoundingClientRect().height,
         cardTop: parseFloat(card.style.top),
         nextTop: next ? parseFloat(next.style.top) : null,
@@ -1260,7 +1259,6 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
         sizedBefore: window.__p4SizedCount,
       };
     });
-    assert.equal(beforeDrag.pinning, true, 'freePin is active right after select()');
 
     // Instrument body.getBoundingClientRect during pointermove to prove zero per-move forced reflow reads
     const dragResult = await page.evaluate(() => {
@@ -1271,7 +1269,6 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
       grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
-      const pinningAfterDown = window.WsBoardAnchor.pinning();
       const dragClassDuring = card.classList.contains('drag');
       const bodyPointerEventsDuring = getComputedStyle(body).pointerEvents;
 
@@ -1286,7 +1283,6 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
       }
       grip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: y + 80 }));
       return {
-        pinningAfterDown,
         dragClassDuring,
         bodyPointerEventsDuring,
         moveRectReads,
@@ -1314,7 +1310,6 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
       };
     });
 
-    assert.equal(dragResult.pinningAfterDown, false, 'pointerdown on .bc-grip releases active freePin');
     assert.equal(dragResult.dragClassDuring, true, '.bcard.drag class is set during resize drag');
     assert.equal(dragResult.bodyPointerEventsDuring, 'none', '.bcard.drag disables pointer-events on .bc-body');
     assert.equal(dragResult.moveRectReads, 0, 'pointermove performs zero forced layout reads on .bc-body');

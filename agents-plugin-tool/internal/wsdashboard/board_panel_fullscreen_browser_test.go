@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,8 +36,13 @@ func TestBoardPanelFullscreenBrowser(t *testing.T) {
 		SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 	})
 	st := &wswhiteboard.State{Seq: 20}
+	fillerBody := strings.Repeat("Topic body filler paragraph for realistic board spacing.\n\n", 10)
 	for i := 1; i <= st.Seq; i++ {
-		topic := wswhiteboard.TopicDoc{Name: fmt.Sprintf("Topic %02d", i), Body: "Topic body text", Changed: i}
+		body := "Topic body text"
+		if i > 10 {
+			body = fillerBody
+		}
+		topic := wswhiteboard.TopicDoc{Name: fmt.Sprintf("Topic %02d", i), Body: body, Changed: i}
 		if i == 10 {
 			topic.Entries = []wswhiteboard.Entry{
 				{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "First panel", Text: "<p>First panel document</p>"},

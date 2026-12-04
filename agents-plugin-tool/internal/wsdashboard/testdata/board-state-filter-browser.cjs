@@ -93,7 +93,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         await tab.goto(`${base}/s/${id}`);
         await active();
         await page.locator('.board-toolbar').waitFor({ state: 'attached' });
-        if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
+        if (!(await page.locator('#bcol').isVisible())) await page.locator('#tabbar [data-tab="board"], #conv-right-group [data-cv-right="board"]').first().click();
         await settle();
       }
       async function width(target) {
@@ -330,7 +330,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         const stored = await page.evaluate(id => localStorage.getItem('ws.dashboard.cards.' + id + '.state-filter'), id);
         assert.equal(stored, 'discussing');
         await tab.reload(); await active(); await page.locator('.board-toolbar').waitFor({ state: 'attached' });
-        if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
+        if (!(await page.locator('#bcol').isVisible())) await page.locator('#tabbar [data-tab="board"], #conv-right-group [data-cv-right="board"]').first().click();
         await until(async () => await page.locator('.board-state-trigger').getAttribute('data-filter') === 'discussing', 'per-session persistence');
         await eligible('discussing');
         await width(800); await select('waiting');
@@ -408,7 +408,7 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await select('asks'); await eligible('asks');
       assert.equal(await page.locator('.board-state-radio[data-filter="asks"] .board-state-count').textContent(), '3');
       await tab.reload(); await active();
-      if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
+      if (!(await page.locator('#bcol').isVisible())) await page.locator('#tabbar [data-tab="board"], #conv-right-group [data-cv-right="board"]').first().click();
       await until(async () => await page.locator('.board-state-radio[data-filter="asks"]').getAttribute('aria-checked') === 'true', 'ask filter survives reload');
       await action('filterordinary', 'answer-asks');
       const applyAsks = page.locator('.wb-oq-top .oq-updates');

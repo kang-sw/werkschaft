@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+'use strict';
+// Chained acceptance for the single 50% center-line anchor: every frame of
+// every step samples the element the reader looks at, in Chromium, against
+// the shipped board, history fold, stub fill and frame sizing sources.
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const {open,frames,reading,settled,integrity,logRow}=require('./board-scroll-update-boundary-fixture.cjs');
+
+const STUBS=[12,13],J=18,K=20;
+
+// Page-side probe. A rAF tick runs the hook and the next user step (an
+// instant scroll of the column), then resizes a sentinel, so a
+// ResizeObserver made after the board's own samples every frame as painted:
+// after layout and the board's observer corrections. d = y - (last painted
+// y moved by the user step) is drift the reader did not cause; v = d - user
+// step is the visible motion.
+function installProbe() {
+  const col=document.getElementById('bcol');
+  const P=window.__probe={mode:null,sel:null,node:null,base:null,y0:null,queue:[],until:null,done:null,
+    samples:0,bad:[],rev:[],dir:0,label:'',hook:null,user:0,top:null};
+  // The held card's nudge (a deliberate 3px transform cue) is not scrolling.
+  const nudge=n=>{const c=n.closest('.topic.board-hold-nudge');return c?new DOMMatrix(getComputedStyle(c).transform).m42:0;};
+  const yOf=n=>n&&n.isConnected&&n.getClientRects().length?n.getBoundingClientRect().top-nudge(n):null;
+  const center=()=>{const c=__fixture.capture();return c&&c.chain[0].node;};
+  const motion=v=>{
+    if(Math.abs(v)<=1)return;
+    const s=Math.sign(v);
+    if(P.dir&&s!==P.dir)P.rev.push({label:P.label,v:Math.round(v),top:col.scrollTop});
+    P.dir=s;
+  };
+  P.track=(sel,label,mode)=>{
+    P.mode=mode||'fixed';P.label=label;P.sel=typeof sel==='string'?sel:null;
+    P.node=P.mode==='center'?center():P.sel?document.querySelector(P.sel):sel;
+    P.y0=yOf(P.node);P.base=P.y0;P.dir=0;P.user=0;P.top=col.scrollTop;
+    if(P.mode!=='top'&&P.y0===null)throw Error('nothing to track for '+label);
+  };
+  P.stop=()=>{P.mode=null;P.node=null;};
+  P.drive=(steps,label,until)=>{
+    P.label=label||P.label;P.queue=steps.slice();P.until=until?new Function('return ('+until+')'):null;
+    return new Promise(r=>{P.done=r;});
+  };
+  P.take=()=>{const out={bad:P.bad,rev:P.rev,samples:P.samples};P.bad=[];P.rev=[];P.samples=0;return out;};
+  function painted(){
+    if(P.mode==='top'){
+      motion(col.scrollTop-P.top);P.top=col.scrollTop;P.samples++;
+    } else if(P.mode){
+      if(P.sel)P.node=document.querySelector(P.sel);
+      const y=yOf(P.node);
+      if(y!==null&&P.base!==null){
+        const d=y-(P.base-P.user);P.samples++;
+        if(Math.abs(d)>1)P.bad.push({label:P.label,d:Math.round(d*10)/10,node:P.node.id||P.node.className,top:col.scrollTop,state:WsBoardScroll.state()});
+        if(P.mode==='fixed'&&Math.abs(y-P.y0)>1)P.bad.push({label:P.label,abs:Math.round((y-P.y0)*10)/10,top:col.scrollTop});
+        motion(d-P.user);
+      }
+      if(P.mode==='center')P.node=center();
+      P.base=yOf(P.node);
+    }
+    P.user=0;
+  }
+  const sentinel=document.createElement('div');
+  sentinel.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;opacity:0';
+  document.body.appendChild(sentinel);
+  let wide=false;
+  new ResizeObserver(painted).observe(sentinel);
+  function tick(){
+    if(P.hook)P.hook();
+    if(P.until&&P.until()){P.queue=[];P.until=null;}
+    if(P.queue.length){
+      const dy=P.queue.shift(),t=col.scrollTop;
+      if(dy)col.scrollBy({top:dy,behavior:'instant'});
+      P.user+=col.scrollTop-t;
+    } else if(P.done){const r=P.done;P.done=null;r();}
+    sentinel.style.width=(wide=!wide)?'2px':'1px';
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+const track=(page,sel,label,mode)=>page.evaluate(([sel,label,mode])=>__probe.track(sel,label,mode),[sel,label,mode]);
+const trackCenter=(page,label)=>page.evaluate(label=>__probe.track(null,label,'center'),label);
+// Pins whatever is on the line now, as a fixed node.
+const trackLine=(page,label)=>page.evaluate(label=>__probe.track(__fixture.capture().chain[0].node,label,'fixed'),label);
+const drive=(page,steps,label,until)=>page.evaluate(([steps,label,until])=>__probe.drive(steps,label,until),[steps,label,until||null]);
+const idle=(page,n,label)=>drive(page,Array(n).fill(0),label);
+async function clean(page,why,min=5) {
+  const r=await page.evaluate(()=>{const r=__probe.take();__probe.stop();return r;});
+  assert.deepEqual(r.bad,[],why+': drift <= 1px every frame');
+  assert.deepEqual(r.rev,[],why+': zero reversals');
+  assert.ok(r.samples>=min,why+': sampled '+r.samples+' frames');
+}
+// A doc frame in sel's .before, grown to h once it has loaded.
+const grow=(page,sel,key,h)=>page.evaluate(([sel,key,h])=>new Promise(resolve=>{
+  const f=__fixture.frame(sel,key,'doc');
+  f.addEventListener('load',()=>{f.contentWindow.postMessage({grow:h},'*');resolve();},{once:true});
+}),[sel,key,h]);
+const keyed=(page,i,rev,edit)=>page.evaluate(([i,rev,edit])=>{
+  const f=__fixture.html(),n=f.querySelector('#topic-'+i);
+  new Function('n',edit)(n);n.setAttribute('data-th',rev);
+  __fixture.patch({hash:rev,order:Array.from(f.querySelectorAll('section.topic')).map(n=>n.dataset.topic),topics:[{key:'topic-'+i,hash:rev,html:n.outerHTML}]});
+},[i,rev,edit]);
+
+for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+  const label=viewport.width+'x'+viewport.height;
+  test(label+' center line holds through dehydrate, hydrate, stub fill, growth, morph, glide and log fold',async()=>{
+    const fixture=await open(viewport,30,{stubs:STUBS,history:[J,K]});
+    const {page,browser}=fixture;
+    try {
+      await page.evaluate(installProbe);
+      await page.evaluate(()=>{WsBoardAnchor.select(document.getElementById('topic-2'),{smooth:false});});
+      await settled(page);
+      await reading(page,'#read-2');
+      await grow(page,'#topic-3','grow-3',240);await grow(page,'#topic-4','grow-4',240);
+      await settled(page);
+
+      // 1. Scroll down while cards behind dehydrate.
+      await trackCenter(page,'1 scroll down / dehydrate');
+      await drive(page,Array(150).fill(40));
+      assert.ok(await page.evaluate(()=>document.querySelectorAll('section.topic[data-wb-virtual]:not([data-wb-stub])').length>0),'cards behind dehydrated');
+      await clean(page,'1 scroll down / dehydrate',100);
+
+      // 2. Scroll up through hydrate, the stub fill and a frame resize above the line.
+      await page.evaluate(()=>{
+        window.__stubOpen();
+        __probe.hook=()=>{
+          const b=document.querySelector('#topic-9:not([data-wb-virtual]) .before');
+          if(__probe.f9||!b||b.getBoundingClientRect().bottom>=__fixture.line())return;
+          __probe.f9=__fixture.frame('#topic-9','grow-9','doc');
+          __probe.f9.addEventListener('load',()=>__probe.f9.contentWindow.postMessage({grow:260},'*'),{once:true});
+        };
+      });
+      await trackCenter(page,'2 scroll up / hydrate / stub fill / frame');
+      await drive(page,Array(400).fill(-40),null,"(n=>n&&n.getBoundingClientRect().top>=__fixture.line()-40)(document.getElementById('read-5'))");
+      await idle(page,30);
+      const up=await page.evaluate(()=>({stubs:document.querySelectorAll('[data-wb-stub]').length,fetches:window.__stubFetches,f9:!!__probe.f9&&parseFloat(__probe.f9.style.height)}));
+      await page.evaluate(()=>{__probe.hook=null;});
+      assert.equal(up.stubs,0,'stubs filled while scrolling '+JSON.stringify(up));
+      assert.equal(up.f9,260,'topic-9 frame resized above the line');
+      await clean(page,'2 scroll up / hydrate / stub fill / frame',100);
+
+      // 3. Growth inside the viewed card, above the line.
+      await reading(page,'#read-5');
+      await track(page,'#read-5','3 growth in viewed card');
+      await page.evaluate(()=>{document.querySelector('#topic-5 .spacer').style.height='260px';});
+      await grow(page,'#topic-5','grow-5',180);
+      await idle(page,30);
+      await clean(page,'3 growth in viewed card',25);
+
+      // 4. Stream updates above the viewport; the sticky head is never the anchor.
+      await page.evaluate(()=>__fixture.toLine(document.querySelector('#topic-7 .tophead')));
+      await settled(page);
+      const chain=await page.evaluate(()=>__fixture.capture().chain.map(e=>({sticky:!!e.node.closest('.tophead'),id:e.node.id||e.node.className})));
+      assert.ok(chain.length&&chain.every(e=>!e.sticky),'no .tophead in the anchor chain '+JSON.stringify(chain));
+      await trackLine(page,'4 SSE morph above');
+      await keyed(page,4,'sse-4',"n.querySelector('.spacer').style.height='260px'");
+      await idle(page,4);
+      await page.evaluate(()=>{
+        const f=__fixture.html(),n=f.querySelector('#topic-3');
+        n.setAttribute('data-th','full-3');n.querySelector('.spacer').style.height='220px';
+        __fixture.update(Array.from(f.childNodes).map(n=>n.outerHTML||n.textContent).join(''),'full-3');
+      });
+      await idle(page,20);
+      await clean(page,'4 SSE morph above',20);
+
+      // 5. A topic-click glide, then async growth after it lands.
+      await track(page,null,'5 select glide','top');
+      await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-16'),{smooth:true}));
+      await settled(page);
+      await clean(page,'5 select glide',3);
+      await trackLine(page,'5 post-landing growth');
+      await grow(page,'#topic-15','grow-15',300);
+      await idle(page,6);
+      await page.evaluate(()=>{document.querySelector('#topic-16 .spacer').style.height='240px';});
+      await keyed(page,14,'sse-14',"n.querySelector('.spacer').style.height='320px'");
+      await idle(page,30);
+      await clean(page,'5 post-landing growth',30);
+
+      // 6. An owner load in J, the fold once J leaves view, then a wb:log
+      // arrival in K, held while viewed and applied on demand.
+      await page.evaluate(j=>WsBoardAnchor.select(document.getElementById('topic-'+j),{smooth:false}),J);
+      await settled(page);
+      await page.evaluate(j=>{
+        const h=document.querySelector('#topic-'+j+' .wb-history'),gap=h.querySelector('.history-gap'),k=__fixture.keep(h);
+        Array.from(gap.querySelector('template').content.children).forEach(r=>{gap.before(r);__fixture.admitRow(r);});
+        gap.remove();k.apply();
+      },J);
+      await settled(page);
+      assert.equal(await page.evaluate(j=>document.querySelectorAll('#topic-'+j+' .history-live > .timeline-row').length,J),9,'owner load admitted J rows');
+      await page.evaluate(k=>__fixture.toLine(document.getElementById('e'+(k*100+8))),K);
+      await settled(page);
+      await track(page,'#e'+(K*100+8),'6 auto-fold above');
+      await page.waitForFunction(j=>!!document.querySelector('#topic-'+j+' .history-gap')&&document.querySelectorAll('#topic-'+j+' .history-live > .timeline-row').length===5,J,{timeout:8000});
+      await idle(page,20);
+      await clean(page,'6 auto-fold above',10);
+
+      await track(page,'#e'+(K*100+8),'6 wb:log held then applied');
+      await keyed(page,K,'log-1',`
+        const live=n.querySelector('.history-live'),gap=n.querySelector('.history-gap'),row=n.querySelector('[data-row="${K}-5"]');
+        gap.querySelector('template').content.appendChild(row);gap.setAttribute('data-to','5');
+        live.insertAdjacentHTML('beforeend',${JSON.stringify(logRow(K,10))});`);
+      await idle(page,8);
+      const held=await page.evaluate(k=>({fresh:!!document.getElementById('e'+(k*100+10)),old:!!document.getElementById('e'+(k*100+5)),
+        held:document.getElementById('topic-'+k).getAttribute('data-board-held')}),K);
+      assert.deepEqual({fresh:held.fresh,old:held.old},{fresh:false,old:true},'the viewed card holds the log arrival '+JSON.stringify(held));
+      assert.ok(held.held,'held card is marked');
+      assert.equal(await page.evaluate(()=>window.wbPill.apply()),true,'explicit apply');
+      await idle(page,20);
+      const applied=await page.evaluate(k=>({fresh:!!document.getElementById('e'+(k*100+10)),old:!!document.getElementById('e'+(k*100+5))}),K);
+      assert.deepEqual(applied,{fresh:true,old:false},'applied: the window slid over row 5');
+      await clean(page,'6 wb:log held then applied',20);
+
+      await integrity(page);
+      assert.deepEqual(fixture.errors,[],'page and ResizeObserver errors');
+      console.log('Chromium '+browser.version()+' '+label+' passed');
+    } finally {await browser.close();}
+  });
+}

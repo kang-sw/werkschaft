@@ -2,12 +2,6 @@
 var anchorLast = null, anchorBoardMO = null, AF = "function", AN = "number";
 var anchorCap0 = null, anchorCapR0 = null, anchorCap1 = null, anchorBotNodes = [], anchorLastNode = null;
 
-function boardFreezeReading(r, o, t) {
-  if (!r?.primary) return null;
-  var p = r.primary, c = typeof p.cardOffset === AN ? p.cardOffset - o : 0, f = typeof p.offset === AN ? p.offset - o : c;
-  return { key: p.key, cardY: typeof p.y === AN ? p.y : null, cardOffset: c, offset: f, relative: f - c, top: t, saved: r };
-}
-
   function boardReadingProbe() {
     var s = new Map(), r = new Map(), b = new Map();
     const memo = (m, k, fn) => (m.has(k) ? m.get(k) : (m.set(k, fn(k)), m.get(k)));
@@ -25,95 +19,64 @@ function boardFreezeReading(r, o, t) {
     }
     return pr ? pr.boxed(n) : !n.getClientRects || n.getClientRects().length > 0;
   }
-  function boardReadingCapture(col, top, pref, offset) {
+  // The center anchor: the innermost element on the band's 50% line that is
+  // not sticky (a .tophead) nor an iframe, with its nearest id/data-entry
+  // ancestor and its card to re-find it; each at its offset inside the card.
+  // The reading band in client coordinates (c: #bcol's rect), below the
+  // toolbar and rail inset, above the reply reserve.
+  function anchorBand(col, c) {
+    return { top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot: Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity) };
+  }
+  function boardReadingCapture(col) {
     if (!col) return null;
-    var pr = boardReadingProbe(), cr = pr.rect(col), wi = BoardViewport.windowInfo(), list = wi.list?.length ? wi.list : anchorCards();
-    var line = cr.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset();
-    var s = wi.active ? Math.max(0, wi.start) : 0, e = wi.active ? Math.min(list.length - 1, wi.end) : list.length - 1;
-    if (!wi.active && list.length > 20 && !pref) {
-      var lo = 0, hi = list.length - 1;
-      while (lo < hi) {
-        var mid = (lo + hi) >> 1, piv = -1;
-        for (var o = 0; mid - o >= lo || mid + o <= hi; o++) {
-          var a = mid - o, b = mid + o;
-          if (a >= lo && boardReadingEligible(list[a], col, null, pr) && pr.rect(list[a]).height > 0) { piv = a; break; }
-          if (b <= hi && boardReadingEligible(list[b], col, null, pr) && pr.rect(list[b]).height > 0) { piv = b; break; }
-        }
-        if (piv < 0) break;
-        var r0 = pr.rect(list[piv]);
-        if (r0.top + r0.height <= line) lo = Math.max(lo + 1, piv + 1); else hi = piv;
-      }
-      s = Math.max(0, lo - 4); e = Math.min(list.length - 1, lo + 8);
+    var pr = boardReadingProbe(), cr = pr.rect(col), card = null, node = null, { top, bot } = anchorBand(col, cr);
+    var mid = top + Math.max(0, bot - top) / 2, x = Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2));
+    for (var h of doc.elementsFromPoint(x, mid)) {
+      if (h.tagName === "IFRAME" || h.closest?.(".tophead")) continue;
+      var c = anchorOwner(h);
+      if (c && boardReadingEligible(h, col, c, pr)) { card = c; node = h; break; }
     }
-    // The reading card is the topmost card whose bottom passes the line, the
-    // controller's readingIndex; past the last card, the lowest card above it.
-    var cands = [], pick = null, above = null, i;
-    for (i = s; i <= e; i++) {
-      var card = list[i]; if (!boardReadingEligible(card, col, null, pr)) continue;
-      var r = pr.rect(card); if (!(r.height > 0)) continue;
-      var it = { key: anchorId(card), node: card, offset: r.top, y: wi.posOf(card), relative: 0 };
-      cands.push(it);
-      if (r.top + r.height > line) { if (!pick || r.top < pick.offset) pick = it; }
-      else if (!above || r.top > above.offset) above = it;
-    }
-    pick = pick || above;
-    // A preferred node anchors only while its card is in view (or held at an
-    // explicit offset): an off-view card of a topic left behind is no reading.
-    var viewEnd = cr.top + (col.clientTop || 0) + col.clientHeight;
-    const inView = x => x === pick || (x.offset < viewEnd && x.offset + pr.rect(x.node).height > line);
-    if (pref) pick = cands.find(x => x.node.contains(pref) && (offset != null || inView(x))) || pick;
-    if (!pick) return null;
-    var cn = pick.node, node = pref && cn.contains(pref) ? pref : null;
-    if (!node && doc.elementsFromPoint) {
-      for (var h of doc.elementsFromPoint(Math.max(cr.left + 8, Math.min(cr.right - 8, cr.left + cr.width / 2)), line + 2)) {
-        if (cn.contains(h) && boardReadingEligible(h, col, cn, pr)) { node = h; break; }
-      }
-    }
-    if (!node && cn.querySelectorAll) {
+    // Off any card (a gap, a card not yet drawn): the visible card nearest the line.
+    if (!card) {
       var best = Infinity;
-      for (var n of cn.querySelectorAll("[id], [data-entry], [data-key], [data-doc-key], p, pre, img, iframe")) {
-        if (!boardReadingEligible(n, col, cn, pr)) continue;
-        var nr = pr.rect(n); if (!(nr.height > 0)) continue;
-        var nd = nr.top + nr.height > line ? Math.max(0, nr.top - line) : Infinity;
-        if (nd < best) { node = n; best = nd; }
-        if (nr.top >= line || nd === 0) break;
+      for (var v of BoardViewport.visibleNodes()) {
+        if (!boardReadingEligible(v, col, null, pr)) continue;
+        var r = pr.rect(v), d = r.top > mid ? r.top - mid : r.bottom < mid ? mid - r.bottom : 0;
+        if (r.height > 0 && d < best) { best = d; card = node = v; }
       }
     }
-    node = node || cn;
-    var refs = [], attrs = ["id", "data-entry", "data-key", "data-doc-key"];
-    for (var inn = node; inn && inn !== cn && refs.length < 12; inn = inn.parentElement) {
-      var ir = pr.rect(inn);
-      for (var at of attrs) { var v = inn.getAttribute?.(at); if (v) refs.push({ attr: at, value: v, offset: ir.top }); }
-    }
-    pick.inner = node; pick.offset = typeof offset === "number" ? offset : pr.rect(node).top;
-    pick.cardOffset = pr.rect(cn).top; pick.relative = pick.offset - pick.cardOffset; pick.refs = refs.slice(0, 12);
-    var idx = cands.indexOf(pick);
-    return { primary: pick, next: cands.slice(idx + 1), previous: cands.slice(0, idx).reverse(), top };
-  }
-  // Re-anchor a saved reading at the offset its resolved node is held at, from
-  // the frame's own measurements (no post-write layout read).
-  function boardReadingRebase(saved, resolved, offset, relative) {
-    var p = saved.primary, key = anchorId(resolved.card), shift = offset - resolved.offset;
-    const moved = list => list.map(x => Object.assign({}, x, { offset: x.offset + shift }));
-    var primary = { key, node: resolved.card, inner: resolved.node, offset, cardOffset: offset - relative, relative, refs: [], y: resolved.y };
-    if (p.key !== key) return { primary, next: [], previous: [], top: saved.top };
-    return { primary: Object.assign({}, p, primary, { refs: moved(p.refs) }), next: moved(saved.next), previous: moved(saved.previous), top: saved.top };
-  }
-  function boardReadingResolve(saved, col) {
-    if (!saved) return null;
-    anchorCards();
-    var wi = BoardViewport.windowInfo(), p = saved.primary, c = anchorNode(p.key);
-    if (boardReadingEligible(c, col)) {
-      var n = p.inner;
-      if (n && c.contains(n) && boardReadingEligible(n, col, c)) return { node: n, card: c, offset: p.offset, y: wi.posOf(c) };
-      for (var rf of p.refs) {
-        for (var el of c.querySelectorAll?.("[" + rf.attr + "]") || []) if (el.getAttribute(rf.attr) === rf.value && boardReadingEligible(el, col, c)) return { node: el, card: c, offset: rf.offset, y: wi.posOf(c) };
+    if (!card) return null;
+    // A gap or padding hit names its container: the drawn child last above the
+    // line (never a .tophead) moves with content above it, so it is the anchor.
+    for (var k = node, near; k; k = near) {
+      near = null;
+      for (var ch of k.children) {
+        if (ch.tagName === "IFRAME" || ch.classList.contains("tophead") || !boardReadingEligible(ch, col, card, pr) || pr.rect(ch).height <= 0) continue;
+        if (near && pr.rect(ch).top > mid) break;
+        near = ch;
       }
-      return { node: c, card: c, offset: p.cardOffset, y: wi.posOf(c) };
+      if (near) node = near;
     }
-    for (var nb of saved.next.concat(saved.previous)) {
-      var lv = anchorNode(nb.key);
-      if (boardReadingEligible(lv, col)) return { node: lv, card: lv, offset: nb.offset, y: wi.posOf(lv) };
+    var cardTop = pr.rect(card).top, chain = [];
+    const named = n => n !== card && !!(n.id || n.getAttribute?.("data-entry"));
+    const entry = n => ({ node: n, card: n === card, id: (named(n) && n.id) || null, entry: (named(n) && n.getAttribute("data-entry")) || null, rel: n === card ? 0 : pr.rect(n).top - cardTop });
+    chain.push(entry(node));
+    if (node !== card && !named(node)) for (var p = node.parentElement; p && p !== card; p = p.parentElement) if (named(p)) { chain.push(entry(p)); break; }
+    if (node !== card) chain.push(entry(card));
+    return { key: anchorId(card), chain };
+  }
+  // Re-find a held anchor: the first chain entry still drawn in its card, by
+  // its live node or else its id, then its data-entry. `fallback`: not the picked node.
+  function boardReadingResolve(a, col) {
+    var card = a && anchorNode(a.key);
+    if (!card || !col.contains(card) || vpHas(card, "data-wb-offwindow")) return null;
+    // Drawn: what capture would pick, by the same eligibility (a closed
+    // <details> still lays its content out).
+    const drawn = n => card.contains(n) && boardReadingEligible(n, col, card);
+    const find = (attr, v) => { if (v) for (var el of card.querySelectorAll("[" + attr + "]")) if (el.getAttribute(attr) === v && drawn(el)) return el; return null; };
+    for (var i = 0; i < a.chain.length; i++) {
+      var e = a.chain[i], n = e.card ? card : drawn(e.node) ? e.node : find("id", e.id) || find("data-entry", e.entry);
+      if (n) return { node: n, card, entry: e, fallback: i > 0 || n !== e.node };
     }
     return null;
   }
@@ -229,12 +192,16 @@ function anchorOwner(n) {
 function anchorSelect(t, o) {
   var n = typeof t === "string" ? anchorNode(t) : t;
   if (!n || !anchorId(n)) return false;
-  if (vpHas(n, "data-wb-virtual") && !(typeof dialScrubbing !== "undefined" && dialScrubbing)) virtualHydrate(n, { immediate: true });
-  // Leaving another card releases held updates before the jump; a keep caller
-  // (the dial scrub) releases them itself.
-  var key = anchorId(n), sel = BoardViewport.selectedKey();
-  if (sel !== null && sel !== key && !o?.keep && Object.keys(boardPending).length) { boardFlushViewed(true); n = anchorNode(key) || n; }
-  return BoardViewport.select(n, o || {});
+  // One batch: the hydrate, the released updates and the jump land in one frame.
+  var batch = BoardViewport.beginUpdate("select");
+  try {
+    if (vpHas(n, "data-wb-virtual") && !(typeof dialScrubbing !== "undefined" && dialScrubbing)) virtualHydrate(n, { immediate: true });
+    // Leaving another card releases held updates before the jump; a keep caller
+    // (the dial scrub) releases them itself.
+    var key = anchorId(n), sel = BoardViewport.selectedKey();
+    if (sel !== null && sel !== key && !o?.keep && Object.keys(boardPending).length) { boardFlushViewed(true); n = anchorNode(key) || n; }
+    return BoardViewport.select(n, o || {});
+  } finally { BoardViewport.commitUpdate(batch); }
 }
 function anchorStep(d) {
   var l = anchorCards(); if (!l.length) return false;
@@ -269,7 +236,7 @@ function anchorView() {
   if (sn && sn.anchorView !== undefined) return sn.anchorView;
   var col = $("bcol"), v = null;
   if (col) {
-    var c = col.getBoundingClientRect(), top = c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(), bot = Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity);
+    var c = col.getBoundingClientRect(), { top, bot } = anchorBand(col, c);
     if (BoardViewport.free()) v = { card: null, free: true, top, bottom: bot, left: c.left, right: c.right };
     else { var cur = anchorCurrent(), r = cur?.getBoundingClientRect(); if (r) v = { card: cur, top: Math.max(top, r.top), bottom: Math.min(bot, r.bottom), left: Math.max(c.left, r.left), right: Math.min(c.right, r.right) }; }
   }
@@ -304,7 +271,7 @@ function anchorInit() {
   if (typeof boardDialInit === AF) boardDialInit();
   var bv = BoardViewport, fr = virtualReconcile;
   window.WsBoardAnchor = {
-    restore: bv.restore, disposeGesture: boardGestureDispose, select: anchorSelect, land: freeLandTarget, pinning: bv.pinning, disposePin: bv.endPin,
+    restore: bv.restore, disposeGesture: boardGestureDispose, select: anchorSelect, land: freeLandTarget,
     step: anchorStep, owner: anchorOwner, cards: anchorCards, bounded: bv.bounded, free: bv.free, windowInfo: bv.windowInfo,
     visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
     key: () => bv.selectedKey() || bv.reading()?.key || null,

@@ -77,13 +77,11 @@ function multiTab(m, name, count) {
       res.card520 = await bar(card); multiTab(res.card520, 'explorer card 520', 2);
       if (shots && theme === 'dark') await card.screenshot({ path: path.join(shots, 'narrow-520-twotabs-dark.png') });
 
-      // 3. Session page: the Files tab and the docked-left toolbar explorer.
+      // 3. Session page: the docked-left toolbar explorer (a live page has no
+      // Files tab; its left column is the conversation gallery).
       await sessionTab.goto(base + '/s/livesession');
       const session = sessionTab.frameLocator('iframe.sframe.on');
       await session.locator('#convo').waitFor();
-      await session.locator('#ctabs button[data-ctab="files"]').click();
-      await session.locator('#files .fbar .ftab-new').waitFor();
-      oneTab(await bar(session.locator('#files')), 'session Files tab');
       res.float = {};
       for (const vw of [1440, 1100]) {
         await sessionTab.setViewportSize({ width: vw, height: 1000 });
@@ -94,7 +92,7 @@ function multiTab(m, name, count) {
         await sheet.locator('.fbar .ftab-new').waitFor();
         await sessionTab.waitForTimeout(200);
         const m = await sheet.evaluate(el => {
-          const col = document.getElementById('chead').getBoundingClientRect(), grid = document.getElementById('grid').getBoundingClientRect(), s = el.getBoundingClientRect();
+          const col = document.getElementById('conv-gal').getBoundingClientRect(), grid = document.getElementById('grid').getBoundingClientRect(), s = el.getBoundingClientRect();
           return { docked: el.hasAttribute('data-docked'), sheet: s.width, column: col.width, sheetLeft: s.left, columnLeft: col.left, top: s.top, columnTop: grid.top, height: s.height, columnHeight: grid.height };
         });
         res.float[vw] = m;
@@ -111,7 +109,7 @@ function multiTab(m, name, count) {
       await session.locator('.board-files').click();
       await session.locator('.board-files').click();
       const reopened = await session.locator('.fpane[data-max]').evaluate(el => {
-        const sheet = el.getBoundingClientRect(), column = document.getElementById('chead').getBoundingClientRect();
+        const sheet = el.getBoundingClientRect(), column = document.getElementById('conv-gal').getBoundingClientRect();
         return { docked: el.hasAttribute('data-docked'), width: sheet.width, columnWidth: column.width, left: sheet.left, columnLeft: column.left };
       });
       assert(reopened.docked && Math.abs(reopened.width - reopened.columnWidth) <= 1 && Math.abs(reopened.left - reopened.columnLeft) <= 1, `reopened at 1100: ${JSON.stringify(reopened)}`);

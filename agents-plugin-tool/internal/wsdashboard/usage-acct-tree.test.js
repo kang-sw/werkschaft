@@ -186,14 +186,20 @@ test('pointermove outside, pointercancel, window blur, back(), redraw and close 
   // Pointer leaves the cached rect.
   team.getBoundingClientRect = () => rect;
   down(team);
-  team.emit('pointermove', { clientX: 50, clientY: 10 });
+  team.emit('pointermove', { pointerId: 1, clientX: 50, clientY: 10 });
   assert.equal(team.attributes['data-hold-state'], 'holding', 'moving inside keeps the hold');
-  team.emit('pointermove', { clientX: 150, clientY: 10 });
+  // A secondary touch/pointer must never cancel or release an active primary hold.
+  team.emit('pointermove', { pointerId: 2, clientX: 150, clientY: 10 });
+  team.emit('pointerup', { pointerId: 2 });
+  team.emit('pointercancel', { pointerId: 2 });
+  team.emit('pointerleave', { pointerId: 2 });
+  assert.equal(team.attributes['data-hold-state'], 'holding', 'secondary pointer events are ignored');
+  team.emit('pointermove', { pointerId: 1, clientX: 150, clientY: 10 });
   assertIdle(team, s);
 
   // pointercancel
   down(team);
-  team.emit('pointercancel', {});
+  team.emit('pointercancel', { pointerId: 1 });
   assertIdle(team, s);
 
   // window blur
@@ -319,6 +325,43 @@ test('AgY: single account keeps bucket rows; multi renders account blocks with c
   down(work, subs[0]);
   s.at(750); s.frame(); await flush();
   assert.deepEqual(s.posts, [{ harness: 'agy', slot_id: 'work' }]);
+  s.pop.close();
+});
+
+test('AgY: partially cached inactive slot (only claude_gpt live, gemini absent or expired) previews claude_gpt callout and hides no-cache fallback', async () => {
+  const agyEntries = [
+    { harness: 'agy', group: 'gemini', label: 'Gemini Models', source: 'via agy CLI', asOf: AT, windows: win(40, 55, AT) },
+    { harness: 'agy', group: 'claude_gpt', label: 'Claude / GPT', source: 'via agy CLI', asOf: AT, windows: win(10, 20, AT) }
+  ];
+  const s = await setup({
+    slots: { agy: [slot('agy', 'default', true), slot('agy', 'work', false, 'work@example.com'), slot('agy', 'cold', false, 'cold@example.com')] },
+    entries: agyEntries,
+    slotPreviews: {
+      agy: {
+        work: {
+          groups: {
+            gemini: { asOf: AT - 9 * 3600000, windows: [{ kind: 'five_hour', percent: 90, asOf: AT - 9 * 3600000, resetsAt: AT - 1000 }], samples: [] },
+            claude_gpt: { asOf: AT - 60000, windows: win(68, 31, AT - 60000), samples: [] }
+          }
+        }
+      }
+    }
+  });
+  const work = s.row('agy', 'work');
+  const cold = s.row('agy', 'cold');
+  work.emit('mouseenter');
+  const visibleCallouts = nodes(s.pop.el, '.up-pcallout').filter(c => !c.hidden);
+  assert.equal(visibleCallouts.length, 2, 'one cached callout per panel (5H and 7D)');
+  assert.equal(visibleCallouts.filter(c => classes(c).includes('up-nocache-callout')).length, 0, 'expired gemini no-cache callout stays hidden');
+  assert.ok(visibleCallouts.every(c => c.textContent.includes('Ag·C·work@example.com')), 'claude_gpt callouts show');
+  work.emit('mouseleave');
+
+  // Fully unprobed cold slot still shows its no-cache fallback callout.
+  cold.emit('focus');
+  const coldCallouts = nodes(s.pop.el, '.up-pcallout').filter(c => !c.hidden);
+  assert.equal(coldCallouts.length, 2);
+  assert.ok(coldCallouts.every(c => classes(c).includes('up-nocache-callout')));
+  cold.emit('blur');
   s.pop.close();
 });
 

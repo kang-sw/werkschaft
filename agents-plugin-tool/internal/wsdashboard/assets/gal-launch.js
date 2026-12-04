@@ -237,7 +237,8 @@
   }
 
   function attach(o) {
-    var epoch = 0, host = o.host, t = o.t, customTools = Array.isArray(o.tools), globalUI = isGlobalEnabled(o);
+    // idPrefix names this instance's form ids, so two launchers coexist.
+    var epoch = 0, host = o.host, t = o.t, customTools = Array.isArray(o.tools), globalUI = isGlobalEnabled(o), idp = o.idPrefix || "gal-launch";
     var isPlus = !!(host && host.classList && host.classList.contains("gal-plus"));
     var state = {
       target: (globalUI && o.initialTarget === "global" && o.globalWritable !== false) ? "global" : "session",
@@ -276,11 +277,11 @@
     group.setAttribute("role", "group"); group.setAttribute("aria-label", t("js.pins.launch.label"));
 
     var form = mk("div", "gl-form"), input = mkInput("gl-in", ""), go = mkBtn("gl-go", t("js.web.pop.open"));
-    form.id = "gal-launch-form"; form.hidden = true;
+    form.id = idp + "-form"; form.hidden = true;
     form.appendChild(input); form.appendChild(go);
 
     var filesForm = mk("div", "gl-form gl-files-form");
-    filesForm.id = "gal-launch-files-form"; filesForm.hidden = true;
+    filesForm.id = idp + "-files-form"; filesForm.hidden = true;
     var filesInput = mkInput("gl-in", t("js.files.root.placeholder")), filesGo = mkBtn("gl-go", t("js.web.pop.open"));
     filesForm.appendChild(filesInput); filesForm.appendChild(filesGo);
 

@@ -45,11 +45,7 @@
   // is in or the wait is over.
   var SYMBOLS = "WsNerdSymbols", FONT_WAIT = 1500;
   var hooks = {}, loading = null, cellH = 0, ui = {}, folders = null, listSeq = 0, listWait = null;
-  var tabIdentity = worktree ? "wt:" + worktree : rid;
-  var TAB_KEY = "ws.dashboard.cterm." + tabIdentity;
-  var tabList = [], activeTabId = null, tabCreating = 0, tabUI = {};
-  // Only an explicit tab activation moves focus into xterm, not a layout pass.
-  var tabFocusPending = false, sessionEpoch = 0, sessionActive = true, visibilityBound = false;
+  var sessionEpoch = 0, sessionActive = true, visibilityBound = false;
 
   function mk(tag, cls, text) {
     var e = doc.createElement(tag);
@@ -138,14 +134,13 @@
   function retheme() {
     var t = theme();
     cards.list(KIND).forEach(function (c) { if (c.t && c.t.term) c.t.term.options.theme = t; });
-    tabList.forEach(function (tab) { if (tab.t && tab.t.term) tab.t.term.options.theme = t; });
   }
   function terminalFontFamily() {
     return (getComputedStyle(root).getPropertyValue("--ws-font-term").trim() || "monospace") + ', "' + SYMBOLS + '"';
   }
   function refont() {
     var family = terminalFontFamily();
-    cards.list(KIND).concat(tabList).forEach(function (c) {
+    cards.list(KIND).forEach(function (c) {
       if (!c.t || !c.t.term || c.t.term.options.fontFamily === family) return;
       c.t.term.options.fontFamily = family;
       fit(c);
@@ -328,7 +323,6 @@
   // status writes the header: the folder, and the kind's word, or the
   // card's state while it is not plainly running.
   function status(c) {
-    if (c.isTab) return;
     var s = c.t, word = wsT("js.term.kind");
     if (s.exited) word = wsT("js.term.state.exited");
     else if (s.fails && !(s.ws && s.ws.readyState === 1 && s.live)) word = wsT("js.term.state.wait");
@@ -390,30 +384,7 @@
       return;
     }
     var s = c.t = { last: 0, fails: 0, gaps: 0, live: false, exited: null, gone: false, ws: null, term: null, born: Date.now() };
-    c.body.textContent = "";
-    s.gap = mk("div", "tm-gap");
-    s.gap.hidden = true;
-    s.gap.setAttribute("role", "status");
-    s.gap.appendChild(mk("span", null, wsT("js.term.gap.note")));
-    var dismiss = mk("button", "ibtn");
-    dismiss.type = "button";
-    dismiss.innerHTML = cards.icon("x");
-    dismiss.title = wsT("js.term.gap.dismiss");
-    dismiss.setAttribute("aria-label", wsT("js.term.gap.dismiss"));
-    dismiss.addEventListener("click", function () { s.gap.hidden = true; if (s.term) s.term.focus(); });
-    s.gap.appendChild(dismiss);
-    s.host = mk("div", "tm-host");
-    s.end = mk("div", "tm-end");
-    s.end.hidden = true;
-    s.endText = mk("span", "tm-endtx");
-    var close = mk("button", "btn", wsT("js.card.close"));
-    close.type = "button";
-    close.addEventListener("click", function () { closing(c, close); });
-    s.end.appendChild(s.endText);
-    s.end.appendChild(close);
-    c.body.appendChild(s.gap);
-    c.body.appendChild(s.host);
-    c.body.appendChild(s.end);
+    initTermBody(c, function (e) { closing(c, e.currentTarget); });
     s.foldEl = mk("div", "tm-fold");
     status(c);
     // A restored off-screen terminal needs neither an emulator nor a
@@ -423,7 +394,11 @@
     if (window.IntersectionObserver) {
       s.io = new IntersectionObserver(function (entries) {
         entries.forEach(function (e) { s.near = e.isIntersecting; });
-        if (s.near) activate(c);
+        // A card on a conversation-gallery page out of view replays for
+        // nobody: a page the shell loaded hidden holds it for its first show
+        // (hooks.stage); selecting the page sizes it (sized) and starts it.
+        if (s.near && hooks.stage && c.el.closest("[data-cv-off]")) hooks.stage(function () { activate(c); });
+        else if (s.near) activate(c);
       }, { rootMargin: "200px 0px" });
       s.io.observe(c.el);
     } else activate(c);
@@ -431,7 +406,7 @@
   function activate(c) {
     var s = c.t;
     // A closed-drawer card opens no emulator; its observer or sized() starts it once it has a box.
-    if (s.gone || s.term || s.starting || !c.folded && !c.isTab && !shows(c)) return;
+    if (s.gone || s.term || s.starting || !c.folded && !shows(c)) return;
     s.starting = true;
     if (s.io) { s.io.disconnect(); s.io = null; }
     emulator().then(function () {
@@ -511,8 +486,8 @@
     measure(term);
     if (s.exited) term.options.disableStdin = true;
     // In the maximize sheet Esc returns the terminal to its card (the
-    // framework's Escape); in the card or chat tab it reaches the shell.
-    term.attachCustomKeyEventHandler(function (e) { return !(e.key === "Escape" && !c.isTab && c.el.hasAttribute("data-max")); });
+    // framework's Escape); in the card it reaches the shell.
+    term.attachCustomKeyEventHandler(function (e) { return !(e.key === "Escape" && c.el.hasAttribute("data-max")); });
     term.onData(function (data) {
       if (s.exited) return;
       // A long paste goes in pieces under the daemon's frame limit, cut
@@ -533,7 +508,7 @@
     s.onWinFocus = function () { if (term.textarea && doc.activeElement === term.textarea) focused(); };
     window.addEventListener("focus", s.onWinFocus);
     term.onWriteParsed(function () {
-      if (s.gone || c.isTab || !c.folded || s.foldTimer) return;
+      if (s.gone || !c.folded || s.foldTimer) return;
       s.foldTimer = setTimeout(function () { s.foldTimer = 0; if (!s.gone) foldLine(c); }, 100);
     });
     if (window.ResizeObserver) {
@@ -546,7 +521,6 @@
     }
     fit(c);
     connect(c);
-    if (c.isTab && activeTabId === c.data.tid && shows(c)) term.focus();
   }
   function stop(c) {
     var s = c.t;
@@ -566,12 +540,17 @@
   // closing asks before a running shell ends, then closes the terminal
   // through the daemon; the card goes when the daemon has. An exited
   // shell closes without the question (the close removes its holder).
+  // Returns "pending" once the daemon close is in flight so callers neither
+  // invoke c.close() synchronously nor treat it as a user cancellation.
   async function closing(c, opener) {
     var s = c.t, tid = c.data.tid;
     if (s.gone) return true;
-    if (s.closing || !hooks.post) return false;
+    if (s.closing) return "pending";
+    if (!hooks.post) return false;
     if (!s.exited && !(await window.wsConfirm(wsT("js.term.confirm"), { opener: opener }))) return false;
-    if (c.t !== s || s.gone || s.closing || c.data.tid !== tid || !c.el.isConnected) return false;
+    if (c.t !== s || c.data.tid !== tid || !c.el.isConnected) return false;
+    if (s.gone) return true;
+    if (s.closing) return "pending";
     s.closing = true;
     hooks.post("terminals/" + encodeURIComponent(tid) + "/close", {}, function (ok, v) {
       if (c.t !== s || s.gone || c.data.tid !== tid) return;
@@ -579,7 +558,7 @@
       if (ok || /unknown terminal/.test(v)) gone(c);
       else toast(wsT("js.term.closefail", v));
     });
-    return false;
+    return "pending";
   }
   function maximized(c) { return c.el.hasAttribute("data-max"); }
 
@@ -640,8 +619,7 @@
       var known = {};
       (v.terminals || []).concat(v.orphans || []).forEach(function (t) { known[t.id] = t; });
       cards.list(KIND).forEach(function (c) { if (c.t && c.t.born < asked && !c.t.exited && !known[c.data.tid]) gone(c); });
-      if (typeof reconcileTabs === "function") reconcileTabs(known, v.terminals || [], asked);
-      (v.terminals || []).forEach(function (t) { if (!cardFor(t.id) && !(typeof isTabTerm === "function" && isTabTerm(t.id))) cards.open(KIND, record(t), t.started_at || undefined); });
+      (v.terminals || []).forEach(function (t) { if (!cardFor(t.id)) cards.open(KIND, record(t), t.started_at || undefined); });
     });
   }
   function record(t) { return { tid: t.id, cwd: t.cwd || "" }; }
@@ -826,278 +804,32 @@
     }, true);
   }
 
-  // --- chat pane header terminal tabs (#ctabs) ---------------------------------
-  function tabFor(tid) { return tabList.filter(function (tab) { return tab.data.tid === tid; })[0] || null; }
-  function loadTabStore() {
-    if (!tabUI.ctabs) return [];
-    try {
-      var raw = window.localStorage && window.localStorage.getItem(TAB_KEY);
-      var parsed = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter(function (x) { return x && typeof x.id === "string" && x.id && Number.isInteger(x.num) && x.num > 0; });
-    } catch (e) { return []; }
-  }
-  function saveTabStore(removed) {
-    if (!tabUI.ctabs || !window.localStorage) return;
-    try {
-      var data = tabList.map(function (tab) { return { id: tab.data.tid, num: tab.num }; });
-      var have = {};
-      data.forEach(function (x) { have[x.id] = true; });
-      loadTabStore().forEach(function (x) { if (!have[x.id] && (!removed || removed.indexOf(x.id) < 0)) data.push(x); });
-      if (data.length) window.localStorage.setItem(TAB_KEY, JSON.stringify(data));
-      else window.localStorage.removeItem(TAB_KEY);
-    } catch (e) { /* full or denied */ }
-  }
-  function isTabTerm(tid) {
-    if (tabFor(tid)) return true;
-    return loadTabStore().some(function (x) { return x.id === tid; });
-  }
-  function nextTabNum() {
-    var max = 0;
-    tabList.forEach(function (tab) { if (tab.num > max) max = tab.num; });
-    loadTabStore().forEach(function (x) { if (x.num > max) max = x.num; });
-    return max + 1;
-  }
-  function guessTabCols() {
-    var openTab = tabList.filter(function (tab) { return tab.t && tab.t.term; })[0];
-    if (openTab) return openTab.t.term.cols;
-    var box = doc.getElementById("convo"), w = box ? box.clientWidth : 0;
-    if (w <= 0) { box = doc.getElementById("chead"); w = box ? box.clientWidth : 0; }
-    return w > 0 ? Math.max(20, Math.min(400, Math.floor((w - 20) / 7.8))) : guessCols();
-  }
-  function activateTab(tid) {
-    var target = tabFor(tid);
-    if (!target) return;
-    activeTabId = tid;
-    tabList.forEach(function (tab) {
-      var on = tab.data.tid === tid;
-      tab.tabEl.toggleAttribute("data-active", on);
-      tab.btnEl.setAttribute("aria-pressed", String(on));
-      tab.paneEl.toggleAttribute("data-active", on);
-    });
-    tabFocusPending = true;
-    if (hooks.setCtab) hooks.setCtab("term");
-    tabFocusPending = false;
-    // Selecting a tab whose replay a hidden page still holds (hooks.stage)
-    // starts it now, so the pane never shows an empty emulator.
-    activate(target);
-    if (target.tabEl.scrollIntoView) target.tabEl.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (!hooks.setCtab && target.t.term && shows(target)) {
-      fit(target);
-      target.t.term.focus();
-    }
-  }
-  function syncCtab(isTerm, panesVisible) {
-    if (!isTerm) {
-      tabList.forEach(function (tab) {
-        tab.tabEl.removeAttribute("data-active");
-        tab.btnEl.setAttribute("aria-pressed", "false");
-        tab.paneEl.removeAttribute("data-active");
-      });
-      return;
-    }
-    var cur = tabFor(activeTabId) || tabList[0] || null;
-    if (!cur) return;
-    activeTabId = cur.data.tid;
-    tabList.forEach(function (tab) {
-      var on = tab.data.tid === activeTabId;
-      tab.tabEl.toggleAttribute("data-active", on);
-      tab.btnEl.setAttribute("aria-pressed", String(on));
-      tab.paneEl.toggleAttribute("data-active", on);
-    });
-    if (panesVisible && cur.t.term && shows(cur)) {
-      fit(cur);
-      if (tabFocusPending) cur.t.term.focus();
-    }
-  }
-  function removeTab(tid) {
-    var idx = -1;
-    for (var i = 0; i < tabList.length; i++) {
-      if (tabList[i].data.tid === tid) { idx = i; break; }
-    }
-    if (idx < 0) return;
-    var tab = tabList[idx];
-    stop(tab);
-    if (tab.tabEl && tab.tabEl.parentNode) tab.tabEl.parentNode.removeChild(tab.tabEl);
-    if (tab.paneEl && tab.paneEl.parentNode) tab.paneEl.parentNode.removeChild(tab.paneEl);
-    tabList.splice(idx, 1);
-    saveTabStore([tid]);
-    if (activeTabId === tid) {
-      activeTabId = null;
-      var grid = doc.getElementById("grid");
-      if (grid && grid.getAttribute("data-ctab") === "term") {
-        var next = tabList[idx] || tabList[idx - 1] || null;
-        if (next) activateTab(next.data.tid);
-        else if (hooks.setCtab) hooks.setCtab("convo");
-      }
-    }
-  }
-  async function closeTab(tid, opener) {
-    var tab = tabFor(tid);
-    if (!tab || tab.closing || !hooks.post) return;
-    if (!tab.t.exited && !(await window.wsConfirm(wsT("js.term.confirm"), { opener: opener }))) return;
-    if (tabFor(tid) !== tab || tab.t.gone || tab.closing) return;
-    tab.closing = true;
-    tab.closeBtn.disabled = true;
-    hooks.post("terminals/" + encodeURIComponent(tid) + "/close", {}, function (ok, v) {
-      if (tabFor(tid) !== tab) return;
-      if (ok || /unknown terminal/.test(v)) removeTab(tid);
-      else {
-        tab.closing = false;
-        tab.closeBtn.disabled = false;
-        toast(wsT("js.term.closefail", v));
-      }
-    });
-  }
-  function openTab(t, num, shouldActivate) {
-    if (!tabUI.ctabs || !tabUI.panes || !t || !t.id) return null;
-    var existing = tabFor(t.id);
-    if (existing) {
-      if (shouldActivate) activateTab(existing.data.tid);
-      return existing;
-    }
-    var label = wsT("js.term.tab.label", num);
-    var closeLabel = wsT("js.term.tab.close", label);
-    var wrap = mk("span", "d-ctab-term");
-    wrap.setAttribute("data-ctab-tid", t.id);
-    var btn = mk("button", "d-ctab-btn");
-    btn.type = "button";
-    btn.setAttribute("data-ctab-term", t.id);
-    btn.setAttribute("aria-pressed", "false");
-    btn.title = t.cwd || label;
-    btn.innerHTML = cards.icon("square-terminal");
-    btn.appendChild(mk("span", "d-ctab-label", label));
-    var closeBtn = mk("button", "d-ctab-close");
-    closeBtn.type = "button";
-    closeBtn.setAttribute("data-ctab-close", t.id);
-    closeBtn.setAttribute("aria-label", closeLabel);
-    closeBtn.title = closeLabel;
-    closeBtn.innerHTML = cards.icon("x");
-    wrap.appendChild(btn);
-    wrap.appendChild(closeBtn);
-    tabUI.ctabs.insertBefore(wrap, tabUI.addBtn);
-
-    var pane = mk("div", "d-tpane");
-    pane.setAttribute("data-tid", t.id);
-    tabUI.panes.appendChild(pane);
-
-    var tab = {
-      isTab: true,
-      num: num,
-      folded: false,
-      data: { tid: t.id, cwd: t.cwd || "" },
-      el: pane,
-      body: pane,
-      tabEl: wrap,
-      btnEl: btn,
-      closeBtn: closeBtn,
-      paneEl: pane,
-      close: function () { removeTab(t.id); }
-    };
-    tab.t = { last: 0, fails: 0, gaps: 0, live: false, exited: null, gone: false, ws: null, term: null, born: Date.now() };
-    initTermBody(tab, function (e) { closeTab(t.id, e.currentTarget); });
-    tabList.push(tab);
-    saveTabStore();
-    if (shouldActivate) activateTab(t.id);
-    // A chat tab's replay (the whole ring from offset 0) is work nobody sees
-    // until its pane shows: a page the shell loaded hidden holds it for its
-    // first show (hooks.stage), while a pane showing now starts at once.
-    if (hooks.stage && !shows(tab)) hooks.stage(function () { activate(tab); });
-    else activate(tab);
-    return tab;
-  }
-  function reconcileTabs(known, terminals, asked) {
-    if (!tabUI.ctabs) return;
-    var liveById = {};
-    terminals.forEach(function (t) { liveById[t.id] = t; });
-    tabList.slice().forEach(function (tab) {
-      if (tab.t && tab.t.born < asked && !tab.t.exited && !known[tab.data.tid]) removeTab(tab.data.tid);
-    });
-    var stored = loadTabStore(), pruned = [];
-    stored.forEach(function (entry) {
-      var info = liveById[entry.id];
-      if (!info) {
-        if (!tabFor(entry.id)) pruned.push(entry.id);
-        return;
-      }
-      if (!tabFor(entry.id)) openTab(info, entry.num, false);
-    });
-    if (pruned.length) saveTabStore(pruned);
-  }
-  function addTabFromButton() {
-    if (!tabUI.addBtn || tabUI.addBtn.disabled) return;
-    if (!hooks.post) { toast(wsT("js.post.nobrowser")); return; }
-    var epoch = sessionEpoch;
-    if (!sessionActive) return;
-    tabCreating++;
-    tabUI.addBtn.disabled = true;
-    var req = { folder: worktree ? "path" : "worktree", path: worktree || "", rows: ROWS, cols: guessTabCols() };
-    hooks.post("terminals", req, function (ok, v) {
-      if (!sessionActive || epoch !== sessionEpoch) return;
-      tabCreating--;
-      tabUI.addBtn.disabled = false;
-      if (!ok) { toast(REFUSAL[v] ? wsT(REFUSAL[v]) : wsT("js.term.err.failed", v)); return; }
-      openTab(v, nextTabNum(), true);
-    });
-  }
-  function mountTabs() {
-    var ctabs = doc.getElementById("ctabs"), addBtn = ctabs && ctabs.querySelector("[data-ctab-add-term]"), grid = doc.getElementById("grid");
-    if (!ctabs || !addBtn || !grid || tabUI.ctabs) return;
-    var panes = doc.createElement("div");
-    panes.id = "cterm-panes";
-    panes.className = "d-tpanes";
-    grid.appendChild(panes);
-    tabUI = { ctabs: ctabs, addBtn: addBtn, panes: panes };
-    addBtn.addEventListener("click", addTabFromButton);
-    ctabs.addEventListener("click", function (e) {
-      var t = e.target;
-      if (!t || !t.closest) return;
-      var closeEl = t.closest("[data-ctab-close]");
-      if (closeEl) { closeTab(closeEl.getAttribute("data-ctab-close"), closeEl); return; }
-      var selEl = t.closest("[data-ctab-term]");
-      if (selEl) activateTab(selEl.getAttribute("data-ctab-term"));
-    });
-  }
-
   window.WsTerm = {
-    // A late list/create result or an open chat terminal tab keeps the frame
-    // uncached so its live PTY/scrollback state is never frozen.
-    cacheSafe: function () { return !listWait && !creating && !tabCreating && !tabList.length; },
-    hasTabs: function () { return tabList.length > 0; },
-    syncCtab: syncCtab,
+    // A late list/create result keeps the frame uncached so its live PTY
+    // state is never frozen.
+    cacheSafe: function () { return !listWait && !creating; },
     // setup hands the kind the page's own pieces: post (a session write
     // route, which passes a refusal's text through) and toast.
     setup: function (h) {
       hooks = h || {};
       worktree = root.getAttribute("data-worktree") || "";
       rid = worktree ? "host0" : hooks.rid || root.getAttribute("data-rid");
-      tabIdentity = worktree ? "wt:" + worktree : rid;
-      TAB_KEY = "ws.dashboard.cterm." + tabIdentity;
       sessionActive = true;
     },
-    // Release local viewers without closing PTYs or changing saved tab placement.
+    // Release local viewers without closing PTYs.
     unmount: function () {
       sessionActive = false;
       sessionEpoch++;
       listSeq++;
       listWait = null;
-      creating = tabCreating = 0;
+      creating = 0;
       folders = null;
       closePop(false);
       if (ui.in) ui.in.value = "";
       if (ui.err) ui.err.textContent = "";
       if (ui.pop) busy(false);
       if (ui.btn) ui.btn.disabled = false;
-      if (tabUI.addBtn) tabUI.addBtn.disabled = false;
       cards.list(KIND).forEach(stop);
-      tabList.forEach(function (tab) {
-        stop(tab);
-        if (tab.tabEl.parentNode) tab.tabEl.parentNode.removeChild(tab.tabEl);
-        if (tab.paneEl.parentNode) tab.paneEl.parentNode.removeChild(tab.paneEl);
-      });
-      tabList = [];
-      activeTabId = null;
-      tabFocusPending = false;
       hooks = {};
     },
     // mount adds the toolbar's new-terminal button for cards in the board column
@@ -1108,7 +840,6 @@
       ui.col = col;
       if (!ui.btn) button();
       if (!ui.btn) return;
-      mountTabs();
       reconcile();
       if (visibilityBound) return;
       visibilityBound = true;
@@ -1116,7 +847,6 @@
         if (doc.hidden || !sessionActive) return;
         reconcile();
         cards.list(KIND).forEach(function (c) { if (c.t && c.t.term && !c.t.ws && !c.t.gone) connect(c); });
-        tabList.forEach(function (tab) { if (tab.t && tab.t.term && !tab.t.ws && !tab.t.gone) connect(tab); });
       });
     },
     create: create,

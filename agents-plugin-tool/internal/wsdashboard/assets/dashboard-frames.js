@@ -376,7 +376,9 @@
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
     if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id); })) return true;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
-    if (grid && !tabShown("board")) setTab("board");
+    // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
+    var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
+    if (grid && !tabShown("board") && !held($(id))) setTab("board");
     var isTopic = id.indexOf("topic-") === 0;
     var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
     if (typeof virtualHydrateForTarget === "function") {
@@ -405,6 +407,7 @@
     function reveal() {
       if (unfoldTopic) unfoldTopic(target);
       for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
+      if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
       var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
       // loadTarget has already navigated to an exact history target.
       if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
@@ -562,6 +565,10 @@
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
       f.style.height = to + "px";
+      if (typeof virtualSyncPendingFrame === "function") {
+        var pt = f.closest && f.closest("section.topic[data-wb-pending-frame]");
+        if (pt) virtualSyncPendingFrame(pt);
+      }
       var wbUnmounted = !!f.wbUnmounted;
       if (wbUnmounted) f.wbUnmounted = false;
       // A frame the bands mounted (wbFirst, mountFrame) resizes its topic

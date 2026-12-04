@@ -223,8 +223,10 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 		t.Fatal(err)
 	}
 	opts := wsagent.Options{
-		Dir:       dir,
-		Backends:  regs,
+		Dir:               dir,
+		ExplicitHome:      t.TempDir(),
+		SlotAuthPreflight: func(string, string) error { return nil },
+		Backends:          regs,
 		Keys:      &routeKeys{},
 		Config:    cfg,
 		TierRoles: PackagedTierRoles,

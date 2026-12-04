@@ -57,7 +57,13 @@ function fakeMicrophone() {
   vox.feed = (amp, ms) => {
     for (let t = 0; t < ms; t += 100) {
       if (!vox.live()) return false;
-      const data = new Float32Array(1600).fill(amp);
+      const data = new Float32Array(1600);
+      if (amp !== 0) {
+        const peak = amp * Math.SQRT2;
+        for (let i = 0; i < data.length; i++) {
+          data[i] = peak * Math.sin((2 * Math.PI * 1000 * i) / 16000);
+        }
+      }
       vox.contexts[vox.contexts.length - 1].processor.onaudioprocess({ inputBuffer: { getChannelData: () => data } });
     }
     return true;
@@ -124,7 +130,25 @@ function badgeMetrics(page, selector) {
     document.body.appendChild(probe);
     const fail = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    return { w: Math.round(r.width), h: Math.round(r.height), bg: cs.backgroundColor, fail, color: cs.color, first: b.parentElement.firstElementChild === b, radius: cs.borderRadius };
+    let lineDelta = null;
+    let dropBelowText = null;
+    const tw = document.createTreeWalker(b.parentElement, NodeFilter.SHOW_TEXT);
+    let tn;
+    while ((tn = tw.nextNode())) {
+      if (tn.nodeValue && tn.nodeValue.trim()) {
+        const range = document.createRange();
+        const start = tn.nodeValue.search(/\S/);
+        range.setStart(tn, start);
+        range.setEnd(tn, start + 1);
+        const tr = range.getBoundingClientRect();
+        if (tr.height > 0) {
+          lineDelta = +(((r.top + r.bottom) / 2) - ((tr.top + tr.bottom) / 2)).toFixed(2);
+          dropBelowText = +(r.bottom - tr.bottom).toFixed(2);
+        }
+        break;
+      }
+    }
+    return { w: Math.round(r.width), h: Math.round(r.height), bg: cs.backgroundColor, fail, color: cs.color, first: b.parentElement.firstElementChild === b, radius: cs.borderRadius, verticalAlign: cs.verticalAlign, lineDelta, dropBelowText };
   }, selector);
 }
 
@@ -160,6 +184,9 @@ async function checkBubbles(page, theme, compact) {
     const m = await badgeMetrics(page, sel);
     assertBadge(m, theme, `${tag} ${label} bubble`);
     assert.equal(m.first, true, `${tag} ${label}: badge is the first child of .bub`);
+    assert.equal(m.verticalAlign, '1px', `${tag} ${label}: optical vertical-align`);
+    assert.ok(m.lineDelta !== null && Math.abs(m.lineDelta) <= 2, `${tag} ${label}: badge optical center within 2px of line 1 (got ${m.lineDelta})`);
+    assert.ok(m.dropBelowText !== null && m.dropBelowText < 0, `${tag} ${label}: badge bottom above descender bottom (got ${m.dropBelowText})`);
   }
   await assertNoRawEnvelope(page, tag + ' bubbles');
 }

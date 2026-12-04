@@ -121,8 +121,8 @@
 /* the session page's own composer inside the compact iframe: same v3 card.
    The server's markup stays; the card, the badge rail, the 24px footer and the
    ring come from CSS and the adoptReal mirror (emblem + ring). */
-:root[data-compact="1"] .dgrid.live > .composer.ccomp-real,
-:root[data-compact="1"] .dgrid.live > .composer {
+:root[data-compact="1"] .dgrid .convo-shell > .composer.ccomp-real,
+:root[data-compact="1"] .dgrid .convo-shell > .composer {
   position: relative;
   flex: none;
   margin: 6px 8px 8px;
@@ -169,7 +169,7 @@
 :root[data-compact="1"] .composer .ctx-tip { bottom: calc(100% + 6px); right: 0; left: auto; }
 
 /* the subagent HUD island floats top-right over the log instead of a bar above the card */
-:root[data-compact="1"] .dgrid.live > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; max-width: calc(100% - 16px); z-index: 16; }
+:root[data-compact="1"] .dgrid .convo-shell > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; max-width: calc(100% - 16px); z-index: 16; }
 
 @media (prefers-reduced-motion: reduce) {
   .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc,

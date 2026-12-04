@@ -370,9 +370,8 @@
       }
       if (t === "convo") {
         var cVis = typeof convoVisible === "function" ? convoVisible() : (typeof paneShown === "function" ? paneShown("convo") : visible(convo));
-        var fVis = typeof paneShown === "function" ? paneShown("files") : visible(fpane);
-        var tVis = typeof paneShown === "function" ? paneShown("cterm-panes") : visible($("cterm-panes"));
-        if (!cVis && (fVis || tVis || (grid && grid.getAttribute("data-ctab") !== "convo")) && ctabDot()) ctabDot().classList.add("on");
+        // The main dot: Page 0 is out of view (a user tab, or the one-column board).
+        if (!cVis && ctabDot()) ctabDot().classList.add("on");
       }
     }
   }

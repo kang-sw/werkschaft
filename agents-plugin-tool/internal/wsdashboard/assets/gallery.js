@@ -355,6 +355,156 @@
     return { v: 1, active: g.active, pages: g.pages.map(function (p) { return { id: p.id, root: p.root }; }), rev: g.rev };
   }
 
+  // --- conversation gallery ------------------------------------------------
+  // Page 0 is a permanent shell, outside the split trees. User indices below
+  // exclude main. IDs use rev like board pages, with collision checks on load.
+  var CV_MAIN = "main";
+  function cvEmpty() { return { active: CV_MAIN, tabs: [{ id: CV_MAIN, main: true }], rev: 0 }; }
+  function cvTabIndex(m, id) {
+    for (var i = 0; i < m.tabs.length; i++) if (m.tabs[i].id === id) return i;
+    return -1;
+  }
+  function cvGallery(m) { return { active: m.active, pages: m.tabs.slice(1), rev: m.rev }; }
+  function cvFrom(g) { return { active: g.active, tabs: [{ id: CV_MAIN, main: true }].concat(g.pages), rev: g.rev }; }
+  function cvRefs(m) { return refs(cvGallery(m)); }
+  function cvTabOf(m, ref) {
+    var i = pageOf(cvGallery(m), ref);
+    return i < 0 ? null : m.tabs[i + 1].id;
+  }
+  function cvCopy(m) { return { active: m.active, tabs: m.tabs.slice(), rev: m.rev + 1 }; }
+  function cvCard(c) {
+    var out = {};
+    ["id", "kind", "at", "rank", "fold", "h", "data"].forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(c, k)) out[k] = c[k];
+    });
+    return out;
+  }
+  function cvRecord(m, cardRecs) {
+    return { v: 2, activeTabId: m.active, tabs: m.tabs.map(function (t) {
+      return t.id === CV_MAIN ? { id: CV_MAIN, main: true } : { id: t.id, root: t.root };
+    }), cards: (cardRecs || []).map(cvCard), rev: m.rev };
+  }
+  function cvUserIndex(idx, n) {
+    return idx === undefined || !isFinite(+idx) ? n : Math.max(0, Math.min(n, Math.floor(+idx)));
+  }
+  function cvNewTab(m, root, idx) {
+    var id;
+    do { m.rev++; id = "cv" + m.rev.toString(36); } while (cvTabIndex(m, id) >= 0);
+    m.tabs.splice(1 + cvUserIndex(idx, m.tabs.length - 1), 0, { id: id, root: root });
+    return id;
+  }
+  function cvLoad(raw, o) {
+    var m = cvEmpty(), cards = [], recs = Object.create(null);
+    if (!raw || typeof raw !== "object" || raw.v !== 2) return { m: m, cards: cards };
+    o = o || {};
+    var legacy = o.legacyRefs || {}, seen = Object.create(null), ids = Object.create(null);
+    m.rev = isFinite(+raw.rev) ? Math.max(0, Math.floor(+raw.rev)) : 0;
+    (Array.isArray(raw.cards) ? raw.cards : []).forEach(function (c) {
+      if (!c || typeof c.id !== "string" || !c.id || recs[c.id] || legacy["c:" + c.id] || (o.cardOk && !o.cardOk(c))) return;
+      recs[c.id] = true;
+      cards.push(cvCard(c));
+    });
+    ids[CV_MAIN] = true;
+    (Array.isArray(raw.tabs) ? raw.tabs : []).forEach(function (t) {
+      if (!t || typeof t.id !== "string" || !t.id || ids[t.id]) return;
+      ids[t.id] = true;
+      var root = normalize(t.root, function (r) {
+        return !legacy[r] && (r.slice(0, 2) !== "c:" || recs[r.slice(2)]);
+      }, seen);
+      if (root) m.tabs.push({ id: t.id, root: root });
+    });
+    cards.forEach(function (c) { if (!seen["c:" + c.id]) cvNewTab(m, leaf("c:" + c.id)); });
+    if (cvTabIndex(m, raw.activeTabId) >= 0) m.active = raw.activeTabId;
+    return { m: m, cards: cards };
+  }
+  function cvRemove(m, ref) {
+    var i = cvTabIndex(m, cvTabOf(m, ref));
+    if (i < 1) return m;
+    m = cvCopy(m);
+    var root = removeRef(m.tabs[i].root, ref);
+    if (root) m.tabs[i] = { id: m.tabs[i].id, root: root };
+    else {
+      var gone = m.tabs.splice(i, 1)[0];
+      if (m.active === gone.id) m.active = m.tabs[i - 1].id;
+    }
+    return m;
+  }
+  function cvAddTab(m, ref, idx) {
+    m = cvRemove(m, ref);
+    m = { active: m.active, tabs: m.tabs.slice(), rev: m.rev };
+    m.active = cvNewTab(m, leaf(ref), idx);
+    return m;
+  }
+  function cvPlace(m, ref, tabId, targetRef, zone) {
+    if (tabId === CV_MAIN || cvTabOf(m, targetRef) !== tabId ||
+        ["left", "right", "top", "bottom", "center"].indexOf(zone) < 0) return m;
+    var g = cvGallery(m), next = place(g, ref, targetRef, zone);
+    return next === g ? m : cvFrom(next);
+  }
+  function cvCloseTab(m, id) {
+    var i = cvTabIndex(m, id);
+    if (i < 1) return { m: m, refs: [] };
+    var gone = leaves(m.tabs[i].root);
+    m = cvCopy(m);
+    m.tabs.splice(i, 1);
+    if (m.active === id) m.active = m.tabs[i - 1].id;
+    return { m: m, refs: gone };
+  }
+  function cvMoveTab(m, fromId, toIdx) {
+    var from = cvTabIndex(m, fromId), to = 1 + cvUserIndex(toIdx, m.tabs.length - 2);
+    if (from < 1 || from === to) return m;
+    m = cvCopy(m);
+    m.tabs.splice(to, 0, m.tabs.splice(from, 1)[0]);
+    return m;
+  }
+  function cvActivate(m, id) {
+    if (cvTabIndex(m, id) < 0 || m.active === id) return m;
+    return { active: id, tabs: m.tabs, rev: m.rev };
+  }
+  function cvStep(m, dir) {
+    var i = cvTabIndex(m, m.active);
+    return cvActivate(m, m.tabs[Math.max(0, Math.min(m.tabs.length - 1, i + (dir < 0 ? -1 : dir > 0 ? 1 : 0)))].id);
+  }
+  function cvSetRatio(m, tabId, path, r) {
+    if (tabId === CV_MAIN || typeof path !== "string" || /[^ab]/.test(path)) return m;
+    var g = cvGallery(m), next = setRatio(g, tabId, path, r);
+    return next === g ? m : cvFrom(next);
+  }
+  function cvHas(set, name) { return !!set && (typeof set.has === "function" ? set.has(name) : Object.prototype.hasOwnProperty.call(set, name)); }
+  function cvReconcileTopics(m, live, pending) {
+    cvRefs(m).forEach(function (r) {
+      if (r.slice(0, 2) === "t:" && !cvHas(live, r.slice(2)) && !cvHas(pending, r.slice(2))) m = cvRemove(m, r);
+    });
+    return m;
+  }
+  // Only user tabs are returned, ready to append after cvEmpty().tabs.
+  function cvMigrateCterm(list, mkId) {
+    var m = cvEmpty(), cards = [];
+    (Array.isArray(list) ? list : []).filter(function (t) {
+      return t && typeof t.id === "string" && t.id && typeof t.num === "number" && isFinite(t.num) && t.num > 0 && Math.floor(t.num) === t.num;
+    }).sort(function (a, b) { return a.num - b.num; }).forEach(function (t) {
+      var id = mkId();
+      cards.push({ id: id, kind: "terminal", data: { tid: t.id, cwd: "" } });
+      cvNewTab(m, leaf("c:" + id));
+    });
+    return { tabs: m.tabs.slice(1), cards: cards };
+  }
+  // Convo slots use tab IDs; board slots retain resolveSlot/activate positions.
+  // The launcher (+) is a control, not a navigation slot.
+  function stripOrder(o) {
+    o = o || {};
+    var cv = o.cv || cvEmpty(), gal = o.gal || empty(), out = [];
+    cv.tabs.forEach(function (t) { out.push({ zone: "convo", id: t.id }); });
+    out.push({ zone: "board", pos: -1 });
+    gal.pages.forEach(function (p, i) { out.push({ zone: "board", pos: i }); });
+    for (var i = 0; i < gCount(o.globalCount); i++) out.push({ zone: "board", pos: globalPos(gal, i) });
+    (o.sys || SYS).forEach(function (id) {
+      var pos = sysPos(gal, id, o.globalCount);
+      if (pos >= 0) out.push({ zone: "board", pos: pos });
+    });
+    return out;
+  }
+
   // --- layout --------------------------------------------------------------
   // layout maps the viewport to the always-open gallery's shape. At >= WIDE
   // (1600px), not in tabs mode, and where the caller finds spare width
@@ -499,6 +649,11 @@
   };
 
   return {
+    CV_MAIN: CV_MAIN, cvEmpty: cvEmpty, cvRecord: cvRecord, cvLoad: cvLoad,
+    cvRefs: cvRefs, cvTabOf: cvTabOf, cvTabIndex: cvTabIndex, cvAddTab: cvAddTab,
+    cvPlace: cvPlace, cvRemove: cvRemove, cvCloseTab: cvCloseTab, cvMoveTab: cvMoveTab,
+    cvActivate: cvActivate, cvStep: cvStep, cvSetRatio: cvSetRatio,
+    cvReconcileTopics: cvReconcileTopics, cvMigrateCterm: cvMigrateCterm, stripOrder: stripOrder,
     C: C, PLUS: PLUS, SYS: SYS, DEFAULT_SYS: DEFAULT_SYS,
     sysIndex: sysIndex, sysAt: sysAt, sysPos: sysPos,
     globalAt: globalAt, globalPos: globalPos, maxPos: maxPos, resolveSlot: resolveSlot,

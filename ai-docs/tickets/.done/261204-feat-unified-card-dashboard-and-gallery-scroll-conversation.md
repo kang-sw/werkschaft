@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0143073a79624b6d
 sage-review-completeness-reviewed: 0143073a79624b6d
+completed: 2026-12-05
 ---
 
 # Unified Draggable Card Dashboard and Gallery-Scroll Conversation View
@@ -147,3 +148,23 @@ This ticket brings the gallery/card model to the conversation pane and unifies t
 - Browser / Playwright verification covering wide (`>= 1600px`, `1100–1599px`) and narrow (`< 1100px`) viewports plus Brain compact (`data-compact="1"`), `data-worktree` (`#files`), and `SavedConversation` (`#tabbar`) non-regression: `#composer` submit, `/slash` command selection, `#agisland` visibility and interaction after tab switches and cross-zone card moves/splits, and non-regressing `createConvoScroll` streaming/history scroll.
 - Side-by-side visual capture comparison of live wide and narrow dashboard renders (dark and light themes) against the approved v2 mockup `ai-docs/assets/mockups/261204/unified-card-dashboard/index.html` (`7bfa6fe7e5`), verifying `.conv-strip` circular `.gal-dot` proportions, `[대화 창] | [user tabs...] [ + ]` divider hierarchy, `.gal-pop` previews, and borderless Material tonal surface compliance (`ai-docs/manuals/dashboard-style.md`).
 - Go test suite (`go test ./internal/wsdashboard/... ./internal/wsi18n/...`) confirming embedded assets, template rendering, and 11-locale parity.
+
+### Result (0ffd5826e) - 2026-12-05
+
+- **Implementation:** Delivered the unified two-zone card dashboard across five slices (`L1`–`L5`) and reconciled with `develop` (`7139ab1cd` via merge `88d3d241f`):
+  - Pure conversation gallery model (`WsGallery` `cv*` + `stripOrder` in `gallery.js`) backed by 16 node unit tests (`gallery-convo-model.test.cjs`).
+  - Permanently pinned Page 0 conversation shell (`#conv-gal`, `#conv-strip`, `#convo-shell`, `#conv-pages`) in `dashboard.tmpl` and `dashboard-convo-gallery.css`, retiring live-session `#chead`, `#ctabs`, standalone `#files`, `#cterm-panes.d-tpanes`, and dead `data-ctab` rules while preserving `data-worktree` `#files`, `SavedConversation` `#tabbar`, and Brain compact (`data-compact="1"`).
+  - Conversation gallery runtime (`cards-convo.js`, `cards-convo-strip.js`, `dashboard-convo-glue.js`) with isolated T0 companion storage (`ws.dashboard.cards.<cardIdentity>.convo`), non-destructive first-load `ws.dashboard.cterm.*` migration, Page 0 guard invariants, `#convo` exclusion from `gateWheelInput` tension, `#conv-strip` horizontal wheel/keyboard navigation, generalized `+` launcher popover, and below-strip `WsGalPreview` clamping to the strip's left edge.
+  - Cross-zone drag/dock/split/swap between Conversation Gallery and Board/Pinned Gallery, cross-zone topic/card reveal (`originTopic`, `boardBoxes`, `boardJump`, `activate`), `<1100px` / `data-layout="tabs"` unified single-column strip mirror (including Global Pinned Panels and system pages with `#bgal`'s vertical `.gal-rail` hidden), and `.convo` cleanup in `removePersistedSessionCard` for warm-swap Global Pinned Panel promotion.
+  - 11-locale i18n parity across all `agents-plugin-tool/internal/wsi18n/tables/*.json` tables.
+- **Verification:**
+  - Node model & preview tests (`gallery-*.test.cjs`, `board-dial-and-preview.test.cjs`): 119/119 PASS.
+  - Go unit/vm/T0 tests (`TestCardsConversationRuntime`, `TestCardsConversationCrossZone`, `TestCardsConversationT0RoundTrip` against SHA-256-pinned frozen `testdata/pre_convo/`, `TestConvoGalleryShell`, `TestBoardGallery`, `TestCloseRequest*`, `TestGlobalPanels*`), `go test -count=1 ./internal/wsi18n ./internal/wstestutil`, `GOOS=windows go vet ./...`, and `git diff --check`: ALL PASS (zero added `time.Sleep` in Go tests; non-browser `./internal/wsdashboard -skip Browser` had 0 new failures over baseline).
+  - Targeted Chromium suites (`TestUnifiedCardPageZeroBrowser`, `TestConvoCrossZoneBrowser`, `TestGalleryBrowser`, `TestGalleryLaunchBrowser`, `TestGalleryInlinePreviewBrowser`, `TestGalleryGlobalPanelsBrowser` incl. S1–S6 safety scenarios, `TestTerminalChatTabsBrowser`, `TestWorktreePageBrowser`, `TestBoardTopicUnitsBrowser`, `TestBoardRevealBrowser`, `TestBand3BoardWidthDoesNotLeakBrowser`, `TestConvOlderScrollBrowser`): 12/12 PASS (and 6/6 post-review-fix re-run PASS).
+  - Visual comparison (`WS_L5_SHOTS` 1600x900 & 900x900, dark & light) verified side-by-side against approved v2 mockup `ai-docs/assets/mockups/261204/unified-card-dashboard/index.html` (`7bfa6fe7e5`) and `ai-docs/manuals/dashboard-style.md`.
+- **Independent Review:** `code-review-lite` (`agy.medium`) initially reported 2 Important + 1 Minor findings (`86728608-01-code-review-lite-261204.md`); all 3 were resolved with tests in `0ffd5826e` (unified-mode `data-tab="board"` -> `"convo"` reveal on `cvDock`/`cvFocusKind`, sequential `cvCloseDot` confirms for split tabs with multiple running terminals, and removal of leftover `"data-ctab"` from `dcCollectDataWS`), and re-verification returned **CLEAN** (`1b92dabd-01-code-review-lite-261204-recheck.md`). Unresolved findings: none.
+
+
+## Resolution (2026-12-05)
+
+Implemented the unified two-zone card dashboard with permanently pinned Page 0 Conversation Gallery (`#conv-strip`), cross-zone drag/dock/split and topic reveal, `<1100px` unified single-column strip mirror, isolated T0 `.convo` persistence with non-destructive `cterm` migration, and 11-locale parity. Reconciled with `develop` (`7139ab1cd`), verified via unit/vm/T0 tests, 12/12 targeted Chromium browser suites, side-by-side dark/light visual mockup comparison, `wsi18n`, `wstestutil`, and `GOOS=windows go vet ./...`, and cleared independent `code-review-lite` (`agy.medium`, CLEAN after `0ffd5826e`).

@@ -69,7 +69,7 @@ test('pane scroll bookkeeping uses observer visibility instead of geometry probe
   const pane = { id: 'r-tree', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
   const context = { PANES: ['r-tree'], window: { ResizeObserver: true },
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} },
-    $(id) { return pane; }, doc: {}, visible() { throw Error('live visibility probe forbidden'); },
+    $(id) { return pane; }, doc: {}, cvOff() { return false; }, visible() { throw Error('live visibility probe forbidden'); },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);

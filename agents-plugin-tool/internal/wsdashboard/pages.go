@@ -36,6 +36,7 @@ var dashboardFS embed.FS
 var dashboardScriptFiles = []string{
 	"dashboard-desktop-caps.js",
 	"dashboard.js",
+	"dashboard-convo-glue.js",
 	"dashboard-session-scope.js",
 	"dashboard-layout-phase.js",
 	"dashboard-ticks.js",
@@ -262,6 +263,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gallery.css",
 	"dashboard-gallery-launch.css",
 	"dashboard-gallery-global.css",
+	"dashboard-convo-gallery.css",
 	"dashboard-overview.css",
 	"dashboard-new-session.css",
 	"dashboard-shell.css",
@@ -350,7 +352,7 @@ var cardsScriptFiles = []string{
 	"cards-unit.js",
 	"cards-sheet.js",
 	"cards-drag.js",
-	"cards-mount.js",
+	"cards-convo.js", "cards-convo-strip.js", "cards-mount.js",
 }
 
 var filesScriptFiles = []string{

@@ -94,9 +94,10 @@ func TestBoardCardPlacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(data)
+	docked := regexp.MustCompile(`(?m)^  function docked\(u\) \{[^\n]+\}`).FindString(js)
 	order := regexp.MustCompile(`(?s)\n  function order\(base, list, at\) \{.*?\n  \}\n`).FindString(js)
 	settle := regexp.MustCompile(`(?s)\n  function settle\(el, want, fixed, skip\) \{.*?\n  \}\n`).FindString(js)
-	if order == "" || settle == "" {
+	if docked == "" || order == "" || settle == "" {
 		t.Fatal("cards.js holds no order / settle")
 	}
 	board, err := dashboardTestAsset("assets/dashboard.js")
@@ -111,7 +112,7 @@ func TestBoardCardPlacement(t *testing.T) {
 	runNode(t, "board card placement", `
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
-`+order+`function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
+`+docked+order+`function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
 `+settle+`
 // A node is a name; a topic "T<time>" is open and updated then, "X..." is
 // closed or a control. A card "C..." carries its record.
@@ -394,7 +395,7 @@ El.prototype = {
   addEventListener: function (t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); },
   removeEventListener: function (t, fn) { var l = this.listeners[t] || [], i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
   fire: function (t, e) { (this.listeners[t] || []).forEach(function (fn) { fn(e); }); },
-  focus: function () {}, getBoundingClientRect: function () { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }, getClientRects: function () { return []; },
+  focus: function () { this.ownerDocument.activeElement = this; }, getBoundingClientRect: function () { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }, getClientRects: function () { return []; },
   matches: function (sel) { var me = this; return sel.split(",").some(function (s) { return match(me, s.trim().split(/\s+/)); }); },
   closest: function (sel) { for (var n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; },
   querySelectorAll: function (sel) { var out = []; (function walk(n) { n.kids.forEach(function (k) { if (k.matches(sel) && k.inside(n, sel)) out.push(k); walk(k); }); })(this); return out; },
@@ -402,6 +403,7 @@ El.prototype = {
   inside: function () { return true; }
 };
 function one(el, s) {
+  s = s.replace(/#([a-z0-9-]+)/gi, '[id="$1"]');
   var m = /^([a-z0-9]*)((?:\.[a-z0-9-]+|\[[a-z-]+(?:=(?:"[^"]*"|'[^']*'))?\])*)$/i.exec(s);
   if (!m) throw new Error("selector " + s);
   if (m[1] && el.tagName !== m[1].toUpperCase()) return false;
@@ -475,6 +477,20 @@ function boot(store, served, o) {
   page.board = dbody.appendChild(new El("div", page.doc));
   page.board.id = "r-board";
   served().forEach(function (n) { page.board.appendChild(n); });
+  if (o.convo) {
+    page.cvMain = mk("button.gal-dot.main", { "role": "tab", "data-tab-id": "main", "aria-selected": "true" });
+    page.cvDots = mk("div", { id: "conv-user-dots" });
+    page.cvRight = mk("div", { id: "conv-right-group" }, [mk("button", { "data-cv-right": "board" })]);
+    page.cvStrip = mk("header", { id: "conv-strip" }, [
+      mk("div", { id: "conv-sys-group" }, [page.cvMain]),
+      mk("div", { id: "conv-tabs-scroll" }, [page.cvDots, page.cvRight]),
+      mk("button", { id: "conv-tab-add" })
+    ]);
+    page.cvShell = mk("div", { id: "convo-shell" }, [mk("div", { id: "convo" }), mk("textarea", { id: "composer" })]);
+    page.cvPages = mk("div", { id: "conv-pages" });
+    page.cvRoot = dbody.appendChild(mk("section", { id: "conv-gal" }, [page.cvStrip,
+      mk("div", { id: "conv-viewport" }, [page.cvShell, page.cvPages])]));
+  }
   page.split = o.split ? dbody.appendChild(new El("main", page.doc)) : null;
   var win = page.win = { listeners: {}, getSelection: function () { return null; }, addEventListener: function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }, innerWidth: 2000, innerHeight: 800 };
   new Function("document", "window", "wsT", "getComputedStyle", "requestAnimationFrame", "module", GALLERY + "\n;\n" + CARDS)(page.doc, win, wsT, function () { return { overflowY: "visible", gridTemplateColumns: page.gridCols }; }, function () {}, undefined);
@@ -482,15 +498,19 @@ function boot(store, served, o) {
   page.G = win.WsGallery;
   page.W.register("k", { open: function (c) { c.title({ name: c.data.name }); c.el.card = c.data.name; } });
   (o.kinds || []).forEach(function (kind) { page.W.register(kind, { open: function () {} }); });
+  if (o.setup) o.setup(page);
   var col = false;
-  page.W.mount(page.board, {
+  page.writes = []; page.revealed = 0;
+  page.mountOptions = {
     toolbar: o.toolbar, host: dbody,
-    key: "cards", load: function (k) { return store[k] || null; }, save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
+    key: o.key || "cards", load: function (k) { return store[k] || null; }, save: function (k, v) { page.writes.push(k); if (v === null) delete store[k]; else store[k] = v; },
+    convo: o.convo ? { root: page.cvRoot, key: (o.key || "cards") + ".convo", ctermKey: "cterm", revealed: function () { page.revealed++; } } : undefined,
     mode: function () { return { width: page.width, tabs: page.tabs }; }, split: page.split,
     layout: function (s) { page.states.push(s); var on = !!s.column; if (on !== col) { col = on; page.layouts.push(on); } },
     closed: function (from, done) { page.closedCalls.push(from); if (!o.pending) done(o.closed ? o.closed(from) : null); },
     adopted: function (n) { page.adopted.push(n.getAttribute("data-topic")); }
-  });
+  };
+  page.W.mount(page.board, page.mountOptions);
   // The gallery's element is the wide view's column, its width handle on it.
   page.col = page.W.gallery();
   return page;
@@ -933,6 +953,20 @@ check("the record it read was the gallery build's", JSON.parse(persisted).galler
 // The gallery build reading the previous build's save: one pin per page.
 boot(store, served);
 check("the flat pins migrate back one per page in order", pagesOf(), [["Cb"], ["b"], ["Ca"], ["a"]]);
+// The old writer owns only its legacy key. Its whole-record save cannot see
+// companion cards or an unfolded/unmoved live topic held only in v2 tabs.
+store["cards.convo"] = JSON.stringify({v:2,activeTabId:"cvtab",rev:1,
+  tabs:[{id:"main",main:true},{id:"cvtab",root:{axis:"row",ratio:0.5,a:{card:"cv-card"},b:{topic:"cv-topic"}}}],
+  cards:[{id:"cv-card",kind:"k",data:{name:"Companion"}}]});
+function servedConvo() { return served().concat([topic("cv-topic",500)]); }
+boot(store,servedConvo,{convo:true});
+var companionSnapshot = store["cards.convo"];
+check("legacy has no conv cards or unplaced topic", [JSON.parse(store.cards).cards.some(function(c){return c.id==="cv-card";}),JSON.parse(store.cards).topics.some(function(r){return r.n==="cv-topic";})], [false,false]);
+bootOld(store,servedConvo);
+check("old writer preserves companion byte for byte",store["cards.convo"],companionSnapshot);
+check("old board contains no companion card",page.W.list().some(function(c){return c.id==="cv-card";}),false);
+boot(store,servedConvo,{convo:true});
+check("new reopen recovers companion card/topic", [page.W.list().filter(function(c){return c.convo;}).map(function(c){return c.id;}),page.W.convo.holds(page.cvPages.querySelector('section.topic[data-topic="cv-topic"]'))], [["cv-card"],true]);
 process.stdout.write(bad.join("\n"));
 `)
 }
@@ -1022,8 +1056,8 @@ process.stdout.write(bad.join("\n"));
 // minimal DOM when node is installed: the page's grid gets one separator,
 // and dragging it sets the conversation's column live through --convow
 // (with data-convow) from the grid's resolved tracks; the width stops at
-// CONVW_MIN and where the board would drop below SPLITB_MIN, is saved with
-// the pins (cw) on release, even with nothing else to keep, and comes back
+// CONVW_MIN and where the board would drop below SPLITB_MIN, is saved globally
+// in ws.dashboard.convow on release (never into per-session cw), and comes back
 // after a reload; a one-column grid drags nothing; a double click goes
 // back to the stylesheet's split; a press of another button drags nothing.
 func TestConversationSplitWidth(t *testing.T) {
@@ -1046,18 +1080,18 @@ function start() { boot(store, served, { split: true }); page.gridCols = "840px 
 start();
 function convow() { return page.doc.documentElement.style.props["--convow"] || null; }
 function flagged() { return page.doc.documentElement.hasAttribute("data-convow"); }
-function savedW() { return store.cards ? JSON.parse(store.cards).cw : 0; }
+function savedW() { return store["ws.dashboard.convow"] !== undefined ? Number(store["ws.dashboard.convow"]) : null; }
 function ev(x, button) { return { button: button === undefined ? 0 : button, clientX: x, pointerId: 1, preventDefault: function () {} }; }
 function drag(e, by) { e.fire("pointerdown", ev(1000)); e.fire("pointermove", ev(1000 + by)); }
 function release(e) { e.fire("pointerup", ev(1000)); }
 var hs = page.split.querySelectorAll(".dcv-edge");
 check("the grid has one split handle, a separator", hs.map(function (e) { return e.getAttribute("role"); }), ["separator"]);
-check("no split is set before a drag", [convow(), flagged(), savedW()], [null, false, 0]);
+check("no split is set before a drag", [convow(), flagged(), savedW()], [null, false, null]);
 var e = hs[0];
 drag(e, 100);
-check("dragging right widens the conversation live", [convow(), flagged(), e.classList.contains("drag"), savedW()], ["940px", true, true, 0]);
+check("dragging right widens the conversation live", [convow(), flagged(), e.classList.contains("drag"), savedW()], ["940px", true, true, null]);
 release(e);
-check("the release saves the width with the pins", [savedW(), e.classList.contains("drag")], [940, false]);
+check("the release saves the width globally without writing per-session cw", [savedW(), e.classList.contains("drag"), JSON.parse(store.cards || "{}").cw], [940, false, undefined]);
 page.gridCols = "940px 936px";
 drag(e, -5000);
 release(e);
@@ -1088,8 +1122,8 @@ process.stdout.write(bad.join("\n"));
 // .bp-edge sizes the always-open gallery column (--bgal-w in ws.dashboard.bgal.w,
 // >= 350px up to dynamic avail) and holds the conversation track at its current width so #convo
 // does not jump, while .dcv-edge sizes the conversation column (--convow, saved
-// as cw, keeping SPLITB_MIN for the board) without ever writing retired
-// --boardw / data-boardw / bw / bb.
+// globally in ws.dashboard.convow, keeping SPLITB_MIN for the board) without ever writing retired
+// --boardw / data-boardw / bw / bb or per-session cw.
 func TestColumnGrabsPush(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -1114,7 +1148,7 @@ function start(pin) {
 }
 function prop(k) { return page.doc.documentElement.style.props[k] || null; }
 function widths() { return [prop("--convow"), prop("--bgal-w"), page.doc.documentElement.hasAttribute("data-boardw")]; }
-function saved() { var r = JSON.parse(store.cards || "{}"); return [r.cw, store["ws.dashboard.bgal.w"] || null, r.bw, r.bb]; }
+function saved() { var r = JSON.parse(store.cards || "{}"); return [store["ws.dashboard.convow"] || null, store["ws.dashboard.bgal.w"] || null, r.cw, r.bw, r.bb]; }
 function ev(x, button) { return { button: button === undefined ? 0 : button, clientX: x, pointerId: 1, preventDefault: function () {} }; }
 function drag(e, by) { e.fire("pointerdown", ev(1000)); e.fire("pointermove", ev(1000 + by)); e.fire("pointerup", ev(1000)); }
 start(true);
@@ -1122,17 +1156,17 @@ check("the always-open column shows", page.layouts[page.layouts.length - 1], tru
 var be = page.col.querySelector(".bp-edge"), ce = page.split.querySelector(".dcv-edge");
 page.gridCols = "600px 840px";
 drag(be, -100);
-check(".bp-edge widens the gallery and holds --convow without writing data-boardw", [widths(), saved()], [["600px", "640px", false], [600, "640", undefined, undefined]]);
+check(".bp-edge widens the gallery and holds --convow without writing data-boardw or per-session cw", [widths(), saved()], [["600px", "640px", false], ["600", "640", undefined, undefined, undefined]]);
 colW = 640;
 drag(ce, 50);
-check(".dcv-edge widens the conversation and preserves --bgal-w", [widths(), saved()], [["650px", "640px", false], [650, "640", undefined, undefined]]);
+check(".dcv-edge widens the conversation and preserves --bgal-w", [widths(), saved()], [["650px", "640px", false], ["650", "640", undefined, undefined, undefined]]);
 page.gridCols = "650px 790px";
 drag(ce, 5000);
 check(".dcv-edge stops where the board keeps SPLITB_MIN", widths(), ["1080px", "640px", false]);
 ce.fire("dblclick", {});
-check("a double click on .dcv-edge resets conversation alone while keeping --bgal-w", [widths(), saved()], [[null, "640px", false], [0, "640", undefined, undefined]]);
+check("a double click on .dcv-edge resets conversation alone while keeping --bgal-w", [widths(), saved()], [[null, "640px", false], ["0", "640", undefined, undefined, undefined]]);
 be.fire("dblclick", {});
-check("a double click on .bp-edge resets --bgal-w to 540px", [widths(), saved()], [[null, "540px", false], [0, "540", undefined, undefined]]);
+check("a double click on .bp-edge resets --bgal-w to 540px", [widths(), saved()], [[null, "540px", false], ["0", "540", undefined, undefined, undefined]]);
 store = { cards: JSON.stringify({ cards: [], topics: [], bw: 1200, bb: 900, cw: 0 }) };
 start(false);
 check("legacy bw/bb are ignored on load", [widths(), page.states[page.states.length - 1].column, page.states[page.states.length - 1].empty], [[null, "540px", false], true, false]);

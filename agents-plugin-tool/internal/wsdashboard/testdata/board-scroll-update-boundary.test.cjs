@@ -8,7 +8,17 @@ function reading(count = 24, at = 3, options) {
   const w = createWorld(count, options), card = w.select(at), ref = card.querySelector('p');
   w.fire('wheel', { deltaY: 20 }); w.native(ref.actualY() - 20); w.drain(); w.advance(281); w.drain();
   w.resetStats();
-  return Object.assign(w, { card, ref, before: w.offset(ref) });
+  return Object.assign(w, { card, ref, before: w.offset(ref), org: ((options || {}).originY || 0) + ((options || {}).clientTop || 0) });
+}
+// Scroll `node` onto the capture's 50% line (its hit-test y, scrollport-relative): the center anchor holds it.
+function centered(w, node = w.ref) {
+  const d = w.c.doc, hit = d.elementsFromPoint; let y = NaN;
+  d.elementsFromPoint = (x, v) => (y = v, hit.call(d, x, v));
+  w.c.boardReadingCapture(w.bcol); d.elementsFromPoint = hit;
+  w.fire('wheel', { deltaY: 5 }); w.native(w.top + w.offset(node) - (y - w.org) + node.actualHeight() / 2);
+  w.drain(); w.advance(281); w.drain(); w.resetStats();
+  w.before = w.offset(node);
+  return w;
 }
 // The inclusive 0.5px restore tolerance (Decision 9, VP_RESIZE_EPS).
 function stable(w, node = w.ref, expected = w.before) {
@@ -39,11 +49,11 @@ test('nested beginUpdate/commitUpdate handles close synchronously, double commit
   assert.equal(w.writes.length, count, 'duplicate commit is inert');
 });
 
-test('shipped swap captures before morph, keeps reading offset, updates aux, duplicate hash is inert', () => {
+test('shipped swap opens its batch before morph, keeps reading offset, updates aux, duplicate hash is inert', () => {
   const w = reading(), c = w.c, b = c.BoardScroll;
-  const orig = c.morphBoard;
+  const orig = c.morphBoard, began = () => w.log.findIndex(e => e.startsWith('begin:'));
   c.morphBoard = (...args) => {
-    assert.ok(w.log.includes('capture'), 'capture precedes morphBoard');
+    assert.ok(began() >= 0 && b.keeping(), 'the update batch is open before morphBoard');
     const k = c.kit.keep(w.ref, { scroller: w.bcol });
     const result = orig(...args); beforeNode(w).h += 45; k.apply(); k.end(); return result;
   };
@@ -53,7 +63,7 @@ test('shipped swap captures before morph, keeps reading offset, updates aux, dup
   assert.equal(b.keeping(), null, 'swap closes every history handle');
   w.drain();
   assert.equal(w.board.getAttribute('data-h'), 'batch-b'); assert.equal(w.aux.getAttribute('data-h'), 'aux-hash');
-  assert.ok(w.log.indexOf('capture') < w.log.indexOf('morph'));
+  assert.ok(began() < w.log.indexOf('morph'));
   const count = w.writes.length; w.swap(w.input(), 'batch-b'); w.drain();
   assert.equal(w.writes.length, count, 'duplicate hash is inert');
 });
@@ -168,25 +178,28 @@ for (const place of ['above', 'below']) {
   });
 }
 
-test('RO callback performs ZERO sync writes; rAF compensates above-ref growth even during a live gesture', () => {
+test('an RO delivery compensates above-anchor growth in its own callback, before paint, even during a live gesture', () => {
   const w = reading(), above = w.c.anchorCards()[2], top = w.top;
   w.fire('wheel', { deltaY: 35 });
   above.h += 100; w.resize(above);
-  assert.equal(w.writes.length, 0, 'ZERO sync DOM/scrollTop writes inside ResizeObserver');
+  assert.equal(w.top, top + 100, 'the same-frame compensation lands inside the observer callback');
+  assert.equal(w.writes.length, 1, 'one scrollTop write');
   w.drain();
-  assert.equal(w.top, top + 100, 'above-ref prefix compensation applied on rAF during gesture');
+  assert.equal(w.top, top + 100); assert.equal(w.writes.length, 1, 'the next animation frame adds nothing');
   const count = w.writes.length; w.resize(above); w.drain();
   assert.equal(w.writes.length, count, 'identical RO cannot loop');
 });
 
-for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 'data-key', 'data-doc-key', 'topic']) {
-  test('replaced reading anchor resolves ' + fallback + ' through beginUpdate/commitUpdate with its captured offset, rejecting hidden and foreign matches' + at(o), () => {
-    const w = reading(24, 3, o), c = w.c, b = c.BoardScroll, token = b.beginUpdate('replace');
+for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 'topic']) {
+  test('the center anchor re-finds a replaced node by ' + fallback + ' through beginUpdate/commitUpdate with its captured offset, rejecting hidden and foreign matches' + at(o), () => {
+    const w = reading(24, 3, o);
+    if (fallback === 'data-entry') w.ref.removeAttribute('id');
+    centered(w);
+    const c = w.c, b = c.BoardScroll, token = b.beginUpdate('replace');
     let ref = w.ref;
     if (fallback !== 'exact') {
       ref = w.ref.cloneNode(true);
-      const attrs = ['id', 'data-entry', 'data-key', 'data-doc-key'];
-      for (const attr of attrs.slice(0, fallback === 'topic' ? attrs.length : attrs.indexOf(fallback))) ref.removeAttribute(attr);
+      if (fallback === 'topic') for (const attr of ['id', 'data-entry']) ref.removeAttribute(attr);
       if (fallback === 'topic') {
         const replacement = w.card.cloneNode(true); replacement.querySelector('p').remove();
         w.card.replaceWith(replacement); c.anchorCache = null; w.card = replacement; ref = replacement;
@@ -196,34 +209,29 @@ for (const o of ORIGINS) for (const fallback of ['exact', 'id', 'data-entry', 'd
         const foreign = ref.cloneNode(true); w.body.insertBefore(foreign, w.bcol);
       }
     }
+    // With no inner node left, the card holds its own place: only growth above the card moves it.
     const expected = fallback === 'topic' ? w.offset(w.card) : w.before;
     beforeNode(w).h += 45;
-    // Topic fallback preserves the captured card position after an upstream resize.
     if (fallback === 'topic') c.anchorCards()[2].h += 45;
     dirty(w, 'replacement', true); b.commitUpdate(token); w.drain(); stable(w, ref, expected);
     assert.equal(w.writes.length, 1, 'one composed correction for the 45px growth above the reference');
     assert.equal(b.keeping(), null);
-    assert.ok(c.BoardViewport.reading()?.saved, 'the resolved fallback publishes a durable reading baseline');
+    w.resetStats(); c.anchorCards()[1].h += 30; w.resize(c.anchorCards()[1]); w.drain(); stable(w, ref, expected);
+    assert.equal(w.writes.length, 1, 'later growth holds the re-found anchor');
   });
 }
 
-for (const o of ORIGINS) for (const side of ['next', 'previous']) test('removed topic uses ' + side + ' surviving keyed neighbor and that neighbor\'s own offset through the update transaction' + at(o), () => {
-  // Capture offsets include the scrollport origin; w.offset() is origin-relative.
-  const org = (o.originY || 0) + (o.clientTop || 0), w = reading(24, 3, o), c = w.c, b = c.BoardScroll, saved = c.boardReadingCapture(w.bcol, w.top, w.ref, org + w.before);
-  const found = side === 'next' ? saved.next[0] : saved.previous[0]; assert.ok(found);
-  const neighbor = { ...found, offset: found.offset - org };
-  const token = b.beginUpdate('neighbor');
-  w.card.remove();
-  if (side === 'previous') for (const n of saved.next) n.node.remove();
-  const replacement = neighbor.node.cloneNode(true); neighbor.node.replaceWith(replacement); c.anchorCache = null;
-  dirty(w, 'removed-topic', true); b.commitUpdate(token); w.drain(); stable(w, replacement, neighbor.offset);
-  assert.equal(c.anchorId(replacement), neighbor.key);
-  assert.equal(c.BoardViewport.reading()?.key, neighbor.key);
-  assert.ok(c.BoardViewport.reading().saved, 'fallback publishes a durable reading baseline');
-  w.advance(1801); w.resetStats();
-  const above = c.anchorCards()[0]; assert.notEqual(above, replacement); above.h += 45;
-  w.resize(above); w.drain(); stable(w, replacement, neighbor.offset);
-  assert.equal(w.writes.length, 1, 'late growth retains the fallback baseline without navigation');
+for (const o of ORIGINS) test('a removed held topic hands the line to the card below; later growth above holds it' + at(o), () => {
+  const w = centered(reading(24, 3, o)), c = w.c, b = c.BoardScroll, next = c.anchorCards()[4], top = w.top;
+  const token = b.beginUpdate('removed-topic');
+  w.card.remove(); c.anchorCache = null;
+  dirty(w, 'removed-topic', true); b.commitUpdate(token); w.drain();
+  assert.equal(w.top, top, 'no navigation: the content below closes over the removed card');
+  assert.ok(w.offset(next) < w.before + 40, 'the card below reaches the line');
+  const landed = w.offset(next); w.resetStats();
+  const above = c.anchorCards()[0]; above.h += 45;
+  w.resize(above); w.drain(); stable(w, next, landed);
+  assert.equal(w.writes.length, 1, 'the new anchor holds late growth without navigation');
 });
 
 for (const o of ORIGINS) {
@@ -253,7 +261,7 @@ test('all old cards removed selects first eligible fresh card; an empty board be
   assert.equal(c.anchorId(c.anchorCurrent()), 't:fresh');
   const empty = b.beginUpdate('empty'); for (const n of [...w.board.children]) n.remove(); c.anchorCache = null;
   c.anchorSettle(null); b.commitUpdate(empty); w.drain();
-  assert.equal(b.state(), 'IDLE'); assert.equal(c.WsBoardAnchor.pinning(), false); assert.equal(b.keeping(), null);
+  assert.equal(b.state(), 'IDLE'); assert.equal(b.keeping(), null);
   w.advance(5000); w.drain(); assert.equal(w.frames.size, 0); assert.equal(w.timers.size, 0);
 });
 
@@ -268,7 +276,8 @@ test('inner and docked viewKit restores remain independent of the outer transact
 });
 
 test('height message source/key checks and zero/oversized reports cannot corrupt board geometry', () => {
-  const w = reading(), f = w.frame(beforeNode(w)); w.resetStats();
+  // The inserted frame is a real geometry change: its observer delivery settles before the reports.
+  const w = reading(), f = w.frame(beforeNode(w)); w.resize(w.card); w.drain(); w.resetStats();
   w.height(f, 500, { docKey: 'foreign' }); w.height(f, 100000); w.height(f, -1); w.drain();
   assert.equal(f.style.height, '40px'); assert.equal(w.writes.length, 0);
   w.height(f, 40); w.drain(); assert.equal(w.writes.length, 0, 'identical height is inert');
@@ -394,27 +403,25 @@ test('#1 navigation closes a leaked keep: later frame heights and updates never 
   assert.equal(b.keeping(), null, 'user input closes an open keep');
 });
 
-test('#2 land pins the target at its landed offset, instant and smooth', () => {
+test('#2 land holds the target at its landed offset, instant and smooth; the center anchor holds it after', () => {
   for (const smooth of [false, true]) {
     const w = reading(), c = w.c, card = c.anchorCards()[5], n = card.querySelector('p'), from = w.top, off = w.offset(n), t = from + off - 300;
     c.WsBoardAnchor.land(n, t, smooth, off); w.drain();
     if (smooth) { w.native(t); w.fire('scrollend'); w.drain(); }
     near(w.offset(n), 300, 'landed centered (' + (smooth ? 'smooth' : 'instant') + ')');
-    assert.ok(c.WsBoardAnchor.pinning(), 'landing pin holds');
     card.querySelector('[data-before]').h += 120; w.resize(card); w.drain();
     near(w.offset(n), 300, 'geometry frame keeps the landed offset, never the pre-jump ' + off);
   }
 });
 
-test('#3 select drops the left topic as an anchor; capture honors a preference only in view', () => {
+test('#3 select leaves the left topic behind: growth in it above the view is compensated', () => {
   const w = reading(), c = w.c, b = c.BoardScroll, t0 = b.beginUpdate('prime'); b.commitUpdate(t0); w.drain();
   const target = navTo(w, 5);
-  assert.equal(c.BoardViewport.reading().key, 't:t5'); assert.equal(c.BoardViewport.reading().saved, null);
+  assert.equal(c.BoardViewport.reading().key, 't:t5');
   const landed = w.offset(target), t = b.beginUpdate('sse');
   w.card.querySelector('[data-after]').h += 45; dirty(w, 'sse', true); b.commitUpdate(t); w.drain();
   near(w.offset(target), landed, 'growth in the left topic above the view is compensated');
-  assert.notEqual(c.boardReadingCapture(w.bcol, w.top, w.ref).primary.key, 't:t3', 'off-view preference ignored');
-  assert.equal(c.boardReadingCapture(w.bcol, w.top, w.ref, 10).primary.key, 't:t3', 'an explicit hold offset still anchors');
+  assert.notEqual(c.boardReadingCapture(w.bcol).key, 't:t3', 'the anchor is on the line, never the left topic');
 });
 
 test('#4 a landed key jump reads at its card: the partly visible card above is compensated; a user scroll reads the view', () => {
@@ -428,17 +435,18 @@ test('#4 a landed key jump reads at its card: the partly visible card above is c
   assert.notEqual(c.BoardViewport.reading().key, 't:t8', 'a user scroll past the selection reads the scrolled-to card');
 });
 
-test('a glide landing keeps its anchor through the native tail and past the pin window; user input releases it', () => {
+test('a glide landing keeps its place through the native tail and long after; user input moves the anchor with it', () => {
   const w = reading(), c = w.c, card = c.anchorCards()[5], n = card.querySelector('p'), off = w.offset(n), t = w.top + off - 300;
   c.WsBoardAnchor.land(n, t, true, off); w.drain();
   w.native(t - 2); w.drain(); w.native(t); w.drain(); w.fire('scrollend'); w.drain();
-  assert.ok(c.WsBoardAnchor.pinning(), 'the glide\'s own last steps and still scrollend are no user motion');
+  near(w.offset(n), 300, 'the glide\'s own last steps and still scrollend are no user motion');
   w.advance(1600); w.drain();
-  assert.ok(!c.WsBoardAnchor.pinning() && c.BoardViewport.reading().saved, 'the expired pin hands its place to the saved reading');
   card.querySelector('[data-before]').h += 120; w.resize(card); w.drain();
-  near(w.offset(n), 300, 'geometry after the pin window keeps the landed offset');
-  w.fire('wheel', { deltaY: 5 }); w.native(w.top + 5); w.drain();
-  assert.equal(c.BoardViewport.reading().saved, null, 'user input releases the navigation anchor');
+  near(w.offset(n), 300, 'geometry long after the landing keeps the landed offset');
+  assert.equal(w.timers.size, 0, 'no timer holds the place');
+  w.fire('wheel', { deltaY: 5 }); w.native(w.top + 5); w.drain(); w.advance(281); w.drain();
+  card.querySelector('[data-before]').h += 60; w.resize(card); w.drain();
+  near(w.offset(n), 295, 'after user input the anchor holds where the user scrolled, never the landing');
 });
 
 test('item navigation then topic navigation: later frames, observer heights and updates never drag back to the item', () => {
@@ -446,7 +454,7 @@ test('item navigation then topic navigation: later frames, observer heights and 
   c.WsBoardAnchor.land(item, w.top + off - 300, false, off); w.drain();
   const leaked = c.kit.keep(item, { scroller: w.bcol });
   const target = navTo(w, 12), landed = w.offset(target);
-  assert.ok(!c.WsBoardAnchor.pinning() && b.keeping() === null, 'the topic navigation ends the item pin and keep');
+  assert.equal(b.keeping(), null, 'the topic navigation closes the leaked keep');
   const f = w.frame(target); w.height(f, 260); w.tick(); w.drain(); w.resize(target); w.drain();
   c.anchorCards()[11].querySelector('[data-after]').h += 300; w.resize(c.anchorCards()[11]); w.drain();
   const t = b.beginUpdate('sse'); dirty(w, 'sse', true); b.commitUpdate(t); w.drain();
@@ -454,11 +462,14 @@ test('item navigation then topic navigation: later frames, observer heights and 
   near(w.offset(target), landed, 'the second navigation holds; the item never pulls back');
 });
 
-test('#5 kit.idle reads the board owner pin state', () => {
-  const w = reading(), c = w.c;
+test('#5 kit.idle reads the board owner\'s navigation state; kit.pin on the board is inert', () => {
+  const w = reading(), c = w.c, b = c.BoardScroll;
   assert.equal(c.kit.idle(w.bcol), true, 'a settled board is idle');
-  const p = c.BoardViewport.pin(w.ref);
-  assert.equal(c.kit.idle(w.bcol), false, 'a landing pin holds the board busy');
-  p.end(); w.drain();
+  const p = c.kit.pin(w.ref), top = w.top;
+  assert.equal(p.done, true); p.apply(); p.end(); w.drain();
+  assert.equal(w.top, top); assert.equal(c.kit.idle(w.bcol), true, 'no board pin exists to hold it busy');
+  b.jump(top + 300, { behavior: 'smooth' }); w.drain();
+  assert.equal(c.kit.idle(w.bcol), false, 'a glide holds the board busy');
+  w.native(top + 300); w.fire('scrollend'); w.drain();
   assert.equal(c.kit.idle(w.bcol), true);
 });

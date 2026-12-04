@@ -34,6 +34,9 @@ const gDot = (page, id) => page.locator(id ? `.gal-dot.global[data-global="${id}
 const gPage = (page, id) => page.locator(`.gal-global-page[data-global="${id}"]`);
 const sDots = page => page.locator('#bgal .gal-dot.page');
 const plusDot = page => page.locator('#bgal .gal-dot.empty');
+// One column (< 1100px) hides the rail; the conversation strip's right group
+// mirrors its dots (copies of the rail's classes and data attributes).
+const mirror = (page, sel) => page.locator('#conv-right-group ' + sel);
 const newCtx = (browser, width = 2560, height = 1000) =>
   browser.newContext({ viewport: { width, height }, locale: 'en-US', reducedMotion: 'reduce' });
 
@@ -233,9 +236,10 @@ async function capture(tab, name) {
         const ctx = await newCtx(browser, 960, 800);
         await seedStorage(ctx, { [GLOBAL_KEY]: gpId, [STORE_PREFIX + 'livesession']: emptyStore });
         const { page, errors } = await openShell(ctx, base, 'livesession');
-        await waitCount(gDot(page, gpId), 1, '2c global loaded in narrow');
+        await waitCount(mirror(page, `.gal-dot.global[data-global="${gpId}"]`), 1, '2c global loaded in the one-column strip');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#bgal > .gal-rail')).display), 'none', '2c one column hides the rail');
         assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '-1', '2c narrow opens on Home');
-        assert.equal(await page.locator('.gal-dot.main.active').count(), 1);
+        assert.equal(await page.locator('#bgal .gal-dot.main.active').count(), 1);
         assert.deepEqual(errors, [], '2c zero errors');
         await ctx.close();
       }
@@ -621,16 +625,17 @@ async function capture(tab, name) {
 
       // 9. < 1100px narrow-mode transitions
       await tab.setViewportSize({ width: 960, height: 800 });
-      const boardTab = fr.locator('#tabbar button[data-tab="board"]');
+      const boardTab = fr.locator('#conv-right-group [data-cv-right="board"]');
       await boardTab.waitFor({ state: 'visible', timeout: 5000 });
       await boardTab.click();
-      await fr.locator('#bgal .gal-dot.main').waitFor({ state: 'visible', timeout: 5000 });
+      // One column hides the rail: the strip's right group mirrors its dots.
+      await until(() => fr.evaluate(() => getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none' && !document.getElementById('bgal').hidden), '9 one column hides the rail');
       const readNarrowGeom = () => fr.evaluate(() => {
-        const rail = document.querySelector('#bgal .gal-rail').getBoundingClientRect();
-        const dots = [...document.querySelectorAll('#bgal .gal-dots > *')];
-        const gDots = [...document.querySelectorAll('#bgal .gal-group-global .gal-dot.global')];
+        const group = document.getElementById('conv-right-group'), rail = group.getBoundingClientRect();
+        const dots = [...group.querySelectorAll('.gal-dot')];
+        const gDots = [...group.querySelectorAll('.gal-dot.global')];
         return {
-          homeFirst: !!(dots[0] && dots[0].classList.contains('main')),
+          homeFirst: !!(dots[0] && dots[0].getAttribute('data-cv-right') === 'board'),
           globalCount: gDots.length,
           allVisible: gDots.every(d => {
             const r = d.getBoundingClientRect();
@@ -644,21 +649,22 @@ async function capture(tab, name) {
       }, '9 Home first & all Global dots visible');
       assert.deepEqual(await readNarrowGeom(), { homeFirst: true, globalCount: 4, allVisible: true }, '9 Home first & all Global dots visible');
 
-      await gDot(fr, noteId).click();
+      const mGlobal = id => mirror(fr, `.gal-dot.global[data-global="${id}"]`), mHome = mirror(fr, '[data-cv-right="board"]');
+      await mGlobal(noteId).click();
       await waitCount(fr.locator(`.gal-global-page[data-global="${noteId}"][data-active]`), 1, '9 click global dot in narrow');
       await capture(tab, 'narrow-rail.png');
 
-      await fr.locator('#bgal .gal-dot.main').click();
+      await mHome.click();
       await waitPos(fr, -1, '9 narrow Home (-1)');
-      await sDots(fr).first().click();
+      await mirror(fr, '.gal-dot.page').first().click();
       await waitPos(fr, 0, '9 narrow Session (0)');
-      await gDot(fr, pvId).click();
+      await mGlobal(pvId).click();
       await waitCount(fr.locator(`.gal-global-page[data-global="${pvId}"][data-active]`), 1, '9 narrow Global preview');
-      await fr.locator('#bgal .gal-dot.sys[data-sys="ticketmap"]').click();
+      await mirror(fr, '.gal-dot.sys[data-sys="ticketmap"]').click();
       await waitCount(fr.locator('#bgal .gal-sys-page.gal-sys-tmpage[data-active]'), 1, '9 narrow System ticketmap');
-      await gDot(fr, noteId).click();
+      await mGlobal(noteId).click();
       await waitCount(fr.locator(`.gal-global-page[data-global="${noteId}"][data-active]`), 1, '9 narrow back to Global');
-      await fr.locator('#bgal .gal-dot.main').click();
+      await mHome.click();
       await waitPos(fr, -1, '9 narrow back to Home');
       assert.deepEqual(errors, [], 'scenario 8+9 zero errors');
       passed.push('9. < 1100px narrow-mode transitions (Home/Session/Global/System, directly clickable dots)');

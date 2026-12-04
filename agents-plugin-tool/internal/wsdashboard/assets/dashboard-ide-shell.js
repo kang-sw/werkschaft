@@ -81,7 +81,7 @@
       (root.getAttribute("data-rail-collapsed") === "true") !== nextCol;
     ideRailApplyDOM(nextW, nextCol);
     if (!changed) return;
-    if (window.WsCards && typeof window.WsCards.relayout === "function") window.WsCards.relayout();
+    if (window.WsCards && typeof window.WsCards.relayout === "function") window.WsCards.relayout({ syncPrefs: true });
     if (typeof queueGallery === "function") queueGallery();
     if (typeof ideFrameQueueHead === "function") ideFrameQueueHead();
   }

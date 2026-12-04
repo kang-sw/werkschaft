@@ -41,6 +41,7 @@ function world(extra = {}) {
       getClientRects() { read(id + ':visible'); return shown ? [1] : []; },
       replaceChildren() { write(id + ":html"); },
       querySelector: () => null, closest: () => nodes.wrap,
+      contains(n) { for (let p = n; p; p = p.parentNode) if (p === el) return true; return false; },
     };
     Object.defineProperties(el, {
       scrollTop: { get() { read(id + ':scrollTop'); return top; }, set(v) { top = v; write(id + ':scrollTop'); } },
@@ -51,13 +52,13 @@ function world(extra = {}) {
     });
     nodes[id] = el; return el;
   }
-  ['root', 'body', 'wrap', 'grid', 'convo', 'bcol', 'r-tree', 'r-board', 'files', 'cterm-panes', 'chead'].forEach(id => node(id));
+  ['root', 'body', 'wrap', 'grid', 'convo', 'bcol', 'r-tree', 'r-board', 'files', 'chead'].forEach(id => node(id));
   const ctx = { window: null, root: nodes.root, grid: nodes.grid, convo: nodes.convo, fpane: nodes.files, chead: nodes.chead,
     doc: { title: '', body: nodes.body, documentElement: nodes.root, scrollingElement: null },
     $: id => nodes[id] || null, q: () => [], region: name => nodes['r-' + name], visible: el => !!el && el.getClientRects().length > 0,
     bootingPanes: false, swapBoot: true, paneRevealQueued: false, PANES: ['bcol', 'r-tree', 'convo'], PANE: { convo: 'convo', board: 'bcol' },
     paneVisible: {}, paneScroll: {}, filesSeen: false, filesTab: null, filesSheet: null, filePreview: null,
-    tabDot: () => null, ctabDot: () => null, queueSyncConvoBottom() {}, boardRevealSchedule() {}, convMotionRelayout() {},
+    cvOff: () => false, tabDot: () => null, ctabDot: () => null, queueSyncConvoBottom() {}, boardRevealSchedule() {}, convMotionRelayout() {},
     nearTop() {}, splitFiles: () => true, parseFloat, Math, Object, Array, Number,
     getComputedStyle(el) { read(el.id + ':computedStyle'); return { paddingRight: '16px' }; },
     WsJank: { crumb(kind, op) { crumbs.push({ kind, op }); }, begin(kind, op, only) { assert.equal(only, true); return { kind, op, start: performance.now() }; }, end(t) { crumbs.push({ op: t.op, duration: performance.now() - t.start }); } },
@@ -117,15 +118,13 @@ test('initial boot and swap complete all real pane/preview preparation before on
   }
 });
 
-test('pane application uses cached visibility without geometry and preserves file/terminal notifications', () => {
+test('pane application uses cached visibility without geometry and preserves file notifications', () => {
   const w = world(), { ctx: c } = w, notifications = [];
   c.filesTab = { shown: () => notifications.push('files-shown'), hidden: () => notifications.push('files-hidden') };
-  c.WsTerm = { syncCtab: (on, shown) => notifications.push(['term', on, shown]) };
-  c.grid.setAttribute('data-ctab', 'term');
   c.revealPanes(); c.swapBoot = false; c.wsLayoutFlush();
   assert.deepEqual(notifications, [], 'callbacks with their own geometry wait for rendering');
   w.scheduler.tick();
-  assert.deepEqual(notifications, ['files-shown', ['term', true, true]]);
+  assert.deepEqual(notifications, ['files-shown']);
   const after = w.log.findIndex(x => x === 'w:pin');
   assert.ok(after >= 0);
   assert.ok(w.log.slice(after).every(x => !x.startsWith('r:')));
@@ -592,7 +591,7 @@ test('reset drops a queued board settle so the next board can schedule its own',
 test('BoardViewport flush writes scrollTop once in APPLY with zero post-write geometry reads', () => {
   const w = world(), c = w.ctx;
   const col = w.node('bcol'), board = w.node('r-board');
-  col.clientHeight = 600; col.clientWidth = 800;
+  board.parentNode = col; col.clientHeight = 600; col.clientWidth = 800;
   col.getBoundingClientRect = () => { w.read('bcol:rect'); return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 }; };
   board.getBoundingClientRect = () => { w.read('board:rect'); return { top: 0, bottom: 1200, left: 0, right: 800, width: 800, height: 1200 }; };
   // Real topic shape (a .tophead plus body) on a board taller than the band, so
@@ -609,7 +608,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   Object.assign(c, {
     location: { pathname: '/s/test', search: '' }, topicKey: n => n && n.getAttribute && n.getAttribute('data-topic'),
     getComputedStyle: () => { w.read('bcol:style'); return { overflowY: 'auto', paddingTop: '0px' }; },
-    doc: { hidden: false, body: w.node('body'), documentElement: w.node('root'), createElement: tag => w.node(tag) },
+    doc: { hidden: false, body: w.node('body'), elementsFromPoint: () => [], documentElement: w.node('root'), createElement: tag => w.node(tag) },
     Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
   });
   for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {

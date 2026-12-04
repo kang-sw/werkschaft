@@ -55,7 +55,6 @@ var allowedCSSOverlaps = map[string]string{
 	"card dashboard,whiteboard":           "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"cbar dashboard,whiteboard":           "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"cbody dashboard,whiteboard":          "dashboard extends the whiteboard board vocabulary it is inlined after",
-	"chead dashboard,whiteboard":          "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"chip dashboard,tracker,whiteboard":   "shared host atom restyled per module",
 	"ckrow dashboard,whiteboard":          "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"counts dashboard,whiteboard":         "dashboard extends the whiteboard board vocabulary it is inlined after",

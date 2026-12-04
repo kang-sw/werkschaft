@@ -22,7 +22,7 @@
       h.raf = null;
       setVar(h.el, "--hold-p", "0");
       h.el.removeAttribute("data-hold-state");
-      if (h.pointerId != null && typeof h.el.releasePointerCapture === "function") {
+      if (h.captured && h.pointerId != null && typeof h.el.releasePointerCapture === "function") {
         try { h.el.releasePointerCapture(h.pointerId); } catch (_) { /* already released by pointerup */ }
       }
     }
@@ -78,14 +78,14 @@
       clearHoldTip();
       var h = holdState = {
         el: node, harness: harness, slotId: slotId, src: keyName ? "key" : "pointer",
-        pointerId: keyName ? null : ev.pointerId, keyName: keyName || null, t0: Date.now(), raf: null, rect: null,
+        pointerId: keyName ? null : ev.pointerId, captured: false, keyName: keyName || null, t0: Date.now(), raf: null, rect: null,
         useRaf: typeof window.requestAnimationFrame === "function" && typeof window.cancelAnimationFrame === "function"
       };
       if (!keyName) {
         // One rect read per press; the hold never shifts layout, so it stays valid.
         if (typeof node.getBoundingClientRect === "function") h.rect = node.getBoundingClientRect();
         if (h.pointerId != null && typeof node.setPointerCapture === "function") {
-          try { node.setPointerCapture(h.pointerId); } catch (_) { h.pointerId = null; }
+          try { node.setPointerCapture(h.pointerId); h.captured = true; } catch (_) { /* synthetic pointer */ }
         }
       }
       node.setAttribute("data-hold-state", "holding");
@@ -106,16 +106,21 @@
       ["up-hold-wash", "up-hold-bar"].forEach(function (cls) {
         node.appendChild(el("span", cls)).setAttribute("aria-hidden", "true");
       });
+      function matchPointer(e) {
+        var h = holdState;
+        return !!(h && h.el === node && h.src === "pointer" && (h.pointerId == null || (e && e.pointerId === h.pointerId)));
+      }
       node.addEventListener("pointerdown", function (e) {
         if (e && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.altKey) startHold(node, harness, slot.id, e, null);
       });
       node.addEventListener("pointermove", function (e) {
-        var h = holdState, r = h && h.el === node ? h.rect : null;
+        if (!matchPointer(e)) return;
+        var r = holdState.rect;
         if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) cancelHold();
       });
-      node.addEventListener("pointerup", function () { if (holdState && holdState.src === "pointer") releaseHold(node); });
+      node.addEventListener("pointerup", function (e) { if (matchPointer(e)) releaseHold(node); });
       ["pointercancel", "pointerleave"].forEach(function (name) {
-        node.addEventListener(name, function () { if (holdState && holdState.el === node && holdState.src === "pointer") cancelHold(); });
+        node.addEventListener(name, function (e) { if (matchPointer(e)) cancelHold(); });
       });
       node.addEventListener("keydown", function (e) {
         if (!e || (e.key !== " " && e.key !== "Enter") || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;

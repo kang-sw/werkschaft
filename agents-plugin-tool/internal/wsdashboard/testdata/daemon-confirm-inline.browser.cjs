@@ -189,13 +189,14 @@ async function waitFor(label, fn, timeoutMs = 10000) {
       await page.evaluate(f => document.documentElement.removeAttribute(f), flag);
       await waitFor(flag + ' cleared: back in the pane', async () => (await probe()).dock === 'pane');
     }
-    const setCtab = v => page.evaluate(x => document.querySelector('.sframe.on').contentDocument.getElementById('grid').setAttribute('data-ctab', x), v);
-    await setCtab('files');
-    p = await waitFor('files tab hides #convo: shell slot', async () => { const q = await probe(); return q.dock === null && q.parent === 'dwrap' && q; });
-    assert.equal(p.rootAttr, true);
-    await setCtab('convo');
-    await waitFor('convo tab: pane again', async () => (await probe()).dock === 'pane');
+    // The one-column board tab collapses the conversation gallery to its strip.
+    const setTab = v => page.evaluate(x => document.querySelector('.sframe.on').contentDocument.querySelector(x === 'board' ? '#conv-right-group [data-cv-right="board"]' : '#conv-sys-group [data-tab-id="main"]').click(), v);
     await page.setViewportSize({ width: 900, height: 700 });
+    await setTab('board');
+    p = await waitFor('board tab hides #convo: shell slot', async () => { const q = await probe(); return q.dock === null && q.parent === 'dwrap' && q; });
+    assert.equal(p.rootAttr, true);
+    await setTab('convo');
+    await waitFor('convo tab: pane again', async () => (await probe()).dock === 'pane');
     p = await waitFor('resized pane dock stays inside the frame', async () => { const q = await probe(); return q.dock === 'pane' && q.frame && q.card.bottom <= 700 && q; });
     inside(p.card, p.frame, 'resized pane card');
     await page.setViewportSize({ width: 1280, height: 800 });

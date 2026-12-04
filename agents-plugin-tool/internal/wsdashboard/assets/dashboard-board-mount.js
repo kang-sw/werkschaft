@@ -39,8 +39,8 @@
     if (!filesSheet || filesSheet.el.hidden) { doc.body.removeAttribute("data-files-docked"); return; }
     var sheet = filesSheet.el;
     if (!splitFiles()) { sheet.removeAttribute("data-docked"); doc.body.removeAttribute("data-files-docked"); return; }
-    // The left column includes its header and composer, not just #convo.
-    var column = chead.getBoundingClientRect(), bounds = grid.getBoundingClientRect();
+    // The left column includes its strip and composer, not just #convo.
+    var column = ($("conv-gal") || chead).getBoundingClientRect(), bounds = grid.getBoundingClientRect();
     sheet.setAttribute("data-docked", "");
     if (sheet.hasAttribute("data-max")) doc.body.setAttribute("data-files-docked", "");
     else doc.body.removeAttribute("data-files-docked");
@@ -49,6 +49,7 @@
     sheet.style.setProperty("--files-dock-width", column.width + "px");
     sheet.style.setProperty("--files-dock-height", bounds.height + "px");
   }
+  function filesLabel() { return fpane ? fpane.getAttribute("aria-label") : wsT("js.board.toolbar.files"); }
   function sizeFileSurfaces() { sizeFilesSheet(); sizeFilePreview(); }
   function syncFilePreview() {
     if (typeof swapBoot !== "undefined" && swapBoot) { syncFilePreviewPhased(); return; }
@@ -75,7 +76,7 @@
       window.WsPreview.open(previous.path, Object.assign({}, previous.options, { keep: false }));
     }
     wsReadPhase(function () {
-      var column = sheet && !sheet.hidden && split ? chead.getBoundingClientRect() : null;
+      var column = sheet && !sheet.hidden && split ? ($("conv-gal") || chead).getBoundingClientRect() : null;
       var bounds = column ? grid.getBoundingClientRect() : null;
       var width = null;
       if (split && filePreview && filePreview.current()) {
@@ -106,7 +107,9 @@
   }
   // Two owners, not two views onto one explorer. Keep the tab's existing
   // storage keys; the toolbar uses the same records in its own namespace.
-  if ((live || worktree) && fpane && window.WsFiles) {
+  // A live page has no standalone Files pane (#files) any more: explorer
+  // cards and the toolbar sheet still mount.
+  if ((live || worktree) && window.WsFiles) {
     var fileHooks;
     function mountBoardFiles() {
       fileHooks = {
@@ -125,7 +128,7 @@
       };
       // Register adapters before board mount restores explorer card IDs.
       window.WsFiles.setup(fileHooks);
-      filesTab = createFiles(fpane, chead && chead.querySelector(".fsum"), false);
+      if (fpane) filesTab = createFiles(fpane, chead && chead.querySelector(".fsum"), false);
     }
     function createFiles(node, rootSlot, toolbar) {
       return window.WsFiles.create(node, Object.assign({}, fileHooks, {
@@ -140,7 +143,7 @@
     sheet.id = "toolbar-files";
     sheet.className = "fpane";
     sheet.hidden = true;
-    sheet.setAttribute("aria-label", fpane.getAttribute("aria-label"));
+    sheet.setAttribute("aria-label", filesLabel());
     doc.body.appendChild(sheet);
     var sheetInstance = null;
     filesSheet = {
@@ -199,10 +202,10 @@
 
   if (cardBoard) {
     var dbody = cardBoard.closest(".dbody");
-    if (live && !worktree && fpane && window.WsPreview) {
+    if (live && !worktree && window.WsPreview) {
       var previewPane = doc.createElement("section");
       previewPane.className = "file-preview-pane";
-      previewPane.setAttribute("aria-label", fpane.getAttribute("aria-label"));
+      previewPane.setAttribute("aria-label", filesLabel());
       grid.appendChild(previewPane);
       filePreview = window.WsPreview.createPane(previewPane, function (hadFocus) {
         root.removeAttribute("data-file-preview");
@@ -222,19 +225,25 @@
           });
         });
         previewResize.observe(grid);
-        if (chead) previewResize.observe(chead);
+        if ($("conv-gal") || chead) previewResize.observe($("conv-gal") || chead);
         if (dbody) previewResize.observe(dbody);
       }
     }
     function mountBoardCards() {
       if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast });
       if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
-      if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, setCtab: live ? setCtab : null, stage: shStage });
+      if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, stage: shStage });
       // The composer's chips come later in this script: the hooks are hoisted
       // functions, and cchips is not yet assigned here.
       if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });
       window.WsCards.mount(cardBoard, {
         key: "ws.dashboard.cards." + cardIdentity, load: load, save: save,
+        convo: $("conv-gal") ? {
+          root: $("conv-gal"), key: "ws.dashboard.cards." + cardIdentity + ".convo",
+          ctermKey: "ws.dashboard.cterm." + cardIdentity,
+          revealed: function () { ConvoScroll.revealed(); },
+          show: cvShowTab
+        } : undefined,
         projectRoot: function () { return worktree || root.getAttribute("data-project") || ""; },
         history: function () { return root.getAttribute("data-mode") === "history"; },
         local: function () { return root.hasAttribute("data-sysopen"); },
@@ -279,13 +288,16 @@
             });
           }
         },
-        reveal: function () {
+        reveal: function (where) {
           // Linked/durable cards must not remain behind either explorer surface.
           if (filesSheet && filesSheet.el.hasAttribute("data-docked")) window.WsCards.dismissFiles();
           if (filePreview) filePreview.close();
-          if (live && !tabShown("board")) setTab("board");
+          // A conversation gallery card shows on the conversation side.
+          if (where === "convo") cvShowTab("convo");
+          else if (live && !tabShown("board")) setTab("board");
         },
         host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
+        placeNarrow: queueGallery,
         leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },
         layout: function (s) {
           var col = !!s.column, mode = s.narrow ? "narrow" : (col ? "col" : null);
@@ -296,6 +308,14 @@
           if (mode) root.setAttribute("data-gal", mode); else root.removeAttribute("data-gal");
           galNarrow = mode === "narrow";
           if (galNarrow) queueGallery();
+          else {
+            if (galFrame) { cancelAnimationFrame(galFrame); galFrame = 0; }
+            var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
+            if (g) {
+              g.removeAttribute("data-away");
+              ["--gal-left", "--gal-top", "--gal-width", "--gal-height"].forEach(function (k) { g.style.removeProperty(k); });
+            }
+          }
           if (window.WsOverview && window.WsOverview.syncPreview) window.WsOverview.syncPreview();
         },
         closed: function (from, done) {

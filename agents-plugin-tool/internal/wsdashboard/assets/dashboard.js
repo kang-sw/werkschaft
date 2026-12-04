@@ -312,13 +312,12 @@
   // (mountFramesPaced, frameNear: the lazy frames block), set here, before
   // the page load's first mount pass runs.
   var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "300% 0px", topicNear = {}, topicRO = null;
-  // boardBoxes are the elements holding the board's topics: the board
-  // region and the docking gallery (cards.js #bgal), whose docked topics
-  // are the board's as much as the region's. boardQ queries both; inBoard
-  // tells whether a node is in either.
+  // boardBoxes hold the board's topics: the board region and the cards
+  // galleries (#bgal, #conv-pages), whose docked topics are the board's
+  // too. boardQ queries them; inBoard tells whether a node is in one.
   function boardBoxes() {
-    var b = region("board"), g = window.WsCards && window.WsCards.gallery ? window.WsCards.gallery() : null;
-    return (b ? [b] : []).concat(g && g.isConnected && !(b && b.contains(g)) ? [g] : []);
+    var b = region("board"), W = window.WsCards || {}, g = [W.gallery && W.gallery(), W.convo && W.convo.pages()];
+    return (b ? [b] : []).concat(g.filter(function (x) { return x && x.isConnected && !(b && b.contains(x)); }));
   }
   function boardQ(sel) { return boardBoxes().reduce(function (a, b) { return a.concat(q(sel, b)); }, []); }
   function inBoard(n) { return !!n && boardBoxes().some(function (b) { return b.contains(n); }); }
@@ -429,7 +428,7 @@
   var paneScroll = {}, paneMoved = {}, paneVisible = {}, paneFrame = 0;
   var paneObserver = window.ResizeObserver ? new ResizeObserver(function (entries) {
     entries.forEach(function (entry) {
-      var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0;
+      var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0 && !cvOff(el.id);
       paneVisible[el.id] = shown;
       if (shown && PANES.indexOf(el.id) >= 0 && !el.wbScrollOwner) paneScroll[el.id] = el.scrollTop;
     });
@@ -454,12 +453,7 @@
       if (!paneFrame) paneFrame = requestAnimationFrame(notePanes);
     }, { passive: true });
   });
-  if (paneObserver) {
-    ["files", "cterm-panes"].forEach(function (id) {
-      var el = $(id);
-      if (el && el.id) paneObserver.observe(el);
-    });
-  }
+  if (paneObserver && $("files")) paneObserver.observe($("files"));
   // Region messages that arrive in one frame (a warm switch's reconnect sends
   // every region that changed meanwhile) share the first one's snapshot: the
   // offsets read again after a swap's writes would force a layout per message
@@ -508,40 +502,23 @@
 
   // --- layout and tabs (live or saved session conversation) ----------------
   // A saved-history page shares tab/scroll handling, not live controls.
-  var grid = $("grid"), gmenu = $("gmenu"), live = !!$("tabbar");
+  var grid = $("grid"), gmenu = $("gmenu"), live = cvLive();
   var LAYOUT_KEY = "ws.dashboard.layout", layoutMode = "auto";
   // TAB maps a region to the tab that shows it; PANE names the element whose
   // visibility tells whether a tab is shown in the current view. The panels
-  // live in the drawer, whose handle carries their dot instead.
-  // The conversation panel's header (chead) switches "Conversation |
-  // Files" (ctabs): the Files pane (files.js) stands in for the
-  // conversation below the header, which is only hidden meanwhile, so its
-  // scroll and pin survive the switch; the composer, with the agents
-  // popover, stays. The conversation tab counts as shown while either of the two
-  // shows.
+  // live in the drawer, whose handle carries their dot instead. Tab and
+  // column-tab switching, their dots and the header counts live in
+  // dashboard-convo-glue.js.
   var TAB = { entries: "convo", convlive: "convo", board: "board" };
   var PANE = { convo: "convo", board: "bcol" };
   var fpane = $("files"), chead = $("chead"), filesSeen = false, filesTab = null, filesSheet = null;
-  // syncChead moves the conversation's counts from the entries region's
-  // own title bar, which a live page hides, into the panel's header; it
-  // runs on load and after each entries swap.
-  function syncChead() {
-    var slot = chead && chead.querySelector(".csum"), sum = doc.querySelector("#r-entries > .thead > .sum");
-    if (slot && sum) {
-      slot.textContent = "";
-      slot.appendChild(sum);
-    }
-    modelHistorySync();
-  }
   syncChead();
   function paneShown(id) {
     var el = $(id);
-    if (!el) return false;
+    if (!el || cvOff(id)) return false;
     return paneObserver && Object.prototype.hasOwnProperty.call(paneVisible, id) ? paneVisible[id] : visible(el);
   }
-  function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && (paneShown("files") || paneShown("cterm-panes"))); }
-  function tabDot(t) { var b = doc.querySelector('#tabbar [data-tab="' + t + '"]'); return b && b.querySelector(".tdot"); }
-  function ctabDot() { return doc.querySelector('#ctabs [data-ctab="convo"] .tdot'); }
+  function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && paneShown("files")); }
   // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
   // reads wait for the read phase (dashboard-layout-phase.js).
   function revealPanes() {
@@ -563,14 +540,13 @@
   function readPanes() {
     // Every pane's visibility is read (into paneVisible) before any write
     // acts on it: one layout, not one per pane a write before it dirtied.
-    var prev = {}, fs = visible(fpane), ts = visible($("cterm-panes"));
-    PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)); });
+    var prev = {}, fs = visible(fpane);
+    PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)) && !cvOff(id); });
     paneVisible.files = fs;
-    paneVisible["cterm-panes"] = ts;
-    return { prev: prev, files: fs, term: ts };
+    return { prev: prev, files: fs };
   }
   function applyPanes(snapshot, phased) {
-    var prev = snapshot.prev, fs = snapshot.files, ts = snapshot.term;
+    var prev = snapshot.prev, fs = snapshot.files;
     PANES.forEach(function (id) {
       var el = $(id), was = prev[id], shown = paneVisible[id];
       if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was && !phased) window.WsBoardAnchor.restore(); } // boot restores the board once
@@ -581,7 +557,7 @@
     if (!phased) pinConvo();
     if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
     if (!phased) nearTop(); // boot checks after its saved reading position
-    Object.keys(PANE).forEach(function (t) { var d = tabDot(t), shown = phased ? paneVisible[PANE[t]] || (t === "convo" && (fs || ts)) : tabShown(t); if (d && shown) d.classList.remove("on"); });
+    Object.keys(PANE).forEach(function (t) { var d = tabDot(t), shown = phased ? paneVisible[PANE[t]] || (t === "convo" && fs) : tabShown(t); if (d && shown) d.classList.remove("on"); });
     var cv = phased ? paneVisible.convo : typeof convoVisible === "function" ? convoVisible() : (typeof paneVisible.convo === "boolean" ? paneVisible.convo : visible(convo));
     if (cv && ctabDot()) ctabDot().classList.remove("on");
     // The Files pane hears each time it comes into view (a tab, a layout,
@@ -593,11 +569,6 @@
       else notifyFiles.hidden();
     }
     filesSeen = fs;
-    if (window.WsTerm && window.WsTerm.syncCtab) {
-      var termOn = !!(grid && grid.getAttribute("data-ctab") === "term");
-      if (phased) sessionRaf(function () { window.WsTerm.syncCtab(termOn, ts); });
-      else window.WsTerm.syncCtab(termOn, ts);
-    }
     if (typeof convMotionRelayout === "function") convMotionRelayout();
   }
   function setLayout() {
@@ -609,7 +580,7 @@
       doc.body.setAttribute("data-dashboard-layout", "auto");
     }
     if (live || worktree) revealPanes();
-    if (cardBoard) window.WsCards.relayout({ phased: swapBoot });
+    if (cardBoard) window.WsCards.relayout({ phased: swapBoot, syncPrefs: true });
   }
   // Input mode: which key sends. "enter" (the default) sends on Enter and
   // adds a line on Shift+Enter; "mod" sends on Ctrl/Cmd+Enter and Enter adds
@@ -712,23 +683,6 @@
     if (user && framed) shPost("settings", { layout: layoutMode, input: inputMode, stageFill: stageFill, extraMotion: extraMotion });
     if (user && shell) shFrames.forEach(shSettings);
   }
-  function setTab(t) {
-    grid.setAttribute("data-tab", t);
-    q("#tabbar [data-tab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-tab") === t)); });
-    revealPanes();
-  }
-  // setCtab switches the conversation column between the conversation, the
-  // Files pane, and chat-header terminal tabs; it is not kept across a reload.
-  function setCtab(t) {
-    if (t === "term") {
-      if (!window.WsTerm || !window.WsTerm.hasTabs || !window.WsTerm.hasTabs()) t = "convo";
-    } else if (t !== "files" || !fpane || !window.WsFiles) {
-      t = "convo";
-    }
-    grid.setAttribute("data-ctab", t);
-    q("#ctabs [data-ctab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-ctab") === t)); });
-    revealPanes();
-  }
   if (live || worktree) {
     // "auto" crosses its breakpoint on a resize without a click.
     window.addEventListener("resize", revealPanes);
@@ -739,7 +693,11 @@
     if (e.key === INPUT_KEY) setInput(e.newValue);
     if (e.key === STAGE_FILL_KEY || e.key === null) {
       setStageFill(parseStageFill(e.key === null ? load(STAGE_FILL_KEY) : e.newValue));
+      if (window.WsCards && window.WsCards.bound && window.WsCards.bound() && typeof window.WsCards.relayout === "function") window.WsCards.relayout();
       if (shell) shFrames.forEach(shSettings);
+    }
+    if (e.key === "ws.dashboard.bgal.w" || e.key === "ws.dashboard.convow" || e.key === null) {
+      if (window.WsCards && window.WsCards.bound && window.WsCards.bound() && typeof window.WsCards.relayout === "function") window.WsCards.relayout({ syncPrefs: true });
     }
     if (e.key === EXTRA_MOTION_KEY || e.key === null) {
       setExtraMotion(e.key === null ? load(EXTRA_MOTION_KEY) : e.newValue);

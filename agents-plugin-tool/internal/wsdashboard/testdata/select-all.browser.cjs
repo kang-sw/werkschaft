@@ -54,7 +54,7 @@ const [base, shots] = process.argv.slice(2);
     await key('Meta');
     await assertScope(frame, '.msg.user .bub');
     await clickSelect(frame, '.cbody', 'Control', false);
-    await frame.locator('#chead').click({ position: { x: 5, y: 5 } });
+    await frame.locator('#conv-strip').click({ position: { x: 5, y: 5 } });
     await key('Control');
     assert.equal(await selected(frame), '');
     await tab.locator('#railbtn').click();

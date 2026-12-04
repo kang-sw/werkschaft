@@ -90,6 +90,8 @@ func newResearchTestFixture(t *testing.T, configure func(*Options)) *researchTes
 	t.Helper()
 	var backend *researchTestBackend
 	h, reports := agentHarness(t, func(o *Options) {
+		o.ExplicitHome = t.TempDir()
+		o.SlotAuthPreflight = func(string, string) error { return nil }
 		reg := o.Backends[BackendClaude]
 		backend = &researchTestBackend{base: reg.Backend, starts: make(chan researchTestStart, 16)}
 		reg.Backend = backend

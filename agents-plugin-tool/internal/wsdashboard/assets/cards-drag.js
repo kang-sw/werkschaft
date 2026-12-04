@@ -3,13 +3,14 @@
   // topic's time, another open topic's bar time; null for anything else.
   function eff(n) {
     var u = unitOf(n);
-    return u && !u.loose && !u.pinned && (u.at || isCard(n)) ? u.at : topicAt(n);
+    return u && !u.loose && !docked(u) && (u.at || isCard(n)) ? u.at : topicAt(n);
   }
   // drop places unit u: to.pin docks it on a new page (shown); otherwise
   // it undocks and stands in the board's open flow between to.after and
   // to.before (either null at an end), or, a closed topic, back in the
   // closed section.
   function drop(u, to) {
+    if (to.convo) { cvDock(u, to.tab, to.target, to.zone); return; }
     var topic = !isCard(u.el), g;
     delete u.rank;
     if (topic && u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
@@ -67,8 +68,14 @@
     return null;
   }
   // pageAt is the page the gallery shows under (x, y), {pos, el}: none on
-  // the narrow view's Page 0, where the board shows through.
-  function pageAt(x, y) {
+  // the narrow view's Page 0, where the board shows through. With host
+  // (#conv-pages) it reads the conversation gallery: its user page in view,
+  // {tab, el}, none on its Page 0.
+  function pageAt(x, y, host) {
+    if (host) {
+      var v = cv && cvViews[cv.active], pg = v && v.pageEls[cv.active];
+      return pg && !pg.hasAttribute("data-cv-off") && inside(rectOf(host), x, y) ? { tab: cv.active, el: pg } : null;
+    }
     if (!galEl || galEl.hidden || !inside(rectOf(viewEl), x, y)) return null;
     var pos = curPos();
     if (pos < 0) return null;
@@ -81,21 +88,22 @@
   function boardShown() { return !(lay && lay.narrow) || curPos() < 0; }
   // paneZone reads a drop on the docked page shown (page el) at (x, y):
   // the pane under the pointer and its zone (WsGallery.zone: the nearest
-  // edge splits it; the center swaps the two, offered only to a docked
-  // pane, so a board item never unpins the pane it lands on), or null (a
-  // divider, the dragged pane itself).
-  function paneZone(el, x, y, d) {
+  // edge splits it; the center swaps the two, offered (center) only to a
+  // pane of the dragged unit's own gallery, so a drop never unpins the pane
+  // it lands on), or null (a divider, the dragged pane itself).
+  function paneZone(el, x, y, d, center) {
     var p = Array.prototype.filter.call(el.querySelectorAll(".gal-pane[data-ref]"), function (n) { return inside(rectOf(n), x, y); })[0];
     var ref = p && p.getAttribute("data-ref");
     if (!p || ref === refOf(d.unit)) return null;
-    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, !!d.unit.pinned), pane: p };
+    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, center), pane: p };
   }
   // drawZone shows the preview of a zone drop over its pane (null hides
-  // it): the half on the zone's side, the whole pane for the center. The
-  // pane carries data-dz meanwhile.
+  // it): the half on the zone's side, the whole pane for the center, over
+  // to.host (the conversation's pages) or the gallery's viewport. The pane
+  // carries data-dz meanwhile.
   var zoneEl = null, zonePane = null;
   function drawZone(to) {
-    var p = to && to.pane;
+    var p = to && to.pane, host = to && to.host || viewEl;
     if (zonePane && zonePane !== p) zonePane.removeAttribute("data-dz");
     zonePane = p || null;
     if (!p) {
@@ -107,8 +115,8 @@
       zoneEl = mk("div", "gal-overlay");
       zoneEl.setAttribute("aria-hidden", "true");
     }
-    if (zoneEl.parentNode !== viewEl) viewEl.appendChild(zoneEl);
-    var r = rectOf(p), v = rectOf(viewEl), z = to.zone, I = 3;
+    if (zoneEl.parentNode !== host) host.appendChild(zoneEl);
+    var r = rectOf(p), v = rectOf(host), z = to.zone, I = 3;
     var w = z === "left" || z === "right" ? r.width / 2 : r.width, h = z === "top" || z === "bottom" ? r.height / 2 : r.height;
     zoneEl.setAttribute("data-dz", z);
     zoneEl.style.left = (r.left - v.left + (z === "right" ? r.width - w : 0) + I) + "px";
@@ -120,23 +128,26 @@
   // over reads the drop at the pointer: a rail dot (the narrow view's home
   // dot undocks, a page's dot appends to that page, + docks on a new page),
   // the page the gallery shows (+ docks on a new page; on a docked page a
-  // pane's zone, paneZone), or the board's open flow. A drop that leaves
-  // the item where it stands lights nothing.
+  // pane's zone, paneZone), or the board's open flow; the conversation
+  // gallery reads its own drops first (cvDropAt). A drop that leaves the
+  // item where it stands lights nothing.
   function over(x, y) {
     var d = dg;
     d.x = x; d.y = y;
-    var to = null, scr = null, lightEl = null, hit = dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y);
-    if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
-      if (d.globalOk) { to = { gal: "global" }; lightEl = globalGroupEl; }
+    var to = null, scr = null, lightEl = null, cvTo = cvDropAt(x, y, d);
+    var hit = cvTo === undefined ? dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y) : null;
+    if (cvTo !== undefined) { to = cvTo; lightEl = cvTo && cvTo.light || null; }
+    else if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
+      if (d.globalOk) { to = { gal: "global" }; lightEl = hit.mirror ? hit.el : globalGroupEl; }
     } else if (hit && hit.el !== plusEl && hit.el.classList.contains("gal-page")) {
       if (hit.el.classList.contains("gal-sys-page")) { to = { gal: "dock" }; lightEl = hit.el; }
       else if (hit.el.classList.contains("gal-global-page")) {
         if (d.globalOk) { to = { gal: "global" }; lightEl = hit.el; }
-      } else to = paneZone(hit.el, x, y, d);
+      } else to = paneZone(hit.el, x, y, d, d.unit.pinned > 0);
     } else if (hit) {
       var cur = G.pageOf(gal, refOf(d.unit));
       if (hit.el && hit.el.classList.contains("sys")) to = null;
-      else if (hit.pos < 0) to = d.unit.pinned ? { gal: "home" } : null;
+      else if (hit.pos < 0) to = docked(d.unit) ? { gal: "home" } : null;
       else if (hit.pos === gal.pages.length) to = { gal: "dock" };
       else if (hit.pos >= 0 && hit.pos < gal.pages.length) to = hit.pos === cur ? null : { gal: "append", pos: hit.pos };
       if (to) lightEl = hit.el;
@@ -145,15 +156,17 @@
       scr = scroller(board);
       // Flow reordering inside the snap deck is retired; dragging back over
       // #bcol only undocks a docked unit or cancels cleanly.
-      to = d.unit.pinned ? { gal: "unpin" } : null;
+      to = docked(d.unit) ? { gal: "unpin" } : null;
     }
     d.to = to;
-    var hitDot = hit && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
+    // The strip's mirror of the rail neither springs nor previews.
+    var hitDot = hit && !hit.mirror && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
     var previewEl = hitDot ? hitDot.el : (hit && hit.globalGroup && d.globalOk ? (globalDropEmptyEl && globalDropEmptyEl.parentNode ? globalDropEmptyEl : globalGroupEl) : null);
     spring(hitDot);
     if (window.WsGalPreview && window.WsGalPreview.dragOver) window.WsGalPreview.dragOver(previewEl, to);
     markDrop(lightEl);
-    drawZone(to && to.gal === "place" ? to : null);
+    drawZone(to && to.pane ? to : null);
+    cvDropLine(to ? to.line : null);
     d.scr = scr;
     var sr = rectOf(scr);
     d.edge = sr ? (y < sr.top + EDGE ? -1 : y > sr.bottom - EDGE ? 1 : 0) : 0;
@@ -170,16 +183,19 @@
     if (d.scr.scrollTop !== was) over(d.x, d.y);
   }
   function dragStart(e) {
-    if (!opt || overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     var t = e.target;
     if (!t.closest || t.closest("button, a, input, textarea, select, summary, label")) return;
     var head = t.closest(".tbar, .bc-hd");
     if (!head) return;
     var el = head.classList.contains("bc-hd") ? head.closest(".bcard") : head.closest("section.topic");
     if (!el || el.hasAttribute("data-max") || !(isCard(el) || topicName(el) !== null)) return;
-    var u = unitOf(el);
-    if (!u) return;
-    dg = { el: el, head: head, unit: u, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
+    dragFrom(e, el, head, unitOf(el), null);
+  }
+  // dragFrom presses unit u (element el) by handle head: a card or topic
+  // header, or a conversation strip's user dot (tab, which drags its tab).
+  function dragFrom(e, el, head, u, tab) {
+    if (!opt || overviewOn || dg || !u || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
+    dg = { el: el, head: head, unit: u, tab: tab, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
     if (dg.touch) dg.timer = setTimeout(function () { if (dg && !dg.on) dragBegin(); }, HOLD);
   }
   function dragBegin() {
@@ -190,6 +206,7 @@
     if (galEl) galEl.classList.toggle("gal-drag-global-ok", d.globalOk);
     try { d.head.setPointerCapture(d.id); } catch (x) { /* no capture: the moves still land on the document */ }
     d.el.classList.add("bdrag");
+    if (d.tab) { d.head.parentNode.classList.add("is-dragging"); if (cvPrev) cvPrev.hide(); }
     doc.documentElement.setAttribute("data-bdrag", "");
     if (opt.drag) opt.drag(true);
     relayout();
@@ -223,18 +240,23 @@
     clearTimeout(d.timer);
     if (!d.on) return;
     d.el.classList.remove("bdrag");
+    if (d.tab && d.head.parentNode) d.head.parentNode.classList.remove("is-dragging");
     doc.documentElement.removeAttribute("data-bdrag");
     if (galEl) galEl.classList.remove("gal-drag-global-ok");
     markDrop(null);
     drawZone(null);
+    cvDropLine();
     unspring();
     if (window.WsGalPreview && window.WsGalPreview.dragEnd) window.WsGalPreview.dragEnd();
     dragged = true;
     setTimeout(function () { dragged = false; }, 0);
     var to = d.to;
     if (e && e.type === "pointerup" && to && d.el.isConnected) {
-      if (to.gal) galDrop(d.unit, to);
-      else if (d.unit.pinned) { to.el = d.el; drop(d.unit, to); }
+      if (to.refuse) cvGuard(G.CV_MAIN);
+      else if (to.convo === "move") cvMoveTo(d.tab, to.idx);
+      else if (to.convo) cvDock(d.unit, to.tab, to.target, to.zone, to.idx);
+      else if (to.gal) galDrop(d.unit, to);
+      else if (docked(d.unit)) { to.el = d.el; drop(d.unit, to); }
     }
     relayout();
     if (opt.drag) opt.drag(false);
@@ -267,7 +289,7 @@
   function readRailReserve() {
     var r = doc.documentElement;
     if (!r) return 288;
-    if (r.getAttribute && r.getAttribute("data-rail-collapsed") === "true") return 0;
+    if (r.getAttribute && r.getAttribute("data-rail-collapsed") === "true" && !(r.hasAttribute && r.hasAttribute("data-home-rail"))) return 0;
     var rawW = r.style && r.style.getPropertyValue ? r.style.getPropertyValue("--rail-w") : "";
     // A persistent frame's rail belongs to the shell and survives a swap.
     // Reuse its last computed width unless its inline width changed.
@@ -324,28 +346,89 @@
   }
   // colShown tells whether the wide view shows the gallery as a column.
   function colShown() { return !!(lay && lay.column); }
+  function readBgalPrefRaw() {
+    try { return opt && opt.load ? opt.load(BGAL_W_KEY) : null; } catch (e) { return null; }
+  }
+  function readConvoPrefRaw() {
+    try { return opt && opt.load ? opt.load(CONVO_W_KEY) : null; } catch (e) { return null; }
+  }
+  // syncWidthPrefs reloads the global gallery and conversation width preferences
+  // (ws.dashboard.bgal.w and ws.dashboard.convow), migrating a legacy session cw
+  // once when ws.dashboard.convow is absent; if an edge drag is active, defers sync
+  // until drag completion or cancellation.
+  function syncWidthPrefs(legacy) {
+    if (!opt) return;
+    if (edgeDragging) {
+      pendingSyncPrefs = true;
+      return;
+    }
+    pendingSyncPrefs = false;
+    bgalW = loadBgalWidth();
+    convoWanted = loadConvoWidth(legacy);
+    convoFreeze = 0;
+  }
   // freezeConvo holds the conversation column at its current track width
-  // before a .bp-edge drag so resizing #bgal trades space with #bcol without
-  // shifting #convo; dashboard-layout.css still clamps --convow to keep the
-  // board's 360px floor.
+  // transiently during a .bp-edge drag so resizing #bgal trades space with #bcol
+  // without shifting #convo.
   function freezeConvo() {
-    var t = colShown() && tracks();
-    if (t && !convow) setConvo(t[0]);
+    if (!colShown() || convoWanted) return 0;
+    var t = tracks();
+    if (!t) return 0;
+    convoFreeze = Math.max(CONVW_MIN, Math.round(t[0]));
+    applyConvo();
+    return convoFreeze;
   }
   function edgeHandle() {
     grab("bp-edge", galEl, function () {
-      freezeConvo();
+      var origBgalW = bgalW;
+      var origConvoWanted = convoWanted;
+      var origRawBgal = readBgalPrefRaw();
+      var origRawConvo = readConvoPrefRaw();
+      var froze = freezeConvo();
       var w = galEl.getBoundingClientRect().width || bgalW;
       var avail = availBgalWidth();
-      return w ? { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity } : null;
+      if (!w) {
+        if (froze) { convoFreeze = 0; applyConvo(); }
+        return null;
+      }
+      return { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity, origBgalW: origBgalW, origConvoWanted: origConvoWanted, origRawBgal: origRawBgal, origRawConvo: origRawConvo, froze: froze, moved: false };
     }, function (from, dx) {
+      if (!dx && !from.moved) return;
+      from.moved = true;
       setBgalWidth(Math.min(from.w - dx, from.max), false);
     }, function () {
+      convoFreeze = 0;
       setBgalWidth(BGAL_W_DEF, true);
-    }, function () {
+    }, function (from, cancelled) {
       if (bgalRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(bgalRaf); bgalRaf = 0; }
+      var syncAfter = pendingSyncPrefs;
+      pendingSyncPrefs = false;
+      var bgalChanged = readBgalPrefRaw() !== from.origRawBgal;
+      var convoChanged = readConvoPrefRaw() !== from.origRawConvo;
+      if (cancelled || !from.moved) {
+        bgalW = (bgalChanged || syncAfter) ? loadBgalWidth() : from.origBgalW;
+        convoWanted = (convoChanged || syncAfter) ? loadConvoWidth(0) : from.origConvoWanted;
+        convoFreeze = 0;
+        applyBgalWidth();
+        applyConvo();
+        return;
+      }
       applyBgalWidth();
       saveBgalWidth();
+      if (convoChanged) {
+        convoWanted = loadConvoWidth(0);
+        convoFreeze = 0;
+        applyConvo();
+      } else if (from.froze && !convoWanted) {
+        convoWanted = from.froze;
+        convoFreeze = 0;
+        saveConvoWidth();
+        applyConvo();
+      } else {
+        if (syncAfter) convoWanted = loadConvoWidth(0);
+        if (convoFreeze) convoFreeze = 0;
+        applyConvo();
+      }
       notifyGalChange("resize");
     }).setAttribute("data-edge", "left");
   }
@@ -357,13 +440,13 @@
   // leaves the board SPLITB_MIN.
   // Keep the preference while the rail temporarily narrows the grid.
   // convow and --convow always describe the same applied width.
-  var convoWanted = 0;
   function setConvo(w) {
     convoWanted = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    convoFreeze = 0;
     applyConvo();
   }
   function applyConvo() {
-    var w = convoWanted;
+    var w = convoWanted || convoFreeze;
     var r = doc.documentElement;
     var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
     convow = w ? Math.max(CONVW_MIN, Math.min(max, Math.round(w))) : 0;
@@ -373,16 +456,27 @@
   // tracks is the split grid's two resolved columns in px (conversation,
   // board), or null where it shows one.
   function tracks() {
-    if (!opt.split) return null;
+    if (!opt || !opt.split) return null;
     var t = (getComputedStyle(opt.split).gridTemplateColumns.match(/[\d.]+(?=px)/g) || []).map(Number);
     return t.length === 2 && t[0] > 0 ? t : null;
   }
   var CONVO_W_KEY = "ws.dashboard.convow";
+  // Conversation width lives solely in global ws.dashboard.convow; legacy per-session
+  // cw is migrated once only while ws.dashboard.convow is unset/invalid.
   function loadConvoWidth(legacy) {
     var raw = null;
     try { raw = opt && opt.load ? opt.load(CONVO_W_KEY) : null; } catch (e) { /* storage unavailable */ }
     var n = Number(raw);
-    return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
+    if (raw !== null && raw !== "" && isFinite(n) && n >= 0) {
+      return n > 0 ? Math.max(CONVW_MIN, Math.round(n)) : 0;
+    }
+    var leg = Number(legacy);
+    if (isFinite(leg) && leg > 0) {
+      var migrated = Math.max(CONVW_MIN, Math.round(leg));
+      try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(migrated)); } catch (e) { /* storage unavailable */ }
+      return migrated;
+    }
+    return 0;
   }
   function saveConvoWidth() {
     try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convoWanted)); } catch (e) { /* storage unavailable */ }
@@ -390,12 +484,30 @@
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
-      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
+      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN, origConvo: convoWanted, origRawConvo: readConvoPrefRaw(), origRawBgal: readBgalPrefRaw(), moved: false } : null;
     }, function (from, dx) {
       if (!dx && !from.moved) return;
       from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
-    }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
+    }, function () { setConvo(0); saveConvoWidth(); }, function (from, cancelled) {
+      var syncAfter = pendingSyncPrefs;
+      pendingSyncPrefs = false;
+      var convoChanged = readConvoPrefRaw() !== from.origRawConvo;
+      var bgalChanged = readBgalPrefRaw() !== from.origRawBgal;
+      if (cancelled || !from.moved) {
+        convoWanted = (convoChanged || syncAfter) ? loadConvoWidth(0) : from.origConvo;
+        if (bgalChanged || syncAfter) bgalW = loadBgalWidth();
+        applyBgalWidth();
+        applyConvo();
+        return;
+      }
+      if (bgalChanged || syncAfter) {
+        bgalW = loadBgalWidth();
+        applyBgalWidth();
+      }
+      saveConvoWidth();
+      applyConvo();
+    });
   }
   // grab makes a width handle (class cls) in host: a press of the main
   // button starts a drag where start() gives its state (null: nothing to
@@ -406,6 +518,9 @@
     var edge = mk("div", cls), from = null, x0 = 0, pointer = null;
     resizeResets.push(function () {
       from = null;
+      convoFreeze = 0;
+      edgeDragging = false;
+      pendingSyncPrefs = false;
       edge.classList.remove("drag");
       if (pointer !== null && edge.releasePointerCapture) {
         try { edge.releasePointerCapture(pointer); } catch (e) { /* already released */ }
@@ -422,15 +537,24 @@
       if (!opt) return;
       from = start();
       if (!from) return;
+      edgeDragging = true;
       x0 = e.clientX; pointer = e.pointerId;
       edge.classList.add("drag");
       try { edge.setPointerCapture(e.pointerId); } catch (x) { /* no capture: the move still lands */ }
       e.preventDefault();
     });
     edge.addEventListener("pointermove", function (e) { if (from) move(from, e.clientX - x0); });
-    function end() { if (!from) return; from = null; edge.classList.remove("drag"); if (done) done(); relayout(); persist(); }
+    function end(e) {
+      if (!from) return;
+      var cur = from;
+      from = null;
+      edgeDragging = false;
+      edge.classList.remove("drag");
+      if (done) done(cur, !!(e && e.type === "pointercancel"));
+      relayout();
+    }
     edge.addEventListener("pointerup", end);
     edge.addEventListener("pointercancel", end);
-    edge.addEventListener("dblclick", function () { reset(); relayout(); persist(); });
+    edge.addEventListener("dblclick", function () { reset(); relayout(); });
     return edge;
   }

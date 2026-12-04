@@ -273,6 +273,27 @@ test('web button reports the form: aria-expanded/controls, Escape returns focus 
   assert.equal(s.card('term').getAttribute('aria-expanded'), null, 'only the web card is a disclosure');
 });
 
+test('each launcher instance owns its form ids, so two coexist', () => {
+  const s = setup({});
+  assert.equal(s.ui.form.id, 'gal-launch-form', 'the board gallery keeps its ids');
+  assert.equal(s.ui.filesForm.id, 'gal-launch-files-form');
+  const host = new El('div'), pinned = [];
+  const tools = s.L.TOOLS.map(t => Object.assign({}, t, { ready: () => true }));
+  const conv = s.L.attach({ host, t: T, icon: n => '<svg ' + n + '>', tools, idPrefix: 'conv-launch', pin: c => pinned.push(c) });
+  assert.equal(conv.form.id, 'conv-launch-form');
+  assert.equal(conv.filesForm.id, 'conv-launch-files-form');
+  const web = conv.cards.find(c => c.attrs['data-launch'] === 'web');
+  assert.equal(web.getAttribute('aria-controls'), 'conv-launch-form');
+  assert.equal(s.card('web').getAttribute('aria-controls'), 'gal-launch-form');
+  // The second instance pins through its own host callback only.
+  global.window.WsWeb = { target: v => ({ url: v }), open: t => ({ id: 'w', t }) };
+  web.fire('click');
+  conv.input.value = 'http://localhost:1/x';
+  conv.input.fire('keydown', { key: 'Enter' });
+  assert.equal(pinned.length, 1);
+  assert.equal(s.pinned.length, 0);
+});
+
 test('web kind going away closes an open form on refresh', () => {
   const ready = {};
   const s = setup(ready);

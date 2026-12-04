@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 // WebResearchTarget is shared by direct playbook spawns and internal research
@@ -23,13 +24,45 @@ func (r *Runner) webResearchCapable(caller AgentCaller, harness, provider string
 	if !policy.ProviderSearch {
 		return true
 	}
-	if isSearchlessLocalWerk(harness, provider) {
-		return false
-	}
 	reader, _ := r.opts.Keys.(wsconfig.SessionReader)
 	resolver := wsconfig.NewResolver(caller.Config, wsconfig.WerkWebSearchDefaults(), reader, nil)
 	search := wsconfig.ResolveWerkWebSearch(&resolver, caller.PolicyKey)
-	return search.Enabled && (provider != "openai" || search.SIWC)
+	return wsconfig.WerkProviderSupportsWebSearch(wsconfig.EffectiveWerkProvider(provider), search)
+}
+
+func callerOwnerID(caller AgentCaller) string {
+	if caller.holder != nil {
+		return caller.holder.ReplyID
+	}
+	return caller.Parent.ReplyID
+}
+
+// webResearchAccountSlot returns the account slot ID and registry revision that
+// web research execution on harness will inspect and use for ownerID.
+func (r *Runner) webResearchAccountSlot(ownerID, harness string) (string, uint64) {
+	if r == nil || r.opts.AccountSlots == nil || !wscred.SupportedSlotHarness(harness) {
+		return "", 0
+	}
+	activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(harness)
+	if ownerID != "" {
+		if owner, ok := r.memoryRecordOf(ownerID); ok && owner.Backend == harness {
+			return owner.AccountSlotID, activeRev
+		}
+	}
+	return activeID, activeRev
+}
+
+func (r *Runner) webResearchTargetReady(caller AgentCaller, harness string, binding wsconfig.AgentTier) bool {
+	if !r.webResearchCapable(caller, harness, binding.Provider) || r.workerProviderGap(harness, binding.Provider) != "" {
+		return false
+	}
+	if wscred.SupportedSlotHarness(harness) {
+		slot, _ := r.webResearchAccountSlot(callerOwnerID(caller), harness)
+		if _, err := r.ResolveEphemeralAccountSlot(harness, slot); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func webResearchRouteError(tier, harness, provider string) error {
@@ -93,7 +126,7 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 		return WebResearchTarget{Harness: h, Size: rank, Binding: binding}, err
 	}
 	h, rank, binding, err := r.resolveTier(caller, tier)
-	if err == nil && r.webResearchCapable(caller, h, binding.Provider) && r.workerProviderGap(h, binding.Provider) == "" {
+	if err == nil && r.webResearchTargetReady(caller, h, binding) {
 		return WebResearchTarget{Harness: h, Size: rank, Binding: binding}, nil
 	}
 
@@ -102,7 +135,7 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 			return WebResearchTarget{}, false
 		}
 		usable := func(binding wsconfig.AgentTier) (WebResearchTarget, bool) {
-			if binding.Model == "" || !r.webResearchCapable(caller, h, binding.Provider) || r.workerProviderGap(h, binding.Provider) != "" {
+			if binding.Model == "" || !r.webResearchTargetReady(caller, h, binding) {
 				return WebResearchTarget{}, false
 			}
 			binding.Backend = h

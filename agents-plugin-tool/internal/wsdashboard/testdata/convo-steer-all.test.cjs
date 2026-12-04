@@ -180,9 +180,9 @@ test("steerAllHeld disables buttons, posts steer-all, handles success, idempoten
 
 test("CSS, template, input, and delegated action contracts for #convo-steer-all-btn", () => {
   assert.match(tmplSrc, /id="convo-bottom-btn"[\s\S]*?<button type="button" id="convo-steer-all-btn" class="d-convo-steer-all"[^>]*hidden>/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
-  assert.match(convoCss, /\.dgrid\.live\[data-tab="board"\]\s*>\s*\.d-convo-steer-all/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(convoCss, /\.dgrid\[data-tab="board"\] \.convo-shell\s*>\s*\.d-convo-steer-all/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-steer-all/);
   assert.match(inputSrc, /route === "steer" \|\| route === "steer-all"/);
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);
@@ -267,6 +267,55 @@ test("flush waits for every message acknowledgement even before any SSE held nod
   ctx.outbox[1].acked = true;
   ctx.pumpComposerFlush();
   assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+});
+test("real outboxAcked sets steerFallback when an un-steered in-flight entry acks without a DOM bubble before a steered draft", () => {
+  const calls = [];
+  const ctx = {
+    rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
+    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
+    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
+    imgSeq: 0, txtSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
+    doc: { querySelector: () => null, querySelectorAll: () => [] },
+    steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
+    onSessionReset() {}, outboxUnrow() {}, outboxSync() {}, followConvo() {},
+    saveDraft() {}, release() {}, boardFlushViewed() {}, lastUserEntry: () => "u1",
+    outboxBubble: () => ({ parentNode: null }),
+    outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
+    sendMessage(done, opts) {
+      calls.push({ kind: "message", steer: !!(opts && opts.steer) });
+      const entry = { acked: false, body: { text: "M2", steer: !!(opts && opts.steer) }, pics: [], user: "u1" };
+      ctx.outbox.push(entry);
+      if (done) done(true);
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  function outboxAcked("), deliverySrc.indexOf("  function outboxFail(")), ctx);
+
+  // Case A: un-steered in-flight entry M1 (e.g. command dropped on ack -> zero [data-steer] DOM nodes)
+  // acks during composerFlush before steered draft M2 acks with steered:true.
+  const m1 = { acked: false, body: { command: "/status" }, pics: [], user: "u1" };
+  ctx.outbox.push(m1);
+  ctx.ctext.value = "M2";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.outboxAcked(m1, "id-m1", false);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  const m2 = ctx.outbox[ctx.outbox.length - 1];
+  ctx.outboxAcked(m2, "id-m2", true);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+
+  // Case B: direct steered draft alone (no pre-existing un-steered in-flight entry) still uses 1 HTTP call.
+  calls.length = 0;
+  ctx.outbox.length = 0;
+  ctx.ctext.value = "solo";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  ctx.outboxAcked(ctx.outbox[0], "id-solo", true);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
 });
 test("empty flush is silent, steers held directly, and waits for client outbox", () => {
   const { ctx, calls, warnings } = flushHarness();
