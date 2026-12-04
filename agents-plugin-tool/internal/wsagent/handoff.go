@@ -181,6 +181,7 @@ func (r *Runner) TakeOver(id string) (State, error) {
 		// not end carry over.
 		rec = old
 		rec.ClosedAt, rec.HandedOffAt = "", ""
+		rec.NativeDiscardedAt = ""
 	}
 	if rec.CreatedAt == "" {
 		rec.CreatedAt = now.UTC().Format(time.RFC3339)
@@ -343,6 +344,11 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	r.mu.Unlock()
 	closedRec := rec
 	rec.ClosedAt = ""
+	if closedRec.nativeDiscardedForClose() {
+		rec.SessionID, rec.SessionFile = "", ""
+	} else if rec.NativeDiscardedAt != "" {
+		rec.NativeDiscardedAt = ""
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, id)
 	prevHidden, visErr := wsdashboard.ReadSessionHidden(r.opts.Dir, id)
 	visChanged := false
