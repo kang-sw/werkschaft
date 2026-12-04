@@ -166,6 +166,45 @@ async function captureRail(page, dir, filename) {
     await settleIdle(page);
     await waitOpacity(page, alphaSel + ' > .wthd > .wthd-tog', 0, 'initial expanded idle');
 
+    // Probe both far-left corners: pseudo-element hits must resolve to the button.
+    const initialURL = page.url();
+    for (const edge of ['top', 'bottom']) {
+      const point = await page.evaluate(([sel, edge]) => {
+        const hd = document.querySelector(sel + ' > .wthd');
+        const r = hd.getBoundingClientRect();
+        const x = r.left + 0.5;
+        const y = edge === 'top' ? r.top + 0.5 : r.bottom - 0.5;
+        return { x, y, hit: document.elementFromPoint(x, y) === hd.querySelector('.wthd-tog') };
+      }, [alphaSel, edge]);
+      assert.equal(point.hit, true, edge + ' gutter must hit fold button');
+      await page.mouse.move(point.x, point.y);
+      assert.equal(await page.locator(alphaSel + ' .wthd-tog').evaluate(el => el.matches(':hover')), true);
+      await page.mouse.click(point.x, point.y);
+      assert.equal(await page.locator(alphaSel).evaluate(el => el.classList.contains('wtcol')), edge === 'top');
+      assert.equal(page.url(), initialURL, 'gutter click must suppress navigation');
+    }
+    const boundaries = await page.evaluate(sel => {
+      const hd = document.querySelector(sel + ' > .wthd');
+      const toggle = hd.querySelector('.wthd-tog');
+      const title = hd.querySelector('.wt-label');
+      const r = title.getBoundingClientRect();
+      const pin = hd.querySelector('.rpwt').getBoundingClientRect();
+      const visual = getComputedStyle(toggle, '::after');
+      const tr = toggle.getBoundingClientRect();
+      const hr = hd.getBoundingClientRect();
+      const ir = toggle.querySelector('.i').getBoundingClientRect();
+      return {
+        visual: [visual.width, visual.height, visual.borderTopLeftRadius],
+        icon: [ir.width, ir.height, ir.left - hr.left, ir.top + ir.height / 2 - (hr.top + hr.height / 2)],
+        target: [tr.left - hr.left, tr.right - hr.left, tr.height - hr.height],
+        titleHit: document.elementFromPoint(r.left + 1, r.top + r.height / 2)?.closest('.wthd-tog') === toggle,
+        pinHit: document.elementFromPoint(pin.left + pin.width / 2, pin.top + pin.height / 2)?.closest('.wthd-tog') === toggle,
+        overflow: [...document.querySelectorAll('#rail, #rlist, .wthd')].some(el => el.scrollWidth > el.clientWidth),
+      };
+    }, alphaSel);
+    assert.deepEqual(boundaries, { visual: ['18px', '18px', '5px'], icon: [12, 12, 10, 0], target: [7, 25, 0], titleHit: false, pinHit: false, overflow: false });
+    await settleIdle(page);
+
     // Verify ~280px docked rail and zero toggle on empty worktree.
     const railGeometry = await page.evaluate(([aSel, eSel]) => {
       const rail = document.querySelector('#rail');
@@ -282,7 +321,7 @@ async function captureRail(page, dir, filename) {
         chevronTransform: getComputedStyle(chev).transform,
         hdRadius: getComputedStyle(hd).borderTopLeftRadius,
         hdBg: getComputedStyle(hd).backgroundColor,
-        togBg: getComputedStyle(tog).backgroundColor,
+        togBg: getComputedStyle(tog, '::after').backgroundColor,
         sessDisplay: getComputedStyle(sess).display,
         iconX: icon.getBoundingClientRect().left,
         storage: localStorage.getItem('ws.dashboard.railwtcol'),
