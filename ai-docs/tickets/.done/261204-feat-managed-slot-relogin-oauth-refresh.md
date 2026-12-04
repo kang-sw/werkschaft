@@ -151,3 +151,11 @@ Because OAuth tokens have a finite TTL and periodically expire or enter auth hol
 - Added `mutationMu` on `accountSlotSignIn` (ordered strictly outside `s.mu`, never taken by `runSlotSignIn`/`finishSlotSignIn`) to close the start-vs-remove TOCTOU window before `s.cancel` is armed.
 - Implemented the `!SlotAuthReady`-guarded `0600` in-memory backup-restore safety net unconditionally with non-overwriting exclusive publication and sibling quarantine validation, per lead Flag 2.
 - **Post-reload owner smoke check (`(2100)=a`):** Interactive real-browser OAuth against live providers (`codex login`, `codex login --device-auth`, `claude auth login`, `agy acp --gemini-dir <slotDir>/.gemini --login`) was intentionally not executed during this automated worker run; verify once against real managed slots after daemon reload.
+
+#### Edition (6810cb1) - 2026-12-04
+
+Addressed both Important findings from post-fix `code-review-lite` (`b51ccb46-01-findings.md`):
+- Removed the unconditional `wsstate.AtomicReplaceFile` fallback in quarantine recovery (`account_slot_signin.go`): unified `restoreSlotCredentialFile` + `quarantineExistingSlotCredential` around a bounded non-overwriting exclusive-publish loop (`os.Link` with `O_CREATE|O_EXCL` fallback) where any displaced valid rotation supersedes the prior candidate.
+- Retained the private `0700` quarantine directory holding a validated concurrent winner on any non-`ErrExist` publish error, quarantine error, or retry exhaustion unless the destination itself is confirmed `SlotAuthReady`.
+- Added deterministic regressions in `account_slots_reauth_test.go` across `codex`, `claude`, and `agy` for internal winner-recovery newer rotation preservation, incomplete-file discard, publish-error winner retention, and retry-exhaustion winner retention.
+- Verified on `w5090`: `go test -count=1 ./internal/wscred ./internal/wstestutil` (1.396s / 3.724s), `go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"` (14.590s), and `GOOS=windows go vet ./internal/wscred ./internal/wsdashboard` (PASS).
