@@ -335,6 +335,85 @@ func TestCodeModeCatalogAuthorityParity(t *testing.T) {
 	}
 }
 
+func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	s, top := doTestServer(t)
+	enableCatalogMode(t, s, top)
+	marked := mintSublead(t, s, s.root, top, "ticket-runner")
+	child, err := s.sessions.mint(s.root, roleLeaf, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type sessionCase struct {
+		name string
+		key  string
+	}
+	cases := []sessionCase{
+		{name: "top-level lead", key: top},
+		{name: "marked sublead", key: marked},
+		{name: "ordinary child", key: child},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, found := s.lookupSession(tc.key)
+			if !found {
+				t.Fatal("session record not found")
+			}
+			s.prepareCodeModeAuthority(tc.key, entry)
+			ck, sk := s.codeModeCapabilityKeys(tc.key, entry, true)
+			docVisible := discoveryToolNames(s.codeModeDiscoveryTools(tc.key, entry, true))["whiteboard.query"]
+			catalogVisible := discoveryToolNames(s.codeModeVisibleTools(tc.key, entry, true, ck, sk))["whiteboard.query"]
+			if docVisible != catalogVisible {
+				t.Fatalf("ws/doc=%v, catalog=%v", docVisible, catalogVisible)
+			}
+			block, _, _ := s.codeModeCatalog(tc.key, entry, found)
+			catalogBlockVisible := strings.Contains(block, "namespace whiteboard {") && strings.Contains(block, "function query(")
+			if catalogBlockVisible != docVisible {
+				t.Fatalf("rendered catalog contains whiteboard.query=%v, ws/doc=%v", catalogBlockVisible, docVisible)
+			}
+			assertDocVisibility(t, s, tc.key, "whiteboard.query", docVisible)
+		})
+	}
+
+	render := HostedRender{Harness: "claude"}
+	for _, key := range []string{top, marked} {
+		manual, err := RenderLeadManual(os.Environ(), s.root, render, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if renderedWhiteboardQueryVisible(manual) {
+			continue
+		}
+		t.Fatalf("hosted lead manual omitted whiteboard.query for %s", key)
+	}
+	for _, key := range []string{top, marked} {
+		restore, err := RenderHostedRestoreBundle(os.Environ(), s.root, render, key, "restart", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !renderedWhiteboardQueryVisible(restore) {
+			t.Fatalf("hosted lead restore omitted whiteboard.query for %s", key)
+		}
+	}
+	workerEnv := append(os.Environ(),
+		wsagent.EnvAgentSessionKey+"="+child,
+		wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly),
+		envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
+	)
+	workerBlock, err := RenderWorkerToolCatalog(workerEnv, s.root, render, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renderedWhiteboardQueryVisible(workerBlock) {
+		t.Fatal("ordinary child catalog advertised whiteboard.query")
+	}
+}
+
+func renderedWhiteboardQueryVisible(text string) bool {
+	return strings.Contains(text, "namespace whiteboard {") && strings.Contains(text, "function query(")
+}
+
 func TestCodeModeCatalogTier1ChangesRemainFull(t *testing.T) {
 	s, key := doTestServer(t)
 	enableCatalogMode(t, s, key)

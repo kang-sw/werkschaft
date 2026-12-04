@@ -21,7 +21,7 @@ const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations,
 
 type codeCatalogKey struct {
 	Role                                                                               toolRole
-	TopLevelLead, SubleadMarked                                                        bool
+	TopLevelLead                                                                       bool
 	CompanionRole, CompanionPosture                                                    string
 	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
 	ExecCutover                                                                        string
@@ -43,7 +43,6 @@ type codeModeCatalogCache struct {
 	// Authority that requires profile/marker recovery is prepared only by the
 	// explicit renderer, never by the tool-response interception path.
 	support     map[string]string
-	subleads    map[string]bool
 	renderCount uint64
 }
 
@@ -66,13 +65,9 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
 	if entry.scope == roleLead && entry.parent != "" {
-		_, marked := s.subleadBoardFor(key, entry)
-		s.codeCatalog.mu.Lock()
-		if s.codeCatalog.subleads == nil {
-			s.codeCatalog.subleads = map[string]bool{}
-		}
-		s.codeCatalog.subleads[key] = marked
-		s.codeCatalog.mu.Unlock()
+		// Warm the session-store marker cache; the catalog uses the shared live
+		// whiteboard gate below instead of copying this answer into its key.
+		_, _ = s.subleadBoardFor(key, entry)
 	}
 	if entry.scope != roleDelegate || entry.parent != "" {
 		return
@@ -99,9 +94,6 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	descriptor := s.connectionDescriptor()
 	forward := s.codeModeWorkerForwards
-	s.codeCatalog.mu.RLock()
-	marked := s.codeCatalog.subleads[key]
-	s.codeCatalog.mu.RUnlock()
 	posture := ""
 	if s.companion != nil && entry.companionRole != "" {
 		posture = s.companion.CompanionPosture(key)
@@ -122,7 +114,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		}
 	}
 	ck := codeCatalogKey{
-		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), SubleadMarked: marked,
+		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(),
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
@@ -199,8 +191,10 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
 			continue
 		}
-		if isWhiteboardTool(name) && !ck.TopLevelLead && !ck.SubleadMarked {
-			continue
+		if isWhiteboardTool(name) {
+			if _, refusal := s.whiteboardToolAccess(name, key, entry); refusal != "" {
+				continue
+			}
 		}
 		if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !ck.TopLevelLead && !support[name] {
 			continue
