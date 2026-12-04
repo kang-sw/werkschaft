@@ -206,7 +206,7 @@ func hoverChild(agents []wslive.Agent) *railActivity {
 	running := 0
 	for i := range agents {
 		a := &agents[i]
-		if a.Status != wslive.StatusRunning || (a.ParentID != "" && a.ParentID != a.ID && known[a.ParentID]) {
+		if !activeChild(*a) || (a.ParentID != "" && a.ParentID != a.ID && known[a.ParentID]) {
 			continue
 		}
 		running++

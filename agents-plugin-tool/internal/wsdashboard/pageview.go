@@ -257,7 +257,7 @@ func (v SessionView) Tasks() int { return v.Background + v.Monitors }
 func (t TreeView) agentsWhere(running bool) []AgentNode {
 	var out []AgentNode
 	for _, a := range t.Agents {
-		if a.IsRunning() == running {
+		if a.IsActive() == running {
 			out = append(out, a)
 		}
 	}
@@ -326,6 +326,12 @@ func (p AgentPanel) CtxMaxText() string  { return compactTokens(p.CtxMax) }
 
 // IsRunning reports a running agent.
 func (a AgentNode) IsRunning() bool { return a.Status == wslive.StatusRunning }
+
+// activeChild includes live dependency waits without changing the legacy wire status.
+// Holding already excludes closed children in the live snapshot projection.
+func activeChild(a wslive.Agent) bool { return a.Status == wslive.StatusRunning || a.Holding }
+
+func (a AgentNode) IsActive() bool { return activeChild(a.Agent) }
 
 // EndedStatus is the localized status key suffix for an ended row. A row with
 // running background work shows "background".
