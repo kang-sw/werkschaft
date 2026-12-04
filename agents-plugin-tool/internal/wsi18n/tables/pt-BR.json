@@ -3036,7 +3036,7 @@
   "js.settings.key.compaction.lead_mode.label": "Modo de compactação do líder",
   "js.settings.key.compaction.native_fallback_percent.description": "Fallback automático para compactação nativa como porcentagem do limite rígido do agente principal (mínimo de 100%).",
   "js.settings.key.compaction.native_fallback_percent.label": "Limite de fallback nativo",
-  "js.settings.key.compaction.summary_mode.description": "Usar o resumo do agente hospedado (self, padrão) ou o resumidor dedicado do pool (pooled).",
+  "js.settings.key.compaction.summary_mode.description": "Usar o resumidor dedicado do pool (pooled, padrão) ou o resumo do agente hospedado (self).",
   "js.settings.key.compaction.summary_mode.label": "Origem do resumo de compactação",
   "js.settings.key.compaction.worker_advisory.description": "Uso do contexto a partir do qual o executor recebe a recomendação de compactar.",
   "js.settings.key.compaction.worker_advisory.label": "Limite do aviso de compactação do executor",

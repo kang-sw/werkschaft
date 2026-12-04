@@ -3036,7 +3036,7 @@
   "js.settings.key.compaction.lead_mode.label": "Modo de compactación del responsable",
   "js.settings.key.compaction.native_fallback_percent.description": "Respaldo automático mediante compactación nativa como porcentaje del umbral estricto del agente principal (mínimo 100 %).",
   "js.settings.key.compaction.native_fallback_percent.label": "Umbral de respaldo nativo",
-  "js.settings.key.compaction.summary_mode.description": "Usar el resumen del agente alojado (self, predeterminado) o el resumidor dedicado del pool (pooled).",
+  "js.settings.key.compaction.summary_mode.description": "Usar el resumidor dedicado del pool (pooled, predeterminado) o el resumen del agente alojado (self).",
   "js.settings.key.compaction.summary_mode.label": "Origen del resumen de compactación",
   "js.settings.key.compaction.worker_advisory.description": "Uso de contexto a partir del cual se recomienda compactar al trabajador.",
   "js.settings.key.compaction.worker_advisory.label": "Umbral de aviso de compactación del trabajador",

@@ -3036,7 +3036,7 @@
   "js.settings.key.compaction.lead_mode.label": "リード圧縮モード",
   "js.settings.key.compaction.native_fallback_percent.description": "リードの強制圧縮しきい値に対する、ネイティブ圧縮へ自動的に切り替える割合（100%以上）。",
   "js.settings.key.compaction.native_fallback_percent.label": "ネイティブフォールバックのしきい値",
-  "js.settings.key.compaction.summary_mode.description": "ホストされたエージェントの自己要約（self、既定）または専用プール要約器（pooled）を使用します。",
+  "js.settings.key.compaction.summary_mode.description": "専用プール要約器（pooled、既定）またはホストされたエージェントの自己要約（self）を使用します。",
   "js.settings.key.compaction.summary_mode.label": "圧縮要約の方式",
   "js.settings.key.compaction.worker_advisory.description": "ワーカーに圧縮を勧めるコンテキスト使用量です。",
   "js.settings.key.compaction.worker_advisory.label": "ワーカー圧縮の勧告しきい値",

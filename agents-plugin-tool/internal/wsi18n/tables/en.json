@@ -3036,7 +3036,7 @@
   "js.settings.key.compaction.lead_mode.label": "Lead compaction mode",
   "js.settings.key.compaction.native_fallback_percent.description": "Automatic native compaction fallback as a percentage of the lead hard threshold (at least 100%).",
   "js.settings.key.compaction.native_fallback_percent.label": "Native fallback threshold",
-  "js.settings.key.compaction.summary_mode.description": "Use the hosted agent’s self-summary (self, default) or the dedicated pooled summarizer (pooled).",
+  "js.settings.key.compaction.summary_mode.description": "Use the dedicated pooled summarizer (pooled, default) or the hosted agent’s self-summary (self).",
   "js.settings.key.compaction.summary_mode.label": "Compaction summary source",
   "js.settings.key.compaction.worker_advisory.description": "Context usage at which a worker is advised to compact.",
   "js.settings.key.compaction.worker_advisory.label": "Worker compaction advisory threshold",

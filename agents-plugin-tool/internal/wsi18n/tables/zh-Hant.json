@@ -3036,7 +3036,7 @@
   "js.settings.key.compaction.lead_mode.label": "主工作階段壓縮模式",
   "js.settings.key.compaction.native_fallback_percent.description": "自動回退至原生壓縮的閾值，以主代理強制壓縮閾值的百分比表示（至少為 100%）。",
   "js.settings.key.compaction.native_fallback_percent.label": "原生回退閾值",
-  "js.settings.key.compaction.summary_mode.description": "使用託管代理的自我摘要（self，預設）或專用池化摘要器（pooled）。",
+  "js.settings.key.compaction.summary_mode.description": "使用專用池化摘要器（pooled，預設）或託管代理的自我摘要（self）。",
   "js.settings.key.compaction.summary_mode.label": "壓縮摘要來源",
   "js.settings.key.compaction.worker_advisory.description": "開始建議工作代理程式壓縮的內容用量。",
   "js.settings.key.compaction.worker_advisory.label": "工作代理程式壓縮建議臨界值",

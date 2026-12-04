@@ -1074,7 +1074,7 @@ func (c *conv) compactIdle() bool {
 		c.compactPending = nil
 		c.notifyLeadBusy()
 		c.turnDaemonInternal = true
-		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled() {
+		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled(req) {
 			req.stage1 = false
 			if req.lead == nil {
 				req.lead = emptyWorkerSummary()
@@ -1509,7 +1509,7 @@ func stage1CompactionPrompt() string {
 // lead or ws-mode worker: builds the checkpoint, replaces the holder, and
 // records the explicit audit cut before sending any input to the replacement.
 func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool, error) {
-	c.cancelSummaryRotation()
+	c.cancelSummaryRotation(errSummarySuperseded)
 	rec := c.record()
 	var (
 		rp  ResolvedProfile
@@ -2252,7 +2252,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		return
 	}
 	if c.summaryPending != nil {
-		c.cancelSummaryRotation()
+		c.cancelSummaryRotation(errSummarySuperseded)
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 	}
