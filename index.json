@@ -519,9 +519,6 @@
     "261203-feat-ws-dashboard-loaf-phase3-board-swap-slicing": {
       "registered_at": "2026-12-02T22:52:12Z"
     },
-    "261203-refactor-ws-dashboard-board-overview-translucent-overlay": {
-      "registered_at": "2026-12-02T22:30:08Z"
-    },
     "261203-refactor-ws-view-js-modular-ts-bundle": {
       "registered_at": "2026-12-02T22:52:51Z",
       "lease": {
@@ -560,7 +557,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T03:38:37Z"
+        "touched_at": "2026-12-04T03:42:07Z",
+        "impl": {
+          "branch": "impl/develop/gas-gush-skied"
+        }
       }
     },
     "261204-feat-tier-routing-triage-group-split": {
