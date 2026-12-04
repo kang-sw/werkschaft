@@ -54,7 +54,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID:
+		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey:
 			continue
 		}
 		kept = append(kept, kv)

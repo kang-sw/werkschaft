@@ -1,6 +1,18 @@
 package mcp
 
-import "github.com/kang-sw/devenv/internal/wsconfig"
+import (
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+// connectionSessionKey selects configuration and discovery identity only.
+// A worker key must never grant the authority of hostedSessionKey.
+func (s *Server) connectionSessionKey() string {
+	if key := s.hostedSessionKey(); key != "" {
+		return key
+	}
+	return s.getenv(wsagent.EnvAgentSessionKey)
+}
 
 // codeModeEnabled latches discovery for the connection. Initialization may
 // supply a harness after an early inventory probe; only that transition retries.
@@ -11,7 +23,7 @@ func (s *Server) codeModeEnabled() bool {
 	if s.codeModeResolved && (s.codeModeHarness != "" || harness == "") {
 		return s.codeModeOn
 	}
-	s.codeModeOn = s.resolveCodeMode(s.hostedSessionKey())
+	s.codeModeOn = s.resolveCodeMode(s.connectionSessionKey())
 	if s.codeModeOn {
 		s.initCodeModeConnection()
 	}
@@ -32,7 +44,7 @@ func (s *Server) resolveCodeMode(key string) bool {
 }
 
 func (s *Server) codeModeEnabledForKey(sessionKey string) bool {
-	if sessionKey == "" || sessionKey == s.hostedSessionKey() {
+	if sessionKey == "" || sessionKey == s.connectionSessionKey() {
 		return s.codeModeEnabled()
 	}
 	return s.resolveCodeMode(sessionKey)

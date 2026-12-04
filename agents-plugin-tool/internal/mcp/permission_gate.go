@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -39,6 +40,15 @@ func (s *Server) readOnlyAuthority() bool {
 		return level != wsfs.AuthorityFull && level != wsfs.AuthorityWorkdirWrite
 	}
 	return wsagent.PermissionLevel(strings.TrimSpace(s.getenv(wsagent.EnvPermissionLevel))) == wsagent.PermissionReadOnly
+}
+
+// readOnlyChildSafeRefusal is shared by ws/do execution and its discovery
+// surfaces. Non-code-mode ws/call retains its existing permission contract.
+func (s *Server) readOnlyChildSafeRefusal(name string) string {
+	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) {
+		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
+	}
+	return ""
 }
 
 // readOnlyRefusedExecForm reports an exec launch form a read-only worker

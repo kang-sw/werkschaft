@@ -606,6 +606,9 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 	hostedSessionEnv(t, "hosted-key")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv(wsagent.EnvPermissionLevel, string(wsagent.PermissionReadOnly))
+	for _, name := range []string{wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
+		t.Setenv(name, "ambient-worker-value")
+	}
 	root := t.TempDir()
 	before := NewServer(root, "test")
 	if got := before.hostedSessionKey(); got != "hosted-key" {
@@ -616,7 +619,7 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 	}
 	before.Close()
 	DropHarnessSessionEnv()
-	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPermissionLevel} {
+	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPermissionLevel, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
 		if value, ok := os.LookupEnv(name); ok {
 			t.Fatalf("%s still set to %q", name, value)
 		}
