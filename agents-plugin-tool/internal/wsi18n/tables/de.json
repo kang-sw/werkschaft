@@ -115,7 +115,7 @@
   "cvgal.wheel.title": "Mausrad über dieser Leiste drehen, um zum vorherigen oder nächsten Tab zu wechseln",
   "js.cvgal.add.menu": "Neuer Tab",
   "js.cvgal.add.sub": "Terminal · Dateien · Web",
-  "js.cvgal.main.sub": "Page 0 · immer geöffnet, nicht schließbar",
+  "js.cvgal.main.sub": "Seite 0 · immer geöffnet, nicht schließbar",
   "js.cvgal.split": "Geteilter Tab",
   "js.cvgal.kind.terminal": "Terminal",
   "js.cvgal.kind.explorer": "Dateien",

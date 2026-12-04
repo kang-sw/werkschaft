@@ -540,12 +540,17 @@
   // closing asks before a running shell ends, then closes the terminal
   // through the daemon; the card goes when the daemon has. An exited
   // shell closes without the question (the close removes its holder).
+  // Returns "pending" once the daemon close is in flight so callers neither
+  // invoke c.close() synchronously nor treat it as a user cancellation.
   async function closing(c, opener) {
     var s = c.t, tid = c.data.tid;
     if (s.gone) return true;
-    if (s.closing || !hooks.post) return false;
+    if (s.closing) return "pending";
+    if (!hooks.post) return false;
     if (!s.exited && !(await window.wsConfirm(wsT("js.term.confirm"), { opener: opener }))) return false;
-    if (c.t !== s || s.gone || s.closing || c.data.tid !== tid || !c.el.isConnected) return false;
+    if (c.t !== s || c.data.tid !== tid || !c.el.isConnected) return false;
+    if (s.gone) return true;
+    if (s.closing) return "pending";
     s.closing = true;
     hooks.post("terminals/" + encodeURIComponent(tid) + "/close", {}, function (ok, v) {
       if (c.t !== s || s.gone || c.data.tid !== tid) return;
@@ -553,7 +558,7 @@
       if (ok || /unknown terminal/.test(v)) gone(c);
       else toast(wsT("js.term.closefail", v));
     });
-    return false;
+    return "pending";
   }
   function maximized(c) { return c.el.hasAttribute("data-max"); }
 

@@ -37,7 +37,9 @@ CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvX = {' +
   ' at: function (u, x, y, tab) { return cvDropAt(x, y, { unit: u, tab: tab || null }); },' +
   ' over: function (u, x, y, tab, globalOk) { dg = { unit: u, el: u.el, tab: tab || null, globalOk: !!globalOk }; over(x, y); var to = dg.to; dg = null; return { to: to, lit: lit }; },' +
   ' drop: function (u, x, y, tab, head) { dg = { unit: u, el: u.el, head: head || u.el, tab: tab || null, id: 1, on: true, timer: 0 }; over(x, y); dragEnd({ type: "pointerup", pointerId: 1 }); },' +
-  ' applyGlobal: function (snap) { applyGlobalSnapshot(snap, false); }' +
+  ' applyGlobal: function (snap) { applyGlobalSnapshot(snap, false); },' +
+  ' demote: function (panel) { return demoteGlobalToSession(panel); },' +
+  ' dock: function (u, tab, target, zone, idx) { return cvDock(u, tab, target, zone, idx); }' +
   ' };\n})();');
 function pick(o, keys) { if (!o) return o; var r = {}; keys.forEach(function (k) { if (k in o) r[k] = o[k]; }); return r; }
 function box(el, l, t, r, b) {
@@ -222,6 +224,45 @@ function layout() {
   page.win.cvX.drop(bg4, 45, 10);
   var bg4Tab = page.W.convo.active();
   check("strip drop from unified board reveals convo", [shows, page.dbody.getAttribute("data-tab"), cvDot(bg4Tab).classList.contains("active"), activeMirror()], [["convo"], "convo", true, []]);
+
+  // F3: demoteGlobalToSession when the matching card is already docked in #conv-strip
+  // must keep it in #conv-strip (never pin into #bgal, and never undock to #bcol on error).
+  var fetchOk = false, origFetch = globalThis.fetch;
+  globalThis.fetch = page.win.fetch = function () {
+    return Promise.resolve({
+      ok: fetchOk,
+      status: fetchOk ? 200 : 500,
+      json: function () { return Promise.resolve(fetchOk ? { ok: true, rev: 2, writable: true, panels: [], presets: [] } : { ok: false, error: "boom" }); }
+    });
+  };
+  page.win.WsWeb = { open: function () { return bg4; } };
+  page.W.convo.activate("main");
+  var demoteErr = await page.win.cvX.demote({ id: "gp-web", kind: "web", title: "Docs", data: { url: "https://example.org" } });
+  check("demote error keeps convo-docked card in #conv-strip", [demoteErr, bg4.convo, bg4.pinned, page.W.convo.holds(bg4.el)], [false, true, 0, true]);
+  fetchOk = true;
+  var demoteOk = await page.win.cvX.demote({ id: "gp-web", kind: "web", title: "Docs", data: { url: "https://example.org" } });
+  globalThis.fetch = origFetch;
+  check("demote success keeps convo-docked card in #conv-strip and reveals its tab", [demoteOk, bg4.convo, bg4.pinned, page.W.convo.holds(bg4.el), page.W.convo.active()], [true, true, 0, true, bg4Tab]);
+
+  // M3: cvDock fires u.k.pinned(u) only on unpinned->docked transition, not on already-docked moves.
+  var pinCalls = [];
+  page.W.register("trackpin", {
+    open: function (c) { c.title({ icon: "file", name: c.id }); },
+    pinned: function (c) { pinCalls.push([c.id, c.convo, c.pinned]); }
+  });
+  var tpFlow = page.W.open("trackpin", {});
+  page.win.cvX.dock(tpFlow);
+  check("cvDock notifies pinned on flow->convo transition", pinCalls.length, 1);
+  // Moving an already-convo card into another convo tab must not re-fire pinned.
+  page.win.cvX.dock(tpFlow, "a", "c:l", "bottom");
+  check("cvDock skips pinned on in-strip split", pinCalls.length, 1);
+  // Moving a #bgal-pinned card to #conv-strip must not re-fire pinned.
+  var tpGal = page.W.open("trackpin", {});
+  tpGal.pin(true);
+  check("bgal pin fires pinned once", pinCalls.length, 2);
+  page.win.cvX.dock(tpGal);
+  check("cvDock skips pinned on bgal->convo cross-zone move", pinCalls.length, 2);
+
   if (bad.length) { console.error(bad.join("\n")); process.exitCode = 1; }
 })().catch(function (e) { console.error(e.stack); process.exitCode = 1; });
 function cvDot(id) { return page.cvDots.querySelector('[data-tab-id="' + id + '"]'); }
@@ -508,6 +549,81 @@ function setup(p) {
   decisions.shift()(true);
   await flushMicrotasks();
   check("confirming second closes remaining card and removes tab", [page.W.list("guarded").length, page.W.convo.tabs().length, page.W.convo.active()], [0, 1, "main"]);
+
+  // F1: cvCloseDot with terminal.js's real async-"pending" contract: confirming
+  // the first terminal dispatches async close and returns "pending" (never closing
+  // synchronously), then sequentially prompts the second; exited shells also return
+  // "pending" without prompting and continue to the next terminal.
+  var asyncPrompts = [], asyncConfirm = [], asyncPosts = [];
+  store = { "cards.convo": convRecord([{ id: "split-async", root: { axis: "row", ratio: 0.5, a: { card: "at1" }, b: { card: "at2" } } }],
+    [{ id: "at1", kind: "asyncterm", data: { exited: false } }, { id: "at2", kind: "asyncterm", data: { exited: false } }], "split-async") };
+  boot(store, empty, { convo: true, setup: function (p) {
+    p.W.register("asyncterm", {
+      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
+      closing: async function (c) {
+        if (!c.data.exited) {
+          asyncPrompts.push(c.id);
+          var ok = await new Promise(function (resolve) { asyncConfirm.push(resolve); });
+          if (!ok) return false;
+        }
+        asyncPosts.push({ id: c.id, finish: function () { c.close(); } });
+        return "pending";
+      }
+    });
+  }});
+  var asyncCloseBtn = page.cvDots.querySelector('[data-tab-id="split-async"]').parentNode.querySelector(".conv-dot-close");
+  asyncCloseBtn.fire("click", { stopPropagation: function () {} });
+  await flushMicrotasks();
+  check("async confirm starts on first terminal only", [asyncPrompts, asyncConfirm.length, asyncPosts.length], [["at1"], 1, 0]);
+  asyncConfirm.shift()(true);
+  await flushMicrotasks();
+  check("confirming first returns pending (not sync-closed) and prompts second", [asyncPrompts, asyncPosts.map(function (x) { return x.id; }), page.W.list("asyncterm").length, asyncConfirm.length], [["at1", "at2"], ["at1"], 2, 1]);
+  asyncConfirm.shift()(true);
+  await flushMicrotasks();
+  check("confirming second posts both async closes", [asyncPosts.map(function (x) { return x.id; }), page.W.list("asyncterm").length], [["at1", "at2"], 2]);
+  asyncPosts.shift().finish();
+  asyncPosts.shift().finish();
+  await flushMicrotasks();
+  check("daemon close callbacks remove both cards and close tab", [page.W.list("asyncterm").length, page.W.convo.tabs().length, page.W.convo.active()], [0, 1, "main"]);
+
+  // Exited first terminal + running second terminal on split tab.
+  asyncPrompts = []; asyncConfirm = []; asyncPosts = [];
+  store = { "cards.convo": convRecord([{ id: "split-mix", root: { axis: "row", ratio: 0.5, a: { card: "ex1" }, b: { card: "run2" } } }],
+    [{ id: "ex1", kind: "asyncterm", data: { exited: true } }, { id: "run2", kind: "asyncterm", data: { exited: false } }], "split-mix") };
+  boot(store, empty, { convo: true, setup: function (p) {
+    p.W.register("asyncterm", {
+      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
+      closing: async function (c) {
+        if (!c.data.exited) {
+          asyncPrompts.push(c.id);
+          var ok = await new Promise(function (resolve) { asyncConfirm.push(resolve); });
+          if (!ok) return false;
+        }
+        asyncPosts.push({ id: c.id, finish: function () { c.close(); } });
+        return "pending";
+      }
+    });
+  }});
+  var mixCloseBtn = page.cvDots.querySelector('[data-tab-id="split-mix"]').parentNode.querySelector(".conv-dot-close");
+  mixCloseBtn.fire("click", { stopPropagation: function () {} });
+  await flushMicrotasks();
+  check("exited first terminal posts pending and prompts second running terminal", [asyncPosts.map(function (x) { return x.id; }), asyncPrompts, asyncConfirm.length], [["ex1"], ["run2"], 1]);
+  asyncConfirm.shift()(true);
+  await flushMicrotasks();
+  check("confirming second posts both", asyncPosts.map(function (x) { return x.id; }), ["ex1", "run2"]);
+  asyncPosts.shift().finish(); asyncPosts.shift().finish();
+  await flushMicrotasks();
+  check("mixed split closes cleanly", [page.W.list("asyncterm").length, page.W.convo.tabs().length], [0, 1]);
+
+  // M1: absent #conv-right-group must never throw in cvMirrorClick / cvDotOf / cvStripKey.
+  if (page.cvRight && page.cvRight.parentNode) page.cvRight.parentNode.removeChild(page.cvRight);
+  var fakeRight = page.doc.createElement("button");
+  fakeRight.setAttribute("data-cv-right", "board");
+  fakeRight.setAttribute("data-pos", "-1");
+  page.cvStrip.fire("keydown", { target: fakeRight, key: "ArrowLeft", preventDefault: function () {} });
+  page.cvStrip.fire("keydown", { target: page.cvMain, key: "Home", preventDefault: function () {} });
+  check("absent #conv-right-group survives strip keyboard events", page.W.convo.active(), "main");
+
   if (bad.length) { console.error(bad.join("\n")); process.exitCode=1; }
 })().catch(function(e){console.error(e.stack);process.exitCode=1;});
 `

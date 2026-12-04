@@ -48,13 +48,14 @@
     cvSyncUnified();
     revealPanes();
   }
-  // setCtab is the former column tabs' hook ("convo" | "files" | "term"),
-  // not kept across a reload: the gallery runtime shows Page 0 or the first
-  // page holding that kind of card; without it, Page 0.
+  // setCtab is the former column tabs' hook ("convo" | "files" | "term"):
+  // the gallery runtime shows Page 0 or the first page holding that kind of
+  // card; during bootPanes it preserves the persisted active tab restored by
+  // mountBoardCards, and without the runtime falls back to Page 0.
   function setCtab(t) {
     var cv = cvApi();
     if (cv && (t === "files" || t === "term")) cv.focusKind(t === "files" ? "explorer" : "terminal", true);
-    else if (cv) cv.activate("main");
+    else if (cv) { if (typeof bootingPanes === "undefined" || !bootingPanes) cv.activate("main"); }
     else cvShowMain();
     cvSyncDots();
     revealPanes();

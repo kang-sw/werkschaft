@@ -449,7 +449,8 @@
     c.maxBtn.addEventListener("click", function () { maximize(c); });
     c.minBtn.addEventListener("click", function () { maximize(null); });
     c.closeBtn.addEventListener("click", async function () {
-      if (!c.k.closing || (await c.k.closing(c, c.closeBtn)) !== false) c.close();
+      var go = c.k.closing ? await c.k.closing(c, c.closeBtn) : true;
+      if (go !== false && go !== "pending") c.close();
     });
     c.wireGrip();
     c.paint();

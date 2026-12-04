@@ -213,3 +213,11 @@ test("outboxBubble renders steertag without [data-steer] when steer=true and fal
   assert.equal(fallbackEl.querySelector(".heldtag.steertag"), null);
   assert.equal(fallbackEl.querySelector("[data-steer]").getAttribute("data-steer"), "S2");
 });
+
+test("outboxSync drops optimistic entry A when a full-replace render carries B with data-steered-from=A", () => {
+  const { ctx, root } = fixture();
+  root.appendChild(parse('<div class="msg user held" data-entry="B" data-steered-from="A"></div>')[0]);
+  ctx.outboxSync();
+  assert.equal(ctx.outbox.length, 0);
+  assert.deepEqual(root.children.map(c => c.getAttribute("data-entry")), ["B"]);
+});

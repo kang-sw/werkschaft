@@ -133,11 +133,11 @@
   function cvDock(u, tab, target, zone, idx) {
     if (!cv || cvGuard(tab)) return false;
     if (u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
-    var ref = refOf(u), next = tab ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref, idx);
+    var wasDocked = docked(u), ref = refOf(u), next = tab ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref, idx);
     if (next === cv) return false;
     cv = next; gal = G.undock(gal, ref); u.convo = true; u.pinned = 0;
     cvSync(); cvPersist(); sync(); arrange(u); persist(); u.paint && u.paint();
-    if (u.k && u.k.pinned) u.k.pinned(u);
+    if (!wasDocked && u.k && u.k.pinned) u.k.pinned(u);
     if (opt.convo && opt.convo.show) opt.convo.show("convo");
     cvPaintStrip();
     cvNotify();
