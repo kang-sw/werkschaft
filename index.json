@@ -502,7 +502,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T15:01:24Z"
+        "touched_at": "2026-12-04T15:03:59Z",
+        "impl": {
+          "branch": "impl/develop/chain-plow-geek"
+        }
       }
     },
     "261204-feat-usage-popover-multi-account-rows-and-hold-switch": {
