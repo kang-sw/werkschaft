@@ -33,6 +33,21 @@ func worktreePageFixture(t *testing.T, options ...func(*DaemonOptions)) (*pageFi
 	return f, root, linked
 }
 
+// stripAppearanceFontsBootstrap drops the head's synchronous font bootstrap (an
+// inline script that must run before CSS) so markup checks still stop at the
+// first page script after the body markup.
+func stripAppearanceFontsBootstrap(page string) string {
+	start := strings.Index(page, "<script>")
+	if start < 0 {
+		return page
+	}
+	end := strings.Index(page[start:], "</script>")
+	if end < 0 || !strings.Contains(page[start:start+end], "ws_dashboard_fonts") {
+		return page
+	}
+	return page[:start] + page[start+end+len("</script>"):]
+}
+
 func TestWorktreePageGuardsAndTemplate(t *testing.T) {
 	// This route reads Git and renders cold assets; the health client's
 	// 500 ms deadline is too short under the race detector.
@@ -58,7 +73,7 @@ func TestWorktreePageGuardsAndTemplate(t *testing.T) {
 			t.Fatalf("worktree shell = %d, expected its own frame", code)
 		}
 		code, page := get(t, f.base+route+"?frame=1")
-		markup := strings.Split(page, "<script>")[0]
+		markup := strings.Split(stripAppearanceFontsBootstrap(page), "<script>")[0]
 		if code != http.StatusOK {
 			t.Fatalf("worktree frame = %d: %s", code, page)
 		}
@@ -106,7 +121,7 @@ func TestWorktreePageGuardsAndTemplate(t *testing.T) {
 		}
 	}
 	gitRun(t, linked, "checkout", "--detach", "-q")
-	if code, page := get(t, f.base+worktreePagePath(linked)+"?frame=1"); code != http.StatusOK || !strings.Contains(strings.Split(page, "<script>")[0], `</svg>detached HEAD</b>`) {
+	if code, page := get(t, f.base+worktreePagePath(linked)+"?frame=1"); code != http.StatusOK || !strings.Contains(strings.Split(stripAppearanceFontsBootstrap(page), "<script>")[0], `</svg>detached HEAD</b>`) {
 		t.Errorf("detached header = %d, want detached branch marker", code)
 	}
 	pooled := filepath.Join(filepath.Dir(root), ".ws-worktrees", filepath.Base(root), "hidden")
