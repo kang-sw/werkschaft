@@ -520,7 +520,7 @@
   padding: 0 4px;
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 11%, transparent);
-  font: .92em var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font: .92em var(--wb-mono);
   overflow-wrap: anywhere;
   word-break: normal;
 }
@@ -531,7 +531,7 @@
   border-radius: 8px;
   overflow-x: auto;
   background: color-mix(in srgb, currentColor 9%, transparent);
-  font: 12px/1.45 var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font: 12px/1.45 var(--wb-mono);
   white-space: pre;
 }
 

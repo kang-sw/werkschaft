@@ -83,7 +83,7 @@
 .tk .wk-edit .tb .wk-base { flex: none; }
 
 /* ===== CC & assign picker modal (#tkpm) ===== */
-.tk.tk-pm { padding: 0; border: 0; background: transparent; color: var(--wb-fg); max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: visible; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; }
+.tk.tk-pm { padding: 0; border: 0; background: transparent; color: var(--wb-fg); max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: visible; font: 13px/1.45 var(--wb-sans); }
 .tk.tk-pm:not([open]) { display: none; }
 .tk.tk-pm::backdrop { background: var(--tk-backdrop); }
 .tk.tk-pm .pm-dlg { background: var(--wb-bg); border: 1px solid var(--wb-line); border-radius: 12px; box-shadow: var(--wb-shadow-hi); display: flex; flex-direction: column; overflow: hidden; height: min(640px, calc(100vh - 24px)); min-height: min(520px, calc(100vh - 24px)); width: min(560px, calc(100vw - 24px)); }

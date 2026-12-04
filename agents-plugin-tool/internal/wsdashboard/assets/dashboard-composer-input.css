@@ -12,7 +12,7 @@
 .wsc-mention, .wsc-selection, .wsc-pick { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
 .wsc-console { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
 .wsc-mailbox { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); font-weight: 600; }
-.composer textarea, .composer textarea + .wsc-editor { font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; color: inherit; background: var(--wb-muted); border: 0; border-radius: 10px; padding: 8px 10px; resize: none; min-height: 38px; max-height: 160px; width: 100%; display: block; }
+.composer textarea, .composer textarea + .wsc-editor { font: 13.5px/1.45 var(--wb-sans); color: inherit; background: var(--wb-muted); border: 0; border-radius: 10px; padding: 8px 10px; resize: none; min-height: 38px; max-height: 160px; width: 100%; display: block; }
 /* Contenteditable blocks already size to their content; JS must not fix height. */
 .composer textarea + .wsc-editor { box-sizing: border-box; overflow: auto; }
 #ctext { field-sizing: content; }
@@ -24,7 +24,7 @@
    (the textarea's scrollbar) in step */
 .cfield { position: relative; min-width: 0; background: var(--wb-muted); border-radius: 10px; }
 .composer .cfield textarea { position: relative; background: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
-.chl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; padding: 8px 10px; border-radius: 10px; font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
+.chl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; padding: 8px 10px; border-radius: 10px; font: 13.5px/1.45 var(--wb-sans); white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
 /* Legacy textarea sizing: measure text/placeholder in the layer's geometry,
    out of sight, without resetting the visible field's height. */
 .chl.chm { bottom: auto; height: auto; overflow: visible; visibility: hidden; }
@@ -39,7 +39,7 @@
 /* the slash-command picker's rows: /name, the description, the source muted;
    a heading over each layer when the host tells who may invoke a command */
 .wsm-head { padding: 6px 8px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
-.wsm-desc { flex: 1 1 auto; min-width: 0; font: 11.5px system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wsm-desc { flex: 1 1 auto; min-width: 0; font: 11.5px var(--wb-sans); color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wsm-src { flex: none; margin-left: auto; font-size: 10.5px; color: var(--wb-muted-fg); opacity: .8; }
 /* the composer's slash-command selection: a capsule before the message box,
    whose text is then the command's arguments */

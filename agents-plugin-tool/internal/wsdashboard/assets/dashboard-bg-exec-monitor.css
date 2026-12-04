@@ -15,7 +15,7 @@
   color: var(--wb-fg);
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
   overflow: hidden;
-  font: 12.5px/1.45 var(--wb-sans, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif);
+  font: 12.5px/1.45 var(--wb-sans);
 }
 .bgpop[hidden] { display: none !important; }
 .bgpop *, .bgpop *::before, .bgpop *::after { box-sizing: border-box; }
