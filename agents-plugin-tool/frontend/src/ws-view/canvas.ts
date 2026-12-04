@@ -1,4 +1,4 @@
-import { cameraTransform, settleCamera } from "./camera-render.ts";
+import { applyCameraTransform, cameraTransform, settleCamera } from "./camera-render.ts";
 import type { CanvasBuildDeps, MermaidBlockSpec, MermaidConfig, ViewNodeSpec, ViewBeatSpec } from "./types.ts";
 import { buildMermaidConfig, enqueueMermaid, getSharedMermaid, isDarkTheme, nextMermaidSeq, resolvePalette, viewT } from "./i18n-theme.ts";
 import { declaredFlowIds, diagramType, findNodeHost, isFlowDiagram, parseEdgeEndpoints, prepareMermaidSource } from "./mermaid-helpers.ts";
@@ -274,12 +274,10 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
       cam.tx = clamped.tx;
       cam.ty = clamped.ty;
       cam.k = 1;
-      world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
-      world.style.transform = cameraTransform(cam.tx, cam.ty, 1, global.devicePixelRatio || 1);
+      applyCameraTransform(world, cameraTransform(cam.tx, cam.ty, 1, global.devicePixelRatio || 1), !!(animate && !reducedMotion));
       resetBtn.hidden = !(overflows && manuallyPanned);
     } else {
-      world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
-      world.style.transform = cameraTransform(cam.tx, cam.ty, cam.k, global.devicePixelRatio || 1);
+      applyCameraTransform(world, cameraTransform(cam.tx, cam.ty, cam.k, global.devicePixelRatio || 1), !!(animate && !reducedMotion));
       resetBtn.hidden = true;
     }
     updateMinimapViewport();

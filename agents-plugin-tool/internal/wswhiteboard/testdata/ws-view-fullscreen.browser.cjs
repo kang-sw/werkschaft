@@ -329,6 +329,46 @@ const base = process.argv[2];
     await legacy.locator('.wsv-zoom-overlay:not([hidden])').waitFor();
     assert.equal(await modal.count(), 0);
     console.log('PASS Markdown lightbox regression and older-host local fallback');
+
+    // Exercise real transition event ordering and snapped no-ops at fractional DPR.
+    const motionPage = await browser.newPage({
+      viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1.25, reducedMotion: 'no-preference'
+    });
+    await motionPage.goto(base);
+    const motionFrame = await (await motionPage.locator('iframe.doc-frame').elementHandle()).contentFrame();
+    await motionFrame.waitForFunction(() => document.querySelectorAll('.wsv-mmd-svg svg').length === 3);
+    await motionFrame.locator('.wsv-canvas-shell').first().evaluate(shell => { shell.style.width = '400px'; });
+    await motionFrame.waitForFunction(() => {
+      const world = document.querySelector('.wsv-cam-world');
+      return !world.classList.contains('wsv-cam-anim');
+    });
+    await motionFrame.locator('.wsv-canvas-shell').first().evaluate(shell => {
+      const world = shell.querySelector('.wsv-cam-world');
+      window.cameraEvents = [];
+      for (const name of ['transitioncancel', 'transitionend']) {
+        world.addEventListener(name, ev => {
+          if (ev.target === world && ev.propertyName === 'transform')
+            window.cameraEvents.push({ name, armed: world.classList.contains('wsv-cam-anim') });
+        });
+      }
+      shell.querySelector('[data-cam="fit"]').click();
+    });
+    await motionFrame.waitForFunction(() => document.querySelector('.wsv-cam-world')
+      .getAnimations().some(a => a.transitionProperty === 'transform' && a.currentTime > 100));
+    await motionFrame.locator('.wsv-canvas-shell').first().evaluate(shell =>
+      shell.querySelector('[data-dock="fit"]').click());
+    await motionFrame.waitForFunction(() => window.cameraEvents.some(e => e.name === 'transitioncancel') &&
+      !document.querySelector('.wsv-cam-world').classList.contains('wsv-cam-anim'));
+    const canceled = await motionFrame.evaluate(() => window.cameraEvents.filter(e => e.name === 'transitioncancel'));
+    assert(canceled.every(e => e.armed), 'obsolete cancellation preserves replacement movement: ' + JSON.stringify(canceled));
+    await motionFrame.locator('.wsv-canvas-shell').first().evaluate(shell => {
+      shell.querySelector('[data-cam="reset"]').click();
+      shell.querySelector('[data-cam="reset"]').click();
+    });
+    assert.equal(await motionFrame.locator('.wsv-cam-world').first().evaluate(world =>
+      world.classList.contains('wsv-cam-anim')), false, 'animated no-op at DPR 1.25 stays settled');
+    await motionPage.close();
+    console.log('PASS chained camera transitions and animated no-op at DPR 1.25');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

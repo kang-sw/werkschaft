@@ -6,8 +6,29 @@ export function cameraTransform(tx: number, ty: number, scale: number, dpr: numb
   return `translate(${snap(tx)}px, ${snap(ty)}px) scale(${scale})`;
 }
 
+function hasCameraTransition(world: HTMLElement): boolean {
+  return world.getAnimations().some(animation =>
+    "transitionProperty" in animation && animation.transitionProperty === "transform" &&
+    (animation.playState === "running" || animation.pending));
+}
+
+export function applyCameraTransform(world: HTMLElement, transform: string, animate: boolean): void {
+  if (world.style.transform === transform) {
+    // No transition event will arrive for a snapped no-op. Preserve an already
+    // running movement to this destination, otherwise release eligibility now.
+    if (!animate || !hasCameraTransition(world)) world.classList.remove("wsv-cam-anim");
+    return;
+  }
+  world.classList.toggle("wsv-cam-anim", animate);
+  world.style.transform = transform;
+}
+
 export function settleCamera(world: HTMLElement, target: EventTarget | null, property: string): void {
-  if (target === world && property === "transform") world.classList.remove("wsv-cam-anim");
+  // A superseded transition's cancel event can arrive after its replacement
+  // has started. Only release the layer once no camera transition remains.
+  if (target === world && property === "transform" && !hasCameraTransition(world)) {
+    world.classList.remove("wsv-cam-anim");
+  }
 }
 
 export function cleanPreviewRasterHints(root: HTMLElement): void {
