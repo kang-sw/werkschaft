@@ -165,7 +165,7 @@ const labelRunes = 120
 // spec.Prompt, in one call: the conversation either exists with its first
 // message held or is not opened at all. The process starts as for any
 // first send; a launch failure settles the turn as failed.
-func (r *Runner) Spawn(spec SpawnSpec) (State, error) {
+func (r *Runner) Spawn(spec SpawnSpec) (_ State, retErr error) {
 	if strings.TrimSpace(spec.Profile) == "" {
 		return State{}, badRequest("profile is required")
 	}
@@ -197,9 +197,16 @@ func (r *Runner) Spawn(spec SpawnSpec) (State, error) {
 		return State{}, badRequest("root must be an absolute path; got %q", spec.Root)
 	}
 	spec.Root = filepath.Clean(spec.Root)
+	var scratch string
+	defer func() {
+		if retErr != nil && scratch != "" {
+			_ = removeOwnedWebResearchScratchDir(r.opts.Dir, scratch)
+		}
+	}()
 	if spec.WebResearchOnly {
 		spec.PermissionLevel = PermissionReadOnly
-		scratch, err := PrepareWebResearchScratchDir(r.opts.Dir, newReportID())
+		var err error
+		scratch, err = PrepareWebResearchScratchDir(r.opts.Dir, newReportID())
 		if err != nil {
 			return State{}, err
 		}

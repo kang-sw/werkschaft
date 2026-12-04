@@ -403,8 +403,18 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.stampAccountSlot(activeRev)
 		}
 	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-		activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-		rec.AccountSlotID = storedAccountSlotID(activeID)
+		var slotID string
+		var activeRev uint64
+		if spawn != nil && spawn.WebResearchOnly {
+			ownerID := ""
+			if spawn.Parent != nil {
+				ownerID = spawn.Parent.ReplyID
+			}
+			slotID, activeRev = r.webResearchAccountSlot(ownerID, rec.Backend)
+		} else {
+			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
+		}
+		rec.AccountSlotID = storedAccountSlotID(slotID)
 		rec.stampAccountSlot(activeRev)
 	}
 	if spawn != nil {

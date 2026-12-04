@@ -101,6 +101,9 @@ type ScopedItem struct {
 // WerkDefaultProvider is used when a saved werk tier omits its provider.
 const WerkDefaultProvider = "openrouter"
 
+// WerkOpenAIProvider identifies the OpenAI backend provider for werk tiers.
+const WerkOpenAIProvider = "openai"
+
 type AgentTier struct {
 	Provider string `json:"provider,omitempty"`
 	Backend  string `json:"backend,omitempty"`

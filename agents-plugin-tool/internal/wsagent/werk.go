@@ -339,8 +339,3 @@ func (b WerkBackend) workerTierGap(tiers map[string]wsconfig.AgentTier) string {
 func (b WerkBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
 	return b.startLoop(ctx, spec)
 }
-
-func isSearchlessLocalWerk(harness, provider string) bool {
-	return harness == BackendWerk && (wsconfig.IsLocalWerkProvider(provider) ||
-		(provider != "" && provider != "openrouter" && provider != "openai"))
-}

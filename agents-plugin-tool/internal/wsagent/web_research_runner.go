@@ -334,6 +334,28 @@ func (r *Runner) runWebResearch(j *webResearchJob, req WebResearchRequest, targe
 	close(j.done)
 }
 
+// AwaitWebResearchDoneForTest blocks until every currently live web research
+// job for owner has reached terminal status and completed its initial
+// finishWebResearchNotice check (closing j.done), or ctx is canceled.
+func (r *Runner) AwaitWebResearchDoneForTest(ctx context.Context, owner string) error {
+	r.webResearch.mu.Lock()
+	var dones []<-chan struct{}
+	for _, j := range r.webResearch.jobs {
+		if j.owner == owner {
+			dones = append(dones, j.done)
+		}
+	}
+	r.webResearch.mu.Unlock()
+	for _, ch := range dones {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // finishWebResearchNotice serializes admission with explicit cancellation.
 // A finishing promoted job remains live until AdmitCompletion records c.held;
 // only then may execReconsider release a leaf's held report.
@@ -525,10 +547,7 @@ func (r *Runner) executeWebResearch(j *webResearchJob, req WebResearchRequest, t
 		defer os.RemoveAll(state)
 	}
 	if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.Harness) {
-		slot := r.opts.AccountSlots.ActiveSlot(target.Harness).ID
-		if owner, ok := r.memoryRecordOf(req.Owner); ok && owner.Backend == target.Harness {
-			slot = owner.AccountSlotID
-		}
+		slot, _ := r.webResearchAccountSlot(req.Owner, target.Harness)
 		spec.AccountSlotID = r.resolveAccountSlotID(target.Harness, slot)
 		spec.AccountConfigDir = r.resolveAccountSlotConfigDir(target.Harness, slot)
 		if spec.AccountSlotID != wscred.DefaultAccountSlotID && spec.AccountConfigDir == "" {
