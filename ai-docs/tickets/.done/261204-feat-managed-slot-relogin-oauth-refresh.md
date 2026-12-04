@@ -159,3 +159,11 @@ Addressed both Important findings from post-fix `code-review-lite` (`b51ccb46-01
 - Retained the private `0700` quarantine directory holding a validated concurrent winner on any non-`ErrExist` publish error, quarantine error, or retry exhaustion unless the destination itself is confirmed `SlotAuthReady`.
 - Added deterministic regressions in `account_slots_reauth_test.go` across `codex`, `claude`, and `agy` for internal winner-recovery newer rotation preservation, incomplete-file discard, publish-error winner retention, and retry-exhaustion winner retention.
 - Verified on `w5090`: `go test -count=1 ./internal/wscred ./internal/wstestutil` (1.396s / 3.724s), `go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"` (14.590s), and `GOOS=windows go vet ./internal/wscred ./internal/wsdashboard` (PASS).
+
+#### Edition (e2f8f28) - 2026-12-04
+
+Addressed the final Important finding from `code-review-lite` (`7631037a-01-findings.md`):
+- Removed all pathname `os.Remove(dstPath)` error cleanups from the `O_CREATE|O_EXCL` copy fallback in `publishPrivateFileExclusive` (`account_slot_signin.go`) and switched non-Windows fallback permission enforcement to fd-based `f.Chmod(0o600)`, eliminating any TOCTOU window that could unlink a newer concurrently rotated credential at `dstPath`.
+- Guarded non-`ErrExist` publish error recovery in `restoreSlotCredentialFile` with `slotCredentialDiffers(credPath, candidate.path)` so a distinct valid concurrent replacement completes cleanly while an unsynced self-write after `sync`/`close` failure still reports error and retains any quarantined external winner directory.
+- Added `TestAccountSlotReauthCopyFallbackErrorPreservesConcurrentReplacement` (`account_slots_reauth_test.go`) forcing the internal hard-link fallback across `codex`, `claude`, and `agy` for fallback success, `restrict`/`write`/`sync`/`close` faults with concurrent atomic rename replacement, and quarantined-winner sync failure without replacement.
+- Verified on `w5090`: `go test -count=1 ./internal/wstestutil` (4.496s), `go test -race -count=1 ./internal/wsdashboard -run "TestAccountSlot|TestAgySlot|TestPhase3"` (15.112s), and `GOOS=windows go vet ./internal/wsdashboard` (PASS).
