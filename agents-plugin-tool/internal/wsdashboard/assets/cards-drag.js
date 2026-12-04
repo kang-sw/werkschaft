@@ -267,7 +267,7 @@
   function readRailReserve() {
     var r = doc.documentElement;
     if (!r) return 288;
-    if (r.getAttribute && r.getAttribute("data-rail-collapsed") === "true") return 0;
+    if (r.getAttribute && r.getAttribute("data-rail-collapsed") === "true" && !(r.hasAttribute && r.hasAttribute("data-home-rail"))) return 0;
     var rawW = r.style && r.style.getPropertyValue ? r.style.getPropertyValue("--rail-w") : "";
     // A persistent frame's rail belongs to the shell and survives a swap.
     // Reuse its last computed width unless its inline width changed.
@@ -324,28 +324,64 @@
   }
   // colShown tells whether the wide view shows the gallery as a column.
   function colShown() { return !!(lay && lay.column); }
+  // syncWidthPrefs reloads the global gallery and conversation width preferences
+  // (ws.dashboard.bgal.w and ws.dashboard.convow), migrating a legacy session cw
+  // once when ws.dashboard.convow is absent, without overriding an active drag.
+  function syncWidthPrefs(legacy) {
+    if (!opt || edgeDragging) return;
+    bgalW = loadBgalWidth();
+    convoWanted = loadConvoWidth(legacy);
+    convoFreeze = 0;
+  }
   // freezeConvo holds the conversation column at its current track width
-  // before a .bp-edge drag so resizing #bgal trades space with #bcol without
-  // shifting #convo; dashboard-layout.css still clamps --convow to keep the
-  // board's 360px floor.
+  // transiently during a .bp-edge drag so resizing #bgal trades space with #bcol
+  // without shifting #convo.
   function freezeConvo() {
-    var t = colShown() && tracks();
-    if (t && !convow) setConvo(t[0]);
+    if (!colShown() || convoWanted) return 0;
+    var t = tracks();
+    if (!t) return 0;
+    convoFreeze = Math.max(CONVW_MIN, Math.round(t[0]));
+    applyConvo();
+    return convoFreeze;
   }
   function edgeHandle() {
     grab("bp-edge", galEl, function () {
-      freezeConvo();
+      var origBgalW = bgalW;
+      var froze = freezeConvo();
       var w = galEl.getBoundingClientRect().width || bgalW;
       var avail = availBgalWidth();
-      return w ? { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity } : null;
+      if (!w) {
+        if (froze) { convoFreeze = 0; applyConvo(); }
+        return null;
+      }
+      return { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity, origBgalW: origBgalW, froze: froze, moved: false };
     }, function (from, dx) {
+      if (!dx && !from.moved) return;
+      from.moved = true;
       setBgalWidth(Math.min(from.w - dx, from.max), false);
     }, function () {
+      convoFreeze = 0;
       setBgalWidth(BGAL_W_DEF, true);
-    }, function () {
+    }, function (from, cancelled) {
       if (bgalRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(bgalRaf); bgalRaf = 0; }
+      if (cancelled || !from.moved) {
+        bgalW = from.origBgalW;
+        convoFreeze = 0;
+        applyBgalWidth();
+        applyConvo();
+        return;
+      }
       applyBgalWidth();
       saveBgalWidth();
+      if (from.froze && !convoWanted) {
+        convoWanted = from.froze;
+        convoFreeze = 0;
+        saveConvoWidth();
+        applyConvo();
+      } else if (convoFreeze) {
+        convoFreeze = 0;
+        applyConvo();
+      }
       notifyGalChange("resize");
     }).setAttribute("data-edge", "left");
   }
@@ -357,13 +393,13 @@
   // leaves the board SPLITB_MIN.
   // Keep the preference while the rail temporarily narrows the grid.
   // convow and --convow always describe the same applied width.
-  var convoWanted = 0;
   function setConvo(w) {
     convoWanted = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    convoFreeze = 0;
     applyConvo();
   }
   function applyConvo() {
-    var w = convoWanted;
+    var w = convoWanted || convoFreeze;
     var r = doc.documentElement;
     var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
     convow = w ? Math.max(CONVW_MIN, Math.min(max, Math.round(w))) : 0;
@@ -373,16 +409,27 @@
   // tracks is the split grid's two resolved columns in px (conversation,
   // board), or null where it shows one.
   function tracks() {
-    if (!opt.split) return null;
+    if (!opt || !opt.split) return null;
     var t = (getComputedStyle(opt.split).gridTemplateColumns.match(/[\d.]+(?=px)/g) || []).map(Number);
     return t.length === 2 && t[0] > 0 ? t : null;
   }
   var CONVO_W_KEY = "ws.dashboard.convow";
+  // Conversation width lives solely in global ws.dashboard.convow; legacy per-session
+  // cw is migrated once only while ws.dashboard.convow is unset/invalid.
   function loadConvoWidth(legacy) {
     var raw = null;
     try { raw = opt && opt.load ? opt.load(CONVO_W_KEY) : null; } catch (e) { /* storage unavailable */ }
     var n = Number(raw);
-    return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
+    if (raw !== null && raw !== "" && isFinite(n) && n >= 0) {
+      return n > 0 ? Math.max(CONVW_MIN, Math.round(n)) : 0;
+    }
+    var leg = Number(legacy);
+    if (isFinite(leg) && leg > 0) {
+      var migrated = Math.max(CONVW_MIN, Math.round(leg));
+      try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(migrated)); } catch (e) { /* storage unavailable */ }
+      return migrated;
+    }
+    return 0;
   }
   function saveConvoWidth() {
     try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convoWanted)); } catch (e) { /* storage unavailable */ }
@@ -390,12 +437,19 @@
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
-      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
+      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN, origConvo: convoWanted, moved: false } : null;
     }, function (from, dx) {
       if (!dx && !from.moved) return;
       from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
-    }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
+    }, function () { setConvo(0); saveConvoWidth(); }, function (from, cancelled) {
+      if (cancelled) {
+        convoWanted = from.origConvo;
+        applyConvo();
+        return;
+      }
+      if (from.moved) saveConvoWidth();
+    });
   }
   // grab makes a width handle (class cls) in host: a press of the main
   // button starts a drag where start() gives its state (null: nothing to
@@ -406,6 +460,8 @@
     var edge = mk("div", cls), from = null, x0 = 0, pointer = null;
     resizeResets.push(function () {
       from = null;
+      convoFreeze = 0;
+      edgeDragging = false;
       edge.classList.remove("drag");
       if (pointer !== null && edge.releasePointerCapture) {
         try { edge.releasePointerCapture(pointer); } catch (e) { /* already released */ }
@@ -422,15 +478,24 @@
       if (!opt) return;
       from = start();
       if (!from) return;
+      edgeDragging = true;
       x0 = e.clientX; pointer = e.pointerId;
       edge.classList.add("drag");
       try { edge.setPointerCapture(e.pointerId); } catch (x) { /* no capture: the move still lands */ }
       e.preventDefault();
     });
     edge.addEventListener("pointermove", function (e) { if (from) move(from, e.clientX - x0); });
-    function end() { if (!from) return; from = null; edge.classList.remove("drag"); if (done) done(); relayout(); persist(); }
+    function end(e) {
+      if (!from) return;
+      var cur = from;
+      from = null;
+      edgeDragging = false;
+      edge.classList.remove("drag");
+      if (done) done(cur, !!(e && e.type === "pointercancel"));
+      relayout();
+    }
     edge.addEventListener("pointerup", end);
     edge.addEventListener("pointercancel", end);
-    edge.addEventListener("dblclick", function () { reset(); relayout(); persist(); });
+    edge.addEventListener("dblclick", function () { reset(); relayout(); });
     return edge;
   }

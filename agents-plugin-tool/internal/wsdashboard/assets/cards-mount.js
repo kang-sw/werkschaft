@@ -185,6 +185,7 @@
     opt = null;
     if (dg) { clearTimeout(dg.timer); dg.el.classList.remove("bdrag"); }
     dg = rg = null; dragged = railMoved = false; titlePress = null;
+    convoFreeze = 0; edgeDragging = false;
     [raf, bgalRaf].forEach(function (id) { if (id) cancelAnimationFrame(id); });
     raf = bgalRaf = 0;
     resizeResets.forEach(function (reset) { reset(); });
@@ -283,13 +284,13 @@
       }
       auditStart();
       var s = stored();
-      bgalW = loadBgalWidth();
+      var hadStoredRecord = raw() !== null;
       storedSys = loadSysActive();
       sysActive = null;
       cardsPhasedLayout = !first || !!window.wsDashboardBooting;
+      syncWidthPrefs(s.cw);
       applyBgalWidth();
       cardsPhasedLayout = false;
-      setConvo(loadConvoWidth(s.cw));
       gal = G.load(raw(), function (c) { return typeof c.kind === "string" && !!kinds[c.kind]; });
       s.topics.forEach(function (r) { topics[r.n] = { name: r.n, pinned: +r.p || 0, at: +r.a || 0, bar: r.b === null ? null : +r.b || 0, folded: !!r.f, rank: r.rank, el: null }; });
       s.cards.forEach(function (r) { add(r.kind, r); });
@@ -299,7 +300,7 @@
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
-      persist();
+      if (hadStoredRecord || cards.length || Object.keys(topics).length || gal.pages.length) persist();
       releaseSessionHold();
       syncHoldAll();
       if (!first) { fetchMissing(); return; }
@@ -436,6 +437,7 @@
     // (a width crossing, the layout menu).
     relayout: function (options) {
       if (!board || !opt) return;
+      if (options && options.syncPrefs) syncWidthPrefs(0);
       if (options && options.phased && window.wsReadPhase && window.wsWritePhase) fitToolbarPhased(function () { arrange(null); });
       else { arrange(null); if (toolbar) fitToolbar(false); }
     },

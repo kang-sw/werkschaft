@@ -263,9 +263,8 @@
     var rec = { cards: cards.map(function (c) {
       return { id: c.id, kind: c.kind, pinned: c.pinned, at: c.at, rank: c.rank, fold: c.folded, h: c.h, data: c.data };
     }), topics: ts };
-    rec.cw = convow;
     rec.gallery = G.record(gal);
-    opt.save(opt.key, cards.length || ts.length || convow || gal.pages.length ? JSON.stringify(rec) : null);
+    opt.save(opt.key, cards.length || ts.length || gal.pages.length ? JSON.stringify(rec) : null);
   }
   function raw() {
     try { return JSON.parse(opt.load(opt.key) || "null"); } catch (e) { return null; }
@@ -299,7 +298,7 @@
     v.gallery = G.record(nextGal);
     var hasTopics = Array.isArray(v.topics) && v.topics.length > 0;
     var hasPages = nextGal.pages.length > 0;
-    owner.save(key, v.cards.length || hasTopics || (+v.cw > 0) || hasPages ? JSON.stringify(v) : null);
+    owner.save(key, v.cards.length || hasTopics || hasPages ? JSON.stringify(v) : null);
   }
 
   var lmenuEl = null, lmenuCleanup = null, lmenuOpener = null;
