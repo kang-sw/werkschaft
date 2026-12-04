@@ -547,7 +547,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T14:26:17Z"
+        "touched_at": "2026-12-04T14:27:59Z",
+        "impl": {
+          "branch": "impl/develop/gout-send-coma"
+        }
       }
     },
     "261204-feat-ws-do-sqlite-local-global-state": {
