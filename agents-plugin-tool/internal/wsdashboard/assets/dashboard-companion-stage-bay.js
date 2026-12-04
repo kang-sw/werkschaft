@@ -45,7 +45,7 @@
     }
 
     function syncCrown() {
-      const hidden = !shown || !pinned();
+      const hidden = !shown || !pinned() || !!S.characterHidden;
       if (crown && crown.hidden !== hidden) crown.hidden = hidden;
     }
 
@@ -128,7 +128,7 @@
       // The rail grip sizes the character only outside the pinned modes; the
       // crown only inside them.
       drivesVrm(el) { return el === crown ? pinned() : !pinned(); },
-      show(visible) { shown = !!visible; syncCrown(); },
+      show(visible) { shown = !!visible; syncMode(); syncCrown(); },
       resizing() { return sizing.isActive(); },
       mode() { return mode; },
       reset() { sizing.reset(); }
