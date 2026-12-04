@@ -53,6 +53,20 @@ func TestSpawnRequestScrubsDaemonLifetime(t *testing.T) {
 	}
 }
 
+// os.Environ on Windows carries hidden "=C:=C:\dir" entries; they are not
+// variables and must not reach the holder as an empty name.
+func TestSpawnEnvironmentDropsHiddenDriveEntries(t *testing.T) {
+	base := []string{"=C:=C:\\work", "Ws_Mcp_Daemon_Job_Lifetime=1", "KEEP=a=b"}
+	got := spawnEnvironment(base, nil, true)
+	if len(got) != 1 || got["KEEP"] != "a=b" {
+		t.Fatalf("windows base environment = %#v", got)
+	}
+	got = spawnEnvironment(base, nil, false)
+	if _, ok := got[""]; ok || got["Ws_Mcp_Daemon_Job_Lifetime"] != "1" || got["KEEP"] != "a=b" {
+		t.Fatalf("posix base environment = %#v", got)
+	}
+}
+
 func TestHolderStartScrubsDaemonLifetime(t *testing.T) {
 	t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
 	t.Setenv("WS_CHILD_ENV_KEEP", "kept")

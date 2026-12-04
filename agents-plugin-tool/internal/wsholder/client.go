@@ -420,6 +420,28 @@ func (c *Client) call(op string, fields map[string]any) (reply, error) {
 	}
 }
 
+// spawnEnvironment is the explicit environment a spawn request carries: env
+// when not nil, else the daemon's base environment, without daemon-only
+// lifetime permissions. Entries with an empty key (the Windows hidden
+// per-drive "=C:=C:\dir" entries of os.Environ) are not variables and are
+// dropped, so the holder never receives an empty environment name.
+func spawnEnvironment(base []string, env map[string]string, windows bool) map[string]string {
+	entries := base
+	if env != nil {
+		entries = make([]string, 0, len(env))
+		for key, value := range env {
+			entries = append(entries, key+"="+value)
+		}
+	}
+	explicit := make(map[string]string, len(entries))
+	for _, entry := range childenv.Scrub(entries, windows) {
+		if key, value, ok := strings.Cut(entry, "="); ok && key != "" {
+			explicit[key] = value
+		}
+	}
+	return explicit
+}
+
 // Spawn starts the holder's child. A holder has one child in its lifetime.
 //
 // spec.Input and spec.InputEOF ride in the spawn request, atomic with the
@@ -434,21 +456,7 @@ func (c *Client) Spawn(spec SpawnSpec) (ChildStatus, error) {
 	if spec.Cwd != "" {
 		fields["cwd"] = spec.Cwd
 	}
-	env := os.Environ()
-	if spec.Env != nil {
-		env = make([]string, 0, len(spec.Env))
-		for key, value := range spec.Env {
-			env = append(env, key+"="+value)
-		}
-	}
-	explicit := make(map[string]string)
-	for _, entry := range childenv.Scrub(env, runtime.GOOS == "windows") {
-		key, value, ok := strings.Cut(entry, "=")
-		if ok {
-			explicit[key] = value
-		}
-	}
-	fields["env"] = explicit
+	fields["env"] = spawnEnvironment(os.Environ(), spec.Env, runtime.GOOS == "windows")
 	if spec.Rows > 0 || spec.Cols > 0 {
 		fields["rows"], fields["cols"] = spec.Rows, spec.Cols
 	}
