@@ -29,7 +29,7 @@ func TestWerkEffortRuntimeLearningAndPrestartNormalization(t *testing.T) {
 			t.Error(err)
 		}
 		requests <- req
-		if req.Reasoning.Effort == "medium" {
+		if req.Model == "m" && req.Reasoning.Effort == "medium" {
 			w.WriteHeader(400)
 			io.WriteString(w, `{"error":{"message":"unsupported reasoning_effort medium (expects xhigh/high/low/off)"}}`)
 			return
@@ -67,7 +67,25 @@ data: {"type":"response.completed","response":{"id":"r","output":[{"type":"messa
 	first := start()
 	turn(first, "medium", "low")
 	turn(first, "low")
+	// A live refusal must not change the preference used by another model.
+	if err := first.SetModel("supports-medium"); err != nil {
+		t.Fatal(err)
+	}
+	turn(first, "medium")
+	if err := first.SetModel("m"); err != nil {
+		t.Fatal(err)
+	}
+	turn(first, "low")
 	second := start()
+	turn(second, "low")
+	// Startup normalization must also preserve the original preference.
+	if err := second.SetModel("supports-medium"); err != nil {
+		t.Fatal(err)
+	}
+	turn(second, "medium")
+	if err := second.SetModel("m"); err != nil {
+		t.Fatal(err)
+	}
 	turn(second, "low")
 	b.learnEfforts(string(provider.ID), "other", []string{"high"})
 	if err := second.SetModel("other"); err != nil {

@@ -94,7 +94,6 @@ func (b WerkBackend) startLoop(ctx context.Context, spec StartSpec) (Process, er
 		return wsmeta.WerkEffortKey{Provider: string(endpoint.Provider), Endpoint: endpoint.BaseURL, Model: model}
 	}
 	spec.normalizeWerkEffort = func(model, effort string) (string, bool) { return b.efforts.normalize(effortKey(model), effort) }
-	spec.Effort, spec.omitWerkReasoning = spec.normalizeWerkEffort(spec.Model, spec.Effort)
 	spec.onWerkEffortUnsupported = func(model, requested string, supported []string) { b.efforts.learn(effortKey(model), supported) }
 	if wsconfig.IsLocalWerkProvider(spec.Provider) {
 		b.providerContextWindow(spec.Provider, spec.Model)

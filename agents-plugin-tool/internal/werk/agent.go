@@ -224,21 +224,23 @@ type Agent struct {
 	mutationMu   sync.Mutex
 	mutationCall *activeMutationCall
 
-	mu             sync.Mutex
-	model          string
-	effort         string
-	omitReasoning  bool
-	session        string
-	transcript     []json.RawMessage
-	steers         []Steer
-	turn           int
-	journal        turnJournal
-	tools          map[string]toolEntry
-	defs           []ToolDef
-	toolsDone      bool
-	toolsAuthority Authority
-	resumed        int
-	repaired       int
+	mu     sync.Mutex
+	model  string
+	effort string
+	// requestedEffort survives model-specific normalization and refusals.
+	requestedEffort string
+	omitReasoning   bool
+	session         string
+	transcript      []json.RawMessage
+	steers          []Steer
+	turn            int
+	journal         turnJournal
+	tools           map[string]toolEntry
+	defs            []ToolDef
+	toolsDone       bool
+	toolsAuthority  Authority
+	resumed         int
+	repaired        int
 
 	// The last turn's account, for a status ask: whether a turn runs, the
 	// final reply and end of the last one, and the steers it took.
@@ -313,9 +315,13 @@ func New(cfg Config) (*Agent, error) {
 		store: store,
 		out:   &emitter{out: cfg.Out, emit: cfg.Emit, now: now},
 		now:   now,
-		model: cfg.Model, effort: cfg.Effort, omitReasoning: cfg.OmitReasoning, session: session,
+		model: cfg.Model, effort: cfg.Effort, requestedEffort: cfg.Effort, omitReasoning: cfg.OmitReasoning, session: session,
 		transcript: items, resumed: len(items),
 		journal: initial, turn: initial.number,
+	}
+	if cfg.NormalizeEffort != nil {
+		a.effort, a.omitReasoning = cfg.NormalizeEffort(a.model, a.requestedEffort)
+		a.omitReasoning = a.omitReasoning || cfg.OmitReasoning
 	}
 	if !cfg.Ephemeral {
 		a.skills = make(map[string]Skill, len(cfg.Skills))
@@ -359,6 +365,7 @@ func (a *Agent) Reset() error {
 	}
 	a.transcript = nil
 	a.effort = a.cfg.Effort
+	a.requestedEffort = a.cfg.Effort
 	a.omitReasoning = a.cfg.OmitReasoning
 	a.steers = nil
 	a.turn = 0
@@ -637,9 +644,11 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				}
 				if c.Model != "" {
 					a.model = c.Model
+					a.effort = a.requestedEffort
 				}
 				if c.Effort != nil {
 					a.effort = *c.Effort
+					a.requestedEffort = *c.Effort
 				}
 				a.mu.Unlock()
 			}
@@ -946,7 +955,7 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 	for attempt := 0; ; attempt++ {
 		a.mu.Lock()
 		if a.cfg.NormalizeEffort != nil {
-			effort, omit := a.cfg.NormalizeEffort(a.model, a.effort)
+			effort, omit := a.cfg.NormalizeEffort(a.model, a.requestedEffort)
 			a.effort = effort
 			a.omitReasoning = a.omitReasoning || omit
 		}
