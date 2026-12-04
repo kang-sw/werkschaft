@@ -522,7 +522,14 @@
       "registered_at": "2026-12-04T05:36:45Z"
     },
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
-      "registered_at": "2026-12-03T22:23:58Z"
+      "registered_at": "2026-12-03T22:23:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T12:49:51Z"
+      }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
