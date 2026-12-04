@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,5 +76,25 @@ func TestDashboardAssetSourceAssembly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCompanionPreviewCSSIsSettingsOnly(t *testing.T) {
+	if slices.Contains(companionStyleFiles, "dashboard-companion-messenger-preview.css") {
+		t.Fatal("dashboard-companion-messenger-preview.css must not be in companionStyleFiles")
+	}
+	previewRaw, err := embeddedDashboardAsset("dashboard-companion-messenger-preview.css")
+	if err != nil {
+		t.Fatalf("read preview CSS: %v", err)
+	}
+	a, err := buildDashboardAssets(embeddedDashboardAsset)
+	if err != nil {
+		t.Fatalf("buildDashboardAssets: %v", err)
+	}
+	if strings.Contains(string(a.data.CompanionCSS), "ws-cm-popup--preview") {
+		t.Error("CompanionCSS must not include dashboard-companion-messenger-preview.css")
+	}
+	if !strings.Contains(string(a.data.SettingsCSS), string(previewRaw)) {
+		t.Error("SettingsCSS must include dashboard-companion-messenger-preview.css")
 	}
 }

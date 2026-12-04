@@ -561,11 +561,8 @@ test("jump(target, { instant: true }) lands now: no smooth scroll, no JUMPING wi
   assert.equal(b.mode, "jumping");
 });
 
-test("the companion messenger thread never smooth-scrolls its top-to-bottom writes", () => {
+test("the companion messenger never requests smooth scrolling", () => {
   const css = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.css"), "utf8");
-  const rule = /\.ws-cm-thread\s*\{[^}]*\}/.exec(css);
-  assert.ok(rule, "the thread rule exists");
-  assert.doesNotMatch(rule[0], /scroll-behavior/);
   assert.doesNotMatch(css, /scroll-behavior\s*:\s*smooth/);
   const js = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.js"), "utf8");
   assert.doesNotMatch(js, /behavior:\s*["']smooth["']/);

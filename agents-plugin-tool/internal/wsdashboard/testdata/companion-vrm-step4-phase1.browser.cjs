@@ -7,8 +7,7 @@
 //      with cheeky wink/merong + face-down flip ("탁!", camera bump up).
 //   3. Dock corner unread badge + body-click floating KakaoTalk-style
 //      messenger popup mounted directly under document.body in Dark & Light themes,
-//      including real HTTP /api/companion/phone/send round-trip, Tier-1 summary
-//      strip, Pin toggle, Escape dismiss, and zero clipping/overlap.
+//      including Pin toggle, Escape dismiss, and zero clipping/overlap.
 // When shots dir is passed, writes the 4 high-DPI visual QA contact sheets.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -368,15 +367,6 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await page.waitForTimeout(260);
     assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, 'a body click must open messenger');
 
-    // Send a real message via composer -> POST /api/companion/phone/send round-trip!
-    const input = page.locator('#companion-messenger .cc-input, #companion-messenger .ws-cm-input');
-    await input.fill('빌드 상태랑 테스트 결과 알려줘');
-    await input.press('Enter');
-    await page.waitForFunction(() => {
-      const bubbles = [...document.querySelectorAll('#companion-messenger .ws-cm-msg.user .ws-cm-bubble')];
-      return bubbles.some(b => b.textContent.includes('빌드 상태랑 테스트 결과'));
-    }, null, { timeout: 8000 });
-
     // Verify popup anchoring & zero clipping beside #rail-companion-slot.
     const layoutMetrics = await page.evaluate(() => {
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
@@ -399,50 +389,6 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     assert.ok(layoutMetrics.popRight <= layoutMetrics.vw - 8, 'popup must not overflow right edge');
     assert.ok(layoutMetrics.popTop >= 8 && layoutMetrics.popBottom <= layoutMetrics.vh - 8, 'popup must not overflow vertical viewport');
     assert.equal(layoutMetrics.borderWidth, '0px', 'popup must use borderless Material tonal surface (zero 1px outer border)');
-
-    // Seed rich realistic multi-turn thread (with tone pill, 1-Click confirm card, and Tier-1 summary) for Dark & Light QA sheet!
-    const nowMs = Date.now();
-    await page.evaluate(ts => {
-      window.WsCompanionMessenger.applySnapshot({
-        seq: 99,
-        state: 'phone_active',
-        posture: 'phone',
-        phoneFaceDown: false,
-        unreadClient: 0,
-        unreadAgent: 0,
-        tier1Summary: [
-          'build + unit tests green on impl/develop/deed-proud-petal',
-          'waiting for user confirmation on ticket status promotion'
-        ],
-        rotationMeta: { turns: 4, maxTurns: 20, summaryCap: 10 },
-        messages: [
-          { id: 'u1', sender: 'user', text: '방금 올린 브랜치 빌드랑 테스트 상태 괜찮아?', createdAt: ts - 180000 },
-          { id: 'c1', sender: 'companion', text: '폰으로 잠깐 확인했어! Go 단위 테스트랑 JS 테스트 전부 초록불이야.', tone: 'ok', createdAt: ts - 150000 },
-          { id: 'u2', sender: 'user', text: '오 고마워! 그럼 준비된 티켓도 바로 ready로 넘겨둘까?', createdAt: ts - 90000 },
-          {
-            id: 'c2',
-            sender: 'companion',
-            text: '한 번만 눌러주면 바로 처리해둘게 — 노트북으로 돌아가기 전에 확인 카드 띄워뒀어!',
-            tone: 'inspect',
-            createdAt: ts - 45000,
-            confirmCard: {
-              id: 'card-qa-1',
-              tool: 'ws/tickets.move',
-              title: 'Move ticket to ready/',
-              desc: 'Promotes the active Step 4 ticket after verification passes.',
-              targets: ['261127-feat-ws-companion-layered-agents-and-naming'],
-              status: 'pending'
-            }
-          }
-        ]
-      });
-    }, nowMs);
-    await page.locator('#companion-messenger [data-action="toggle-tier1"]').click();
-    await page.evaluate(() => {
-      const thread = document.querySelector('#companion-messenger .ws-cm-thread');
-      if (thread) thread.scrollTop = thread.scrollHeight;
-    });
-    await page.waitForTimeout(260);
 
     if (shots) {
       // Dark Theme Messenger QA capture

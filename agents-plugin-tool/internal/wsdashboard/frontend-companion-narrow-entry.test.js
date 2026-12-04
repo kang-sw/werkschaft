@@ -333,15 +333,34 @@ for (const status of [401, 403]) {
   });
 }
 
-test("messenger Brain handshake: the legacy phone thread loads only after a 404 handshake, exactly once", async () => {
-  const h = mountMessenger(async url => url === "/api/companion/brain"
-    ? { ok: false, status: 404, json: async () => ({}) }
-    : { ok: true, status: 200, json: async () => snapshot() });
+test("messenger Brain handshake: pending body stays empty and 404 shows unavailable with Retry", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let retry = false;
+  const h = mountMessenger(async () => retry ? readyBrain : pending);
   h.M.open();
-  assert.deepEqual(h.fetchLog, ["/api/companion/brain"], "the thread request waits for the handshake");
+  assert.deepEqual(h.fetchLog, ["/api/companion/brain"]);
+  const assertEmpty = () => {
+    for (const cls of ["ws-cm-thread", "ws-cm-composer", "ws-cm-typing", "ws-cm-tier1-strip"])
+      assert.equal(h.popup.all().some(el => el.className === cls), false, cls);
+  };
+  assertEmpty();
+  assert.equal(h.wrap.hidden, true);
+  assert.equal(h.fallback.hidden, true);
+  finish({ ok: false, status: 404, json: async () => ({}) });
   await tick();
   await tick();
-  assert.equal(h.fetchLog[0], "/api/companion/brain");
-  assert.equal(h.threadCalls().filter(u => u.includes("thread")).length, 1);
+  assertEmpty();
+  assert.equal(h.fallback.hidden, false);
+  assert.equal(h.retry.hidden, false);
+  assert.equal(h.wrap.hidden, true);
+  assert.deepEqual(h.threadCalls(), []);
+  retry = true;
+  h.retry.dispatchEvent({ type: "click" });
+  await tick();
+  await tick();
+  assert.equal(h.popup.dataset.mode, "brain");
+  assert.equal(h.fallback.hidden, true);
+  assert.deepEqual(h.fetchLog, ["/api/companion/brain", "/api/companion/brain"]);
   h.M.dispose();
 });

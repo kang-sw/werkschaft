@@ -456,31 +456,6 @@ func (s *CompanionPhoneStore) SetSleepy(sleepy bool) bool {
 	return true
 }
 
-// MarkClientRead zeroes unreadClient when the user opens or views the popup.
-func (s *CompanionPhoneStore) MarkClientRead() CompanionPhoneSnapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.initLocked()
-	if s.unreadClient == 0 {
-		return s.snapshotLocked()
-	}
-	s.unreadClient = 0
-	return s.publishLocked()
-}
-
-// ResetSummary clears the Tier-1 backfeed summary ring and resets the rotation counter.
-func (s *CompanionPhoneStore) ResetSummary() CompanionPhoneSnapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.initLocked()
-	s.tier1Summary = nil
-	s.turns = 0
-	if s.persist != nil {
-		s.persist(companionMessengerRecord{Type: companionRingResetSummary, MsgSeq: s.msgSeq})
-	}
-	return s.publishLocked()
-}
-
 func recentPhoneMessages(msgs []CompanionPhoneMessage, limit int) []CompanionPhoneMessage {
 	if len(msgs) <= limit {
 		out := make([]CompanionPhoneMessage, len(msgs))

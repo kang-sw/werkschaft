@@ -715,9 +715,6 @@
               deps.schedule();
             }
           },
-          onSnapshot(snap) {
-            deps.signals.phoneState(snap);
-          }
         });
       }
     }

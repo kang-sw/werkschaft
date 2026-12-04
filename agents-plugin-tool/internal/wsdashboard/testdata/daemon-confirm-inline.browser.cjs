@@ -64,7 +64,9 @@ async function waitFor(label, fn, timeoutMs = 10000) {
         left: timer ? Number((timer.textContent.match(/\d+/) || [0])[0]) : null,
         card: rect(c), pop: rect(pop), header: rect(hd), frame: rect(frame),
         close: rect(pop && pop.querySelector('[data-action="close-messenger"]')),
-        comp: rect(pop && pop.querySelector('.ws-cm-composer')),
+        brainWrap: rect(pop && pop.querySelector('.ws-cm-brain-wrap')),
+        afterBrain: !!c && !!c.previousElementSibling && c.previousElementSibling.matches('.ws-cm-brain-wrap'),
+        mode: pop && pop.dataset.mode,
         copyOverflow: c && c.querySelector('.daemon-confirm-copy') ? c.querySelector('.daemon-confirm-copy').scrollHeight > c.querySelector('.daemon-confirm-copy').clientHeight + 1 : false,
         scrollW: c ? c.scrollWidth : 0, clientW: c ? c.clientWidth : 0,
         buttons: c ? [...c.querySelectorAll('button')].map(b => rect(b)) : [],
@@ -141,13 +143,9 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     p = await waitFor('inline on arrival', async () => { const q = await probe(); return q.dock === 'messenger' && q; });
     inside(p.card, p.pop, 'arrival card'); assert.ok(p.card.top >= p.header.bottom - 0.5);
     assert.ok(p.close && p.card.top >= p.close.bottom - 0.5, 'card never covers the close button');
-    assert.ok(!p.comp || p.comp.width === 0 || p.card.bottom <= p.comp.top + 0.5, 'card docks above the composer when shown');
-    // Legacy messenger mode shows .ws-cm-composer: the card must stay above it.
-    await page.evaluate(() => { const m = document.querySelector('#companion-messenger'); m.dataset.mode = 'legacy'; m.querySelector('.ws-cm-composer').hidden = false; });
-    p = await waitFor('legacy composer visible', async () => { const q = await probe(); return q.comp && q.comp.width > 0 && q; });
-    assert.ok(p.card.bottom <= p.comp.top + 0.5, 'legacy: card above the visible .ws-cm-composer');
-    inside(p.card, p.pop, 'legacy card inside the messenger');
-    await page.evaluate(() => { const m = document.querySelector('#companion-messenger'); m.dataset.mode = 'brain'; m.querySelector('.ws-cm-composer').hidden = true; });
+    assert.equal(p.mode, 'brain');
+    assert.equal(p.afterBrain, true, 'banner directly follows the Brain wrap');
+    assert.ok(p.card.top >= p.brainWrap.bottom - 0.5, 'banner sits below Brain wrap without overlap');
     assert.ok(p.scrollW <= p.clientW + 1, 'long summary wraps without horizontal overflow');
     p.buttons.forEach(b => inside(b, p.card, 'button inside the card'));
     assert.ok(p.buttons.every(b => b.width >= 32 && b.height >= 32), 'tappable buttons');
@@ -169,7 +167,8 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     inside(p.card, p.pop, '320px card'); inside(p.pop, { left: 0, top: 0, right: 320, bottom: 640 }, '320px messenger');
     assert.ok(p.scrollW <= p.clientW + 1, '320px: no horizontal overflow');
     assert.ok(p.copyOverflow, 'long summary scrolls inside the copy area');
-    assert.ok(!p.comp || p.comp.width === 0 || p.card.bottom <= p.comp.top + 0.5, '320px: card above the composer');
+    assert.equal(p.afterBrain, true, '320px: banner directly follows Brain wrap');
+    assert.ok(p.card.top >= p.brainWrap.bottom - 0.5, '320px: banner sits below Brain wrap without overlap');
     p.buttons.forEach(b => { inside(b, p.card, '320px button'); assert.ok(b.width >= 32 && b.height >= 32); });
     await shot('confirm-in-messenger-320');
     await card.locator('[data-daemon-confirm-action="dismiss"]').click();
