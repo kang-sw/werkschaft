@@ -478,7 +478,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T23:51:17Z"
+        "touched_at": "2026-12-04T23:52:42Z",
+        "impl": {
+          "branch": "impl/develop/theft-onto-lure"
+        }
       }
     },
     "261203-research-gotto-hando-computer-use": {
