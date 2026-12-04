@@ -336,16 +336,16 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
+  gap: 1px;
   vertical-align: middle;
   user-select: none;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   height: 18px;
-  padding: 1px 6px 0 0;
+  padding: 1px 2px 0 0;
+  white-space: nowrap;
   cursor: default;
 }
-.rail .sbn[data-digits="2"] { padding-right: 10px; }
-.rail .sbn[data-digits="3"] { padding-right: 14px; }
 .rail .sbn .i {
   display: block;
   flex: none;
@@ -358,21 +358,17 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   animation: sbn-breathe-soft 2.8s ease-in-out infinite;
 }
 .rail .sbn .d-sbn-sub {
-  position: absolute;
-  right: 0;
-  bottom: 0;
+  position: static;
+  flex: 0 0 auto;
   font-family: var(--wb-sans);
   font-size: 8.5px;
   font-weight: 750;
   line-height: 1;
   letter-spacing: -.03em;
   color: var(--sbn-num);
-  text-shadow:
-    0 0 2px var(--rs-ground),
-    1px 0 0 var(--rs-ground),
-    -1px 0 0 var(--rs-ground),
-    0 1px 0 var(--rs-ground),
-    0 -1px 0 var(--rs-ground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: none;
 }
 :root[data-animation-paused] .rail .sbn .i,
 .rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }
