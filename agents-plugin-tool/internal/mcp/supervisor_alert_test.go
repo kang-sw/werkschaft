@@ -51,6 +51,24 @@ func TestSupervisorStagesLoadFromShippedResources(t *testing.T) {
 	if got := verdicts(t, stages.Alert.Schema); !reflect.DeepEqual(got, []string{"OK", "INTERVENE"}) {
 		t.Fatalf("%s: alert verdicts = %v", dir, got)
 	}
+
+	for _, tc := range []struct {
+		schema json.RawMessage
+		field  string
+	}{{stages.Triage.Schema, "reason"}, {stages.Alert.Schema, "evidence"}} {
+		var schema map[string]any
+		if err := json.Unmarshal(tc.schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		props := schema["properties"].(map[string]any)
+		field := props[tc.field].(map[string]any)
+		if _, ok := field["maxLength"]; ok {
+			t.Fatalf("%s retains maxLength", tc.field)
+		}
+		if schema["type"] != "object" || schema["additionalProperties"] != false || field["type"] != "string" || props["verdict"].(map[string]any)["type"] != "string" || !reflect.DeepEqual(schema["required"], []any{"verdict", tc.field}) {
+			t.Fatalf("schema contract changed: %s", tc.schema)
+		}
+	}
 	shipped := os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	if _, err := supervisorStageFrom(shipped, "code-review-lite"); err == nil || !strings.Contains(err.Error(), "is not kind") {
 		t.Fatalf("a rendered playbook loaded as a stage: %v", err)

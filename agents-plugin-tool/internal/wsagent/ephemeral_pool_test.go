@@ -2120,3 +2120,41 @@ func TestEphemeralPoolZeroPhaseBudgetUsesCallerContext(t *testing.T) {
 		})
 	}
 }
+
+func TestEphemeralJSONExtractionCascade(t *testing.T) {
+	object := `{"nested":[{"text":"braces {} [] and \"quotes\" and \\"}]}`
+	for _, tc := range []struct{ name, reply, want string }{
+		{"object", " \n" + object, object},
+		{"array", "[1,{}]", "[1,{}]"},
+		{"scalar", "42", "42"},
+		{"json fence", "Here:\n\x60\x60\x60json\n{}\n\x60\x60\x60", "{}"},
+		{"plain fence", "Here:\n\x60\x60\x60\n[]\n\x60\x60\x60\nDone", "[]"},
+		{"initial fence", "\x60\x60\x60json\n{}\n\x60\x60\x60\nDone", "{}"},
+		{"mixed fences", "\x60\x60\x60text\nnot json\n\x60\x60\x60\n\x60\x60\x60json\n{}\n\x60\x60\x60", "{}"},
+		{"prose quotes", `An unmatched "quote: ` + object + " done", object},
+		{"postamble", "{} done", "{}"},
+		{"invalid outer skipped", "{bad: {}} then []", "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractJSONReply(tc.reply)
+			if err != nil || got != tc.want {
+				t.Fatalf("extract = %q, %v; want %q", got, err, tc.want)
+			}
+			got, err = validateResponseJSON(tc.reply, nil)
+			if err != nil || got != tc.want {
+				t.Fatalf("validate = %q, %v", got, err)
+			}
+		})
+	}
+	for _, reply := range []string{
+		"no JSON here", `{"x":`, `{"x":[]`, `{[}]`, `{"bad": {}`,
+		"{} {}", "\x60\x60\x60json\n{}\n\x60\x60\x60\n\x60\x60\x60\n[]\n\x60\x60\x60",
+	} {
+		if _, err := validateResponseJSON(reply, nil); !errors.Is(err, ErrInvalidJSONResponse) {
+			t.Errorf("accepted %q: %v", reply, err)
+		}
+	}
+	if _, err := validateResponseJSON(`"long"`, map[string]any{"type": "string", "maxLength": float64(3)}); !errors.Is(err, ErrSchemaViolation) {
+		t.Fatalf("explicit maxLength = %v", err)
+	}
+}

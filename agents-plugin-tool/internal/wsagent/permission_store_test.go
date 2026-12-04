@@ -3,6 +3,7 @@ package wsagent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 func TestPermissionStoreOmitted(t *testing.T) {
@@ -538,3 +541,56 @@ func TestPermissionPinnedWriters(t *testing.T) {
  if err := os.RemoveAll(SessionDir(root,"deleted")); err != nil { t.Fatal(err) }
 }
 `
+
+func TestResidentPermissionSelection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "permission.json")
+	if err := os.WriteFile(path, []byte(`{"permission_level":"full"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Runner{nil, {}} {
+		level, explicit, err := r.residentPermissionSelection("missing", dir)
+		if level != "" || explicit || err != nil {
+			t.Fatalf("miss = %q %v %v", level, explicit, err)
+		}
+		if _, ok := permissionSelections.Load(dir); ok {
+			t.Fatal("resident read inserted slot")
+		}
+	}
+	// Resident inspection must not invoke the disk-loading path.
+	permissionSelections.Store(dir, &permissionSelection{})
+	t.Cleanup(func() { permissionSelections.Delete(dir) })
+	var legacy Runner
+	if level, explicit, err := legacy.residentPermissionSelection("", dir); level != "" || explicit || err != nil {
+		t.Fatalf("unloaded = %q %v %v", level, explicit, err)
+	}
+	permissionSelections.Delete(dir)
+	if level, _, err := cachedPermissionSelection(dir); level != PermissionFull || err != nil {
+		t.Fatalf("load = %q %v", level, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if level, explicit, err := legacy.residentPermissionSelection("", dir); level != PermissionFull || !explicit || err != nil {
+		t.Fatalf("resident = %q %v %v", level, explicit, err)
+	}
+	r := &Runner{meta: new(wsmeta.Store)}
+	if level, explicit, err := r.residentPermissionSelection("missing", dir); level != "" || explicit || err != nil {
+		t.Fatalf("SQLite miss = %q %v %v", level, explicit, err)
+	}
+	if _, ok := r.perms.Load("missing"); ok {
+		t.Fatal("SQLite miss inserted slot")
+	}
+	sentinel := errors.New("resident error")
+	for _, loaded := range []bool{false, true} {
+		r.perms.Store("present", &permissionSelection{loaded: loaded, level: PermissionReadOnly, explicit: true, err: sentinel})
+		level, explicit, err := r.residentPermissionSelection("present", dir)
+		if !loaded {
+			if level != "" || explicit || err != nil {
+				t.Fatalf("unloaded SQLite = %q %v %v", level, explicit, err)
+			}
+		} else if level != PermissionReadOnly || !explicit || err != sentinel {
+			t.Fatalf("loaded SQLite = %q %v %v", level, explicit, err)
+		}
+	}
+}

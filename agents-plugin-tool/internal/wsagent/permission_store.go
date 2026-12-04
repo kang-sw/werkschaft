@@ -253,6 +253,27 @@ func (r *Runner) permissionSlot(id, dir string) *permissionSelection {
 	return v.(*permissionSelection)
 }
 
+// residentPermissionSelection inspects only loaded memory without creating slots.
+func (r *Runner) residentPermissionSelection(id, dir string) (PermissionLevel, bool, error) {
+	var v any
+	var ok bool
+	if r != nil && r.meta != nil {
+		v, ok = r.perms.Load(id)
+	} else {
+		v, ok = permissionSelections.Load(dir)
+	}
+	if !ok {
+		return "", false, nil
+	}
+	slot := v.(*permissionSelection)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if !slot.loaded {
+		return "", false, nil
+	}
+	return slot.level, slot.explicit, slot.err
+}
+
 func (r *Runner) cachedPermissionSelection(id, dir string) (PermissionLevel, bool, error) {
 	if r == nil || r.meta == nil {
 		return cachedPermissionSelection(dir)
