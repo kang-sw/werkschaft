@@ -115,15 +115,13 @@
             <!-- LEFT PANE: Conversation Gallery (or Unified Column in Narrow mode) -->
             <section class="pane-left" id="pane-left" aria-label="Conversation Gallery">
               <div class="conv-gal" id="conv-gal">
-                <!-- (2091)=a & (2093)=a: System panel [대화 창] on LEFT | [user tabs...] [ + ] -->
-                <header class="conv-strip" id="conv-strip" aria-label="Conversation Gallery Tabs">
-                  <div class="conv-sys-group" id="conv-sys-group"></div>
-                  <span class="conv-strip-sep" aria-hidden="true"></span>
+                <!-- (2091)=a & (2093)=a: Horizontal .gal-rail circular icon strip: [대화 창] | [user dots...] [ + ] -->
+                <header class="conv-strip" id="conv-strip" aria-label="Conversation Gallery Navigation">
+                  <div class="conv-sys-group" id="conv-sys-group" role="group" aria-label="System panel"></div>
+                  <span class="conv-strip-sep" role="separator" aria-orientation="vertical" aria-hidden="true"></span>
                   <div class="conv-tabs-scroll" id="conv-tabs-scroll" role="tablist"></div>
-                  <button type="button" class="conv-tab-add" id="conv-tab-add" title="새 탭 추가 (Files / Term / Web / Memo)" aria-label="Add tab" aria-expanded="false">
-                    <svg class="li"><use href="#l-plus"/></svg>
-                  </button>
-                  <span class="conv-wheel-hint" id="conv-wheel-hint" title="이 탭 바 위에서 마우스 휠을 위/아래로 굴리면 좌/우 탭으로 이동합니다">
+                  <button type="button" class="gal-dot empty conv-dot-add" id="conv-tab-add" title="새 탭 추가 (Files / Term / Web / Memo)" aria-label="Add tab" aria-expanded="false">+</button>
+                  <span class="conv-wheel-hint" id="conv-wheel-hint" title="이 가로 아이콘 바 위에서 마우스 휠을 위/아래로 굴리면 좌/우 페이지로 이동합니다">
                     <span>휠 ↑← ↓→</span>
                   </span>
                   <div class="conv-tab-drop-line" id="conv-tab-drop-line"></div>
@@ -175,6 +173,9 @@
   <div class="drop-zone-overlay" id="drop-zone-overlay">
     <span class="drop-zone-label" id="drop-zone-label"></span>
   </div>
+
+  <!-- Floating .gal-pop tooltip/preview for circular icon dots -->
+  <div class="gal-pop" id="conv-dot-pop" role="tooltip" hidden></div>
 
   <!-- Toast -->
   <div class="toast" id="toast" role="status" hidden></div>

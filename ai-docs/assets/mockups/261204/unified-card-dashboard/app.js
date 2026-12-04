@@ -26,6 +26,7 @@
   var convViewport = document.getElementById("conv-viewport");
   var convWheelHint = document.getElementById("conv-wheel-hint");
   var convTabDropLine = document.getElementById("conv-tab-drop-line");
+  var convDotPop = document.getElementById("conv-dot-pop");
   var galRail = document.getElementById("gal-rail");
   var rightViewport = document.getElementById("right-viewport");
   var dcvEdge = document.getElementById("dcv-edge");
@@ -76,12 +77,94 @@
     return map[kind] || "file";
   }
 
-  // ===== Render Top Strip ([대화 창] | [user tabs...] [ + ]) =====
+  function cardStateClass(c) {
+    if (!c) return "d-gal-card";
+    if (c.state === "implementing") return "d-gal-impl";
+    if (c.state === "research") return "d-gal-research";
+    if (c.state === "discussing") return "d-gal-discuss";
+    if (c.state === "confirm") return "d-gal-confirm";
+    if (c.state === "waiting") return "d-gal-wait";
+    return "d-gal-card";
+  }
+
+  function dotIconSvg(name, stateCls) {
+    return '<svg class="gal-dot-icon ' + (stateCls || "d-gal-card") + '" aria-hidden="true"><use href="#l-' + name + '"/></svg>';
+  }
+
+  function populatePageCapsule(dot, leafIds) {
+    var ids = Array.isArray(leafIds) && leafIds.length ? leafIds : ["unknown"];
+    if (ids.length > 1) {
+      dot.setAttribute("data-multi", "1");
+    } else {
+      dot.removeAttribute("data-multi");
+    }
+    var shown = ids.slice(0, 5);
+    dot.innerHTML = shown.map(function (id) {
+      var c = state.cards[id];
+      return dotIconSvg(cardIconName(c ? c.kind : "file"), cardStateClass(c));
+    }).join("");
+    if (ids.length > 5) {
+      dot.appendChild(el("span", "gal-dot-more", "+" + (ids.length - 5)));
+    }
+  }
+
+  function hideDotPop() {
+    if (convDotPop) convDotPop.hidden = true;
+  }
+
+  function showDotPop(targetEl, meta, placement) {
+    if (!convDotPop || !targetEl || !meta) return;
+    if (dragState && dragState.active) return;
+
+    convDotPop.innerHTML = "";
+    var row = el("div", "gal-pop-row");
+    row.innerHTML = dotIconSvg(meta.icon || "file", meta.stateCls || "d-gal-card") + "<span></span>";
+    row.querySelector("span").textContent = meta.title || "";
+    convDotPop.appendChild(row);
+
+    if (meta.sub) {
+      convDotPop.appendChild(el("div", "gal-pop-sub", meta.sub));
+    }
+    if (meta.chips && meta.chips.length > 1) {
+      var splits = el("div", "gal-pop-splits");
+      meta.chips.forEach(function (ch) {
+        var chip = el("span", "gal-pop-chip");
+        chip.innerHTML = dotIconSvg(ch.icon, ch.stateCls) + "<span></span>";
+        chip.querySelector("span").textContent = ch.title;
+        splits.appendChild(chip);
+      });
+      convDotPop.appendChild(splits);
+    }
+
+    convDotPop.hidden = false;
+    var r = targetEl.getBoundingClientRect();
+    var pr = convDotPop.getBoundingClientRect();
+    var left, top;
+    if (placement === "left") {
+      left = Math.max(8, r.left - pr.width - 10);
+      top = Math.max(8, Math.min(window.innerHeight - pr.height - 8, r.top + r.height / 2 - pr.height / 2));
+    } else {
+      left = Math.max(8, Math.min(window.innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2));
+      top = Math.min(window.innerHeight - pr.height - 8, r.bottom + 8);
+    }
+    convDotPop.style.left = Math.round(left) + "px";
+    convDotPop.style.top = Math.round(top) + "px";
+  }
+
+  function bindDotTooltip(dot, meta, placement) {
+    dot.addEventListener("pointerenter", function () { showDotPop(dot, meta, placement); });
+    dot.addEventListener("focus", function () { showDotPop(dot, meta, placement); });
+    dot.addEventListener("pointerleave", hideDotPop);
+    dot.addEventListener("blur", hideDotPop);
+  }
+
+  // ===== Render Top Strip ([대화 창 icon] | [user circular icons...] [ + ]) =====
   function renderConvStrip() {
     var layout = state.layout;
     var tabs = layout.convoPane.tabs;
     var isNarrow = viewportMode === "narrow";
 
+    hideDotPop();
     convSysGroup.innerHTML = "";
     convTabsScroll.innerHTML = "";
 
@@ -90,23 +173,17 @@
         ? (narrowSelectedId === tab.id)
         : (layout.convoPane.activeTabId === tab.id);
 
-      var btn = el("button", "conv-tab" + (tab.systemPinned ? " sys-home" : ""));
-      btn.type = "button";
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", isSelected ? "true" : "false");
-      btn.setAttribute("data-tab-id", tab.id);
-
       var leadIds = Api.leavesOf(tab.root);
-      if (leadIds.length === 1 && !tab.systemPinned) {
-        btn.setAttribute("data-drag-card", leadIds[0]);
-      }
 
       if (tab.systemPinned) {
-        btn.innerHTML = iconSvg("chat") +
-          '<span>' + tab.title + '</span>' +
-          '<svg class="pin-lock" aria-hidden="true" title="Page 0 영구 고정"><use href="#l-lock"/></svg>';
-        btn.title = "Page 0 영구 고정 (닫기·해제 불가)";
-        btn.addEventListener("click", function () {
+        var sysBtn = el("button", "gal-dot main" + (isSelected ? " active" : ""));
+        sysBtn.type = "button";
+        sysBtn.setAttribute("role", "tab");
+        sysBtn.setAttribute("aria-selected", isSelected ? "true" : "false");
+        sysBtn.setAttribute("aria-label", tab.title + " (Page 0 영구 고정)");
+        sysBtn.setAttribute("data-tab-id", tab.id);
+        sysBtn.innerHTML = '<svg class="gal-dot-icon" aria-hidden="true"><use href="#l-chat"/></svg>';
+        sysBtn.addEventListener("click", function () {
           if (isNarrow) {
             narrowSelectedId = tab.id;
             renderAll();
@@ -114,72 +191,163 @@
             Api.setActiveConvoTab(tab.id);
           }
         });
-        convSysGroup.appendChild(btn);
-      } else {
-        btn.setAttribute("draggable", "false"); // custom pointer drag
-        btn.innerHTML = iconSvg(cardIconName(tab.kind)) + '<span></span>';
-        btn.querySelector("span").textContent = tab.title;
-        if (leadIds.length > 1) {
-          btn.appendChild(el("span", "conv-tab-badge", String(leadIds.length)));
-        }
-        var closeBtn = el("button", "conv-tab-close");
-        closeBtn.type = "button";
-        closeBtn.title = "탭 닫기";
-        closeBtn.setAttribute("aria-label", "Close " + tab.title);
-        closeBtn.innerHTML = iconSvg("x");
-        closeBtn.addEventListener("click", async function (e) {
-          e.stopPropagation();
-          var res = await Api.closeCardTab(tab.id);
-          if (!res.ok) showToast(res.error, "warn");
-        });
-        btn.appendChild(closeBtn);
-
-        btn.addEventListener("click", function () {
-          if (isNarrow) {
-            narrowSelectedId = tab.id;
-            renderAll();
-          } else {
-            Api.setActiveConvoTab(tab.id);
-          }
-        });
-        convTabsScroll.appendChild(btn);
+        bindDotTooltip(sysBtn, {
+          icon: "chat",
+          stateCls: isSelected ? "d-gal-card" : "d-gal-confirm",
+          title: tab.title,
+          sub: "Page 0 영구 고정 · 닫기·해제 불가 (System)"
+        }, "below");
+        convSysGroup.appendChild(sysBtn);
+        return;
       }
+
+      var wrap = el("div", "conv-dot-wrap");
+      wrap.setAttribute("data-tab-id", tab.id);
+      if (leadIds.length >= 1) {
+        wrap.setAttribute("data-drag-card", leadIds[0]);
+      }
+
+      var dot = el("button", "gal-dot page" + (isSelected ? " active" : ""));
+      dot.type = "button";
+      dot.setAttribute("role", "tab");
+      dot.setAttribute("aria-selected", isSelected ? "true" : "false");
+      dot.setAttribute("aria-label", tab.title);
+      dot.setAttribute("data-tab-id", tab.id);
+      dot.setAttribute("draggable", "false");
+      populatePageCapsule(dot, leadIds);
+
+      dot.addEventListener("click", function () {
+        if (isNarrow) {
+          narrowSelectedId = tab.id;
+          renderAll();
+        } else {
+          Api.setActiveConvoTab(tab.id);
+        }
+      });
+
+      var firstCard = state.cards[leadIds[0]];
+      var chips = leadIds.map(function (id) {
+        var c = state.cards[id];
+        return {
+          icon: cardIconName(c ? c.kind : "file"),
+          stateCls: cardStateClass(c),
+          title: c ? c.title : id
+        };
+      });
+      bindDotTooltip(dot, {
+        icon: cardIconName(tab.kind || (firstCard ? firstCard.kind : "file")),
+        stateCls: cardStateClass(firstCard),
+        title: tab.title,
+        sub: leadIds.length > 1
+          ? leadIds.length + "분할 페이지 · 드래그로 도킹/순서 이동"
+          : (firstCard && firstCard.kind ? firstCard.kind.toUpperCase() + " · 드래그로 도킹/순서 이동" : "사용자 페이지"),
+        chips: chips
+      }, "below");
+
+      var closeBtn = el("button", "conv-dot-close");
+      closeBtn.type = "button";
+      closeBtn.title = "탭 닫기";
+      closeBtn.setAttribute("aria-label", "Close " + tab.title);
+      closeBtn.innerHTML = iconSvg("x");
+      closeBtn.addEventListener("click", async function (e) {
+        e.stopPropagation();
+        hideDotPop();
+        var res = await Api.closeCardTab(tab.id);
+        if (!res.ok) showToast(res.error, "warn");
+      });
+
+      wrap.appendChild(dot);
+      wrap.appendChild(closeBtn);
+      convTabsScroll.appendChild(wrap);
     });
 
-    // In Narrow (< 1100px) mode, unify Board + Pinned Gallery pages + Workpanel into the same horizontal strip
+    // In Narrow (< 1100px) mode, unify Board + Pinned Gallery pages + System pages into the same circular strip
     if (isNarrow) {
-      var unifiedExtras = [
-        { id: "right:board", title: "Board ⌂", icon: "layers" }
-      ];
-      layout.rightPane.pages.forEach(function (pg, idx) {
-        var leaves = Api.leavesOf(pg.root);
-        var label = leaves.map(function (id) { return state.cards[id] ? state.cards[id].title : id; }).join(" + ");
-        unifiedExtras.push({ id: "right:" + pg.id, title: "P" + (idx + 1) + ": " + label, icon: "pin" });
-      });
-      unifiedExtras.push({ id: "right:sys:workpanel", title: "Workpanel", icon: "file" });
+      var narrowSep = el("span", "conv-strip-sep");
+      narrowSep.setAttribute("aria-hidden", "true");
+      convTabsScroll.appendChild(narrowSep);
 
-      unifiedExtras.forEach(function (item) {
-        var b = el("button", "conv-tab");
-        b.type = "button";
-        b.setAttribute("role", "tab");
-        b.setAttribute("data-narrow-id", item.id);
-        b.setAttribute("aria-selected", narrowSelectedId === item.id ? "true" : "false");
-        b.innerHTML = iconSvg(item.icon) + '<span></span>';
-        b.querySelector("span").textContent = item.title;
-        b.addEventListener("click", function () {
-          narrowSelectedId = item.id;
+      var boardBtn = el("button", "gal-dot main" + (narrowSelectedId === "right:board" ? " active" : ""));
+      boardBtn.type = "button";
+      boardBtn.setAttribute("role", "tab");
+      boardBtn.setAttribute("data-narrow-id", "right:board");
+      boardBtn.setAttribute("aria-selected", narrowSelectedId === "right:board" ? "true" : "false");
+      boardBtn.setAttribute("aria-label", "Whiteboard Flow (Main Board)");
+      boardBtn.innerHTML = '<svg class="gal-dot-icon" aria-hidden="true"><use href="#l-layers"/></svg>';
+      boardBtn.addEventListener("click", function () {
+        narrowSelectedId = "right:board";
+        renderAll();
+      });
+      bindDotTooltip(boardBtn, {
+        icon: "layers",
+        stateCls: "d-gal-confirm",
+        title: "Main Whiteboard",
+        sub: "Right Pane Home · Topic Flow (" + layout.rightPane.boardOrder.length + " cards)"
+      }, "below");
+      convTabsScroll.appendChild(boardBtn);
+
+      layout.rightPane.pages.forEach(function (pg, idx) {
+        var nId = "right:" + pg.id;
+        var isSel = narrowSelectedId === nId;
+        var leaves = Api.leavesOf(pg.root);
+        var pgBtn = el("button", "gal-dot page" + (isSel ? " active" : ""));
+        pgBtn.type = "button";
+        pgBtn.setAttribute("role", "tab");
+        pgBtn.setAttribute("data-narrow-id", nId);
+        pgBtn.setAttribute("aria-selected", isSel ? "true" : "false");
+        pgBtn.setAttribute("aria-label", "Pinned Page " + (idx + 1));
+        populatePageCapsule(pgBtn, leaves);
+        pgBtn.addEventListener("click", function () {
+          narrowSelectedId = nId;
           renderAll();
         });
-        convTabsScroll.appendChild(b);
+        var label = leaves.map(function (id) { return state.cards[id] ? state.cards[id].title : id; }).join(" + ");
+        bindDotTooltip(pgBtn, {
+          icon: "pin",
+          stateCls: cardStateClass(state.cards[leaves[0]]),
+          title: "Pinned " + (idx + 1) + " · " + label,
+          sub: "Right Pinned Gallery (" + leaves.length + " card)",
+          chips: leaves.map(function (id) {
+            var c = state.cards[id];
+            return { icon: cardIconName(c ? c.kind : "file"), stateCls: cardStateClass(c), title: c ? c.title : id };
+          })
+        }, "below");
+        convTabsScroll.appendChild(pgBtn);
+      });
+
+      [
+        { id: "right:sys:workpanel", title: "Workpanel", icon: "file", sub: "System Page · Todo / Agenda" },
+        { id: "right:sys:ticketmap", title: "Ticket Map", icon: "map", sub: "System Page · Ticket DAG" },
+        { id: "right:sys:git", title: "Git Graph", icon: "git", sub: "System Page · Commit Tree" }
+      ].forEach(function (sys) {
+        var sb = el("button", "gal-dot sys" + (narrowSelectedId === sys.id ? " active" : ""));
+        sb.type = "button";
+        sb.setAttribute("role", "tab");
+        sb.setAttribute("data-narrow-id", sys.id);
+        sb.setAttribute("aria-selected", narrowSelectedId === sys.id ? "true" : "false");
+        sb.setAttribute("aria-label", sys.title);
+        sb.innerHTML = iconSvg(sys.icon);
+        sb.addEventListener("click", function () {
+          narrowSelectedId = sys.id;
+          renderAll();
+        });
+        bindDotTooltip(sb, {
+          icon: sys.icon,
+          stateCls: "d-gal-card",
+          title: sys.title,
+          sub: sys.sub
+        }, "below");
+        convTabsScroll.appendChild(sb);
       });
     }
   }
 
-  // Ensure active tab stays scrolled into view horizontally
+  // Ensure active dot stays scrolled into view horizontally
   function scrollActiveTabIntoView() {
     var active = convTabsScroll.querySelector('[aria-selected="true"]');
-    if (active && active.scrollIntoView) {
-      active.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    var target = active ? (active.closest(".conv-dot-wrap") || active) : null;
+    if (target && target.scrollIntoView) {
+      target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
   }
 
@@ -536,30 +704,58 @@
     // Page 0: Main Board (⌂)
     var homeDot = el("button", "gal-dot main" + (right.activePageId === "board" ? " active" : ""), "⌂");
     homeDot.type = "button";
-    homeDot.title = "Main Whiteboard (Page 0)";
+    homeDot.setAttribute("aria-label", "Main Whiteboard (Page 0)");
     homeDot.setAttribute("data-rail-target", "board");
     homeDot.addEventListener("click", function () { Api.setActiveRightPage("board"); });
+    bindDotTooltip(homeDot, {
+      icon: "layers",
+      stateCls: "d-gal-confirm",
+      title: "Main Whiteboard (Page 0)",
+      sub: right.boardOrder.length + " active board cards"
+    }, "left");
     galRail.appendChild(homeDot);
 
-    // Docked user pages
+    // Docked user pages (rendered with matching circular .gal-dot.page capsules)
     right.pages.forEach(function (pg, idx) {
-      var dot = el("button", "gal-dot" + (right.activePageId === pg.id ? " active" : ""), String(idx + 1));
-      dot.type = "button";
+      var isSel = right.activePageId === pg.id;
       var leaves = Api.leavesOf(pg.root);
-      dot.title = "Pinned Page " + (idx + 1) + ": " + leaves.map(function (id) { return state.cards[id] ? state.cards[id].title : id; }).join(" + ");
+      var dot = el("button", "gal-dot page" + (isSel ? " active" : ""));
+      dot.type = "button";
+      var label = leaves.map(function (id) { return state.cards[id] ? state.cards[id].title : id; }).join(" + ");
+      dot.setAttribute("aria-label", "Pinned Page " + (idx + 1) + ": " + label);
       dot.setAttribute("data-rail-target", pg.id);
+      if (leaves.length >= 1) {
+        dot.setAttribute("data-drag-card", leaves[0]);
+      }
+      populatePageCapsule(dot, leaves);
       dot.addEventListener("click", function () { Api.setActiveRightPage(pg.id); });
+      bindDotTooltip(dot, {
+        icon: cardIconName(state.cards[leaves[0]] ? state.cards[leaves[0]].kind : "pin"),
+        stateCls: cardStateClass(state.cards[leaves[0]]),
+        title: "Pinned " + (idx + 1) + " · " + label,
+        sub: leaves.length > 1 ? leaves.length + "분할 페이지 · 드래그하여 좌측으로 도킹 가능" : "드래그하여 좌측 탭 스트립으로 도킹 가능",
+        chips: leaves.map(function (id) {
+          var c = state.cards[id];
+          return { icon: cardIconName(c ? c.kind : "file"), stateCls: cardStateClass(c), title: c ? c.title : id };
+        })
+      }, "left");
       galRail.appendChild(dot);
     });
 
     // + Drop dot
     var plusDot = el("button", "gal-dot empty", "+");
     plusDot.type = "button";
-    plusDot.title = "새 Pinned Gallery 페이지 추가 / 드롭하여 도킹";
+    plusDot.setAttribute("aria-label", "새 Pinned Gallery 페이지 추가");
     plusDot.setAttribute("data-rail-target", "+");
     plusDot.addEventListener("click", function () {
       Api.createCardTab("memo", "right");
     });
+    bindDotTooltip(plusDot, {
+      icon: "plus",
+      stateCls: "d-gal-card",
+      title: "새 Pinned 페이지 추가",
+      sub: "클릭하여 Memo 생성 또는 카드 드롭 도킹"
+    }, "left");
     galRail.appendChild(plusDot);
 
     galRail.appendChild(el("span", "gal-sep"));
@@ -567,15 +763,21 @@
     // System pages group
     var sysGroup = el("div", "gal-group-sys");
     [
-      { id: "sys:workpanel", title: "Workpanel", icon: "layers" },
-      { id: "sys:ticketmap", title: "Ticket Map", icon: "map" },
-      { id: "sys:git", title: "Git", icon: "git" }
+      { id: "sys:workpanel", title: "Workpanel", icon: "layers", sub: "System Page · Todo / Agenda" },
+      { id: "sys:ticketmap", title: "Ticket Map", icon: "map", sub: "System Page · Ticket DAG" },
+      { id: "sys:git", title: "Git", icon: "git", sub: "System Page · Commit Tree" }
     ].forEach(function (sys) {
       var sb = el("button", "gal-dot sys" + (right.activePageId === sys.id ? " active" : ""));
       sb.type = "button";
-      sb.title = sys.title;
+      sb.setAttribute("aria-label", sys.title);
       sb.innerHTML = iconSvg(sys.icon);
       sb.addEventListener("click", function () { Api.setActiveRightPage(sys.id); });
+      bindDotTooltip(sb, {
+        icon: sys.icon,
+        stateCls: "d-gal-card",
+        title: sys.title,
+        sub: sys.sub
+      }, "left");
       sysGroup.appendChild(sb);
     });
     galRail.appendChild(sysGroup);
@@ -687,6 +889,7 @@
   convStrip.addEventListener("wheel", function (e) {
     // Allow normal vertical scroll inside dropdown popover if open
     if (!convAddPop.hidden) return;
+    hideDotPop();
     var dy = e.deltaY || 0;
     var dx = e.deltaX || 0;
     var delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
@@ -699,7 +902,7 @@
 
     var dir = delta < 0 ? -1 : 1; // wheel-up -> step LEFT (-1), wheel-down -> step RIGHT (+1)
     if (viewportMode === "narrow") {
-      var allBtns = Array.prototype.slice.call(convStrip.querySelectorAll(".conv-tab"));
+      var allBtns = Array.prototype.slice.call(convStrip.querySelectorAll(".gal-dot[data-tab-id], .gal-dot[data-narrow-id]"));
       var curIdx = allBtns.findIndex(function (b) { return b.getAttribute("aria-selected") === "true"; });
       var nextIdx = Math.max(0, Math.min(allBtns.length - 1, (curIdx < 0 ? 0 : curIdx) + dir));
       if (nextIdx !== curIdx && allBtns[nextIdx]) {
@@ -753,7 +956,7 @@
     var stripRect = convStrip.getBoundingClientRect();
     if (x >= stripRect.left && x <= stripRect.right && y >= stripRect.top && y <= stripRect.bottom) {
       convStrip.classList.add("drop-ready");
-      var userTabs = Array.prototype.slice.call(convTabsScroll.querySelectorAll(".conv-tab[data-tab-id]"));
+      var userTabs = Array.prototype.slice.call(convTabsScroll.querySelectorAll(".conv-dot-wrap[data-tab-id]"));
       var insertIdx = userTabs.length + 1; // 1-based after systemPinned Page 0
       var lineX = convTabsScroll.getBoundingClientRect().left + 4;
       for (var i = 0; i < userTabs.length; i++) {
@@ -858,7 +1061,7 @@
 
   document.addEventListener("pointerdown", function (e) {
     if (e.button !== 0) return;
-    if (e.target.closest("button.conv-tab-close, button.ibtn, input, textarea")) return;
+    if (e.target.closest("button.conv-dot-close, button.ibtn, input, textarea")) return;
     var handle = e.target.closest("[data-drag-card]");
     if (!handle) return;
     var cardId = handle.getAttribute("data-drag-card");
@@ -867,6 +1070,7 @@
     dragState = {
       cardId: cardId,
       tabId: handle.getAttribute("data-tab-id") || null,
+      sourceWrap: handle.classList && handle.classList.contains("conv-dot-wrap") ? handle : null,
       x0: e.clientX,
       y0: e.clientY,
       active: false,
@@ -879,6 +1083,8 @@
     if (!dragState.active) {
       if (Math.abs(e.clientX - dragState.x0) < 5 && Math.abs(e.clientY - dragState.y0) < 5) return;
       dragState.active = true;
+      hideDotPop();
+      if (dragState.sourceWrap) dragState.sourceWrap.classList.add("is-dragging");
       var card = state.cards[dragState.cardId];
       dragGhost.innerHTML = iconSvg(cardIconName(card ? card.kind : "file")) + '<span></span>';
       dragGhost.querySelector("span").textContent = card ? card.title : dragState.cardId;
@@ -893,6 +1099,7 @@
     if (!dragState) return;
     var d = dragState;
     dragState = null;
+    if (d.sourceWrap) d.sourceWrap.classList.remove("is-dragging");
     dragGhost.hidden = true;
     clearDropIndicators();
 
@@ -959,10 +1166,18 @@
   // ===== Controls & Preview Harness Wiring =====
   convTabAdd.addEventListener("click", function (e) {
     e.stopPropagation();
+    hideDotPop();
     var nextHidden = !convAddPop.hidden;
     convAddPop.hidden = nextHidden;
     convTabAdd.setAttribute("aria-expanded", nextHidden ? "false" : "true");
   });
+
+  bindDotTooltip(convTabAdd, {
+    icon: "plus",
+    stateCls: "d-gal-card",
+    title: "새 탭 추가",
+    sub: "Files / Terminal / Web / Memo 생성 또는 드롭"
+  }, "below");
 
   document.addEventListener("click", function (e) {
     if (!convAddPop.hidden && !convAddPop.contains(e.target) && e.target !== convTabAdd) {
