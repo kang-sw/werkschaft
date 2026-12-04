@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 722e6038a720e60f
 sage-review-completeness-reviewed: 722e6038a720e60f
+completed: 2026-12-04
 ---
 
 # Retire the unreachable legacy companion Phone mode (T0)
@@ -236,3 +237,30 @@ The compatibility tier is **T0** (patch-safe).
   - `daemon-confirm-inline.browser.cjs`: in Brain mode, the banner sits after the brain wrap, and its position matches a pre-change capture side by side.
   - The popup opens, docks to settings, resizes, and shows the status dot `approval` state during an approval pause.
   - The Appearance preview and preset thumbnails render identically before and after the change, as side-by-side captures in Dark and Light.
+
+### Result (51a731493) - 2026-12-04
+
+**Landed commits (`a050cabdb..51a731493` on `impl/develop/these-scant-nail`):**
+- `ce724dcb3` — Backend Go retirement: removed `/api/companion/phone/{thread,render,send,mark-read,reset-summary}` routes/handlers, four route constants, `companionPhoneBodyLimit`, `companion_reply.go` / `companion_reply_test.go`, and `MarkClientRead` / `ResetSummary` store methods. Preserved the four deprecated MCP `companion.phone_*` stubs (T0), the `companion-phone` SSE publisher, the presence route, `notifyCompanionWake`, `CompanionMoodEventUserMessage`, `EnqueueUserMessage`, and the `companionRingResetSummary` reader case. Added `TestCompanionMessengerRingLegacyResetSummaryReplay` covering old-format `{"type":"reset_summary","msgSeq":3}` JSONL replay.
+- `bf3a74447` — Frontend JS, daemon-confirm, and i18n: removed legacy `fetchThread`/`markRead`/`sendMessage`/`resetSummary`/`brainLegacy`, host-popup thread/composer/Tier-1/typing/confirm-card/pause-echo DOM & row builder, unused markdown/confirm helpers from `dashboard-companion-messenger-md.js`, and dead `onSnapshot` wiring in `dashboard-companion-messenger-host.js` and `dashboard-companion-stage-layout.js`. Retained `.ws-cm-header` (including `.ws-cm-channel-hash`), slim `applySnapshot` status-dot/non-Brain-subtitle intake (2140), empty-body pending handshake & 404 unavailable/Retry panel (2141), live `phoneState` / `setUnread` / `phoneSnapNewer` fan-out, and live Brain shell/bridge/resize/settings docking. Re-anchored daemon-confirm banner and grant strip directly after `.ws-cm-brain-wrap` (2143). Deleted the 19 retired `js.companion.messenger.*` keys across all 11 locale tables.
+- `09545f667` — CSS split & settings-only registration: moved preview-used base rules from `dashboard-companion-messenger.css` into `dashboard-companion-messenger-preview.css` (5,940 bytes) scoped under `:where(.ws-cm-popup--preview, .ws-cm-popup--thumb)` for zero added specificity; pruned legacy-only rules from `dashboard-companion-messenger.css` (7,861 bytes, keeping `.ws-cm-channel-hash`) and `dashboard-companion-messenger-cards.css` (5,192 bytes); left `dashboard-companion-messenger-themes.css` and `dashboard-compact-themes.css` untouched. Registered `dashboard-companion-messenger-preview.css` only in `pages.go` `SettingsCSS` (between base and themes CSS, excluded from `CompanionCSS`) with guards in `asset_source_test.go` and `frontend-settings-bundle.test.js`.
+- `51a731493` — Test suite alignment & `applySnapshot` fix: fixed slim `applySnapshot` to replace `S.snapshot` and normalize omitted `pendingApproval` to `null` (preventing Go `omitempty` sticky `approval` dot); updated stale comments in `dashboard-daemon-confirm.js` and `companion_phone.go`; updated/pruned legacy tests across `frontend-companion-messenger.test.js`, `frontend-companion-narrow-entry.test.js` (keeping Brain guards intact and adding pending-handshake empty-body + 404 Retry tests), `frontend-compact-composer.test.js` (keeping 40,960-byte cap guards), `testdata/{settings-side-chat,daemon-confirm-dock,convo-scroll-lock,dogfood-bridges}.test.cjs`, `testdata/{daemon-confirm-inline,compact-composer,article-math-hosts,companion-vrm-step4-phase1,appearance-messenger-themes}.browser.cjs`, and `chat_view_browser_test.go`. Left `frontend-companion-messenger-presence.test.js` untouched.
+
+**Verification:**
+- Leftover search (`rg -n "phone/(thread|send|mark-read|reset-summary|render)|brainLegacy|ws-cm-(thread|composer|typing|tier1)|hydrateReply|MarkClientRead|ResetSummary\(" agents-plugin-tool`): 18 matches, all strictly within allowlisted preview renderer/CSS, unchanged `dashboard-companion-messenger-themes.css`, and negative absence assertions.
+- Go `-race` & vet (macOS): `go vet ./...` PASS, `GOOS=windows go vet ./...` PASS, `go test -count=1 -short ./internal/wstestutil` PASS, `go test -race -count=1 ./internal/wsi18n` PASS (full parity suite), `go test -race -count=1 -run 'TestCompanion(Phone|Mood|Act|Puppeteer|Messenger|Brain)|TestDashboardAssetSourceAssembly|TestCompanionPreviewCSSIsSettingsOnly|TestDogfood' ./internal/wsdashboard` PASS, `go test -race -count=1 -run '^TestCompanion' ./internal/mcp` PASS, `go test -race -count=1 -run '^TestCompanion' -skip '^TestCompanionWorkApprovalBannerAndPauseEchoEndToEnd$' ./cmd/ws-mcp` PASS (`TestCompanionWorkApprovalBannerAndPauseEchoEndToEnd` fails on pre-existing `PATH` unset in test session env for `config.get` git toplevel).
+- Frontend & asset bundles: `python3 scripts/generate-package-assets.py --check` PASS, `frontend/build.mjs --check` PASS, `npm run verify` (772/772) PASS, focused Node unit suite (174/174) PASS. All popup JS/CSS assets LF-only and well below 40,960 bytes.
+- Playwright (macOS cached Chromium): `TestDaemonConfirmInlineBrowser`, `TestAppearanceMessengerGalleryBrowser`, `TestAppearanceMessengerThemesBrowser`, `TestAppearanceUIBrowser`, and compact-composer browser test all PASS (`TestArticleMathAndStickyHostsBrowser` fails on untouched chat-disclosure `#bcol` pointer intercept at line 179 after board/maximized/plain-math pass).
+- Visual side-by-side comparison: `confirm-in-messenger-dark.png` and `confirm-in-messenger-light.png` match pre-change baseline identically; `gallery-live-dark.png` is byte-identical (0 diff pixels) and `gallery-live-{light,forest-dark,channel-light}.png` match pre-change Appearance preview and thumbnails identically.
+- Independent review (`code-review-lite`, `f30b2591-01-findings.md` including bounded off-diff caller audit): clean, zero actionable findings.
+
+**Decisions / adaptations:**
+- Scoped `dashboard-companion-messenger-preview.css` rules under `:where(.ws-cm-popup--preview, .ws-cm-popup--thumb)` and moved only preview rules sourced from `dashboard-companion-messenger.css` (not `cards.css`, which `SettingsCSS` never loaded), preserving exact Dark/Light cascade parity with `dashboard-companion-messenger-themes.css`.
+- Adapted to line drift in `dashboard-companion-messenger-control.js` (`wsCompanionPhoneState` at `#L638-L642`) and retained `.ws-cm-channel-hash` in `.ws-cm-header` and `dashboard-companion-messenger.css`.
+- Verification executed locally on macOS with cached Playwright per execution context rather than remote `w5090`.
+
+
+
+## Resolution (2026-12-04)
+
+Retired the unreachable legacy companion Phone mode across backend HTTP routes/handlers/store methods, frontend JS/CSS, daemon-confirm anchoring, 11-locale i18n tables, and tests while keeping the T0 MCP stubs, live Brain shell, SSE snapshot/presence consumers, and legacy ring replay compatibility. Verified with Go `-race`, `wsi18n` parity, Node/frontend suites, Playwright browser suites, side-by-side Dark/Light visual captures, and a clean `code-review-lite` pass (`f30b2591-01-findings.md`).
