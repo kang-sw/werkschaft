@@ -41,10 +41,19 @@ Follow the mode named in the task block:
 - Read any style guide, design-token file, UI component, or API contract path
   cited in the task block or matched by `AGENTS.md` `### Implementation
   Conventions`.
-- For broader inspection of existing design tokens, stylesheets, UI patterns,
-  or backend API schemas, spawn {{.ExploreAgent}} (read-only, citing exact
-  paths); treat its answer as evidence, not a substitute for reading the
-  files you model directly.
+- For `Base: existing`, or any edit or extension of an existing UI surface,
+  extract or adapt its real markup/template structure, design tokens, and
+  stylesheets into the mockup folder. Preserve layout/viewport proportions
+  and untouched surrounding chrome, then layer only the proposed delta on
+  top; rebuilding a synthetic lookalike causes visual drift.
+- If existing-base source/CSS/token paths are missing or incomplete, first
+  spawn {{.ExploreAgent}} (read-only, naming the target surface and known
+  paths) to locate the exact UI files, stylesheets, design tokens, and
+  viewport layout before authoring. Read the located files directly as
+  ground truth.
+- For `Base: greenfield`, skip existing-surface lookup; still read cited
+  style guides and design-token files. For broader backend API inspection,
+  spawn {{.ExploreAgent}} read-only and read the files you model directly.
 
 ## Folder & Entry Convention
 
@@ -74,6 +83,11 @@ and serves it from `/fs/mock/` inside an opaque-origin sandboxed iframe:
 - **Forbidden entries and caps:** Do not create dot-files, dot-directories,
   symlinks, or non-regular files inside the mockup folder. Stay within 256
   bundled files and 8 MiB total uncompressed bytes.
+- **Minimal snapshot:** These folders are Git-tracked. Within the bundle caps,
+  extract only the shell, CSS rules/tokens, and small static assets needed
+  to faithfully represent the target surface. Never copy unrelated application
+  code, `node_modules`, or large runtime bundles unless explicitly required
+  by the mockup's stated verification goal.
 - **Opaque-origin sandbox and TTL:** The iframe runs with `allow-scripts` and
   never `allow-same-origin`, with network access restricted to its own bundle
   prefix (`connect-src <prefix>`). Do not depend on external CDNs, live
