@@ -580,7 +580,7 @@
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
   doc.addEventListener("ws-page-visibility", pendingVisibility);
-  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; });
+  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
 
   var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
   function daemonReloadToast(version, reload) {
