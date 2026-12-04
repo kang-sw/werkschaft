@@ -126,10 +126,40 @@
       if (!panel || !panel.matches('details.entry-panel')) return;
       var fold = e.target.closest('.pmark, .pchev');
       if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
-      if (!fold && e.target.closest('a,button,input,textarea,select,[role="button"]')) return;
+      if (!fold && e.target.closest('a,button,input,textarea,select,[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention,.pflink')) {
+        if (e.type === 'click') e.preventDefault();
+        return;
+      }
+      if (!fold) {
+        var sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed && summary.contains(sel.anchorNode)) { e.preventDefault(); return; }
+        if (e.type === 'click' && e.detail > 0) {
+          var rects = [];
+          summary.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,button,a,input,select,textarea,[role="button"]').forEach(function (b) {
+            if (b.matches('.pmark,.pchev') || b.closest('.pmark,.pchev')) return;
+            var r = b.getBoundingClientRect();
+            if (r.width && r.height) rects.push(r);
+          });
+          if (rects.length) {
+            // Union both action rows: the gaps are as easy to misclick as their edges.
+            var left = Math.min.apply(null, rects.map(function (r) { return r.left; }));
+            var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
+            var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
+            var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
+            var recap = summary.querySelector('.entry-recap');
+            if (recap) {
+              var range = doc.createRange(); range.selectNodeContents(recap);
+              var text = range.getBoundingClientRect(), box = recap.getBoundingClientRect();
+              left = Math.max(left - 20, Math.min(text.right, box.right));
+            } else left -= 20;
+            if (e.clientX >= left && e.clientX <= right + 12 && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
+              e.preventDefault(); return;
+            }
+          }
+        }
+      }
       e.preventDefault();
-      if (fold) {
-        if (panel.classList.contains('msg') || panel.hasAttribute('data-max')) return;
+      if (!panel.classList.contains('msg') && !panel.hasAttribute('data-max')) {
         var i = info(panel);
         if (i) {
           panel._wbPanelIntent = { entry: i.entry, open: !panel.open };
