@@ -4,7 +4,7 @@
    over a same-tone composer. */
 #r-ctx .sb-top:has(> .ctx-bd-src) .sb-ctx { cursor: pointer; }
 #r-ctx.cbd-open .ctx-tip { display: none; }
-.ctx-bd {
+:root {
   --k-ws: var(--wb-primary);
   --k-file: var(--wb-ok);
   --k-exec: var(--wb-warn);
@@ -12,6 +12,8 @@
   --k-mailbox: var(--wb-accent-assumed);
   --k-other: color-mix(in srgb, var(--wb-ph-reply) 62%, var(--wb-fg));
   --k-base: color-mix(in srgb, var(--wb-fg) 30%, var(--wb-card));
+}
+.ctx-bd {
   position: fixed; left: 0; top: 0; z-index: var(--z-popovers, 60);
   box-sizing: border-box; width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow: auto;
   padding: 12px 14px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg);

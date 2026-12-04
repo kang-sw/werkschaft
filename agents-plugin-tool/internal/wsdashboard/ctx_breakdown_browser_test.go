@@ -36,6 +36,10 @@ func TestCtxBreakdownBrowser(t *testing.T) {
 		"changed":   render(&wslive.ContextBreakdown{HasData: true, WS: 60000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 23100}),
 		"na":        render(&wslive.ContextBreakdown{}),
 	}
+	fixture["meter"], _ = bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{
+		Tokens: i64p(140400), Window: 180000, CacheHit: f64p(92),
+		Breakdown: &wslive.ContextBreakdown{HasData: true, WS: 52000, File: 31000, Exec: 14000, Agent: 9000, Mailbox: 2500, Other: 800, Base: 31100},
+	}}, nil)
 	raw, err := json.Marshal(fixture)
 	if err != nil {
 		t.Fatal(err)
