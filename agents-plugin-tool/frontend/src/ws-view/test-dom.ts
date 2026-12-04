@@ -16,7 +16,7 @@ export class TestElement {
   attributes = new Map<string, string>();
   children: TestElement[] = [];
   parentNode: TestElement | null = null;
-  style: Record<string, string> = {};
+  style: Record<string, string> & { removeProperty(name: string): void } = Object.assign({} as Record<string, string>, { removeProperty: (name: string) => { delete this.style[name]; } });
   listeners = new Map<string, Set<Listener>>();
   hidden = false;
   clientWidth = 800;
@@ -36,8 +36,8 @@ export class TestElement {
   set id(value: string) { this.setAttribute("id", value); }
   get className(): string { return this.getAttribute("class") || ""; }
   set className(value: string) { this.setAttribute("class", value); }
-  get classList(): { contains: (name: string) => boolean } {
-    return { contains: name => this.className.split(/\s+/).includes(name) };
+  get classList(): { contains: (name: string) => boolean; remove: (name: string) => void } {
+    return { contains: name => this.className.split(/\s+/).includes(name), remove: name => { this.className = this.className.split(/\s+/).filter(c => c !== name).join(" "); } };
   }
   get childNodes(): TestElement[] { return this.children; }
   get firstChild(): TestElement | null { return this.children[0] || null; }
@@ -116,7 +116,7 @@ export class TestElement {
   cloneNode(deep: boolean): TestElement {
     const clone = new TestElement(this.tagName, this.ownerDocument, Object.fromEntries(this.attributes));
     clone.text = this.text;
-    clone.style = { ...this.style };
+    for (const [key, value] of Object.entries(this.style)) if (typeof value === "string") clone.style[key] = value;
     if (deep) for (const c of this.children) clone.appendChild(c.cloneNode(true));
     return clone;
   }

@@ -1,3 +1,4 @@
+import { applyCameraTransform, cameraTransform, settleCamera } from "./camera-render.ts";
 import type { CanvasBuildDeps, MermaidBlockSpec, MermaidConfig, ViewNodeSpec, ViewBeatSpec } from "./types.ts";
 import { buildMermaidConfig, enqueueMermaid, getSharedMermaid, isDarkTheme, nextMermaidSeq, resolvePalette, viewT } from "./i18n-theme.ts";
 import { declaredFlowIds, diagramType, findNodeHost, isFlowDiagram, parseEdgeEndpoints, prepareMermaidSource } from "./mermaid-helpers.ts";
@@ -74,11 +75,14 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
   camBar.appendChild(camButton("zoom", "", "⤢ " + viewT("js.wb.view.cam.expand"), fullscreenTitle, fullscreenTitle));
   main.appendChild(camBar);
 
-  // Plane 0 Viewport & Transform World (always 100% crisp native scale, k = 1)
+  // Plane 0 viewport and transform world.
   var viewport = doc.createElement("div");
   viewport.className = "wsv-cam-viewport";
   var world = doc.createElement("div");
   world.className = "wsv-cam-world";
+  // Drop transition layer eligibility at rest, including native non-flow SVGs.
+  world.addEventListener("transitionend", (event) => settleCamera(world, event.target, event.propertyName));
+  world.addEventListener("transitioncancel", (event) => settleCamera(world, event.target, event.propertyName));
   var svgHost = doc.createElement("div");
   svgHost.className = "wsv-mmd-svg";
   var slotLayer = doc.createElement("div");
@@ -270,12 +274,10 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
       cam.tx = clamped.tx;
       cam.ty = clamped.ty;
       cam.k = 1;
-      world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
-      world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0)";
+      applyCameraTransform(world, cameraTransform(cam.tx, cam.ty, 1, global.devicePixelRatio || 1), !!(animate && !reducedMotion));
       resetBtn.hidden = !(overflows && manuallyPanned);
     } else {
-      world.classList.toggle("wsv-cam-anim", !!(animate && !reducedMotion));
-      world.style.transform = "translate3d(" + cam.tx.toFixed(1) + "px, " + cam.ty.toFixed(1) + "px, 0) scale(" + cam.k.toFixed(4) + ")";
+      applyCameraTransform(world, cameraTransform(cam.tx, cam.ty, cam.k, global.devicePixelRatio || 1), !!(animate && !reducedMotion));
       resetBtn.hidden = true;
     }
     updateMinimapViewport();

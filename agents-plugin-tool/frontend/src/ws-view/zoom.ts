@@ -1,3 +1,4 @@
+import { cleanPreviewRasterHints } from "./camera-render.ts";
 interface ZoomState {
   overlay: HTMLDivElement;
   scaler: HTMLDivElement;
@@ -68,6 +69,7 @@ export function openZoomPreview(worldEl: HTMLElement, w: number, h: number, titl
   const z = ensureZoomOverlay(worldEl.ownerDocument);
   z.title.textContent = titleText || "2D 다이어그램 정적 확대 보기";
   const clone = worldEl.cloneNode(true) as HTMLElement;
+  cleanPreviewRasterHints(clone);
   clone.style.position = "relative";
   clone.style.transform = "none";
   clone.style.pointerEvents = "none";
@@ -75,7 +77,7 @@ export function openZoomPreview(worldEl: HTMLElement, w: number, h: number, titl
   clone.style.height = Math.round(h) + "px";
   z.scaler.innerHTML = "";
   z.scaler.appendChild(clone);
-  z.scale = 1.1;
+  z.scale = 1;
   z.applyScale();
   z.overlay.hidden = false;
 }

@@ -253,7 +253,7 @@ test("zoom overlay initializes lazily and retains cloning, zoom limits, reset an
   assert.equal(scaler.children[0]!.style.pointerEvents, "none");
   assert.equal(world.style.transform, "translate(1px, 2px)");
   assert.equal(overlay.querySelector(".wsv-zoom-title")!.textContent, "Diagram");
-  assert.equal(state.scale, 1.1);
+  assert.equal(state.scale, 1);
   for (let i = 0; i < 20; i++) overlay.emit("click", { target: overlay.querySelector('[data-zoom="in"]') });
   assert.equal(state.scale, 2.4);
   for (let i = 0; i < 20; i++) overlay.emit("click", { target: overlay.querySelector('[data-zoom="out"]') });
