@@ -461,6 +461,7 @@
     var byKey = Object.create(null);
     kids.forEach(function (c) {
       if (!c || c.nodeType !== 1 || c.hasAttribute("data-edge-anchor")) return;
+      if (c.hasAttribute("data-turn-absorbed") || c.hasAttribute("data-turn-live-absorbed") || c.hasAttribute("data-absorbed")) return;
       var tk = c.hasAttribute("data-conv-turn") ? c.getAttribute("data-turn-key") : "";
       if (!tk && c.matches && c.matches(".turn-plain-host")) {
         var pt = c.querySelector("[data-conv-turn-plain]");
@@ -468,7 +469,7 @@
       }
       var ek = c.getAttribute("data-entry") || "";
       if (tk) byKey[tk] = c;
-      if (ek) byKey[ek] = c;
+      if (ek && !byKey[ek]) byKey[ek] = c;
     });
 
     kids.forEach(function (c) {
