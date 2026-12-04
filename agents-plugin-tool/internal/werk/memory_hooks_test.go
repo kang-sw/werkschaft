@@ -158,16 +158,20 @@ func TestSummarizeCompactionFallbacks(t *testing.T) {
 }
 
 func TestTransformInputRequestOnlyAndRetry(t *testing.T) {
-	for _, mode := range []string{"project", "nil", "error", "empty", "retry", "cancel"} {
+	for _, mode := range []string{"project", "nil", "error", "empty", "retry", "effort retry", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){reply(msgItem("ok"))}}
-			if mode == "retry" {
+			if mode == "retry" || mode == "effort retry" {
+				refusal := error(&HTTPError{Status: 503})
+				if mode == "effort retry" {
+					refusal = effortRefusal("low", "high")
+				}
 				model.steps = []func(context.Context, Request, StreamHandler) (*Response, error){
-					failWith(&HTTPError{Status: 503}), reply(msgItem("ok")),
+					failWith(refusal), reply(msgItem("ok")),
 				}
 			}
 			var notices []Line
-			a := memoryHookAgent(t, Config{Endpoint: model, SummarySecrets: []string{"secret-hook"}, Model: "fixture", Instructions: "instructions",
+			a := memoryHookAgent(t, Config{Endpoint: model, SummarySecrets: []string{"secret-hook"}, Model: "fixture", Effort: "medium", Instructions: "instructions",
 				Emit: func(l Line) {
 					if l.T == LineNotice {
 						notices = append(notices, l)
@@ -212,7 +216,7 @@ func TestTransformInputRequestOnlyAndRetry(t *testing.T) {
 				must(t, err)
 				reqs := model.requests()
 				want := original
-				if mode == "project" || mode == "retry" {
+				if mode == "project" || mode == "retry" || mode == "effort retry" {
 					want = []json.RawMessage{userItem("projected")}
 				}
 				for _, r := range reqs {
@@ -220,8 +224,11 @@ func TestTransformInputRequestOnlyAndRetry(t *testing.T) {
 						t.Fatal("wrong outgoing projection")
 					}
 				}
-				if mode == "retry" && (calls != 2 || len(reqs) != 2) {
+				if (mode == "retry" || mode == "effort retry") && (calls != 2 || len(reqs) != 2) {
 					t.Fatal("projection did not run per retry")
+				}
+				if mode == "effort retry" && (reqs[0].Effort != "medium" || reqs[1].Effort != "low") {
+					t.Fatal("effort fallback and per-attempt projection did not compose")
 				}
 				if (mode == "error" || mode == "empty") && (len(notices) != 1 || strings.Contains(notices[0].Text, "secret-hook")) {
 					t.Fatal("missing/sensitive fallback notice")

@@ -79,10 +79,15 @@ type Config struct {
 	Ephemeral bool
 	// Root and Cwd are the worktree root and the working directory;
 	// Authority is the worker's permission level.
-	Root, Cwd string
-	Authority Authority
-	Model     string
-	Effort    string
+	Root, Cwd     string
+	Authority     Authority
+	Model         string
+	Effort        string
+	OmitReasoning bool
+	// OnEffortUnsupported learns endpoint capabilities on every effort rejection.
+	OnEffortUnsupported func(model, requested string, supported []string)
+	// NormalizeEffort consults the host's memory-only learned capabilities before each request.
+	NormalizeEffort func(model, effort string) (string, bool)
 	// Provider and Dialect identify the active model endpoint when Endpoint is
 	// not a *Client (e.g. a test double). When Endpoint is a *Client with a
 	// non-empty Provider, the client's Provider and Dialect take precedence.
@@ -222,6 +227,7 @@ type Agent struct {
 	mu             sync.Mutex
 	model          string
 	effort         string
+	omitReasoning  bool
 	session        string
 	transcript     []json.RawMessage
 	steers         []Steer
@@ -307,7 +313,7 @@ func New(cfg Config) (*Agent, error) {
 		store: store,
 		out:   &emitter{out: cfg.Out, emit: cfg.Emit, now: now},
 		now:   now,
-		model: cfg.Model, effort: cfg.Effort, session: session,
+		model: cfg.Model, effort: cfg.Effort, omitReasoning: cfg.OmitReasoning, session: session,
 		transcript: items, resumed: len(items),
 		journal: initial, turn: initial.number,
 	}
@@ -352,6 +358,8 @@ func (a *Agent) Reset() error {
 		return errors.New("werk: cannot reset while a turn is running")
 	}
 	a.transcript = nil
+	a.effort = a.cfg.Effort
+	a.omitReasoning = a.cfg.OmitReasoning
 	a.steers = nil
 	a.turn = 0
 	a.journal = turnJournal{}
@@ -624,6 +632,9 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				}
 			case CmdSet:
 				a.mu.Lock()
+				if c.Model != "" || c.Effort != nil {
+					a.omitReasoning = false
+				}
 				if c.Model != "" {
 					a.model = c.Model
 				}
@@ -931,10 +942,16 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 	if limit <= 0 {
 		limit = DefaultMaxRetries
 	}
+	effortRetried := false
 	for attempt := 0; ; attempt++ {
 		a.mu.Lock()
+		if a.cfg.NormalizeEffort != nil {
+			effort, omit := a.cfg.NormalizeEffort(a.model, a.effort)
+			a.effort = effort
+			a.omitReasoning = a.omitReasoning || omit
+		}
 		req := Request{
-			Model: a.model, Effort: a.effort, Instructions: a.instructions(),
+			Model: a.model, Effort: a.effort, OmitReasoning: a.omitReasoning, Instructions: a.instructions(),
 			Input: append([]json.RawMessage(nil), a.transcript...), Tools: a.defs,
 		}
 		a.mu.Unlock()
@@ -969,6 +986,30 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var effortErr *EffortUnsupportedError
+		if errors.As(err, &effortErr) {
+			requested := req.Effort
+			if a.cfg.OnEffortUnsupported != nil {
+				a.cfg.OnEffortUnsupported(req.Model, requested, append([]string(nil), effortErr.Supported...))
+			}
+			fallback, changed := SelectFallbackEffort(requested, effortErr.Supported)
+			changed = changed || (fallback == "" && !req.OmitReasoning)
+			if changed {
+				a.mu.Lock()
+				a.effort = fallback
+				a.omitReasoning = fallback == ""
+				a.mu.Unlock()
+			}
+			if !effortRetried && changed {
+				effortRetried = true
+				// A 400 refusal ran no search; preserve its reservation.
+				if budget != nil {
+					budget.remaining += reserved
+				}
+				attempt--
+				continue
+			}
 		}
 		delay, ok := Retryable(err)
 		if !ok || attempt >= limit {
