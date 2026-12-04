@@ -137,9 +137,7 @@ var wsSettingsChoiceLabels = {
     })
     : null;
   if (!extensionsPanel && activeSection === "extensions") activeSection = "workflow";
-  var appearancePanel = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.create === "function"
-    ? window.WsSettingsAppearance.create({el, button, append, tr, view})
-    : null;
+  var appearancePanel = null;
   window.WsShell.settingsSelect(selection, activeSection, send);
 
   function el(tag, cls, text) {
@@ -583,6 +581,18 @@ var wsSettingsChoiceLabels = {
   var tierMatrix = window.WsSettingsTierMatrix.create(moduleCtx);
   moduleCtx.tierMatrix = tierMatrix;
   var searchUI = window.WsSettingsSearch.create(moduleCtx);
+  appearancePanel = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.create === "function"
+    ? window.WsSettingsAppearance.create({
+      el, button, append, tr, view,
+      getSnapshot: function () { return snapshot; },
+      getScope: function () { return scope; },
+      getSelection: function () { return selection; },
+      getFailure: function () { return failure; },
+      getRows: function () { return rows; },
+      specFor: specFor,
+      editable: editable
+    })
+    : null;
 
   function accountLink(label, action) {
     return append(button("account-link", tr(label), action), svgIcon("l-chevron-right"));
@@ -672,7 +682,13 @@ var wsSettingsChoiceLabels = {
     for (var node of view.querySelectorAll("[data-settings-section]")) {
       var sec = node.dataset.settingsSection;
       if (isMachineSection(sec)) continue;
-      var total = sectionEntries(sec).filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
+      var counted = sec === "appearance"
+        ? (snapshot ? snapshot.entries.filter(function (entry) {
+          var spec = specFor(entry.key);
+          return spec && !spec.surface && spec.section === "appearance";
+        }) : [])
+        : sectionEntries(sec);
+      var total = counted.filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
       node.querySelector(".cnt").textContent = total || "";
       node.querySelector(".dot").classList.toggle("none", !total);
     }
@@ -1109,6 +1125,7 @@ var wsSettingsChoiceLabels = {
           snapshot = loaded;
           renderCounts();
           if (isCompanionSection(activeSection) && !hasUnsavedDrafts()) renderContent();
+          else if (activeSection === "appearance" && appearancePanel) appearancePanel.sync();
         }
       } while (companionPending);
     } catch (_) { /* Keep the last snapshot on a transient failure. */ }

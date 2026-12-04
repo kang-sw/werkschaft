@@ -28,10 +28,17 @@ test("every dashboard-settings-*.js asset ships in the settings bundle", () => {
 });
 
 test("every dashboard-settings-*.css asset ships in the settings stylesheet", () => {
-  const bundled = new Set(bundleFiles("SettingsCSS", ".css"));
+  const files = bundleFiles("SettingsCSS", ".css");
+  const bundled = new Set(files);
   for (const name of fs.readdirSync(assets).filter((n) => /^dashboard-settings-.*\.css$/.test(n))) {
     assert.ok(bundled.has(name), `${name} is not in pages.go SettingsCSS`);
   }
+  const baseIdx = files.indexOf("dashboard-companion-messenger.css");
+  const themesIdx = files.indexOf("dashboard-companion-messenger-themes.css");
+  const appearIdx = files.indexOf("dashboard-settings-appearance.css");
+  assert.ok(baseIdx >= 0, "dashboard-companion-messenger.css is in pages.go SettingsCSS");
+  assert.ok(themesIdx > baseIdx, "dashboard-companion-messenger-themes.css follows dashboard-companion-messenger.css in SettingsCSS");
+  assert.ok(appearIdx > themesIdx, "dashboard-settings-appearance.css follows messenger preset CSS in SettingsCSS");
 });
 
 test("every window.Ws* global a bundled module reads at load is defined by an earlier module", () => {

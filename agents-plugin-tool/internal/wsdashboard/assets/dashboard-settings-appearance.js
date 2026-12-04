@@ -258,6 +258,9 @@
         keywords: tr(spec.searchKey)
       });
     });
+    if (window.WsSettingsAppearanceMessenger && typeof window.WsSettingsAppearanceMessenger.searchEntry === "function") {
+      entries.push(window.WsSettingsAppearanceMessenger.searchEntry(tr));
+    }
     return entries;
   }
 
@@ -892,6 +895,9 @@
           document.documentElement.dataset.theme = mode;
         }
         syncTheme();
+        if (messengerGallery && typeof messengerGallery.syncTheme === "function") {
+          messengerGallery.syncTheme();
+        }
       });
       btn.dataset.appearanceTheme = mode;
       btn.setAttribute("aria-pressed", "false");
@@ -911,10 +917,18 @@
 
     localSection.append(secHead, themeGroup, fontCards);
 
-    // Reserved empty slot below font cards for Phase 2 messenger preset gallery.
+    // Companion messenger theme preset gallery below font cards.
     var messengerSlot = el("div", "ap-messenger-slot");
     messengerSlot.dataset.appearanceMessengerSlot = "1";
-    messengerSlot.hidden = true;
+    var messengerGallery = window.WsSettingsAppearanceMessenger && typeof window.WsSettingsAppearanceMessenger.create === "function"
+      ? window.WsSettingsAppearanceMessenger.create(ctx)
+      : null;
+    if (messengerGallery && messengerGallery.element) {
+      messengerSlot.append(messengerGallery.element);
+      messengerSlot.hidden = false;
+    } else {
+      messengerSlot.hidden = true;
+    }
 
     root.append(localSection, messengerSlot);
 
@@ -938,6 +952,9 @@
     if (typeof MutationObserver === "function" && document.documentElement) {
       themeObserver = new MutationObserver(function () {
         syncTheme();
+        if (messengerGallery && typeof messengerGallery.syncTheme === "function") {
+          messengerGallery.syncTheme();
+        }
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
@@ -949,6 +966,9 @@
       syncTheme();
       syncFonts();
       syncLocalAvailability();
+      if (messengerGallery && typeof messengerGallery.sync === "function") {
+        messengerGallery.sync();
+      }
     }
 
     function destroy() {

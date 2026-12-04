@@ -522,6 +522,7 @@ async function mountSettings(opts = {}) {
   vm.createContext(ctx);
   if (withExtras) vm.runInContext(readAsset("dashboard-settings-extras.js"), ctx);
   for (const name of [
+    "dashboard-settings-appearance-messenger.js",
     "dashboard-settings-appearance.js",
     "dashboard-settings-rows.js",
     "dashboard-settings-tier-matrix.js",
@@ -951,4 +952,26 @@ test("appearance cards are searchable by font, terminal, theme, and Korean 글�
   hKo.typeSearch("글꼴");
   const koHits = hKo.content.querySelectorAll("[data-search-hit-section='appearance']");
   assert.equal(koHits.length, 5, "Korean 글꼴 query finds all five font area cards");
+
+  for (const query of ["messenger theme", "preset", "skin", "companion_messenger_theme"]) {
+    h.typeSearch(query);
+    assert.equal(h.content.querySelector("[data-search-hit-key='dashboard.companion_messenger_theme']"), null,
+      `no generic catalog hit for ${query}`);
+    const galleryHit = h.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+    assert.ok(galleryHit, `${query} finds messenger theme gallery static entry`);
+  }
+  const galleryHit = h.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+  galleryHit.click();
+  assert.equal(h.search.value, "", "clears search on gallery jump");
+  const galleryCard = h.content.querySelector("[data-settings-search-target='appearance-messenger-theme']");
+  assert.ok(galleryCard, "rendered messenger theme gallery card");
+  assert.ok(galleryCard.classList.contains("krow-jump"), "highlighted messenger theme gallery");
+  assert.ok(galleryCard.scrolledIntoView > 0, "scrolled messenger theme gallery into view");
+  assert.ok(galleryCard.focused > 0, "focused messenger theme gallery");
+
+  for (const koQuery of ["테마", "메신저"]) {
+    hKo.typeSearch(koQuery);
+    const koGalleryHit = hKo.content.querySelector("[data-search-hit-target='appearance-messenger-theme']");
+    assert.ok(koGalleryHit, `Korean query ${koQuery} finds messenger theme gallery`);
+  }
 });
