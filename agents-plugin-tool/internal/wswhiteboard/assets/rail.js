@@ -56,18 +56,61 @@
 
 
   var panelRows = [], panelDirty = true, panelStuck = null;
+  var panelSizeCache = new WeakMap();
+  // Read cache keys first, insert all uncached probes together, then read both
+  // layouts together. Body-only resizes reuse header dimensions without probes.
+  function measurePanels(panels) {
+    var pending = [];
+    panels.forEach(function (p) {
+      var sum = p.querySelector(':scope > summary');
+      if (!sum) return;
+      var width = p.getBoundingClientRect().width;
+      var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim();
+      var cached = panelSizeCache.get(p);
+      if (cached && cached.width === width && cached.key === key) return;
+      pending.push({ panel: p, sum: sum, width: width, key: key });
+    });
+    pending.forEach(function (item) {
+      item.probes = [false, true].map(function (compact) {
+        var probe = item.panel.cloneNode(false), copy = item.sum.cloneNode(true);
+        probe.removeAttribute('id');
+        probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
+        copy.classList.toggle('wb-panel-stuck', compact);
+        probe.appendChild(copy);
+        item.panel.parentElement.appendChild(probe);
+        return probe;
+      });
+    });
+    pending.forEach(function (item) {
+      var resting = item.probes[0].firstElementChild.getBoundingClientRect().height;
+      var compact = item.probes[1].firstElementChild.getBoundingClientRect().height;
+      panelSizeCache.set(item.panel, { width: item.width, key: item.key,
+        comp: Math.max(0, resting - compact), compact: compact });
+    });
+    pending.forEach(function (item) {
+      item.probes.forEach(function (probe) { probe.remove(); });
+    });
+  }
+  function clearPanel(sum) {
+    if (!sum) return;
+    sum.classList.remove('wb-panel-stuck');
+    sum.parentElement.style.removeProperty('--wb-stuck-comp');
+  }
   function readPanels() {
     if (!panelDirty) return;
     panelDirty = false;
     var scroll = root ? root.scrollTop : window.scrollY;
     var origin = root ? root.getBoundingClientRect().top : 0;
-    panelRows = Array.prototype.map.call(host.querySelectorAll('details.entry-panel[open]:not([data-max])'), function (p) {
+    var panels = Array.prototype.slice.call(host.querySelectorAll('details.entry-panel[open]:not([data-max])'));
+    measurePanels(panels);
+    panelRows = panels.map(function (p) {
       var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
       if (ro) { ro.observe(p); if (head) ro.observe(head); }
+      var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       return { panel: p, sum: sum, start: a.top - origin + scroll,
-        end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
+        comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
     }).filter(function (r) { return r.sum && r.end > r.start; });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
   }
@@ -82,15 +125,16 @@
       else hi = mid;
     }
     var row = panelRows[lo - 1];
-    var next = row && row.panel.open && row.start < line + row.headH - .5 && row.end > line + row.headH ? row.sum : null;
+    var next = row && row.panel.open && row.start + row.comp <= line + row.headH && row.end > row.start + row.comp + row.compact && row.end > line + row.headH ? row.sum : null;
     (window.wsWritePhase || function (f) { f(); })(function () {
       if (stopped) return;
       if (publishOffsets) panelRows.forEach(function (r) {
         put(r.sum, '--wb-rail-top', inset + 'px');
         put(r.sum, '--wb-topic-head-h', r.headH + 'px');
       });
+      if (next) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
       if (panelStuck !== next) {
-        if (panelStuck) panelStuck.classList.remove('wb-panel-stuck');
+        clearPanel(panelStuck);
         if (next) next.classList.add('wb-panel-stuck');
         panelStuck = next;
       }
@@ -297,7 +341,7 @@
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
-    if (panelStuck) panelStuck.classList.remove("wb-panel-stuck");
+    clearPanel(panelStuck);
     scroller.removeEventListener("scroll", kick);
     window.removeEventListener("resize", reflow);
     if (stuck) stuck.classList.remove("wb-stuck");
