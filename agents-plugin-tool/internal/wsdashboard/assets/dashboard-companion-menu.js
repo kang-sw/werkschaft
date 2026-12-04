@@ -1,7 +1,7 @@
 (function (C) {
   "use strict";
 
-  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers, getConfig, setConfig, getActiveVrmPackId }) {
+  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers, getConfig, setConfig, getActiveVrmPackId, getCharacterHidden }) {
     const doc = document, signal = options.signal;
     const triggers = [hit].concat(Array.isArray(extraTriggers) ? extraTriggers.filter(Boolean) : []);
     let width = 0, height = 0, activeTrigger = hit, pendingFocusKey = "";
@@ -98,7 +98,7 @@
       }
       action("js.companion.return_home", returnHome);
       action("js.companion.reset_size", resetSize);
-      action("js.companion.hide", mute);
+      action(getCharacterHidden?.() ? "js.companion.show" : "js.companion.hide", mute);
       if (openSettings) action("js.companion.settings", () => { close(); openSettings(hit); });
       if (canWrite() && getActiveVrmPackId?.()) action("js.companion.open_studio_sm", () => {
         close();

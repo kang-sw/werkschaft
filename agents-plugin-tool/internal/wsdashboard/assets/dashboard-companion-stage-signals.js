@@ -410,7 +410,7 @@
     }
 
     function speak(text, ttl) {
-      if (!text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
+      if (S.characterHidden || !text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
       const durationMs = Math.min(ttl, C.vrmSpeech?.estimateDurationMs?.(text) || ttl);
       S.quipUntil = performance.now() + durationMs;
       S.pendingQuip = text;

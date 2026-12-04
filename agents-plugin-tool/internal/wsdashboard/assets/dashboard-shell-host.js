@@ -54,7 +54,7 @@
   // shCompanion is the avatar level's stage (the only one that targets a
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
   // Messenger-only host, which never sends companion-gate active.
-  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = "off";
+  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
   // shCompanionFloat: the companion entry floats bottom-left (Mid, or a
   // collapsed rail from 1100px), over where a session frame's composer
   // starts; every frame hears it (companion-entry) and insets its composer.
@@ -98,7 +98,13 @@
   function shCompanionConfigure(config) {
     if (!config || !window.WsCompanion) return;
     var level = window.WsCompanion.levelOf(config);
-    if (level !== shCompanionLevel) shCompanionMuted = false;
+    if (level !== shCompanionLevel) {
+      shCompanionMuted = false;
+      if (shCompanionLevel !== null) {
+        try { localStorage.removeItem("ws.companion.characterHidden"); } catch (_) { /* storage unavailable */ }
+        shCompanion?.showCharacter?.();
+      }
+    }
     shCompanionLevel = level;
     if (level !== "avatar" || shCompanionMuted) shCompanionStop();
     if (level !== "messenger") shCompanionHostStop();
