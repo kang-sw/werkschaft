@@ -725,3 +725,149 @@ func TestNewerDeleteJournalSchemaUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenReadOnlyZeroWritesAndMutationsRejected(t *testing.T) {
+	missingDir := filepath.Join(t.TempDir(), "absent")
+	if s, err := OpenReadOnly(missingDir); s != nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing OpenReadOnly=%v,%v", s, err)
+	}
+	if _, err := os.Stat(missingDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("OpenReadOnly created missing dir: %v", err)
+	}
+
+	dir := t.TempDir()
+	seed, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Set(testCtx, ScopeGlobal, ScopeGlobal, "shared", `{"v":7}`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Set(testCtx, ScopeLocal, "sess-1", "cursor", `42`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dbPath := filepath.Join(dir, DBName)
+	beforeBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDBInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDirInfo, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertValue(t, ro, ScopeGlobal, ScopeGlobal, "shared", `{"v":7}`, 1)
+	assertValue(t, ro, ScopeLocal, "sess-1", "cursor", `42`, 2)
+	keys, err := ro.Keys(testCtx, ScopeGlobal, ScopeGlobal, "")
+	if err != nil || !reflect.DeepEqual(keys, []string{"shared"}) {
+		t.Fatalf("Keys=%v,%v", keys, err)
+	}
+	if _, err := ro.Set(testCtx, ScopeGlobal, ScopeGlobal, "x", "1", nil); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("Set err=%v", err)
+	}
+	if _, err := ro.Delete(testCtx, ScopeGlobal, ScopeGlobal, "shared", nil); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("Delete err=%v", err)
+	}
+	if _, err := ro.Clear(testCtx, ScopeLocal, "sess-1"); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("Clear err=%v", err)
+	}
+	if _, err := ro.PruneSessions(testCtx, []string{"sess-1"}, time.Now(), nil); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("PruneSessions err=%v", err)
+	}
+	if err := ro.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	afterBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterDBInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterDirInfo, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(beforeBytes, afterBytes) ||
+		!beforeDBInfo.ModTime().Equal(afterDBInfo.ModTime()) ||
+		!beforeDirInfo.ModTime().Equal(afterDirInfo.ModTime()) {
+		t.Fatal("OpenReadOnly modified closed database or directory metadata")
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(dbPath + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("OpenReadOnly created %s: %v", suffix, err)
+		}
+	}
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		t.Cleanup(func() {
+			_ = os.Chmod(dir, 0o700)
+			_ = os.Chmod(dbPath, 0o600)
+		})
+		if err := os.Chmod(dbPath, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		roLocked, err := OpenReadOnly(dir)
+		if err != nil {
+			t.Fatalf("OpenReadOnly on read-only path: %v", err)
+		}
+		assertValue(t, roLocked, ScopeGlobal, ScopeGlobal, "shared", `{"v":7}`, 1)
+		if err := roLocked.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dbPath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// While a live writer holds WAL open, OpenReadOnly must see uncommitted-to-main WAL writes.
+	writer := openTestStore(t, dir, Options{})
+	if _, err := writer.Set(testCtx, ScopeGlobal, ScopeGlobal, "live_wal", `"fresh"`, nil); err != nil {
+		t.Fatal(err)
+	}
+	roLive, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatalf("OpenReadOnly with live WAL: %v", err)
+	}
+	defer roLive.Close()
+	assertValue(t, roLive, ScopeGlobal, ScopeGlobal, "live_wal", `"fresh"`, 3)
+}
+
+func TestOpenReadOnlyRejectsNewerSchema(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DBName)
+	db, err := sql.Open("sqlite", sqliteURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES('schema_version', '99')"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := OpenReadOnly(dir); s != nil || !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("OpenReadOnly newer schema=%v,%v", s, err)
+	}
+}

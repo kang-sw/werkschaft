@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -408,7 +409,7 @@ func TestDoStateCASAndDynamicRevocation(t *testing.T) {
 		t.Fatal("revoked Clear allowed")
 	}
 	for _, write := range []bool{false, true} {
-		if _, _, _, err := bridge.resolve("unknown", write); err == nil {
+		if _, _, _, _, err := bridge.resolve("unknown", write); err == nil {
 			t.Fatal("unknown scope permitted")
 		}
 	}
@@ -495,5 +496,114 @@ func TestDoStateLeavesMetadataUntouched(t *testing.T) {
 	after, err := os.ReadFile(metaPath)
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("metadata modified: %v", err)
+	}
+}
+
+func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		name := "base"
+		if phone {
+			name = "phone"
+		}
+		t.Run(name, func(t *testing.T) {
+			seedSrv, _ := doTestServer(t)
+			bodyKey, err := seedSrv.sessions.mintWithCompanionRole(seedSrv.root, roleLead, "", "", CompanionRoleBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := doStateProjectDir(t, seedSrv, seedSrv.root)
+			seedStore, err := wsdostate.Open(dir, wsdostate.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := seedStore.Set(context.Background(), wsdostate.ScopeGlobal, wsdostate.ScopeGlobal, "shared", `{"step":3}`, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := seedStore.Set(context.Background(), wsdostate.ScopeLocal, bodyKey, "note", `"seeded"`, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := seedStore.Close(); err != nil {
+				t.Fatal(err)
+			}
+			seedSrv.Close()
+
+			// Fresh server with no open registry simulates post-restart / standalone read.
+			fresh := newCallTestServer(seedSrv.root)
+			defer fresh.Close()
+			if phone {
+				host := &testCompanionHost{}
+				if _, _, err := host.store.PhonePickup(bodyKey); err != nil {
+					t.Fatal(err)
+				}
+				fresh.companion = host
+			}
+			// Warm session activity touch before snapshotting disk state.
+			doValue(t, runDo(t, fresh, bodyKey, "return true;"))
+			diskBefore := doStateDiskSnapshot(t, fresh)
+
+			got := doValue(t, runDo(t, fresh, bodyKey, `return [ws.global.get("shared"), ws.global.getWithRev("shared"), ws.global.keys(), ws.local.get("note"), ws.local.keys()];`)).([]any)
+			want := []any{
+				map[string]any{"step": float64(3)},
+				map[string]any{"value": map[string]any{"step": float64(3)}, "rev": float64(1)},
+				[]any{"shared"},
+				"seeded",
+				[]any{"note"},
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("companion-body read existing DB: got %#v want %#v", got, want)
+			}
+			if fresh.existingDoStateStores() != nil {
+				t.Fatal("companion-body read allocated writable fallback registry")
+			}
+			dbPath := filepath.Join(dir, wsdostate.DBName)
+			for _, suffix := range []string{"-wal", "-shm"} {
+				if _, err := os.Stat(dbPath + suffix); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("companion-body read created %s: %v", suffix, err)
+				}
+			}
+			if diskAfter := doStateDiskSnapshot(t, fresh); !reflect.DeepEqual(diskBefore, diskAfter) {
+				t.Fatal("companion-body read against existing DB modified persistent files")
+			}
+
+			// Verify readable-but-unwritable existing DB path succeeds too.
+			if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+				t.Cleanup(func() {
+					_ = os.Chmod(dir, 0o700)
+					_ = os.Chmod(dbPath, 0o600)
+				})
+				if err := os.Chmod(dbPath, 0o400); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				locked := doValue(t, runDo(t, fresh, bodyKey, `return ws.global.get("shared");`))
+				if !reflect.DeepEqual(locked, map[string]any{"step": float64(3)}) {
+					t.Fatalf("unwritable path read: %#v", locked)
+				}
+				if err := os.Chmod(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dbPath, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Verify live WAL writes from another open handle are visible without migrating.
+			liveWriter, err := wsdostate.Open(dir, wsdostate.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer liveWriter.Close()
+			if _, err := liveWriter.Set(context.Background(), wsdostate.ScopeGlobal, wsdostate.ScopeGlobal, "live", `99`, nil); err != nil {
+				t.Fatal(err)
+			}
+			if v := doValue(t, runDo(t, fresh, bodyKey, `return ws.global.get("live");`)); v != float64(99) {
+				t.Fatalf("live WAL read: %#v", v)
+			}
+			if fresh.existingDoStateStores() != nil {
+				t.Fatal("companion-body live WAL read allocated writable fallback registry")
+			}
+		})
 	}
 }

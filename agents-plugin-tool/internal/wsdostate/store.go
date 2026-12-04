@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +39,7 @@ var (
 	ErrKeyLimitExceeded = errors.New("wsdostate: key limit exceeded")
 	ErrNewerSchema      = errors.New("wsdostate: database has a newer schema")
 	ErrClosed           = errors.New("wsdostate: store is closed")
+	ErrReadOnly         = errors.New("wsdostate: store is read-only")
 )
 
 // Options supplies the clock used for retention timestamps.
@@ -46,12 +48,14 @@ type Options struct{ Now func() time.Time }
 // Store holds one connection per project directory. SQLite coordinates writers
 // across handles and processes; writeMu only serializes this handle's writers.
 type Store struct {
-	dir, path string
-	db        *sql.DB
-	now       func() time.Time
-	mu        sync.RWMutex
-	closed    bool
-	writeMu   sync.Mutex
+	dir, path  string
+	db         *sql.DB
+	now        func() time.Time
+	readOnly   bool
+	hasKVState bool
+	mu         sync.RWMutex
+	closed     bool
+	writeMu    sync.Mutex
 }
 
 func ValidateKey(key string) error {
@@ -109,7 +113,7 @@ func Open(projectDir string, opts Options) (*Store, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &Store{dir: dir, path: path, db: db, now: opts.Now}
+	s := &Store{dir: dir, path: path, db: db, now: opts.Now, hasKVState: true}
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
 		_ = db.Close()
@@ -117,24 +121,7 @@ func Open(projectDir string, opts Options) (*Store, error) {
 	}
 	// journal_mode=WAL changes a DELETE-mode database header. Reject a newer
 	// schema before that write, then recheck under migration's write transaction.
-	if err := withSQLiteRetry(ctx, func() error {
-		var exists bool
-		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')").Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return nil
-		}
-		var raw string
-		err := db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'schema_version'").Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return checkSchemaVersion(raw)
-	}); err != nil {
+	if err := checkExistingSchema(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsdostate: schema check: %w", err)
 	}
@@ -153,6 +140,88 @@ func Open(projectDir string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("wsdostate: migrate: %w", err)
 	}
 	return s, nil
+}
+
+// OpenReadOnly opens an existing do-state.db without creating directories,
+// modifying file permissions, migrating schema, or starting write transactions.
+// When no WAL/SHM sidecar exists it uses immutable=1 so reading a cleanly
+// closed WAL database creates no -shm/-wal files and succeeds on read-only paths.
+func OpenReadOnly(projectDir string) (*Store, error) {
+	if projectDir == "" {
+		return nil, fmt.Errorf("wsdostate: empty project directory")
+	}
+	dir, err := filepath.Abs(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, DBName)
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	uri := sqliteURI(path) + "?mode=ro"
+	if !hasWALSidecars(path) {
+		uri += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		"PRAGMA busy_timeout=5000",
+		"PRAGMA query_only=ON",
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("wsdostate: configure read-only: %w", err)
+		}
+	}
+	if err := checkExistingSchema(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("wsdostate: schema check: %w", err)
+	}
+	var hasKVState bool
+	if err := withSQLiteRetry(ctx, func() error {
+		return db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv_state')").Scan(&hasKVState)
+	}); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("wsdostate: read-only inspect: %w", err)
+	}
+	return &Store{dir: dir, path: path, db: db, now: time.Now, readOnly: true, hasKVState: hasKVState}, nil
+}
+
+func hasWALSidecars(path string) bool {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(path + suffix); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkExistingSchema(ctx context.Context, db *sql.DB) error {
+	return withSQLiteRetry(ctx, func() error {
+		var exists bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')").Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		var raw string
+		err := db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'schema_version'").Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return checkSchemaVersion(raw)
+	})
 }
 
 // sqliteURI preserves literal query/fragment/percent characters in file paths.
@@ -192,6 +261,9 @@ func (s *Store) Close() error {
 // write runs each attempt on a pinned connection. Rollback uses a fresh context
 // before returning the connection, including when the caller cancels mid-tx.
 func (s *Store) write(ctx context.Context, fn func(*sql.Conn) error) error {
+	if s.readOnly {
+		return ErrReadOnly
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return withSQLiteRetry(ctx, func() error {
@@ -277,6 +349,9 @@ func (s *Store) Get(ctx context.Context, scope, scopeID, key string) (valueJSON 
 		err = ErrClosed
 		return
 	}
+	if !s.hasKVState {
+		return "", 0, false, ctx.Err()
+	}
 	err = withSQLiteRetry(ctx, func() error {
 		return s.db.QueryRowContext(ctx, "SELECT value_json, rev FROM kv_state WHERE scope = ? AND scope_id = ? AND key = ?", scope, scopeID, key).Scan(&valueJSON, &rev)
 	})
@@ -306,6 +381,9 @@ func (s *Store) Set(ctx context.Context, scope, scopeID, key, valueJSON string, 
 	defer s.mu.RUnlock()
 	if s.closed {
 		return 0, ErrClosed
+	}
+	if s.readOnly {
+		return 0, ErrReadOnly
 	}
 	var newRev int64
 	err := s.write(ctx, func(conn *sql.Conn) error {
@@ -371,6 +449,9 @@ func (s *Store) Delete(ctx context.Context, scope, scopeID, key string, expected
 	if s.closed {
 		return false, ErrClosed
 	}
+	if s.readOnly {
+		return false, ErrReadOnly
+	}
 	var n int64
 	err := s.write(ctx, func(conn *sql.Conn) error {
 		query := "DELETE FROM kv_state WHERE scope = ? AND scope_id = ? AND key = ?"
@@ -400,6 +481,12 @@ func (s *Store) Keys(ctx context.Context, scope, scopeID, prefix string) ([]stri
 	defer s.mu.RUnlock()
 	if s.closed {
 		return nil, ErrClosed
+	}
+	if !s.hasKVState {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return []string{}, nil
 	}
 	keys := []string{}
 	err := withSQLiteRetry(ctx, func() error {
@@ -432,6 +519,9 @@ func (s *Store) Clear(ctx context.Context, scope, scopeID string) (int64, error)
 	if s.closed {
 		return 0, ErrClosed
 	}
+	if s.readOnly {
+		return 0, ErrReadOnly
+	}
 	var n int64
 	err := s.write(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, "DELETE FROM kv_state WHERE scope = ? AND scope_id = ?", scope, scopeID)
@@ -452,6 +542,9 @@ func (s *Store) PruneSessions(ctx context.Context, prunedKeys []string, olderTha
 	defer s.mu.RUnlock()
 	if s.closed {
 		return 0, ErrClosed
+	}
+	if s.readOnly {
+		return 0, ErrReadOnly
 	}
 	deletion := make(map[string]bool)
 	// Discover candidates before taking writeMu or starting a write transaction.

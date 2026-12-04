@@ -65,7 +65,7 @@ func (b *doStateBridge) Authority() wsdo.StateAuthority {
 	return b.server.doStateAuthority(b.caller)
 }
 
-func (b *doStateBridge) resolve(scope string, write bool) (*wsdostate.Store, string, string, error) {
+func (b *doStateBridge) resolve(scope string, write bool) (*wsdostate.Store, string, string, bool, error) {
 	auth := b.Authority()
 	var dbScope, scopeID string
 	var allowed bool
@@ -84,7 +84,7 @@ func (b *doStateBridge) resolve(scope string, write bool) (*wsdostate.Store, str
 		}
 	}
 	if !allowed || strings.TrimSpace(b.callerKey) == "" || strings.TrimSpace(b.caller.root) == "" {
-		return nil, "", "", errors.New("state authority does not permit this operation")
+		return nil, "", "", false, errors.New("state authority does not permit this operation")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -93,31 +93,41 @@ func (b *doStateBridge) resolve(scope string, write bool) (*wsdostate.Store, str
 		b.dirDone = true
 	}
 	if b.dirErr != nil {
-		return nil, "", "", b.dirErr
+		return nil, "", "", false, b.dirErr
 	}
 	if b.store != nil {
-		return b.store, dbScope, scopeID, nil
+		return b.store, dbScope, scopeID, false, nil
 	}
 	if !write {
 		if registry := b.server.existingDoStateStores(); registry != nil {
 			if existing := registry.Existing(b.projectDir); existing != nil {
 				b.store = existing
-				return existing, dbScope, scopeID, nil
+				return existing, dbScope, scopeID, false, nil
 			}
 		}
 		if _, err := os.Stat(filepath.Join(b.projectDir, wsdostate.DBName)); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return nil, dbScope, scopeID, nil
+				return nil, dbScope, scopeID, false, nil
 			}
-			return nil, "", "", err
+			return nil, "", "", false, err
+		}
+		if !auth.LocalWrite && !auth.GlobalWrite {
+			ro, err := wsdostate.OpenReadOnly(b.projectDir)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil, dbScope, scopeID, false, nil
+				}
+				return nil, "", "", false, err
+			}
+			return ro, dbScope, scopeID, true, nil
 		}
 	}
 	store, err := b.server.doStateStores().GetOrOpen(b.projectDir)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", false, err
 	}
 	b.store = store
-	return b.store, dbScope, scopeID, nil
+	return b.store, dbScope, scopeID, false, nil
 }
 
 func doStateError(err error) error {
@@ -128,7 +138,7 @@ func doStateError(err error) error {
 }
 
 func (b *doStateBridge) Get(ctx context.Context, scope, key string) (string, int64, bool, error) {
-	store, scope, id, err := b.resolve(scope, false)
+	store, scope, id, ephemeral, err := b.resolve(scope, false)
 	if err != nil {
 		return "", 0, false, err
 	}
@@ -138,11 +148,14 @@ func (b *doStateBridge) Get(ctx context.Context, scope, key string) (string, int
 		}
 		return "", 0, false, ctx.Err()
 	}
+	if ephemeral {
+		defer store.Close()
+	}
 	return store.Get(ctx, scope, id, key)
 }
 
 func (b *doStateBridge) Set(ctx context.Context, scope, key, valueJSON string, expectedRev *int64) (int64, error) {
-	store, scope, id, err := b.resolve(scope, true)
+	store, scope, id, _, err := b.resolve(scope, true)
 	if err != nil {
 		return 0, err
 	}
@@ -151,7 +164,7 @@ func (b *doStateBridge) Set(ctx context.Context, scope, key, valueJSON string, e
 }
 
 func (b *doStateBridge) Delete(ctx context.Context, scope, key string, expectedRev *int64) (bool, error) {
-	store, scope, id, err := b.resolve(scope, true)
+	store, scope, id, _, err := b.resolve(scope, true)
 	if err != nil {
 		return false, err
 	}
@@ -160,7 +173,7 @@ func (b *doStateBridge) Delete(ctx context.Context, scope, key string, expectedR
 }
 
 func (b *doStateBridge) Keys(ctx context.Context, scope, prefix string) ([]string, error) {
-	store, scope, id, err := b.resolve(scope, false)
+	store, scope, id, ephemeral, err := b.resolve(scope, false)
 	if err != nil {
 		return nil, err
 	}
@@ -170,11 +183,14 @@ func (b *doStateBridge) Keys(ctx context.Context, scope, prefix string) ([]strin
 		}
 		return []string{}, nil
 	}
+	if ephemeral {
+		defer store.Close()
+	}
 	return store.Keys(ctx, scope, id, prefix)
 }
 
 func (b *doStateBridge) Clear(ctx context.Context, scope string) (int64, error) {
-	store, scope, id, err := b.resolve(scope, true)
+	store, scope, id, _, err := b.resolve(scope, true)
 	if err != nil {
 		return 0, err
 	}
