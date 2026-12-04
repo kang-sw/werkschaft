@@ -21,6 +21,7 @@ const DASHBOARD = Object.freeze({
   CAPTURE: 'ws:capture', // invoke request -> result
   DRAG: 'ws:drag', // invoke request -> result
   THEME: 'ws:theme', // send theme payload
+  AUDIO_DUCK: 'ws:audio-duck',
   SPEECH: 'ws:speech', // invoke { op, ...fields } -> result
   SPEECH_EVENT: 'ws:speech-event', // main -> page: event
   UPDATE: 'ws:update', // send command

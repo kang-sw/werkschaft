@@ -16,7 +16,7 @@ const electron = require('electron');
 
 const {
   app, BrowserWindow, WebContentsView, ipcMain, Menu, Tray, Notification, nativeImage,
-  nativeTheme, shell, clipboard, dialog, session,
+  nativeTheme, shell, clipboard, dialog, session, powerMonitor,
 } = electron;
 
 const identity = require('./identity.cjs');
@@ -27,7 +27,7 @@ const trayMenu = require('./tray-menu.cjs');
 const zoomStore = require('./zoom.cjs');
 const devToolsShortcut = require('./devtools-shortcut.cjs');
 const { createShellLog } = require('./shell-log.cjs');
-const { loadSpeech } = require('./speech-loader.cjs');
+const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
 
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PRELOAD = nodePath.join(__dirname, 'preload.cjs');
@@ -72,6 +72,7 @@ let bridges = null;
 let menus = null;
 let zoom = null;
 let speech = null;
+let audioDuck = null;
 let caps = null;
 let showDaemonNotice = null;
 let localPages = null;
@@ -163,8 +164,12 @@ function createMainWindow() {
     state.hidePending = false;
     try { window.hide(); } catch {}
   });
-  window.on('minimize', () => speechTeardown('minimized'));
+  window.on('minimize', () => {
+    audioDuckRestore('minimized');
+    speechTeardown('minimized');
+  });
   window.on('closed', () => {
+    audioDuckRestore('closed');
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
     if (state.main === host) state.main = null;
@@ -176,6 +181,7 @@ function createMainWindow() {
 
 // main.rs hide_main / macos::tray_hide.
 function hideToTray(host) {
+  audioDuckRestore('tray');
   speechTeardown('tray');
   const { window } = host;
   let fullScreen = false;
@@ -285,6 +291,7 @@ function wireContents(contents, isMainWindow) {
     const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : mainFrame;
     const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : inPlace;
     if (!isMain || same) return;
+    audioDuckRestore('navigation');
     speechTeardown('navigation');
     if (state.main && state.main.cards) { try { state.main.cards.closeAll(); } catch {} }
   });
@@ -303,6 +310,7 @@ function wireContents(contents, isMainWindow) {
     }
   });
   contents.on('render-process-gone', (_event, details) => {
+    audioDuckRestore('render-process-gone');
     log(`Dashboard renderer gone: ${details && details.reason}`);
     if (state.quitting) return;
     if (navigation.destination(urlOf(contents), state.pin) === Destination.Dashboard) recover();
@@ -324,6 +332,17 @@ function speechTeardown(reason) {
   if (bridges && typeof bridges.speechTeardown === 'function') return bridges.speechTeardown(reason);
   if (speech) speech.teardown(reason);
   return undefined;
+}
+
+function audioDuckRestore(reason) {
+  try {
+    if (bridges && typeof bridges.audioDuckRestore === 'function') bridges.audioDuckRestore(reason);
+    else if (audioDuck) audioDuck.restore();
+  } catch {}
+}
+
+function onSuspend() {
+  audioDuckRestore('suspend');
 }
 
 // ---- connection (shell.rs) -------------------------------------------------
@@ -553,6 +572,8 @@ async function start() {
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
   speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
+  audioDuck = loadAudioDuck({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });
+  if (powerMonitor) powerMonitor.on('suspend', onSuspend);
   const resourcesDir = app.isPackaged ? process.resourcesPath : nodePath.join(__dirname, '..');
 
   const runtimeModule = optional('runtime-manager');
@@ -593,7 +614,7 @@ async function start() {
   const native = optional('native-bridges');
   if (native) {
     bridges = native.installNativeBridges({
-      ipcMain, isDashboardSender, getMainWindow: mainHandle, runtime, updater, cards, speech,
+      ipcMain, isDashboardSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
@@ -644,7 +665,7 @@ async function start() {
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
   });
   caps = policy.buildCaps({
-    platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech,
+    platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech, audioDuck: Boolean(audioDuck),
     update: !!(updater && updater.available()), tray: !!menus.tray,
   });
 
@@ -682,6 +703,9 @@ async function start() {
 function finalize() {
   if (state.finalized) return;
   state.finalized = true;
+  audioDuckRestore('shutdown');
+  try { if (audioDuck) audioDuck.shutdown(); } catch {}
+  try { if (powerMonitor) powerMonitor.removeListener('suspend', onSuspend); } catch {}
   try { if (speech) speech.shutdown(); } catch {}
   try { if (zoom) zoom.finish(); } catch {}
   try { if (updater) updater.stop(); } catch {}
