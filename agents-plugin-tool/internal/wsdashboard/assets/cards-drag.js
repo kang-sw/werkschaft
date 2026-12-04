@@ -343,9 +343,18 @@
   // with data-convow, on the root, stored globally; double click goes
   // back to the stylesheet's split): at least CONVW_MIN, and at most what
   // leaves the board SPLITB_MIN.
+  // Keep the preference while the rail temporarily narrows the grid.
+  // convow and --convow always describe the same applied width.
+  var convoWanted = 0;
   function setConvo(w) {
+    convoWanted = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    applyConvo();
+  }
+  function applyConvo() {
+    var w = convoWanted;
     var r = doc.documentElement;
-    convow = w ? Math.max(CONVW_MIN, Math.round(w)) : 0;
+    var t = tracks(), max = t ? Math.max(CONVW_MIN, t[0] + t[1] - SPLITB_MIN) : Infinity;
+    convow = w ? Math.max(CONVW_MIN, Math.min(max, Math.round(w))) : 0;
     if (convow) { r.style.setProperty("--convow", convow + "px"); r.setAttribute("data-convow", ""); }
     else { r.style.removeProperty("--convow"); r.removeAttribute("data-convow"); }
   }
@@ -364,13 +373,15 @@
     return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
   }
   function saveConvoWidth() {
-    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convow)); } catch (e) { /* storage unavailable */ }
+    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convoWanted)); } catch (e) { /* storage unavailable */ }
   }
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
       return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
     }, function (from, dx) {
+      if (!dx && !from.moved) return;
+      from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
     }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
   }
