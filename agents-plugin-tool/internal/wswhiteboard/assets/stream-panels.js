@@ -151,9 +151,15 @@
             var rtl = getComputedStyle(summary).direction === 'rtl';
             var recap = summary.querySelector('.entry-recap'), lines = [];
             if (recap) {
+              var box = recap.getBoundingClientRect();
               var range = doc.createRange(); range.selectNodeContents(recap);
-              lines = Array.prototype.slice.call(range.getClientRects()).filter(function (r) {
-                return r.width && r.height && e.clientY >= r.top && e.clientY <= r.bottom;
+              Array.prototype.forEach.call(range.getClientRects(), function (r) {
+                var cl = Math.max(r.left, box.left);
+                var cr = Math.min(r.right, box.right);
+                var ct = Math.max(r.top, box.top);
+                var cb = Math.min(r.bottom, box.bottom);
+                if (cr <= cl || cb <= ct) return;
+                if (e.clientY >= ct && e.clientY <= cb) lines.push({ left: cl, right: cr, top: ct, bottom: cb });
               });
             }
             // Cap at the title line under the pointer rather than the wrapped union.

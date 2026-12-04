@@ -322,12 +322,44 @@ async function assertStickyPanel(page, label) {
   await page.mouse.click(menu.x + 2, menu.y + 2);
   assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: menu header and padding preserve panel`);
   await page.keyboard.press('Escape');
-  const stickyTitle = await page.locator('#p1 > summary .entry-recap').innerHTML();
-  await page.locator('#p1 > summary .entry-recap').evaluate(n => { n.textContent = 'Title'; });
-  const guard = await page.locator('#p1 > summary .pflink').boundingBox();
-  await page.mouse.click(guard.x - 4, guard.y + guard.height / 2);
-  assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: sticky action buffer preserves panel`);
-  await page.locator('#p1 > summary .entry-recap').evaluate((n, html) => { n.innerHTML = html; }, stickyTitle);
+  const stickyActionPoints = await page.locator('#p1 > summary').evaluate(sum => {
+    const controls = ['.ppin', '.d-max', '.pfmention', '.pflink']
+      .map(selector => ({ selector, rect: sum.querySelector(selector)?.getBoundingClientRect() }))
+      .filter(({ rect }) => rect && rect.width > 0 && rect.height > 0)
+      .sort((a, b) => a.rect.left - b.rect.left);
+    const points = [];
+    if (controls.length) {
+      const first = controls[0].rect;
+      points.push({ x: first.left - 4, y: first.top + first.height / 2, name: 'buffer' });
+      for (let i = 1; i < controls.length; i++) {
+        const previous = controls[i - 1].rect;
+        const current = controls[i].rect;
+        if (current.left > previous.right) {
+          points.push({ x: (previous.right + current.left) / 2, y: current.top + current.height / 2, name: `${controls[i - 1].selector}/${controls[i].selector} gap` });
+        }
+      }
+    }
+    return points;
+  });
+  for (const point of stickyActionPoints) {
+    await page.mouse.click(point.x, point.y);
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: sticky action ${point.name} preserves panel`);
+  }
+  const visibleTitlePoint = await page.locator('#p1 > summary .entry-recap').evaluate(recap => {
+    const box = recap.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(recap);
+    for (const r of range.getClientRects()) {
+      const left = Math.max(r.left, box.left);
+      const right = Math.min(r.right, box.right);
+      const top = Math.max(r.top, box.top);
+      const bottom = Math.min(r.bottom, box.bottom);
+      if (right > left && bottom > top) return { x: left + Math.min(2, (right - left) / 2), y: top + (bottom - top) / 2 };
+    }
+    throw new Error('sticky title has no visible clipped text rect');
+  });
+  await page.mouse.click(visibleTitlePoint.x, visibleTitlePoint.y);
+  assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: visible clipped sticky title folds`);
+  await page.locator('#p1 > summary .pchev').click();
   for (const target of ['.entry-recap', '.ptime', ':scope']) {
     const sum = page.locator('#p1 > summary');
     const point = await sum.evaluate((sum, target) => {
