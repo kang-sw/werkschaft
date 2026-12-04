@@ -3,6 +3,7 @@ title: "리드 압축 기본 기준선 70%|200k · 80%|300k 상향 (T0)"
 related:
   261203-feat-home-tutorial-hub-and-compaction-ux: prior threshold adjustment
   261203-feat-idle-compaction-nudge: companion idle-time advisory behavior
+completed: 2026-12-04
 ---
 
 # Raise Lead Compaction Builtin Defaults to 70%|200k and 80%|300k (T0)
@@ -43,3 +44,42 @@ Raising the token caps to `70%|200k` and `80%|300k` gives 1M-context models 50k 
 
 - Remote `w5090` targeted Go tests (`./internal/wsconfig/...`, `./internal/wsagent/...`, `./internal/wsdashboard/...`).
 - Affected Node/Playwright widget & settings tests.
+
+### Result (947397ebc) - 2026-12-04
+
+Raised lead builtin advisory/hard defaults to 70%|200k and 80%|300k,
+with synchronized widget fallbacks and settings placeholder. Updated default
+window/milestone, advisory percentage, idle advisory suppression, reset, and
+queued sibling clamp expectations. Explicit override/parser fixtures retain
+their original thresholds. Worker defaults, idle nudge policy, and
+CLAUDE_CODE_AUTO_COMPACT_WINDOW remain unchanged.
+
+MCP config entries read CompactionDefaults dynamically (internal/mcp/compaction.go:
+494, 511, 528); locale tables and config manifests have no old lead default
+literals. dashboard-settings-extras.js's 250000 is a diff-size limit.
+settings-ia-reorg.browser.cjs seeds an explicit 77%|250k override and needs no
+default update. Compatibility remains T0: builtin values only, with existing
+stored config read/write behavior unchanged.
+
+Verification:
+- Local node --test internal/wsdashboard/frontend-compaction-widget.test.js:
+  tests 9, pass 9, fail 0, skipped 0.
+- w5090 exec_cauterize-revenue-oxygen, go test -count=1
+  ./internal/wsconfig ./internal/wsagent ./internal/wsdashboard -run Compaction:
+  ok github.com/kang-sw/devenv/internal/wsconfig 0.010s;
+  ok github.com/kang-sw/devenv/internal/wsagent 30.877s;
+  ok github.com/kang-sw/devenv/internal/wsdashboard 4.867s.
+  Includes TestOnboardingSettingsCompactionBrowser in cached Chromium.
+- GOOS=windows go vet ./internal/wsconfig ./internal/wsagent
+  ./internal/wsdashboard: no diagnostics; combined remote command exit=0.
+- git diff --check: passed.
+
+Additional observation: TestSettingsIAReorgBrowser timed out in both false/true
+modes at testdata/settings-ia-reorg.browser.cjs:66 waiting for
+dashboard.lang_seeded .krow-jump, outside compaction. Baseline was not rerun,
+per lead instruction; this is an unrelated observation, not a confirmed baseline.
+
+
+## Resolution (2026-12-04)
+
+Implemented in 947397ebcc10a97d51045890438f914b5a15950c. Targeted remote compaction Go/Playwright tests and Windows vet passed; local widget tests 9/9. Left branch for lead review and merge.
