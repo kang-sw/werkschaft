@@ -604,12 +604,17 @@ func SetDevAssets(root *wsdevassets.Root) {
 // navigation module the mention bundle carries ahead of the capsule editor.
 const macWordNavModule = "macos-word-nav-classic.mjs"
 
-// readWithWordNav serves macWordNavModule from the generated modules and treats
-// a missing build as an empty script, as a checkout without the frontend build
-// ships no other generated module either.
+// voiceChunkerModule is the compiled classic-script build of the silence-chunked
+// voice capture helpers (window.WsVoiceChunker) the mention bundle carries for
+// the classic voice fragments.
+const voiceChunkerModule = "voice-chunker-classic.mjs"
+
+// readWithWordNav serves macWordNavModule and voiceChunkerModule from the
+// generated modules and treats a missing build as an empty script, as a
+// checkout without the frontend build ships no other generated module either.
 func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != macWordNavModule {
+		if name != macWordNavModule && name != voiceChunkerModule {
 			return read(name)
 		}
 		raw, err := generatedAsset(name)
@@ -682,7 +687,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNav(read), []string{"mention.js", macWordNavModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNav(read), []string{"mention.js", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}

@@ -347,6 +347,8 @@
     saveDraft();
     if (cmdSel) clearCommand();
     if (clearText) { ctext.value = ""; grow(); clearMentions(); if (typeof resetAutoMultiline === "function") resetAutoMultiline(); }
+    // A command that empties the composer takes the voice marker with it.
+    if (clearText && voiceInput) setVoiceInput(false);
     var typed = "/" + name + (args ? " " + args : "");
     outboxAdd({ body: { command: name, args: args }, pics: [], own: [],
       back: { text: typed, command: { name: name, args: args } } });

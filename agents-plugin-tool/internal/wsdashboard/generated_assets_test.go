@@ -28,7 +28,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
+	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
 		wsViewModule: "createView", wsViewClassicModule: "WsView",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
@@ -91,6 +91,73 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("name %q: got %v, want fs.ErrInvalid", name, err)
 		}
+	}
+}
+
+// The voice chunker rides the mention bundle through readWithWordNav: a dev
+// root serves the built classic script, and an unbuilt checkout yields an
+// empty script instead of failing the page assembly.
+func TestReadWithWordNavServesVoiceChunker(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetDevAssets(root)
+	t.Cleanup(func() { SetDevAssets(nil) })
+
+	var seen []string
+	read := readWithWordNav(func(name string) ([]byte, error) {
+		seen = append(seen, name)
+		return nil, fs.ErrNotExist
+	})
+	if got, err := read(voiceChunkerModule); err != nil || got != nil {
+		t.Fatalf("unbuilt %s = %q, %v; want nil, nil", voiceChunkerModule, got, err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("%s reached the wrapped reader: %v", voiceChunkerModule, seen)
+	}
+	const body = "window.WsVoiceChunker = (() => ({}))();\n"
+	if err := os.WriteFile(filepath.Join(gen, voiceChunkerModule), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(voiceChunkerModule); err != nil || string(got) != body {
+		t.Fatalf("built %s = %q, %v; want %q", voiceChunkerModule, got, err, body)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("%s reached the wrapped reader: %v", voiceChunkerModule, seen)
+	}
+}
+
+// The built voice chunker must ride the mention bundle after word navigation
+// and ahead of the capsule editor, so classic voice fragments find it loaded.
+func TestVoiceChunkerShipsInMentionBundle(t *testing.T) {
+	SetDevAssets(nil)
+	if _, err := generatedAsset(voiceChunkerModule); errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
+		t.Skip("frontend build has not run; node frontend/build.mjs emits " + voiceChunkerModule)
+	}
+	assets, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := string(assets.data.MentionScript)
+	nav := strings.Index(bundle, "WsMacWordNav =")
+	voice := strings.Index(bundle, "WsVoiceChunker =")
+	caps := strings.Index(bundle, "window.WsCapsules =")
+	if nav < 0 || voice < 0 || caps < 0 || nav > voice || voice > caps {
+		t.Fatalf("mention bundle order: WsMacWordNav %d, WsVoiceChunker %d, WsCapsules %d", nav, voice, caps)
+	}
+	if !strings.Contains(bundle, "ws-voice-pcm-processor") {
+		t.Fatal("voice chunker must carry its inline AudioWorklet processor")
 	}
 }
 

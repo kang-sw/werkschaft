@@ -78,6 +78,7 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
     mpend: null,
     wpicks: [],
     wconsoles: [],
+    voiceInput: false,
     closeRequests: [],
     boardOwn: {},
     outboxInFlight: () => false,

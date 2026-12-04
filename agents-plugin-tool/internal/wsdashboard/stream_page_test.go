@@ -289,7 +289,7 @@ function swap() {}
 function tlHold() {}
 function syncBadge() {}
 function banner(text) { log.push("banner:" + text); }
-var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], voiceInput = false, pendingDelivery = false;
 function outboxUnsent() { return pendingDelivery; }
 function boardAnswers() { return false; }
 function topicNotes() { return []; }

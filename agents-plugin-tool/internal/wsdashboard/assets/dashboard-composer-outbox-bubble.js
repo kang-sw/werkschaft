@@ -466,6 +466,8 @@
     (back.closeRequests || []).forEach(function (r) { chip("close-request-chip", wsT("js.closerequest.label", r.topic), "", r.reason); });
     backPicks.forEach(function (p, i) { if (!usedPick[i]) chip("mchip pchip", p.selector, "", p.text, p.url + "\n" + p.selector + (p.text ? "\n" + p.text : "")); });
     backConsoles.forEach(function (c, i) { if (!usedConsole[i]) chip("mchip cchip", "console ×" + c.lines.length, "", c.url, c.url + "\n" + c.lines.join("\n")); });
+    // dashboard.tmpl's held and userentry put the same badge first in .bub.
+    if (back && back.voiceInput && typeof voiceBadge === "function") bub.appendChild(voiceBadge());
     if (chips.firstChild) bub.appendChild(chips);
     if (part && part.firstChild) bub.appendChild(part);
     if (m.pics.length || bubbleTextRefs.length || bubbleTextFiles.length) {

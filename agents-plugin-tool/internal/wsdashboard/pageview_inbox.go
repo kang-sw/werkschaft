@@ -26,7 +26,8 @@ type HeldView struct {
 	ID string
 	// Steer is set once the user promoted the message to steering; the
 	// bubble then shows a steer marker instead of the steer control.
-	Steer bool
+	Steer      bool
+	VoiceInput bool
 	// At is the send's time (epoch ms), kept by a steer.
 	At int64
 	// Parts are the send's text; an entry merged before sends stopped
@@ -1081,19 +1082,25 @@ func userBlockTexts(text string) []string {
 		if _, ok := parseExecNoticeEntry(text); ok {
 			return nil
 		}
-		return []string{text}
+		_, clean := wsinbox.ParseVoiceInput(text)
+		return []string{clean}
 	}
 	out := make([]string, 0, len(blocks))
 	for _, b := range blocks {
 		if _, ok := parseExecNoticeEntry(b.Text); ok {
 			continue
 		}
-		out = append(out, b.Text)
+		_, clean := wsinbox.ParseVoiceInput(b.Text)
+		out = append(out, clean)
 	}
 	return out
 }
 
 func parseUserContent(e *ConvEntry, attachDir, replyID string) {
+	if voice, rest := wsinbox.ParseVoiceInput(e.Text); voice {
+		e.VoiceInput = true
+		e.Text = rest
+	}
 	text, rawTextRefs, rawTextFiles := wsinbox.StripTextBlocksWhere(e.Text, textFileAccept(attachDir, replyID))
 	if lines, rest, ok := wsinbox.ParseAnswerBlock(text); ok {
 		e.Answers, text = lines, rest
@@ -1151,7 +1158,7 @@ type SentMark struct {
 func heldViews(held []wsinbox.Record, attachDir, replyID string) []HeldView {
 	out := make([]HeldView, 0, len(held))
 	for _, r := range held {
-		v := HeldView{ID: r.ID(), Steer: r.Entry.Steer, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
+		v := HeldView{ID: r.ID(), Steer: r.Entry.Steer, VoiceInput: r.Entry.VoiceInput, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
 		if id, ok := r.Entry.ExecNotice(); ok {
 			raw := strings.Join(r.Entry.Parts, "\n\n")
 			if ev, ok := parseExecNotice(raw); ok {
