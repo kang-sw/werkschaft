@@ -521,9 +521,6 @@
         }
       }
     },
-    "261204-feat-voice-ptt-audio-ducking-and-mic-constraints": {
-      "registered_at": "2026-12-04T14:26:27Z"
-    },
     "261204-feat-werk-web-research-tool-and-playbook": {
       "registered_at": "2026-12-04T13:57:20Z",
       "lease": {
@@ -538,17 +535,7 @@
       }
     },
     "261204-feat-ws-do-sqlite-local-global-state": {
-      "registered_at": "2026-12-04T14:24:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T14:51:30Z",
-        "impl": {
-          "branch": "impl/develop/foe-duty-woozy"
-        }
-      }
+      "registered_at": "2026-12-04T14:24:44Z"
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
