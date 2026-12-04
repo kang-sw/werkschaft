@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Hana VRM 셰이딩 A/B/C/D 비교 — 3D 인형감 원인 진단</title>
+  <title>Hana VRM C+ 휘도·테마 A/B/C1/C2 비교 — 다크 &amp; 라이트</title>
   <style>
     :root {
       --wb-bg: #141518;
@@ -20,7 +20,6 @@
       --wb-ok: #6cc39a;
       --wb-warn: #e0a36c;
       --wb-fail: #f0797e;
-      --wb-line: color-mix(in srgb, var(--wb-fg) 10%, transparent);
       --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
       --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
       --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
@@ -50,7 +49,6 @@
       gap: 14px;
     }
 
-    /* Top control bar */
     .topbar {
       background: var(--wb-card);
       border-radius: 12px;
@@ -92,6 +90,8 @@
       background: var(--wb-muted);
       color: var(--wb-muted-fg);
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .pill.accent {
       background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
@@ -115,7 +115,7 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
     .seg {
@@ -132,11 +132,14 @@
       font-family: inherit;
       font-size: 12.5px;
       font-weight: 600;
-      padding: 6px 11px;
+      padding: 6px 10px;
       border-radius: 6px;
       cursor: pointer;
       transition: background 120ms ease, color 120ms ease;
       white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
     .seg button:hover {
       background: var(--wb-wash);
@@ -153,7 +156,16 @@
       outline-offset: 2px;
     }
 
-    /* Slider mode layout */
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+    }
+    .swatch.dark { background: #1b1d22; }
+    .swatch.light { background: #f3f1ec; }
+
     .stage-panel {
       background: var(--wb-stage);
       border-radius: 12px;
@@ -184,7 +196,7 @@
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--wb-muted-fg);
-      min-width: 34px;
+      min-width: 36px;
     }
     select {
       appearance: none;
@@ -225,7 +237,6 @@
       font-size: 11px;
     }
 
-    /* Interactive Wipe Stage */
     .wipe-stage-wrap {
       display: flex;
       justify-content: center;
@@ -241,6 +252,10 @@
       user-select: none;
       touch-action: none;
       cursor: ew-resize;
+    }
+    .wipe-stage.theme-light,
+    .card-4-img.theme-light {
+      --render-bg: #f3f1ec;
     }
     .wipe-layer {
       position: absolute;
@@ -269,7 +284,7 @@
       gap: 6px;
       padding: 5px 10px;
       border-radius: 999px;
-      background: color-mix(in srgb, var(--wb-card) 84%, transparent);
+      background: color-mix(in srgb, var(--wb-card) 86%, transparent);
       backdrop-filter: blur(8px);
       box-shadow: var(--wb-shadow);
       font-size: 12px;
@@ -290,9 +305,9 @@
       flex-shrink: 0;
     }
     .dot.a { background: var(--wb-fail); }
-    .dot.b { background: var(--wb-warn); }
-    .dot.c { background: var(--wb-ok); }
-    .dot.d { background: var(--wb-primary); }
+    .dot.c { background: var(--wb-warn); }
+    .dot.c1 { background: var(--wb-ok); }
+    .dot.c2 { background: var(--wb-primary); }
 
     .wipe-divider {
       position: absolute;
@@ -301,8 +316,8 @@
       left: var(--pos, 50%);
       width: 2px;
       transform: translateX(-1px);
-      background: color-mix(in srgb, var(--wb-fg) 85%, transparent);
-      box-shadow: 0 0 8px rgb(0 0 0 / 0.7);
+      background: color-mix(in srgb, var(--wb-primary) 75%, #ffffff);
+      box-shadow: 0 0 8px rgb(0 0 0 / 0.55);
       z-index: 4;
       pointer-events: none;
     }
@@ -317,7 +332,7 @@
       border: 0;
       background: var(--wb-card);
       color: var(--wb-fg);
-      box-shadow: var(--wb-shadow-hi), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 75%, transparent);
+      box-shadow: var(--wb-shadow-hi), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 78%, transparent);
       display: grid;
       place-items: center;
       z-index: 5;
@@ -330,7 +345,6 @@
       fill: currentColor;
     }
 
-    /* Comparison detail strip below slider */
     .diff-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -372,11 +386,16 @@
       background: var(--wb-well);
       color: var(--wb-muted-fg);
       font-family: var(--wb-mono);
+      font-variant-numeric: tabular-nums;
     }
     .tag strong {
       color: var(--wb-fg);
       font-weight: 600;
       margin-right: 4px;
+    }
+    .tag.metric {
+      background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-well));
+      color: var(--wb-fg);
     }
     .info-desc {
       margin: 0;
@@ -384,7 +403,6 @@
       color: var(--wb-muted-fg);
     }
 
-    /* 4-up Grid Mode */
     .grid-4 {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -442,7 +460,6 @@
       color: var(--wb-muted-fg);
     }
 
-    /* Evidence card */
     .evidence {
       background: var(--wb-card);
       border-radius: 12px;
@@ -470,11 +487,14 @@
       font-size: 12px;
       color: var(--wb-muted-fg);
     }
-    .ev-item strong {
+    .ev-item > strong:first-child {
       display: block;
       color: var(--wb-fg);
       margin-bottom: 4px;
       font-size: 12.5px;
+    }
+    .ev-item strong {
+      color: var(--wb-fg);
     }
     .mono {
       font-family: var(--wb-mono);
@@ -484,11 +504,11 @@
 
     [hidden] { display: none !important; }
 
-    @media (max-width: 1080px) {
+    @media (max-width: 1100px) {
       .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ev-cols { grid-template-columns: 1fr; }
     }
-    @media (max-width: 700px) {
+    @media (max-width: 720px) {
       .diff-grid { grid-template-columns: 1fr; }
       .grid-4 { grid-template-columns: 1fr; }
       .app { padding: 12px; }
@@ -500,14 +520,18 @@
     <header class="topbar">
       <div class="title-wrap">
         <div class="title-row">
-          <h1 class="title">Hana VRM 셰이딩 A/B/C/D 진단 비교</h1>
+          <h1 class="title">Hana VRM C+ 휘도 매칭 &amp; 다크/라이트 비교</h1>
           <span class="pill accent">VRM 1.0 · MToon</span>
-          <span class="pill">SRGBColorSpace · NoToneMapping</span>
+          <span class="pill ok">SRGBColorSpace · NoToneMapping</span>
         </div>
-        <div class="subtitle">C:\Users\user\.ws\companions\hana\hana.vrm · 640×640 동일 포즈/카메라</div>
+        <div class="subtitle">C:\Users\user\.ws\companions\hana\hana.vrm · 640×640 동일 포즈 · 16 PNGs</div>
       </div>
 
       <div class="controls">
+        <div class="seg" role="group" aria-label="배경 테마">
+          <button type="button" id="btnThemeDark" aria-pressed="true"><span class="swatch dark"></span>다크 #1b1d22</button>
+          <button type="button" id="btnThemeLight" aria-pressed="false"><span class="swatch light"></span>라이트 #f3f1ec</button>
+        </div>
         <div class="seg" role="group" aria-label="보기 모드">
           <button type="button" id="btnModeSlider" aria-pressed="true">슬라이더 비교 (Before/After)</button>
           <button type="button" id="btnModeGrid" aria-pressed="false">4종 동시 비교</button>
@@ -519,16 +543,15 @@
       </div>
     </header>
 
-    <!-- Slider Mode -->
     <section id="panelSlider" class="stage-panel" aria-label="슬라이더 비교">
       <div class="compare-bar">
         <div class="selector-group">
           <span class="sel-label">LEFT</span>
           <select id="selLeft" aria-label="왼쪽 비교 기준">
-            <option value="a" selected>A. 현재 기본값 (4점 조명 + 희석 선화)</option>
-            <option value="b">B. 조명만 정리 (단일 Key + 저대비 Hemi)</option>
-            <option value="c">C. 조명+선화 복원 (권장)</option>
-            <option value="d">D. 조명+선화+피부 Matcap 감쇠</option>
+            <option value="a" selected>A. 현행 4광원 (다중 조명 + 희석 선화)</option>
+            <option value="c">C. 차분한 셀 기준 (Key 0.95 + Hemi 0.22)</option>
+            <option value="c1">C1. 화사한 애니 셀 C+ (Key 1.22/1.26 + 평탄 Hemi)</option>
+            <option value="c2">C2. 고휘도 일러스트 셀 C++ (Key 1.35 + 평탄 Hemi 0.38)</option>
           </select>
         </div>
 
@@ -541,10 +564,10 @@
         <div class="selector-group">
           <span class="sel-label">RIGHT</span>
           <select id="selRight" aria-label="오른쪽 비교 대상">
-            <option value="a">A. 현재 기본값 (4점 조명 + 희석 선화)</option>
-            <option value="b">B. 조명만 정리 (단일 Key + 저대비 Hemi)</option>
-            <option value="c" selected>C. 조명+선화 복원 (권장)</option>
-            <option value="d">D. 조명+선화+피부 Matcap 감쇠</option>
+            <option value="a">A. 현행 4광원 (다중 조명 + 희석 선화)</option>
+            <option value="c">C. 차분한 셀 기준 (Key 0.95 + Hemi 0.22)</option>
+            <option value="c1" selected>C1. 화사한 애니 셀 C+ (Key 1.22/1.26 + 평탄 Hemi)</option>
+            <option value="c2">C2. 고휘도 일러스트 셀 C++ (Key 1.35 + 평탄 Hemi 0.38)</option>
           </select>
         </div>
       </div>
@@ -552,13 +575,13 @@
       <div class="wipe-stage-wrap">
         <div id="wipeStage" class="wipe-stage" style="--pos: 50%;">
           <div class="wipe-layer wipe-right">
-            <img id="imgRight" src="c-face.png" alt="오른쪽 비교 이미지" />
+            <img id="imgRight" src="c1-dark-face.png" alt="오른쪽 비교 이미지" />
           </div>
           <div class="wipe-layer wipe-left">
-            <img id="imgLeft" src="a-face.png" alt="왼쪽 비교 이미지" />
+            <img id="imgLeft" src="a-dark-face.png" alt="왼쪽 비교 이미지" />
           </div>
-          <div class="corner-badge left"><span id="dotLeft" class="dot a"></span><span id="badgeLeft">A. 현재 상태</span></div>
-          <div class="corner-badge right"><span id="dotRight" class="dot c"></span><span id="badgeRight">C. 조명+선화 복원</span></div>
+          <div class="corner-badge left"><span id="dotLeft" class="dot a"></span><span id="badgeLeft">A. 현행 4광원</span></div>
+          <div class="corner-badge right"><span id="dotRight" class="dot c1"></span><span id="badgeRight">C1. 화사한 애니 셀 (C+)</span></div>
           <div class="wipe-divider" aria-hidden="true"></div>
           <button
             id="wipeHandle"
@@ -584,26 +607,24 @@
       </div>
     </section>
 
-    <!-- 4-up Grid Mode -->
     <section id="panelGrid" class="stage-panel" aria-label="4종 동시 비교" hidden>
       <div id="grid4" class="grid-4"></div>
     </section>
 
-    <!-- Empirical Evidence Summary -->
     <section class="evidence" aria-label="실측 진단 요약">
-      <h2>실측 진단 근거 — hana.vrm MToon &amp; 렌더 픽셀 측정</h2>
+      <h2>다크(#1b1d22) · 라이트(#f3f1ec) 실측 휘도 &amp; 하이라이트 클리핑 진단</h2>
       <div class="ev-cols">
         <div class="ev-item">
-          <strong>1. 과도한 4점 쿨톤 조명 → 창백한 3D 인형 톤</strong>
-          Variant A는 Key(1.10) + Fill(0.26, <span class="mono">0xc8d6ff</span>) + Rim(0.74, <span class="mono">0xa8c8ff</span>) + Hemi(0.88, <span class="mono">0xe4ecff/0x3b3e4c</span>)가 합산되어 얼굴 평균 RGB가 <span class="mono">[188.7, 180.1, 184.1]</span>(Blue &gt; Green)로 차갑게 표백되고, 어두운 ground(<span class="mono">0x3b3e4c</span>)로 인해 턱/목/코밑 3D 명암 경사가 도드라집니다. Variant B는 이를 따뜻한 단일 Key(0.95) + 저대비 Hemi(0.22)로 정리해 <span class="mono">[146.4, 133.2, 124.0]</span> 살구빛 2D 톤으로 되돌립니다.
+          <strong>1. A 대비 C1/C2의 색온도·음영 개선</strong>
+          Dark에서 <strong>A</strong>는 얼굴 중앙 평균 RGB <span class="mono">[188.7, 180.1, 184.1]</span>(Blue &gt; Green)로 차갑게 표백되며 머리카락 하이라이트가 <span class="mono">0.35%</span> 클리핑됩니다. Light에서 <strong>A</strong>는 <span class="mono">[204.4, 181.1, 162.2]</span>로 붉은기·3D 턱 음영과 함께 머리카락 <span class="mono">1.86%</span>가 날아갑니다. 반면 <strong>C1</strong>/<strong>C2</strong>는 따뜻한 <span class="mono">R &gt; G &gt; B</span> 톤을 유지하면서 피부·머리카락 모두 <span class="mono">0.00%</span> 클리핑입니다.
         </div>
         <div class="ev-item">
-          <strong>2. 선화 희석 강제 → 후디/턱선 잉크 붕괴</strong>
-          <span class="mono">hana.vrm</span>의 <span class="mono">Face_00_SKIN</span>·<span class="mono">Body_00_SKIN</span>·<span class="mono">Tops_01_CLOTH</span>는 <span class="mono">outlineLightingMixFactor: 0</span>, <span class="mono">outlineColorFactor: [0.061, 0.0086, 0.0144]</span>(딥 버건디), <span class="mono">worldCoordinates: 0.0008</span>으로 저작되어 있습니다. 현행 <span class="mono">normalizeOutline</span>이 이를 <span class="mono">mix &gt;= 0.8</span> + 밝기 리프트 + 두꺼운 screen 좌표로 덮어써 후디 외곽선이 사라지고 턱선이 탁해집니다. C는 원본 선화를 복원해 <span class="mono">35,364px</span>(최대 차 190)에서 선명한 2D 펜선을 되찾습니다.
+          <strong>2. 평탄 Hemi(sky≈ground)로 3D 구(球) 그라데이션 제거</strong>
+          <span class="mono">C1</span>(<span class="mono">0xfff6f0 / 0xe8dcd8</span>, 0.30~0.34)과 <span class="mono">C2</span>(<span class="mono">0xfff8f4 / 0xf0e4e0</span>, 0.38)는 sky와 ground 명도 차이를 최소화해 턱밑·코밑·목에 생기던 3D 구형 암부를 없애면서도 얼굴 휘도를 <span class="mono">C(147)</span> → <span class="mono">C1(170~174)</span> → <span class="mono">C2(181)</span>로 끌어올립니다.
         </div>
         <div class="ev-item">
-          <strong>3. Hana의 Matcap은 실측 0 기여 (C vs D = 0px 차이)</strong>
-          <span class="mono">hana.vrm</span> 내부 <span class="mono">matcapTexture</span>(<span class="mono">MatcapWarp</span>, index 21)를 직접 추출해 검사한 결과 <strong>8×8 순수 검정 <span class="mono">[0,0,0]</span> 더미 텍스처</strong>였습니다. 실제 C↔D 픽셀 diff도 얼굴·상반신 모두 <span class="mono">changed_px = 0</span>으로 동일합니다. 즉 Hana의 "3D 인형감" 100%는 조명+선화 처리 때문이며, D의 <span class="mono">matcapFactor: [0.15, 0.15, 0.15]</span> 감쇠는 타 VRoid 모델용 방어 규칙으로 무해합니다.
+          <strong>3. 권장 스윗스팟: C1 (Dark) · C1/C2 (Light)</strong>
+          다크 배경에서는 <strong>C1</strong>(<span class="mono">Key 1.22 / Hemi 0.30</span>, <span class="mono">[170.4, 154.4, 142.4]</span>)이 눈부심 없이 가장 자연스러운 2D 셀 밸런스를 보이며, 밝은 <span class="mono">#f3f1ec</span> 배경에서는 <strong>C1</strong>(<span class="mono">Key 1.26 / Hemi 0.34</span>, <span class="mono">[174.2, 157.9, 145.7]</span>) 또는 더 화사한 <strong>C2</strong>(<span class="mono">Key 1.35 / Hemi 0.38</span>, <span class="mono">[181.0, 164.7, 152.8]</span>, 클리핑 0%)가 배경에 밀리지 않고 선명합니다.
         </div>
       </div>
     </section>
@@ -616,79 +637,167 @@
       const VARIANTS = {
         a: {
           key: "a",
-          short: "A. 현재 상태",
-          title: "A. 현재 기본값 (4점 조명 + 희석 선화)",
+          short: "A. 현행 4광원",
+          title: "A. 현행 기본값 (4점 조명 + 희석 선화)",
           badgeClass: "warn",
-          badgeText: "현재 프로덕션",
-          tags: [
-            ["Key", "1.10 · #fff6ec"],
-            ["Fill", "0.26 · #c8d6ff"],
-            ["Rim", "0.74 · #a8c8ff"],
-            ["Hemi", "0.88 · #e4ecff/#3b3e4c"],
-            ["OutlineMix", "≥ 0.80 (희석)"],
-            ["Outline", "screen 1.5/140"],
-            ["Matcap", "[1, 1, 1]"]
-          ],
-          desc: "다중 쿨톤 라이트(Fill/Rim/Hemi)가 피부를 창백하게 만들고(평균 RGB 189·180·184), 어두운 ground Hemi가 입체 음영을 만듭니다. normalizeOutline이 선화에 조명색을 80% 섞어 후디/턱선 외곽선이 흐려집니다."
-        },
-        b: {
-          key: "b",
-          short: "B. 조명만 정리",
-          title: "B. 조명만 정리 (단일 Key + 저대비 Hemi)",
-          badgeClass: "",
-          badgeText: "조명 분리 실험",
-          tags: [
-            ["Key", "0.95 · #fff8f2"],
-            ["Fill", "0 (OFF)"],
-            ["Rim", "0 (OFF)"],
-            ["Hemi", "0.22 · #f4f6ff/#8c8494"],
-            ["OutlineMix", "≥ 0.80 (유지)"],
-            ["Outline", "screen 1.5/140"],
-            ["Matcap", "[1, 1, 1]"]
-          ],
-          desc: "Fill/Rim을 끄고 옅은 Hemi(0.22)로 낮추면 쿨톤 도자기 광택과 수직 3D 음영이 즉시 사라져 따뜻한 살구빛(146·133·124)이 됩니다. 다만 선화 정규화가 남아 후디 외곽선이 여전히 묻힙니다."
+          badgeText: "현행 프로덕션",
+          themes: {
+            dark: {
+              tags: [
+                ["Key", "1.10 · #fff6ec"],
+                ["Fill", "0.26 · #c8d6ff"],
+                ["Rim", "0.74 · #a8c8ff"],
+                ["Hemi", "0.88 · #e4ecff/#3b3e4c"],
+                ["Outline", "screen 1.5/140 · mix≥0.8"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[188.7, 180.1, 184.1]"],
+                ["피부 RGB", "[193.8, 185.9, 191.4]"],
+                ["클리핑", "피부 0.00% · 헤어 0.35%"]
+              ],
+              desc: "쿨톤 Fill/Rim과 어두운 ground Hemi가 피부를 청백색(Blue>Green) 도자기 톤으로 만들고, 희석된 두꺼운 선화가 후디·턱 경계를 흐립니다."
+            },
+            light: {
+              tags: [
+                ["Key", "1.00 · #fff1e2"],
+                ["Fill", "0.30 · #fff4ea"],
+                ["Rim", "0.38 · #ffe2c8"],
+                ["Hemi", "0.94 · #ffffff/#8c877c"],
+                ["Outline", "screen 1.5/140 · mix≥0.8"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[204.4, 181.1, 162.2]"],
+                ["피부 RGB", "[210.2, 187.0, 168.5]"],
+                ["클리핑", "피부 0.00% · 헤어 1.86%"]
+              ],
+              desc: "밝은 #f3f1ec 배경에서 4광원 합산으로 헤어 하이라이트(1.86%)가 날아가고, screen 1.5/140 선화가 머리카락에 굵은 마커선처럼 두드러집니다."
+            }
+          }
         },
         c: {
           key: "c",
-          short: "C. 조명+선화 복원",
-          title: "C. 조명 정리 + 원본 선화 복원 (권장)",
-          badgeClass: "ok",
-          badgeText: "권장 프리셋",
-          tags: [
-            ["Key", "0.95 · #fff8f2"],
-            ["Fill/Rim", "0 (OFF)"],
-            ["Hemi", "0.22 · #f4f6ff/#8c8494"],
-            ["OutlineMix", "0 (원본 유지)"],
-            ["OutlineColor", "#46171e (원본)"],
-            ["Outline", "world 0.0008 / 0.00043"],
-            ["Matcap", "[1, 1, 1]"]
-          ],
-          desc: "B의 정돈된 조명에 더해 아티스트 원본 outlineLightingMixFactor=0과 딥 버건디 색상을 보존하고 worldCoordinates(0.0008) 두께를 유지합니다. 턱선·목·머리카락·후디 경계에 2D 애니메이션 펜선이 선명히 살아납니다."
+          short: "C. 차분한 셀",
+          title: "C. 차분한 셀 기준 (Round 1 Baseline)",
+          badgeClass: "",
+          badgeText: "Round 1 기준",
+          themes: {
+            dark: {
+              tags: [
+                ["Key", "0.95 · #fff8f2"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.22 · #f4f6ff/#8c8494"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[147.0, 133.8, 124.6]"],
+                ["피부 RGB", "[151.5, 138.8, 130.3]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "원본 버건디 선화(#46171e)와 따뜻한 2D 피부 톤은 완벽히 복원되지만, 전체 휘도가 현행 A 대비 약 22% 어두워 차분한 톤에 머뭅니다."
+            },
+            light: {
+              tags: [
+                ["Key", "0.95 · #fff8f2"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.22 · #f4f6ff/#8c8494"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[147.0, 133.8, 124.6]"],
+                ["피부 RGB", "[151.5, 138.8, 130.3]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "선화는 매우 깔끔하지만 #f3f1ec 밝은 배경 옆에 놓으면 얼굴이 상대적으로 어둡게 가라앉아 보입니다."
+            }
+          }
         },
-        d: {
-          key: "d",
-          short: "D. 조명+선화+Matcap",
-          title: "D. 조명 + 선화 복원 + 피부 Matcap 감쇠",
+        c1: {
+          key: "c1",
+          short: "C1. 화사한 애니 셀 (C+)",
+          title: "C1. 화사한 애니 셀 (C+ Balanced · 권장)",
+          badgeClass: "ok",
+          badgeText: "권장 균형 프리셋",
+          themes: {
+            dark: {
+              tags: [
+                ["Key", "1.22 · #fff8f2"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.30 · #fff6f0/#e8dcd8 (평탄)"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[170.4, 154.4, 142.4]"],
+                ["피부 RGB", "[176.0, 160.5, 149.4]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "평탄한 웜톤 Hemi(0.30)와 Key 1.22로 3D 음영 없이 C 대비 +16% 밝고 화사한 살구빛 셀 톤을 구현하며 클리핑은 0%입니다."
+            },
+            light: {
+              tags: [
+                ["Key", "1.26 · #fff8f2"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.34 · #fff6f0/#e8dcd8 (평탄)"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[174.2, 157.9, 145.7]"],
+                ["피부 RGB", "[180.0, 164.1, 152.8]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "라이트 배경에 맞춰 Key 1.26 / Hemi 0.34로 소폭 보정해 #f3f1ec 위에서도 얼굴이 가라앉지 않고 섬세한 펜선과 조화를 이룹니다."
+            }
+          }
+        },
+        c2: {
+          key: "c2",
+          short: "C2. 고휘도 일러스트 (C++)",
+          title: "C2. 고휘도 일러스트 셀 (C++ Bright)",
           badgeClass: "accent",
-          badgeText: "방어적 SKIN 규칙",
-          tags: [
-            ["Key/Hemi", "C와 동일 (0.95 / 0.22)"],
-            ["Outline", "C와 동일 (원본 복원)"],
-            ["SKIN Matcap", "[0.15, 0.15, 0.15]"],
-            ["Hana Diff", "C 대비 0px (더미 텍스처)"]
-          ],
-          desc: "Face_00_SKIN / Body_00_SKIN의 matcapFactor를 0.15로 감쇠합니다. hana.vrm은 8×8 검정 더미 MatcapWarp를 사용해 C와 픽셀 단위로 완전히 동일(0px 차이)하며, 광택 Matcap을 쓰는 다른 VRM 아바타에만 작용합니다."
+          badgeText: "0% 클리핑",
+          themes: {
+            dark: {
+              tags: [
+                ["Key", "1.35 · #fff9f4"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.38 · #fff8f4/#f0e4e0 (평탄)"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[181.0, 164.7, 152.8]"],
+                ["피부 RGB", "[187.0, 171.3, 160.2]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "현행 A(188.7)에 맞먹는 밝기를 단일 Key 1.35 + 평탄 Hemi 0.38만으로 달성했습니다. R>G>B 따뜻한 톤과 0.00% 무클리핑을 유지합니다."
+            },
+            light: {
+              tags: [
+                ["Key", "1.35 · #fff9f4"],
+                ["Fill/Rim", "0 (OFF)"],
+                ["Hemi", "0.38 · #fff8f4/#f0e4e0 (평탄)"],
+                ["Outline", "world 0.0008 · mix=0"]
+              ],
+              metrics: [
+                ["중앙 RGB", "[181.0, 164.7, 152.8]"],
+                ["피부 RGB", "[187.0, 171.3, 160.2]"],
+                ["클리핑", "피부 0.00% · 헤어 0.00%"]
+              ],
+              desc: "밝은 라이트 배경에서도 피부와 머릿결이 또렷하고 화사하게 살아나며, A처럼 하이라이트가 날아가는(1.86%) 현상이 전혀 없습니다."
+            }
+          }
         }
       };
 
       const state = {
+        theme: "dark",
         mode: "slider",
         frame: "face",
         left: "a",
-        right: "c",
+        right: "c1",
         wipe: 50
       };
 
+      const btnThemeDark = document.getElementById("btnThemeDark");
+      const btnThemeLight = document.getElementById("btnThemeLight");
       const btnModeSlider = document.getElementById("btnModeSlider");
       const btnModeGrid = document.getElementById("btnModeGrid");
       const btnFrameFace = document.getElementById("btnFrameFace");
@@ -710,11 +819,12 @@
       const cardRight = document.getElementById("cardRight");
       const grid4 = document.getElementById("grid4");
 
-      function imgPath(variantKey, frame) {
-        return `${variantKey}-${frame}.png`;
+      function imgPath(variantKey, theme, frame) {
+        return `${variantKey}-${theme}-${frame}.png`;
       }
 
       function renderInfoCard(el, v, sideLabel) {
+        const td = v.themes[state.theme];
         const pillCls = v.badgeClass ? `pill ${v.badgeClass}` : "pill";
         el.innerHTML = `
           <div class="info-head">
@@ -722,21 +832,26 @@
             <span class="${pillCls}">${v.badgeText}</span>
           </div>
           <div class="tag-row">
-            ${v.tags.map(([k, val]) => `<span class="tag"><strong>${k}</strong>${val}</span>`).join("")}
+            ${td.metrics.map(([k, val]) => `<span class="tag metric"><strong>${k}</strong>${val}</span>`).join("")}
           </div>
-          <p class="info-desc">${v.desc}</p>
+          <div class="tag-row">
+            ${td.tags.map(([k, val]) => `<span class="tag"><strong>${k}</strong>${val}</span>`).join("")}
+          </div>
+          <p class="info-desc">${td.desc}</p>
         `;
       }
 
       function renderGrid4() {
-        const order = ["a", "b", "c", "d"];
+        const order = ["a", "c", "c1", "c2"];
+        const lightCls = state.theme === "light" ? " theme-light" : "";
         grid4.innerHTML = order.map(k => {
           const v = VARIANTS[k];
+          const td = v.themes[state.theme];
           const pillCls = v.badgeClass ? `pill ${v.badgeClass}` : "pill";
           return `
             <article class="card-4">
-              <div class="card-4-img">
-                <img src="${imgPath(k, state.frame)}" alt="${v.title}" />
+              <div class="card-4-img${lightCls}">
+                <img src="${imgPath(k, state.theme, state.frame)}" alt="${v.title}" />
                 <span class="card-4-badge"><span class="dot ${k}"></span>${v.short}</span>
               </div>
               <div class="card-4-body">
@@ -745,9 +860,12 @@
                   <span class="${pillCls}">${v.badgeText}</span>
                 </div>
                 <div class="tag-row">
-                  ${v.tags.map(([tk, tv]) => `<span class="tag"><strong>${tk}</strong>${tv}</span>`).join("")}
+                  ${td.metrics.map(([mk, mv]) => `<span class="tag metric"><strong>${mk}</strong>${mv}</span>`).join("")}
                 </div>
-                <p class="card-4-summary">${v.desc}</p>
+                <div class="tag-row">
+                  ${td.tags.map(([tk, tv]) => `<span class="tag"><strong>${tk}</strong>${tv}</span>`).join("")}
+                </div>
+                <p class="card-4-summary">${td.desc}</p>
               </div>
             </article>
           `;
@@ -763,6 +881,11 @@
       }
 
       function updateView() {
+        const isDark = state.theme === "dark";
+        btnThemeDark.setAttribute("aria-pressed", String(isDark));
+        btnThemeLight.setAttribute("aria-pressed", String(!isDark));
+        wipeStage.classList.toggle("theme-light", !isDark);
+
         const isSlider = state.mode === "slider";
         btnModeSlider.setAttribute("aria-pressed", String(isSlider));
         btnModeGrid.setAttribute("aria-pressed", String(!isSlider));
@@ -775,10 +898,10 @@
 
         const lv = VARIANTS[state.left];
         const rv = VARIANTS[state.right];
-        imgLeft.src = imgPath(lv.key, state.frame);
-        imgLeft.alt = `${lv.title} (${isFace ? "얼굴 클로즈업" : "독 상반신"})`;
-        imgRight.src = imgPath(rv.key, state.frame);
-        imgRight.alt = `${rv.title} (${isFace ? "얼굴 클로즈업" : "독 상반신"})`;
+        imgLeft.src = imgPath(lv.key, state.theme, state.frame);
+        imgLeft.alt = `${lv.title} (${state.theme}, ${state.frame})`;
+        imgRight.src = imgPath(rv.key, state.theme, state.frame);
+        imgRight.alt = `${rv.title} (${state.theme}, ${state.frame})`;
 
         badgeLeft.textContent = lv.short;
         badgeRight.textContent = rv.short;
@@ -790,6 +913,8 @@
         renderGrid4();
       }
 
+      btnThemeDark.addEventListener("click", () => { state.theme = "dark"; updateView(); });
+      btnThemeLight.addEventListener("click", () => { state.theme = "light"; updateView(); });
       btnModeSlider.addEventListener("click", () => { state.mode = "slider"; updateView(); });
       btnModeGrid.addEventListener("click", () => { state.mode = "grid"; updateView(); });
       btnFrameFace.addEventListener("click", () => { state.frame = "face"; updateView(); });
@@ -802,8 +927,7 @@
       function updateFromClientX(clientX) {
         const rect = wipeStage.getBoundingClientRect();
         if (!rect.width) return;
-        const pct = ((clientX - rect.left) / rect.width) * 100;
-        setWipe(pct);
+        setWipe(((clientX - rect.left) / rect.width) * 100);
       }
 
       wipeStage.addEventListener("pointerdown", ev => {
@@ -826,19 +950,10 @@
 
       wipeHandle.addEventListener("keydown", ev => {
         const step = ev.shiftKey ? 10 : 2;
-        if (ev.key === "ArrowLeft") {
-          ev.preventDefault();
-          setWipe(state.wipe - step);
-        } else if (ev.key === "ArrowRight") {
-          ev.preventDefault();
-          setWipe(state.wipe + step);
-        } else if (ev.key === "Home") {
-          ev.preventDefault();
-          setWipe(0);
-        } else if (ev.key === "End") {
-          ev.preventDefault();
-          setWipe(100);
-        }
+        if (ev.key === "ArrowLeft") { ev.preventDefault(); setWipe(state.wipe - step); }
+        else if (ev.key === "ArrowRight") { ev.preventDefault(); setWipe(state.wipe + step); }
+        else if (ev.key === "Home") { ev.preventDefault(); setWipe(0); }
+        else if (ev.key === "End") { ev.preventDefault(); setWipe(100); }
       });
 
       setWipe(50);
