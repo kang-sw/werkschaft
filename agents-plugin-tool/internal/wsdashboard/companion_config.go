@@ -131,7 +131,7 @@ type CompanionConfig struct {
 	Pack                 string `json:"pack"`
 	Preset               string `json:"preset"`
 	StageScene           string `json:"stageScene"`
-	MessengerTheme       string `json:"messenger_theme"`
+	MessengerTheme       string `json:"messengerTheme"`
 	WindowMode           string `json:"windowMode"`
 	StageSceneView       string `json:"stageSceneView"`
 	StageSceneTod        string `json:"stageSceneTod"`

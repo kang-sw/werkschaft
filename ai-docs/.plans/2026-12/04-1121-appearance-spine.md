@@ -78,8 +78,13 @@ Served like `settings_transfer_asset.go` (Go asset file + hashed URL on a data a
 
 - Key `dashboard.companion_messenger_theme` (enum `default|butter|skyline|channel|mint|forest`,
   default `default`, global-only), catalog row `section: "appearance"`, `control: "choice"`.
-- Projection field: Go `CompanionConfig.MessengerTheme` with JSON `messenger_theme` (unknown -> `default`
-  at projection/render time, stored value never rewritten).
+- Projection field: Go `CompanionConfig.MessengerTheme` with JSON `messengerTheme` (camelCase like the
+  sibling `windowMode` / `stageScene` fields; unknown -> `default` at projection/render time via
+  `CompanionConfig.EffectiveMessengerTheme()`, stored value never rewritten).
+- Projection plumbing (landed): shell initial config JSON + config-change refresh carry `messengerTheme`;
+  compact framed pages render `<html data-compact="1" data-cm-theme="{{.Companion.EffectiveMessengerTheme}}">`
+  (`page_regions.go` `sessionPageData.Companion`, `fragment_route.go`). Settings search skips catalog rows
+  of section `appearance` (`dashboard-settings-search.js`); the Appearance renderer contributes static entries.
 - Host popup: `.ws-cm-popup[data-cm-theme="<id>"]`; Brain compact `<html data-compact="1" data-cm-theme="<id>">`.
 - Preset CSS only in `dashboard-companion-messenger-themes.css` (`.ws-cm-popup[data-cm-theme=...]`) and
   `dashboard-compact-themes.css` (`:root[data-compact="1"][data-cm-theme=...]`), each with
