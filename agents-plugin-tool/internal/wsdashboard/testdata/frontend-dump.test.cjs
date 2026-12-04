@@ -416,3 +416,62 @@ test('shared action copies full paths, guards overlap, gives visible feedback an
   await ctx.frontendDumpPending;
   assert.equal(runs, before + 1);
 });
+
+for (const scenario of [
+  { name: 'native success bypasses rejected page clipboard', native: 'ok', browser: 'reject', order: ['native'], copied: true },
+  { name: 'native refusal falls through to browser', native: 'false', browser: 'ok', order: ['native', 'browser'], copied: true },
+  { name: 'native rejection falls through to browser', native: 'reject', browser: 'ok', order: ['native', 'browser'], copied: true },
+  { name: 'missing native uses browser', browser: 'ok', order: ['browser'], copied: true },
+  { name: 'rejected browser uses textarea', browser: 'reject', legacy: true, order: ['browser', 'textarea'], copied: true },
+  { name: 'missing browser uses textarea', legacy: true, order: ['textarea'], copied: true },
+  { name: 'all refusals retain saved feedback', native: 'false', browser: 'reject', legacy: false, order: ['native', 'browser', 'textarea'], copied: false },
+  { name: 'textarea exception retains saved feedback', browser: 'reject', legacy: 'throw', order: ['browser', 'textarea'], copied: false },
+]) test('clipboard action: ' + scenario.name, async () => {
+  const path = '/Downloads/' + 'untruncated/'.repeat(40) + 'dump.zip';
+  const order = [], notices = [], sub = {};
+  let removed = false, restored = false, selected = false, area;
+  const active = { focus() { restored = true; } };
+  const win = { addEventListener() {}, navigator: {}, WsToast: { show: (text) => notices.push(text) } };
+  win.top = win;
+  function attempt(kind, mode, text) {
+    order.push(kind);
+    assert.equal(text, path);
+    if (mode === 'reject') return Promise.reject(Error('clipboard denied'));
+    return Promise.resolve(mode === 'ok');
+  }
+  if (scenario.native) win.werkschaftDesktop = { copyDumpPath: (text) => attempt('native', scenario.native, text) };
+  if (scenario.browser) win.navigator.clipboard = { writeText: (text) => attempt('browser', scenario.browser, text) };
+  const doc = {
+    activeElement: active,
+    getElementById: () => ({ querySelector: () => sub }),
+    createElement(tag) {
+      assert.equal(tag, 'textarea');
+      area = { style: {}, select() { selected = true; }, remove() { removed = true; } };
+      return area;
+    },
+    body: { appendChild(el) { assert.equal(el, area); } },
+    execCommand(command) {
+      assert.equal(command, 'copy');
+      assert.ok(selected);
+      order.push('textarea');
+      assert.equal(area.value, path);
+      if (scenario.legacy === 'throw') throw Error('copy denied');
+      return scenario.legacy;
+    }
+  };
+  const ctx = load('dashboard-frontend-dump.js', {
+    window: win, doc, root: { hasAttribute: () => true },
+    wsT: (key, arg) => key + (arg || ''),
+    setTimeout: () => 1, clearTimeout() {}
+  });
+  ctx.WsFrontendDump.run = async () => ({ via: 'disk', path });
+  const result = await ctx.frontendDumpTrigger();
+  assert.equal(result.path, path);
+  assert.equal(result.copied, scenario.copied);
+  assert.deepEqual(order, scenario.order);
+  const key = scenario.copied ? 'js.fdump.copied' : 'js.fdump.savedas';
+  assert.ok(sub.textContent.startsWith(key), sub.textContent);
+  assert.ok(notices.at(-1).startsWith(key));
+  assert.ok(!sub.textContent.includes(path), 'long path truncation is display only');
+  if (order.includes('textarea')) { assert.ok(removed); assert.ok(restored); }
+});
