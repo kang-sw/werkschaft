@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ko" data-theme="dark" data-gal="empty">
+<html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Werkschaft · 바다를 향한 새 페이지</title>
+  <title>Werkschaft · 새 페이지 · 바다 테라스</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -14,10 +14,10 @@
       <button class="gal-rzone" data-step="-1" title="이전 페이지" aria-label="이전 페이지">⌃</button>
       <div class="gal-dots" role="tablist" aria-orientation="vertical" aria-label="페이지 선택">
         <button class="gal-dot page" role="tab" id="tab-terminal" aria-label="터미널" aria-controls="page-terminal" aria-selected="false" tabindex="-1" data-page="0" title="터미널">
-          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 0h4"/></svg><span>1</span>
+          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 0h4"/></svg>
         </button>
         <button class="gal-dot page" role="tab" id="tab-files" aria-label="파일" aria-controls="page-files" aria-selected="false" tabindex="-1" data-page="1" title="파일">
-          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18"/></svg><span>1</span>
+          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18"/></svg>
         </button>
         <button class="gal-dot empty active" role="tab" id="tab-plus" aria-label="새 페이지" aria-controls="page-plus" aria-selected="true" data-page="2" title="새 페이지 · 바다 테라스">+</button>
       </div>
@@ -30,62 +30,78 @@
 <span class="blue">## develop...origin/develop</span>
 
 작업 트리가 깨끗합니다.
-<span class="muted">$</span> <span class="caret">▏</span></pre><div class="sleep-note"><span class="status-dot"></span><div><strong>바다 테라스는 잠시 쉬고 있어요</strong><p>화면 밖의 구름 베이킹과 바다 렌더링은 모두 0 FPS.</p><button data-return>+ 새 페이지로 돌아가기</button></div></div></div>
+<span class="muted">$</span> <span class="caret">▏</span></pre><div class="sleep-note"><span class="status-dot"></span><div><strong>바다 테라스는 잠시 쉬고 있어요</strong><p>다른 페이지에 있는 동안 구름 베이킹과 바다 렌더링은 0 FPS로 멈춰 있습니다.</p><button data-return>+ 새 페이지로 돌아가기</button></div></div></div>
       </article>
       <article class="gal-page demo-page" id="page-files" role="tabpanel" aria-labelledby="tab-files" aria-hidden="true" inert style="--gal-off: -1">
         <header class="demo-head"><span class="demo-icon">▱</span>파일 탐색기 <span class="muted">workspace /</span></header>
-        <div class="demo-body"><div class="file-row"><span>▱</span> src <small>폴더</small></div><div class="file-row"><span>▱</span> assets <small>폴더</small></div><div class="file-row"><span>▤</span> README.md <small>2.4 KB</small></div><div class="sleep-note"><span class="status-dot"></span><div><strong>필요할 때만, 다시 파도 소리처럼</strong><p>새 페이지로 돌아오면 테라스가 다시 깨어납니다.</p><button data-return>+ 새 페이지로 돌아가기</button></div></div></div>
+        <div class="demo-body"><div class="file-row"><span>▱</span> src <small>폴더</small></div><div class="file-row"><span>▱</span> assets <small>폴더</small></div><div class="file-row"><span>▤</span> README.md <small>2.4 KB</small></div><div class="sleep-note"><span class="status-dot"></span><div><strong>바다 테라스는 잠시 쉬고 있어요</strong><p>새 페이지로 돌아오면 멈춘 자리에서 파도가 다시 이어집니다.</p><button data-return>+ 새 페이지로 돌아가기</button></div></div></div>
       </article>
-      <main class="gal-page gal-plus" id="page-plus" role="tabpanel" aria-labelledby="tab-plus" data-active data-launch style="--gal-off: 0">
-        <canvas id="ocean-canvas" aria-label="구름이 흐르고 파도가 반짝이는 3D 바다 테라스"></canvas>
+      <main class="gal-page gal-plus" id="page-plus" role="tabpanel" aria-labelledby="tab-plus" data-active style="--gal-off: 0">
+        <canvas id="ocean-canvas" role="img" aria-label="여름 뭉게구름 아래 반짝이는 바다가 내려다보이는 3D 테라스 창"></canvas>
         <div class="fallback" id="fallback" role="status" hidden><div class="fallback-icon">≈</div><h1>바다 테라스를 준비할 수 없어요</h1><p id="fallback-message">이 장면에는 WebGL2를 지원하는 브라우저가 필요합니다.</p><button id="retry">다시 시도</button></div>
-        <div class="scene-label"><span class="scene-mark">◈</span><span>고정됨 <span class="label-slash">/</span> 새 페이지</span></div>
-        <div class="gl-wrap" id="launcher" data-card-style="tint">
-          <div class="gl-heading"><span class="eyebrow">YOUR NEXT HORIZON</span><h1>여기서 시작하세요</h1><p>시야는 넓게, 작업은 가볍게.</p></div>
-          <div class="gl-cards">
-            <button class="gl-card" data-launch="terminal"><span class="gl-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 0h4"/></svg></span><span class="gl-t">새 터미널</span><span class="gl-d">명령 실행</span></button>
-            <button class="gl-card" data-launch="files"><span class="gl-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 1h18"/></svg></span><span class="gl-t">새 파일 탐색기</span><span class="gl-d">프로젝트 둘러보기</span></button>
-            <button class="gl-card" data-launch="web"><span class="gl-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span><span class="gl-t">새 웹 카드</span><span class="gl-d">페이지 열기</span></button>
-          </div>
-          <div class="gl-hint">카드를 이곳으로 끌어 고정할 수도 있어요</div>
+
+        <div class="debug-labels" id="debug-labels" hidden aria-hidden="true">
+          <span id="debug-sky-label">하늘 베이킹 · 1024×512 · 타일 —</span>
+          <span id="debug-shadow-label">구름 그림자 · 256×256</span>
         </div>
-        <div class="view-caption"><span id="preset-caption">GOLDEN HOUR</span><small>포인터를 움직여 창 너머를 둘러보세요</small></div>
-        <div class="debug-labels" id="debug-labels" hidden><span>그림자 · 256 × 256</span><span>하늘 · 512 × 256 · 타일 갱신</span></div>
+
+        <div class="launch" id="launcher" data-card-style="hidden" aria-label="새로 열기" inert>
+          <button class="launch-card" data-launch="terminal"><span class="launch-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 0h4"/></svg></span><span class="launch-t">새 터미널</span><span class="launch-d">명령 실행</span></button>
+          <button class="launch-card" data-launch="files"><span class="launch-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 1h18"/></svg></span><span class="launch-t">파일 탐색기</span><span class="launch-d">프로젝트 둘러보기</span></button>
+          <button class="launch-card" data-launch="web"><span class="launch-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span><span class="launch-t">웹 카드</span><span class="launch-d">페이지 열기</span></button>
+        </div>
+
+        <div class="ctrl-float" id="controls">
+          <div class="ctrl-bar" aria-label="바다 테라스 장면">
+            <div class="pill-group preset-group" role="group" aria-label="장면 프리셋">
+              <button class="seg-btn" data-preset="summer" aria-pressed="true">여름 뭉게구름</button>
+              <button class="seg-btn" data-preset="golden" aria-pressed="false">노을 석양</button>
+              <button class="seg-btn" data-preset="breeze" aria-pressed="false">오후 산들바람</button>
+              <button class="seg-btn" data-preset="storm" aria-pressed="false">소나기 전</button>
+            </div>
+            <button class="gear" id="settings-button" aria-expanded="false" aria-controls="settings-popover" aria-haspopup="dialog">설정 <span aria-hidden="true">▾</span></button>
+          </div>
+          <section class="ctrl-popover" id="settings-popover" role="dialog" aria-label="바다 테라스 설정" hidden>
+            <header><strong>바다 테라스</strong><span id="preset-name">여름 뭉게구름</span></header>
+            <div class="pop-row"><label for="tile-grid">타일 분할</label>
+              <select id="tile-grid">
+                <option value="64" selected>64 (8×8)</option>
+                <option value="32">32 (8×4)</option>
+                <option value="16">16 (4×4)</option>
+              </select>
+            </div>
+            <div class="pop-row"><span id="tiles-per-frame-label">프레임당 타일</span>
+              <div class="mini-seg" role="group" aria-labelledby="tiles-per-frame-label">
+                <button data-tiles-per-frame="1" aria-pressed="true">1</button>
+                <button data-tiles-per-frame="2" aria-pressed="false">2</button>
+              </div>
+            </div>
+            <label class="slider-label" for="sun-elevation">태양 고도<output id="sun-elevation-value">50°</output></label>
+            <input id="sun-elevation" type="range" min="3" max="78" step="1" value="50">
+            <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-value">30%</output></label>
+            <input id="cloud-cover" type="range" min="0" max="1" step="0.01" value="0.3">
+            <label class="slider-label" for="wind-speed">풍속<output id="wind-speed-value">7 m/s</output></label>
+            <input id="wind-speed" type="range" min="0" max="20" step="0.5" value="7">
+            <label class="pop-row switch-row" for="debug-maps"><span>베이킹 맵 보기 <small>스테이징 하늘 · 활성 타일 · 그림자 맵</small></span><input id="debug-maps" type="checkbox" role="switch"></label>
+            <div class="pop-row stack"><span id="card-style-label">런치 카드</span>
+              <div class="mini-seg wide" role="group" aria-labelledby="card-style-label">
+                <button data-card-style="hidden" aria-pressed="true">숨김</button>
+                <button data-card-style="glass" aria-pressed="false">은은한 글래스</button>
+                <button data-card-style="solid" aria-pressed="false">선명한 카드</button>
+              </div>
+            </div>
+            <footer>다른 페이지 · 탭 숨김 시 즉시 0 FPS 절전</footer>
+          </section>
+        </div>
+
+        <aside class="telemetry" id="telemetry" aria-label="렌더링 상태">
+          <span class="tm-seg tm-power" id="power-state" data-state="active"><i aria-hidden="true"></i><span id="power-label">ACTIVE</span></span>
+          <span class="tm-seg"><b id="fps">0</b> FPS</span>
+          <span class="tm-seg">구름 타일 <b id="tile-count">64</b> <span class="tm-dim">(<span id="tile-progress">0/64</span>)</span></span>
+          <span class="tm-seg">베이킹 <b id="bake-ms">—</b> ms</span>
+        </aside>
+        <div class="toast" id="toast" role="status" hidden></div>
       </main>
-      <div class="ctrl-float" id="controls">
-        <div class="ctrl-bar" aria-label="바다 테라스 설정">
-          <div class="pill-group preset-group" role="group" aria-label="장면 프리셋">
-            <button class="seg-btn" data-preset="golden-hour" aria-pressed="true">골든아워</button>
-            <button class="seg-btn" data-preset="clear-noon" aria-pressed="false">청명한 오후</button>
-            <button class="seg-btn" data-preset="sunset-swell" aria-pressed="false">석양 너울</button>
-            <button class="seg-btn" data-preset="moonlit-sea" aria-pressed="false">월광 바다</button>
-          </div>
-          <div class="pill-group quality-group" role="group" aria-label="렌더링 품질">
-            <button class="seg-btn" data-quality="lite" aria-pressed="false" title="해상도 70%, DPR 최대 1 · 30 FPS">초경량</button>
-            <button class="seg-btn" data-quality="balanced" aria-pressed="true" title="DPR 최대 1.25 · 30 FPS">권장 균형</button>
-            <button class="seg-btn" data-quality="high" aria-pressed="false" title="DPR 최대 1.5 · 60 FPS · 프레임당 2타일">고품질</button>
-          </div>
-          <button class="gear" id="settings-button" aria-expanded="false" aria-controls="settings-popover">설정 ▾</button>
-        </div>
-        <section class="ctrl-popover" id="settings-popover" aria-label="상세 설정" hidden>
-          <header><strong>바다 테라스</strong><span>풍속 18 m/s</span></header>
-          <label class="slider-label" for="cloud-cover">운량 <small>Cloud Cover</small><output id="cloud-cover-value">52%</output></label>
-          <input id="cloud-cover" type="range" min="0" max="0.95" step="0.01" value="0.52">
-          <label class="slider-label" for="wave-chop">파도 거칠기 <small>Wave Chop</small><output id="wave-chop-value">55%</output></label>
-          <input id="wave-chop" type="range" min="0" max="1" step="0.01" value="0.55">
-          <div class="pop-row"><label for="tile-grid">타일 분할</label><select id="tile-grid"><option value="16">16타일</option><option value="32">32타일</option></select></div>
-          <label class="pop-row switch-row" for="debug-maps"><span>베이킹 맵 보기 <small>실시간 타일 &amp; 그림자</small></span><input id="debug-maps" type="checkbox" role="switch"></label>
-          <label class="pop-row switch-row" for="show-terrace"><span>3D 테라스 난간</span><input id="show-terrace" type="checkbox" role="switch" checked></label>
-          <label class="pop-row switch-row" for="idle-saving"><span>유휴 절전 <small>30 / 6 FPS</small></span><input id="idle-saving" type="checkbox" role="switch" checked></label>
-          <label class="card-label" for="card-style">카드 표시</label><select id="card-style"><option value="tint">반투명 틴트</option><option value="glass">글래스 블러</option><option value="hidden">창문만 보기 (카드 숨김)</option></select>
-          <footer>다른 페이지 · 탭 숨김 시 즉시 0 FPS 절전</footer>
-        </section>
-      </div>
-      <aside class="telemetry" id="telemetry" aria-label="렌더링 성능">
-        <div class="hud-status"><span id="power-state" data-state="active"><i></i>ACTIVE</span><strong><span id="fps">0</span><small> FPS</small></strong></div>
-        <div class="hud-metrics"><div><span>구름 베이킹</span><b id="bake-ms">— ms</b></div><p id="bake-progress">타일 0/16 · 사이클 #0</p><div><span>바다+테라스</span><b id="ocean-ms">— ms</b></div><p id="pass-label">1-pass · CPU 제출 시간</p><div class="hud-resolution"><span>해상도</span><b id="resolution">—</b></div></div>
-      </aside>
-      <div class="toast" id="toast" role="status" hidden></div>
     </div>
   </section>
   <script type="module" src="./app.js"></script>
