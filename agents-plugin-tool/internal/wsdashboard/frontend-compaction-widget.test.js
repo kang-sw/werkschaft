@@ -380,8 +380,8 @@ test("WsCompactionWidget DOM saves only the edited key, preserves untouched lega
     initialRole: "lead",
     onRoleChange: (r) => roles.push(r),
     values: {
-      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
-      lead_hard: { raw: "60%|250k", defaultRaw: "80%|250k", editable: true },
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|200k", editable: true },
+      lead_hard: { raw: "60%|250k", defaultRaw: "80%|300k", editable: true },
       worker_advisory: { raw: "60%", defaultRaw: "70%|200k", editable: true },
       worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true }
     },
@@ -457,7 +457,7 @@ test("WsCompactionWidget settings mode renders provenance, lock/draft states, wa
     values: {
       lead_advisory: {
         raw: "70%|180k",
-        defaultRaw: "70%|180k",
+        defaultRaw: "70%|200k",
         keyLabel: "compaction.lead_advisory.claude",
         description: "Lead advisory description",
         editable: true,
@@ -475,7 +475,7 @@ test("WsCompactionWidget settings mode renders provenance, lock/draft states, wa
       },
       lead_hard: {
         raw: "80%|250k",
-        defaultRaw: "80%|250k",
+        defaultRaw: "80%|300k",
         keyLabel: "compaction.lead_hard.claude",
         editable: false,
         lockReason: "Read-only"
@@ -520,8 +520,8 @@ test("WsCompactionWidget preserves strict soft < hard and untouched legacy sibli
     mode: "hub",
     initialRole: "lead",
     values: {
-      lead_advisory: { raw: "960k", defaultRaw: "70%|180k", editable: true },
-      lead_hard: { raw: "80%|980k", defaultRaw: "80%|250k", editable: true },
+      lead_advisory: { raw: "960k", defaultRaw: "70%|200k", editable: true },
+      lead_hard: { raw: "80%|980k", defaultRaw: "80%|300k", editable: true },
       worker_advisory: { raw: "65%|950k", defaultRaw: "70%|200k", editable: true },
       worker_hard: { raw: "80%|970k", defaultRaw: "80%|500k", editable: true }
     },
@@ -564,8 +564,8 @@ test("WsCompactionWidget serializes per-role saves and never clamps dependent si
     mode: "hub",
     initialRole: "lead",
     values: {
-      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
-      lead_hard: { raw: "80%|250k", defaultRaw: "80%|250k", editable: true },
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|200k", editable: true },
+      lead_hard: { raw: "80%|250k", defaultRaw: "80%|300k", editable: true },
       worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true },
       worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true }
     },
@@ -646,8 +646,8 @@ test("WsCompactionWidget guards legacy hard thresholds <= 1k so soft never clamp
     mode: "hub",
     initialRole: "lead",
     values: {
-      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true },
-      lead_hard: { raw: "1k", defaultRaw: "80%|250k", editable: true },
+      lead_advisory: { raw: "70%|180k", defaultRaw: "70%|200k", editable: true },
+      lead_hard: { raw: "1k", defaultRaw: "80%|300k", editable: true },
       worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true },
       worker_hard: { raw: "0.5k", defaultRaw: "80%|500k", editable: true }
     },
@@ -674,8 +674,8 @@ test("WsCompactionWidget guards legacy hard thresholds <= 1k so soft never clamp
 test("WsCompactionWidget serializes saves across Settings rerenders that replace the widget instance", async () => {
   const { WsCompactionWidget } = loadWidgets();
   const state = {
-    lead_advisory: "70%|180k",
-    lead_hard: "80%|250k",
+    lead_advisory: "70%|200k",
+    lead_hard: "80%|300k",
     worker_advisory: "70%|200k",
     worker_hard: "80%|500k"
   };
@@ -689,8 +689,8 @@ test("WsCompactionWidget serializes saves across Settings rerenders that replace
       queueKey: "global::*",
       initialRole: "lead",
       values: {
-        lead_advisory: { raw: state.lead_advisory, defaultRaw: "70%|180k", editable: true, entry: { key: "compaction.lead_advisory", selectors: { harness: "*" } } },
-        lead_hard: { raw: state.lead_hard, defaultRaw: "80%|250k", editable: true, entry: { key: "compaction.lead_hard", selectors: { harness: "*" } } },
+        lead_advisory: { raw: state.lead_advisory, defaultRaw: "70%|200k", editable: true, entry: { key: "compaction.lead_advisory", selectors: { harness: "*" } } },
+        lead_hard: { raw: state.lead_hard, defaultRaw: "80%|300k", editable: true, entry: { key: "compaction.lead_hard", selectors: { harness: "*" } } },
         worker_advisory: { raw: state.worker_advisory, defaultRaw: "70%|200k", editable: true, entry: { key: "compaction.worker_advisory", selectors: { harness: "*" } } },
         worker_hard: { raw: state.worker_hard, defaultRaw: "80%|500k", editable: true, entry: { key: "compaction.worker_hard", selectors: { harness: "*" } } }
       },
@@ -720,7 +720,7 @@ test("WsCompactionWidget serializes saves across Settings rerenders that replace
   const w1Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
   const w1Hard = currentWidget.querySelector('[data-cmp-input="hard"]');
 
-  // 1) Commit soft=100 on W1; while pending, queue hard=190 on W1.
+  // 1) Commit soft=100 on W1; while pending, queue hard=210 on W1.
   w1Soft.value = "100";
   w1Soft.dispatchEvent("blur");
   assert.equal(calls.length, 1);
@@ -728,32 +728,32 @@ test("WsCompactionWidget serializes saves across Settings rerenders that replace
 
   w1Hard.value = "190";
   w1Hard.dispatchEvent("blur");
-  assert.equal(calls.length, 1, "hard=190 queues behind soft=100");
+  assert.equal(calls.length, 1, "hard=210 queues behind soft=100");
 
-  // 2) soft=100 succeeds -> Settings rerenders replacement W2 (100/250); W2 drains queued hard=190.
+  // 2) soft=100 succeeds -> Settings rerenders replacement W2 (100/250); W2 drains queued hard=210.
   deferreds[0].succeed();
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(calls.length, 2, "queued hard=190 starts after soft=100 settles");
-  assert.deepEqual(calls[1], { key: "compaction.lead_hard", formatted: "80%|190k", slot: "lead_hard" });
+  assert.equal(calls.length, 2, "queued hard=210 starts after soft=100 settles");
+  assert.deepEqual(calls[1], { key: "compaction.lead_hard", formatted: "80%|210k", slot: "lead_hard" });
 
-  // 3) While hard=190 is pending, edit soft=220 on replacement W2 -> must NOT dispatch concurrently!
+  // 3) While hard=210 is pending, edit soft=220 on replacement W2 -> must NOT dispatch concurrently!
   const w2Soft = currentWidget.querySelector('[data-cmp-input="soft"]');
   w2Soft.value = "220";
   w2Soft.dispatchEvent("blur");
-  assert.equal(calls.length, 2, "W2 soft=220 serializes behind pending hard=190 from prior widget");
+  assert.equal(calls.length, 2, "W2 soft=220 serializes behind pending hard=210 from prior widget");
 
-  // 4) hard=190 succeeds -> Settings rerenders W3 (100/190); W3 clamps queued soft=220 against confirmed 190 -> 180.
+  // 4) hard=210 succeeds -> Settings rerenders W3 (100/210); W3 clamps queued soft=220 against confirmed 210 -> 200.
   deferreds[1].succeed();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(calls.length, 3);
-  assert.deepEqual(calls[2], { key: "compaction.lead_advisory", formatted: "70%|180k", slot: "lead_advisory" });
+  assert.deepEqual(calls[2], { key: "compaction.lead_advisory", formatted: "70%|200k", slot: "lead_advisory" });
 
   deferreds[2].succeed();
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(state.lead_advisory, "70%|180k");
-  assert.equal(state.lead_hard, "80%|190k");
-  assert.equal(currentWidget.querySelector('[data-cmp-input="soft"]').value, "180");
-  assert.equal(currentWidget.querySelector('[data-cmp-input="hard"]').value, "190");
+  assert.equal(state.lead_advisory, "70%|200k");
+  assert.equal(state.lead_hard, "80%|210k");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="soft"]').value, "200");
+  assert.equal(currentWidget.querySelector('[data-cmp-input="hard"]').value, "210");
 });
 
 test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-proposal path when queued compaction saves drain after switching to Companion", async () => {
@@ -786,8 +786,8 @@ test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-pro
       scope: initialSelection.scope,
       target: initialSelection.target,
       entries: [
-        { key: "compaction.lead_advisory", value: "70%|180k", default: "70%|180k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
-        { key: "compaction.lead_hard", value: "80%|250k", default: "80%|250k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.lead_advisory", value: "70%|200k", default: "70%|200k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
+        { key: "compaction.lead_hard", value: "80%|300k", default: "80%|300k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
         { key: "compaction.worker_advisory", value: "70%|200k", default: "70%|200k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] },
         { key: "compaction.worker_hard", value: "80%|500k", default: "80%|500k", editable: true, selectors: { harness: "*" }, layers: [{ scope: initialSelection.scope, present: false }] }
       ]
@@ -844,8 +844,8 @@ test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-pro
       queueKey: initialSelection.scope + ":" + initialSelection.target + ":*",
       initialRole: "lead",
       values: {
-        lead_advisory: { raw: "70%|180k", defaultRaw: "70%|180k", editable: true, entry: snapshot.entries[0] },
-        lead_hard: { raw: "80%|250k", defaultRaw: "80%|250k", editable: true, entry: snapshot.entries[1] },
+        lead_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true, entry: snapshot.entries[0] },
+        lead_hard: { raw: "80%|300k", defaultRaw: "80%|300k", editable: true, entry: snapshot.entries[1] },
         worker_advisory: { raw: "70%|200k", defaultRaw: "70%|200k", editable: true, entry: snapshot.entries[2] },
         worker_hard: { raw: "80%|500k", defaultRaw: "80%|500k", editable: true, entry: snapshot.entries[3] }
       },
@@ -880,7 +880,7 @@ test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-pro
   assert.equal(proj.requests.length, 2);
   assert.deepEqual(
     { scope: proj.requests[1].body.scope, target: proj.requests[1].body.target, key: proj.requests[1].body.key, value: proj.requests[1].body.value },
-    { scope: "project", target: "ws-proj-1", key: "compaction.lead_hard", value: "80%|190k" }
+    { scope: "project", target: "ws-proj-1", key: "compaction.lead_hard", value: "80%|210k" }
   );
 
   // 2. Repo scope: switching to Companion mid-flight keeps queued sibling in extension.submit (zero HTTP writes).

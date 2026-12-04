@@ -221,8 +221,8 @@ func TestCompactionRatioDefaultsAcrossContextWindows(t *testing.T) {
 		}{
 			{window: 128_000, soft: 89_600, hard: 102_400, m1: 93_867, m2: 98_133},
 			{window: 200_000, soft: 140_000, hard: 160_000, m1: 146_667, m2: 153_333},
-			{window: 500_000, soft: 180_000, hard: 250_000, m1: 203_333, m2: 226_667},
-			{window: 1_000_000, soft: 180_000, hard: 250_000, m1: 203_333, m2: 226_667},
+			{window: 500_000, soft: 200_000, hard: 300_000, m1: 233_333, m2: 266_667},
+			{window: 1_000_000, soft: 200_000, hard: 300_000, m1: 233_333, m2: 266_667},
 		}
 		workerCases := []struct {
 			window int64
@@ -457,14 +457,14 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 		turn: true,
 	}
 	lead.loadCompaction()
-	lead.observeCompaction(usage1M(195_000)) // between lead soft 180k and lead hard 250k
+	lead.observeCompaction(usage1M(215_000)) // between lead soft 200k and lead hard 300k
 	lead.steerCompaction(false)
 	lead.steerCompaction(true)
 	if len(leadProc.steers) != 0 {
 		t.Fatalf("lead received mid-turn pre-hard steer: %q", leadProc.steers)
 	}
 	lead.stageCompactionNudge(lead.compactHard.Point(lead.compactWindow))
-	if !strings.Contains(lead.compactNudge.text, "advisory point 180000") {
+	if !strings.Contains(lead.compactNudge.text, "advisory point 200000") {
 		t.Fatalf("lead settle-time nudge broken: %q", lead.compactNudge.text)
 	}
 }
@@ -733,10 +733,10 @@ func TestStageCompactionNudgePercentageBasis(t *testing.T) {
 		window, hard, tokens float64
 		usage, advisory      string
 	}{
-		{"lead hard point", true, 1000000, 250000, 200000, "(80%)", "(72%)"},
-		{"unresolved infinity", true, 1000000, math.Inf(1), 200000, "(20%)", "(18%)"},
-		{"unresolved zero", true, 1000000, 0, 200000, "(20%)", "(18%)"},
-		{"unresolved NaN", true, 1000000, math.NaN(), 200000, "(20%)", "(18%)"},
+		{"lead hard point", true, 1000000, 300000, 240000, "(80%)", "(67%)"},
+		{"unresolved infinity", true, 1000000, math.Inf(1), 200000, "(20%)", "(20%)"},
+		{"unresolved zero", true, 1000000, 0, 200000, "(20%)", "(20%)"},
+		{"unresolved NaN", true, 1000000, math.NaN(), 200000, "(20%)", "(20%)"},
 		{"worker hard point", false, 1000000, 500000, 210000, "(42%)", "(40%)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

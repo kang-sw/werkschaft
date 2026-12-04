@@ -481,7 +481,7 @@
         return {node: select, read: function () { return choices.find(function (choice) { return String(choice) === select.value; }); }};
       }
       var input = textInput(value, label, disabled, spec.control === "textarea" || spec.control === "prompt");
-      if (spec.control === "threshold") input.placeholder = "70% · 180k · 70%|180k";
+      if (spec.control === "threshold") input.placeholder = "70% · 200k · 70%|200k";
       if (spec.control === "number" && (value == null || value === "" || Number.isSafeInteger(Number(value)))) {
         if (window.WsNumericInput && typeof window.WsNumericInput.attach === "function") {
           var numOpts = {

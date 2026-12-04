@@ -38,8 +38,8 @@ var CompactionDefaults = map[string]string{
 	ItemCompactionSummaryMode:           CompactionSummarySelf,
 	ItemCompactionLeadMode:              CompactionModeWS,
 	ItemCompactionWorkerMode:            CompactionModeWS,
-	"compaction.lead_advisory":          "70%|180k",
-	"compaction.lead_hard":              "80%|250k",
+	"compaction.lead_advisory":          "70%|200k",
+	"compaction.lead_hard":              "80%|300k",
 	"compaction.worker_advisory":        "70%|200k",
 	"compaction.worker_hard":            "80%|500k",
 }
