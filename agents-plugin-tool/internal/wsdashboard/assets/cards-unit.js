@@ -179,7 +179,7 @@
   function raise(u) {
     if (u.pinned) {
       var g = G.movePage(gal, G.pageOf(gal, refOf(u)), 0);
-      galSet(G.activate(g, 0, !!(lay && lay.narrow)), null);
+      galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null);
       return;
     }
     u.at = headTime();
@@ -311,13 +311,20 @@
     c.sub = mk("span", "bc-sub");
     c.badge = mk("span", "bc-kind");
     c.acts = mk("span", "bc-acts");
+    c.menuBtn = mk("button", "ibtn bc-menu");
+    c.menuBtn.type = "button";
+    c.menuBtn.innerHTML = MENU_ICON_SVG;
+    c.menuBtn.title = wsT("js.card.menu");
+    c.menuBtn.setAttribute("aria-label", wsT("js.card.menu"));
+    c.menuBtn.setAttribute("aria-haspopup", "menu");
+    c.menuBtn.setAttribute("aria-expanded", "false");
     c.pinBtn = ibtn("bc-pin", "pin", wsT("js.card.pin"));
     c.foldBtn = ibtn("bc-fold", "chevron-down", wsT("js.card.fold"));
     c.raiseBtn = ibtn("bc-raise", "arrow-up-to-line", wsT("js.card.raise"));
     c.maxBtn = ibtn("bc-max", "maximize-2", wsT("js.card.max"));
     c.minBtn = ibtn("bc-min", "minimize-2", wsT("js.card.min"));
     c.closeBtn = ibtn("bc-close", "x", wsT("js.card.close"));
-    [c.icon, c.name, c.sub, c.badge, c.acts, c.pinBtn, c.foldBtn, c.raiseBtn, c.maxBtn, c.minBtn, c.closeBtn].forEach(function (n) { head.appendChild(n); });
+    [c.icon, c.name, c.sub, c.badge, c.acts, c.menuBtn, c.pinBtn, c.foldBtn, c.raiseBtn, c.maxBtn, c.minBtn, c.closeBtn].forEach(function (n) { head.appendChild(n); });
     c.foldEl = mk("div", "bc-folded");
     c.body = mk("div", "bc-body");
     c.grip = mk("div", "bc-grip");
@@ -328,6 +335,17 @@
     c.grip.setAttribute("aria-label", wsT("js.card.grip"));
     [head, c.foldEl, c.body, c.grip].forEach(function (n) { inner.appendChild(n); });
     el.appendChild(inner);
+    c.menuBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var r = c.menuBtn.getBoundingClientRect();
+      openCardMenu({ kind: "session", card: c }, r.left, r.bottom + 4, c.menuBtn);
+    });
+    head.addEventListener("contextmenu", function (e) {
+      if (dg && dg.touch) { e.preventDefault(); return; }
+      if (!canOpenCardMenu({ kind: "session", card: c })) return;
+      e.preventDefault();
+      openCardMenu({ kind: "session", card: c }, e.clientX, e.clientY, head);
+    });
     c.pinBtn.addEventListener("click", function () { c.pin(!c.pinned); });
     c.foldBtn.addEventListener("click", function () { c.fold(!c.folded); });
     c.raiseBtn.addEventListener("click", function () { raise(c); });
@@ -347,6 +365,7 @@
     if (c.pinned) c.el.setAttribute("data-docked", ""); else c.el.removeAttribute("data-docked");
     c.pinBtn.setAttribute("aria-pressed", String(!!c.pinned));
     c.foldBtn.setAttribute("aria-expanded", String(!c.folded));
+    if (c.menuBtn) c.menuBtn.hidden = !canOpenCardMenu({ kind: "session", card: c });
     c.body.style.height = (c.h || (typeof c.k.base === "function" ? c.k.base(c) : c.k.base) || BASE) + "px";
     if (maxed === c) sizeSheet(c);
     c.foldEl.textContent = "";
@@ -422,6 +441,7 @@
     var i = cards.indexOf(this);
     if (i < 0) return;
     if (maxed === this) maximize(null);
+    if (lmenuEl && lmenuEl.getAttribute("data-card") === this.id) closeCardMenu(false);
     cards.splice(i, 1);
     this.disposed = true;
     if (this.k.close) this.k.close(this);

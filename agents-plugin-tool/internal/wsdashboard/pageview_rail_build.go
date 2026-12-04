@@ -38,8 +38,10 @@ type railInput struct {
 	// (railExecJobs), as RailRow.ExecJobs; OwnExecJobs is the session's own
 	// running hosted exec jobs (DaemonOptions.HostedExecJobs), as
 	// RailRow.OwnExecJobs.
-	ExecJobs    int
-	OwnExecJobs int
+	ExecJobs           int
+	OwnExecJobs        int
+	DescendantExecJobs int
+	ExecDescendantIDs  string
 }
 
 // railExecJobs sums the live exec jobs (DaemonOptions.ExecJobs, by root)

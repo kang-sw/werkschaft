@@ -365,3 +365,174 @@ process.stdout.write(bad.join("\n"));
 })();
 `)
 }
+
+// TestPageAssetsSwapSkewGuardAndDeferredReload pins the daemon hot-swap
+// auto-reload contract:
+//   - same-asset bootId change reloads when clean and defers when dirty;
+//   - assetsSkewed blocks post-swap onRegion, onRailRows, onTreeRows,
+//     onEntryRows, onPanelRows, onBoardTopics, and mode updates;
+//   - clearing the held draft triggers the deferred reload automatically
+//     (event-driven on input and via bounded fallback when cleared without DOM events)
+//     and tears down all watchers/timers;
+//   - the loop guard is keyed by (id, bootId) so a fresh bootId is never
+//     suppressed by an older entry while the exact same (id, bootId) never loops;
+//   - a framed session delegates swaps to its same-origin parent shell rather
+//     than reloading only the iframe.
+func TestPageAssetsSwapSkewGuardAndDeferredReload(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	data, err := dashboardTestAsset("assets/dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(data)
+	block := func(what, pattern string) string {
+		t.Helper()
+		got := regexp.MustCompile(pattern).FindString(js)
+		if got == "" {
+			t.Fatalf("dashboard.js holds no %s", what)
+		}
+		return got
+	}
+	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	draft := block("holdsDraft", `\n  function holdsDraft\(\) \{[^\n]+\n`)
+
+	runNode(t, "assets swap skew guard and deferred reload", "(function () {\n"+streamPageHarness(t)+`
+var mode = "session", rid = "rid1", worktree = "", hiddenRegions = {}, modeHash = "", liveMode = false;
+function held() { return ""; }
+function trackerLost() {}
+function trackerNudge() {}
+function boardSaveReload() { log.push("save-board"); }
+function swap(name, hash) { log.push("swap:" + name + "." + hash); }
+function tlHold() {}
+function syncBadge() {}
+function modeChanged(m) { log.push("mode:" + m); }
+function banner(text) { log.push("banner:" + text); }
+var WsRail = {
+  rowInputFull: function (html) { return { html: html }; },
+  rowInputPatch: function (base, ev) { return base ? { html: ev.hash } : null; }
+};
+function boardInputFull(html) { return { html: html }; }
+function boardInputPatch(base, ev) { return base ? { html: ev.hash } : null; }
+function entryInputFull(html) { return { html: html }; }
+function entryInputPatch(base, ev) { return base ? { html: ev.hash } : null; }
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+function outboxUnsent() { return pendingDelivery; }
+function boardAnswers() { return false; }
+function topicNotes() { return []; }
+var mine = "aaa";
+var root = { getAttribute: function (k) { return k === "data-assets" ? mine : null; } };
+var stored = {};
+window.sessionStorage = {
+  getItem: function (k) { return Object.prototype.hasOwnProperty.call(stored, k) ? stored[k] : null; },
+  setItem: function (k, v) { stored[k] = String(v); },
+  removeItem: function (k) { delete stored[k]; }
+};
+location.reload = function () { log.push("reload"); };
+`+open+draft+connect+`
+connect();
+var s = sockets[0];
+
+// Initial boot and pre-swap region/row updates flow normally.
+s.msg("assets", { id: "aaa", bootId: "b1", version: "0.55.0" });
+s.msg("region", { name: "rail", hash: "r1", html: "ok" });
+s.msg("rail-rows", { hash: "r2", rows: [] });
+s.msg("region", { name: "board", hash: "bd1", html: "ok" });
+s.msg("region", { name: "entries", hash: "e1", html: "ok" });
+check("pre-swap updates apply", log, ["swap:rail.r1", "swap:rail.r2", "swap:board.bd1", "swap:entries.e1"]);
+check("no idle timers before swap", timers.length, 0);
+
+// (b) Same-asset bootId change triggers clean reload and persists reload toast marker.
+log = [];
+s.msg("assets", { id: "aaa", bootId: "b2", version: "0.55.1" });
+check("same-asset bootId change reloads when clean", log, ["save-board", "reload"]);
+check("attempt key stores id:bootId", stored[ASSETS_TRIED], "aaa:b2");
+check("reload toast marker records version", JSON.parse(stored[RELOADED_TOAST]).version, "0.55.1");
+
+// (d) Loop guard blocks exact (id, bootId) repeat, but allows a newer bootId with the same id.
+assetsSkewed = false; lastBootId = "b1"; log = [];
+s.msg("assets", { id: "aaa", bootId: "b2", version: "0.55.1" });
+check("exact (id, bootId) repeat is loop-guarded", log, ["banner:js.banner.updated"]);
+check("loop-guarded state does not arm deferred reload timer", timers.length, 0);
+assetsSkewed = false; lastBootId = "b2"; log = [];
+s.msg("assets", { id: "aaa", bootId: "b3", version: "0.55.2" });
+check("fresh bootId with same id reloads despite older ASSETS_TRIED", log, ["save-board", "reload"]);
+check("attempt key advances to newer bootId", stored[ASSETS_TRIED], "aaa:b3");
+
+// (a)+(b) Dirty same-asset bootId change defers reload and blocks ALL post-swap DOM injection.
+assetsSkewed = false; lastBootId = "b3"; log = [];
+ctext.value = "unsent draft";
+s.msg("assets", { id: "aaa", bootId: "b4", version: "0.55.3" });
+check("dirty same-asset bootId change banners and defers", log, ["banner:js.banner.updated"]);
+check("assetsSkewed set on dirty swap", assetsSkewed, true);
+log = [];
+s.msg("region", { name: "rail", hash: "r-skew", html: "<svg><use href='#i-rail-exec'/></svg>" });
+s.msg("rail-rows", { hash: "r-skew-2", rows: [] });
+s.msg("region", { name: "mode", hash: "m-skew", html: "history" });
+s.msg("region", { name: "board", hash: "b-skew", html: "skew" });
+s.msg("board-topics", { hash: "b-skew-2", topics: [] });
+s.msg("tree-rows", { hash: "t-skew", rows: [] });
+s.msg("entry-rows", { hash: "e-skew", rows: [] });
+s.msg("panel-rows", { hash: "p-skew", rows: [] });
+check("assetsSkewed blocks all post-swap region and delta row handlers", log, []);
+
+// (c) Deferred reload does not fire while draft remains, then fires immediately on input clear.
+advance(500);
+check("still held while draft remains", log, []);
+ctext.value = "";
+doc.dispatchEvent({ type: "input" });
+advance(0);
+check("clearing draft triggers deferred reload immediately", log, ["save-board", "reload"]);
+check("deferred reload writes attempt key", stored[ASSETS_TRIED], "aaa:b4");
+check("deferred reload clears all pending timers", timers.length, 0);
+check("deferred reload detaches input listener", (doc.listeners["input"] || []).length, 0);
+
+// (c-2) Programmatic draft clear (no DOM event) is caught by the bounded fallback timer.
+assetsSkewed = false; lastBootId = "b4"; log = [];
+pendingDelivery = true;
+s.msg("assets", { id: "aaa", bootId: "b5", version: "0.55.4" });
+check("pending delivery defers reload", log, ["banner:js.banner.updated"]);
+log = [];
+pendingDelivery = false;
+advance(500);
+check("fallback timer triggers deferred reload once delivery clears", log, ["save-board", "reload"]);
+check("fallback reload clears all pending timers", timers.length, 0);
+
+// (e) Framed page delegates to same-origin parent shell rather than reloading only the iframe.
+framed = true; assetsSkewed = false; lastBootId = "b5"; log = [];
+window.parent = {
+  wsShellAssetsSwap: function (ev) { log.push("parent:" + ev.id + ":" + ev.bootId + ":" + ev.restarted); }
+};
+s.msg("assets", { id: "bbb", bootId: "b6", version: "0.55.5" });
+check("framed page delegates swap to parent shell", log, ["parent:bbb:b6:true"]);
+check("framed page freezes its own skewed DOM immediately", assetsSkewed, true);
+log = [];
+s.msg("region", { name: "entries", hash: "e-skew-frame", html: "skew" });
+check("framed page drops post-swap regions after delegating", log, []);
+
+process.stdout.write(bad.join("\n"));
+})();
+`)
+}
+
+// TestShellAndIndexTemplatesIncludeDashBanner pins that both shell and index
+// templates render #dash-banner so top-level daemon-swap banners never no-op.
+func TestShellAndIndexTemplatesIncludeDashBanner(t *testing.T) {
+	shellHTML, err := renderShellPage(shellPageData{Lang: "en", Src: "/?frame=1", Title: "Shell"}, nil)
+	if err != nil {
+		t.Fatalf("renderShellPage: %v", err)
+	}
+	if !strings.Contains(shellHTML, `id="dash-banner"`) {
+		t.Errorf("shell template output lacks #dash-banner")
+	}
+	indexHTML, err := renderIndexPage(IndexView{Lang: "en"}, regionSet{}, nil, true, false)
+	if err != nil {
+		t.Fatalf("renderIndexPage: %v", err)
+	}
+	if !strings.Contains(indexHTML, `id="dash-banner"`) {
+		t.Errorf("index template output lacks #dash-banner")
+	}
+}

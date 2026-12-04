@@ -43,6 +43,7 @@ func TestRailRowMetaBrowser(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	SetDevAssets(nil)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.HostedExecJobs = func() map[string]int { return map[string]int{"agentsrow": 1} }
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"

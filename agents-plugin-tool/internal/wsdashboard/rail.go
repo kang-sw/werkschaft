@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -141,6 +142,19 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.Harnesses = d.harnesses
 		in.ExecJobs = railExecJobs(jobs, reg.Project)
 		in.OwnExecJobs = owned[reg.ReplyID]
+		if svc := d.execHUD.Load(); svc != nil {
+			if tree, ok := (*svc).(interface{ Subtree(string) []ExecTreeNode }); ok {
+				nodes := tree.Subtree(reg.ReplyID)
+				in.DescendantExecJobs = railDescendantExecJobs(reg.ReplyID, nodes, owned)
+				ids := []string{}
+				for _, node := range nodes {
+					if node.ID != "" && node.ID != reg.ReplyID {
+						ids = append(ids, node.ID)
+					}
+				}
+				in.ExecDescendantIDs = strings.Join(ids, " ")
+			}
+		}
 		if in.Repo != "" {
 			wanted[in.Repo] = append(wanted[in.Repo], reg)
 		}
@@ -314,4 +328,18 @@ func (d *Daemon) handleRailRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// railDescendantExecJobs sums the hosted owner snapshot, regardless of origin.
+// Subtree is memory-only; deduplication also excludes self on malformed cycles.
+func railDescendantExecJobs(self string, nodes []ExecTreeNode, owned map[string]int) int {
+	seen := map[string]bool{self: true, "": true}
+	total := 0
+	for _, node := range nodes {
+		if !seen[node.ID] {
+			seen[node.ID] = true
+			total += owned[node.ID]
+		}
+	}
+	return total
 }

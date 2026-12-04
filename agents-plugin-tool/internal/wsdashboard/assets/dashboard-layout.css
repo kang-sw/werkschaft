@@ -123,7 +123,7 @@
    of the board where the conversation and the board stand side by side,
    styled as the gallery column's handle (.bp-edge). Dragging it sets the
    conversation's column (--convow with data-convow on the root, kept in
-   the card record), 320px at least and at most what leaves the board 360px: a
+   global width preference), 320px at least and at most what leaves the board 360px: a
    width saved on a wider window is clamped to what this one leaves. */
 :root[data-convow] .dgrid.live { --dgrid-cols: minmax(320px, min(var(--convow), 100% - 360px - var(--dgrid-gap))) minmax(0, 1fr); }
 .dgrid.live > .dcv-edge { display: none; grid-area: board; justify-self: start; position: relative; z-index: 2; width: 8px; margin-left: -8px; cursor: col-resize; touch-action: none; }

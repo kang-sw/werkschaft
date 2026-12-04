@@ -36,7 +36,7 @@ async function boot(ctx, opts) {
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   await page.setContent(pageHtml(opts));
   await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-  await page.addScriptTag({ content: ASSETS.dashJs });
+  await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
   return { page, errors };
 }
 
@@ -58,6 +58,34 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, colorScheme: theme, serviceWorkers: 'block' });
       const { page, errors } = await boot(ctx, { theme, tpl: FIX.available });
       const meter = page.locator('#r-ctx .sb-ctx');
+
+      // Production-rendered meter keeps bucket colors through every threshold.
+      await page.locator('#r-ctx').evaluate((e, html) => { e.innerHTML = html; }, FIX.meter);
+      const baseline = await page.locator('.sb-segment').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor));
+      assert.equal(baseline.length, 7);
+      assert.equal(new Set(baseline).size, 7);
+      for (const level of ['', 'warn', 'd-hot', 'crit']) {
+        await meter.evaluate((e, level) => { e.className = 'sb-ctx ' + level; }, level);
+        assert.deepEqual(await page.locator('.sb-segment').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor)), baseline);
+        const state = await meter.evaluate(e => {
+          const cs = s => getComputedStyle(e.querySelector(s));
+          return {pct:cs('.sb-pct').color, tok:cs('.sb-tok').color, cache:cs('.sb-cache').color, glow:cs('.sb-bar').boxShadow};
+        });
+        if (level) {
+          assert.equal(state.pct, state.tok);
+          assert.equal(state.pct, state.cache);
+          assert.notEqual(state.glow, 'none');
+          assert.ok(state.glow.includes('px'));
+        } else {
+          assert.notEqual(state.pct, state.tok);
+          assert.equal(state.glow, 'none');
+        }
+      }
+      await meter.click();
+      const legend = await page.locator('.ctx-bd .cbd-sw').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor));
+      assert.deepEqual(baseline, legend);
+      await page.keyboard.press('Escape');
+      await swapCtx(page, FIX.available);
 
       // 1. Hover keeps the compact tip; the popover stays closed.
       await meter.hover();

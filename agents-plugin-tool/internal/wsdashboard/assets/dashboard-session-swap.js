@@ -2,6 +2,7 @@
   // showRegions applies, once each and in arrival order, the region updates
   // a hidden tab held back.
   function showRegions() {
+    if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     if (pageHidden()) { holdPendingRegions(); return; }
     var p = hiddenRegions;
     hiddenRegions = {};
@@ -45,7 +46,7 @@
   // opens its stream. Anything else (another kind: 409, a failed read, a
   // late answer superseded by a newer swap) loads the next page in this
   // same frame instead (location.replace), as the shell's fallback would.
-  var SWAP_ROOT = ["data-rid", "data-board-incarnation", "data-can-edit-settings", "data-handed"];
+  var SWAP_ROOT = ["data-rid", "data-board-incarnation", "data-can-edit-settings", "data-handed", "data-project"];
   var swapGen = 0, swapping = false, swapReset = false;
   // swapCapable tells whether this page can swap: a framed live or history
   // session page whose kind the server stamped.

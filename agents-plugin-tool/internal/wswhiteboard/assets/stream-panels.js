@@ -126,10 +126,59 @@
       if (!panel || !panel.matches('details.entry-panel')) return;
       var fold = e.target.closest('.pmark, .pchev');
       if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
-      if (!fold && e.target.closest('a,button,input,textarea,select,[role="button"]')) return;
+      // Native controls suppress summary activation; preserve navigation defaults.
+      if (!fold && e.target.closest('a,button,input,textarea,select')) return;
+      if (!fold && e.target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention,.pflink,.pfmenu')) {
+        if (e.type === 'click') e.preventDefault();
+        return;
+      }
+      if (!fold) {
+        var sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed && summary.contains(sel.anchorNode)) { e.preventDefault(); return; }
+        if (e.type === 'click' && e.detail > 0) {
+          var rects = [];
+          summary.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention,.pflink').forEach(function (b) {
+            if (b.matches('.pmark,.pchev') || b.closest('.pmark,.pchev')) return;
+            var r = b.getBoundingClientRect();
+            if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
+          });
+          if (rects.length) {
+            // Union both action rows: the gaps are as easy to misclick as their edges.
+            var left = Math.min.apply(null, rects.map(function (r) { return r.left; }));
+            var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
+            var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
+            var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
+            var rtl = getComputedStyle(summary).direction === 'rtl';
+            var recap = summary.querySelector('.entry-recap'), lines = [];
+            if (recap) {
+              var box = recap.getBoundingClientRect();
+              var range = doc.createRange(); range.selectNodeContents(recap);
+              Array.prototype.forEach.call(range.getClientRects(), function (r) {
+                var cl = Math.max(r.left, box.left);
+                var cr = Math.min(r.right, box.right);
+                var ct = Math.max(r.top, box.top);
+                var cb = Math.min(r.bottom, box.bottom);
+                if (cr <= cl || cb <= ct) return;
+                if (e.clientY >= ct && e.clientY <= cb) lines.push({ left: cl, right: cr, top: ct, bottom: cb });
+              });
+            }
+            // Cap at the title line under the pointer rather than the wrapped union.
+            var onTitle = lines.some(function (r) { return e.clientX >= r.left && e.clientX <= r.right; });
+            if (rtl) {
+              right = Math.min(right + 20, lines.length ? Math.max(right, Math.min.apply(null, lines.map(function (r) { return r.left; }))) : right + 20);
+              left -= 12;
+            } else {
+              left = Math.max(left - 20, lines.length ? Math.min(left, Math.max.apply(null, lines.map(function (r) { return r.right; }))) : left - 20);
+              right += 12;
+            }
+            if (!onTitle && e.clientX >= left && e.clientX <= right && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
+              e.preventDefault(); return;
+            }
+          }
+        }
+      }
       e.preventDefault();
-      if (fold) {
-        if (panel.classList.contains('msg') || panel.hasAttribute('data-max')) return;
+      if (!panel.classList.contains('msg') && !panel.hasAttribute('data-max')) {
         var i = info(panel);
         if (i) {
           panel._wbPanelIntent = { entry: i.entry, open: !panel.open };

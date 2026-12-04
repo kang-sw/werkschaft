@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Werkschaft · Sky Base + 고산 초원 v4</title>
+  <title>Werkschaft · Sky Base + 고산 초원 v4.3</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -30,9 +30,19 @@
     <!-- Top-right compact floating controls & collapsible drawer (collapsed by default) -->
     <div class="hud" id="hud">
       <div class="hud-bar" aria-label="빠른 전환 컨트롤">
+        <div class="pill-group weather-pills" role="group" aria-label="날씨 빠른 전환">
+          <button class="seg-btn" type="button" data-weather="clear" aria-pressed="false">맑음</button>
+          <button class="seg-btn" type="button" data-weather="partly_cloudy" aria-pressed="true">구름 조금</button>
+          <button class="seg-btn" type="button" data-weather="overcast" aria-pressed="false">흐림</button>
+          <button class="seg-btn" type="button" data-weather="fog" aria-pressed="false">안개</button>
+          <button class="seg-btn" type="button" data-weather="rain" aria-pressed="false">비</button>
+          <button class="seg-btn" type="button" data-weather="thunderstorm" aria-pressed="false">뇌우</button>
+          <button class="seg-btn" type="button" data-weather="snow" aria-pressed="false">눈</button>
+        </div>
+
         <div class="pill-group" role="group" aria-label="그라운드 시나리오">
-          <button class="seg-btn" type="button" data-ground="meadow" aria-pressed="true">고산 초원</button>
-          <button class="seg-btn" type="button" data-ground="neutral" aria-pressed="false">캘리브레이션</button>
+          <button class="seg-btn" type="button" data-ground="meadow" aria-pressed="true">초원</button>
+          <button class="seg-btn" type="button" data-ground="neutral" aria-pressed="false">중립</button>
         </div>
 
         <div class="pill-group" role="group" aria-label="하늘 스타일">
@@ -40,6 +50,10 @@
           <button class="seg-btn" type="button" data-style="dramatic" aria-pressed="false">드라마틱</button>
           <button class="seg-btn" type="button" data-style="painterly" aria-pressed="false">회화풍</button>
         </div>
+
+        <button class="sky-seed-pill" id="new-sky-btn" type="button" title="새 하늘 구도 및 시드 생성 (N)" aria-label="새 하늘 생성">
+          🎲 새 하늘
+        </button>
 
         <button class="icon-pill" id="reset-view-pill" type="button" title="시점 초기화 (R / 더블클릭)" aria-label="시점 초기화" hidden>↺</button>
         <button class="drawer-toggle" id="settings-button" type="button" aria-expanded="false" aria-controls="settings-drawer" aria-haspopup="dialog" title="제어 패널 열기/닫기 (H)">
@@ -50,11 +64,38 @@
       <section class="drawer" id="settings-drawer" role="dialog" aria-label="하늘 및 그라운드 설정" hidden>
         <header class="drawer-head">
           <div>
-            <strong>Sky Base · Ground v4</strong>
-            <span id="drawer-subtitle">고산 초원 · 여름 뭉게구름</span>
+            <strong>Sky Base · Seeded Clouds v4.3</strong>
+            <span id="drawer-subtitle">고산 초원 · 구름 조금 · 여름 · 낮</span>
           </div>
           <button class="close-btn" id="drawer-close" type="button" aria-label="설정 닫기" title="닫기 (Esc)">✕</button>
         </header>
+
+        <div class="sec-label">날씨 상태 <small>WMO API 연동 어댑터</small></div>
+        <div class="weather-grid" role="group" aria-label="날씨 선택">
+          <button type="button" data-weather="clear" aria-pressed="false">맑음</button>
+          <button type="button" data-weather="partly_cloudy" aria-pressed="true">구름 조금</button>
+          <button type="button" data-weather="overcast" aria-pressed="false">흐림</button>
+          <button type="button" data-weather="fog" aria-pressed="false">안개</button>
+          <button type="button" data-weather="rain" aria-pressed="false">비</button>
+          <button type="button" data-weather="thunderstorm" aria-pressed="false">뇌우</button>
+          <button type="button" data-weather="snow" aria-pressed="false">눈</button>
+        </div>
+
+        <div class="sec-label">계절</div>
+        <div class="mini-seg wide" role="group" aria-label="계절 선택">
+          <button type="button" data-season="spring" aria-pressed="false">봄</button>
+          <button type="button" data-season="summer" aria-pressed="true">여름</button>
+          <button type="button" data-season="autumn" aria-pressed="false">가을</button>
+          <button type="button" data-season="winter" aria-pressed="false">겨울</button>
+        </div>
+
+        <div class="sec-label">시간대</div>
+        <div class="mini-seg wide" role="group" aria-label="시간대 선택">
+          <button type="button" data-tod="dawn" aria-pressed="false">새벽</button>
+          <button type="button" data-tod="day" aria-pressed="true">낮</button>
+          <button type="button" data-tod="golden" aria-pressed="false">노을</button>
+          <button type="button" data-tod="blue" aria-pressed="false">밤</button>
+        </div>
 
         <div class="sec-label">그라운드 시나리오</div>
         <div class="mini-seg wide" role="group" aria-label="그라운드 시나리오 선택">
@@ -69,13 +110,23 @@
           <button type="button" data-style="painterly" aria-pressed="false">회화풍</button>
         </div>
 
-        <div class="sec-label">날씨 프리셋</div>
-        <div class="preset-grid" role="group" aria-label="날씨 프리셋">
-          <button type="button" data-preset="summer" aria-pressed="true">여름 뭉게구름</button>
-          <button type="button" data-preset="sunset" aria-pressed="false">노을 석양</button>
-          <button type="button" data-preset="breeze" aria-pressed="false">오후 산들바람</button>
-          <button type="button" data-preset="storm" aria-pressed="false">소나기 전</button>
-          <button type="button" data-preset="alpine-dawn" aria-pressed="false">알프스 여명</button>
+        <div class="sec-label">하늘 구도 <small id="archetype-resolved">자동(시드)</small></div>
+        <div class="archetype-grid" role="group" aria-label="하늘 구도 선택">
+          <button type="button" data-archetype="auto" aria-pressed="true">자동(시드)</button>
+          <button type="button" data-archetype="mega_anvil" aria-pressed="false">거대 모루운</button>
+          <button type="button" data-archetype="cumulus_street" aria-pressed="false">중앙 구름길</button>
+          <button type="button" data-archetype="billowing_wall" aria-pressed="false">광폭 뭉게벽</button>
+          <button type="button" data-archetype="sky_sea_deck" aria-pressed="false">구름 바다</button>
+          <button type="button" data-archetype="flanking_drama" aria-pressed="false">비대칭 적란운</button>
+          <button type="button" data-archetype="high_cirrus_scattered" aria-pressed="false">상층 권운</button>
+          <button type="button" data-archetype="alpine_lenticular" aria-pressed="false">산악 렌즈운</button>
+        </div>
+
+        <div class="sec-label">하늘 시드 <small>매일 다른 하늘</small></div>
+        <div class="seed-bar">
+          <output class="seed-readout" id="sky-seed-val">#20261204</output>
+          <button class="seed-btn" id="today-seed-btn" type="button" title="오늘 날짜 시드로 복원">오늘 시드</button>
+          <button class="seed-btn accent" id="drawer-new-sky-btn" type="button" title="무작위 새 하늘 생성 (N)">🎲 새 하늘</button>
         </div>
 
         <div class="sec-label">대기 · 태양 · 바람</div>
@@ -86,28 +137,30 @@
           <label class="slider-label" for="sun-azimuth">태양 방위각<output id="sun-azimuth-val">-48°</output></label>
           <input id="sun-azimuth" type="range" min="-180" max="180" step="1" value="-48">
 
-          <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-val">34%</output></label>
-          <input id="cloud-cover" type="range" min="0" max="0.95" step="0.01" value="0.34">
+          <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-val">38%</output></label>
+          <input id="cloud-cover" type="range" min="0" max="1" step="0.01" value="0.38">
 
           <label class="slider-label" for="cloud-base">구름 고도<output id="cloud-base-val">1250 m</output></label>
           <input id="cloud-base" type="range" min="700" max="2400" step="50" value="1250">
 
           <label class="slider-label" for="wind-speed">바람 속도<output id="wind-speed-val">7.5 m/s</output></label>
-          <input id="wind-speed" type="range" min="0" max="20" step="0.5" value="7.5">
+          <input id="wind-speed" type="range" min="0" max="26" step="0.5" value="7.5">
 
           <label class="slider-label" for="wind-dir">바람 방향<output id="wind-dir-val">64°</output></label>
           <input id="wind-dir" type="range" min="-180" max="180" step="2" value="64">
 
           <label class="slider-label" for="atmos-haze">대기 연무<output id="atmos-haze-val">1.00×</output></label>
-          <input id="atmos-haze" type="range" min="0.2" max="2.2" step="0.05" value="1.0">
+          <input id="atmos-haze" type="range" min="0.2" max="2.4" step="0.05" value="1.0">
         </div>
 
         <div class="sec-label">레이어 토글</div>
         <div class="switch-list">
           <label class="row switch-row" for="layer-clouds"><span>구름 <small>4L UV 스윕 · 그림자 맵</small></span><input id="layer-clouds" type="checkbox" role="switch" checked></label>
-          <label class="row switch-row" for="layer-terrain"><span>지형 · 설산 <small>고산 능선 · 원경 산맥 (1 DC)</small></span><input id="layer-terrain" type="checkbox" role="switch" checked></label>
-          <label class="row switch-row" for="layer-grass"><span>초원 잔디 <small>3단계 불투명 인스턴싱 (2 DC)</small></span><input id="layer-grass" type="checkbox" role="switch" checked></label>
-          <label class="row switch-row" for="layer-lake"><span>계곡 호수 <small>구름 · 산맥 반사 (1 DC)</small></span><input id="layer-lake" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-precip"><span>강수 효과 <small>3D 비·눈 입자 (활성 시 1 DC)</small></span><input id="layer-precip" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-terrain"><span>지형 · 설산 <small>이방성 잔디 결 · 원경 산맥 (1 DC)</small></span><input id="layer-terrain" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-grass"><span>근경 풀 (Hero) <small>불투명 3엽 잔디 · 경계 페이드 (2 DC)</small></span><input id="layer-grass" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-ribbons"><span>중·원경 초원 빌보드 <small>톱니 풀 리본 · 호안 갈대 (1 DC)</small></span><input id="layer-ribbons" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-lake"><span>계곡 호수 <small>구름 · 빗방울 파문 반사 (1 DC)</small></span><input id="layer-lake" type="checkbox" role="switch" checked></label>
           <label class="row switch-row" for="layer-birds"><span>원경 새떼 <small>고산 활공 실루엣 (1 DC)</small></span><input id="layer-birds" type="checkbox" role="switch" checked></label>
           <label class="row switch-row" for="layer-debug"><span>구름 레이어 맵 디버그 <small>L0–L3 알파 · 3채널 그림자</small></span><input id="layer-debug" type="checkbox" role="switch"></label>
         </div>
@@ -141,7 +194,7 @@
           <button class="action-btn" id="reset-view-btn" type="button">↺ 시점 초기화 (R)</button>
         </div>
 
-        <footer class="drawer-foot">드래그로 시선 이동 · 더블클릭/R 초기화 · 탭 숨김 시 0 FPS 절전</footer>
+        <footer class="drawer-foot">드래그로 시선 이동 · N 새 하늘 · R 초기화 · 탭 숨김 시 0 FPS 절전</footer>
       </section>
     </div>
 
@@ -153,10 +206,10 @@
       <span class="tm-sep" aria-hidden="true">·</span>
       <span class="tm-item"><b id="tm-dc">0</b> DC</span>
       <span class="tm-sep" aria-hidden="true">·</span>
-      <span class="tm-item">잔디 <b id="tm-grass">24k</b></span>
+      <span class="tm-item">초원 <b id="tm-grass">30k</b></span>
       <span class="tm-sep" aria-hidden="true">·</span>
       <span class="tm-item" id="tm-res">0×0 @1.0×</span>
-      <span class="tm-mode" id="tm-ground">고산 초원</span>
+      <span class="tm-mode" id="tm-ground">고산 초원 · 구름 조금</span>
     </aside>
 
     <div class="toast" id="toast" role="status" hidden></div>
