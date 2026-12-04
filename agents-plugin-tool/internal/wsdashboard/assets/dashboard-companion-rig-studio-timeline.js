@@ -243,7 +243,7 @@
       }
       if (ui.btnLoop) {
         const canToggleLoop = !!item && ((item.kind === "vrma" && !!item.vrmaLoaded) || (item.kind === "clip-v2" && !item.readOnly && !!item.v2Asset));
-        const loopOn = item?.kind === "clip-v2" ? (item.v2Asset?.loop !== null && item.v2Asset?.loop !== false) : !!item?.loop;
+        const loopOn = item?.kind === "clip-v2" ? (item.v2Asset?.loop !== null && item.v2Asset?.loop !== false) : item?.kind === "vrma" ? !!state.vrmaPreviewLoop : !!item?.loop;
         ui.btnLoop.disabled = !canToggleLoop;
         ui.btnLoop.classList.toggle("rs-on", loopOn);
       }
@@ -297,6 +297,7 @@
       const signal = selectAbort?.signal;
 
       state.selectedKey = key;
+      state.vrmaPreviewLoop = item.kind === "vrma" && !!item.loop;
       state.selectedKfIdx = 0;
       state.playTime = 0;
       state.v2Total = 0;
@@ -361,7 +362,7 @@
             item.vrmaBuffer = await resp.arrayBuffer();
           }
           if (gen !== selectGen) return;
-          const info = await S.stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop);
+          const info = await S.stage.loadVrmaBuffer(item.vrmaBuffer, state.vrmaPreviewLoop);
           if (gen !== selectGen) return;
           if (info) {
             item.vrmaLoaded = true;

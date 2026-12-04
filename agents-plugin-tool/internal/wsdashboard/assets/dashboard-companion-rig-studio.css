@@ -180,6 +180,8 @@ html, body {
   text-decoration: none; transition: background .12s, opacity .12s, color .12s;
 }
 .rs-tbtn:hover:not(:disabled) { background: var(--rs-muted); }
+.rs-tbtn.rs-on { background: color-mix(in srgb, var(--rs-accent) 14%, var(--wb-card)); color: var(--rs-accent); }
+.rs-tbtn.rs-on:hover:not(:disabled) { background: color-mix(in srgb, var(--rs-accent) 20%, var(--wb-card)); }
 .rs-tbtn:disabled { opacity: .42; cursor: default; }
 .rs-tbtn-icon { width: 28px; padding: 0; font-size: 14px; }
 .rs-tbtn.rs-primary { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); font-weight: 600; }

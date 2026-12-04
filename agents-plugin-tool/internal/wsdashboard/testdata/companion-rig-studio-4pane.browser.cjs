@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {zip: writeZip} = require('./companion-zip-fixture.cjs');
+const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, vrm0, vrm1, packs, downloads] = process.argv.slice(2);
 const shots = process.env.WS_STUDIO_CAPTURE_DIR;
@@ -16,7 +17,8 @@ const errors = []; const responses = [];
 function observe(page) {
   page.on('response', r=>{if(r.status()>=400) responses.push([r.status(),r.url()]);});
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push('console.error: ' + m.text() + ' page=' + page.url()); });
+  page.on('console', m => {
+    if (m.type() === 'error') errors.push('console.error: ' + m.text() + ' page=' + page.url()); });
 }
 // Re-key the downloaded archive, preserving its payloads, so validation does
 // not collide with the hand-authored source pack. Go inspects the original zip.
@@ -134,6 +136,8 @@ async function checklist(page) {
     assert.equal((await save).status(),200);
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     console.log('PASS v1 read-only -> v2 conversion + numeric chip save; backup SHA-256 '+sha(original));
+
+    await followupRegressions(context, {base, packId:vrm1, clipKey:key, ready});
 
     // Every drawer mode at both breakpoints; prop and badge schemas remain distinct.
     for (const [width,height] of [[1440,900],[1120,840]]) {

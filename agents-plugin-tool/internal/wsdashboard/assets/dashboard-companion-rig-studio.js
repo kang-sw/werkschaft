@@ -118,6 +118,7 @@
     playTime: 0,
     v2Total: 0,
     playing: false,
+    vrmaPreviewLoop: false,
     speed: 1.0,
     saving: false,
     pipCollapsed: false,
@@ -147,7 +148,7 @@
   function dirtyItems() {
     const out = [];
     for (const it of state.items.values()) {
-      if (it.dirty && !it.readOnly && (it.kind === "clip-v2" || it.kind === "clip")) out.push(it);
+      if (it.dirty && !it.readOnly && !it.stdRef && (it.kind === "clip-v2" || it.kind === "clip")) out.push(it);
     }
     return out;
   }
@@ -317,9 +318,10 @@
     if (res.key && state.items.has(res.key)) {
       state.selectedKey = res.key;
       const it = state.items.get(res.key);
+      state.vrmaPreviewLoop = it?.kind === "vrma" && !!it.loop;
       if (it?.prop) setPropMode(it.prop);
       if (it?.kind === "vrma" && it.vrmaBuffer && stage?.loadVrmaBuffer) {
-        Promise.resolve(stage.loadVrmaBuffer(it.vrmaBuffer, !!it.loop)).catch(err => {
+        Promise.resolve(stage.loadVrmaBuffer(it.vrmaBuffer, state.vrmaPreviewLoop)).catch(err => {
           showBanner(err?.message || tr("js.companion.rig_studio.err.load_clip", it.key), { error: true });
         });
       }
@@ -511,6 +513,7 @@
 
   async function reloadPackCatalogOnly(preferKey, opts) {
     if (!state.packInfo) return;
+    state.vrmaPreviewLoop = false;
     const catResp = await fetch("/api/companion/packs", { credentials: "same-origin", cache: "no-store" });
     if (catResp.ok) {
       const cat = await catResp.json();
@@ -537,7 +540,7 @@
     ensureBuiltinSentinels();
     const authorable = !!isPackAuthorable(state.packInfo).ok;
     for (const it of state.items.values()) {
-      it.readOnly = !authorable;
+      it.readOnly = !!it.stdRef || !authorable;
       if (!it.dirty) history.recordSavedItem(it);
     }
     if (!state.calibrationDirty) history.recordSavedCalibration(state.calibration);
@@ -672,6 +675,7 @@
 
   async function loadPackAndBoot(requestedId) {
     const gen = ++bootGen;
+    state.vrmaPreviewLoop = false;
     hideBanner();
     if (ui.vpLoading) ui.vpLoading.hidden = false;
     if (ui.vpLoadingText) ui.vpLoadingText.textContent = tr("js.companion.rig_studio.loading_vrm");
@@ -726,7 +730,7 @@
       ensureBuiltinSentinels();
       const authorable = !!isPackAuthorable(chosen).ok;
       for (const it of state.items.values()) {
-        it.readOnly = !authorable;
+        it.readOnly = !!it.stdRef || !authorable;
         history.recordSavedItem(it);
       }
       history.recordSavedCalibration(state.calibration);
@@ -827,8 +831,9 @@
     const item = getSelectedItem();
     if (!item) return;
     if (item.kind === "vrma") {
-      item.loop = !item.loop;
-      stage?.setVrmaLoop?.(item.loop);
+      if (!item.vrmaLoaded) return;
+      state.vrmaPreviewLoop = !state.vrmaPreviewLoop;
+      stage?.setVrmaLoop?.(state.vrmaPreviewLoop);
       renderTimeline();
       return;
     }
@@ -888,6 +893,9 @@
       if (ev.shiftKey) doRedo();
       else doUndo();
     } else if (ev.key === " " && !editing && (state.drawerMode === "timeline-v2" || state.drawerMode === "timeline-v1")) {
+      const interactive = "button, a, summary, input, textarea, select, [role='button'], [role='tab'], [role='link'], [role='checkbox'], [role='switch'], [role='slider'], [contenteditable]";
+      if (active?.closest?.(interactive) || ev.target?.closest?.(interactive) ||
+          document.querySelector(".rs-modal-scrim:not([hidden])")) return;
       ev.preventDefault();
       ui.btnPlay?.click();
     }

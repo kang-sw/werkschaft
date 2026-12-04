@@ -259,7 +259,7 @@ test("rigStudio.mergeManifestIntoItems preserves dirty drafts, dirty edits, and 
   const studioSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio.js"), "utf8");
   assert.match(studioSrc, /reloadPackCatalogOnly\("",\s*\{\s*preserveDirty:\s*true,\s*replaceKey:\s*item\.key\s*\}\)/);
   assert.match(studioSrc, /addEventListener\("pointercancel",\s*stopScrub\)/);
-  assert.match(studioSrc, /stage\?\.setVrmaLoop\?\.\(item\.loop\)/);
+  assert.match(studioSrc, /stage\?\.setVrmaLoop\?\.\(state\.vrmaPreviewLoop\)/);
 });
 
 test("rigStudio.rescaleClipDuration keeps timestamps strictly ascending within [0, newDur] across DUR shrinks", () => {

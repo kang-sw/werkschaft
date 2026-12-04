@@ -86,6 +86,7 @@ export function mountStudioDeck(S: StudioBridge, actions: DeckActions): StudioDe
         submit.disabled = false;
         err.textContent = error instanceof Error ? error.message : String(error);
         err.hidden = false;
+        actions.onError(error);
       });
     }, "rs-tbtn rs-primary");
     const cancel = studioButton(studioText("js.companion.rig_studio.cancel"), () => {

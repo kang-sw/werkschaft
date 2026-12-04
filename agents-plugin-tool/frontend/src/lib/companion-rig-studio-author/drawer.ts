@@ -89,7 +89,9 @@ export function mountStudioDrawer(S: StudioBridge, cb: StudioDrawerCallbacks): S
     if (!anchor || !pop || typeof anchor.getBoundingClientRect !== "function") return;
     const rect = anchor.getBoundingClientRect();
     const bottom = Math.max(12, (typeof innerHeight === "number" ? innerHeight : 800) - rect.top + 6);
-    const left = Math.max(12, Math.min(rect.left, (typeof innerWidth === "number" ? innerWidth : 1200) - 280));
+    const viewportWidth = typeof innerWidth === "number" ? innerWidth : 1200;
+    const width = pop.offsetWidth || Math.min(pop.classList.contains("rs-popover-wide") ? 440 : 280, viewportWidth * 0.86);
+    const left = Math.max(12, Math.min(rect.left, viewportWidth - width - 12));
     pop.style.bottom = bottom + "px";
     pop.style.left = left + "px";
   }

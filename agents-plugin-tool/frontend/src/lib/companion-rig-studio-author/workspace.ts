@@ -394,7 +394,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     }
     asset ??= await api.open({ id, rev: state.rev, manifest: state.manifest }, key);
     if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    const isSentinel = !!data.isSentinel || !!item?.isSentinel;
+    const isSentinel = typeof data.isSentinel === "boolean" ? data.isSentinel : !!item?.isSentinel;
     if (!item) {
       item = {
         key, kind: "clip-v2", clip: null, v2Asset: null, saved: true, isSentinel,
@@ -408,6 +408,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       });
     }
     history.beginTx({ kind: "item", key });
+    item.isSentinel = isSentinel;
     item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
     state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);
     errors.delete(key);
@@ -449,7 +450,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     drawerUi.setConvertWarnings([]);
-    for (const item of state.items.values()) item.readOnly = !editable();
+    for (const item of state.items.values()) item.readOnly = !!item.stdRef || !editable();
     const forkBanner = byId("studioForkBanner");
     if (forkBanner) forkBanner.hidden = editable();
     frame?.removeAttribute("src");
