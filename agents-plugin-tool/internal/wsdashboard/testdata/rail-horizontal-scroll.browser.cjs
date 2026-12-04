@@ -172,6 +172,10 @@ async function assertRailBounds(page, label) {
     if (!await page.locator('#rlist').isVisible()) await page.locator('#railbtn').click();
     await page.locator('#rlist .rwt .rficons .rfh').first().waitFor({ state: 'visible' });
     await page.locator('#rlist .rkids .rs[data-rid="kidlong"]').waitFor({ state: 'visible' });
+    // railLister starts its initial worktree-admission read only once a live
+    // viewer connects; wait for that one-shot region refresh to populate
+    // pending worktree metadata so it cannot replace #r-rail mid-measurement.
+    await page.waitForFunction(() => !document.querySelector('#rlist .rwt.d-pend[data-admission="pending"][data-repository=""]'));
 
     await assertRailBounds(page, 'docked-280px');
     await page.evaluate(() => document.documentElement.style.setProperty('--rail-w', '260px'));
@@ -187,23 +191,30 @@ async function assertRailBounds(page, label) {
       for (const w of [200, 260]) {
         await page.evaluate(px => document.documentElement.style.setProperty('--rail-w', px + 'px'), w);
         await page.mouse.move(1660, 880);
-        const restMetric = await page.locator('#rlist .rs[data-rid="plainlong"]').evaluate(rs => ({
-          ridW: rs.querySelector('.rid').getBoundingClientRect().width,
-          s1H: rs.querySelector('.s1').getBoundingClientRect().height,
-        }));
+        const restMetric = await page.evaluate(() => {
+          const rs = document.querySelector('#rlist .rs[data-rid="plainlong"]');
+          return {
+            ridW: rs.querySelector('.rid').getBoundingClientRect().width,
+            s1H: rs.querySelector('.s1').getBoundingClientRect().height,
+          };
+        });
         await page.locator('#rlist .rs[data-rid="plainlong"]').hover();
-        const hov = await page.locator('#rlist .rs[data-rid="plainlong"]').evaluate(rs => ({
-          ridW: rs.querySelector('.rid').getBoundingClientRect().width,
-          s1H: rs.querySelector('.s1').getBoundingClientRect().height,
-          rhoverDisp: getComputedStyle(rs.querySelector('.d-rhover')).display,
-          overflow: document.getElementById('rlist').scrollWidth <= document.getElementById('rlist').clientWidth,
-        }));
+        const hov = await page.evaluate(() => {
+          const rs = document.querySelector('#rlist .rs[data-rid="plainlong"]');
+          return {
+            ridW: rs.querySelector('.rid').getBoundingClientRect().width,
+            s1H: rs.querySelector('.s1').getBoundingClientRect().height,
+            rhoverDisp: getComputedStyle(rs.querySelector('.d-rhover')).display,
+            overflow: document.getElementById('rlist').scrollWidth <= document.getElementById('rlist').clientWidth,
+          };
+        });
         assert.ok(restMetric.ridW > hov.ridW + 10, `${theme}@${w}px: plainlong resting .rid (${restMetric.ridW}) > hovered .rid (${hov.ridW})`);
         assert.ok(Math.abs(hov.s1H - restMetric.s1H) <= 0.1, `${theme}@${w}px: plainlong hover keeps exact row height (${restMetric.s1H} -> ${hov.s1H})`);
         assert.ok(hov.rhoverDisp === 'inline-flex' || hov.rhoverDisp === 'flex', `${theme}@${w}px: hovered .d-rhover visible (got ${hov.rhoverDisp})`);
         assert.ok(hov.overflow, `${theme}@${w}px: zero horizontal overflow on hover`);
         await page.locator('#rlist .rs[data-rid="shortrow"]').hover();
-        const shortHov = await page.locator('#rlist .rs[data-rid="shortrow"]').evaluate(rs => {
+        const shortHov = await page.evaluate(() => {
+          const rs = document.querySelector('#rlist .rs[data-rid="shortrow"]');
           const t = rs.querySelector('.drtail').getBoundingClientRect();
           return { tailW: t.width, tailH: t.height, rhoverDisp: getComputedStyle(rs.querySelector('.d-rhover')).display };
         });
