@@ -192,7 +192,8 @@ function streamed(up) {
   });
   return {
     delta(d) { frame('transcript.text.delta', { delta: d }); },
-    done(text) { frame('transcript.text.done', { text }); closed = true; push({ done: true, value: undefined }); }
+    done(text) { frame('transcript.text.done', { text }); closed = true; push({ done: true, value: undefined }); },
+    error(code) { frame('error', { code: code || 'upstream_error' }); closed = true; push({ done: true, value: undefined }); }
   };
 }
 
@@ -353,27 +354,34 @@ function clickAction(cap, action) {
 
 // startTake clicks the mic and waits for capture to run.
 async function startTake(env, handle) {
+  const before = env.media.contexts.length;
   env.btn.click();
   await settle();
   assert.equal(handle.controller.getState(), 'recording');
-  assert.equal(env.media.contexts.length, 1, 'chunked capture opened one AudioContext');
+  assert.equal(env.media.contexts.length, before + 1, 'chunked capture opened one AudioContext');
 }
 
-// partialFailure: chunk 0 settles "Hello world.", chunk 1 fails, the user
-// stops and the take ends in the error banner.
+// partialFailure: chunk 0 settles "Hello world.", chunk 1 streams a partial
+// delta then fails, the user stops, and showError rolls the span back to
+// settled text.
 async function partialFailure(env, handle) {
   await startTake(env, handle);
   utterance(env.media);
   await settle();
-  ok(env.server.uploads[0], 'Hello world.');
+  ok(env.server.uploads.at(-1), 'Hello world.');
   await settle();
   utterance(env.media);
   await settle();
-  fail(env.server.uploads[1]);
+  const s1 = streamed(env.server.uploads.at(-1));
+  s1.delta('uncommitted...');
+  await settle();
+  assert.equal(voiceSpan(env.editor).textContent, 'Hello world. uncommitted...', 'chunk 1 partial enters the live span before failing');
+  s1.error('upstream_error');
   await settle();
   env.btn.click();
   await settle();
   assert.equal(handle.controller.getState(), 'error');
+  assert.equal(voiceSpan(env.editor).textContent, 'Hello world.', 'showError rolls uncommitted chunk 1 partial back to settled text');
 }
 
 test('a: chunks upload in order, stream into the live span and commit once', needsChunker, async () => {
@@ -746,4 +754,188 @@ test('n: a field keeps its settled text without the composer badge', needsChunke
   assert.equal(voiceSpan(editor), null);
   assert.deepEqual(env.badge, [], 'fields never mark the composer as voice input');
   assert.equal(env.server.uploads.length, 2);
+});
+
+test('o: stale composer error capsule cannot abort, steal settled text from, or dismiss a live field take', needsChunker, async () => {
+  const env = createEnv({ field: true });
+  const composerHandle = await attach(env);
+  const el = new FakeElement('textarea');
+  const editor = new FakeElement('div', '', 'wsc-editor');
+  el.ownerDocument = env.doc;
+  el.wsc = { editor };
+  const fieldHandle = env.window.WsVoiceInput.attachField(el);
+  await settle();
+  const hub = env.doc.__wsVoiceFieldHub;
+  assert.equal(composerHandle.controller.getResolvedBackend(), hub.controller.getResolvedBackend(), 'composer and field share singleton external backend');
+
+  // 1) Composer fails after chunk 0, leaving its error capsule visible and lock released.
+  await partialFailure(env, composerHandle);
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), false);
+  assert.deepEqual(capActions(env.cap), ['resend', 'keep-settled', 'dismiss']);
+
+  // 2) Field starts recording on the same shared external backend and settles chunk 0.
+  fieldHandle.toggle();
+  await settle();
+  assert.equal(fieldHandle.isLive(), true);
+  assert.equal(el.getAttribute('data-voice-locked'), '1');
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), true);
+  utterance(env.media);
+  await settle();
+  ok(env.server.uploads[2], 'Field note.');
+  await settle();
+  assert.equal(voiceSpan(editor).textContent, 'Field note.');
+
+  // 3) Composer's ownership checks reject the field's session; clicking keep-settled/resend/dismiss never disrupts the field.
+  assert.equal(composerHandle.controller.canKeepSettled(), false);
+  assert.equal(composerHandle.controller.getSettledText(), '');
+  assert.equal(composerHandle.controller.canRetry(), false);
+
+  clickAction(env.cap, 'keep-settled');
+  await settle();
+  assert.equal(env.ctext.value, '', 'composer must not steal field settled text');
+  assert.deepEqual(env.badge, [], 'composer badge stays unset');
+  assert.equal(fieldHandle.isLive(), true, 'field stays recording after stale keep-settled');
+  assert.equal(env.media.tracks[1].stopped, false, 'field mic track stays live');
+  assert.equal(el.getAttribute('data-voice-locked'), '1');
+
+  clickAction(env.cap, 'resend');
+  await settle();
+  assert.equal(env.server.uploads.length, 3, 'stale composer resend triggers no upload');
+  assert.equal(fieldHandle.isLive(), true);
+
+  clickAction(env.cap, 'dismiss');
+  await settle();
+  assert.equal(composerHandle.controller.getState(), 'idle');
+  assert.equal(env.cap.hidden, true, 'composer dismiss still closes its own stale capsule');
+  assert.equal(fieldHandle.isLive(), true, 'composer dismiss must not abort field live session');
+  assert.equal(env.media.tracks[1].stopped, false, 'field mic stays live after composer dismiss');
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), true);
+
+  // 4) Field finishes normally, commits into its own textarea, and releases the lock.
+  fieldHandle.toggle();
+  await settle();
+  assert.equal(fieldHandle.isLive(), false);
+  assert.equal(el.value, 'Field note.');
+  assert.equal(el.getAttribute('data-voice-locked'), null);
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), false);
+  assert.equal(env.ctext.value, '');
+
+  // 5) Even when composer owns its own external session, keepSettled honors lockBusy() if another controller holds the lock on another backend.
+  await partialFailure(env, composerHandle);
+  assert.equal(composerHandle.controller.canKeepSettled(), true);
+  env.window.WsVoiceInput.registerBackend({
+    id: 'other', kind: 'native', available: () => true,
+    start() { return Promise.resolve(); },
+    stop() { return Promise.resolve({ text: 'other' }); },
+    cancel() {}
+  });
+  const otherCtrl = env.window.WsVoiceInput.createController({});
+  otherCtrl.setCapabilities({ selected: 'other', order: ['other'] });
+  await otherCtrl.start();
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), true);
+  const kept = await composerHandle.controller.keepSettled();
+  assert.equal(kept, null, 'keepSettled refuses while another controller holds the recorder lock');
+  assert.equal(env.ctext.value, '');
+  assert.equal(otherCtrl.getState(), 'recording');
+  otherCtrl.cancel();
+  assert.equal(env.window.WsVoiceInput.hasActiveRecorderLock(), false);
+});
+
+test('p: secondary field saturation and multi-field hub.active ownership', needsChunker, async () => {
+  const env = createEnv({ field: true });
+  const makeField = () => {
+    const el = new FakeElement('textarea');
+    const editor = new FakeElement('div', '', 'wsc-editor');
+    el.ownerDocument = env.doc;
+    el.wsc = { editor };
+    return { el, editor, handle: env.window.WsVoiceInput.attachField(el) };
+  };
+  const fieldA = makeField();
+  const fieldB = makeField();
+  await settle();
+  // Install external backend with small maxChunks to exercise field saturation.
+  env.window.WsVoiceInput.registerBackend(env.window.WsVoiceInput.createExternalBackend(CAPS.backends[0], {
+    fetch: env.window.fetch, mediaDevices: env.media.mediaDevices, AudioContext: env.media.AudioContext, MediaRecorder: null,
+    chunkTuning: { maxChunks: 2 }
+  }));
+  const hub = env.doc.__wsVoiceFieldHub;
+
+  // 1) Saturation on fieldA stops mic, shows saturated notice, and commits into fieldA on drain.
+  fieldA.handle.toggle();
+  await settle();
+  assert.equal(hub.active.el, fieldA.el);
+  utterance(env.media);
+  await settle();
+  utterance(env.media);
+  await settle();
+  const capA = hub.fields[0].cap;
+  assert.equal(hub.controller.getState(), 'transcribing');
+  assert.equal(capA.getAttribute('data-state'), 'saturated');
+  assert.equal(capA.querySelector('.cvox-text').textContent, 'js.voice.queue_saturated');
+  assert.equal(voiceSpan(fieldA.editor).getAttribute('data-voice-span'), 'refining');
+  assert.equal(env.media.tracks[0].stopped, true, 'field saturation stops the mic');
+  assert.equal(fieldA.el.getAttribute('data-voice-locked'), '1');
+  ok(env.server.uploads[0], 'One.');
+  await settle();
+  ok(env.server.uploads[1], 'Two.');
+  await settle();
+  assert.equal(fieldA.el.value, 'One. Two.');
+  assert.equal(fieldA.el.getAttribute('data-voice-locked'), null);
+  assert.equal(capA.hidden, true);
+  assert.deepEqual(env.badge, []);
+
+  // 2) Multi-field hub.active ownership: fieldA fails with settled text, fieldB takes over.
+  fieldA.handle.toggle();
+  await settle();
+  utterance(env.media);
+  await settle();
+  ok(env.server.uploads[2], 'Alpha.');
+  await settle();
+  utterance(env.media);
+  await settle();
+  fail(env.server.uploads[3]);
+  await settle();
+  fieldA.handle.toggle();
+  await settle();
+  assert.equal(hub.controller.getState(), 'error');
+  assert.equal(capA.getAttribute('data-state'), 'error');
+  // Retain fieldA's stale action buttons before fieldB resets fieldA's capsule.
+  const staleKeepA = walk(capA).find((n) => n.getAttribute('data-voice-action') === 'keep-settled');
+  const staleRetryA = walk(capA).find((n) => n.getAttribute('data-voice-action') === 'resend');
+  assert.ok(staleKeepA && staleRetryA);
+
+  fieldB.handle.toggle();
+  await settle();
+  assert.equal(hub.active.el, fieldB.el, 'hub.active switched to fieldB');
+  assert.equal(capA.hidden, true, 'starting fieldB resets fieldA error capsule');
+  assert.equal(voiceSpan(fieldA.editor), null);
+  utterance(env.media);
+  await settle();
+  ok(env.server.uploads[4], 'Beta.');
+  await settle();
+  utterance(env.media);
+  await settle();
+  fail(env.server.uploads[5]);
+  await settle();
+  fieldB.handle.toggle();
+  await settle();
+  const capB = hub.fields[1].cap;
+  assert.equal(hub.controller.getState(), 'error');
+  assert.equal(capB.getAttribute('data-state'), 'error');
+
+  // Stale actions on fieldA are rejected by hub.active === field ownership guard.
+  staleKeepA.click();
+  staleRetryA.click();
+  await settle();
+  assert.equal(fieldA.el.value, 'One. Two.', 'fieldA stale keep-settled did not steal fieldB text');
+  assert.equal(fieldB.el.value, '');
+  assert.equal(env.server.uploads.length, 6, 'fieldA stale retry triggered no upload');
+
+  // fieldB keeps its own settled text cleanly.
+  clickAction(capB, 'keep-settled');
+  await settle();
+  assert.equal(fieldB.el.value, 'Beta.');
+  assert.equal(fieldA.el.value, 'One. Two.');
+  assert.equal(capB.hidden, true);
+  assert.deepEqual(env.badge, []);
 });

@@ -11,7 +11,6 @@
   var midHandled = false, midTimer = 0, restoreFrame = 0;
   var PREVIEW_DELAY = 120;
   var ITEM = "section.topic[data-topic], .bcard[data-card]";
-  var CHIP_SELS = [".chip.policy", ".chip.wb-chip-ans", ".chip.wb-chip-held", ".chip.ok"];
   var CHIP_BADGE_SPECS = [
     { selector: ".chip.policy", icon: "ask", className: "d-ov-badge-open" },
     { selector: ".chip.wb-chip-ans", icon: "box-done", className: "d-ov-badge-done" },
@@ -182,8 +181,9 @@
     }
     var srcBar = src.querySelector(":scope > .tophead > .tbar"), phBar = ph.querySelector(":scope > .tophead > .tbar");
     if (!srcBar || !phBar) return;
-    for (var i = 0; i < CHIP_SELS.length; i++) {
-      var s = srcBar.querySelector(CHIP_SELS[i]), p = phBar.querySelector(CHIP_SELS[i]);
+    for (var i = 0; i < CHIP_BADGE_SPECS.length; i++) {
+      var sel = CHIP_BADGE_SPECS[i].selector;
+      var s = srcBar.querySelector(sel), p = phBar.querySelector(sel);
       if (!!s !== !!p) { syncPlaceholder(src, true); return; }
       if (!s) continue;
       if (p.hidden !== s.hidden) p.hidden = s.hidden;
