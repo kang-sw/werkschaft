@@ -7,13 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -32,7 +32,7 @@ func TestWindowsHolderJobBreakaway(t *testing.T) {
 		windowsHolderJobFixtureRoot(t)
 	case "leaf":
 		fmt.Fprintf(os.Stdout, "leaf-ready:%d\n", os.Getpid())
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		windowsHolderJobBlock()
 	case "probe":
 		return
 	default:
@@ -59,9 +59,18 @@ func windowsHolderJobFixtureRoot(t *testing.T) {
 		os.Exit(2)
 	}
 	fmt.Fprintf(os.Stdout, "grandchild:%d\n", cmd.Process.Pid)
-	// Keep the root in the production Job until the parent closes it. The
-	// grandchild also blocks on this inherited, read-only control pipe.
-	_, _ = io.Copy(io.Discard, os.Stdin)
+	// Keep the root in the production Job until the parent closes it. This
+	// private event is independent of the root's inherited pipe handles.
+	windowsHolderJobBlock()
+}
+
+func windowsHolderJobBlock() {
+	event, err := windows.CreateEvent(nil, 0, 0, nil)
+	if err != nil {
+		os.Exit(3)
+	}
+	defer windows.CloseHandle(event)
+	_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
 }
 
 func TestWindowsHolderJobContainsNormalGrandchild(t *testing.T) {
@@ -148,31 +157,36 @@ func windowsHolderJobTree(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(leafHandle)
+	escapedCleanup := mode == "breakaway"
+	t.Cleanup(func() {
+		if escapedCleanup {
+			_ = windows.TerminateProcess(leafHandle, 1)
+			_, _ = windows.WaitForSingleObject(leafHandle, windows.INFINITE)
+		}
+		windows.CloseHandle(leafHandle)
+	})
 	leafInJob := windowsHolderJobMembership(t, leafHandle, root.job)
 	if want := mode == "normal"; leafInJob != want {
 		t.Fatalf("grandchild Job membership=%t, want %t for mode=%s", leafInJob, want, mode)
 	}
 
-	if err := root.SignalTree("KILL"); err != nil {
-		t.Fatal(err)
-	}
-	if err := root.Close(); err != nil {
-		t.Fatal(err)
-	}
+	// Production Close waits for an empty Job before closing its handle. This
+	// fixture intentionally closes the last Job handle directly, mirroring the
+	// final close-on-close step so KILL_ON_JOB_CLOSE—not TerminateJobObject—is
+	// what kills a normal tree.
+	root.closeHandles()
 	closed = true
 	windowsHolderJobWait(t, rootHandle, "root process terminated")
 	if mode == "normal" {
 		windowsHolderJobWait(t, leafHandle, "contained grandchild terminated")
 		return
 	}
-	if state, err := windows.WaitForSingleObject(leafHandle, 0); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
-		t.Fatalf("breakaway grandchild did not survive Job close: state=%d error=%v", state, err)
-	}
+	windowsHolderJobObserveAlive(t, leafHandle)
 	if err := windows.TerminateProcess(leafHandle, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatal(err)
 	}
 	windowsHolderJobWait(t, leafHandle, "breakaway grandchild cleanup")
+	escapedCleanup = false
 }
 
 func windowsHolderJobReadGrandchild(t *testing.T, root *windowsProcess) int {
@@ -226,4 +240,26 @@ func windowsHolderJobWait(t *testing.T, handle windows.Handle, label string) {
 		state, err := windows.WaitForSingleObject(handle, 0)
 		return err == nil && state == windows.WAIT_OBJECT_0, fmt.Sprintf("state=%d error=%v", state, err)
 	})
+}
+
+func windowsHolderJobObserveAlive(t *testing.T, handle windows.Handle) {
+	t.Helper()
+	// A positive observation window makes survival independent of scheduling
+	// immediately after the owning Job handle closes.
+	started := time.Now()
+	var exited string
+	wstestutil.WaitFor(t, time.Second, "breakaway grandchild remains alive after Job close", func() (bool, string) {
+		state, err := windows.WaitForSingleObject(handle, 0)
+		if err != nil || state != uint32(windows.WAIT_TIMEOUT) {
+			exited = fmt.Sprintf("state=%d error=%v", state, err)
+			return true, exited
+		}
+		if time.Since(started) >= 500*time.Millisecond {
+			return true, "alive through observation window"
+		}
+		return false, "breakaway grandchild still running"
+	})
+	if exited != "" {
+		t.Fatalf("breakaway grandchild did not survive Job close: %s", exited)
+	}
 }
