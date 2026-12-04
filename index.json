@@ -525,7 +525,14 @@
       "registered_at": "2026-12-03T22:24:31Z"
     },
     "261204-feat-managed-slot-relogin-oauth-refresh": {
-      "registered_at": "2026-12-03T22:24:19Z"
+      "registered_at": "2026-12-03T22:24:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T01:11:19Z"
+      }
     },
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
       "registered_at": "2026-12-03T22:23:58Z"
