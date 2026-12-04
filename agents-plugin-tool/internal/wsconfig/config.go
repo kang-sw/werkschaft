@@ -68,9 +68,16 @@ type AgentsConfig struct {
 	ModelAliases map[string]map[string]AgentTier `json:"model_aliases,omitempty"`
 }
 
+type ScopePaths struct {
+	Project string `json:"project"`
+	Repo    string `json:"repo,omitempty"`
+	Global  string `json:"global"`
+}
+
 type View struct {
-	Path   string `json:"path"`
-	Config Config `json:"config"`
+	Paths  *ScopePaths `json:"paths,omitempty"`
+	Path   string      `json:"path"`
+	Config Config      `json:"config"`
 	// ResolvedOverrides carries each scoped config item's value and the scope it
 	// resolved from. Populated by ScopedShow; nil when populated by plain Show.
 	ResolvedOverrides []ScopedItem `json:"resolved_overrides,omitempty"`
@@ -82,9 +89,10 @@ type View struct {
 // ScopedItem pairs an item key with its resolved value and source scope for
 // human-readable and JSON show output.
 type ScopedItem struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-	Scope Scope  `json:"scope"`
+	StructuredValue json.RawMessage `json:"structured_value,omitempty"`
+	Key             string          `json:"key"`
+	Value           string          `json:"value"`
+	Scope           Scope           `json:"scope"`
 	// RepoScope reports whether the committed repo scope can supply this key
 	// (see RepoScoped).
 	RepoScope bool `json:"repo_scope"`
