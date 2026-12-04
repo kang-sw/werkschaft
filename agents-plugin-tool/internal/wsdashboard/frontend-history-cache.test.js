@@ -31,7 +31,7 @@ function runCase(name, body) {
 test('fillLater coalesces near-view topics into one request, joins in-flight topics, and clears loading', () => {
   runCase('batch', `(async function(){
   root=templates(parse(tsec('a','ha',10,true)+tsec('b','hb',20,true,'',true)+tsec('c','hc',30,true)));
-  window.wbHistory.init(root);
+  window.wbHistory.init(root);await drain();
   check('three near-view watches',near().length,3);
   near().forEach(w=>w.opt.onChange({visible:true}));
   var gapA=topicOf('a').querySelector('.history-gap'), bodyB=topicOf('b').querySelector('.entry-body');
@@ -55,7 +55,7 @@ test('a failed history request clears loading and leaves the topic lazy for a re
   runCase('failure', `(async function(){
   window.wbHistoryFetch=function(){return Promise.reject(Error('offline'));};
   root=templates(parse(tsec('a','ha',10,true)));
-  window.wbHistory.init(root);
+  window.wbHistory.init(root);await drain();
   near()[0].opt.onChange({visible:true});
   var gapA=topicOf('a').querySelector('.history-gap');
   check('loading while in flight',gapA.getAttribute('data-loading'),'1');
@@ -70,30 +70,30 @@ test('history cache: hit by section hash and image stamp skips the request; a ne
   runCase('cache', `(async function(){
   var store=new Map(), puts=[];
   window.wbHistoryCache={get:function(n,th,st){return store.get(n+'|'+th+'|'+st);},put:function(n,th,st,html){puts.push([n,th,st]);store.set(n+'|'+th+'|'+st,html);}};
-  function load(th,stamp){root=templates(parse(tsec('a',th,10,true)+marker(stamp)));watches=[];requests=[];window.wbHistory.init(root);near()[0].opt.onChange({visible:true});return topicOf('a').querySelector('.history-gap');}
-  load('h1','s1');await drain();
+  async function load(th,stamp){root=templates(parse(tsec('a',th,10,true)+marker(stamp)));watches=[];requests=[];window.wbHistory.init(root);await drain();near()[0].opt.onChange({visible:true});return topicOf('a').querySelector('.history-gap');}
+  await load('h1','s1');await drain();
   check('first view fetches',requests.map(r=>r.query),['name=a']);
   requests[0].resolve([{name:'a',html:full('a',10)}]);await drain();
   check('answer cached under section hash and stamp',puts,[['a','h1','s1']]);
   // A reloaded frame showing the same revision hydrates from memory.
-  var gap=load('h1','s1');
+  var gap=await load('h1','s1');
   check('cache hit shows no loading state',gap.hasAttribute('data-loading'),false);
   await drain();
   check('cache hit sends no request',requests.length,0);
   check('cache hit hydrates',!!topicOf('a').querySelector('[data-lazy]'),false);
   // The topic changed: its section hash moved, so the cache misses.
-  gap=load('h2','s1');
+  gap=await load('h2','s1');
   check('changed topic shows loading',gap.getAttribute('data-loading'),'1');
   await drain();
   check('changed topic fetches',requests.map(r=>r.query),['name=a']);
   requests[0].resolve([{name:'a',html:full('a',10)}]);await drain();
   check('changed topic cached anew',puts.at(-1),['a','h2','s1']);
   // An image edit moves the board's history stamp: miss as well.
-  load('h2','s2');await drain();
+  await load('h2','s2');await drain();
   check('new image stamp fetches',requests.map(r=>r.query),['name=a']);
   requests[0].resolve([]);await drain();
   // A section without a hash (a deferred topic) is never cached.
-  root=templates(parse(tsec('d','',40,true)));watches=[];requests=[];window.wbHistory.init(root);near()[0].opt.onChange({visible:true});await drain();
+  root=templates(parse(tsec('d','',40,true)));watches=[];requests=[];window.wbHistory.init(root);await drain();near()[0].opt.onChange({visible:true});await drain();
   requests[0].resolve([{name:'d',html:full('d',40)}]);await drain();
   check('no hash, no cache entry',puts.some(p=>p[0]==='d'),false);
   scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));
@@ -103,7 +103,7 @@ test('history cache: hit by section hash and image stamp skips the request; a ne
 test('the 512-name route cap: a large batch splits into 256-name requests', () => {
   runCase('chunk', `(async function(){
   var html='';for(var i=0;i<300;i++)html+=tsec('t'+i,'',1000+i,true);
-  root=templates(parse(html));window.wbHistory.init(root);
+  root=templates(parse(html));window.wbHistory.init(root);await drain();
   window.wbHistory.hydrateAll(root);await drain();
   check('two requests',requests.length,2);
   check('chunk sizes',requests.map(r=>r.query.split('&').length),[256,44]);

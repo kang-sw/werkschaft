@@ -351,6 +351,12 @@ var WsJank = (function () {
     pushCrumb(sanitizeCrumb(kind, meta, t0, t0, Date.now()));
   }
 
+  // One accumulated stage breadcrumb; the enclosing swap owns span stalls.
+  // startPerf is the first sample; durMs sums only this stage's active work.
+  function stage(kind, meta, startPerf, durMs) {
+    pushCrumb(sanitizeCrumb(kind, meta, startPerf, startPerf + durMs));
+  }
+
   function mergeMeta(base, extra) {
     if (!extra || typeof extra !== "object") return base;
     if (typeof base === "string") base = { op: base };
@@ -1381,6 +1387,8 @@ var WsJank = (function () {
     start: start,
     stop: stop,
     crumb: crumb,
+    stage: stage,
+    now: nowPerf,
     begin: begin,
     end: end,
     span: span,

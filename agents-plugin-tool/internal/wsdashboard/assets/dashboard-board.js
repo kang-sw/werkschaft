@@ -60,6 +60,15 @@
     if (board && boardReturnTimer) still = true;
     if (el.getAttribute("data-h") === hash && !(board && Object.keys(boardPending).length)) { if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
+    var stageJank = board && typeof WsJank !== "undefined" && WsJank ? WsJank : null;
+    var stages = stageJank ? Object.create(null) : null, stagePhase = null, stageTick = 0;
+    function stageMark(phase) {
+      var tick = stageJank.now();
+      if (stagePhase) stages[stagePhase].dur += tick - stageTick;
+      if (phase && !stages[phase]) stages[phase] = { start: tick, dur: 0 };
+      stagePhase = phase;
+      stageTick = tick;
+    }
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     // A rail render from before the layout change this page saw applied
@@ -87,6 +96,7 @@
     var scroll = scrollState(), ctok = name === "entries" || name === "convlive" ? ConvoScroll.captureAnchor() : null;
     var treeFocus = name === "tree" ? doc.activeElement : null;
     var panelReader = name === "panels" ? panelReaderState(el) : null;
+    if (stageJank) stageMark("capture");
     var answers = board ? boardRead(readAnswers) : null;
     if (name === "rail") wsAdmissionCapture();
     var railTop = name === "rail" ? railScrollTop() : null, railFoc = name === "rail" ? railFocus() : null;
@@ -96,6 +106,7 @@
     // the current card's inner scroller (and the docked panes) is captured.
     var anchored = board ? anchorCards() : null;
     kept = board ? boardKeep() : null;
+    if (stageJank) stageMark(null);
     var ended = false;
     function finish() {
       if (ended) return;
@@ -158,14 +169,18 @@
               } else ins.forEach(function (n) { restoreOpen(n); fmtTimes(n); sweepOutImgs(n); });
             }
             else if (board) {
+              if (stageJank) stageMark("morph");
               var ovLive = window.WsOverview && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
               ins = morphBoard(el, html, boardPrev);
               if (ovLive && ovLive.isConnected) patchOverviewPreview(html, boardPrev);
               if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
               ins.forEach(bandBoard);
+              if (stageJank) stageMark(null);
               ins.forEach(function (n) {
+                if (stageJank) stageMark("history");
                 if (n.tagName === "TEMPLATE") {
                   if (n.hasAttribute("data-history-topic") && n.hasAttribute("data-lazy") && window.wbHistory) window.wbHistory.init(n);
+                  if (stageJank) stageMark(null);
                   return;
                 }
                 var taken = n && n.__wbVirtualTaken || null;
@@ -177,22 +192,29 @@
                   window.wbHistory.restore(n, history);
                   if (taken && taken.history) window.wbHistory.restore(n, taken.history);
                 }
+                if (stageJank) stageMark("disclosure");
                 watchBoard(n);
                 if (taken && taken.openDetails && typeof virtualRestoreOpen === "function") virtualRestoreOpen(n, taken.openDetails, { stashed: true });
                 restoreOpen(n);
                 fmtTimes(n);
                 sweepOutImgs(n);
+                if (stageJank) stageMark("frames");
                 if (taken && taken.frameH) setFrameHeights(n, taken.frameH);
                 setFrameHeights(n, frameH);
                 mountFrames(n);
+                if (stageJank) stageMark("answers");
                 if (taken && taken.answers) writeAnswers(n, taken.answers);
                 writeAnswers(n, answers);
                 if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;
+                if (stageJank) stageMark("decoration");
                 if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
                 // A placeholder a swap brought (the viewport bands mount it later)
                 // takes the mark too, and its frame takes it once mounted.
+                if (stageJank) stageMark("frames");
                 q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
+                if (stageJank) stageMark(null);
               });
+              if (stageJank) stageMark("post");
               // The morph retains unchanged topic nodes, including hydrated closed
               // pages. Their image frames still follow the board's external-file stamp.
               if (window.wbHistory && window.wbHistory.refreshImages) window.wbHistory.refreshImages(doc);
@@ -239,6 +261,7 @@
         if (name === "panels") { wpSync(); restorePanelReader(el, panelReader); }
         if (name === "git") gpSwapped();
         if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
+        if (stageJank) stageMark("settle");
         restoreScroll(scroll);
         if (board) {
           anchorSettle(anchored);
@@ -249,6 +272,7 @@
           boardApplied();
         }
         if (kept) kept.h.apply();
+        if (stageJank) stageMark(null);
         if (ctok) ConvoScroll.restoreAnchor(ctok); // FOLLOW re-pins; READING keeps its anchor still
         if (live && TAB[name]) queueSwapDot(TAB[name]);
         if (name === "tree" || name === "convlive") drawerWait();
@@ -271,6 +295,14 @@
         if (name === "rail" || name === "sessions") apScan(el, name);
         } finally {
           finish();
+          if (stageJank) {
+            stageMark(null);
+            Object.keys(stages).forEach(function (phase) {
+              var meta = { op: "apply", region: "board", phase: phase };
+              if (/^(history|disclosure|frames|answers|decoration)$/.test(phase)) meta.count = ins ? ins.length : 0;
+              stageJank.stage("board", meta, stages[phase].start, stages[phase].dur);
+            });
+          }
           if (jTok) WsJank.end(jTok);
           }
     };

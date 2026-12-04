@@ -524,3 +524,72 @@ test("mermaid async watch completion followed by session reset calls unwatch onc
   w.frame();w.frame();w.slice();
   assert.equal(scripts.length,2,"failed script load resets mermaidLoading so retry appends script");
 });
+
+test("board stage crumbs accumulate per node without changing reads or call order", () => {
+  function run(instrumented) {
+    const w = queueWorld(), c = w.c, log = [];
+    let clock = 0;
+    const call = name => () => { log.push(name); clock += 3; };
+    const nodes = [
+      { tagName: "TEMPLATE", hasAttribute: () => true },
+      { tagName: "SECTION", __wbVirtualTaken: {history: {}, openDetails: {}, frameH: {}, answers: {}, scrollTop: 9} },
+      { tagName: "SECTION" }
+    ];
+    const frames = nodes.map(() => ({}));
+    Object.assign(c, {
+      performance: {now: () => clock}, Date, boardLatest: null, boardRendered: null,
+      boardOffered: null, boardRelease: false, ctext: {}, mpend: null,
+      boardInputFull: x => x, boardStageInput: x => x,
+      readAnswers: call("readAnswers"), frameHeights: call("frameHeights"),
+      captureBoardHistory: call("captureBoardHistory"), anchorCards: call("anchorCards"),
+      boardKeep: () => { call("boardKeep")(); return {h: {apply: call("keep.apply"), end: call("keep.end")}}; },
+      morphBoard: () => { call("morphBoard")(); return nodes; },
+      q: (sel, n) => sel === ".doc-frame" ? [frames[nodes.indexOf(n)]] : [],
+      wbHistory: Object.fromEntries(["sweep","init","restore","refreshImages"].map(n => [n, call("history."+n)])),
+      WsCards: {decorate: call("decorate")},
+      WsPanelCard: {sync: call("panel.sync")}, wbForm: call("form"),
+      WsOverview: {refresh: call("overview.refresh")}
+    });
+    for (const n of ["bandBoard","watchBoard","virtualRestoreOpen","restoreOpen","fmtTimes","sweepOutImgs",
+      "setFrameHeights","mountFrames","writeAnswers","indexFrames","bindCapsuleNotes","mermaid","math",
+      "syncChips","syncMarkers","renderImgs","applySent","syncWbUpdateItems","anchorSettle",
+      "boardRecordPending","boardPendingBadge","boardHoldIndicators","boardReturnApply","boardApplied",
+      "restoreScroll"]) c[n] = call(n);
+    if (instrumented) vm.runInContext(source("dashboard-jank.js"), c);
+    else c.performance.now = () => { throw Error("absent recorder must never read the clock"); };
+    c.applyRegions([{name: "board", hash: "b1", html: "incoming"},
+      {name: "sessions", hash: "s1", html: "session"}]);
+    return {w, c, log, frames, nodes};
+  }
+  const baseline = run(false), measured = run(true);
+  assert.deepEqual(measured.log, baseline.log);
+  assert.equal(measured.w.forced, baseline.w.forced);
+  assert.equal(measured.w.forced, 1);
+  assert.deepEqual(measured.w.reads, baseline.w.reads);
+  assert.equal(measured.w.hashes.board, "b1");
+  assert.equal(measured.w.hashes.sessions, "s1");
+  assert.equal(measured.nodes[1].scrollTop, 9);
+  assert.ok(measured.frames.slice(1).every(f => f.wbKeep));
+  const crumbs = Array.from(measured.c.WsJank.getCrumbs()).filter(c => c.op === "apply");
+  assert.deepEqual(crumbs.map(c => c.phase), ["capture","morph","history","disclosure","frames","answers","decoration","post","settle"]);
+  const expected = {capture:15, morph:15, history:18, disclosure:27, frames:15, answers:9, decoration:6, post:36, settle:27};
+  for (const crumb of crumbs) {
+    assert.equal(crumb.kind, "board");
+    assert.equal(crumb.region, "board");
+    assert.equal(crumb.durMs, expected[crumb.phase], crumb.phase);
+    if (/^(history|disclosure|frames|answers|decoration)$/.test(crumb.phase)) assert.equal(crumb.count, 3);
+  }
+});
+test("accumulated stage records one sanitized breadcrumb and never owns a stall", () => {
+  const c = vm.createContext({performance: {now: () => 50}, Date});
+  vm.runInContext(source("dashboard-jank.js"), c);
+  c.WsJank.stage("board", {op:"apply",region:"board",phase:"history",count:7,secret:"omit"}, 12, 900);
+  const crumbs = c.WsJank.getCrumbs();
+  assert.equal(crumbs.length, 1);
+  assert.equal(crumbs[0].durMs, 900);
+  assert.equal(crumbs[0].ts, 12);
+  assert.equal(crumbs[0].phase, "history");
+  assert.equal(crumbs[0].secret, undefined);
+  assert.equal(c.WsJank.count(), 0);
+  assert.equal(c.WsJank.now(), 50);
+});

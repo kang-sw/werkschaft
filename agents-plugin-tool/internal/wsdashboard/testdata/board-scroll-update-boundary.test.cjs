@@ -302,7 +302,7 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   const history = w.el('div', { cls: ['wb-history'] }), live = w.el('div', { cls: ['history-live'], offsetHeight: 80 });
   history.appendChild(live); w.nodes[0].appendChild(history);
   Object.assign(c, {
-    histories: () => [history], gaps: () => [], syncGapAttrs() {}, panelState: null, initialOps: null, fill() {}, progressBatch() {}, arm() {},
+    histories: () => [history], gaps: () => [], syncGapAttrs() {}, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
     cardBoard: null, swapStep: (_op, f) => f(), bootingPanes: false, live: false, worktree: false, gmenu: null,
     boardRestoreReload: c.anchorInit, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
     syncBadge() {}, ConvoScroll: { pinPhased() {} }, pinConvo() {}, restoreSessionView() {}, nearTop() {}, swapBoot: true,

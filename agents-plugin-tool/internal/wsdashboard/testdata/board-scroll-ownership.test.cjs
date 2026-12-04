@@ -94,7 +94,7 @@ test('cold boot and warm swap bind before the first real history init keep', () 
     return keep(node, { ...opt, scroller: w.bcol });
   };
   Object.assign(c, {
-    histories: () => [history], gaps: () => [], syncGapAttrs() {}, panelState: null, initialOps: null, fill() {}, progressBatch() {}, arm() {},
+    histories: () => [history], gaps: () => [], syncGapAttrs() {}, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
     cardBoard: null, swapStep: (_op, f) => f(), bootingPanes: false, live: false, worktree: false, gmenu: null,
     restoreOpen() {}, q: () => [], postDoc() {}, bindCapsuleNotes() {}, boardBoxes: () => [], mountFramesPaced() {}, mountBoardOverview() {},
     boardRestoreReload() {}, applySent() {}, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
