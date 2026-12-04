@@ -60,9 +60,10 @@ type slotKey struct {
 // planUsageSlotPreview is the additive /rail/usage?history=1 slotPreviews
 // payload for one inactive slot's cached usage and drawable history samples.
 type planUsageSlotPreview struct {
-	AsOf    int64             `json:"asOf,omitempty"`
-	Windows []planUsageWindow `json:"windows"`
-	Samples []planUsageSample `json:"samples"`
+	AsOf    int64                           `json:"asOf,omitempty"`
+	Windows []planUsageWindow               `json:"windows,omitempty"`
+	Samples []planUsageSample               `json:"samples,omitempty"`
+	Groups  map[string]planUsageSlotPreview `json:"groups,omitempty"`
 }
 type planUsageStore struct {
 	mu           sync.Mutex
@@ -952,7 +953,7 @@ func (s *planUsageStore) slotPreviews(now int64) map[string]map[string]planUsage
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.slotSnapshots) == 0 {
+	if len(s.slotSnapshots) == 0 && len(s.agySlotGroups) == 0 {
 		return nil
 	}
 	var sharedPruned, codex5hPruned []planUsageHistoryRecord
@@ -1010,6 +1011,12 @@ func (s *planUsageStore) slotPreviews(now int64) map[string]map[string]planUsage
 			Windows: cur.Windows,
 			Samples: samples,
 		}
+	}
+	if agy := s.agySlotPreviewsLocked(now); len(agy) > 0 {
+		if out == nil {
+			out = map[string]map[string]planUsageSlotPreview{}
+		}
+		out["agy"] = agy
 	}
 	return out
 }

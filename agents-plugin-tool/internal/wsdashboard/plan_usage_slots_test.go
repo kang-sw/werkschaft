@@ -450,3 +450,51 @@ func TestPlanUsageQueryDiscardsResultWhenSlotChangesMidProbe(t *testing.T) {
 		t.Fatalf("discarded probe must not append history samples")
 	}
 }
+
+func TestPlanUsageAgySlotPreviewsAPIHistoryGate(t *testing.T) {
+	s := usageTestStore(t)
+	defer s.close(context.Background())
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.gpt.Status = "usage unavailable"
+	s.lastQuery = now
+	s.agySlotGroups = map[string][]planUsageEntry{"work": {{
+		Harness: "agy", Group: "gemini", Source: agyUsageSource, AsOf: now.UnixMilli(),
+		Windows: []planUsageWindow{{Kind: "five_hour", Percent: 25, ResetsAt: now.Add(time.Hour).UnixMilli()}},
+	}}}
+	var probes atomic.Int32
+	s.resolveAgy = func() (string, []string, error) {
+		probes.Add(1)
+		return "", nil, os.ErrNotExist
+	}
+	d := &Daemon{dir: s.dir, planUsage: s, harnesses: testHarnessTraits()}
+	for _, history := range []bool{false, true} {
+		url := "/rail/usage"
+		if history {
+			url += "?history=1"
+		}
+		rec := httptest.NewRecorder()
+		d.handlePlanUsage(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		_, present := body["slotPreviews"]
+		if present != history {
+			t.Fatalf("history=%v: %s", history, rec.Body.String())
+		}
+		if history {
+			var previews map[string]map[string]planUsageSlotPreview
+			if err := json.Unmarshal(body["slotPreviews"], &previews); err != nil {
+				t.Fatal(err)
+			}
+			if len(previews["agy"]["work"].Groups["gemini"].Windows) != 1 {
+				t.Fatalf("missing AgY groups: %s", body["slotPreviews"])
+			}
+		}
+	}
+	s.probes.Wait()
+	if probes.Load() != 0 {
+		t.Fatalf("AgY CLI probes=%d", probes.Load())
+	}
+}

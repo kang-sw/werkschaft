@@ -433,3 +433,81 @@ func TestPlanUsageAgySlotKeyedGroupsSurviveSwitchesAndQuotaResetAtForSlot(t *tes
 	}
 	s.mu.Unlock()
 }
+
+func TestAgySlotPreviewsPartitionHistory(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).UnixMilli()
+	group := func(key string, at, reset int64) planUsageEntry {
+		return planUsageEntry{Harness: "agy", Group: key, Source: agyUsageSource, AsOf: at,
+			Windows: []planUsageWindow{{Kind: "five_hour", Percent: 25, AsOf: at, ResetsAt: reset}}}
+	}
+	gemini := group("gemini", now-1000, now+3600000)
+	claude := group("claude_gpt", now-500, now+3600000)
+	expired := group("gemini", now-2000, now)
+	for _, active := range []string{"", "default", "work"} {
+		t.Run("active="+active, func(t *testing.T) {
+			s := usageTestStore(t)
+			s.agySlotID = active
+			s.agySlotGroups = map[string][]planUsageEntry{
+				"default": {gemini, claude}, "work": {gemini, claude},
+				"other":   {gemini, group("claude_gpt", now-500, now)},
+				"expired": {expired}, "empty": nil,
+			}
+			if active == "" {
+				s.agySlotGroups[""] = s.agySlotGroups["default"]
+				delete(s.agySlotGroups, "default")
+			}
+			s.agyHist.ok = true
+			for _, slot := range []string{"", "work", "other"} {
+				for _, g := range []planUsageEntry{gemini, claude} {
+					sample := usageSamples(g)[0]
+					sample.SlotID = slot
+					s.agyHist.file.Records = append(s.agyHist.file.Records, historyRecord(sample))
+				}
+			}
+			reads := 0
+			s.readFile = func(string) ([]byte, error) { reads++; return nil, os.ErrNotExist }
+			got := s.slotPreviews(now)["agy"]
+			if len(s.slotSnapshots) != 0 || len(got) != 2 {
+				t.Fatalf("AgY-only preview count: %+v", got)
+			}
+			activeID := active
+			if activeID == "" {
+				activeID = "default"
+			}
+			if _, ok := got[activeID]; ok {
+				t.Fatal("active slot included")
+			}
+			for slot, preview := range got {
+				wantGroups := 2
+				if slot == "other" {
+					wantGroups = 1
+				}
+				if len(preview.Groups) != wantGroups {
+					t.Fatalf("%s groups: %+v", slot, preview)
+				}
+				wantAsOf := now - 500
+				if slot == "other" {
+					wantAsOf = now - 1000
+				}
+				if preview.AsOf != wantAsOf {
+					t.Fatalf("%s AsOf=%d", slot, preview.AsOf)
+				}
+				for key, g := range preview.Groups {
+					if len(g.Windows) != 1 || len(g.Samples) != 1 {
+						t.Fatalf("%s/%s: %+v", slot, key, g)
+					}
+					wantStamp := slot
+					if slot == "default" {
+						wantStamp = ""
+					}
+					if g.Samples[0].SlotID != wantStamp || g.Samples[0].Group != key {
+						t.Fatalf("sample leakage: %s/%s %+v", slot, key, g.Samples)
+					}
+				}
+			}
+			if reads != 0 {
+				t.Fatalf("preview read %d files", reads)
+			}
+		})
+	}
+}
