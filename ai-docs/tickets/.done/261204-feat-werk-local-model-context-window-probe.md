@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 34474ec82c7ff7f8
 sage-review-completeness-reviewed: 34474ec82c7ff7f8
+completed: 2026-12-04
 ---
 
 # Werk local LLM model context-window best-effort probe, cache, and cold-start lookup
@@ -304,3 +305,83 @@ event-driven waits instead of sleeps per `ai-docs/manuals/testing.md`):
   agents-plugin-tool && go test ./internal/wsagent/... ./internal/werk/...'`,
   targeted `-run` while iterating, one broader `-race` pass as the final gate,
   plus `go vet` and `GOOS=windows go vet` for the touched packages.
+
+### Result (5c7628838) - 2026-12-04
+
+Implemented Phase 1 in commit `5c7628838207a99b562433cdfc1cc27b7d618a3b`
+on `impl/develop/saucy-strep-pushy`:
+
+- Added pointer-owned, in-memory `localWindows` state shared by backend value
+  copies and initialized by registration. Provider/BaseURL/model keys keep
+  endpoint edits and hosted catalogs separate; unregistered backends remain
+  nil-safe.
+- Local lookup reserves a single background probe on missing or stale state,
+  returns the current value immediately, and uses ten-minute authoritative
+  and negative TTLs plus a one-minute provisional TTL. Publications respect
+  the per-kind source rank, including overlapping picker and probe results.
+- Model listing warms authoritative windows from its existing response.
+  Optional malformed, fractional, overflowing, or non-positive metadata is
+  ignored without breaking the picker listing.
+- Implemented the specified Ollama/vLLM chains, model-bound native results,
+  provisional training maxima, path-prefix-preserving root derivation,
+  endpoint-bound bearer acquisition, redirect refusal, bounded body reads,
+  and one detached four-second context per round.
+- The real `startLoop` starts discovery before a turn. Deterministic session
+  fixtures cover ready and blocked cold probes without `Choices()`, usage
+  ratios and compaction bands, opaque-proxy turns, and later responses after
+  a model change. Other fixtures cover field precedence, model ambiguity,
+  source rank, TTL boundaries, provisional replacement, single-flight,
+  cancellation, transport limits, endpoint edits, and hosted isolation.
+
+Decisions and compatibility:
+
+- T0 remains unchanged: all new state is private, process-local memory;
+  no config, MCP, store, tracker, or model-choice contract changed. The lookup
+  adds no file operations; HTTP and credential acquisition run only in the
+  background round. Negative-cache fixtures assert zero additional HTTP
+  requests across 100 subsequent lookups; session fixtures complete turns
+  while discovery is deliberately blocked.
+- Named helper files `werk_local_window_cache.go` and
+  `werk_local_window_cache_test.go` to avoid Go's Windows-only
+  `_windows.go` suffix. The first Linux compile caught that filename mistake;
+  renaming fixed it, and subsequent focused runs passed.
+
+Verification (all Go commands ran on w5090, under
+`bash D:/sys_lock.sh remote w5090 parallel-run` with this worktree's
+`--sync` inside the slot; no local Go tests):
+
+- `go test -short -count=1 -run "TestWerk(LocalWindow|LocalPicker|CompactionUsesCachedModelWindow)|TestWerkModels|TestWerkOpenAI" ./internal/wsagent`:
+  PASS, 0.367s, after the final code/test edits.
+- `go test -race -count=1 ./internal/wsagent/... ./internal/werk/...`:
+  `werk` PASS, 7.554s; `wsagent` FAILED, 409.714s, with only
+  `TestCommonCodeHasNoHarnessNameBranch` (four provider literals in
+  untouched `wsdashboard/account_slot_signin.go`) and
+  `TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart`
+  (`pirpc_test.go:892`, holder `h2` retained but `Process=false` after
+  reattach). No data-race report. The vet commands originally chained after
+  this failed test run did not execute.
+- Lead follow-up, mailbox `id:eaterybotanicalsnifffreeness`,
+  2026-12-04 07:27:13Z: confirmed the harness-name scan is a pre-existing
+  `develop` baseline and the Pi RPC failure is unrelated; explicitly
+  authorized closure after separate native/Windows vet and bounded
+  changed-feature race coverage pass. All three failure paths are unchanged
+  from base `2f274a04c44eda4f44ca578f567901154a263bb3`; no unrelated fixes or
+  test exclusions were committed.
+- `go vet ./internal/wsagent/... ./internal/werk/...`: PASS.
+- `GOOS=windows go vet ./internal/wsagent/... ./internal/werk/...`: PASS.
+- `go test -race -count=1 -run "Werk|ParseWerk" ./internal/wsagent/...`:
+  PASS, 13.787s.
+- `go test -short -count=1 -run "^TestTestwaitRatchet$" ./internal/wstestutil`:
+  PASS, 1.199s.
+- Independent `code-review-lite`, reviewer
+  `id:curtlyuntrainedbroughtmagnolia`, independently computed range
+  `2f274a04c..5c7628838`: CLEAN, no correctness or test-integrity findings.
+  Complete cache artifact: `review-paths/80121870-01-findings.md`.
+- `git diff --check`: PASS.
+
+Unresolved outside this phase: the two broader-suite failures above remain
+untouched and were accepted by the lead for this ticket's closure.
+
+omitted: Real external-server smoke testing (the ticket requires deterministic
+HTTP fixtures); local Go execution (Windows V3 policy); fit review (not
+allocated); isolated Pi RPC retry (unrelated and unnecessary per lead).

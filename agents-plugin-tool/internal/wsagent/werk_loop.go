@@ -87,6 +87,9 @@ func (b WerkBackend) startLoop(ctx context.Context, spec StartSpec) (Process, er
 		return nil, err
 	}
 	spec.modelContextWindow = func(model string) int64 { return b.providerContextWindow(spec.Provider, model) }
+	if wsconfig.IsLocalWerkProvider(spec.Provider) {
+		b.providerContextWindow(spec.Provider, spec.Model)
+	}
 	var activeAccount func() string
 	if spec.Provider == string(wscred.ProviderOpenAI) {
 		if source, ok := b.credentials.(interface{ ActiveOpenAIAccount() string }); ok {
