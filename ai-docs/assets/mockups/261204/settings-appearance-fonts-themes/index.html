@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-cm-theme="default">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft 설정 — Appearance (폰트 5영역 · 컴패니언 메신저 테마)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="mockup-body">
+  <!-- Inline SVG Symbol Sprite (zero external assets) -->
+  <svg hidden aria-hidden="true">
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+    </symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24">
+      <circle cx="13.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="17.5" cy="10.5" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="8.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="6.5" cy="12.5" r="1.2" fill="currentColor" stroke="none"></circle>
+      <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.5 2 12 2Z"></path>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4"></circle>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"></path>
+    </symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+      <path d="M8 21h8M12 17v4"></path>
+    </symbol>
+    <symbol id="i-device" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+      <path d="M2 20h20"></path>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path>
+    </symbol>
+    <symbol id="i-type" viewBox="0 0 24 24">
+      <path d="M4 7V4h16v3M9 20h6M12 4v16"></path>
+    </symbol>
+    <symbol id="i-code" viewBox="0 0 24 24">
+      <polyline points="16 18 22 12 16 6"></polyline>
+      <polyline points="8 6 2 12 8 18"></polyline>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <polyline points="4 17 10 11 4 5"></polyline>
+      <line x1="12" y1="19" x2="20" y2="19"></line>
+    </symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"></path>
+    </symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24">
+      <path d="M3 7v6h6"></path>
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="m20 20-3.5-3.5"></path>
+    </symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24">
+      <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+      <polyline points="2 17 12 22 22 17"></polyline>
+      <polyline points="2 12 12 17 22 12"></polyline>
+    </symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24">
+      <path d="M12 17v5"></path>
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z"></path>
+    </symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24">
+      <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+      <path d="M5 10a7 7 0 0 0 14 0"></path>
+      <path d="M12 17v5M8 22h8"></path>
+    </symbol>
+    <symbol id="i-send" viewBox="0 0 24 24">
+      <path d="M22 2 11 13"></path>
+      <path d="M22 2 15 22l-4-9-9-4Z"></path>
+    </symbol>
+    <symbol id="i-companion" viewBox="0 0 24 24">
+      <rect x="4" y="6" width="16" height="13" rx="5"></rect>
+      <path d="M12 2v4"></path>
+      <circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+      <path d="M9.5 15.5c1 .8 4 .8 5 0"></path>
+    </symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24">
+      <path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z"></path>
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"></path>
+    </symbol>
+  </svg>
+
+  <!-- Compact Mockup Review Bar (outside .stage) -->
+  <div class="mockup-bar" role="region" aria-label="목업 검토 도구 모음">
+    <div class="mockup-bar-left">
+      <span class="mockup-badge">Appearance 탭 · 메신저 테마 목업</span>
+      <span class="mockup-hint">다크 / 라이트 전환으로 6종 프리셋 대비를 모두 확인하세요</span>
+    </div>
+    <div class="mockup-bar-right">
+      <div class="seg mockup-theme-seg" role="group" aria-label="목업 미리보기 테마">
+        <button type="button" data-quick-theme="dark" aria-pressed="true">
+          <svg class="i" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <span>다크 (기본)</span>
+        </button>
+        <button type="button" data-quick-theme="light" aria-pressed="false">
+          <svg class="i" aria-hidden="true"><use href="#i-sun"></use></svg>
+          <span>라이트</span>
+        </button>
+      </div>
+      <div class="seg mockup-vp-seg" role="group" aria-label="뷰포트 너비">
+        <button type="button" data-viewport="wide" aria-pressed="true">Wide 1280px</button>
+        <button type="button" data-viewport="narrow" aria-pressed="false">Narrow 960px</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Werkschaft /settings Stage -->
+  <main class="stage" data-settings-view data-viewport-mode="wide" aria-labelledby="settings-title">
+    <header class="shd">
+      <div class="shd-top">
+        <div class="shd-title">
+          <svg class="i" aria-hidden="true"><use href="#i-gear"></use></svg>
+          <h1 id="settings-title">Werkschaft 설정</h1>
+          <span class="route-pill">/settings</span>
+        </div>
+        <div class="scope-target-pill scope-hybrid" data-scope-pill>
+          <span>하이브리드</span>
+          <code>이 기기 + 전역 ~/.ws/config.json</code>
+        </div>
+        <div class="settings-transfer-actions">
+          <button type="button" class="btn-icon-mini" title="설정 내보내기" aria-label="설정 내보내기">↓</button>
+          <button type="button" class="btn-icon-mini" title="설정 들여오기" aria-label="설정 들여오기">↑</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="sbody">
+      <!-- Exact 6-Group Settings Left Navigation (Appearance placed directly below Workflow) -->
+      <nav class="snav" data-settings-sections aria-label="설정 분류">
+        <div class="snav-group-lbl" data-settings-nav-group="workflow" aria-hidden="true">워크플로</div>
+        <button type="button" class="snav-btn" data-settings-section="workflow" aria-current="false">
+          <span class="dot none"></span><span>기본 · 화이트보드</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="execution" aria-current="false">
+          <span class="dot none"></span><span>실행 · 워크트리</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="compaction" aria-current="false">
+          <span class="dot none"></span><span>컴팩션</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="review" aria-current="false">
+          <span class="dot none"></span><span>리뷰 · 티켓</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="prompts" aria-current="false">
+          <span class="dot none"></span><span>프롬프트</span><span class="cnt"></span>
+        </button>
+
+        <!-- NEW Top-level Appearance Group directly below Workflow -->
+        <div class="snav-group-lbl" data-settings-nav-group="appearance" aria-hidden="true">외관</div>
+        <button type="button" class="snav-btn" data-settings-section="appearance" aria-current="true">
+          <span class="dot"></span><span>테마 · 폰트 · 메신저</span><span class="cnt">6</span>
+        </button>
+
+        <div class="snav-group-lbl" data-settings-nav-group="agents-models" aria-hidden="true">에이전트 · 모델</div>
+        <button type="button" class="snav-btn" data-settings-section="agents" aria-current="false">
+          <span class="dot none"></span><span>에이전트 · 티어</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="tier_routing" aria-current="false">
+          <span class="dot none"></span><span>티어 라우팅</span><span class="cnt"></span>
+        </button>
+
+        <div class="snav-group-lbl" data-settings-nav-group="account-auth" aria-hidden="true">계정 · 음성</div>
+        <button type="button" class="snav-btn" data-settings-section="account" aria-current="false">
+          <span class="dot none"></span><span>계정</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="voice" aria-current="false">
+          <span class="dot none"></span><span>음성</span><span class="cnt"></span>
+        </button>
+
+        <div class="snav-group-lbl" data-settings-nav-group="companion" aria-hidden="true">컴패니언</div>
+        <button type="button" class="snav-btn" data-settings-section="companion" aria-current="false">
+          <span class="dot none"></span><span>일반</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="companion_avatars" aria-current="false">
+          <span class="dot none"></span><span>아바타 · 팩</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="companion_soul" aria-current="false">
+          <span class="dot none"></span><span>소울 · 메모리</span><span class="cnt"></span>
+        </button>
+
+        <div class="snav-group-lbl" data-settings-nav-group="system-adapters" aria-hidden="true">시스템 · 어댑터</div>
+        <button type="button" class="snav-btn" data-settings-section="hosted" aria-current="false">
+          <span class="dot none"></span><span>호스팅 세션</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="adapters" aria-current="false">
+          <span class="dot none"></span><span>하네스 어댑터</span><span class="cnt"></span>
+        </button>
+        <button type="button" class="snav-btn" data-settings-section="extensions" aria-current="false">
+          <span class="dot none"></span><span>확장 기능</span><span class="cnt"></span>
+        </button>
+      </nav>
+
+      <!-- Main Column -->
+      <div class="smain">
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <svg class="i search-ico" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input class="search-input" type="search" data-appearance-search placeholder="외관 설정 필터 (폰트, 테마, 프리셋)…" aria-label="외관 설정 필터">
+          </div>
+          <span class="ov-counter" id="appearance-status-counter">로컬 폰트 0개 변경 · 메신저 테마: default</span>
+        </div>
+
+        <section class="scontent" id="scontent" tabindex="-1">
+          <!-- Placeholder banner shown only when user clicks another nav section -->
+          <div class="nav-preview-banner" id="other-section-banner" hidden>
+            <div class="nav-preview-info">
+              <strong id="other-section-title">기본 · 화이트보드</strong>
+              <span>이 목업은 <strong>외관 (Appearance)</strong> 섹션 검토용입니다. 좌측 메뉴 배치 순서 확인 후 언제든 외관으로 돌아올 수 있습니다.</span>
+            </div>
+            <button type="button" class="btn pri" data-return-appearance>외관 설정으로 돌아가기</button>
+          </div>
+
+          <div class="appearance-view" id="appearance-view">
+            <!-- Section Header -->
+            <div class="sec-head">
+              <div class="sec-head-title">
+                <h2>외관</h2>
+                <span class="sec-key-pill">Appearance</span>
+              </div>
+              <p>대시보드 테마, 5개 영역별 로컬 폰트 스택 및 컴패니언 메신저 테마 프리셋</p>
+            </div>
+
+            <!-- ============================================================
+                 PHASE 1: Dashboard Theme & 5-Area Per-Device Fonts
+                 ============================================================ -->
+            <section class="ap-section" aria-labelledby="sec-local-title">
+              <div class="ap-section-head">
+                <div class="ap-section-title-wrap">
+                  <svg class="i" aria-hidden="true"><use href="#i-type"></use></svg>
+                  <h3 id="sec-local-title">대시보드 테마 및 영역별 폰트</h3>
+                  <span class="scope-badge scope-local" title="OS마다 설치된 폰트 목록이 달라 브라우저/기기별로만 저장됩니다.">
+                    <svg class="i" aria-hidden="true"><use href="#i-device"></use></svg>
+                    <span>이 기기 전용 · 브라우저 저장</span>
+                  </span>
+                </div>
+                <div class="ap-section-actions">
+                  <span class="cap-chip" title="Chromium/Electron 환경에서는 queryLocalFonts()로 로컬 폰트를 자동 나열하고, Safari/Firefox/HTTP LAN에서는 프리셋 및 직접 입력을 사용합니다.">
+                    <svg class="i" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                    <span>로컬 폰트 탐색 / 프리셋 · CSS 직접 입력 지원</span>
+                  </span>
+                  <button type="button" class="btn-subtle" id="reset-all-fonts-btn" title="5개 영역 폰트를 모두 기본값으로 초기화">
+                    <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                    <span>전체 폰트 초기화</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Theme Control Card -->
+              <div class="sgroup">
+                <div class="srow">
+                  <div class="kmeta">
+                    <div class="klabel-line">
+                      <span class="klabel">대시보드 테마</span>
+                      <code class="skey">ws_dashboard_theme</code>
+                    </div>
+                    <p class="kdesc">대시보드 전체 화면과 컴패니언 메신저의 라이트·다크 팔레트를 전환합니다. (시스템 선택 시 OS 설정을 따릅니다)</p>
+                  </div>
+                  <div class="sctl-rail">
+                    <div class="seg settings-choice theme-seg" role="group" aria-label="대시보드 테마 선택">
+                      <button type="button" data-theme-choice="system" aria-pressed="false">
+                        <svg class="i" aria-hidden="true"><use href="#i-monitor"></use></svg>
+                        <span>시스템</span>
+                      </button>
+                      <button type="button" data-theme-choice="light" aria-pressed="false">
+                        <svg class="i" aria-hidden="true"><use href="#i-sun"></use></svg>
+                        <span>라이트</span>
+                      </button>
+                      <button type="button" data-theme-choice="dark" aria-pressed="true">
+                        <svg class="i" aria-hidden="true"><use href="#i-moon"></use></svg>
+                        <span>다크</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 5 Font Areas Grid / Stack -->
+              <div class="font-cards" id="font-cards-container">
+                <!-- 1. --ws-font-ui -->
+                <article class="font-card" data-font-area="ui" data-search-text="ui 크롬 chrome --ws-font-ui system pretender inter segoe">
+                  <div class="font-card-main">
+                    <div class="font-card-head">
+                      <div class="font-card-title">
+                        <span class="font-area-ico"><svg class="i" aria-hidden="true"><use href="#i-monitor"></use></svg></span>
+                        <strong>UI 크롬</strong>
+                        <code class="skey">--ws-font-ui</code>
+                      </div>
+                      <p class="kdesc">사이드바, 설정 화면, 버튼, 배지 등 대시보드 전체 인터페이스 텍스트</p>
+                    </div>
+                    <div class="font-controls">
+                      <div class="font-presets" role="group" aria-label="UI 크롬 폰트 프리셋"></div>
+                      <div class="font-input-row">
+                        <input type="text" class="inp mono font-input" data-font-input="ui" aria-label="UI 크롬 CSS font-family">
+                        <button type="button" class="reset-icon-btn" data-font-reset="ui" title="기본값으로 초기화" aria-label="UI 크롬 폰트 초기화">
+                          <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="font-sample-well font-sample-ui" data-font-sample="ui">
+                    <span class="sample-tag">미리보기</span>
+                    <span class="sample-ui-pill">워크트리 · develop</span>
+                    <span class="sample-ui-txt">설정 변경 사항이 즉시 반영됩니다 — Settings UI 128px</span>
+                  </div>
+                </article>
+
+                <!-- 2. --ws-font-chat -->
+                <article class="font-card" data-font-area="chat" data-search-text="대화 본문 chat --ws-font-chat convo pretendard noto sans georgia">
+                  <div class="font-card-main">
+                    <div class="font-card-head">
+                      <div class="font-card-title">
+                        <span class="font-area-ico"><svg class="i" aria-hidden="true"><use href="#i-chat"></use></svg></span>
+                        <strong>대화 본문</strong>
+                        <code class="skey">--ws-font-chat</code>
+                      </div>
+                      <p class="kdesc">메인 대화 스트림(<code>#convo</code>)의 리드 응답과 사용자 메시지 가독성 폰트</p>
+                    </div>
+                    <div class="font-controls">
+                      <div class="font-presets" role="group" aria-label="대화 본문 폰트 프리셋"></div>
+                      <div class="font-input-row">
+                        <input type="text" class="inp mono font-input" data-font-input="chat" aria-label="대화 본문 CSS font-family">
+                        <button type="button" class="reset-icon-btn" data-font-reset="chat" title="기본값으로 초기화" aria-label="대화 본문 폰트 초기화">
+                          <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="font-sample-well font-sample-chat" data-font-sample="chat">
+                    <span class="sample-tag">미리보기</span>
+                    <div class="sample-chat-line">
+                      <span class="sample-chat-role">Lead</span>
+                      <span class="sample-chat-txt">다크·라이트 모드 모두에서 본문 줄 간격과 자간이 편안하게 읽히는지 확인해 보세요.</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- 3. --ws-font-code -->
+                <article class="font-card" data-font-area="code" data-search-text="코드 diff --ws-font-code code pre jetbrains cascadia fira consolas">
+                  <div class="font-card-main">
+                    <div class="font-card-head">
+                      <div class="font-card-title">
+                        <span class="font-area-ico"><svg class="i" aria-hidden="true"><use href="#i-code"></use></svg></span>
+                        <strong>코드 · Diff</strong>
+                        <code class="skey">--ws-font-code</code>
+                      </div>
+                      <p class="kdesc">인라인 코드, 코드 블록, 파일 미리보기, Diff 뷰어 및 메신저 코드 스니펫</p>
+                    </div>
+                    <div class="font-controls">
+                      <div class="font-presets" role="group" aria-label="코드 Diff 폰트 프리셋"></div>
+                      <div class="font-input-row">
+                        <input type="text" class="inp mono font-input" data-font-input="code" aria-label="코드 Diff CSS font-family">
+                        <button type="button" class="reset-icon-btn" data-font-reset="code" title="기본값으로 초기화" aria-label="코드 Diff 폰트 초기화">
+                          <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="font-sample-well font-sample-code" data-font-sample="code">
+                    <span class="sample-tag">미리보기</span>
+                    <div class="sample-code-block">
+                      <span class="diff-del">- const font = "monospace";</span>
+                      <span class="diff-add">+ const font = getComputedStyle(root).getPropertyValue("--ws-font-code"); // !== 0</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- 4. --ws-font-term -->
+                <article class="font-card" data-font-area="term" data-search-text="터미널 terminal xterm --ws-font-term jetbrains meslo d2coding cascadia nerd">
+                  <div class="font-card-main">
+                    <div class="font-card-head">
+                      <div class="font-card-title">
+                        <span class="font-area-ico"><svg class="i" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+                        <strong>터미널</strong>
+                        <code class="skey">--ws-font-term</code>
+                        <span class="nerd-badge" title="내장 Nerd Font 심볼 폰트가 항상 끝에 자동 추가됩니다.">+ WsNerdSymbols 유지</span>
+                      </div>
+                      <p class="kdesc">내장 xterm 터미널 및 PTY 미리보기 (내장 Nerd Font 아이콘 폴백 자동 보존)</p>
+                    </div>
+                    <div class="font-controls">
+                      <div class="font-presets" role="group" aria-label="터미널 폰트 프리셋"></div>
+                      <div class="font-input-row">
+                        <input type="text" class="inp mono font-input" data-font-input="term" aria-label="터미널 CSS font-family">
+                        <button type="button" class="reset-icon-btn" data-font-reset="term" title="기본값으로 초기화" aria-label="터미널 폰트 초기화">
+                          <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="font-sample-well font-sample-term" data-font-sample="term">
+                    <span class="sample-tag">미리보기</span>
+                    <div class="sample-term-line">
+                      <span class="term-prompt">~/devenv</span>
+                      <span class="term-branch">(develop)</span>
+                      <span class="term-cmd">$ go test ./internal/wsdashboard/... — PASS (0.42s)</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- 5. --ws-font-messenger -->
+                <article class="font-card" data-font-area="messenger" data-search-text="컴패니언 메신저 messenger --ws-font-messenger pretendard nanum noto">
+                  <div class="font-card-main">
+                    <div class="font-card-head">
+                      <div class="font-card-title">
+                        <span class="font-area-ico"><svg class="i" aria-hidden="true"><use href="#i-companion"></use></svg></span>
+                        <strong>컴패니언 메신저</strong>
+                        <code class="skey">--ws-font-messenger</code>
+                      </div>
+                      <p class="kdesc">호스트 메신저 팝업과 Brain 컴팩트 프레임에 동시 적용 (우측 실시간 미리보기 연동)</p>
+                    </div>
+                    <div class="font-controls">
+                      <div class="font-presets" role="group" aria-label="컴패니언 메신저 폰트 프리셋"></div>
+                      <div class="font-input-row">
+                        <input type="text" class="inp mono font-input" data-font-input="messenger" aria-label="컴패니언 메신저 CSS font-family">
+                        <button type="button" class="reset-icon-btn" data-font-reset="messenger" title="기본값으로 초기화" aria-label="컴패니언 메신저 폰트 초기화">
+                          <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="font-sample-well font-sample-messenger" data-font-sample="messenger">
+                    <span class="sample-tag">미리보기</span>
+                    <span class="sample-msg-txt">“빌드 끝났어요! 우측 컴패니언 메신저 미리보기에도 이 폰트가 바로 적용됩니다.”</span>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <!-- ============================================================
+                 PHASE 2: 6 Companion Messenger Theme Presets + Live Preview
+                 ============================================================ -->
+            <section class="ap-section" aria-labelledby="sec-messenger-title">
+              <div class="ap-section-head">
+                <div class="ap-section-title-wrap">
+                  <svg class="i" aria-hidden="true"><use href="#i-palette"></use></svg>
+                  <h3 id="sec-messenger-title">컴패니언 메신저 테마 프리셋</h3>
+                  <code class="skey">dashboard.companion_messenger_theme</code>
+                  <span class="scope-badge scope-global" title="~/.ws/config.json에 저장되어 기기 간 동기화되며 호스트 팝업과 Brain 프레임에 함께 적용됩니다.">
+                    <svg class="i" aria-hidden="true"><use href="#i-cloud"></use></svg>
+                    <span>전역 설정 · 기기 간 동기화</span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="messenger-studio">
+                <!-- Left: 6 Preset Visual Preview Cards (2x3 grid) -->
+                <div class="preset-grid-wrap">
+                  <div class="preset-grid" id="preset-grid" role="radiogroup" aria-label="컴패니언 메신저 테마 프리셋">
+                    <!-- Card 1: default -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="true" data-preset-card="default" data-search-text="기본 default 톤온톤">
+                      <div class="preset-thumb" data-cm-theme="default" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs">
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
+                          <div class="thumb-row user"><span class="thumb-bub"></span></div>
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">기본 (Default)</strong>
+                          <code class="preset-id">default</code>
+                        </div>
+                        <span class="preset-desc">차분한 톤온톤 기본</span>
+                      </div>
+                    </button>
+
+                    <!-- Card 2: butter -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="butter" data-search-text="버터 옐로 butter 파스텔">
+                      <div class="preset-thumb" data-cm-theme="butter" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs">
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
+                          <div class="thumb-row user"><span class="thumb-bub"></span></div>
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">버터 옐로 (Butter)</strong>
+                          <code class="preset-id">butter</code>
+                        </div>
+                        <span class="preset-desc">부드러운 파스텔 대화</span>
+                      </div>
+                    </button>
+
+                    <!-- Card 3: skyline -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="skyline" data-search-text="스카이 클린 skyline 블루">
+                      <div class="preset-thumb" data-cm-theme="skyline" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs">
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
+                          <div class="thumb-row user"><span class="thumb-bub"></span></div>
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">스카이 클린 (Skyline)</strong>
+                          <code class="preset-id">skyline</code>
+                        </div>
+                        <span class="preset-desc">산뜻한 쿨블루 말풍선</span>
+                      </div>
+                    </button>
+
+                    <!-- Card 4: channel -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="channel" data-search-text="채널 피드 channel 좌측 정렬 워크스페이스">
+                      <div class="preset-thumb is-channel" data-cm-theme="channel" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs thumb-feed">
+                          <div class="thumb-feed-row">
+                            <span class="thumb-av-sq ai"></span>
+                            <div class="thumb-feed-lines"><span class="thumb-feed-head"></span><span class="thumb-feed-body"></span></div>
+                          </div>
+                          <div class="thumb-feed-row">
+                            <span class="thumb-av-sq user"></span>
+                            <div class="thumb-feed-lines"><span class="thumb-feed-head short"></span><span class="thumb-feed-body mid"></span></div>
+                          </div>
+                          <div class="thumb-feed-row">
+                            <span class="thumb-av-sq ai"></span>
+                            <div class="thumb-feed-lines"><span class="thumb-feed-head"></span><span class="thumb-feed-body short"></span></div>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">채널 피드 (Channel)</strong>
+                          <code class="preset-id">channel</code>
+                        </div>
+                        <span class="preset-desc">간결한 좌측 정렬 피드</span>
+                      </div>
+                    </button>
+
+                    <!-- Card 5: mint -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="mint" data-search-text="민트 버블 mint 그린">
+                      <div class="preset-thumb" data-cm-theme="mint" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs">
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
+                          <div class="thumb-row user"><span class="thumb-bub"></span></div>
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">민트 버블 (Mint)</strong>
+                          <code class="preset-id">mint</code>
+                        </div>
+                        <span class="preset-desc">청량한 민트 그린 톤</span>
+                      </div>
+                    </button>
+
+                    <!-- Card 6: forest -->
+                    <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="forest" data-search-text="포레스트 챗 forest 보태니컬 올리브">
+                      <div class="preset-thumb" data-cm-theme="forest" aria-hidden="true">
+                        <div class="thumb-hd">
+                          <span class="thumb-dot"></span>
+                          <span class="thumb-bar"></span>
+                        </div>
+                        <div class="thumb-msgs">
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
+                          <div class="thumb-row user"><span class="thumb-bub"></span></div>
+                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                      </div>
+                      <div class="preset-meta">
+                        <div class="preset-name-row">
+                          <strong class="preset-name">포레스트 챗 (Forest)</strong>
+                          <code class="preset-id">forest</code>
+                        </div>
+                        <span class="preset-desc">차분한 보태니컬 올리브</span>
+                      </div>
+                    </button>
+                  </div>
+
+                  <!-- Active Palette Inspector Strip (shows exact light/dark surface contrast info) -->
+                  <div class="palette-summary-card" id="palette-summary-card">
+                    <div class="palette-summary-head">
+                      <span class="palette-summary-title">선택된 프리셋 팔레트 요약</span>
+                      <span class="palette-mode-chip" id="palette-mode-chip">Dark 모드 미리보기</span>
+                    </div>
+                    <div class="palette-swatches" id="palette-swatches">
+                      <!-- Populated dynamically by app.js -->
+                    </div>
+                    <p class="palette-note" id="palette-note">
+                      호스트 DOM 팝업(<code>.ws-cm-popup</code>)과 Brain iframe(<code>?frame=1&amp;compact=1</code>)에 FOUC 없이 동시 동기화됩니다.
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Right: Live Docked Companion Messenger Preview (~340px) -->
+                <aside class="messenger-preview-dock" aria-label="컴패니언 메신저 실시간 미리보기">
+                  <div class="preview-dock-bar">
+                    <span class="preview-dock-lbl">실시간 미리보기</span>
+                    <button type="button" class="preview-theme-pill" id="preview-theme-pill" title="다크/라이트 테마 빠르게 전환">
+                      <svg class="i" aria-hidden="true"><use href="#i-sun"></use></svg>
+                      <span id="preview-theme-pill-txt">라이트에서도 확인</span>
+                    </button>
+                  </div>
+
+                  <!-- Live Companion Messenger Popup Frame -->
+                  <div class="ws-cm-popup" id="live-cm-popup" data-cm-theme="default" data-settings-docked>
+                    <header class="ws-cm-header">
+                      <div class="ws-cm-avatar">
+                        <svg class="ws-cm-i" aria-hidden="true"><use href="#i-companion"></use></svg>
+                        <span class="ws-cm-status-dot" title="온라인"></span>
+                      </div>
+                      <div class="ws-cm-head-meta">
+                        <div class="ws-cm-name-row">
+                          <span class="ws-cm-name">컴패니언</span>
+                          <span class="ws-cm-role-pill">Lead</span>
+                        </div>
+                        <span class="ws-cm-subtitle">devenv · develop 브랜치 감시 중</span>
+                      </div>
+                      <div class="ws-cm-head-actions">
+                        <button type="button" class="ws-cm-ibtn" title="Tier-1 요약" aria-label="Tier-1 요약">
+                          <svg class="ws-cm-i" aria-hidden="true"><use href="#i-layers"></use></svg>
+                          <span class="ws-cm-ibtn-dot"></span>
+                        </button>
+                        <button type="button" class="ws-cm-ibtn" title="팝업 고정" aria-label="팝업 고정">
+                          <svg class="ws-cm-i" aria-hidden="true"><use href="#i-pin"></use></svg>
+                        </button>
+                        <button type="button" class="ws-cm-ibtn" title="메신저 설정" aria-label="메신저 설정">
+                          <svg class="ws-cm-i" aria-hidden="true"><use href="#i-gear"></use></svg>
+                        </button>
+                      </div>
+                    </header>
+
+                    <!-- Thread -->
+                    <div class="ws-cm-thread" id="live-cm-thread">
+                      <div class="ws-cm-date-divider"><span>2026년 12월 4일 금요일</span></div>
+
+                      <!-- Msg 1: AI -->
+                      <div class="ws-cm-msg ai">
+                        <div class="ws-cm-msg-av" aria-hidden="true">
+                          <svg class="ws-cm-i"><use href="#i-companion"></use></svg>
+                        </div>
+                        <div class="ws-cm-msg-col">
+                          <div class="ws-cm-sender-row">
+                            <span class="ws-cm-sender">컴패니언</span>
+                            <time class="ws-cm-inline-time">오전 10:12</time>
+                          </div>
+                          <div class="ws-cm-bubble-line">
+                            <div class="ws-cm-bubble ws-cm-md">
+                              <p class="ws-cm-md-p">설정 Appearance 탭 목업 초안을 보고 있어요. 프리셋을 바꿔 가며 다크·라이트 대비가 편안한지 확인해 볼까요?</p>
+                            </div>
+                            <time class="ws-cm-time">10:12</time>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Msg 2: User -->
+                      <div class="ws-cm-msg user">
+                        <div class="ws-cm-msg-av user-av" aria-hidden="true">나</div>
+                        <div class="ws-cm-msg-col">
+                          <div class="ws-cm-sender-row">
+                            <span class="ws-cm-sender">사용자</span>
+                            <time class="ws-cm-inline-time">오전 10:13</time>
+                          </div>
+                          <div class="ws-cm-bubble-line">
+                            <div class="ws-cm-bubble ws-cm-md">
+                              <p class="ws-cm-md-p">좋아요! 코드 스니펫이랑 <strong>채널 피드</strong> 좌측 정렬 레이아웃도 같이 비교해 볼게요.</p>
+                            </div>
+                            <time class="ws-cm-time">10:13</time>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Msg 3: AI with inline code + code block + reaction pill -->
+                      <div class="ws-cm-msg ai">
+                        <div class="ws-cm-msg-av" aria-hidden="true">
+                          <svg class="ws-cm-i"><use href="#i-companion"></use></svg>
+                        </div>
+                        <div class="ws-cm-msg-col">
+                          <div class="ws-cm-sender-row">
+                            <span class="ws-cm-sender">컴패니언</span>
+                            <time class="ws-cm-inline-time">오전 10:14</time>
+                          </div>
+                          <div class="ws-cm-bubble-line">
+                            <div class="ws-cm-bubble ws-cm-md">
+                              <p class="ws-cm-md-p"><code class="ws-cm-md-code">data-cm-theme</code> 속성으로 토큰을 전환하면 폰트와 테마가 즉시 동기화됩니다.</p>
+                              <pre class="ws-cm-md-pre"><code id="live-cm-code-sample">root.dataset.cmTheme = "default";</code></pre>
+                            </div>
+                            <time class="ws-cm-time">10:14</time>
+                          </div>
+                          <div class="ws-cm-meta-pills">
+                            <span class="ws-cm-react-pill mood-ok">동기화 확인</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Msg 4: User -->
+                      <div class="ws-cm-msg user">
+                        <div class="ws-cm-msg-av user-av" aria-hidden="true">나</div>
+                        <div class="ws-cm-msg-col">
+                          <div class="ws-cm-sender-row">
+                            <span class="ws-cm-sender">사용자</span>
+                            <time class="ws-cm-inline-time">오전 10:15</time>
+                          </div>
+                          <div class="ws-cm-bubble-line">
+                            <div class="ws-cm-bubble ws-cm-md">
+                              <p class="ws-cm-md-p">버터 옐로랑 포레스트 챗 다크 모드 색감이 눈부시지 않고 깔끔하네요.</p>
+                            </div>
+                            <time class="ws-cm-time">10:15</time>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Composer Bar (matches .ccomp card) -->
+                    <footer class="ws-cm-composer">
+                      <div class="ccomp">
+                        <div class="cc-row">
+                          <div class="cc-well">
+                            <input type="text" class="cc-input" id="live-cm-input" placeholder="메시지 테스트… (Enter로 전송)" aria-label="미리보기 메시지 입력">
+                          </div>
+                          <button type="button" class="cc-send" id="live-cm-send" title="메시지 보내기" aria-label="메시지 보내기">
+                            <svg class="i" aria-hidden="true"><use href="#i-send"></use></svg>
+                          </button>
+                        </div>
+                        <div class="cc-bar">
+                          <div class="cc-left">
+                            <button type="button" class="cc-mic" title="음성 입력" aria-label="음성 입력">
+                              <svg class="i" aria-hidden="true"><use href="#i-mic"></use></svg>
+                            </button>
+                            <span class="cc-model-hint" id="live-cm-preset-tag">테마: 기본 (default)</span>
+                          </div>
+                          <div class="cc-right">
+                            <span class="cc-pct">24%</span>
+                          </div>
+                        </div>
+                      </div>
+                    </footer>
+                  </div>
+                </aside>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
