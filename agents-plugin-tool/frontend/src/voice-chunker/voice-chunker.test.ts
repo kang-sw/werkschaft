@@ -420,6 +420,41 @@ test("explicit rmsSpeechThreshold scales baseline onset/hold thresholds and rese
   assert.equal(dyn.flushTail(), null);
 });
 
+test("post-speech steady sub-onset background (0.011 RMS) does not lock hold threshold and seals cleanly", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // Immediate PTT speech with zero prior calibration, followed by steady 0.011 RMS background.
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(15, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 1, "seals cleanly on silence instead of stalling until max_duration");
+  assert.equal(sealed[0]!.reason, "silence");
+  // Continuing 0.011 background after sealing remains silent, and a second utterance seals in 500ms.
+  push(repeat(10, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 1);
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(5, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 2);
+  assert.equal(sealed[1]!.reason, "silence");
+  assert.equal(seg.flushTail(), null);
+});
+
+test("cold-start steady elevated ambient noise (0.020 RMS) adapts floor while louder speech segments cleanly", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // Cold-start steady 0.020 RMS fan noise with zero prior calibration.
+  push(repeat(25, () => tone(1000, 0.020)));
+  const countAfterWarmup = sealed.length;
+  // Continued 0.020 RMS ambient noise must not stay latched in continuous speech or emit further chunks.
+  push(repeat(30, () => tone(1000, 0.020)));
+  assert.equal(sealed.length, countAfterWarmup, "no phantom chunks once cold-start 0.020 floor adapts");
+
+  // Louder speech (0.08 RMS) on top of steady 0.020 RMS background still segments cleanly.
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(5, () => tone(1000, 0.020)));
+  assert.equal(sealed.length, countAfterWarmup + 1);
+  assert.equal(sealed.at(-1)!.reason, "silence");
+  assert.equal(sealed.at(-1)!.chunks.length, 9);
+  assert.equal(seg.flushTail(), null);
+});
+
 // ---------------------------------------------------------------- queue
 
 interface UploadCall {

@@ -25,6 +25,8 @@ export const DEFAULT_ONSET_MULTIPLIER = 2.5;
 export const DEFAULT_HOLD_MULTIPLIER = 1.5;
 export const DEFAULT_HOLD_RATIO = 0.6;
 export const DEFAULT_FLOOR_MARGIN = 0.003;
+export const DEFAULT_MAX_HOLD_MS = 600;
+export const DEFAULT_STATIONARY_NOISE_HOLD_MS = 800;
 
 const DEFAULT_SAMPLE_RATE = 16000;
 
@@ -259,10 +261,13 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   let hasSpeech = false;
   let speechMs = 0;
   let trailingSilenceMs = 0;
+  let subOnsetHoldMs = 0;
   let flushed = false;
   // Conservative 0 init keeps PTT start lenient so immediate first syllables are
   // never dropped while non-speech EMA adapts upward to steady background noise.
   let noiseFloor = 0;
+  let stationaryMean = 0;
+  let stationaryMs = 0;
 
   const msToSamples = (ms: number): number => Math.ceil((ms * sampleRate) / 1000);
 
@@ -273,12 +278,30 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
     noiseFloor = Math.min(maxNoiseFloor, Math.max(0, noiseFloor + alpha * (target - noiseFloor)));
   }
 
+  function updateStationaryNoise(bandRms: number, frameMs: number): void {
+    if (bandRms > maxNoiseFloor) {
+      stationaryMean = 0;
+      stationaryMs = 0;
+      return;
+    }
+    const tol = Math.max(floorMargin, stationaryMean * 0.35);
+    if (stationaryMs === 0 || Math.abs(bandRms - stationaryMean) > tol) {
+      stationaryMean = bandRms;
+      stationaryMs = frameMs;
+      return;
+    }
+    stationaryMs += frameMs;
+    const alpha = 1 - Math.exp(-frameMs / 300);
+    stationaryMean += alpha * (bandRms - stationaryMean);
+  }
+
   function clearActive(): void {
     active = [];
     activeSamples = 0;
     hasSpeech = false;
     speechMs = 0;
     trailingSilenceMs = 0;
+    subOnsetHoldMs = 0;
   }
 
   function seal(frames: Float32Array[], sampleCount: number, reason: SealReason): SealedAudioChunk {
@@ -308,11 +331,25 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
     const frameMs = (samples.length / sampleRate) * 1000;
     // Sidechain-only speech-band RMS: raw `samples` stays untouched for WAV output.
     const bandRms = bandFilter.computeDetectionRms(samples, sampleRate);
-    const threshold = hasSpeech
-      ? Math.max(baseThreshold * DEFAULT_HOLD_RATIO, noiseFloor * DEFAULT_HOLD_MULTIPLIER + floorMargin)
-      : Math.max(baseThreshold, noiseFloor * DEFAULT_ONSET_MULTIPLIER + floorMargin);
-    const speech = bandRms >= threshold;
-    if (!speech) updateNoiseFloor(bandRms, frameMs);
+    updateStationaryNoise(bandRms, frameMs);
+    const onsetThreshold = Math.max(baseThreshold, noiseFloor * DEFAULT_ONSET_MULTIPLIER + floorMargin);
+    const holdThreshold = Math.max(baseThreshold * DEFAULT_HOLD_RATIO, noiseFloor * DEFAULT_HOLD_MULTIPLIER + floorMargin);
+    // Bound sub-onset hysteresis so steady post-speech background in [hold, onset)
+    // cannot latch speech until max_duration, while brief soft endings stay held.
+    const canHold = hasSpeech && subOnsetHoldMs < DEFAULT_MAX_HOLD_MS;
+    const speech = bandRms >= (canHold ? holdThreshold : onsetThreshold);
+    if (bandRms >= onsetThreshold) {
+      subOnsetHoldMs = 0;
+    } else if (speech) {
+      subOnsetHoldMs += frameMs;
+    }
+    if (!speech) {
+      updateNoiseFloor(bandRms, frameMs);
+    } else if (stationaryMs > DEFAULT_STATIONARY_NOISE_HOLD_MS) {
+      // Sustained low-variance energy <= maxNoiseFloor is steady ambient noise
+      // (e.g. cold-start 0.020 fan noise), not dynamic speech: learn the floor.
+      updateNoiseFloor(stationaryMean, frameMs);
+    }
     if (seq === 0) pushBounded(raw, samples, msToSamples(maxChunkMs));
 
     if (!hasSpeech) {
@@ -372,6 +409,8 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   function reset(): void {
     seq = 0;
     noiseFloor = 0;
+    stationaryMean = 0;
+    stationaryMs = 0;
     bandFilter.reset();
     clearActive();
     preRoll = { frames: [], samples: 0 };
