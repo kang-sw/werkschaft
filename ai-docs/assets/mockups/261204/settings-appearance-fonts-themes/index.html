@@ -89,13 +89,32 @@
       <path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z"></path>
       <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"></path>
     </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"></path>
+    </symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24">
+      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+    </symbol>
+    <symbol id="i-smile" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M8.5 14.5c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"></path>
+      <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"></circle>
+      <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"></circle>
+    </symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6"></path>
+    </symbol>
+    <symbol id="i-dblcheck" viewBox="0 0 24 24">
+      <path d="M2 13l4 4L15 8"></path>
+      <path d="M9 13l4 4L22 8"></path>
+    </symbol>
   </svg>
 
   <!-- Compact Mockup Review Bar (outside .stage) -->
   <div class="mockup-bar" role="region" aria-label="목업 검토 도구 모음">
     <div class="mockup-bar-left">
-      <span class="mockup-badge">Appearance 탭 · 메신저 테마 목업</span>
-      <span class="mockup-hint">다크 / 라이트 전환으로 6종 프리셋 대비를 모두 확인하세요</span>
+      <span class="mockup-badge">Appearance 탭 · 메신저 테마 v2</span>
+      <span class="mockup-hint">창 프레임·헤더·컴포저·말풍선 전체 전환 + 퍼지 폰트 콤보박스 검토용</span>
     </div>
     <div class="mockup-bar-right">
       <div class="seg mockup-theme-seg" role="group" aria-label="목업 미리보기 테마">
@@ -227,7 +246,7 @@
                 <h2>외관</h2>
                 <span class="sec-key-pill">Appearance</span>
               </div>
-              <p>대시보드 테마, 5개 영역별 로컬 폰트 스택 및 컴패니언 메신저 테마 프리셋</p>
+              <p>대시보드 테마, 5개 영역별 로컬 폰트 스택 및 컴패니언 메신저 창 테마 프리셋</p>
             </div>
 
             <!-- ============================================================
@@ -244,10 +263,11 @@
                   </span>
                 </div>
                 <div class="ap-section-actions">
-                  <span class="cap-chip" title="Chromium/Electron 환경에서는 queryLocalFonts()로 로컬 폰트를 자동 나열하고, Safari/Firefox/HTTP LAN에서는 프리셋 및 직접 입력을 사용합니다.">
+                  <button type="button" class="cap-chip-btn is-connected" id="font-cap-toggle" aria-pressed="true" title="클릭하여 로컬 폰트 API 연결됨 / 미지원 브라우저 폴백 상태를 전환해 보세요">
+                    <span class="cap-dot"></span>
                     <svg class="i" aria-hidden="true"><use href="#i-sparkles"></use></svg>
-                    <span>로컬 폰트 탐색 / 프리셋 · CSS 직접 입력 지원</span>
-                  </span>
+                    <span id="font-cap-label">Electron 로컬 폰트 연결됨</span>
+                  </button>
                   <button type="button" class="btn-subtle" id="reset-all-fonts-btn" title="5개 영역 폰트를 모두 기본값으로 초기화">
                     <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                     <span>전체 폰트 초기화</span>
@@ -284,10 +304,10 @@
                 </div>
               </div>
 
-              <!-- 5 Font Areas Grid / Stack -->
+              <!-- 5 Font Areas Grid / Stack with Fuzzy Combobox -->
               <div class="font-cards" id="font-cards-container">
                 <!-- 1. --ws-font-ui -->
-                <article class="font-card" data-font-area="ui" data-search-text="ui 크롬 chrome --ws-font-ui system pretender inter segoe">
+                <article class="font-card" data-font-area="ui" data-search-text="ui 크롬 chrome --ws-font-ui system pretendard inter segoe">
                   <div class="font-card-main">
                     <div class="font-card-head">
                       <div class="font-card-title">
@@ -300,7 +320,13 @@
                     <div class="font-controls">
                       <div class="font-presets" role="group" aria-label="UI 크롬 폰트 프리셋"></div>
                       <div class="font-input-row">
-                        <input type="text" class="inp mono font-input" data-font-input="ui" aria-label="UI 크롬 CSS font-family">
+                        <div class="font-combobox" data-combobox="ui">
+                          <input type="text" class="inp mono font-input" data-font-input="ui" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="UI 크롬 CSS font-family">
+                          <button type="button" class="combo-toggle" data-combo-toggle="ui" tabindex="-1" title="시스템 폰트 목록 열기" aria-label="시스템 폰트 목록 열기">
+                            <svg class="i" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                          </button>
+                          <div class="font-dropdown" role="listbox" hidden></div>
+                        </div>
                         <button type="button" class="reset-icon-btn" data-font-reset="ui" title="기본값으로 초기화" aria-label="UI 크롬 폰트 초기화">
                           <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                         </button>
@@ -328,7 +354,13 @@
                     <div class="font-controls">
                       <div class="font-presets" role="group" aria-label="대화 본문 폰트 프리셋"></div>
                       <div class="font-input-row">
-                        <input type="text" class="inp mono font-input" data-font-input="chat" aria-label="대화 본문 CSS font-family">
+                        <div class="font-combobox" data-combobox="chat">
+                          <input type="text" class="inp mono font-input" data-font-input="chat" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="대화 본문 CSS font-family">
+                          <button type="button" class="combo-toggle" data-combo-toggle="chat" tabindex="-1" title="시스템 폰트 목록 열기" aria-label="시스템 폰트 목록 열기">
+                            <svg class="i" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                          </button>
+                          <div class="font-dropdown" role="listbox" hidden></div>
+                        </div>
                         <button type="button" class="reset-icon-btn" data-font-reset="chat" title="기본값으로 초기화" aria-label="대화 본문 폰트 초기화">
                           <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                         </button>
@@ -358,7 +390,13 @@
                     <div class="font-controls">
                       <div class="font-presets" role="group" aria-label="코드 Diff 폰트 프리셋"></div>
                       <div class="font-input-row">
-                        <input type="text" class="inp mono font-input" data-font-input="code" aria-label="코드 Diff CSS font-family">
+                        <div class="font-combobox" data-combobox="code">
+                          <input type="text" class="inp mono font-input" data-font-input="code" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="코드 Diff CSS font-family">
+                          <button type="button" class="combo-toggle" data-combo-toggle="code" tabindex="-1" title="시스템 폰트 목록 열기" aria-label="시스템 폰트 목록 열기">
+                            <svg class="i" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                          </button>
+                          <div class="font-dropdown" role="listbox" hidden></div>
+                        </div>
                         <button type="button" class="reset-icon-btn" data-font-reset="code" title="기본값으로 초기화" aria-label="코드 Diff 폰트 초기화">
                           <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                         </button>
@@ -389,7 +427,13 @@
                     <div class="font-controls">
                       <div class="font-presets" role="group" aria-label="터미널 폰트 프리셋"></div>
                       <div class="font-input-row">
-                        <input type="text" class="inp mono font-input" data-font-input="term" aria-label="터미널 CSS font-family">
+                        <div class="font-combobox" data-combobox="term">
+                          <input type="text" class="inp mono font-input" data-font-input="term" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="터미널 CSS font-family">
+                          <button type="button" class="combo-toggle" data-combo-toggle="term" tabindex="-1" title="시스템 폰트 목록 열기" aria-label="시스템 폰트 목록 열기">
+                            <svg class="i" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                          </button>
+                          <div class="font-dropdown" role="listbox" hidden></div>
+                        </div>
                         <button type="button" class="reset-icon-btn" data-font-reset="term" title="기본값으로 초기화" aria-label="터미널 폰트 초기화">
                           <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                         </button>
@@ -420,7 +464,13 @@
                     <div class="font-controls">
                       <div class="font-presets" role="group" aria-label="컴패니언 메신저 폰트 프리셋"></div>
                       <div class="font-input-row">
-                        <input type="text" class="inp mono font-input" data-font-input="messenger" aria-label="컴패니언 메신저 CSS font-family">
+                        <div class="font-combobox" data-combobox="messenger">
+                          <input type="text" class="inp mono font-input" data-font-input="messenger" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-label="컴패니언 메신저 CSS font-family">
+                          <button type="button" class="combo-toggle" data-combo-toggle="messenger" tabindex="-1" title="시스템 폰트 목록 열기" aria-label="시스템 폰트 목록 열기">
+                            <svg class="i" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+                          </button>
+                          <div class="font-dropdown" role="listbox" hidden></div>
+                        </div>
                         <button type="button" class="reset-icon-btn" data-font-reset="messenger" title="기본값으로 초기화" aria-label="컴패니언 메신저 폰트 초기화">
                           <svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg>
                         </button>
@@ -465,7 +515,10 @@
                         <div class="thumb-msgs">
                           <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
                           <div class="thumb-row user"><span class="thumb-bub"></span></div>
-                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                        <div class="thumb-foot is-floating">
+                          <span class="thumb-dock-pill"></span>
+                          <span class="thumb-dock-send"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -473,7 +526,7 @@
                           <strong class="preset-name">기본 (Default)</strong>
                           <code class="preset-id">default</code>
                         </div>
-                        <span class="preset-desc">차분한 톤온톤 기본</span>
+                        <span class="preset-desc">톤온톤 머티리얼 팝업</span>
                       </div>
                     </button>
 
@@ -487,7 +540,10 @@
                         <div class="thumb-msgs">
                           <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
                           <div class="thumb-row user"><span class="thumb-bub"></span></div>
-                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                        <div class="thumb-foot is-dock">
+                          <span class="thumb-dock-line"></span>
+                          <span class="thumb-dock-rect"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -495,7 +551,7 @@
                           <strong class="preset-name">버터 옐로 (Butter)</strong>
                           <code class="preset-id">butter</code>
                         </div>
-                        <span class="preset-desc">부드러운 파스텔 대화</span>
+                        <span class="preset-desc">일체형 캔버스 · 하단 화이트 독</span>
                       </div>
                     </button>
 
@@ -509,7 +565,10 @@
                         <div class="thumb-msgs">
                           <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
                           <div class="thumb-row user"><span class="thumb-bub"></span></div>
-                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                        <div class="thumb-foot is-bar">
+                          <span class="thumb-dock-pill"></span>
+                          <span class="thumb-dock-fab"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -517,7 +576,7 @@
                           <strong class="preset-name">스카이 클린 (Skyline)</strong>
                           <code class="preset-id">skyline</code>
                         </div>
-                        <span class="preset-desc">산뜻한 쿨블루 말풍선</span>
+                        <span class="preset-desc">내장 타임스탬프 · 블루 전송 FAB</span>
                       </div>
                     </button>
 
@@ -525,7 +584,7 @@
                     <button type="button" class="preset-card" role="radio" aria-checked="false" data-preset-card="channel" data-search-text="채널 피드 channel 좌측 정렬 워크스페이스">
                       <div class="preset-thumb is-channel" data-cm-theme="channel" aria-hidden="true">
                         <div class="thumb-hd">
-                          <span class="thumb-dot"></span>
+                          <span class="thumb-hash">#</span>
                           <span class="thumb-bar"></span>
                         </div>
                         <div class="thumb-msgs thumb-feed">
@@ -537,10 +596,10 @@
                             <span class="thumb-av-sq user"></span>
                             <div class="thumb-feed-lines"><span class="thumb-feed-head short"></span><span class="thumb-feed-body mid"></span></div>
                           </div>
-                          <div class="thumb-feed-row">
-                            <span class="thumb-av-sq ai"></span>
-                            <div class="thumb-feed-lines"><span class="thumb-feed-head"></span><span class="thumb-feed-body short"></span></div>
-                          </div>
+                        </div>
+                        <div class="thumb-foot is-boxed">
+                          <span class="thumb-dock-box"></span>
+                          <span class="thumb-dock-rect"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -548,7 +607,7 @@
                           <strong class="preset-name">채널 피드 (Channel)</strong>
                           <code class="preset-id">channel</code>
                         </div>
-                        <span class="preset-desc">간결한 좌측 정렬 피드</span>
+                        <span class="preset-desc"># 채널 헤더 · 좌측 피드 · 박스 에디터</span>
                       </div>
                     </button>
 
@@ -562,7 +621,10 @@
                         <div class="thumb-msgs">
                           <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
                           <div class="thumb-row user"><span class="thumb-bub"></span></div>
-                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                        <div class="thumb-foot is-bar">
+                          <span class="thumb-dock-pill"></span>
+                          <span class="thumb-dock-send"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -570,7 +632,7 @@
                           <strong class="preset-name">민트 버블 (Mint)</strong>
                           <code class="preset-id">mint</code>
                         </div>
-                        <span class="preset-desc">청량한 민트 그린 톤</span>
+                        <span class="preset-desc">둥근 민트 버블 · 외부 읽음 표시</span>
                       </div>
                     </button>
 
@@ -584,7 +646,10 @@
                         <div class="thumb-msgs">
                           <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub"></span></div>
                           <div class="thumb-row user"><span class="thumb-bub"></span></div>
-                          <div class="thumb-row ai"><span class="thumb-av"></span><span class="thumb-bub short"></span></div>
+                        </div>
+                        <div class="thumb-foot is-bar">
+                          <span class="thumb-dock-pill"></span>
+                          <span class="thumb-dock-fab"></span>
                         </div>
                       </div>
                       <div class="preset-meta">
@@ -592,30 +657,28 @@
                           <strong class="preset-name">포레스트 챗 (Forest)</strong>
                           <code class="preset-id">forest</code>
                         </div>
-                        <span class="preset-desc">차분한 보태니컬 올리브</span>
+                        <span class="preset-desc">패턴 캔버스 · 더블체크 · 딥그린 헤더</span>
                       </div>
                     </button>
                   </div>
 
-                  <!-- Active Palette Inspector Strip (shows exact light/dark surface contrast info) -->
+                  <!-- Active Palette Inspector Strip -->
                   <div class="palette-summary-card" id="palette-summary-card">
                     <div class="palette-summary-head">
-                      <span class="palette-summary-title">선택된 프리셋 팔레트 요약</span>
+                      <span class="palette-summary-title">창 프레임 및 팔레트 요약</span>
                       <span class="palette-mode-chip" id="palette-mode-chip">Dark 모드 미리보기</span>
                     </div>
-                    <div class="palette-swatches" id="palette-swatches">
-                      <!-- Populated dynamically by app.js -->
-                    </div>
+                    <div class="palette-swatches" id="palette-swatches"></div>
                     <p class="palette-note" id="palette-note">
                       호스트 DOM 팝업(<code>.ws-cm-popup</code>)과 Brain iframe(<code>?frame=1&amp;compact=1</code>)에 FOUC 없이 동시 동기화됩니다.
                     </p>
                   </div>
                 </div>
 
-                <!-- Right: Live Docked Companion Messenger Preview (~340px) -->
+                <!-- Right: Live Docked Companion Messenger Preview (~360px) -->
                 <aside class="messenger-preview-dock" aria-label="컴패니언 메신저 실시간 미리보기">
                   <div class="preview-dock-bar">
-                    <span class="preview-dock-lbl">실시간 미리보기</span>
+                    <span class="preview-dock-lbl">실시간 창 미리보기 · 360px</span>
                     <button type="button" class="preview-theme-pill" id="preview-theme-pill" title="다크/라이트 테마 빠르게 전환">
                       <svg class="i" aria-hidden="true"><use href="#i-sun"></use></svg>
                       <span id="preview-theme-pill-txt">라이트에서도 확인</span>
@@ -631,10 +694,11 @@
                       </div>
                       <div class="ws-cm-head-meta">
                         <div class="ws-cm-name-row">
+                          <span class="ws-cm-channel-hash" aria-hidden="true">#</span>
                           <span class="ws-cm-name">컴패니언</span>
                           <span class="ws-cm-role-pill">Lead</span>
                         </div>
-                        <span class="ws-cm-subtitle">devenv · develop 브랜치 감시 중</span>
+                        <span class="ws-cm-subtitle">온라인 · devenv (develop) 감시 중</span>
                       </div>
                       <div class="ws-cm-head-actions">
                         <button type="button" class="ws-cm-ibtn" title="Tier-1 요약" aria-label="Tier-1 요약">
@@ -666,9 +730,14 @@
                           </div>
                           <div class="ws-cm-bubble-line">
                             <div class="ws-cm-bubble ws-cm-md">
-                              <p class="ws-cm-md-p">설정 Appearance 탭 목업 초안을 보고 있어요. 프리셋을 바꿔 가며 다크·라이트 대비가 편안한지 확인해 볼까요?</p>
+                              <p class="ws-cm-md-p">창 프레임과 헤더, 컴포저까지 프리셋에 맞춰 한 번에 전환돼요. 다크·라이트 대비를 확인해 볼까요?</p>
+                              <span class="ws-cm-inbubble-meta" aria-hidden="true">
+                                <span class="ws-cm-inbubble-time">오전 10:12</span>
+                              </span>
                             </div>
-                            <time class="ws-cm-time">10:12</time>
+                            <div class="ws-cm-out-meta">
+                              <time class="ws-cm-time">오전 10:12</time>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -683,9 +752,16 @@
                           </div>
                           <div class="ws-cm-bubble-line">
                             <div class="ws-cm-bubble ws-cm-md">
-                              <p class="ws-cm-md-p">좋아요! 코드 스니펫이랑 <strong>채널 피드</strong> 좌측 정렬 레이아웃도 같이 비교해 볼게요.</p>
+                              <p class="ws-cm-md-p">좋아요! 타임스탬프 위치랑 하단 입력창 모양까지 확실히 달라지니 훨씬 직관적이네요.</p>
+                              <span class="ws-cm-inbubble-meta" aria-hidden="true">
+                                <span class="ws-cm-inbubble-time">오전 10:13</span>
+                                <svg class="ws-cm-dblcheck"><use href="#i-dblcheck"></use></svg>
+                              </span>
                             </div>
-                            <time class="ws-cm-time">10:13</time>
+                            <div class="ws-cm-out-meta">
+                              <span class="ws-cm-read">읽음</span>
+                              <time class="ws-cm-time">오전 10:13</time>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -702,10 +778,15 @@
                           </div>
                           <div class="ws-cm-bubble-line">
                             <div class="ws-cm-bubble ws-cm-md">
-                              <p class="ws-cm-md-p"><code class="ws-cm-md-code">data-cm-theme</code> 속성으로 토큰을 전환하면 폰트와 테마가 즉시 동기화됩니다.</p>
+                              <p class="ws-cm-md-p"><code class="ws-cm-md-code">data-cm-theme</code> 속성 하나로 팝업과 Brain 프레임이 즉시 동기화됩니다.</p>
                               <pre class="ws-cm-md-pre"><code id="live-cm-code-sample">root.dataset.cmTheme = "default";</code></pre>
+                              <span class="ws-cm-inbubble-meta" aria-hidden="true">
+                                <span class="ws-cm-inbubble-time">오전 10:14</span>
+                              </span>
                             </div>
-                            <time class="ws-cm-time">10:14</time>
+                            <div class="ws-cm-out-meta">
+                              <time class="ws-cm-time">오전 10:14</time>
+                            </div>
                           </div>
                           <div class="ws-cm-meta-pills">
                             <span class="ws-cm-react-pill mood-ok">동기화 확인</span>
@@ -723,29 +804,49 @@
                           </div>
                           <div class="ws-cm-bubble-line">
                             <div class="ws-cm-bubble ws-cm-md">
-                              <p class="ws-cm-md-p">버터 옐로랑 포레스트 챗 다크 모드 색감이 눈부시지 않고 깔끔하네요.</p>
+                              <p class="ws-cm-md-p">채널 피드랑 포레스트 챗 패턴 캔버스도 다크 모드에서 눈부심 없이 깔끔합니다!</p>
+                              <span class="ws-cm-inbubble-meta" aria-hidden="true">
+                                <span class="ws-cm-inbubble-time">오전 10:15</span>
+                                <svg class="ws-cm-dblcheck"><use href="#i-dblcheck"></use></svg>
+                              </span>
                             </div>
-                            <time class="ws-cm-time">10:15</time>
+                            <div class="ws-cm-out-meta">
+                              <span class="ws-cm-read">읽음</span>
+                              <time class="ws-cm-time">오전 10:15</time>
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    <!-- Composer Bar (matches .ccomp card) -->
+                    <!-- Adaptive Composer Dock (transforms per preset!) -->
                     <footer class="ws-cm-composer">
                       <div class="ccomp">
                         <div class="cc-row">
+                          <button type="button" class="cc-util-btn cc-util-left" title="파일 첨부 / 추가" aria-label="파일 첨부">
+                            <svg class="i" aria-hidden="true"><use href="#i-plus"></use></svg>
+                          </button>
                           <div class="cc-well">
-                            <input type="text" class="cc-input" id="live-cm-input" placeholder="메시지 테스트… (Enter로 전송)" aria-label="미리보기 메시지 입력">
+                            <input type="text" class="cc-input" id="live-cm-input" placeholder="메시지 입력… (Enter로 전송)" aria-label="미리보기 메시지 입력">
+                            <button type="button" class="cc-inwell-ico" title="이모티콘" aria-label="이모티콘">
+                              <svg class="i" aria-hidden="true"><use href="#i-smile"></use></svg>
+                            </button>
                           </div>
                           <button type="button" class="cc-send" id="live-cm-send" title="메시지 보내기" aria-label="메시지 보내기">
-                            <svg class="i" aria-hidden="true"><use href="#i-send"></use></svg>
+                            <svg class="i cc-send-ico" aria-hidden="true"><use href="#i-send"></use></svg>
+                            <span class="cc-send-lbl">전송</span>
                           </button>
                         </div>
                         <div class="cc-bar">
                           <div class="cc-left">
                             <button type="button" class="cc-mic" title="음성 입력" aria-label="음성 입력">
                               <svg class="i" aria-hidden="true"><use href="#i-mic"></use></svg>
+                            </button>
+                            <button type="button" class="cc-bar-ico" title="파일 첨부" aria-label="첨부">
+                              <svg class="i" aria-hidden="true"><use href="#i-clip"></use></svg>
+                            </button>
+                            <button type="button" class="cc-bar-ico" title="이모티콘" aria-label="이모티콘">
+                              <svg class="i" aria-hidden="true"><use href="#i-smile"></use></svg>
                             </button>
                             <span class="cc-model-hint" id="live-cm-preset-tag">테마: 기본 (default)</span>
                           </div>
