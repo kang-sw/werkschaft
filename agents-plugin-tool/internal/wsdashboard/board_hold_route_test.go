@@ -358,3 +358,117 @@ func TestBoardHoldLiveMultiTabSSEPropagation(t *testing.T) {
 		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qdot"`)
 	}, "rail SSE update hiding sessone .qdot")
 }
+
+func (s *holdBoardSource) SetBoardHolds(reg Registration, ids []int, held bool) ([]int, []int, bool, error) {
+	s.mu.Lock()
+	b := s.boards[reg.ReplyID]
+	s.mu.Unlock()
+	if b == nil {
+		return nil, nil, false, nil
+	}
+	changed, all, err := b.SetHolds(ids, held)
+	return changed, all, true, err
+}
+
+func TestBoardHoldsRouteBatch(t *testing.T) {
+	b := newTestBoardDB(t, `<wb:topic name="alpha"><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic>`)
+	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{"bulkhold": b})
+	url := base + "/s/bulkhold/board/holds"
+	if code, _ := get(t, url); code != 405 {
+		t.Fatalf("method: %d", code)
+	}
+	if code, _, _ := postJSON(t, base+"/s/missing/board/holds", base, `{"ids":[1],"held":true}`); code != 404 {
+		t.Fatalf("session: %d", code)
+	}
+	if code, _, _ := postJSON(t, base+"/s/noboardsess/board/holds", base, `{"ids":[1],"held":true}`); code != 404 {
+		t.Fatalf("board: %d", code)
+	}
+	for _, body := range []string{`{}`, `{"ids":[],"held":true}`, `{"ids":[1]}`, `{"ids":[0],"held":true}`, `{"ids":[null],"held":true}`, `{"ids":[1.5],"held":true}`, `{"ids":[true],"held":true}`, `{"ids":[{}],"held":true}`, `{"ids":["x"],"held":true}`, `{"ids":[1],"held":true} trailing`, `{"ids":[` + strings.Repeat("1,", 1000) + `1],"held":true}`} {
+		if code, _, raw := postJSON(t, url, base, body); code != 400 {
+			t.Fatalf("%s: %d %s", body, code, raw)
+		}
+	}
+	if code, _, _ := postJSON(t, url, base, strings.Repeat(" ", 64<<10)+`{}`); code != 413 {
+		t.Fatalf("limit: %d", code)
+	}
+	if code, _, _ := postJSON(t, url, "https://other.invalid", `{"ids":[1],"held":true}`); code != 403 {
+		t.Fatalf("origin: %d", code)
+	}
+	for i, want := range []string{`{"held":["1","2"],"changed":["1","2"]}`, `{"held":["1","2"],"changed":[]}`} {
+		code, header, raw := postJSON(t, url, base, `{"ids":["2",1,1,999],"held":true}`)
+		if code != 200 || strings.TrimSpace(string(raw)) != want || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("batch %d: %d %v %s", i, code, header, raw)
+		}
+	}
+}
+
+func TestBoardHoldsLiveMultiTabSSEPropagation(t *testing.T) {
+	b1 := newTestBoardDB(t, `
+<wb:topic name="design">
+  <wb:add class="policy"><wb:title>Pick cache</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+</wb:topic>
+`)
+	b2 := newTestBoardDB(t, `
+<wb:topic name="ops">
+  <wb:add class="policy"><wb:title>Second session ask</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+</wb:topic>
+`)
+	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{
+		"sessone": b1,
+		"sesstwo": b2,
+	})
+
+	boardStream := openSSE(t, base+"/s/sessone/events?frame=1")
+	railStream := openSSE(t, base+"/rail/events")
+
+	// Drain initial frames on both streams.
+	waitRegion := func(ch <-chan sseEvent, wantName string, pred func(string) bool, desc string) string {
+		t.Helper()
+		deadline := time.After(8 * time.Second)
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					t.Fatalf("stream closed waiting for %s", desc)
+				}
+				if ev.name != "region" {
+					continue
+				}
+				var r regionEvent
+				if json.Unmarshal([]byte(ev.data), &r) != nil || r.Name != wantName {
+					continue
+				}
+				html := string(r.HTML)
+				if pred(html) {
+					return html
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s", desc)
+			}
+		}
+	}
+
+	waitRegion(boardStream, regionBoard, func(h string) bool {
+		return strings.Contains(h, `id="item-1"`) && !strings.Contains(h, `wb-held`)
+	}, "initial unheld board frame")
+	waitRegion(railStream, regionRail, func(h string) bool {
+		return strings.Contains(h, `data-rid="sessone"`) && strings.Contains(h, `class="qdot"`)
+	}, "initial rail frame with qdot")
+
+	// Hold item 1 of sessone from a second tab via POST /s/sessone/board/holds.
+	if code, _, raw := postJSON(t, base+"/s/sessone/board/holds", base, `{"ids":["1"],"held":true}`); code != http.StatusOK {
+		t.Fatalf("POST hold = %d %q", code, raw)
+	}
+
+	// Tab 1's active board SSE stream receives the held markup.
+	waitRegion(boardStream, regionBoard, func(h string) bool {
+		return strings.Contains(h, `class="card policy wb-held" id="item-1"`)
+	}, "board SSE update with wb-held")
+
+	// Tab 2's rail SSE stream hides sessone's .qdot while keeping data-asks="1".
+	railRowRe := regexp.MustCompile(`(?s)<div class="rs[^"]*" data-rid="sessone"[^>]*>.*?<template class="shp-source"`)
+	waitRegion(railStream, regionRail, func(h string) bool {
+		row := railRowRe.FindString(h)
+		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qdot"`)
+	}, "rail SSE update hiding sessone .qdot")
+}

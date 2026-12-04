@@ -136,3 +136,45 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 		t.Fatalf("after content patch: Board.CountPolicy=%d or stale wb-held remains", pPatched.Board.CountPolicy)
 	}
 }
+
+func TestDashboardBoardHoldsQueryVisibility(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="alpha"><wb:log>log</wb:log><wb:panel recap="panel">payload</wb:panel><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic>`)
+	var nudges atomic.Int32
+	f.s.sessions.boards.SetChanged(func(_, _ string) { nudges.Add(1) })
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	direct := queryWhiteboardForTest(t, f, map[string]any{"panel": "p1"})
+	directEntry := queryWhiteboardForTest(t, f, map[string]any{"entry": "e1"})
+	if _, ok, err := src.SetBoardHold(reg, 1, true); err != nil || !ok {
+		t.Fatalf("single hold: %v %v", ok, err)
+	}
+	changed, held, ok, err := src.SetBoardHolds(reg, []int{2, 999, 1}, true)
+	if err != nil || !ok || !slices.Equal(changed, []int{2}) || !slices.Equal(held, []int{1, 2}) {
+		t.Fatalf("batch: %v %v %v %v", changed, held, ok, err)
+	}
+	if nudges.Load() != 0 {
+		t.Fatal("holds nudged agent")
+	}
+	for _, payload := range []map[string]any{{}, {"entries": "all"}, {"depth": "topics"}, {"depth": "items"}, {"depth": "summary"}, {"depth": "full"}, {"status": "open"}} {
+		text := queryWhiteboardForTest(t, f, payload)
+		if !strings.Contains(text, "open 2 (2 held)") {
+			t.Fatal(text)
+		}
+		if payload["depth"] == "items" || payload["depth"] == "summary" || payload["depth"] == "full" || payload["status"] == "open" {
+			if !strings.Contains(text, "[open] [held] [policy]") {
+				t.Fatal(text)
+			}
+		}
+	}
+	if text := queryWhiteboardForTest(t, f, map[string]any{"panel": "p1"}); text != direct {
+		t.Fatal("direct panel changed")
+	}
+	if text := queryWhiteboardForTest(t, f, map[string]any{"entry": "e1"}); text != directEntry {
+		t.Fatal("direct entry changed")
+	}
+	f.update(t, `<wb:topic name="alpha"><wb:close/></wb:topic>`)
+	if text := queryWhiteboardForTest(t, f, map[string]any{"topic": "alpha", "depth": "full"}); strings.Contains(text, "[held]") {
+		t.Fatal(text)
+	}
+}

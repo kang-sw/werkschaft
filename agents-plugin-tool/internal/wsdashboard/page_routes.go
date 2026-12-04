@@ -134,6 +134,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "board/close" {
 		d.handleBoardClose(w, r, replyID)
 		return
+	} else if sub == "board/holds" {
+		d.handleBoardHolds(w, r, replyID)
+		return
 	} else if sub == "board/hold" {
 		d.handleBoardHold(w, r, replyID)
 		return

@@ -117,3 +117,88 @@ func (d *Daemon) handleBoardHold(w http.ResponseWriter, r *http.Request, replyID
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, boardHoldResponse{Held: ids})
 }
+
+// handleBoardHolds applies one bounded batch and publishes only actual changes.
+func (d *Daemon) handleBoardHolds(w http.ResponseWriter, r *http.Request, replyID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	if !sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", 403)
+		return
+	}
+	if !ValidReplyID(replyID) {
+		http.Error(w, "invalid session", 400)
+		return
+	}
+	if d.index == nil {
+		http.Error(w, "unknown session", 404)
+		return
+	}
+	sess, ok := d.index.Session(replyID)
+	if !ok {
+		http.Error(w, "unknown session", 404)
+		return
+	}
+	src, ok := d.source.(BoardHoldSource)
+	if !ok {
+		http.Error(w, "board hold unavailable", 404)
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			http.Error(w, "request body too large", 413)
+		} else {
+			http.Error(w, "malformed request body", 400)
+		}
+		return
+	}
+	var body struct {
+		IDs  []json.RawMessage `json:"ids"`
+		Held *bool             `json:"held"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Held == nil || len(body.IDs) == 0 || len(body.IDs) > 1000 {
+		http.Error(w, "malformed request body", 400)
+		return
+	}
+	ids := make([]int, 0, len(body.IDs))
+	for _, rawID := range body.IDs {
+		// Reuse the single-item route's strict integer/string parser.
+		request, _ := json.Marshal(boardHoldRequest{ID: rawID, Held: body.Held})
+		id, _, err := parseBoardHoldRequest(request)
+		if err != nil {
+			http.Error(w, "invalid item id", 400)
+			return
+		}
+		ids = append(ids, id)
+	}
+	changed, held, ok, err := src.SetBoardHolds(sess.Registration, ids, *body.Held)
+	if err != nil {
+		http.Error(w, "the board hold could not be saved", 500)
+		return
+	}
+	if !ok {
+		http.Error(w, "board unavailable", 404)
+		return
+	}
+	if len(changed) > 0 {
+		d.index.Reread(replyID)
+	}
+	stringsOf := func(ids []int) []string {
+		result := make([]string, len(ids))
+		for i, id := range ids {
+			result[i] = strconv.Itoa(id)
+		}
+		return result
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(struct {
+		Held    []string `json:"held"`
+		Changed []string `json:"changed"`
+	}{stringsOf(held), stringsOf(changed)})
+}

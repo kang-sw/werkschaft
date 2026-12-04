@@ -1,6 +1,7 @@
 package wswhiteboard
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -408,5 +409,34 @@ func TestPlainHTML(t *testing.T) {
 		if got := PlainHTML(in); got != want {
 			t.Errorf("PlainHTML(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestQueryWithHoldsModes(t *testing.T) {
+	st := queryBoard(t)
+	before := st.clone()
+	for _, payload := range []any{nil, map[string]any{"entries": "all"}, map[string]any{"depth": "topics"}, map[string]any{"depth": "items"}, map[string]any{"depth": "summary"}, map[string]any{"depth": "full"}, map[string]any{"status": "open"}} {
+		base, probs := Query(st, payload)
+		if len(probs) > 0 {
+			t.Fatal(probs)
+		}
+		plain, _ := QueryWithHolds(st, nil, payload)
+		if FormatQuery(base) != FormatQuery(plain) {
+			t.Fatal("unheld output changed")
+		}
+		got, probs := QueryWithHolds(st, []int{1, 2, 3, 5, 999}, payload)
+		if len(probs) > 0 {
+			t.Fatal(probs)
+		}
+		text := FormatQuery(got)
+		if !strings.Contains(text, "open 1 (1 held)") || len(got.Held) != 1 || !got.Held[1] {
+			t.Fatalf("held counts: %s (%v)", text, got.Held)
+		}
+		if got.Mode == "" && got.Depth != DepthTopics && !strings.Contains(text, "(01) [open] [held] [policy]") {
+			t.Fatal(text)
+		}
+	}
+	if !reflect.DeepEqual(st, before) {
+		t.Fatal("query mutated state")
 	}
 }
