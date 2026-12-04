@@ -98,6 +98,7 @@ function world(spec, opt = {}) {
     scrollIntoView() { C.d.into++; }
     scrollTo(o) { C.d.scrollTo++; if (o && typeof o.top === 'number') this.st = o.top; }
     getBoundingClientRect() { C.d.rect[kind(this)]++; return { top: 0, bottom: 600, left: 0, right: 800, height: 600, width: 800 }; }
+    getClientRects() { return [this.getBoundingClientRect()]; }
     checkVisibility() { C.d.vis++; return true; }
     get nextSibling() { const p = this.parentNode; if (!p) return null; const i = p.children.indexOf(this); return i >= 0 ? p.children[i + 1] || null : null; }
   }
@@ -139,7 +140,7 @@ function world(spec, opt = {}) {
     console, Map, Set, WeakMap, WeakSet, location: { pathname: '/s/x', search: '' }, Date: { now: () => clock.now },
     window: { sessionStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
       WsGallery: G, WsCards: { toolbar: () => bar }, wbPill: { update() {} }, wbHistory: opt.history ? spy : undefined },
-    doc: { body: new El('body'), documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
+    doc: { body: new El('body'), elementsFromPoint: () => [], documentElement: html, scrollingElement: html, activeElement: null, createElement: t => new El(t), addEventListener() {} },
     region: n => n === 'board' ? board : null, $: id => id === 'bcol' ? bcol : null,
     q: (s, box) => {
       const parts = s.split(',').map(p => p.trim().replace(/:not([^)]*)/, '')), out = [];
@@ -456,11 +457,30 @@ test('native scroll updates reading card via BoardViewport flush', () => {
   assert.equal(w.cur(), 't:B'); assert.ok(w.node('t:B').hasAttribute('data-current')); assert.ok(!w.node('t:A').hasAttribute('data-current'));
 });
 
-test('boardKeep without a current card keeps the main box first child; with one it does not', () => {
+test('staging: an exposed row the incoming window folds into a history gap blocks; a row that stays shown admits', () => {
+  const w = world([T('A')]);
+  const El = w.board.constructor;
+  const row = (id, th) => new El('div', { cls: ['entry-panel'], attrs: { id, 'data-th': th || id } });
+  const card = (folded, shown) => {
+    const t = new El('section', { cls: ['topic'] }), tpl = new El('template'), gap = new El('div', { cls: ['history-gap'] });
+    tpl.content = new El('fragment'); folded.forEach(r => tpl.content.appendChild(r)); gap.appendChild(tpl); t.appendChild(gap);
+    shown.forEach(r => t.appendChild(r));
+    return t;
+  };
+  const old = card([], [row('e1'), row('e2')]), incoming = card([row('e1')], [row('e2'), row('e3')]);
+  let seen = 'e1';
+  w.c.boardExposed = n => n.id === seen;
+  assert.deepEqual(w.c.boardRenderBlockers(old, old, incoming).map(n => n.id), ['e1'], 'the read row leaving the shown rows is a change');
+  seen = 'e2';
+  assert.deepEqual(w.c.boardRenderBlockers(old, old, incoming).length, 0, 'an append below a shown row admits; the center anchor holds the fold above it');
+  assert.equal(w.c.boardPanelNodes(incoming).length, 3, 'owner snapshots still read the folded bytes');
+});
+
+test('boardKeep without a current card keeps nothing of the main board (its #bcol center anchor holds it); with one it keeps that card', () => {
   const w = world([T('A'), T('B')], { history: true });
   assert.equal(w.cur(), null);
   w.c.boardKeep();
-  assert.deepEqual(w.C.d.keep, [w.board.firstElementChild], 'fallback keeps the main box first child');
+  assert.deepEqual(w.C.d.keep, [], 'no main-board fallback capture');
   w.C.reset(); w.select('t:B');
   w.c.boardKeep();
   assert.ok(w.C.d.keep.length === 1 && w.node('t:B').contains(w.C.d.keep[0]), 'only the current card inside the main board');

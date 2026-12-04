@@ -155,12 +155,13 @@
     if (n) stubSettle(mount);
     return n;
   }
+  // One batch: every fill and hydrate lands in one anchored frame, before paint.
   function stubSettle(mount) {
     var update = BoardScroll.beginUpdate("stub-settle");
     try {
       mount.forEach(function (sec) {
         virtualHydrate(sec);
-        if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+        if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
       });
       virtualReconcile({ full: true });
     } finally { BoardScroll.commitUpdate(update); }

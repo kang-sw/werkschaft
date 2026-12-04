@@ -115,9 +115,17 @@
     if (!det) return false;
     virtualStore.set(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });
     vpInvVirtual(k);
+    virtualHoldHeight(s);
     s.setAttribute("data-wb-virtual", "1");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
+  }
+  // A dehydrated card keeps its exact measured border-box height (the model's,
+  // no layout read) until it hydrates, so mounting it collapsed moves nothing.
+  function virtualHoldHeight(s) {
+    var m = BoardViewport.model(), i = m.indexByKey.get(anchorId(s)), h = i === undefined || !m.measured[i] ? 0 : m.heights[i];
+    s.style.boxSizing = h > 0 ? "border-box" : "";
+    s.style.minHeight = h > 0 ? h + "px" : "";
   }
   function virtualSyncAttrs(live, inc) {
     var keep = ["overview-here", "flash", "wb-stuck"].filter(function (c) { return live.classList && live.classList.contains(c); });
@@ -187,6 +195,7 @@
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
       s.removeAttribute("data-wb-virtual");
+      s.style.boxSizing = s.style.minHeight = "";
       if (k !== null) { virtualStore.delete(k); vpInvVirtual(k); }
       if (!virtualIsNearNode(s)) virtualExemptSet.add(s);
       if (!rec) return false;

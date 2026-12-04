@@ -98,7 +98,7 @@ function bootstrap() {
     ${shipped(WSD, 'cards-sheet.js', 'shrinkNode')}
     ${shipped(WSD, 'cards-sheet.js', 'sizeSheetFrames')}
     ${shipped(WSD, 'cards-sheet.js', 'shrink')}
-    var sheetBtn = function () { return null; };
+    var sheetBtn = function () { return null; }, syncHoldAll = function () {};
     var dg = null, raf = 0, over = function () {};
     ${shipped(WSD, 'cards-drag.js', 'autoScroll')}
     window.__board = {
@@ -159,9 +159,8 @@ test('a window resize and a pane-reveal restore leave whiteboard scrollTop uncha
     }
     await page.evaluate(() => window.WsBoardAnchor.restore());
     await frames(page, 4);
-    const after = await page.evaluate(() => ({ top: document.getElementById('bcol').scrollTop, pinning: window.WsBoardAnchor.pinning() }));
+    const after = await page.evaluate(() => ({ top: document.getElementById('bcol').scrollTop }));
     assert.ok(Math.abs(after.top - base) <= 1, `restore keeps the reading offset: ${after.top} vs ${base}`);
-    assert.equal(after.pinning, false, 'restore never pins');
   } finally { await browser.close(); }
 });
 

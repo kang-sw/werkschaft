@@ -286,6 +286,7 @@ function createDOM() {
   documentElement.appendChild(body);
   const document = {
     documentElement,
+    elementsFromPoint: () => [],
     body,
     scrollingElement: documentElement,
     activeElement: null,
