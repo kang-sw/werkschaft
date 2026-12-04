@@ -192,11 +192,12 @@ const entry = async (f, tag) => {
     await checkFollow('live reply arrives during wheel jitter recovery');
     assert.deepEqual(regressions, [], 'live update lost bottom-follow');
 
-    await f.locator('#ctabs [data-ctab="files"]').click();
+    // Files beside the conversation is a conversation-gallery page now.
+    await f.evaluate(() => window.WsCards.convo.focusKind('explorer', true));
     await f.locator('#convo').waitFor({ state: 'hidden' });
     await call('stage=reply');
     await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-reply'));
-    await f.locator('#ctabs [data-ctab="convo"]').click();
+    await f.locator('#conv-sys-group [data-tab-id="main"]').click();
     await atBottom(f, 'reveal with newer reply');
 
     const oldSocketCount = await f.evaluate(() => {

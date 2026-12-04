@@ -18,7 +18,7 @@ function slice(src, from, to) {
   return src.slice(a, b);
 }
 
-const inputBlock = slice(dashboardJS, '  var INPUT_KEY = "ws.dashboard.input"', '  function setTab(t) {');
+const inputBlock = slice(dashboardJS, '  var INPUT_KEY = "ws.dashboard.input"', '  if (live || worktree) {\n    // "auto" crosses its breakpoint');
 const keyboardBlock = slice(dashboardJS, '  var chordModal = ', "    // The form script's own listeners");
 const bangKeyBlock = slice(dashboardJS, '  function bangSendKeyLabel() {', '  // --- trigger badge & popup UI');
 const bangSyncModeBlock = slice(dashboardJS, '  function bangHistSyncMode() {', '  function histCreateRowEl(cmd) {');

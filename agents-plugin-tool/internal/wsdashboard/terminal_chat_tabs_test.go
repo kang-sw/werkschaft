@@ -23,16 +23,14 @@ func TestTerminalChatTabsTemplateAndAssets(t *testing.T) {
 	local := viewer{peer: "127.0.0.1:50000", host: "127.0.0.1:" + port, localCookie: true}
 	lan := viewer{peer: "192.168.7.30:50000", host: "192.168.7.20:" + port, cookie: readLANToken(t, f.dir)}
 
+	// The live column tabs (#ctabs and their add-terminal button) are retired:
+	// the conversation gallery strip's + dot (#conv-tab-add) is the launcher.
 	localPage := serve(f.d, local, "GET", "/s/livesession?frame=1", "").Body.String()
-	ctabsIdx := strings.Index(localPage, `id="ctabs"`)
-	filesIdx := strings.Index(localPage, `data-ctab="files"`)
-	addIdx := strings.Index(localPage, `data-ctab-add-term`)
-	navEnd := strings.Index(localPage[ctabsIdx:], `</nav>`) + ctabsIdx
-	if ctabsIdx < 0 || filesIdx < 0 || addIdx < 0 || !(ctabsIdx < filesIdx && filesIdx < addIdx && addIdx < navEnd) {
-		t.Fatalf("expected #ctabs add-terminal button right after files tab (ctabs=%d files=%d add=%d navEnd=%d)", ctabsIdx, filesIdx, addIdx, navEnd)
+	if strings.Contains(localPage, `id="ctabs"`) || strings.Contains(localPage, `data-ctab-add-term`) {
+		t.Error("live session page must not carry the retired #ctabs add-terminal button")
 	}
-	if !strings.Contains(localPage, `aria-label="New terminal"`) || !strings.Contains(localPage, `href="#l-square-terminal"`) {
-		t.Error("add-terminal button missing accessible label or terminal icon")
+	if scroll, add := strings.Index(localPage, `id="conv-tabs-scroll"`), strings.Index(localPage, `id="conv-tab-add"`); scroll < 0 || add < scroll {
+		t.Errorf("live session page must carry the strip's + dot after its tab scroller (scroll=%d add=%d)", scroll, add)
 	}
 
 	lanPage := serve(f.d, lan, "GET", "/s/livesession?frame=1", "").Body.String()

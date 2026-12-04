@@ -83,7 +83,7 @@ async function until(check, why) {
     }
     async function tab(name) {
       const pane = page.locator(name === 'board' ? '#bcol' : '#convo');
-      if (!(await pane.isVisible())) await page.locator(`[data-tab="${name}"]`).first().click();
+      if (!(await pane.isVisible())) await page.locator(`#tabbar [data-tab="${name}"], ${name === 'board' ? '#conv-right-group [data-cv-right="board"]' : '#conv-sys-group [data-tab-id="main"]'}`).first().click();
       await pane.waitFor({ state: 'visible' });
     }
     async function source(surface, target) {

@@ -82,7 +82,7 @@ const fits = (s, what) => {
       const { ctx, tab, frame, errors } = await open(b, { width: 1440, scheme });
       // Closed: no agents panel in the grid; the badge reads the running count.
       const layout = await frame.evaluate(() => ({ inGrid: !!document.querySelector('#grid > .r-tree, #grid > #splitter'), splitter: !!document.getElementById('splitter'),
-        convoTop: document.getElementById('chead').getBoundingClientRect().top - document.getElementById('grid').getBoundingClientRect().top }));
+        convoTop: document.getElementById('conv-strip').getBoundingClientRect().top - document.getElementById('grid').getBoundingClientRect().top }));
       assert.deepEqual([layout.inGrid, layout.splitter], [false, false], 'the agents panel and its splitter left the grid');
       assert(layout.convoTop < 4, 'the conversation starts at the top of its column: ' + layout.convoTop);
       let s = await state(frame);
@@ -267,9 +267,9 @@ const fits = (s, what) => {
       await ctx.close();
       out[scheme] = 'ok';
     }
-    // Narrow screens: the same island shrunk to the conversation cell. The
-    // board tab keeps the badge, but in the one-column layout the island
-    // overlays the conversation cell, which that tab hides, so it hides too.
+    // Narrow screens: the same island shrunk to the conversation cell. In the
+    // one-column layout the board tab collapses the conversation gallery to
+    // its strip, so Page 0 (composer badge and island) hides with it.
     for (const [width, scheme] of [[700, 'dark'], [700, 'light'], [420, 'dark']]) {
       const { ctx, tab, frame } = await open(b, { width, scheme });
       await shot(tab, `closed-${scheme}-${width}`);
@@ -284,12 +284,12 @@ const fits = (s, what) => {
       await frame.click('#agpop details[data-key="agent-a1"] > summary');
       await shot(tab, `open-${scheme}-${width}`);
       await frame.click('#agclose');
-      if (await frame.isVisible('#tabbar button[data-tab="board"]')) {
-        await frame.click('#tabbar button[data-tab="board"]');
-        assert(await frame.isVisible('#sbadge'), `${width}: board tab keeps the badge`);
+      if (await frame.isVisible('#conv-right-group [data-cv-right="board"]')) {
         await frame.click('#sbadge');
+        await frame.click('#conv-right-group [data-cv-right="board"]');
+        assert(!(await frame.isVisible('#sbadge')), `${width}: the board tab hides the badge with Page 0`);
         s = await state(frame);
-        assert(s.open && !s.shown, `${width}: the board tab hides the island with the conversation cell ${JSON.stringify(s)}`);
+        assert(!s.shown, `${width}: the board tab hides the island with the conversation cell ${JSON.stringify(s)}`);
         if (scheme === 'dark') await shot(tab, `board-open-${scheme}-${width}`);
       }
       await ctx.close();

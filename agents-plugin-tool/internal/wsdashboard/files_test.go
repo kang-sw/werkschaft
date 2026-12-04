@@ -9,56 +9,43 @@ import (
 	"testing"
 )
 
-// TestFilesTabOnTheSessionPage pins where the file explorer lives: a live
-// session page's conversation panel header, at the top of the conversation
-// column, carries the "Conversation | Files" switch, the Files pane
-// takes the conversation's place under its tab while the agents tree and
-// the composer stay, and the page loads the explorer script after the
-// preview kind it opens files in and before the page script that mounts
-// it. A board-first page (no conversation column) and the index page carry
-// none of it.
-func TestFilesTabOnTheSessionPage(t *testing.T) {
+// TestFilesExplorerOnTheSessionPage pins where the file explorer lives: a
+// live session page carries no standalone Files pane or conversation-header
+// tabs any more (the conversation gallery's strip heads the column, and
+// explorers open as cards), yet still loads the explorer script, after the
+// preview kind it opens files in and before the page script that mounts it.
+// A board-first page (no conversation column) and the index page carry none
+// of it.
+func TestFilesExplorerOnTheSessionPage(t *testing.T) {
 	f := startPageFixture(t)
 	_, live := get(t, f.base+"/s/livesession?frame=1")
+	markup := strings.Split(stripAppearanceFontsBootstrap(live), "<script>")[0]
 	live = frameDependencies(t, live)
-	for _, want := range []string{
-		`<div id="chead" class="thead chead"><nav id="ctabs" class="ctabs"`, `data-ctab="convo" aria-pressed="true"`, `data-ctab="files" aria-pressed="false"`,
-		`<span class="csum"></span><span class="fsum"></span></div>`,
-		`<section id="files" class="fpane"`, "window.WsFiles = {",
-	} {
-		if !strings.Contains(live, want) {
-			t.Errorf("the live session page lacks %q", want)
+	if !strings.Contains(live, "window.WsFiles = {") {
+		t.Error("the live session page lacks the explorer script")
+	}
+	for _, retired := range []string{`id="chead"`, `id="ctabs"`, `data-ctab=`, `<section id="files"`} {
+		if strings.Contains(markup, retired) {
+			t.Errorf("the live session page still carries %q", retired)
 		}
 	}
 	if i, j, k := strings.Index(live, "window.WsPreview = {"), strings.Index(live, "window.WsFiles = {"), strings.Index(live, `<script src="/s/dashboard-`); i < 0 || j < i || k < j {
 		t.Error("the explorer script is not between the preview kind and the page script")
 	}
-	if j, k := strings.Index(live, `id="ctabs"`), strings.Index(live, `<div id="convo" class="convo">`); j < 0 || k < j || strings.Contains(live, `id="splitter"`) {
-		t.Error("the conversation panel's tabs do not head the conversation")
+	if j, k := strings.Index(live, `id="conv-strip"`), strings.Index(live, `<div id="convo" class="convo">`); j < 0 || k < j || strings.Contains(live, `id="splitter"`) {
+		t.Error("the conversation gallery's strip does not head the conversation")
 	}
 	_, board := get(t, f.base+"/s/boardsession?frame=1")
-	if strings.Contains(board, `id="ctabs"`) || strings.Contains(board, `id="files"`) {
-		t.Error("the board-first page, which has no conversation column, carries the Files tab")
+	if strings.Contains(board, `id="ctabs"`) || strings.Contains(board, `id="files"`) || strings.Contains(board, `id="conv-gal"`) {
+		t.Error("the board-first page, which has no conversation column, carries the Files tab or the conversation gallery")
 	}
 	if _, index := get(t, f.base+"/?frame=1"); strings.Contains(frameDependencies(t, index), "window.WsFiles = {") {
 		t.Error("the index page carries the file explorer")
 	}
 	css := mustAsset(t, "dashboard.css")
-	for _, want := range []string{
-		// the Files pane in the conversation's place; the conversation hidden, never removed
-		`.dgrid.live > .fpane { grid-area: convo; display: none; }`,
-		`.dgrid.live[data-ctab="files"] > .convo { display: none; }`,
-		`.dgrid.live[data-layout="split"][data-ctab="files"] > .fpane { display: flex; }`,
-		`.dgrid.live:not([data-layout="tabs"])[data-ctab="files"] > .fpane { display: flex; }`,
-		// the header shows the conversation's counts or the Files pane's root
-		`.dgrid[data-ctab="files"] > .chead .csum, .dgrid:not([data-ctab="files"]) > .chead .fsum { display: none; }`,
-		// The independent tab stays mounted but must not paint a second
-		// shadow or root label behind the toolbar sheet.
-		`body[data-fpane-max] .dgrid.live > .fpane,`,
-		`body[data-fpane-max] .chead .fsum .froot { visibility: hidden; }`,
-	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("the stylesheet lacks %q", want)
+	for _, retired := range []string{`[data-ctab="files"] > .fpane`, `.dgrid.live > .chead`, `.dgrid.live > .tabbar`, `.dgrid.live > .fpane`, `.chead .fsum .froot`} {
+		if strings.Contains(css, retired) {
+			t.Errorf("the stylesheet still carries the retired live rule %q", retired)
 		}
 	}
 }

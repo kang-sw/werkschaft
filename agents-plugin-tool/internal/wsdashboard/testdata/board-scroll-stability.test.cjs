@@ -279,11 +279,11 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   const anchor = { restore() { restores++; return real(); } };
   const els = { bcol, 'r-tree': { id: 'r-tree' }, convo: { id: 'convo' } };
   const run = new Function('$', 'visible', 'PANES', 'paneVisible', 'paneScroll', 'convo', 'ConvoScroll', 'window', 'syncFilePreview',
-    'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc',
+    'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc', 'cvOff',
     'var swapBoot = false, bootingPanes = false;\n' + m[0].replace(/\n  function setLayout$/, '') + '\nreturn revealPanes;');
   const visible = el => el === bcol ? shown : false;
   const revealPanes = run(id => els[id], visible, ['bcol', 'r-tree', 'convo'], {}, {}, els.convo, { revealed() {} }, { WsBoardAnchor: anchor, WsTerm: null },
-    () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} });
+    () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} }, () => false);
   const y = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
   bcol.scrollTop = y + 90;
   w.fire('scroll'); w.flushRaf(); // the reader's own scroll is tracked

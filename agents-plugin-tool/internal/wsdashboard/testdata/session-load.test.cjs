@@ -48,14 +48,14 @@ test('off-screen terminal delays backlog; near folded cards keep their preview',
   let emulators = 0, kind;
   const el = () => ({hidden: false, appendChild() {}, setAttribute() {}, addEventListener() {},
     classList: {contains() { return false; }}});
-  const c = vm.createContext({ KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {},
+  const c = vm.createContext({ KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {}, hooks: {},
     foldLine() {}, later() {}, maximized() { return false; }, setTimeout() {}, clearTimeout() {},
     window: {}, cards: {icon: () => '', register(_, value) { kind = value; }},
     emulator() { emulators++; return Promise.resolve(); }, start(card) { started.push(card); card.t.term = {dispose() {}}; },
     IntersectionObserver: class { constructor(cb) { this.cb = cb; observed.push(this); } observe() {} disconnect() { this.stopped = true; } }
   });
   c.window.IntersectionObserver = c.IntersectionObserver;
-  vm.runInContext(fn(terminal, 'open') + fn(terminal, 'activate') + fn(terminal, 'stop') + terminal.match(/  cards.register\(KIND, \{[\s\S]*?\n  \}\);/)[0], c);
+  vm.runInContext(fn(terminal, 'initTermBody') + fn(terminal, 'open') + fn(terminal, 'activate') + fn(terminal, 'stop') + terminal.match(/  cards.register\(KIND, \{[\s\S]*?\n  \}\);/)[0], c);
   const card = {data: {tid: 'one'}, body: el(), el: el(), folded: false};
   kind.open(card); kind.sized(card);
   assert.equal(emulators, 0, 'no font/script/emulator/socket backlog before near-view');

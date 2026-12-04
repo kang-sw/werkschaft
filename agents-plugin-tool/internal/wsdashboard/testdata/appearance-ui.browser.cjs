@@ -56,9 +56,11 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     await brain.locator('.bub').first().waitFor();
     await brain.locator('#ctext').waitFor({state: 'attached'});
 
-    await session.locator('[data-ctab-add-term]').click();
+    // The conversation gallery's + launcher opens the terminal on its own page.
+    await session.locator('#conv-tab-add').click();
+    await session.locator('#conv-add-pop .gl-card[data-launch="term"]').click();
     await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
-    await session.locator('[data-ctab=convo]').click();
+    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
     // Add a real tool typography row to verify monospace chrome follows code font.
     await session.evaluate(() => {
       const row = document.createElement('div');

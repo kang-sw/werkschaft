@@ -270,17 +270,24 @@
   }
   function patchLiveReply(cur, fresh) {
     if (!cur || !fresh) return false;
-    var incoming = Array.from(fresh.children), byKey = new Map();
+    var incoming = Array.from(fresh.children), byKey = new Map(), steeredFrom = new Set();
     incoming.forEach(function (node) {
       var key = liveReplyKey(node);
       if (key !== null) byKey.set(key, node);
+      var sf = node.getAttribute && node.getAttribute("data-steered-from");
+      if (sf) steeredFrom.add(sf);
     });
     var sameReply = byKey.get("seg:0")?.getAttribute("data-live-start") ===
       cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start");
     var kept = new Map();
     Array.from(cur.children).forEach(function (node) {
       var key = liveReplyKey(node);
-      if (byKey.has(key) && (sameReply || !node.hasAttribute("data-live-seg")) && (key !== "sent" || node.isEqualNode(byKey.get(key)))) kept.set(key, node);
+      var id = key && key.indexOf("held:") === 0 ? key.slice(5) : "";
+      if (id && steeredFrom.has(id) && clientOutboxNode(node)) {
+        var pending = outbox.find(function (m) { return m.el === node; });
+        if (pending) { pending.el = null; outboxDrop(pending); }
+        node.remove();
+      } else if (byKey.has(key) && (sameReply || !node.hasAttribute("data-live-seg")) && (key !== "sent" || node.isEqualNode(byKey.get(key)))) kept.set(key, node);
       else if (!clientOutboxNode(node) || byKey.has(key)) node.remove();
     });
     var cursor = cur.firstElementChild;

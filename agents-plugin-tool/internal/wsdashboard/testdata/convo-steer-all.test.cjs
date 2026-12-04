@@ -180,9 +180,9 @@ test("steerAllHeld disables buttons, posts steer-all, handles success, idempoten
 
 test("CSS, template, input, and delegated action contracts for #convo-steer-all-btn", () => {
   assert.match(tmplSrc, /id="convo-bottom-btn"[\s\S]*?<button type="button" id="convo-steer-all-btn" class="d-convo-steer-all"[^>]*hidden>/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
-  assert.match(convoCss, /\.dgrid\.live\[data-tab="board"\]\s*>\s*\.d-convo-steer-all/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(convoCss, /\.dgrid\[data-tab="board"\] \.convo-shell\s*>\s*\.d-convo-steer-all/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-steer-all/);
   assert.match(inputSrc, /route === "steer" \|\| route === "steer-all"/);
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);
@@ -199,10 +199,21 @@ function flushHarness() {
     steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
     onSessionReset(fn) { resets.push(fn); },
     outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
-    sendMessage(done) {
-      calls.push("message");
-      ctx.completeSend = (accepted = true) => {
-        if (accepted) ctx.outbox.push({ acked: false });
+    sendMessage(done, opts) {
+      calls.push({ kind: "message", steer: !!(opts && opts.steer) });
+      ctx.completeSend = (accepted = true, steered = false) => {
+        if (accepted) {
+          const entry = { acked: false, steered: false };
+          ctx.outbox.push(entry);
+          ctx.finishOutbox = (okSteered = steered) => {
+            entry.acked = true;
+            entry.steered = !!okSteered;
+            if (ctx.composerFlush && opts && opts.steer) {
+              if (okSteered) ctx.composerFlush.steerSent = true;
+              else ctx.composerFlush.steerFallback = true;
+            }
+          };
+        }
         if (done) done(accepted);
       };
     },
@@ -210,8 +221,38 @@ function flushHarness() {
   };
   vm.createContext(ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
-  return { ctx, calls, warnings, reset() { resets.forEach(fn => fn()); } };
+  const messageCount = () => calls.filter(c => c.kind === "message").length;
+  return { ctx, calls, messageCount, warnings, reset() { resets.forEach(fn => fn()); } };
 }
+test("sendAndSteerAll with draft sends steer:true in 1 HTTP call when no other un-steered bubbles exist", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.ctext.value = "ship now";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  ctx.completeSend(true);
+  ctx.finishOutbox(true);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+});
+test("sendAndSteerAll with draft also steers remaining un-steered bubbles when present", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.held = 1;
+  ctx.ctext.value = "ship now";
+  ctx.sendAndSteerAll();
+  ctx.completeSend(true);
+  ctx.finishOutbox(true);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+});
+test("sendAndSteerAll with draft falls back to steer-all when old daemon omits steered:true", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.ctext.value = "ship now";
+  ctx.sendAndSteerAll();
+  ctx.completeSend(true);
+  ctx.finishOutbox(false);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+});
 test("flush waits for every message acknowledgement even before any SSE held nodes", () => {
   const { ctx, calls } = flushHarness();
   ctx.ctext.value = "draft";
@@ -220,12 +261,12 @@ test("flush waits for every message acknowledgement even before any SSE held nod
   assert.deepEqual(calls, []);
   ctx.outbox[0].acked = true;
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, ["message"]);
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
   ctx.completeSend();
-  assert.deepEqual(calls, ["message"]);
+  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
   ctx.outbox[1].acked = true;
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, ["message", "steer-all"]);
+  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
 });
 test("empty flush is silent, steers held directly, and waits for client outbox", () => {
   const { ctx, calls, warnings } = flushHarness();
@@ -254,7 +295,7 @@ for (const cancel of ["reset", "rid", "failure", "paused"]) {
     ctx.pumpComposerFlush();
     ctx.outbox.forEach(m => { m.acked = true; m.paused = false; });
     ctx.pumpComposerFlush();
-    assert.deepEqual(calls, ["message"]);
+    assert.deepEqual(calls, [{ kind: "message", steer: true }]);
   });
 }
 test("non-live flush sends only a draft", () => {
@@ -264,14 +305,14 @@ test("non-live flush sends only a draft", () => {
   assert.deepEqual(calls, []);
   ctx.ctext.value = "!echo hello";
   ctx.sendAndSteerAll();
-  assert.deepEqual(calls, ["message"]);
+  assert.deepEqual(calls, [{ kind: "message", steer: false }]);
 });
 for (const field of ["bselections", "bmentions", "closeRequests", "wpicks", "wconsoles", "imgs", "textRefs", "textFiles"]) {
   test("flush recognizes draft " + field, () => {
     const { ctx, calls } = flushHarness();
     ctx[field].push({});
     ctx.sendAndSteerAll();
-    assert.deepEqual(calls, ["message"]);
+    assert.deepEqual(calls, [{ kind: "message", steer: true }]);
   });
 }
 
@@ -288,7 +329,7 @@ for (const outcome of ["saved", "abort", "switch", "exec"]) {
       noteWarn() {}, window: {},
     };
     vm.createContext(ctx);
-    const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow()"))
+    const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow("))
       .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
     vm.runInContext(wrapper, ctx);
     ctx.sendMessage(value => { accepted = value; });

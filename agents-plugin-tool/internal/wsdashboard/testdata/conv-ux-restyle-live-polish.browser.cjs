@@ -24,9 +24,9 @@ const [base] = process.argv.slice(2);
 
       // 2. Check Fix 1: canvas wrapped in .d-conv-motion-overlay, z-index & clipping, .conv.clive padding-bottom
       const motion = await frame.evaluate(() => {
-        const overlay = document.querySelector('#grid > .d-conv-motion-overlay');
+        const overlay = document.querySelector('#grid .convo-shell > .d-conv-motion-overlay');
         const canvas = overlay && overlay.querySelector('.d-conv-motion-canvas');
-        const composer = document.querySelector('#grid > .composer');
+        const composer = document.querySelector('#grid .convo-shell > .composer');
         const clive = document.querySelector('#r-convlive .conv.clive');
         const ovCS = overlay ? getComputedStyle(overlay) : null;
         const compCS = composer ? getComputedStyle(composer) : null;
@@ -42,7 +42,7 @@ const [base] = process.argv.slice(2);
           canvasHidden: canvas ? canvas.hidden : null,
         };
       });
-      assert.equal(motion.hasOverlay, true, 'overlay wrapper mounted on #grid');
+      assert.equal(motion.hasOverlay, true, 'overlay wrapper mounted on the conversation shell');
       assert.equal(motion.hasCanvas, true, 'canvas nested inside overlay');
       assert.equal(motion.overlayOverflow, 'hidden', 'overlay clips canvas to convo area');
       assert(motion.overlayZ < motion.composerZ, `overlay z (${motion.overlayZ}) must sit below composer z (${motion.composerZ})`);

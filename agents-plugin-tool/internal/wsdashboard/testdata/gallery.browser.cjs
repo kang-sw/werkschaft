@@ -169,6 +169,11 @@ const pages = page => page.evaluate(() => window.__gal.pages());
 const active = page => page.evaluate(() => window.__gal.active());
 const pos = page => page.evaluate(() => window.__gal.pos());
 const dot = (page, i) => page.locator(`#bgal .gal-dot[data-pos="${i}"]`);
+// One column (#grid[data-cv-unified]) hides the rail; the conversation
+// strip's right group mirrors its dots (the Main Board's at -1).
+const mdot = (page, i) => page.locator(`#conv-right-group [data-pos="${i}"]`);
+const oneColumn = page => until(() => page.evaluate(() => document.getElementById('grid').hasAttribute('data-cv-unified')
+  && getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none' && !document.getElementById('bgal').hidden), 'one column: the rail hidden, the gallery shown');
 const topic = (page, name) => page.locator(`section.topic[data-topic="${name}"]`);
 const bar = (page, name) => topic(page, name).locator(':scope > .tophead > .tbar');
 async function plus(page) { return center(page.locator('#bgal .gal-dot.empty')); }
@@ -482,6 +487,12 @@ async function routeTerminal(context) {
       // same frame document (not detached, mark intact), no load since.
       const marks = new Map();
       const keep = async () => {
+        // A frame is recorded once its first load has fired: one mounted just
+        // now would otherwise count its own first load as a reload.
+        for (const h of await page.locator('#bgal .gal-pane > section.topic[data-topic] iframe.doc-frame:not(.doc-frame-next)').elementHandles()) {
+          const f = await h.contentFrame();
+          if (f) await f.waitForLoadState('load', { timeout: 15000 });
+        }
         const r = await page.evaluate(() => {
           const k = window.__keepT || (window.__keepT = {});
           const bad = [];
@@ -1239,9 +1250,9 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 420, height: 860 }, hasTouch: true, isMobile: true, locale: 'en-US', reducedMotion: 'no-preference' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
-      await until(() => page.locator('#bgal .gal-rail').isVisible(), 'touch rail');
-      if (await pos(page) !== -1) await dot(page, -1).tap();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').tap();
+      await oneColumn(page);
+      if (await pos(page) !== -1) await mdot(page, -1).tap();
       await until(async () => await pos(page) === -1, 'touch Page 0');
       await page.evaluate(helpers3);
       await page.evaluate(() => { window.__wheels = 0; document.addEventListener('wheel', () => { window.__wheels++; }, { capture: true }); window.__seenPull = 0; new MutationObserver(() => { if (document.querySelector('[data-gal-pull], #bgal .gal-pullpill.lit')) window.__seenPull++; }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-gal-pull', 'class'] }); });
@@ -1348,7 +1359,7 @@ async function routeTerminal(context) {
         if (window.WsCards && window.WsCards.relayout) window.WsCards.relayout();
       });
       await until(async () => (await layout()).gal === 'narrow', 'tabs layout');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').click();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').click();
       l = await until(async () => { const v = await layout(); return v.gal === 'narrow' ? v : null; }, 'tabs at 2560 is narrow');
       assert.equal(l.pincol, false, 'tabs never takes the column');
       await shot(tab, 'layout-2560-tabs');
@@ -1480,11 +1491,11 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 420, height: 860 }, hasTouch: true, isMobile: true, locale: 'en-US', reducedMotion: 'reduce' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }, { n: 'gamma', p: 2, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
-      await until(() => page.locator('#bgal .gal-rail').isVisible(), 'touch rail');
-      await dot(page, 1).tap();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').tap();
+      await oneColumn(page);
+      await mdot(page, 1).tap();
       await until(async () => await pos(page) === 1, 'tap shows page 2');
-      await dot(page, -1).tap();
+      await mdot(page, -1).tap();
       await until(async () => await pos(page) === -1, 'tap shows the Main Board');
       await bar(page, 'beta').locator('.tpin').tap();
       await until(async () => JSON.stringify(await pages(page)) === '[["alpha"],["gamma"],["beta"]]', 'tap on pin docks beta');
@@ -1624,10 +1635,11 @@ async function routeTerminal(context) {
         const context = await browser.newContext({ viewport, ...extra, colorScheme: 'dark', locale: 'en-US', reducedMotion: 'reduce' });
         await seed(context, 'livesession', two);
         const { tab, page } = await open(context, 'livesession');
-        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').click();
-        await until(() => page.locator('#bgal .gal-rail').isVisible(), 'capture rail');
+        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').click();
+        const one = viewport.width < 1100;
+        if (one) await oneColumn(page); else await until(() => page.locator('#bgal .gal-rail').isVisible(), 'capture rail');
         const want = home ? -1 : 0;
-        if (await pos(page) !== want) await dot(page, want).click();
+        if (await pos(page) !== want) await (one ? mdot : dot)(page, want).click();
         await until(async () => await pos(page) === want, 'capture page');
         await page.evaluate(() => window.__gal.frames());
         await tab.screenshot({ path: path.join(captures, name + '.png') });

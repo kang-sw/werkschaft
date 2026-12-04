@@ -1,6 +1,6 @@
 // Run by TestColdInitStagingBrowser: a framed session page the shell loads
 // hidden holds its nonessential initial loads (the tracker's per-store views,
-// the chat tabs' terminal replay) until its first show; a page that is not
+// the gallery tabs' terminal replay) until its first show; a page that is not
 // framed starts them at load.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -96,7 +96,9 @@ async function open(browser, { framed, hash = '', hold = false, failBody = '' })
   const frame = async () => (await (await tab.locator('#f').elementHandle()).contentFrame());
   await until(async () => (await frame()).evaluate(() => document.readyState === 'complete').catch(() => false), 'frame load');
   const f = await frame();
-  await until(() => f.evaluate(() => !!document.querySelector('#ctabs [data-ctab-term="t1"]')).catch(() => false), 'restored terminal tab').catch(async e => { console.log(JSON.stringify(await f.evaluate(() => ({ ctabs: document.getElementById('ctabs')?.outerHTML, term: !!window.WsTerm, ls: localStorage.getItem('ws.dashboard.cterm.livesession'), termAttr: document.documentElement.dataset.term }))), log); throw e; });
+  // The returning reader's chat tab migrates into a conversation gallery tab
+  // holding its terminal card (cards-convo.js reads the retired cterm store).
+  await until(() => f.evaluate(() => !!document.querySelector('#conv-user-dots .gal-dot.page') && !!document.querySelector('#conv-pages .bcard[data-kind="terminal"]')).catch(() => false), 'restored terminal tab').catch(async e => { console.log(JSON.stringify(await f.evaluate(() => ({ dots: document.getElementById('conv-user-dots')?.outerHTML, term: !!window.WsTerm, ls: localStorage.getItem('ws.dashboard.cterm.livesession'), termAttr: document.documentElement.dataset.term }))), log); throw e; });
   await wait(1200);
   const shown = value => tab.evaluate(v => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: v }, location.origin), value);
   return { context, tab, log, errors, shown, f, heads: () => tab.evaluate(() => window.heads) };
@@ -141,7 +143,14 @@ async function open(browser, { framed, hash = '', hold = false, failBody = '' })
       assert.equal(summaries(), 1, 'the route entry reads one view (summary) while the page is hidden');
       assert.deepEqual(p.log.ws, [], 'a route does not start the terminal replay');
       await p.shown(true);
-      await until(() => p.log.ws.length >= 1, 'replay at the first show');
+      // The route's tracker room hides the conversation, so the gallery's
+      // terminal card (lazy: it replays once it has a box) still holds; the
+      // replay starts when the reader leaves the route for the conversation.
+      await wait(400);
+      assert.deepEqual(p.log.ws, [], 'a card the route hides starts no replay at the first show');
+      await p.f.evaluate(() => { location.hash = ''; });
+      await p.f.evaluate(() => document.querySelector('#conv-user-dots .gal-dot.page').click());
+      await until(() => p.log.ws.length >= 1, 'replay once the gallery page shows').catch(async e => { console.log('DEBUG', JSON.stringify(await p.f.evaluate(() => { const c = document.querySelector('#conv-pages .bcard[data-kind="terminal"]'); const r = c && c.getBoundingClientRect(); return { r: r && [r.x, r.y, r.width, r.height], off: !!(c && c.closest('[data-cv-off]')), act: document.getElementById('conv-gal')?.getAttribute('data-cv-active'), hash: location.hash, tab: document.getElementById('grid')?.getAttribute('data-tab') }; }))); throw e; });
       await wait(800);
       assert.equal(summaries(), 1, 'the first show adds no second summary for the entered store');
       assert.equal(p.log.seen.length, 1);
@@ -192,12 +201,12 @@ async function open(browser, { framed, hash = '', hold = false, failBody = '' })
       await p.context.close();
       console.log('PASS dropped body on ' + path + ' leaves the tracker reloadable');
     }
-    // Selecting a restored chat tab on a page still held starts its replay
-    // at once, so the pane never shows an empty emulator.
+    // Selecting a restored gallery tab on a page still held starts its
+    // replay at once, so the page never shows an empty emulator.
     {
       const p = await open(browser, { framed: true });
       assert.deepEqual(p.log.ws, []);
-      await p.f.evaluate(() => document.querySelector('#ctabs [data-ctab-term="t1"]').click());
+      await p.f.evaluate(() => document.querySelector('#conv-user-dots .gal-dot.page').click());
       await until(() => p.log.ws.length >= 1, 'replay at the tab selection');
       assert.match(p.log.ws[0], /\/terminals\/t1\/ws\?from=0$/);
       await p.context.close();

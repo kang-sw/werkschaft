@@ -656,13 +656,13 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
   const convo = makeEl('div', { attrs: { id: 'convo' } });
   const entries = makeEl('div', { attrs: { id: 'r-entries' } });
   const fpane = makeEl('div', { attrs: { id: 'files' } });
-  const cterms = makeEl('div', { attrs: { id: 'cterm-panes' } });
-  const grid = makeEl('div', { attrs: { 'data-ctab': 'convo' } });
+  const grid = makeEl('div', {});
   const bDot = makeEl('span', { className: 'tdot' });
   const cDot = makeEl('span', { className: 'tdot' });
 
-  const allNodes = [bcol, board, convo, entries, fpane, cterms, grid, bDot, cDot];
-  const byId = { bcol, 'r-board': board, convo, 'r-entries': entries, files: fpane, 'cterm-panes': cterms };
+  const allNodes = [bcol, board, convo, entries, fpane, grid, bDot, cDot];
+  const byId = { bcol, 'r-board': board, convo, 'r-entries': entries, files: fpane };
+  let pageZeroOff = false;
 
   const paneShownFn = extractFn(dashSrc, 'paneShown');
   const tabShownFn = extractFn(dashSrc, 'tabShown');
@@ -686,7 +686,8 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
       return true;
     },
     paneObserver: {},
-    paneVisible: { bcol: false, convo: false, files: true, 'cterm-panes': false },
+    cvOff: id => id === 'convo' && pageZeroOff,
+    paneVisible: { bcol: false, convo: false, files: true },
     PANE: { board: 'bcol', convo: 'convo' },
     TAB: { board: 'board', entries: 'convo' },
     convo,
@@ -767,9 +768,17 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
 
   timers.flushRaf();
   assert.ok(bDot.classList.contains('on'), 'hidden board tab lights up tdot via cached paneVisible');
-  assert.ok(cDot.classList.contains('on'), 'convo ctab lights up tdot when files pane covers convo');
+  assert.ok(cDot.classList.contains('on'), 'the main dot lights while Page 0 is out of view');
   const totalRects = allNodes.reduce((sum, n) => sum + n._rectCalls, 0);
   assert.equal(totalRects, 0, 'cached paneVisible avoids getClientRects() inside flushSwapDots too');
+
+  // Page 0 hidden behind a user tab keeps #convo's geometry: cvOff decides.
+  ctx.paneVisible.convo = true;
+  ctx.paneVisible.files = false;
+  assert.equal(ctx.paneShown('convo'), true);
+  pageZeroOff = true;
+  assert.equal(ctx.paneShown('convo'), false, 'a hidden Page 0 is not shown whatever its geometry');
+  assert.equal(ctx.tabShown('convo'), false);
 });
 
 test('P1-5: dashboard-audit MutationObserver coalesces onto rAF and filters to unhydrated rows', () => {

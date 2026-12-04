@@ -435,10 +435,7 @@ test('terminal activate(c) opens no emulator for a hidden pane or unfolded card,
   const folded = card(true, 0, 0);
   ctx.activate(folded);
   assert.equal(loads, 2, 'a near folded card keeps its last-line preview emulator');
-  const tab = card(false, 0, 0); tab.isTab = true;
-  ctx.activate(tab);
-  assert.equal(loads, 3, 'a chat tab replays at its first show even while its pane is hidden');
-  return Promise.resolve().then(() => assert.equal(starts, 3));
+  return Promise.resolve().then(() => assert.equal(starts, 2));
 });
 
 test('an out-of-range time never throws out of the cached formatter, and later times still format', () => {

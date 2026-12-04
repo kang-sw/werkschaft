@@ -231,11 +231,25 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await seed(context);
         const { tab, page } = await open(context, errors);
         assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-gal')), 'narrow', theme + ' ' + vp.width + ': the narrow gallery');
-        // A phone shows one tab at a time: the board tab carries the gallery.
-        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
+        // A phone shows one column: the strip mirrors the rail (hidden) but
+        // not its +, so the cards launch from the strip's + popover there.
+        if (vp.mobile) {
+          await until(() => page.evaluate(() => document.getElementById('grid').hasAttribute('data-cv-unified') && getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none'), theme + ' 420: one column hides the rail');
+          await page.locator('#conv-tab-add').tap();
+          const pop = page.locator('#conv-add-pop');
+          await until(() => pop.locator('.gl-card[data-launch="files"]').isVisible(), 'cards in the strip + popover');
+          const inView = await pop.evaluate(p => { const r = p.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...p.querySelectorAll('.gl-card')].every(c => c.hidden || c.getBoundingClientRect().right <= r.right + 0.5); });
+          assert.equal(inView, true, theme + ' 420: the popover and its cards stay in view');
+          await pop.locator('.gl-card[data-launch="files"]').tap();
+          await until(() => page.evaluate(() => window.WsCards.convo.tabs().some(t => t.root && window.WsGallery.leaves(t.root).some(l => l.startsWith('c:')))), theme + ' 420: explorer pinned from the strip + popover');
+          assert.deepEqual(errors, [], theme + ' 420: no errors in one column');
+          done.push(theme + ' one column 420: the rail hidden; the strip + popover launches');
+          await context.close();
+          continue;
+        }
         await until(() => page.locator('#bgal .gal-rail').isVisible(), 'the narrow rail');
         assert.equal(await page.locator('#bgal[data-narrow]').count(), 1, 'data-narrow on the gallery');
-        if (vp.mobile) await plusDot(page).tap(); else await plusDot(page).click();
+        await plusDot(page).click();
         await until(() => page.evaluate(() => document.querySelector('#bgal .gal-plus').hasAttribute('data-active')), 'the + page shows');
         await until(() => launch(page, 'term').isVisible(), 'cards on the narrow + page');
         const fit = await page.evaluate(() => {
@@ -252,10 +266,9 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         assert.equal(fit.count, 4, 'four cards');
         assert.equal(fit.inside, true, theme + ' ' + vp.width + ': every card lies inside the page and keeps a usable width');
         assert.equal(fit.hOverflow, false, 'no horizontal overflow');
-        if (vp.width < 600) assert.ok(fit.columns < 4, 'the auto-fit grid folds to fewer columns on a phone, got ' + fit.columns);
         const hint = await page.locator('#bgal .gal-plus .gl-hint').isVisible();
         assert.equal(hint, true, 'the drag hint shows in the narrow view too');
-        if (vp.mobile) await launch(page, 'files').tap(); else await launch(page, 'files').click();
+        await launch(page, 'files').click();
         await until(async () => JSON.stringify(await leaves(page)).includes('"c:'), theme + ' ' + vp.width + ': explorer pinned from the narrow page');
         assert.deepEqual(errors, [], theme + ' ' + vp.width + ': no errors in the narrow view');
         done.push(theme + ' narrow ' + vp.width + ': cards fit the page (' + fit.columns + ' col, page ' + fit.plusWidth + 'px) and launch');

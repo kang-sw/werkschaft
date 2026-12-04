@@ -66,15 +66,16 @@
   function drawerWait() {
     // A lazy agents stub's data-perm stands for the rows it leaves out.
     var wait = !!doc.querySelector("#r-tree [data-lazy-tree][data-perm]") || q("#r-convlive .permwait, #r-tree .phase.permission, #r-tree .brow.perm").some(function (el) { return !el.closest(".ag-source"); });
-    var slot = doc.querySelector('#bgal .gal-dot.sys[data-sys="workpanel"]');
-    if (slot && slot.classList.contains("wait") !== wait) {
+    // The one-column strip's mirror of the rail (#conv-right-group) too.
+    q('#bgal .gal-dot.sys[data-sys="workpanel"], #conv-right-group .gal-dot.sys[data-sys="workpanel"]').forEach(function (slot) {
+      if (slot.classList.contains("wait") === wait) return;
       slot.classList.toggle("wait", wait);
       var sfx = "; " + wsT("js.drawer.waiting"), label = slot.getAttribute("aria-label") || "";
       if (label.slice(-sfx.length) === sfx) label = label.slice(0, -sfx.length);
       if (wait) label += sfx;
       slot.setAttribute("aria-label", label);
       if (slot.hasAttribute("title")) slot.title = label;
-    }
+    });
   }
 
   // wpGallery follows the gallery: each coming into view reads the shown

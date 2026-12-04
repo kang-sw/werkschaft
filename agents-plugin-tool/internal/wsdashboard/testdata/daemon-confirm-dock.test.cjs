@@ -48,6 +48,7 @@ class Node_ {
   removeChild(n) { ops.push({ op: 'remove', node: n }); this.detach(n); return n; }
   replaceChildren(...ns) { this.kids.forEach(k => { k.parentNode = null; }); this.kids = []; this.append(...ns); }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
+  closest(sel) { for (let x = this; x; x = x.parentNode) if (matchSel(x, sel)) return x; return null; }
   querySelector(sel) {
     const walk = n => { for (const k of n.kids) { if (matchSel(k, sel)) return k; const d = walk(k); if (d) return d; } return null; };
     return walk(this);
@@ -314,6 +315,29 @@ test('an in-frame tab switch (files <-> convo) re-hosts the card', () => {
   a.convo.rect = null; t.fire();
   assert.equal(t.where(), 'shell', '#convo hidden by the files tab');
   a.convo.rect = { left: 0, top: 0, width: 700, height: 600 }; t.fire();
+  assert.equal(t.where(), 'pane');
+  t.api.clear('r1');
+  assert.equal(t.active(), 0);
+});
+
+test('a conversation-gallery page switch re-hosts the card although #convo keeps its geometry', () => {
+  const t = load();
+  const a = t.mkFrame('A', { left: 300, top: 50, width: 700, height: 600 });
+  // Page 0 (#convo-shell) is hidden by visibility, so #convo keeps its box.
+  const froot = new Node_('html', a.fdoc), gal = new Node_('div', a.fdoc), shell = new Node_('div', a.fdoc);
+  gal.append(shell); shell.append(a.convo);
+  a.fdoc.documentElement = froot;
+  const byId = a.fdoc.getElementById;
+  a.fdoc.getElementById = id => (id === 'conv-gal' ? gal : byId(id));
+  t.useFrame(a);
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'pane');
+  assert.ok(t.mo().targets.includes(gal), 'the frame gallery page attribute is observed');
+  shell.setAttribute('data-cv-off', ''); t.fire();
+  assert.equal(t.where(), 'shell', 'Page 0 behind a user tab is not a pane');
+  froot.setAttribute('data-compact', '1'); t.fire();
+  assert.equal(t.where(), 'pane', 'Brain compact keeps Page 0 shown');
+  froot.removeAttribute('data-compact'); shell.removeAttribute('data-cv-off'); t.fire();
   assert.equal(t.where(), 'pane');
   t.api.clear('r1');
   assert.equal(t.active(), 0);

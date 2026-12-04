@@ -66,6 +66,8 @@ const route = p => '/w/' + p.replace(/\\/g, '/').replace(/^\//, '').split('/').m
     assert.equal(terminalPosts.length, 0, 'first visit never starts a shell');
     assert.equal((await cards('terminal')).length, 0);
     assert.equal(await page.locator('#convo, #composer, #tabbar, #r-tree, .topic, .board-overview, .board-state-filter, .board-web-slot button').count(), 0);
+    assert.equal(await page.locator('#conv-gal, #conv-strip').count(), 0, 'the worktree page has no conversation gallery or strip');
+    assert.equal(await page.locator('#files').isVisible(), true, 'the worktree page keeps its standalone Files pane');
     assert.equal(await page.locator('.fattachment button:visible').count(), 1, 'copy only; send-to-session is hidden');
     await page.locator('#files .fentry[data-entry="worktree.txt"]').dblclick();
     await page.locator('.bcard[data-kind="preview"] .pv-txt').waitFor({ state: 'visible' });

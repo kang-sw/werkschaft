@@ -105,6 +105,8 @@ func selectionProductionRuntime(t *testing.T) string {
 		t.Fatal("missing production storage initialization")
 	}
 	source += storageInit
+	// The grid binding reads cvLive from the next fragment (hoisted there).
+	source += selectionActualSource(t, read("dashboard-convo-glue.js"), nil, []string{"cvLive"}, false)
 	// #convo's scroll position is owned by ConvoScroll (dashboard-convo-scroll.js):
 	// the real controller and its convoVisible/atBottom/pinConvo/followConvo
 	// wrappers load as shipped (with no #convo in the fixture it returns its

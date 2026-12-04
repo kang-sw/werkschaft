@@ -68,10 +68,6 @@ async function leftColumn(frame) {
       await capture(tab, `worktree-${theme}.png`);
       await capture(tab, `worktree-left-${theme}.png`, await leftColumn(wt));
       await capture(sessionTab, `session-left-${theme}.png`, await leftColumn(session));
-      // The session's page-owned Files browser must also keep its flush core.
-      await session.locator('[data-ctab="files"]').click();
-      await session.locator('#files .fworkspace').waitFor();
-      assert.deepEqual(await coreMetrics(session.locator('#files')), owned);
       await wt.locator('.board-explorer').click();
       const card = wt.locator('.bcard[data-kind="explorer"] .fcard');
       await card.locator('.fentry[data-entry="worktree.txt"]').waitFor();

@@ -122,6 +122,9 @@ type messageRequest struct {
 	// message. T0: an older daemon ignores it, an older page omits it.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
 	VoiceInput      bool `json:"voiceInput,omitempty"`
+	// Steer sends the message immediately as a steering entry in a single round
+	// trip, avoiding a separate held-then-steer rewrite. T0: old daemons ignore it.
+	Steer bool `json:"steer,omitempty"`
 }
 
 // imageUpload is one new image: the browser's file name, used only in
@@ -765,7 +768,7 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 			text = joined
 		}
 	}
-	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput}
+	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput, Steer: req.Steer}
 	var name string
 	var merged bool
 	if hasBoardAnswer(req) {
@@ -783,7 +786,7 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 		return http.StatusInternalServerError, "could not hold the message"
 	}
 	// merged is always false now; the field stays for callers that read it.
-	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": merged, "textFiles": len(resolvedTxts)}
+	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": merged, "textFiles": len(resolvedTxts), "steered": entry.Steer}
 }
 
 // writeAttachments writes images and text files into attachDir as

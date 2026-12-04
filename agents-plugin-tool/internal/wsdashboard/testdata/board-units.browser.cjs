@@ -57,7 +57,15 @@ const [base, updates] = process.argv.slice(2);
     await fresh.goto(url);
     const freshPage = await sessionFrame(fresh);
     await freshPage.locator('section.topic').nth(111).waitFor({ state: 'attached' });
-    assert.deepEqual(await signature(page), await signature(freshPage), 'streamed board matches a fresh full render');
+    // A fresh page attaches every topic before it hydrates the deferred tail,
+    // so compare once that hydration settles rather than at first attach.
+    const streamed = await signature(page);
+    await freshPage.waitForFunction(want => JSON.stringify([...document.querySelectorAll('section.topic')].map(n => ({
+      key: n.dataset.topic, hash: n.dataset.th,
+      text: [...n.querySelectorAll('.entry-text')].map(e => e.textContent),
+      docs: [...n.querySelectorAll('.doc-frame')].map(e => e.getAttribute('data-srcdoc') || e.getAttribute('srcdoc'))
+    }))) === JSON.stringify(want), streamed, { timeout: 15000 }).catch(() => {});
+    assert.deepEqual(streamed, await signature(freshPage), 'streamed board matches a fresh full render');
     await capture(tab, 'browser-after.png');
     await capture(fresh, 'browser-fresh.png');
     assert.deepEqual(errors, [], 'no page errors');

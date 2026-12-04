@@ -36,7 +36,7 @@ class El {
 }
 const ctext = new El('textarea'), cchips = new El(), board = new El(), pins = new El();
 const doc = { activeElement: null, querySelector: () => null, createElement: t => new El(t), createTextNode: s => { const n = new El(); n.textContent = s; return n; }, getElementById: id => id === 'ctext' ? ctext : null, addEventListener: (_, f) => { context.click = f; } };
-const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pumpComposerFlush() {}, cexecSend: () => false, console, doc, document: doc, ctext, cchips, board, pins, galEl: pins, topics: {}, maxed: null, window: {}, closeRequests: [], bmentions: [], bselections: [], mpend: null, cimgs: null, wpicks: [], wconsoles: [], voiceInput: false, restoring: false, draftStore: null, draftDetached: false, cmdSel: null, imgs: [], boardOwn: {}, posted: [], warns: [], draftSaves: 0 });
+const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pumpComposerFlush() {}, cexecSend: () => false, console, doc, document: doc, ctext, cchips, board, pins, galEl: pins, cvPages: null, topics: {}, maxed: null, window: {}, closeRequests: [], bmentions: [], bselections: [], mpend: null, cimgs: null, wpicks: [], wconsoles: [], voiceInput: false, restoring: false, draftStore: null, draftDetached: false, cmdSel: null, imgs: [], boardOwn: {}, posted: [], warns: [], draftSaves: 0 });
 const noop = () => {};
 Object.assign(context, {
   wsT: (k, topic) => topic === undefined ? k : `${k}:${topic}`,
@@ -52,7 +52,9 @@ Object.assign(context, {
   holdSync: false, syncMarkers: noop, MARKER: '\\[Image #([1-9][0-9]{0,5})\\]'
 });
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
-vm.runInContext(['mk', 'licon', 'ibtn', 'decorate'].map(n => fn(cards, n)).join('\n') + ['validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
+const docked = cards.match(/\n  function docked\(u\) \{[^\n]+\}/);
+assert.ok(docked, 'docked sibling for decorate');
+vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'decorate'].map(n => fn(cards, n)).join('\n') + ['validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.
 vm.runInContext(dash.slice(dash.indexOf('  doc.addEventListener("click", function (e) {', dash.indexOf('// --- clicks:')), dash.indexOf('  // --- link actions:')), context);
