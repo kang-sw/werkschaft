@@ -242,7 +242,7 @@ export function createTermController(deps: TermControllerDeps): TermController {
 
     viewEl.addEventListener("mouseover", function (ev) {
       if (isTermNarrow()) return;
-      var chip = (ev.target as Element | null)?.closest?.<TermChipElement>(".wsv-term-chip");
+      const chip = (ev.target as Element | null)?.closest?.<TermChipElement>(".wsv-term-chip");
       if (!chip || !viewEl.contains(chip)) return;
       if (termHoverCloseTimer) { global.clearTimeout(termHoverCloseTimer); termHoverCloseTimer = null; }
       if (termState.pinned && termState.anchorEl !== chip) return;

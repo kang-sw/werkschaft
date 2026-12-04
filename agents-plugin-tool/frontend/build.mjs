@@ -78,6 +78,7 @@ function pruneStale(entries) {
   const keep = new Set(entries.map((e) => path.basename(e, ".ts") + ".mjs"));
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
+  keep.add("ws-view-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -189,6 +190,13 @@ const wordNavOptions = {
   footer: { js: "window.WsMacWordNav.install(document);" },
 };
 
+// Opaque-origin view frames require synchronous classic script registration.
+const wsViewClassicOptions = {
+  ...options,
+  entryPoints: { "ws-view-classic": path.join(srcDir, "ws-view", "classic.ts") },
+  format: "iife",
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -198,8 +206,10 @@ if (args.has("--watch")) {
   if (!siteTarget) {
     const classic = await esbuild.context(classicOptions);
     const wordNav = await esbuild.context(wordNavOptions);
+    const wsViewClassic = await esbuild.context(wsViewClassicOptions);
     await classic.watch();
     await wordNav.watch();
+    await wsViewClassic.watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -211,10 +221,11 @@ if (args.has("--watch")) {
   if (!siteTarget) {
     await esbuild.build(classicOptions);
     await esbuild.build(wordNavOptions);
+    await esbuild.build(wsViewClassicOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 2)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 3)} bundle(s) in ${ms}ms`);
 }

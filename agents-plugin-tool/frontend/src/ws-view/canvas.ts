@@ -196,7 +196,7 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
   }
 
   function rebuildMinimap() {
-    var SVG_NS = "http://www.w3.org/2000/svg";
+    const SVG_NS = "http://www.w3.org/2000/svg";
     var vw = viewport.clientWidth, vh = viewport.clientHeight;
     var pad = computePadding();
     var k = camMode === "100" ? 1 : cam.k;
