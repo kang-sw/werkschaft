@@ -3,6 +3,8 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,6 +141,7 @@ func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
 		{"compaction", "openrouter", true, false, false},
 		{"summarizer", "openai", true, false, false},
 		{"rig-studio", "openrouter", true, false, true},
+		{"rig-studio-non-ephemeral", "openrouter", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			captured := make(chan werk.Request, 1)
@@ -150,6 +153,38 @@ func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
 			spec := StartSpec{Dir: dir, Root: dir, Cwd: dir, Model: "research", Provider: tc.provider, PermissionLevel: PermissionReadOnly, Ephemeral: tc.ephemeral, WebResearchOnly: tc.web}
 			if tc.rig {
 				spec.Lead = &LeadSpec{RigStudio: true}
+				if !tc.ephemeral {
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+						var call struct {
+							Method string
+							ID     json.RawMessage
+						}
+						_ = json.NewDecoder(req.Body).Decode(&call)
+						if call.Method == "notifications/initialized" {
+							w.WriteHeader(http.StatusAccepted)
+							return
+						}
+						var result any = map[string]any{}
+						if call.Method == "tools/list" {
+							result = map[string]any{"tools": []any{}}
+						}
+						w.Header().Set("Content-Type", "application/json")
+						_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": result})
+					}))
+					t.Cleanup(srv.Close)
+					spec.MCPSession = &MCPSession{URL: srv.URL, Token: "secret"}
+				}
+				opts := wsconfig.Options{ConfigHome: dir, CacheHome: dir, RepoRoot: dir}
+				resolver := wsconfig.NewResolver(opts, wsconfig.WerkWebSearchDefaults(), nil, nil)
+				for key, value := range map[string]string{
+					wsconfig.ItemWerkWebSearch:   "true",
+					wsconfig.ItemWerkWebSearchSIWC: "true",
+				} {
+					if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				spec.sessionConfig = func() (wsconfig.Options, wsconfig.SessionReader, string) { return opts, nil, "" }
 			}
 			if tc.web {
 				// A web-only direct loop must ignore even a supplied MCP endpoint.
@@ -187,6 +222,22 @@ func TestWerkWebResearchSearchAndIsolation(t *testing.T) {
 			if len(req.Tools) != 0 {
 				t.Fatalf("web-only/ephemeral tools=%+v", req.Tools)
 			}
+			if tc.rig {
+				if !tc.ephemeral {
+					spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:1/must-not-connect", Token: "secret"}
+				}
+				opts := wsconfig.Options{ConfigHome: dir, CacheHome: dir, RepoRoot: dir}
+				resolver := wsconfig.NewResolver(opts, wsconfig.WerkWebSearchDefaults(), nil, nil)
+				for key, value := range map[string]string{
+					wsconfig.ItemWerkWebSearch:   "true",
+					wsconfig.ItemWerkWebSearchSIWC: "true",
+				} {
+					if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				spec.sessionConfig = func() (wsconfig.Options, wsconfig.SessionReader, string) { return opts, nil, "" }
+			}
 			if tc.web {
 				uses, results, engine := 3, 7, "parallel"
 				if tc.name == "default-policy" {
@@ -213,6 +264,8 @@ func (k webResearchKeys) EnsurePlaybookChild(root, key string, _ PlaybookCredent
 func webResearchHarness(t *testing.T) *harness {
 	t.Helper()
 	h, _ := agentHarness(t, func(o *Options) {
+		o.ExplicitHome = t.TempDir()
+		o.SlotAuthPreflight = func(string, string) error { return nil }
 		o.TierRoles = func() ([]wsconfig.TierRole, error) {
 			return []wsconfig.TierRole{{Name: WebResearchTierRole, Size: "small"}}, nil
 		}
@@ -308,5 +361,79 @@ func TestWebResearchScratchAndInstructions(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	if err != nil || string(raw) != "web prompt\n" {
 		t.Fatalf("instructions=%q %v", raw, err)
+	}
+}
+
+func TestWebResearchScratchCleanupOnCreateFailureAndPurge(t *testing.T) {
+	h := webResearchHarness(t)
+	scratchRoot := webResearchScratchRoot(h.dir)
+
+	// Failed Spawn after PrepareWebResearchScratchDir must clean up its scratch dir.
+	if _, err := h.runner.Spawn(SpawnSpec{
+		WebResearchOnly: true,
+		Profile:         "missing-profile",
+		Root:            h.root,
+		Prompt:          "research",
+		PermissionLevel: PermissionReadOnly,
+	}); err == nil {
+		t.Fatal("expected Spawn with unknown profile to fail")
+	}
+	entries, err := os.ReadDir(scratchRoot)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed Spawn left scratch dirs behind: %v", entries)
+	}
+
+	// Closing a WebResearchOnly session retains its scratch while resumable; permanent
+	// purge removes it.
+	st, err := h.runner.Spawn(SpawnSpec{
+		WebResearchOnly:    true,
+		Profile:            AgentWorkerProfile(BackendClaude),
+		Root:               h.root,
+		Prompt:             "research",
+		Tier:               "small",
+		Parent:             &leadParent,
+		PermissionLevel:    PermissionReadOnly,
+		delegatedAuthority: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := h.runner.RecordByReplyID(st.ID)
+	if !ok || rec.Cwd == "" {
+		t.Fatalf("expected WebResearchOnly scratch cwd, got %+v ok=%v", rec, ok)
+	}
+	if _, err := os.Stat(rec.Cwd); err != nil {
+		t.Fatalf("scratch dir missing before close: %v", err)
+	}
+	if _, err := h.runner.CloseConversation(st.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rec.Cwd); err != nil {
+		t.Fatalf("scratch dir should remain while closed session is resumable: %v", err)
+	}
+	h.runner.forget(st.ID)
+	if _, err := os.Stat(rec.Cwd); !os.IsNotExist(err) {
+		t.Fatalf("scratch dir %s survived permanent purge: %v", rec.Cwd, err)
+	}
+
+	// Ownership-safe path check must refuse deleting scratchRoot itself or external paths.
+	externalDir := t.TempDir()
+	sentinel := filepath.Join(externalDir, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, protected := range []string{scratchRoot, h.dir, externalDir} {
+		if err := removeOwnedWebResearchScratchDir(h.dir, protected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("protected external file was removed: %v", err)
+	}
+	if _, err := os.Stat(scratchRoot); err != nil {
+		t.Fatalf("scratchRoot itself should not be deleted: %v", err)
 	}
 }

@@ -43,16 +43,14 @@ type turnSearchBudget struct {
 }
 
 func newTurnSearchBudget(provider wscred.ProviderID, dialect string, policy WebSearchPolicy, priorUsed int) *turnSearchBudget {
-	if dialect != "" || !policy.Enabled || policy.MaxUses <= 0 {
-		return &turnSearchBudget{}
+	cfg := wsconfig.WerkWebSearchConfig{
+		Enabled:    policy.Enabled,
+		MaxUses:    policy.MaxUses,
+		MaxResults: policy.MaxResults,
+		Engine:     policy.Engine,
+		SIWC:       policy.SIWC,
 	}
-	switch provider {
-	case wscred.ProviderOpenRouter:
-	case wscred.ProviderOpenAI:
-		if !policy.SIWC {
-			return &turnSearchBudget{}
-		}
-	default:
+	if dialect != "" || !wsconfig.WerkProviderSupportsWebSearch(string(provider), cfg) {
 		return &turnSearchBudget{}
 	}
 	engine := strings.ToLower(strings.TrimSpace(policy.Engine))

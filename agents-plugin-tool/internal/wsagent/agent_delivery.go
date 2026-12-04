@@ -777,6 +777,11 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 		fmt.Fprintf(r.opts.Log, "agent %s: delete: %v\n", id, err)
 		return false
 	}
+	if rec.WebResearchOnly && rec.Cwd != "" {
+		if err := removeOwnedWebResearchScratchDir(r.opts.Dir, rec.Cwd); err != nil {
+			fmt.Fprintf(r.opts.Log, "agent %s: delete scratch: %v\n", id, err)
+		}
+	}
 	r.deleteDurableRecord(rec)
 	r.deleteMetaSession(id)
 	return true

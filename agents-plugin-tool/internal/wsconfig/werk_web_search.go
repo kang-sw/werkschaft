@@ -97,6 +97,31 @@ func ResolveWerkWebSearch(resolver *Resolver, sessionKey string) WerkWebSearchCo
 	return cfg
 }
 
+// EffectiveWerkProvider maps an empty tier provider to WerkDefaultProvider.
+func EffectiveWerkProvider(provider string) string {
+	if provider == "" {
+		return WerkDefaultProvider
+	}
+	return provider
+}
+
+// WerkProviderSupportsWebSearch reports whether provider supports Werk
+// server-side web search under cfg. Empty provider strings return false;
+// callers with tier defaults should pass EffectiveWerkProvider(provider).
+func WerkProviderSupportsWebSearch(provider string, cfg WerkWebSearchConfig) bool {
+	if !cfg.Enabled || cfg.MaxUses <= 0 || IsLocalWerkProvider(provider) {
+		return false
+	}
+	switch provider {
+	case WerkDefaultProvider:
+		return true
+	case WerkOpenAIProvider:
+		return cfg.SIWC
+	default:
+		return false
+	}
+}
+
 func parseConfigBool(raw string) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "true", "on", "1", "yes":
