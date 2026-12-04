@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 const { environment, flush, nodes, USAGE_SOURCE, groups } = require('./testdata/usage-quota-fixture.cjs');
 
@@ -224,10 +226,8 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
   assert.ok(nodes(pop.el, '.up-ser').every(n => n.className.includes('is-preview-base')), 'active series dimmed to faint baseline');
   const liveCells = nodes(claudeRow, '.up-nc-live');
   const workCells = nodes(claudeRow, '.up-nc-prev').filter(n => n.attributes['data-preview-slot'] === 'work');
-  assert.ok(liveCells.every(c => c.hidden), 'live cells hidden during preview');
-  assert.ok(workCells.every(c => !c.hidden), 'cached work cells shown during preview');
-  assert.ok(workCells[0].textContent.includes('71%'));
-  assert.ok(workCells[1].textContent.includes('33%'));
+  assert.ok(liveCells.every(c => !c.hidden), 'S2 live cells remain visible during preview');
+  assert.equal(workCells.length, 0, 'retired hidden preview cells are not built');
 
   // Leave Work -> restores active view cleanly
   workPill.emit('mouseleave');
@@ -243,13 +243,8 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
   const noCacheCallouts = nodes(pop.el, '.up-nocache-callout').filter(c => !c.hidden);
   assert.equal(noCacheCallouts.length, 2);
   assert.ok(noCacheCallouts[0].textContent.includes('캐시 없음 · 클릭해 전환 후 조회'));
-  const noCacheRow = nodes(claudeRow, '.up-hr-nocache').find(n => n.attributes['data-preview-slot'] === 'personal');
-  assert.equal(noCacheRow.hidden, false);
-  assert.ok(noCacheRow.textContent.includes('캐시 없음 · 클릭해 전환 후 조회'));
-
-  // Blur restores active view
+  assert.equal(nodes(claudeRow, '.up-hr-nocache').length, 0);
   personalPill.emit('blur');
-  assert.equal(noCacheRow.hidden, true);
   assert.ok(liveCells.every(c => !c.hidden));
 
   // Background redraw while hovering clears preview so rebuilt pills cannot stick previewState
@@ -585,4 +580,69 @@ test('session placement defaults follow Werk until user choice persists across r
   pop.el.querySelector('.up-sess-hd').emit('click'); check(false, true);
   await redraw(true); check(true, true);
   pop.close(); pop.open(); await flush(); check(true, true);
+});
+
+test('S1/S2 group previews select cached AgY groups and toggle record layers without I/O or rebuilds', () => {
+  const charts = fs.readFileSync(path.join(__dirname, 'assets/usage-charts.js'), 'utf8');
+  const node = () => ({ classes: new Set(), hidden: true });
+  const panels = [{}, {}];
+  const items = ['agyg', 'agyc', 'claude'].map(k => ({ k, el: node() }));
+  const preview = ['agyg', 'agyc'].map(k => ({ k, h: 'agy', slot: 'work', el: node() }));
+  const callouts = panels.flatMap(panel => preview.map(p => ({ pH: p.h, pS: p.slot, k: p.k, panel, el: node() })));
+  const rows = [
+    { k: 'agyg', h: null, slot: null, g: null, el: node() },
+    { k: null, h: 'agy', slot: 'work', g: null, el: node() },
+    { k: 'agyg', h: 'agy', slot: 'work', g: 'gemini', el: node() },
+    { k: 'agyc', h: 'agy', slot: 'work', g: 'claude_gpt', el: node() },
+    { k: 'claude', h: 'claude', slot: 'other', g: null, el: node() }
+  ];
+  const rec = percent => ({ asOf: 100, windows: [{ kind: 'five_hour', percent, resetsAt: 1000 }], samples: [] });
+  const gemini = rec(20), claude = rec(70);
+  const ctx = {
+    data: { slotPreviews: { agy: { work: { groups: { gemini, claude_gpt: claude } } } } },
+    accountData: { slots: { agy: [{ id: 'default', active: true }, { id: 'work' }, { id: 'empty' }] } },
+    popover: {}, previewState: null, focusKey: null, focusLocked: false, lastHoverTarget: null,
+    lastAppliedVisSig: null, lastPlacedW: 0, lastPlacedH: 0, rowCache: rows,
+    chartCache: { focusLayers: [], seriesLayers: items, pinLayers: items, previewLayers: preview, callouts },
+    toggleCls(el, k, on) { if (on) el.classes.add(k); else el.classes.delete(k); },
+    t: x => x,
+    place() { throw Error('unexpected placement'); },
+    fetch() { throw Error('unexpected fetch'); },
+    el() { throw Error('unexpected DOM rebuild'); }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(charts, ctx);
+  ctx.buildSeriesFromWindow = (def, entry, w) => ({ def, entry, w });
+  assert.equal(ctx.previewRecord('agy', 'work', 'gemini'), gemini);
+  assert.equal(ctx.previewRecord('agy', 'work', 'claude_gpt'), claude);
+  assert.equal(ctx.previewSeries(ctx.DEFS[2], 'work', 'five_hour', 200).w.percent, 20);
+  assert.equal(ctx.previewSeries(ctx.DEFS[3], 'work', 'five_hour', 200).w.percent, 70);
+  assert.equal(ctx.previewSeries(ctx.DEFS[2], 'empty', 'five_hour', 200), null);
+  const inactive = ctx.inactiveSlotsList();
+  assert.equal(inactive.filter(x => x.slotId === 'work').length, 2);
+  assert.equal(inactive.filter(x => x.slotId === 'empty').length, 1);
+  const has = (item, k) => item.el.classes.has(k);
+  ctx.setPreview('agy', 'work');
+  assert.ok(preview.every(x => has(x, 'is-preview-on')));
+  assert.ok(items.slice(0, 2).every(x => has(x, 'is-preview-base')));
+  assert.ok(has(items[2], 'is-dim'));
+  assert.equal(callouts.filter(x => !x.el.hidden).length, 2, 'one callout per panel');
+  assert.ok(has(rows[0], 'is-dim'));
+  assert.ok(rows.slice(1, 4).every(x => has(x, 'is-previewing') && has(x, 'is-focus')));
+  ctx.setPreview('agy', 'work', 'claude_gpt');
+  assert.equal(has(preview[0], 'is-preview-on'), false);
+  assert.equal(has(preview[1], 'is-preview-on'), true);
+  assert.equal(has(items[0], 'is-preview-base'), false);
+  assert.equal(has(items[1], 'is-preview-base'), true);
+  assert.equal(has(rows[2], 'is-previewing'), false);
+  assert.equal(has(rows[2], 'is-dim'), true);
+  assert.equal(has(rows[1], 'is-previewing'), true);
+  assert.ok(callouts.filter(x => !x.el.hidden).every(x => x.k === 'agyc'));
+  ctx.setPreview(null, null);
+  ctx.setFocus('agyg');
+  assert.equal(has(rows[0], 'is-focus'), true);
+  assert.ok(rows.slice(1).every(x => has(x, 'is-dim')));
+  ctx.setPreview('pi-rpc', 'other');
+  assert.ok(preview.every(x => !has(x, 'is-preview-on')));
+  assert.ok(items.every(x => !has(x, 'is-preview-base')));
 });

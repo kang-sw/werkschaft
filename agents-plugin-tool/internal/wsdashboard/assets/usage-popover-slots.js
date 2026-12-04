@@ -61,7 +61,7 @@
       if (!e && !slots.some(function (s) { return s && !s.implicit; })) return null;
       var r = el("div", "up-hr");
       r.setAttribute("data-k", def.k);
-      var rec = { k: def.k, el: r, liveCells: [], liveStatus: [], prevCells: [], nocacheEls: [] };
+      var rec = { el: r, k: def.k, h: null, slot: null, g: null };
       var id = el("div", "up-hr-id");
       id.appendChild(hbadge(def, false));
       var displayName = def.harness === "codex" && e && e.harness === "codex_openai" ? localizedEntryName(e)
@@ -81,40 +81,16 @@
         pendEl.appendChild(sp);
         pendEl.appendChild(el("span", "", t("pending")));
         r.appendChild(pendEl);
-        rec.liveStatus.push(pendEl);
       } else if (!s5 && !s7) {
         var st = el("div", "up-hr-status up-hr-status-live");
         st.appendChild(el("span", "", e ? statusText(e.status) : t("unavailable")));
         if (e && e.status === "sign-in required" && !def.group) st.appendChild(buildAuthCta());
         r.appendChild(st);
-        rec.liveStatus.push(st);
       } else {
         var l5 = buildNumCell(s5, "five_hour", now, "up-nc-live", null);
         var l7 = buildNumCell(s7, "seven_day", now, "up-nc-live", null);
         r.appendChild(l5);
         r.appendChild(l7);
-        rec.liveCells.push(l5, l7);
-      }
-      // Pre-built inactive slot preview cells (hidden until pill hover/focus).
-      if (withSlots && switcherOn && slots.length > 1) {
-        slots.forEach(function (slot) {
-          if (slot.active) return;
-          var p5 = previewSeries(def, slot.id, "five_hour", now);
-          var p7 = previewSeries(def, slot.id, "seven_day", now);
-          if (p5 || p7) {
-            var c5 = buildNumCell(p5, "five_hour", now, "up-nc-prev", { "data-preview-slot": slot.id });
-            var c7 = buildNumCell(p7, "seven_day", now, "up-nc-prev", { "data-preview-slot": slot.id });
-            c5.hidden = true; c7.hidden = true;
-            r.appendChild(c5); r.appendChild(c7);
-            rec.prevCells.push({ slot: slot.id, el: c5 }, { slot: slot.id, el: c7 });
-          } else {
-            var nc = el("div", "up-hr-status up-hr-nocache", t("previewNoCache"));
-            nc.setAttribute("data-preview-slot", slot.id);
-            nc.hidden = true;
-            r.appendChild(nc);
-            rec.nocacheEls.push({ slot: slot.id, el: nc });
-          }
-        });
       }
       if (rowCache) rowCache.push(rec);
       return r;
