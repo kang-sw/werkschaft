@@ -44,6 +44,10 @@ type Snapshot struct {
 	// GlobalMemosMigrated reports whether the 1-time idempotent migration from
 	// per-workspace memos into global_memos has already recorded completion.
 	GlobalMemosMigrated bool
+	// GlobalPanels holds machine-global pinned gallery panels in display order.
+	GlobalPanels []GlobalPanelRow
+	// GlobalLaunchPresets holds machine-global saved launcher presets in display order.
+	GlobalLaunchPresets []GlobalLaunchPresetRow
 	// ImportIssues lists legacy paths whose import status was invalid or future
 	// (keyed by dashboard-relative slash path, e.g. "plan-usage-history.json"),
 	// so owners keep schema/error protection without re-reading legacy files.
@@ -160,6 +164,23 @@ type GlobalMemo struct {
 	ID              string
 	SourceWorkspace string
 	Body            json.RawMessage
+}
+
+// GlobalPanelRow is one machine-global pinned gallery panel in display order.
+type GlobalPanelRow struct {
+	Position        int
+	PanelID         string
+	Kind            string
+	SourceWorkspace string
+	Body            json.RawMessage
+}
+
+// GlobalLaunchPresetRow is one machine-global saved launcher preset in display order.
+type GlobalLaunchPresetRow struct {
+	Position int
+	PresetID string
+	Kind     string
+	Body     json.RawMessage
 }
 
 // BootstrapStaleDismissalKey keys a version-scoped stale-bootstrap dismissal
@@ -534,6 +555,26 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.GlobalMemosMigrated = one == 1
+			return nil
+		}},
+		{`SELECT position, panel_id, kind, source_workspace, body_json FROM global_panels ORDER BY position`, func(r scanner) error {
+			var row GlobalPanelRow
+			var body []byte
+			if err := r.Scan(&row.Position, &row.PanelID, &row.Kind, &row.SourceWorkspace, &body); err != nil {
+				return err
+			}
+			row.Body = body
+			snap.GlobalPanels = append(snap.GlobalPanels, row)
+			return nil
+		}},
+		{`SELECT position, preset_id, kind, body_json FROM global_launch_presets ORDER BY position`, func(r scanner) error {
+			var row GlobalLaunchPresetRow
+			var body []byte
+			if err := r.Scan(&row.Position, &row.PresetID, &row.Kind, &body); err != nil {
+				return err
+			}
+			row.Body = body
+			snap.GlobalLaunchPresets = append(snap.GlobalLaunchPresets, row)
 			return nil
 		}},
 	}

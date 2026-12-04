@@ -110,7 +110,7 @@ func (d *Daemon) handleWeb(w http.ResponseWriter, r *http.Request, replyID, rest
 	case "":
 		d.serveWebFrame(w, r, replyID, id)
 	case "beat":
-		d.webBeat(w, r, id)
+		d.webBeat(w, r, replyID, id)
 	default:
 		http.NotFound(w, r)
 	}
@@ -130,10 +130,14 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
-	s, ok := d.webSession(replyID)
-	if !ok {
-		http.Error(w, "unknown session", http.StatusNotFound)
-		return
+	var s Session
+	if replyID != LocalBrowseAnchor {
+		var ok bool
+		s, ok = d.webSession(replyID)
+		if !ok {
+			http.Error(w, "unknown session", http.StatusNotFound)
+			return
+		}
 	}
 	var req struct {
 		URL  string `json:"url"`
@@ -141,6 +145,10 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, webRequestLimit)).Decode(&req); err != nil || (req.URL == "") == (req.Path == "") {
 		http.Error(w, "the body names a url or a path", http.StatusBadRequest)
+		return
+	}
+	if replyID == LocalBrowseAnchor && req.Path != "" {
+		http.Error(w, "host web card supports url targets only", http.StatusBadRequest)
 		return
 	}
 	var (
@@ -170,7 +178,7 @@ func (d *Daemon) registerWeb(w http.ResponseWriter, r *http.Request, replyID str
 	writeJSON(w, http.StatusOK, webRegistration{ID: e.id, Kind: kind, Base: e.base, Path: inner})
 }
 
-func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, id string) {
+func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, replyID, id string) {
 	local, own := TrustedWrite(r)
 	if !local {
 		http.NotFound(w, r)
@@ -184,11 +192,22 @@ func (d *Daemon) webBeat(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
+	if replyID == LocalBrowseAnchor && !d.web.isDevTarget(id) {
+		http.Error(w, "unknown web card target", http.StatusNotFound)
+		return
+	}
 	if !d.web.heartbeat(id) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (g *webRegistry) isDevTarget(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e := g.byID[id]
+	return e != nil && e.target != nil
 }
 
 // webSession is the indexed session replyID, which has a root.
@@ -213,12 +232,21 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 		return
 	}
 	host := canonicalLoopback(r.Host)
-	if _, ok := d.webSession(replyID); !ok || host == "" {
+	if host == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if replyID == LocalBrowseAnchor {
+		if !d.web.isDevTarget(id) {
+			http.Error(w, "unknown web card target", http.StatusNotFound)
+			return
+		}
+	} else if _, ok := d.webSession(replyID); !ok {
 		http.NotFound(w, r)
 		return
 	}
 	e, port, err := d.web.frame(id)
-	if e == nil {
+	if e == nil || (replyID == LocalBrowseAnchor && e.target == nil) {
 		http.Error(w, "unknown web card target", http.StatusNotFound)
 		return
 	}
