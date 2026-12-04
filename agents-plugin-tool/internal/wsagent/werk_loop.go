@@ -171,7 +171,7 @@ func validateWerkStart(spec StartSpec) error {
 	default:
 		return errors.New("werk backend: a permission level is required")
 	}
-	if !spec.Ephemeral {
+	if !spec.Ephemeral && !spec.WebResearchOnly {
 		if s := spec.MCPSession; s == nil || s.URL == "" || s.Token == "" {
 			return errors.New("werk backend: an authenticated MCP session is required")
 		}
@@ -272,16 +272,20 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
 		cfg.SummarizeCompaction = spec.summarizeCompaction
-		if !rigStudio {
+		if !rigStudio && !spec.WebResearchOnly {
 			cfg.Skills = discoverWerkSkills(spec)
 		}
 		cfg.RecoverExec = spec.recoverExec
-		cfg.WS = &werk.MCP{URL: spec.MCPSession.URL, Token: spec.MCPSession.Token, Version: werk.ProtocolVersion}
+		if !spec.WebResearchOnly && spec.MCPSession != nil {
+			cfg.WS = &werk.MCP{URL: spec.MCPSession.URL, Token: spec.MCPSession.Token, Version: werk.ProtocolVersion}
+		}
 		if spec.compactState != nil {
 			cfg.CompactionState = func(since time.Time) werk.CompactionState { return werk.CompactionState(spec.compactState(since)) }
 		}
-		cfg.RereadFiles = func(paths []string, maxBytes int64) map[string]string {
-			return wsdashboard.ReadWorktreeTextFiles(spec.Root, paths, maxBytes)
+		if !spec.WebResearchOnly {
+			cfg.RereadFiles = func(paths []string, maxBytes int64) map[string]string {
+				return wsdashboard.ReadWorktreeTextFiles(spec.Root, paths, maxBytes)
+			}
 		}
 		if cfg.Lead {
 			cfg.Approve = p.requestApproval
@@ -291,7 +295,16 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 	cfg.NormalizeEffort = spec.normalizeWerkEffort
 	cfg.OmitReasoning = spec.omitWerkReasoning
 	cfg.OnEffortUnsupported = spec.onWerkEffortUnsupported
-	if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) {
+	if spec.WebResearchOnly {
+		cfg.WebSearch = func() werk.WebSearchPolicy {
+			policy := werk.DefaultWebSearchPolicy()
+			if spec.sessionConfig != nil {
+				policy = resolveWerkWebSearchPolicy(spec.sessionConfig)()
+			}
+			policy.Enabled, policy.SIWC = true, true
+			return policy
+		}
+	} else if !spec.Ephemeral && spec.sessionConfig != nil && (spec.Lead == nil || !spec.Lead.RigStudio) {
 		cfg.WebSearch = resolveWerkWebSearchPolicy(spec.sessionConfig)
 	} else {
 		// Ephemeral sessions, Rig Studio sessions, and private fixed-profile

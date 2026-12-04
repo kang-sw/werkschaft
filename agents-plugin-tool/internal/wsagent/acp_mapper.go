@@ -56,22 +56,22 @@ type acpMapper struct {
 
 	// outstanding tracks this daemon's prompt IDs. inTurn spans first
 	// content through the prompt response or the unsolicited wakeup timer.
-	outstanding     map[string]bool
-	recoveryText    map[string]string
-	recoveryOrder   []string
-	steerText       map[string]string
-	steerOrder      []string
-	recoveredSteers []string
+	outstanding             map[string]bool
+	recoveryText            map[string]string
+	recoveryOrder           []string
+	steerText               map[string]string
+	steerOrder              []string
+	recoveredSteers         []string
 	inTurn                  bool
 	unsolicitedTurn         bool
 	untrackedTurn           bool
 	untrackedWasUnsolicited bool
-	wakeStepHadText bool
-	wakeSawUsage    bool
-	openCalls       map[string]bool
-	pendingTools    map[string]bool
-	openBg          map[string]bool
-	bgCalls         map[string]bool
+	wakeStepHadText         bool
+	wakeSawUsage            bool
+	openCalls               map[string]bool
+	pendingTools            map[string]bool
+	openBg                  map[string]bool
+	bgCalls                 map[string]bool
 	// cutover marks a process started under the exec cutover: its
 	// run_command calls are refused, so no background command is tracked
 	// (openBg, bgCalls), and requested and ranUnrequested correlate the
@@ -106,9 +106,10 @@ type acpMapper struct {
 	// (the dialect's subagent launch tool) to rows; a worker's emits none.
 	// nativeLaunch holds the launch calls that have not reported a final
 	// status yet, so a failed launch can end its row.
-	lead         bool
-	ephemeral    bool
-	nativeLaunch map[string]bool
+	lead            bool
+	ephemeral       bool
+	webResearchOnly bool
+	nativeLaunch    map[string]bool
 
 	// lastContext retains the latest usage_update context so KindStatus rate
 	// events preserve it instead of clearing Usage.Context.
@@ -494,6 +495,29 @@ func (m *acpMapper) request(msg acpMessage, replies lineReplies, now int64) []Ev
 		id = "rpc:" + string(raw)
 	}
 	_, replaying := replies.(silentReplies)
+	if m.webResearchOnly {
+		allowed := acpWebResearchPermissionAllowed(p.ToolCall.Name, p.ToolCall.Kind, p.ToolCall.Title)
+		kinds, decision := []string{"reject_once"}, "auto-denied"
+		if allowed {
+			kinds, decision = []string{"allow_once", "allow_always"}, "auto-approved"
+		}
+		outcome := map[string]any{"outcome": "cancelled"}
+		selected := false
+		for _, kind := range kinds {
+			for _, option := range p.Options {
+				if option.Kind == kind {
+					outcome = map[string]any{"outcome": "selected", "optionId": option.OptionID}
+					selected = true
+					break
+				}
+			}
+			if selected {
+				break
+			}
+		}
+		replies.send(map[string]any{"jsonrpc": "2.0", "id": raw, "result": map[string]any{"outcome": outcome}})
+		return []Event{{Notice: m.d.label() + " web research " + decision + " permission request for " + cmp.Or(p.ToolCall.Name, p.ToolCall.Title)}}
+	}
 	if m.ephemeral {
 		// Ephemeral sessions have no interactive approver: deny immediately so
 		// ACP permission requests never stall until caller Timeout.
@@ -540,6 +564,20 @@ func (m *acpMapper) request(msg acpMessage, replies lineReplies, now int64) []Ev
 		tool = p.ToolCall.Title
 	}
 	return append(out, Event{Approval: &ApprovalRequest{ID: id, Tool: tool, Kind: p.ToolCall.Kind, Input: input, Description: p.ToolCall.Title, ToolUseID: p.ToolCall.ToolCallID, StartedAt: now}})
+}
+
+// ACP read/search kinds also describe local file tools. Only exact native web
+// names qualify; a nameless fetch needs a concrete HTTP URL as its title.
+func acpWebResearchPermissionAllowed(name, kind, title string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		name = strings.ToLower(strings.TrimSpace(title))
+	}
+	switch name {
+	case "search_web", "web_search", "websearch", "read_url_content", "web_fetch", "webfetch", "fetch_url", "fetch", "view_web_document":
+		return true
+	}
+	return strings.TrimSpace(kind) == "fetch" && (strings.HasPrefix(name, "https://") || strings.HasPrefix(name, "http://"))
 }
 
 // response maps the answer to a request ws wrote: a prompt's ends the turn

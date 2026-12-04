@@ -27,6 +27,7 @@ type ClaudeBackend struct {
 
 func (b ClaudeBackend) registration() (string, BackendRegistration) {
 	return BackendClaude, BackendRegistration{
+		WebResearch:      WebResearchPolicy{Priority: 1},
 		Backend:          b,
 		LeadProfile:      LeadProfileClaude,
 		PermissionModes:  LeadPermissionModes,
@@ -332,8 +333,29 @@ func claudeEphemeralArgs(spec StartSpec) []string {
 	return args
 }
 
+// claudeWebResearchArgs keeps the isolated settings of lightweight helpers,
+// but enables only the two native web tools for persistent and ephemeral use.
+func claudeWebResearchArgs(spec StartSpec) []string {
+	args := claudeEphemeralArgs(spec)
+	args[slices.Index(args, "--tools")+1] = "WebSearch,WebFetch"
+	if !spec.Ephemeral {
+		for _, flag := range []string{"--no-session-persistence", "--include-partial-messages"} {
+			i := slices.Index(args, flag)
+			args = slices.Delete(args, i, i+1)
+		}
+		if spec.SessionID != "" {
+			args = append(args, "--resume", spec.SessionID)
+		}
+	}
+	// Variadic: keep this last.
+	return append(args, "--allowedTools", "WebSearch", "WebFetch")
+}
+
 // claudeArgs is the claude command line for spec, without the executable.
 func claudeArgs(spec StartSpec) ([]string, error) {
+	if spec.WebResearchOnly {
+		return claudeWebResearchArgs(spec), nil
+	}
 	if spec.Ephemeral {
 		return claudeEphemeralArgs(spec), nil
 	}
@@ -628,6 +650,10 @@ func checkClaudeInit(init claudeInit, spec StartSpec) error {
 
 // Start launches the claude process for spec.
 func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	if spec.WebResearchOnly {
+		spec.PermissionLevel = PermissionReadOnly
+		spec.Lead, spec.MCPSession, spec.WSMCP = nil, nil, nil
+	}
 	if spec.Ephemeral {
 		spec.Lead = nil
 		spec.Holder = nil

@@ -141,7 +141,7 @@ func (p *acpProcess) openSession(ctx context.Context, spec StartSpec) error {
 		ctx = context.Background()
 	}
 	mcpServers := []any{}
-	if !spec.Ephemeral && spec.MCPSession != nil {
+	if !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession != nil {
 		mcpServers = []any{acpHTTPServer(spec.MCPSession)}
 	}
 	params := map[string]any{"cwd": spec.workDir(), "mcpServers": mcpServers}
@@ -156,7 +156,7 @@ func (p *acpProcess) openSession(ctx context.Context, spec StartSpec) error {
 	// An ephemeral session appends its caller's system prompt; any other the
 	// dialect's own session rule.
 	extra := ""
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.WebResearchOnly {
 		extra = strings.TrimSpace(spec.SystemPrompt)
 	} else {
 		extra = p.m.d.instructions(spec)
@@ -179,7 +179,7 @@ func (p *acpProcess) openSession(ctx context.Context, spec StartSpec) error {
 	if _, err := p.callContext(ctx, kind, method, params, p.m.d.timing().session); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
-	if !spec.Ephemeral && spec.MCPSession != nil {
+	if !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession != nil {
 		if c := spec.MCPSession.Connected; c != nil {
 			wait := p.m.d.timing().mcpConnect
 			timer := time.NewTimer(wait)
@@ -217,9 +217,9 @@ func (p *acpProcess) openSession(ctx context.Context, spec StartSpec) error {
 		}
 	}
 	mode := ""
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.WebResearchOnly {
 		// Most restrictive non-plan native mode: asks permission on tool calls
-		// so acpMapper's ephemeral auto-deny can reject them without stalling.
+		// so acpMapper can apply the helper's tool policy without stalling.
 		mode = p.m.d.cutoverMode()
 	} else if spec.Lead != nil {
 		mode = spec.Lead.PermissionMode

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -397,5 +398,51 @@ func TestHiddenPlaybookContextLeavesStrictPrecheck(t *testing.T) {
 				t.Fatalf("unknown field: %s", out)
 			}
 		})
+	}
+}
+
+func TestInlinePlaybookWebResearchSandbox(t *testing.T) {
+	var f *dynamicRouterSpawnFixture
+	f = newDynamicRouterSpawnFixture(t, func(opts *wsagent.Options) {
+		opts.Keys = NewAgentKeyStore()
+		opts.TierRoles = func() ([]wsconfig.TierRole, error) {
+			return []wsconfig.TierRole{{Name: wsagent.WebResearchTierRole, Size: "small"}}, nil
+		}
+		opts.RenderAgentPlaybook = func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: c.Harness, Records: f.runner}, c, ref, resolve)
+		}
+	})
+	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
+		"web-research/web-research.md": "---\nkind: render\nrole: leaf\ntier: small\ntier-role: playbook-web-research\n---\nUse external sources only.\n",
+		"alias/alias.md":               "---\nkind: render\nrole: leaf\ntier: small\ntier-role: PLAYBOOK-WEB-RESEARCH\n---\nUse external sources only.\n",
+	}))
+	resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"playbook-web-research":{"*":"codex.*"}}}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	wantRoot, err := filepath.EvalSymlinks(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"web-research", "alias"} {
+		raw := callToolWithKey(t, f.server, 2, f.key, spawnPlaybookTool, map[string]any{"playbook": name, "prompt": "research", "authority": "full", "cwd": "missing", "worktree": "also-missing", "format": "json"})
+		// The canonical stem ignores both caller paths; aliases retain the ordinary
+		// request exclusivity check until metadata is loaded.
+		if name == "alias" {
+			raw = callToolWithKey(t, f.server, 3, f.key, spawnPlaybookTool, map[string]any{"playbook": name, "prompt": "research", "authority": "full", "cwd": "missing", "format": "json"})
+		}
+		var result wsagent.AgentSpawnResult
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Address == "" {
+			t.Fatalf("spawn %s: %s %v", name, raw, err)
+		}
+		spec, _ := f.codexWork.waitStart(t, i)
+		rec, ok := f.runner.RecordByReplyID(strings.TrimPrefix(result.Address, "id:"))
+		if !ok || !rec.WebResearchOnly || !spec.WebResearchOnly || spec.PermissionLevel != wsagent.PermissionReadOnly || rec.Root != wantRoot || spec.Cwd == wantRoot || spec.Root != spec.Cwd || spec.MCPSession != nil || spec.WSMCP != nil || len(spec.Profile.WSTools) != 0 {
+			t.Fatalf("sandbox: record.web=%v start.web=%v authority=%s record.root=%s start.root=%s start.cwd=%s MCP=%v/%v", rec.WebResearchOnly, spec.WebResearchOnly, spec.PermissionLevel, rec.Root, spec.Root, spec.Cwd, spec.MCPSession != nil, spec.WSMCP != nil)
+		}
+		body, err := os.ReadFile(spec.Instructions)
+		if err != nil || !strings.Contains(string(body), wsagent.PlaybookWebResearchOnlyMarker) || strings.Contains(string(body), rec.WSKey) || strings.Contains(string(body), "Use this key in all ws tool calls.") || !strings.Contains(string(body), "Use external sources only.") {
+			t.Fatalf("prompt=%s err=%v", body, err)
+		}
 	}
 }

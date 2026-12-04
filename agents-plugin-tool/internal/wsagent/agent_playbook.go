@@ -43,7 +43,7 @@ func (req *AgentPlaybookSpawnRequest) Validate() (AgentPlaybookRef, error) {
 	} else if PermissionLevel(strings.TrimSpace(req.Authority)).rank() == 0 {
 		return AgentPlaybookRef{}, badRequest("%s: authority must be read-only, workdir-write, or full", tool)
 	}
-	if strings.TrimSpace(req.Cwd) != "" && strings.TrimSpace(req.Worktree) != "" {
+	if stem != WebResearchPlaybookStem && strings.TrimSpace(req.Cwd) != "" && strings.TrimSpace(req.Worktree) != "" {
 		return AgentPlaybookRef{}, badRequest("%s: give cwd or worktree, not both", tool)
 	}
 	return AgentPlaybookRef{Stem: stem, Group: spec.Group, Size: spec.Size}, nil
@@ -59,8 +59,9 @@ type PlaybookCredential struct {
 
 // AgentPlaybook is the prepared system prompt. Bind adds the credential in memory.
 type AgentPlaybook struct {
-	Role string
-	Bind func(key string) string
+	WebResearchOnly bool
+	Role            string
+	Bind            func(key string) string
 }
 
 // PlaybookNoMailboxMarker carries the playbook's opt-out through inline and

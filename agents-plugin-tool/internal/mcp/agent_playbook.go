@@ -48,7 +48,7 @@ func parseAgentPlaybookSpawn(args map[string]any, item bool) (wsagent.AgentPlayb
 			return req, fmt.Errorf("%s: unknown argument %q", spawnPlaybookTool, name)
 		}
 	}
-	if _, cwd := args["cwd"]; cwd {
+	if _, cwd := args["cwd"]; cwd && strings.Split(req.Playbook, ":")[0] != wsagent.WebResearchPlaybookStem {
 		if _, worktree := args["worktree"]; worktree {
 			return req, fmt.Errorf("%s: give cwd or worktree, not both", spawnPlaybookTool)
 		}
@@ -89,9 +89,10 @@ func RenderAgentPlaybook(env []string, render HostedRender, caller wsagent.Agent
 }
 
 type inlinePlaybookRender struct {
-	resolve func(string) (string, error)
-	role    string
-	group   string // explicit tier group from the spec; "" keeps the playbook's role
+	resolve         func(string) (string, error)
+	role            string
+	webResearchOnly bool
+	group           string // explicit tier group from the spec; "" keeps the playbook's role
 }
 
 // groupRecommendedTier is roleRecommendedTier with an explicit tier group: a
@@ -151,7 +152,10 @@ func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.Age
 	if err != nil {
 		return wsagent.AgentPlaybook{}, err
 	}
-	return wsagent.AgentPlaybook{Role: inline.role, Bind: func(key string) string {
+	return wsagent.AgentPlaybook{Role: inline.role, WebResearchOnly: inline.webResearchOnly, Bind: func(key string) string {
+		if inline.webResearchOnly {
+			return wsagent.PlaybookWebResearchOnlyMarker + "\n" + body
+		}
 		return playbookCredential(key, "Use this key in all ws tool calls.") + body
 	}}, nil
 }
@@ -168,6 +172,7 @@ func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load
 		if err != nil {
 			return pb, "", "", err
 		}
+		r.webResearchOnly = r.webResearchOnly || name == wsagent.WebResearchPlaybookStem || strings.EqualFold(pb.Meta.TierRole, wsagent.WebResearchTierRole)
 		_, plan := renderPlanStem(name, nil, true)
 		if plan != "" || strings.EqualFold(strings.TrimSpace(pb.Meta.Role), subleadPlaybookRole) {
 			return pb, "", "", fmt.Errorf("playbook %q reserves a plan or sublead marker; use playbook.render then agent.spawn", name)

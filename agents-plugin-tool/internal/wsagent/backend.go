@@ -68,6 +68,8 @@ type StartSpec struct {
 	// Ephemeral launches a lightweight non-persistent process without session
 	// directory, holder, audit, or ws-MCP plumbing (for EphemeralPool).
 	Ephemeral bool
+	// WebResearchOnly restricts both persistent and ephemeral helpers to web tools.
+	WebResearchOnly bool
 	// SystemPrompt is inline system prompt text appended without writing a
 	// file to disk (used by Ephemeral launches).
 	SystemPrompt string

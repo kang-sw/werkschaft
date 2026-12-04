@@ -334,6 +334,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
+		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
+		if spawn.WebResearchOnly && !webResearchPrompt(spawn.SystemPrompt) {
+			spawn.SystemPrompt = PlaybookWebResearchOnlyMarker + "\n" + spawn.SystemPrompt
+		}
 	}
 	now := r.opts.Now()
 	rec := Record{

@@ -74,6 +74,7 @@ type TurnReport struct {
 
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
 type SpawnSpec struct {
+	WebResearchOnly bool
 	// Profile is a non-lead agent profile; Root anchors mail and config
 	// (absolute). A Pi worker's ws session key is bound to Cwd instead.
 	Profile string
@@ -149,6 +150,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.SystemPrompt = spec.SystemPrompt != ""
+	rec.WebResearchOnly = spec.WebResearchOnly
 	recordWorkerInstruction(rec, spec.Prompt)
 	if spec.Parent != nil {
 		parent := *spec.Parent
@@ -195,6 +197,14 @@ func (r *Runner) Spawn(spec SpawnSpec) (State, error) {
 		return State{}, badRequest("root must be an absolute path; got %q", spec.Root)
 	}
 	spec.Root = filepath.Clean(spec.Root)
+	if spec.WebResearchOnly {
+		spec.PermissionLevel = PermissionReadOnly
+		scratch, err := PrepareWebResearchScratchDir(r.opts.Dir, newReportID())
+		if err != nil {
+			return State{}, err
+		}
+		spec.Cwd = scratch
+	}
 	cwd := strings.TrimSpace(spec.Cwd)
 	if cwd == "" {
 		cwd = spec.Root
